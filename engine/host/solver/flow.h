@@ -740,10 +740,6 @@ typedef struct Flow {
        reaches is a function of the state that code writes. */
     char **acts_asked;
     int    acts_asked_n;
-    /* The pages the attacker's page may open next (solver/state_chain.h), by their numbers there: each uses a piece of
-       state this path stored an attacker's input in since it was last asked about that page. Copied by a fork, owned. */
-    int   *readers_owed;
-    int    readers_owed_n;
     /* How many times this flow's page code has begun to run on its path (a job, or a program's resume), copied by
        a fork: an orphan take marks the body it hands over at this epoch (quickjs.h's JS_OrphanWalkNew), so a body
        is handed over once per task boundary, and again at a later one once that code has written state the body
@@ -1386,10 +1382,10 @@ Flow *flow_add_arm(JSContext *ctx, Flow *parent, WorldId fork_point, int64_t at)
    session's world of the same member, so it continues the timeline the park recorded (world_mint_resumed). */
 Flow *flow_add_restored(JSContext *ctx, WorldId parked);
 /* A flow that rebuilds its state from the baseline and will stand on decisions another flow recorded (an @S
-   candidate replaying the path its search froze, solve.c's seed_on_path): unseeded, its world a root, and its
-   account a continuation of `route`'s, joined as a fork joins its parent's, because the arm it rebuilds is that
-   flow's arm at the attacker source's read. `route` is an account held with flow_route_hold; the caller keeps its
-   hold. */
+   candidate replaying the path its search froze, solve.c's seed_on_path) or reach what that flow reached (a
+   verification, witness_verify.c): unseeded, its world a root, and its account a continuation of `route`'s, joined
+   as a fork joins its parent's, because the arm it rebuilds is that flow's arm at the attacker source's read.
+   `route` is an account held with flow_route_hold; the caller keeps its hold. */
 Flow *flow_add_on_route(JSContext *ctx, FlowAcct *route);
 /* A hold on `f`'s family account, the one a later flow standing on `f`'s decisions joins (flow_add_on_route); it
    keeps the account addressable after its last member departs. Released with flow_route_drop. */
@@ -2684,9 +2680,6 @@ void  flow_act_asked_push(Flow *f, char *key);
 void  flow_act_asked_drop(Flow *f, const char *key);
 bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
-/* Reader `k` is owed to `f`, once however often its piece is written; and the first owed one, taken off, or -1. */
-void  flow_reader_owed(Flow *f, int k);
-int   flow_reader_take(Flow *f);
 /* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
 int   flow_in_prefix(const Flow *f);
 /* Whether `f` has yet to stand where its parked path stood: below the parked coordinate, or at it with a move or a wait

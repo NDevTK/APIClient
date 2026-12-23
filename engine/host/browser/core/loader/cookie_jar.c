@@ -48,7 +48,6 @@
 #include "core/url/url.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/concolic.h"   /* a value keeps the provenance of the string it was set from */
-#include "solver/state_chain.h"
 #include "solver/reclaim.h"
 
 /* ---- the agent's store ------------------------------------------------------------------------------------ */
@@ -1139,7 +1138,6 @@ static void cj_store_cookie(JSContext *ctx, const UrlRecord *uri, const char *na
            precondition (solver/engine.h). A write that leaves the jar as it was gives a fresh load nothing the
            last one did not read. */
         if (changed) engine_note_persistent_write();
-        if (!immediately_evicted && !http_api) state_chain_note_write("document.cookie", value_js);
         /* Cookie Store API §2.2's first condition, "A newly-created cookie is inserted into the cookie store",
            classified by §7.4's bullets on whether the new cookie survived: "not immediately evicted is
            considered changed", "immediately evicted is considered deleted". The replaced old cookie records

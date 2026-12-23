@@ -217,8 +217,7 @@ pub struct Assumption {
 
 /// One thing a fire rested on that no attacker's page does (solver/attack.h's attack_missing): an Assumption, or a
 /// `state`, `caller`, `address` or `input-arm`. `by` is who else could put a `state` in place, `sibling-subdomain`
-/// or `plain-http`, or `page:` and the address of a page of the origin whose code stores an attacker's input there; empty
-/// where nobody is known to.
+/// or `plain-http`, empty where nobody is known to.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Missing {
     pub of: Assumption,

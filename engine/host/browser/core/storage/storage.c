@@ -55,7 +55,6 @@
 #include "core/storage/storage.h"
 #include "core/storage/storage_shed.h"
 #include "solver/concolic.h"
-#include "solver/state_chain.h"
 #include "core/idl_lang_types.h"
 
 static JSValue   g_key = JS_UNDEFINED;   /* the private Symbol this interface's slots hang off */
@@ -196,65 +195,92 @@ static bool st_type_is_local(JSContext *ctx, JSValueConst slots)
     return local;
 }
 
-/* The name a read of item `key` of the area `slots` gives its value: `localStorage["k"]` or `sessionStorage["k"]`, the key
-   in full, since the name is an identity and two long keys may share a prefix. Owned (js_free). */
-static char *st_item_name(JSContext *ctx, JSValueConst slots, JSAtom key)
-{
-    const char *area = st_type_is_local(ctx, slots) ? "localStorage" : "sessionStorage", *k = JS_AtomToCString(ctx, key);
-    char *name;
-    int n;
-
-    CHECK(k != NULL, "storage: OOM spelling an item's name");
-    n = snprintf(NULL, 0, "%s[\"%s\"]", area, k);
-    CHECK(n > 0, "storage: an item's name could not be measured");
-    name = js_malloc(ctx, (size_t)n + 1);
-    CHECK(name != NULL, "storage: OOM spelling an item's name");
-    snprintf(name, (size_t)n + 1, "%s[\"%s\"]", area, k);
-    JS_FreeCString(ctx, k);
-    return name;
-}
-
-/* The page's code stored `value` in item `key` (solver/state_chain.h). */
-static void st_note_write(JSContext *ctx, JSValueConst slots, JSAtom key, JSValueConst value)
-{
-    char *name = st_item_name(ctx, slots, key);
-
-    state_chain_note_write(name, value);
-    js_free(ctx, name);
-}
-
-/* Declares the item source `src` (st_item_name), once; any other source is not this component's. Not an attacker source:
-   only script of this origin writes the areas, so a sink fed by one alone is a search with that state missing. The key is
-   absent from the observed area and `null` is that absence, so an arm against the example takes the key as present (an
-   assumption). */
+/* Declares the item source `src` (`localStorage["k"]`), once; any other source is not this component's. Not an
+   attacker source: only script of this origin writes this area, so a finding rooted here is labelled with that
+   precondition rather than reported as a delivery. The key is absent from the observed area and `null` is that absence,
+   so an arm against the example takes the key as present (an assumption). */
 static void st_item_claim(const char *src)
 {
-    size_t n = strlen(src), head = !strncmp(src, "localStorage[\"", 14) ? 14 : !strncmp(src, "sessionStorage[\"", 16) ? 16 : 0;
+    static const char HEAD[] = "localStorage[\"";
+    size_t n = strlen(src);
 
-    if (!head || n < head + 2 || strcmp(src + n - 2, "\"]") || concolic_source_precondition_declared_by("storage", src))
+    if (n < sizeof HEAD + 1 || strncmp(src, HEAD, sizeof HEAD - 1) || strcmp(src + n - 2, "\"]") ||
+        concolic_source_precondition_declared_by("storage", src))
         return;
     concolic_declare_source_state("storage", src, SRC_PRE_SAME_ORIGIN_STORE, NULL);
     concolic_source_precondition_absent("storage", src);
 }
 
-/* What a key this map does not hold reads as: HTML §12.2.1 The Storage interface's getItem step 1, "If this's map[key]
-   does not exist, then return null", with the source the key is. The areas of this run begin empty, and a page's need not:
-   HTML §12.1 Introduction's local area "lasts beyond the current session", and a session area is its window's, which another
-   page of the origin may have written before the window came here. So `null` is the example, the world of a first visit, and
-   an arm against it a returning one's. A key this run wrote is in the map and never asked here.
-   Both doors ask it, getItem and the named property (st_named_step). A host with no source overlay gets the plain `null`
-   (concolic_source_wrap). Owned. */
+/* WHAT A KEY THIS MAP DOES NOT HOLD READS AS — §12.2.1's getItem step 1, "If this's map[key] does not exist,
+ * then return null", answered as the SOURCE it is rather than as a fact about the program.
+ *
+ * THE `null` IS CORRECTLY COMPUTED AND IT IS ABOUT THIS ENGINE. Storage §4.6 "Storage bottles" mints every
+ * bottle with "a map, which is initially an empty map", storage_shed.c builds the shed at the PRE-BOOT
+ * baseline and loads nothing from anywhere, so a key no flow wrote really is absent HERE. The question a
+ * forced-execution run asks is not about here. §12.1 "Introduction" says what a local storage area IS —
+ * "The second storage mechanism is designed for storage that spans multiple windows, and lasts beyond the
+ * current session" — and §12.3.1 "User tracking" names that same property as the threat it creates, "a
+ * unique identifier stored in its local storage area to track a user across multiple sessions". An area is
+ * BY DEFINITION carrying state written before this run. This engine has no before, so step 1 was reporting
+ * the absence of a prior session to the page as though it were a fact about the program.
+ *
+ * SO IT IS THE SOURCE AND THE CONCRETE ANSWER RIDES IT AS THE EXAMPLE, which is document.referrer's shape
+ * one component over: "A document this engine builds is given no referrer, so the concrete answer is the
+ * empty string the section names for exactly that case — and the value is still the SOURCE". document.cookie
+ * is that same fact minted per read out of a jar this run cannot have populated either. A local storage area
+ * and a cookie jar are ONE category — client-side, page-written, prior-session state — and §Attacker-sources
+ * already names two members of it ("cookies, referrer, `name`, IndexedDB, form values"). This was the member
+ * answering concretely.
+ *
+ * IT IS NOT §Headless's "there is no device", and that section draws the line itself: the device here is
+ * COMPLETE. The shed, shelf, bucket, bottle, quota, broadcast and round trip are all modelled, and a byte
+ * written through setItem is a byte getItem reads back — which is why a key THIS RUN WROTE never reaches this
+ * function at all and stays concrete. What is missing is not hardware, it is a PRIOR SESSION, and a prior
+ * session is not a device.
+ *
+ * AND `null` IS NOT DELETED, IT IS DEMOTED FROM A FACT TO AN ARM. It rides as the EXAMPLE — a real value and
+ * not the JS_UNDEFINED that means "no example" — so §solver's branch rule marks the FIRST-TIME visitor's
+ * world PRIMARY and forks the returning visitor's as the sibling, and nothing that runs today stops running.
+ * concolic.h states the identical thing for the analogous unknown one component over: "The empty List is a
+ * wrong answer only when it is stated as a FACT; as an arm this flow decided and recorded, it is the honest
+ * half of a fork."
+ *
+ * THE MINT IS concolic_source_wrap AND NOT concolic_new, which is what keeps this member SPEC-CORRECT where
+ * it has to be: a host that installed no source overlay gets `computed` back unchanged, so a conformance run
+ * reads the plain `null` step 1 names.
+ *
+ * SESSION IS NOT LOCAL AND THE REASON ABOVE DOES NOT REACH IT. §12.1 gives the two opposite lifetimes in its
+ * own words: the local area "lasts beyond the current session", while the session area is for a user
+ * "carrying out a single transaction". An empty session area is the area a FRESH navigation really has, so
+ * `null` there is a fact about the world and not about this engine's missing past. WHAT THAT REASON DOES NOT
+ * COVER, said here so the sibling is not read as decided: a SECOND document of one traversable, where the
+ * key was written by an earlier load of the same session. That is a separate question with its own evidence
+ * and it is not answered here.
+ *
+ * Both doors ask it here, getItem and the named property (st_named_step). OWNED. */
 static JSValue st_absent_value(JSContext *ctx, JSValueConst slots, JSAtom key)
 {
-    char *src = st_item_name(ctx, slots, key), *shape;
+    const char *k;
+    char *shape, *src;
     JSValue r;
-    size_t n = strlen(src) + 3;
+    int n;
 
-    shape = js_malloc(ctx, n);
-    CHECK(shape != NULL, "storage: OOM spelling an absent key's provenance");
-    snprintf(shape, n, "{%s}", src);
+    if (!st_type_is_local(ctx, slots)) return JS_NULL;
+    k = JS_AtomToCString(ctx, key);
+    CHECK(k != NULL, "storage: OOM spelling an absent key's provenance");
+    n = snprintf(NULL, 0, "localStorage[\"%s\"]", k);
+    CHECK(n > 0, "storage: an absent key's provenance could not be measured");
+    src = js_malloc(ctx, (size_t)n + 1);
+    shape = js_malloc(ctx, (size_t)n + 3);
+    CHECK(src != NULL && shape != NULL, "storage: OOM spelling an absent key's provenance");
+    /* THE KEY IS SPELLED IN FULL AND NEVER INTO A FIXED BUFFER. Two long keys sharing a prefix would truncate
+       to ONE shape, and a shape is an identity — the two unknowns would then decide each other's branches. */
+    snprintf(src, (size_t)n + 1, "localStorage[\"%s\"]", k);
+    snprintf(shape, (size_t)n + 3, "{%s}", src);
+    JS_FreeCString(ctx, k);
     st_item_claim(src);
-    /* §12.2.1's `getter DOMString? getItem(DOMString key)`: a value is a String or null in every world. */
+    /* §12.2.1's `getter DOMString? getItem(DOMString key)`: a prior session's value is a String or null in every
+       world. */
     r = concolic_source_wrap(ctx, shape, src, idl_member_types("Storage", "getItem"), JS_NULL);
     js_free(ctx, shape);
     js_free(ctx, src);
@@ -524,7 +550,6 @@ static JSValue js_st_set_item(JSContext *ctx, JSValueConst this_val, int argc, J
     }
 
     if (storage_shed_backing_set(ctx, st_type(ctx, slots), map, a, JS_DupValue(ctx, argv[1])) < 0) goto fail_atom;   /* step 5 */
-    st_note_write(ctx, slots, a, argv[1]);
     JS_FreeAtom(ctx, a);
     if (reorder) st_reorder(ctx, this_val);                              /* step 6 */
     /* STEP 7's THREE ARGUMENTS ARE THIS MEMBER'S OWN, not the map's: `key` is the argument the page passed —
@@ -773,7 +798,6 @@ static int st_define_own(JSContext *ctx, JSValueConst obj, JSAtom prop, JSValueC
     r = storage_shed_backing_set(ctx, st_type(ctx, slots), map, prop, JS_DupValue(ctx, str)); /* setItem step 5 */
     JS_FreeValue(ctx, map);
     if (r < 0) { JS_FreeValue(ctx, old); JS_FreeValue(ctx, str); JS_FreeValue(ctx, slots); return -1; }
-    st_note_write(ctx, slots, prop, str);
     if (!exists) st_reorder(ctx, obj);                                   /* setItem step 6 */
     /* setItem step 7's THREE ARGUMENTS, through the named-property setter's door. `key` is §3.9.7's property
        name P as a value, `oldValue` is what the map held (null when it held nothing) and `newValue` is the

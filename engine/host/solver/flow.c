@@ -2668,25 +2668,6 @@ void flow_acts_asked_release(Flow *f)
     f->acts_asked_n = 0;
 }
 
-void flow_reader_owed(Flow *f, int k)
-{
-    for (int i = 0; i < f->readers_owed_n; i++) if (f->readers_owed[i] == k) return;
-    f->readers_owed = reclaim_realloc(f->readers_owed, (size_t)(f->readers_owed_n + 1) * sizeof *f->readers_owed);
-    CHECK(f->readers_owed, "engine: OOM keeping the pages that use what a path stored");
-    f->readers_owed[f->readers_owed_n++] = k;
-}
-
-int flow_reader_take(Flow *f)
-{
-    int k;
-
-    if (!f->readers_owed_n) return -1;
-    k = f->readers_owed[0];
-    f->readers_owed_n--;
-    memmove(f->readers_owed, f->readers_owed + 1, (size_t)f->readers_owed_n * sizeof *f->readers_owed);
-    return k;
-}
-
 void flow_user_acts_copy(Flow *dst, const Flow *src)
 {
     DCHECK(dst->user_acts_n == 0 && dst->acts_asked_n == 0,
@@ -2703,7 +2684,6 @@ void flow_user_acts_copy(Flow *dst, const Flow *src)
         CHECK(key, "engine: OOM copying an act question");
         flow_act_asked_push(dst, key);
     }
-    for (int i = 0; i < src->readers_owed_n; i++) flow_reader_owed(dst, src->readers_owed[i]);
     DCHECK(dst->recipe_acts_n == 0, "an arm's recipe acts were copied over ones it already had");
     for (int i = 0; i < src->recipe_acts_n; i++) {
         const FlowAct *a = &src->recipe_acts[i];
@@ -4597,8 +4577,6 @@ void flow_rebuild_begin(Flow *f) {
     free(f->user_acts); free(f->user_act_at); free(f->user_act_attacker);
     f->user_acts = NULL; f->user_act_at = NULL; f->user_act_attacker = NULL; f->user_acts_n = 0;
     flow_acts_asked_release(f);
-    free(f->readers_owed);
-    f->readers_owed = NULL; f->readers_owed_n = 0;
     recipe_acts_release(f);
     f->act_seen_row = NULL;
     f->act_seen_last = 0;
@@ -5213,7 +5191,6 @@ void flow_owned_add(const Flow *f, FlowOwnedBytes *acc) {
                   (f->orphan_acts ? flow_strv_blocks(f->orphan_acts, f->orphan_chain_n) : 0) +
                   flow_strv_blocks(f->user_acts, f->user_acts_n) + c_alloc_block(f->user_act_at) +
                   c_alloc_block(f->user_act_attacker) + flow_strv_blocks(f->acts_asked, f->acts_asked_n) +
-                  c_alloc_block(f->readers_owed) +
                   c_alloc_block(f->assumed_slots) + c_alloc_block(f->assumed_slot_names) +
                   c_alloc_block(f->env_slots) +
                   c_alloc_block(f->env_slot_names) + c_alloc_block(f->holds);
@@ -5566,9 +5543,9 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
  *
  * flow_fork_inherit states the rule for a fork ("a continuation of an active flow enters at that flow's virtual
  * time, never at the system's, or any flow can reset its own virtual clock by splitting"). It is a rule about
- * entering, and this covers the other two entries, each founding a family whose account must be placed: a
- * verification (witness_verify.c) and a rebuilt recipe (cold.c's park_flow_add). An @S candidate is neither: it
- * continues the account of the flow that froze its path (flow_add_on_route) or of its snapshot (engine_cut_arm).
+ * entering, and this covers the other entry, which founds a family whose account must be placed: a rebuilt recipe
+ * (cold.c's park_flow_add). A verification (witness_verify.c) and an @S candidate are no such entry: each continues the
+ * account of the flow whose sighting or path it tries (flow_add_on_route), or of its snapshot (engine_cut_arm).
  *
  * A flow at zero reward and zero silence carries only the optimism bonus, so it would enter at 1.0 against a
  * leader worth hundreds, below the entire backlog, for findings it had no opportunity to make. A copy of the
@@ -10571,7 +10548,6 @@ void flow_remove(JSContext *ctx, Flow *f) {
         free(f->user_act_at);
         free(f->user_act_attacker);
         flow_acts_asked_release(f);
-        free(f->readers_owed);
         recipe_acts_release(f);
         free(f->agents);
         JS_FreeValue(ctx, f->orphan_claim_fn);

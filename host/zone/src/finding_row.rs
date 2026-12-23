@@ -73,12 +73,11 @@ fn request_left(class: RecordClass, o: &Map<String, Value>) -> Read<Option<LeftR
     }))
 }
 
-/// What the opens of `attack` and `acts` state in `notAsked` (solver/attack.h, solver/state_chain.h), and a step that puts
-/// browser state in place, which no attack does, refused.
-fn not_asked(attack: &Value, acts: Option<&Value>) -> Read<Vec<RequestPart>> {
+/// What `attack`'s open steps state in `notAsked` (solver/attack.h), and a step that puts browser state in place, which
+/// no attack does, refused.
+fn not_asked(attack: &Value) -> Read<Vec<RequestPart>> {
     let mut parts = vec![];
-    let acts = acts.map_or(Ok(&[][..]), |a| array(a, "acts").map(Vec::as_slice))?;
-    for step in array(attack, "attack")?.iter().chain(acts) {
+    for step in array(attack, "attack")? {
         let step = object(step, "attack")?;
         if step.get("step").and_then(Value::as_str) == Some("state") {
             return Err("`attack` puts browser state in place".to_owned());
@@ -113,15 +112,6 @@ fn not_asked(attack: &Value, acts: Option<&Value>) -> Read<Vec<RequestPart>> {
     parts.sort();
     parts.dedup();
     Ok(parts)
-}
-
-/// The pages of the site the finding `o`'s attacker opens after the first (solver/state_chain.h).
-pub fn opens(o: &Map<String, Value>) -> impl Iterator<Item = &str> {
-    let acts = o.get("acts").and_then(Value::as_array);
-    acts.into_iter()
-        .flatten()
-        .filter(|a| a.get("kind").and_then(Value::as_str) == Some("open"))
-        .filter_map(|a| a.get("address").and_then(Value::as_str))
 }
 
 /// How many things the PoC `o` states rests on besides the payload's delivery: the victim's acts, the sources it pins
@@ -177,7 +167,7 @@ pub fn read(partition: &str, identity: Identity, o: &Map<String, Value>) -> Read
         pinned_sources: json_if("pinnedSources"),
         acts: json_if("acts"),
         input_class: input_rows(member(o, "inputClass")?)?,
-        not_asked: not_asked(member(o, "attack")?, o.get("acts"))?,
+        not_asked: not_asked(member(o, "attack")?)?,
         attack: member(o, "attack")?.to_string(),
         recipe_digest: str_of(o, "recipeDigest")?,
         recipe: str_of(o, "recipe")?,

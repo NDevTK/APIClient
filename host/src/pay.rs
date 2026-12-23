@@ -17,7 +17,6 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::pending::{Content, PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use apiclient_zone::state_chain::Proposal;
 use fetch_metadata::Mode;
 
 use crate::fetch::{
@@ -73,8 +72,6 @@ pub struct SeedDocument {
     pub history: Option<String>,
     /// It was asked for as an attack opens its address (`outside_request`).
     pub outside: bool,
-    /// The run of a chain across pages it is loaded for (apiclient_zone::state_chain).
-    pub chain: Option<Proposal>,
 }
 
 /// The root document's name, `d1`, the first of the session's document names: the solving instance's.
@@ -222,7 +219,6 @@ pub fn loaded_document(
         history: None,
         record: doc_record,
         outside: false,
-        chain: None,
     })
 }
 

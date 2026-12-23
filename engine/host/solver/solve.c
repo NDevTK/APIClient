@@ -2,7 +2,6 @@
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
 #include "solver/attack.h"
-#include "solver/state_chain.h"
 #include "solver/attacker_window.h"
 #include "solver/route_seed.h"   /* a finding whose attack claims what the server answers asks for that page */
 #include "solver/solve_html.h"
@@ -4737,7 +4736,7 @@ static const char *cut_refusal(const Cand *e, const char *dl, const DeliveryComp
 /* A candidate is that detecting flow's arm at its source's read, so at each door into the queue its account and
    priced decisions are what a fork of the detecting flow would carry (flow.c's fork rank-neutrality, the terms
    that live on the account or the path rather than on the code site the member stands at). Expanded at each door.
-   witness_verify's seed is exempt by design: it is no search's and stands on its own account. A resumed
+   witness_verify's seed is asked nothing here: it is no search's, and joins its sighting's account itself. A resumed
    candidate's search holds no route, so that door is not asked.
    Named residual. Not covered: a finding's re-fire (solve_seed_candidates' last loop), which stands on the fired
    flow's account and whose finding keeps no priced count. Next diff builds: Finding.fired carrying the fired
@@ -6108,7 +6107,6 @@ int solve_count(void) { return g_sinks_n; }
 void solve_free(void) {
     g_proof_marker = 0;
     attack_free();
-    state_chain_free();
     /* The eval seam is given back first: the engine announces every evaluation while a hook is installed, and
        everything below frees the store add_pending writes into, so a later eval would detect into freed memory.
        NULL is the registration's word for "no host is listening". */
