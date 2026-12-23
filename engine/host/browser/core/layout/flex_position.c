@@ -576,7 +576,7 @@ bool flex_place_answer_same(const struct FlexPlaceAnswer *a, const struct FlexPl
 
     if (a->n != b->n) return false;
     for (i = 0; i < a->n; i++)
-        if (a->first[i] != b->first[i] || !layout_example_same(a->x[i], b->x[i]) ||
+        if (!layout_node_same(a->first[i], b->first[i]) || !layout_example_same(a->x[i], b->x[i]) ||
             !layout_example_same(a->y[i], b->y[i]) || !layout_example_same(a->w[i], b->w[i]) ||
             !layout_example_same(a->h[i], b->h[i]))
             return false;

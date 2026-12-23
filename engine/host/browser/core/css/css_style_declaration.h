@@ -48,6 +48,8 @@ bool css_property_value_is_color(const char *name);
    first. With no resting drive innermost and no body running it answers true and the read builds the match in
    place. */
 bool cssom_style_ask(lxb_dom_element_t *el);
+/* Whether an author match result is being built, which no other may be inside. */
+bool cssom_match_is_building(void);
 
 /* Inside a layout body's run, asks `el`'s style and ends the run at a "not yet" (core/layout/layout_job.h's miss), so
    what follows derives from it, and from its ancestors, reading nothing unanswered; elsewhere it does nothing. Called

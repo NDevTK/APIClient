@@ -12,11 +12,14 @@
 #include <lexbor/dom/dom.h>
 
 #include "check.h"
+#include "core/css/css_style_declaration.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/block_flow.h"   /* the drive loop a residency span computes paid questions on */
 #include "core/layout/layout_job.h"
 #include "core/layout/layout_question.h"
 #include "core/timing/thread_work.h"
 #include "solver/c_alloc.h"  /* the C heap's live bytes, which a job's activations move */
+#include "solver/decide.h"   /* the decisions of a path */
 #include "solver/engine.h"   /* the engine work count a resting drive's activation spends */
 #include "solver/flow.h"     /* the flow whose step enters a job, which a shed is ordered by */
 #include "solver/metrics.h"
@@ -60,6 +63,7 @@ typedef struct {
     uint64_t                 gen;
     uint64_t                 rest;
     uint64_t                 reads;
+    uint64_t                 take;      /* the job's `takes` when it was answered */
     bool                     open, paid;
     LayoutAnswer            *a;
 } LjSlot;
@@ -104,6 +108,14 @@ typedef struct {
     LineBoxRecord            line_boxes;
     IntrinsicSizeRecord      intrinsic;
 } LjContext;
+
+/* What the running flow's layout is a function of beside the document it reads (lj_inputs_now): the two counts of its
+   path's writes to what style and layout read, and the task and the decisions of a world whose layout ends with them. */
+typedef struct {
+    uint64_t cascade, layout;
+    int64_t  task;
+    int      decisions;
+} LjInputs;
 
 /* Answers per chunk of the job's answer storage. Chunks never move, so a slot's pointer survives the table's
    growth; they are freed with the job or its shed. */
@@ -156,6 +168,9 @@ struct LayoutJob {
     int64_t             shed_at;     /* `held` when it was last shed, 0 before */
     size_t              live_at_enter;
     bool                checking;    /* lj_checking */
+    LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
+    bool                left;        /* an activation ended since it was made or restarted */
+    uint64_t            takes;       /* how many steps took it from its flow */
     const Flow         *flow;        /* the flow whose step entered it, NULL before its first activation */
 };
 
@@ -177,7 +192,7 @@ static LayoutJob *lj_current(void)
 {
     CHECK(g_entered != NULL, "layout was asked with no layout job entered. Every layout read happens inside an "
                              "entered job; BUILD the entry that reached here as a step machine owning a driven "
-                             "job (layout_job_new, then layout_job_enter before its reads), as CSSOM VIEW §6's "
+                             "job (layout_job_take, then layout_job_enter before its reads), as CSSOM VIEW §6's "
                              "members in core/dom/element_view.c are");
     return g_entered;
 }
@@ -367,7 +382,7 @@ static bool lj_all_suspended(const LayoutJob *job)
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
 
-/* The empty job's fields past the zeroed allocation: the state layout_job_new makes and lj_restart returns to. */
+/* The empty job's fields past the zeroed allocation: the state lj_new makes and lj_restart returns to. */
 static void lj_init(LayoutJob *job)
 {
     job->gen = 1;
@@ -393,8 +408,8 @@ static void lj_release(LayoutJob *job)
     lj_answers_free(job);
 }
 
-/* Returns a left, resting job to the empty state layout_job_new makes, keeping its allocation, its alive links, the
-   flow that entered it and its cascade record's mode (layout_job_after_change). A fork's arms continue from here
+/* Returns a left, resting job to the empty state lj_new makes, keeping its allocation, its alive links, the
+   flow that entered it and its cascade record's mode (layout_job_take_after_change). A fork's arms continue from here
    (layout_job_fork): the sibling's clone is empty, so the asking arm and a replay re-derive from the same state
    rather than from the memo, records and suspended questions their own path left, which would charge work the
    sibling's recording did not. */
@@ -421,7 +436,7 @@ static void lj_restart(LayoutJob *job)
     job->cascade.after_change = after_change;
 }
 
-LayoutJob *layout_job_new(void)
+static LayoutJob *lj_new(void)
 {
     size_t live = c_alloc_live();
     LayoutJob *job = lexbor_calloc(1, sizeof *job);
@@ -437,7 +452,7 @@ LayoutJob *layout_job_new(void)
     return job;
 }
 
-void layout_job_free(LayoutJob *job)
+void layout_job_discard(LayoutJob *job)
 {
     DCHECK(job != NULL, "no layout job was freed");
     DCHECK(job != g_entered, "a layout job was freed while its activation still holds the thread");
@@ -456,6 +471,95 @@ void layout_job_free(LayoutJob *job)
     free(job);
 }
 
+/* The one policy of how long a flow's layout is kept: until an input is written (layout_input_written and the cascade's
+   two), and in a world that forks also no longer than the task whose page code asked, nor past a decision.
+   A world that forks nothing keeps it from step to step and frame to frame, so the pointer's next event, the next
+   frame and the page's next read find the last layout, as a browser's do. A world that forks is one of thousands, each
+   layout is megabytes, and what its path paid for is in the job alone: an arm starts with none, so its parent and a
+   replay of either drop theirs where the arm leaves. On the saved front page of a news site no forking world asked
+   after its task what it had already laid out, and up to eleven of them laid out the one page: what is left to save
+   there is sharing between worlds, not keeping. */
+static bool lj_outlives_task(void)
+{
+    return !engine_session_forks();
+}
+
+static LjInputs lj_inputs_now(void)
+{
+    const Flow *f = flow_running();
+    LjInputs in = { 0 };
+
+    if (f == NULL) return in;
+    (void)flow_running_cascade_writes(&in.cascade);
+    in.layout = f->pc.layout_inputs;
+    if (!lj_outlives_task()) {
+        in.task = f->pc.task_at;
+        in.decisions = decide_cursor();
+    }
+    return in;
+}
+
+static bool lj_inputs_same(LjInputs a, LjInputs b)
+{
+    return a.cascade == b.cascade && a.layout == b.layout && a.task == b.task && a.decisions == b.decisions;
+}
+
+/* Whether the running flow may hold a layout between two steps now. */
+static bool lj_may_keep(void)
+{
+    return flow_running() != NULL && (lj_outlives_task() || engine_page_code_on_stack());
+}
+
+bool layout_job_kept(void)
+{
+    LayoutJob *const *slot = flow_running_layout();
+
+    return slot != NULL && *slot != NULL && lj_may_keep() && lj_inputs_same((*slot)->inputs, lj_inputs_now());
+}
+
+LayoutJob *layout_job_take(void)
+{
+    LayoutJob **slot = flow_running_layout(), *job;
+
+    if (!layout_job_kept()) {
+        flow_running_layout_drop();
+        return lj_new();
+    }
+    job = *slot;
+    *slot = NULL;
+    job->takes++;
+    METRIC_ADD(jobs_kept, 1);
+    return job;
+}
+
+LayoutJob *layout_job_take_after_change(void)
+{
+    LayoutJob *job = lj_new();
+
+    job->cascade.after_change = true;
+    return job;
+}
+
+void layout_job_release(LayoutJob *job)
+{
+    LayoutJob **slot = flow_running_layout();
+
+    DCHECK(job != NULL, "no layout job was released");
+    /* A question left suspended is another step's, and one after a fork or a decline is no answer to keep. */
+    if (slot == NULL || job->flow != flow_running() || !job->left || job->n != 0 || layout_job_declined(job) ||
+        job->cascade.after_change || !lj_may_keep() || !lj_inputs_same(job->inputs, lj_inputs_now())) {
+        layout_job_discard(job);
+        return;
+    }
+    flow_running_layout_drop();
+    *slot = job;
+}
+
+void layout_input_written(void)
+{
+    flow_running_layout_written();
+}
+
 void layout_job_enter(LayoutJob *job)
 {
     DCHECK(job != NULL, "no layout job was entered");
@@ -465,6 +569,13 @@ void layout_job_enter(LayoutJob *job)
     DCHECK(job->flow == NULL || job->flow == flow_running(),
            "a layout job was entered by a flow other than the one whose step entered it before — a job lives in "
            "one member's step state and a fork gives the arm its own, so the shed's order reads the wrong rank");
+    DCHECKF(!job->left || lj_inputs_same(job->inputs, lj_inputs_now()),
+            "a layout job was entered again after an input of its answers was written: cascade inputs %llu, layout "
+            "inputs %llu and %d decisions at its last activation's end, now %llu, %llu and %d. A step rests writing "
+            "nothing it read, or releases the job before it writes or asks",
+            (unsigned long long)job->inputs.cascade, (unsigned long long)job->inputs.layout, job->inputs.decisions,
+            (unsigned long long)lj_inputs_now().cascade, (unsigned long long)lj_inputs_now().layout,
+            lj_inputs_now().decisions);
     g_entered = job;
     job->flow = flow_running();
     job->live_at_enter = c_alloc_live();
@@ -487,6 +598,8 @@ void layout_job_leave(LayoutJob *job)
                                           "re-derivation ends at the ask that opened it");
     g_entered = NULL;
     job->held += (int64_t)c_alloc_live() - (int64_t)job->live_at_enter;
+    job->inputs = lj_inputs_now();
+    job->left = true;
 }
 
 void layout_job_rested(LayoutJob *job)
@@ -513,7 +626,7 @@ static void *lj_step_clone(JSContext *ctx, void *root, void **cursors[], int ncu
     DCHECK(!src->decline.undetermined, "a layout job was forked holding a borrowed decline it never kept");
     /* The clone is an empty job, the state every arm continues from once its fork settles (lj_restart), in its
        cascade mode, plus the kept predicate: the fork the sibling answers at its next entry. */
-    copy = layout_job_new();
+    copy = lj_new();
     copy->cascade.after_change = src->cascade.after_change;
     if (src->kept.held) {
         copy->kept = src->kept;
@@ -529,7 +642,7 @@ static void lj_step_destroy(JSContext *ctx, void *root)
     LayoutJob *job = root;
 
     selector_pred_release(ctx, &job->kept);
-    layout_job_free(job);
+    layout_job_release(job);
 }
 
 const JSStepTreeOps layout_job_step_ops = { lj_step_clone, lj_step_destroy };
@@ -555,7 +668,7 @@ void layout_job_held(LayoutJobHeld *out)
         out->bytes += job->held;
     }
     DCHECKF(out->jobs == g_alive, "the list of driven jobs alive holds %zu and the count %zu — a job was made or "
-            "freed past layout_job_new or layout_job_free", out->jobs, g_alive);
+            "freed past lj_new or layout_job_discard", out->jobs, g_alive);
     out->sheds = g_sheds;
     out->shed_bytes = g_shed_bytes;
     out->shed_placement_bytes = g_shed_placement_bytes;
@@ -635,13 +748,6 @@ FlowPlacementRecord *layout_job_placement(void)
 
     if (job == NULL) return NULL;
     return lj_context(job) != NULL ? &lj_context(job)->placement : &job->placement;
-}
-
-void layout_job_after_change(LayoutJob *job)
-{
-    DCHECK(job != NULL && !job->cascade.stamped, "an after-change cascade was asked of a job whose record has "
-                                                 "already answered in the other mode");
-    job->cascade.after_change = true;
 }
 
 CssCascadeRecord *layout_job_cascade(void)
@@ -1163,7 +1269,7 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
     bool same;
 
     LJ_KEPT(job, {
-        fresh = layout_job_new();
+        fresh = lj_new();
         fresh->checking = true;
         fresh->flow = job->flow;
         fresh->cascade.after_change = job->cascade.after_change;
@@ -1175,31 +1281,37 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         same = layout_answer_same(q.kind, held, &a);
         fresh->ctx = 0;
         g_entered = job;
-        layout_job_free(fresh);
+        layout_job_discard(fresh);
     });
     return same;
 }
 
-STATIC_INSTRUMENT static long long g_served_elsewhere;
+STATIC_INSTRUMENT static long long g_served_elsewhere, g_served_kept;
 #endif
 
 /* A dev build answers `q` afresh the first time, the second, the fourth and so on that a context is served an answer
-   `s` another computed: a read or a write that a context decides and that did not count itself shows here. */
+   `s` another computed, and that a step is served one an earlier step computed: a read or a write that a context
+   decides and that did not count itself, and a write of an input that did not call layout_input_written, show here. */
 static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 {
 #if APICLIENT_DEV
+    const bool elsewhere = s->ctx == LJ_ANY_CTX && s->at != job->ctx, earlier = s->take != job->takes;
     char abuf[LAYOUT_QUESTION_ASK_CAP];
     long long n;
 
-    if (s->ctx != LJ_ANY_CTX || s->at == job->ctx || job->checking || APICLIENT_UNPRICED_OPEN() ||
-        thread_work_residency_open())
-        return;
-    n = ++g_served_elsewhere;
+    if ((!elsewhere && !earlier) || job->checking || APICLIENT_UNPRICED_OPEN() || thread_work_residency_open()) return;
+    /* An empty job cannot be asked these alone: a stack is asked after the walks above it wrote its place
+       (block_flow.c's bf_stack_ask), and a pseudo-element's record is the job's that holds it. Nor may one resolve a
+       style while a match asks a container's extent. */
+    if (q.kind == LAYOUT_Q_BF_WALK || pseudo_element_from(q.element) != NULL || cssom_match_is_building()) return;
+    n = elsewhere ? ++g_served_elsewhere : ++g_served_kept;
     if ((n & (n - 1)) != 0) return;
     DCHECKF(lj_answers_as_fresh(job, q, s->a),
-            "%s was answered in sizing context %u with no read a context decides, and answers otherwise in context %u: "
-            "a read or a write its body made does not call layout_job_context_taint",
-            layout_question_ask(q, abuf, sizeof abuf), s->at, job->ctx);
+            "%s was answered in sizing context %u %s, and answers otherwise in context %u: %s",
+            layout_question_ask(q, abuf, sizeof abuf), s->at,
+            elsewhere ? "with no read a context decides" : "for an earlier step", job->ctx,
+            elsewhere ? "a read or a write its body made does not call layout_job_context_taint"
+                      : "a write of what it reads did not call layout_input_written");
 #else
     (void)job; (void)q; (void)s;
 #endif
@@ -1334,6 +1446,7 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
         s->at = e->ctx;
     }
     s->open = false;
+    s->take = job->takes;
     s->rest = job->rests;
     /* Two contexts may have had the question open at once, and the inner one's answer is every context's. */
     if (s->a == NULL) {

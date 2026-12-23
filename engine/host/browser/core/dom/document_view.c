@@ -147,7 +147,7 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         if (x < 0.0 || y < 0.0 || dv_document_of(self) != lxb_dom_interface_node(document_associated(ctx)) ||
             !viewport_exists(ctx) || x > viewport_width(ctx) || y > viewport_height(ctx) || root == NULL)
             return dv_answer_none(ctx, s, presult);
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         if (member == DV_EVERY) hit_test_begin_every(&s->hit, root, x, y);
         else hit_test_begin(&s->hit, root, x, y);
     }
@@ -247,7 +247,7 @@ static int js_dv_scrolling_step(JSContext *ctx, JSStepHdr *hdr, void *st, int ar
         if (s->job == NULL) {
             rc = style_change_event_run_for(ctx, hdr, &s->walk, body);
             if (rc) return rc;
-            s->job = layout_job_new();
+            s->job = layout_job_take();
         }
         rc = layout_job_fork(ctx, hdr, s->job);
         if (rc) return rc;

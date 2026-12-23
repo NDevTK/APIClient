@@ -37,6 +37,11 @@ void visual_update_document_changed(lxb_dom_document_t *doc);
    nothing. */
 void visual_update_element_changed(lxb_dom_element_t *el);
 
+/* The same for a write layout reads nothing of: a selection, a scroll position, a bitmap's pixels. Every other visual
+   update is an input of the kept layout too (core/layout/layout_job.h), so the two above drop it. */
+void visual_update_document_ink_changed(lxb_dom_document_t *doc);
+void visual_update_element_ink_changed(lxb_dom_element_t *el);
+
 /* Has this document changed since update the rendering last updated it? `docctx` is its own realm. */
 bool visual_update_pending(JSContext *docctx);
 /* Update the rendering step 22 has updated this document: the pending update is taken. */

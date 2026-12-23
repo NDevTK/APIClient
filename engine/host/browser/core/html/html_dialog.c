@@ -1072,12 +1072,12 @@ int html_dialog_focusing_run(JSContext *ctx, JSStepHdr *hdr, DialogFocusingRun *
         } else {
             /* Step 4, on a layout job of its own, which the box test of each candidate reads its cascade record
                from. */
-            LayoutJob *job = layout_job_new();
+            LayoutJob *job = layout_job_take();
 
             layout_job_enter(job);
             r->control = focus_delegate(ctx, r->subject);
             layout_job_leave(job);
-            layout_job_free(job);
+            layout_job_release(job);
             if (JS_IsNull(r->control)) {
                 /* Step 5.
 
