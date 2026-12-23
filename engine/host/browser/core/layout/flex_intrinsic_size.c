@@ -679,19 +679,18 @@ static IntrinsicInlineSizes fis_sizes(lxb_dom_element_t *el)
 
     w = intrinsic_size_walk_of(el);
     if (!w->sized) {
-        uint64_t taints = layout_job_context_taints();
+        SizingFrame frame;
 
         if (w->sized_cost == 0) w->sized_cost = layout_cost_new(el);
         layout_cost_open(w->sized_cost);
+        sizing_frame_begin(&frame, &w->reads, false);
         w->sizes = fis_inline_sizes(el);
+        sizing_frame_end(&frame);
         w->sized = true;
-        w->pure = layout_job_context_taints() == taints;
         thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
         layout_cost_close(w->sized_cost, true);
-    } else if (!w->pure) {
-        /* A held pair a grid row context decided is a context read for its reader. */
-        layout_job_context_taint();
     }
+    sizing_reads_read(w->reads);
     layout_cost_read(w->sized_cost);
     out = w->sizes;
     return out;
@@ -763,12 +762,19 @@ static bool fis_sizes_ask(lxb_dom_element_t *el)
     IntrinsicSizeWalk *w = intrinsic_size_walk_of(el);
 
     if (!w->answered) {
+        SizingFrame frame;
+
         if (w->ask_cost == 0) w->ask_cost = layout_cost_new(el);
         layout_cost_open(w->ask_cost);
+        sizing_frame_begin(&frame, &w->reads, false);
         w->answered = fis_sizes_steps(el, w);
+        sizing_frame_end(&frame);
         layout_cost_close(w->ask_cost, w->answered);
     }
-    if (w->answered) layout_cost_read(w->ask_cost);
+    if (w->answered) {
+        sizing_reads_read(w->reads);
+        layout_cost_read(w->ask_cost);
+    }
     return w->answered;
 }
 

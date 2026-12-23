@@ -23,8 +23,8 @@
    `_layoutResizeObserverRests` and `_layoutIntersectionObserverRests` count the activations after which steps 16's and
    19's measurements of observed targets were left to go on; `_imageDecodesRederived` counts the decoders core/image/image_decoder.c rebuilt to their path's coordinate.
    `_layoutRunMeasures` counts css-sizing-3 §5.1 run measurements answered, and `_layoutRunMeasuredAgain` those
-   whose run another record of the same job (its own or another grid row context's) already held answered: a
-   run no context decided is measured once per job, so a nonzero value on such a document is a lost share.
+   whose run its job had measured before as another sizing context found it: a run that asks nothing of one is
+   measured once per job, so a nonzero value on such a document is a lost share.
    `_cssParseUnitsReplayed` counts the work units of a style sheet's parse that a path paid for after another had. */
 METRIC(stacked_asks,       "_layoutStackedAsks",      LIFETIME, "ask",  AGENT, "core/layout/layout_job.c", INT)
 METRIC(stacked_served,     "_layoutStackedServed",    LIFETIME, "ask",  AGENT, "core/layout/layout_job.c", INT)

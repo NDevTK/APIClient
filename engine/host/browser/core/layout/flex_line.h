@@ -21,6 +21,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/sizing_context.h"
 #include "core/layout/layout_question.h"
 
 /* §9.7's last step for one item, as a content-box extent in CSS pixels in `container`'s main axis.
@@ -58,14 +59,14 @@ size_t flex_line_members(lxb_dom_element_t *container, FlexLineMember **out);
    ("not yet") with the deferred questions suspended on the current job for the caller's drive. */
 bool flex_line_members_ask(lxb_dom_element_t *container, FlexLineMember **out, size_t *n);
 
-/* The lines context (core/layout/layout_job.h) `container`'s items are measured in, for each body that measures them: a
+/* The lines context (core/layout/sizing_context.h) `container`'s items are measured in, for each body that measures them: a
    multi-line container's, where a stretched item's cross size is fit-content; a `column` container's holding an item with a
    preferred aspect ratio, whose cross size is otherwise its flexed main size through that ratio; and one whose items hold
    percentage heights (core/layout/percentage_height.h), asked over the axis the body measures them on (`vertical` for the
    block one). `enter` is false ("not yet") with nothing entered; `leave` ends what it entered, in the same frame. */
 typedef struct {
     lxb_dom_element_t *container;
-    unsigned           outer;
+    SizingContext      outer;
     bool               entered;
 } FlexLinesContext;
 bool flex_lines_context_enter(lxb_dom_element_t *container, bool vertical, FlexLinesContext *c);
