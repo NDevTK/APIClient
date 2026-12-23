@@ -37,6 +37,15 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
+/// The same of what `read` hands its sink.
+pub fn sha256_hex_of<E>(
+    read: impl FnOnce(&mut dyn FnMut(&[u8])) -> Result<(), E>,
+) -> Result<String, E> {
+    let mut h = Sha256::new();
+    read(&mut |b| h.update(b))?;
+    Ok(hex(&h.finalize()))
+}
+
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }

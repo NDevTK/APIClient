@@ -6693,7 +6693,10 @@ static int parser_script_index(const Flow *f, int64_t slot) {
     return -1;
 }
 
-/* See engine.h. Landed is the delivery arm's own test (answered, and its due point reached on this path). */
+static int engine_land_due_now(JSContext *ctx, Flow *f);
+
+/* See engine.h. Landed is the delivery arm's own test (answered, and its due point reached on this path). What is due at
+   the ask lands here: a task's rests, at which a step's landing would find it, are the scheduler's and not the path's. */
 int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply) {
     Flow *f = flow_running();
     int i;
@@ -6701,7 +6704,16 @@ int engine_parser_script_take(JSContext *ctx, int64_t slot, JSValue *reply) {
 
     DCHECK(f != NULL && reply != NULL, "a parsing-blocking script's reply was taken with no flow or nowhere to put it");
     *reply = JS_UNDEFINED;
-    if ((i = parser_script_index(f, slot)) < 0) return -1;
+    if (parser_script_index(f, slot) < 0) return -1;
+    if (engine_land_due_now(ctx, f) && pending_due_owed(f->pending, engine_reply_clock(f))) {
+        /* The host still owes an answer the path is past: the next step waits for it before the task goes on
+           (flow_next_unit_pass), and the path takes no spin where its recording took none. */
+        f->land_wait = 1;
+        JS_RequestFlowYield();
+        CHECK(JS_FlowCompileOffer(), "the preempt policy refused the rest of a flow that waits for an answer it is past");
+        return ENGINE_PARSER_SCRIPT_OWED;
+    }
+    i = parser_script_index(f, slot);
     e = pending_entry(f->pending, i);
     if (!pending_get_int(e, PEND_HAVE_VALUE) || pending_get_int(e, PEND_DUE) != 0) {
         JS_FreeValue(ctx, e);
@@ -13934,6 +13946,8 @@ static int preempt_hook(int kind) {
     if (cur && cur->cand_measured) return 1;
     /* The rest of the path at which a flow of several agents chooses between them (engine_stand_rest). */
     if (cur && cur->agent_rest) return 1;
+    /* A task that asked for an answer the path is past and the host owes. */
+    if (cur && cur->land_wait) return 1;
     /* A read parked for a snapshot standing before it (solver/source_cut.h): the ladder's first rung takes the
        snapshot at the flow's next step, before the frame resumes into the read. */
     if (cur && source_cut_due(cur)) return 1;
@@ -15301,8 +15315,9 @@ static FlowNextUnit flow_next_unit_pass(JSContext *ctx, const Flow *f, int entry
        nothing of its own until they arrive, so where it takes them does not depend on how fast the wire was. An
        idle flow rests before such a point (flow_step's clock-move rung), so its own work brought it past. The person's
        world, paced to real time, never waits here (solver/pending.c's pend_awaited), and its re-execution does not
-       where an act that world took before the answer is next (act_replay_holds_answers). */
-    if (stack_empty && pending_due_owed(f->pending, engine_reply_clock(f)) &&
+       where an act that world took before the answer is next (act_replay_holds_answers). A task on the stack waits so
+       only where it asked for the answer (`land_wait`). */
+    if ((stack_empty || f->land_wait) && pending_due_owed(f->pending, engine_reply_clock(f)) &&
         !act_replay_holds_answers(ctx, (Flow *)f)) {   /* which caches its reading of the path on it */
         nu.arm = NEXT_AWAIT_DUE_REPLY;
         return nu;
@@ -15616,6 +15631,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
     FlowNextUnit nu = flow_next_unit(ctx, f);
     if (nu.arm == NEXT_AGENT) flow_select_agent(ctx, f);
     f->agent_rest = 0;
+    if (nu.arm != NEXT_AWAIT_DUE_REPLY) f->land_wait = 0;
     if (nu.arm == NEXT_AGENT && f->cur_agent != 0) return flow_step_agent(ctx, f);
     const int framed_at_entry = (flow_frame(f) != NULL);
     for (int pass = 0;; pass++) {
