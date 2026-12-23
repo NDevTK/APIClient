@@ -79,7 +79,7 @@ bool css_pending_split(const char *value, char **shorthand, const char **origina
     return true;
 }
 
-bool css_pending_serialize(const char *const *values, unsigned n, char **out)
+bool css_pending_serialize(const char *shorthand, const char *const *values, unsigned n, char **out)
 {
     unsigned i;
     bool any = false, all = true;
@@ -116,8 +116,10 @@ bool css_pending_serialize(const char *const *values, unsigned n, char **out)
         const char *original = NULL;
 
         (void)css_pending_split(values[0], &name, &original);
-        free(name);                  /* the rule wants the ORIGINAL VALUE; the name is the other half */
-        *out = cps_dupn(original, strlen(original));
+        /* The value is of the shorthand it was declared with: `font: var(--f)` leaves `font-variant`, whose longhands
+           are `font`'s too, the empty string. */
+        if (strcmp(name, shorthand) == 0) *out = cps_dupn(original, strlen(original));
+        free(name);
     }
     return true;
 }
