@@ -322,19 +322,18 @@ pub fn counted(n: u64, thing: &str) -> String {
 pub fn parked(p: &ParkedRow) -> Record {
     let sums = |(t, r), s: &apiclient_view::surface::ParkedSearch| (t + s.tried, r + s.reached);
     let (tried, reached) = p.searches.iter().fold((0, 0), sums);
-    let mut said = vec![format!(
+    // What stopped a search that has nothing left to try, first and once however many instances ran it; a policy's
+    // refusal is named by its directive below.
+    let over = p.searches.iter().filter(|s| s.over);
+    let whys: BTreeSet<String> = over
+        .filter(|s| s.why.as_deref() != Some("policy"))
+        .filter_map(|s| plain_words::stopped_search(s, &p.search.sink))
+        .collect();
+    let mut said: Vec<String> = whys.into_iter().collect();
+    said.push(format!(
         "{} tried, {reached} arrived there",
         counted(tried, "payload")
-    )];
-    // What stopped a search that has nothing left to try, once however many instances ran it; a policy's refusal is
-    // named by its directive below.
-    let over = p.searches.iter().filter(|s| s.over);
-    let whys: BTreeSet<&str> = over.filter_map(|s| s.why.as_deref()).collect();
-    said.extend(
-        whys.iter()
-            .filter(|w| **w != "policy")
-            .map(|w| plain_words::stopped(w).to_owned()),
-    );
+    ));
     // Each directive once, however many policies and instances it refused a breakout in.
     let blocks = p.searches.iter().flat_map(|s| &s.policy_blocks);
     let directives: BTreeSet<&str> = blocks.map(|b| b.directive.as_str()).collect();

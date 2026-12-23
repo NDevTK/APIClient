@@ -82,6 +82,9 @@ JSValue listener_act_current_target(JSContext *ctx, JSValueConst fn);
    outermost document. Next diff builds: the rest of the path from the zone's frame-tree record. Absence shows
    as: an act naming a frame path that does not start at the top-level document. */
 char *listener_act_frames(JSContext *ctx);
+/* The same path as the numbers a page holding the outermost window reaches this one by (`w[0][2]`, HTML §7.2.2.2
+   Indexed access on the Window object), which a message act states as `windows`. malloc'd. */
+char *listener_act_windows(JSContext *ctx);
 
 /* An act's `target` locator for element `n` of this realm's document — `#id` for a unique identifier, otherwise
    a tag path from the document element — or NULL where neither names it. malloc'd. */

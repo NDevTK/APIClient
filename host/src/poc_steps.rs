@@ -17,6 +17,8 @@ pub enum Actor {
     Person,
     /// The attacker's page or server.
     Attacker,
+    /// Nobody during the attack: what the browser must already hold.
+    State,
 }
 
 /// One step of a PoC as the person reads it.
@@ -135,7 +137,7 @@ fn unsolved_post(act: &Value) -> Step {
     }
 }
 
-/// An attack step (solver/attack.h): a serve, an open or a post.
+/// An attack step (solver/attack.h): a state, a serve, an open, what a person types or hands over, or a post.
 fn attack_step(step: &Value) -> Step {
     let g = |name: &str| step.get(name).map(text);
     let text = match g("step").as_deref() {
@@ -145,6 +147,34 @@ fn attack_step(step: &Value) -> Step {
             g("url").unwrap_or_default(),
             g("body").unwrap_or_default()
         ),
+        Some("state") => {
+            let by: Vec<&str> = match step.get("by").and_then(Value::as_array) {
+                Some(w) => w.iter().filter_map(Value::as_str).collect(),
+                None => Vec::new(),
+            };
+            let text = format!(
+                "Before: {} must already hold {} ({})",
+                g("source").unwrap_or_default(),
+                g("value").unwrap_or_default(),
+                crate::plain_words::state_setters(&by)
+            );
+            return Step {
+                actor: Actor::State,
+                text,
+            };
+        }
+        Some("type") => {
+            return Step {
+                actor: Actor::Person,
+                text: format!("The text to type is {}", g("text").unwrap_or_default()),
+            };
+        }
+        Some("file") => {
+            return Step {
+                actor: Actor::Person,
+                text: format!("The file holds {}", g("text").unwrap_or_default()),
+            };
+        }
         Some("open") => {
             // attack.h's `serverClaim`: the address has another path than the page the PoC fired in.
             let claim = g("serverClaim").map_or("", |_| ", if the server sends this page there");
@@ -235,10 +265,10 @@ mod tests {
             {"kind":"message","target":"window","type":"message","route":"opener"},
             {"kind":"scroll","target":"document","type":"scroll"},
             {"kind":"input","target":"#q","type":"change"}]"##;
-        let attack = r#"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
+        let attack = r##"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
             {"step":"open","address":"https://v.test/#p"},
             {"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site",
-             "data":{"k":1},"frames":["#f"],"after":1}]"#;
+             "data":{"k":1},"frames":["#f"],"after":1}]"##;
         let s = steps(Some(acts), Some(attack)).unwrap();
         assert_eq!(
             texts(&s),

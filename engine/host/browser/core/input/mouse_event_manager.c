@@ -531,7 +531,7 @@ again:
             if (JS_IsNull(s->target) && kind != ENGINE_POINTER_LEAVE) return ptr_done(ctx, in);
             if ((kind == ENGINE_POINTER_MOVE || kind == ENGINE_POINTER_LEAVE) && !ptr_is_observable(ctx, s)) PTR_LAST();
             ptr_record(ctx, s);
-        } else if (s->listener && kind == ENGINE_POINTER_PRESS && solve_candidate_payload() != NULL) {
+        } else if (s->listener && kind == ENGINE_POINTER_PRESS && solve_click_proves()) {
             /* A proof's click is one a person can perform. An exploring path clicks an element that has no box yet, since
                what its handler reaches is the app's whatever would show it. */
             bool reachable = false;
