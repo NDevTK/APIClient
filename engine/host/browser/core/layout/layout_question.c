@@ -96,6 +96,7 @@ bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const La
         return a->float_box.right == b->float_box.right && layout_example_same(a->float_box.left, b->float_box.left) &&
                layout_example_same(a->float_box.top, b->float_box.top) && layout_example_same(a->float_box.width, b->float_box.width) &&
                layout_example_same(a->float_box.height, b->float_box.height);
+    case LAYOUT_Q_PERCENTAGE_HEIGHT: return a->percentage_height == b->percentage_height;
     case LAYOUT_Q_CB_EXTENT:
     case LAYOUT_Q_BASELINE:
         return a->maybe.has == b->maybe.has && (!a->maybe.has || layout_example_same(a->maybe.px, b->maybe.px));

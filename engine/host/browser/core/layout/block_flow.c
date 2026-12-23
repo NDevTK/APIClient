@@ -31,6 +31,7 @@
 #include "core/layout/flex_item.h"
 #include "core/layout/flex_line.h"
 #include "core/layout/flex_position.h"
+#include "core/layout/percentage_height.h"
 #include "core/layout/float_placement.h"
 #include "core/layout/inline_run_walk.h"
 #include "core/layout/grid_baseline.h"
@@ -3313,6 +3314,7 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_FLOAT_PLACE]      = float_placement_question_run,
     [LAYOUT_Q_CB_EXTENT]        = used_value_cb_question_run,
     [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
+    [LAYOUT_Q_PERCENTAGE_HEIGHT] = percentage_height_question_run,
 };
 
 bool block_flow_drive_deferred(LayoutJobDrive *d)
