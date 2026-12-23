@@ -1340,11 +1340,12 @@ typedef enum { LB_SPAN_NONE = 0, LB_SPAN_PART, LB_SPAN_DONE } LbSpanState;
    its lines, the three walks over them, and where each line is aligned. */
 typedef enum { LB_COST_MEASURE = 0, LB_COST_LINES, LB_COST_ATOMICS, LB_COST_EXTENTS, LB_COST_SPAN, LB_COST_ALIGN, LB_COST_N } LbCost;
 
-/* An inline box a walk over a line is inside: the item it begins at there, `opens` where that is its opening edge, how far its
-   baseline rises above the line's, and `moved` where it or a box around it is translated on the line (CSS 2.2 §9.4.3). */
+/* An inline box a walk over a line is inside: the item it begins at there, `opens` where that is its opening edge, the walk's two
+   counts of items then, how far its baseline rises above the line's, and `moved` where it or a box around it is translated on the
+   line (CSS 2.2 §9.4.3). */
 typedef struct {
     lxb_dom_element_t *el;
-    size_t from;
+    size_t from, some, by_line;
     CssPx  abs;
     bool   opens, moved;
 } LbOpenBox;
@@ -1352,12 +1353,16 @@ typedef struct {
 /* The walk that finds where the boxes on the lines reach, held between two steps of it: its line and item, the line's next baseline
    shift, and the boxes it is inside. Of the open line, how far the text's boxes and the inline boxes reach from its baseline,
    `whole` where the text's reach all of the line box. Then the extremes: of the text, with the first and the last whole line apart,
-   whose tops only descend; and of the inline boxes on each axis, where they pass what the text and the lines reach. */
+   whose tops only descend; and of the inline boxes on each axis, where they pass what the text and the lines reach. `some` and
+   `by_line` count the items that take room (core/layout/text_run.h), and `known` holds larger ones found before: alike lines
+   compare the same lengths. */
 typedef struct {
     LbSpanState state;
     size_t      line, item, shift;
     LbOpenBox  *open;
-    size_t      n, cap;
+    size_t      n, cap, some, by_line;
+    struct { CssPx a, b, out; } known[8];
+    unsigned    next_known;
     lxb_dom_element_t *text_of;   /* whose text was taken last on the line, or NULL */
     LbExtent    text, boxes;
     bool        any_text, any_box, whole;
@@ -3014,10 +3019,27 @@ static void lb_visual_extent(LbFill *f, size_t i, size_t lo, size_t hi, CssPx *l
    boxes. An atomic inline has a place and an extent of its own (core/layout/scrolling_area.c). */
 static bool lb_span_same(CssPx a, CssPx b) { return a.px == b.px && a.env == b.env && a.form == b.form; }
 
-static LbExtent lb_span_wider(LbExtent a, LbExtent b)
+/* css_px_max. The order of two lengths over different facts is named by both, which costs more than all else here. */
+static CssPx lb_span_max(LbSpan *s, CssPx a, CssPx b)
 {
-    a.above = css_px_max(a.above, b.above);
-    a.below = css_px_max(a.below, b.below);
+    const unsigned n = sizeof s->known / sizeof s->known[0];
+    CssPx out;
+
+    if (lb_span_same(a, b)) return a;
+    for (unsigned i = 0; i < n; i++)
+        if (s->known[i].a.form != NULL && lb_span_same(s->known[i].a, a) && lb_span_same(s->known[i].b, b)) return s->known[i].out;
+    out = css_px_max(a, b);
+    s->known[s->next_known].a = a;
+    s->known[s->next_known].b = b;
+    s->known[s->next_known].out = out;
+    s->next_known = (s->next_known + 1) % n;
+    return out;
+}
+
+static LbExtent lb_span_wider(LbSpan *s, LbExtent a, LbExtent b)
+{
+    a.above = lb_span_max(s, a.above, b.above);
+    a.below = lb_span_max(s, a.below, b.below);
     return a;
 }
 
@@ -3029,28 +3051,33 @@ static void lb_span_reach(LbSpan *a, int axis, CssPx lo, CssPx hi)
 }
 
 /* Takes inline box `b`, which ends at item `hi` of the open line, with its closing edge there where `closes`. A box with no area
-   reaches nowhere. On the inline axis one is within its line's own reach but for a negative margin and what hangs past the line. */
+   reaches nowhere. On the inline axis one is within its line's own reach but for a negative margin. */
 static void lb_span_box(LbFill *f, const LbOpenBox *b, size_t hi, bool closes)
 {
     LbSpan *a = &f->span;
     CssPx left, right, lead = css_px(0.0), trail = css_px(0.0), align;
     LbExtent e;
+    bool out;
 
     if (b->moved) return;
-    lb_visual_extent(f, a->line, b->from, hi, &left, &right);
     if (b->opens) lead = used_value_px(b->el, "margin-left");
     if (closes) trail = used_value_px(b->el, "margin-right");
-    if (!(right.px - left.px - lead.px - trail.px > 0.0)) return;
+    out = lead.px < 0.0 || trail.px < 0.0;
+    if (out || a->some == b->some) {
+        if (a->by_line == b->by_line && lead.px == 0.0 && trail.px == 0.0) return;
+        lb_visual_extent(f, a->line, b->from, hi, &left, &right);
+        if (!(right.px - left.px - lead.px - trail.px > 0.0)) return;
+    }
     e.above = css_px_add(css_px_add(css_font_ascent_px(b->el), b->abs),
                          css_px_add(lb_border_px(b->el, "top"), used_value_px(b->el, "padding-top")));
     e.below = css_px_add(css_px_sub(css_font_descent_px(b->el), b->abs),
                          css_px_add(lb_border_px(b->el, "bottom"), used_value_px(b->el, "padding-bottom")));
     if (!(e.above.px + e.below.px > 0.0)) return;
-    if (lead.px < 0.0 || trail.px < 0.0 || left.px < 0.0 || right.px > f->lines[a->line].size.px) {
+    if (out) {
         align = lb_fill_align(f, a->line);
         lb_span_reach(a, 0, css_px_add(align, css_px_add(left, lead)), css_px_add(align, css_px_sub(right, trail)));
     }
-    a->boxes = a->any_box ? lb_span_wider(a->boxes, e) : e;
+    a->boxes = a->any_box ? lb_span_wider(a, a->boxes, e) : e;
     a->any_box = true;
 }
 
@@ -3075,7 +3102,7 @@ static void lb_span_open(LbFill *f, lxb_dom_element_t *el, size_t from, bool ope
         a->open = lexbor_realloc(a->open, a->cap * sizeof *a->open);
         CHECK(a->open != NULL, "out of memory holding the inline boxes a line box walk is inside");
     }
-    a->open[a->n] = (LbOpenBox){ .el = el, .from = from, .abs = css_px(0.0), .opens = opens,
+    a->open[a->n] = (LbOpenBox){ .el = el, .from = from, .some = a->some, .by_line = a->by_line, .abs = css_px(0.0), .opens = opens,
                                  .moved = (a->n != 0 && a->open[a->n - 1].moved) || line_box_inline_is_moved(el) };
     a->n++;
 }
@@ -3093,6 +3120,7 @@ static void lb_span_begin(LbFill *f)
 
     a->state = LB_SPAN_PART;
     a->line = a->item = a->shift = a->n = 0;
+    a->some = a->by_line = 0;
     a->any[0] = a->any[1] = false;
     a->first = a->last = SIZE_MAX;
     a->text_lo = a->text_hi = css_px(0.0);
@@ -3113,7 +3141,8 @@ static void lb_span_line_begin(LbFill *f, const LbLineFacts *facts)
     a->text_of = NULL;
     a->any_text = a->any_box = a->whole = false;
     for (size_t k = 0; k < a->n; k++) {
-        if (a->open[k].from < a->item) a->open[k].from = a->item, a->open[k].opens = false;
+        if (a->open[k].from < a->item)
+            a->open[k].from = a->item, a->open[k].opens = false, a->open[k].some = a->some, a->open[k].by_line = a->by_line;
         if (facts->exists) a->open[k].abs = lb_span_shift(f, facts, a->open[k].el);
     }
 }
@@ -3131,7 +3160,7 @@ static void lb_span_text(LbFill *f, const LbLineFacts *facts, lxb_dom_element_t 
     e = lb_strut_extent(el);
     if (a->n != 0) e = lb_raised(e, a->open[a->n - 1].abs);
     layout_job_line_metrics_charge(1);
-    a->text = a->any_text ? lb_span_wider(a->text, e) : e;
+    a->text = a->any_text ? lb_span_wider(a, a->text, e) : e;
     a->text_of = el;
     a->any_text = true;
     a->whole = lb_span_same(a->text.above, facts->e.above) && lb_span_same(a->text.below, facts->e.below);
@@ -3145,7 +3174,7 @@ static void lb_span_line_end(LbFill *f, const LbLineFacts *facts)
     LbExtent all;
 
     if (a->any_box) {
-        all = a->any_text ? lb_span_wider(a->text, a->boxes) : a->boxes;
+        all = a->any_text ? lb_span_wider(a, a->text, a->boxes) : a->boxes;
         if (!a->any_text || !lb_span_same(all.above, a->text.above) || !lb_span_same(all.below, a->text.below))
             lb_span_reach(a, 1, css_px_sub(base, a->boxes.above), css_px_add(base, a->boxes.below));
     }
@@ -3156,6 +3185,14 @@ static void lb_span_line_end(LbFill *f, const LbLineFacts *facts)
         a->text_lo = css_px_min(a->text_lo, css_px_sub(base, a->text.above));
         a->text_hi = css_px_max(a->text_hi, css_px_add(base, a->text.below));
     }
+}
+
+static void lb_span_count(LbFill *f, size_t j)
+{
+    const TextRunRoom room = text_run_measure_item_room(&f->m, j);
+
+    if (room == TEXT_RUN_ROOM_SOME) f->span.some++;
+    else if (room == TEXT_RUN_ROOM_BY_LINE) f->span.by_line++;
 }
 
 static bool lb_span_steps(LbFill *f)
@@ -3178,14 +3215,17 @@ static bool lb_span_steps(LbFill *f)
             layout_job_line_items_charge(1);
             if (text_run_measure_item_is_text(&f->m, j)) {
                 if (exists) lb_span_text(f, &facts[a->line], el);
+                lb_span_count(f, j);
             } else if (text_run_measure_item_is_forced_break(&f->m, j) || text_run_measure_item_is_break_opportunity(&f->m, j) ||
                        text_run_measure_item_is_atomic(&f->m, j) || text_run_measure_item_is_float(&f->m, j) ||
                        text_run_measure_item_is_placeholder(&f->m, j)) {
-                continue;
+                lb_span_count(f, j);
             } else if (a->n == 0 || a->open[a->n - 1].el != el) {   /* an inline box's items are between its two edges */
                 LB_FILL_COMMIT(f, lb_span_open(f, el, j, true));
                 if (exists) a->open[a->n - 1].abs = lb_span_shift(f, &facts[a->line], el);
+                lb_span_count(f, j);
             } else {
+                lb_span_count(f, j);
                 if (exists) lb_span_box(f, &a->open[a->n - 1], j + 1, true);
                 a->n--;
             }
