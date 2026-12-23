@@ -214,7 +214,7 @@ static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, 
             break;
         }
         if (!h->bounded) return false;
-        h->on_bar = h->x > w.px || h->y > v.px;
+        h->on_bar = h->x > scroll_bars_window_leading_px(doc, false).px + w.px || h->y > v.px;
         if (h->on_bar) h->at = NULL;
     }
     h->plane_of = h->plane = NULL;   /* read again: a style may have been written since the walk last rested */

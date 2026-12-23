@@ -2102,10 +2102,10 @@ static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, u
 
 /* The pseudo-elements that generate boxes from their own style, whose rules css_match_result_pseudo_styled
    records on the originating element's match (css-pseudo-4 §4.1's ::before and ::after, css-lists-3 §3.1's
-   ::marker). */
+   ::marker), and Chrome's ::-webkit-scrollbar, which a bar of a page's own drawing needs a rule for that holds in any state. */
 static const lxb_css_selector_pseudo_element_id_t CSSD_BOXED_PSEUDO[] = {
     LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER,
-    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER,
+    LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, LXB_CSS_SELECTOR_PSEUDO_ELEMENT__WEBKIT_SCROLLBAR,
 };
 
 static bool cssd_pseudo_is_boxed(lxb_css_selector_pseudo_element_id_t id)
@@ -2143,7 +2143,7 @@ typedef struct {
    core/css/css_scope.h's match over a SelectorTree. Absence shows as `@scope { :host { } }` of a shadow tree styling
    nothing. */
 static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sheet, const RuleData *d,
-                               lxb_css_selector_pseudo_element_id_t id, bool keeps, CssdRuleMatch *a)
+                               lxb_css_selector_pseudo_element_id_t id, uint32_t state, bool keeps, CssdRuleMatch *a)
 {
     const CssScope *scope = sheet->view.scope[d->rule];
     lxb_css_selector_specificity_t spec = 0;
@@ -2151,6 +2151,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
     SelectorUndet u = { 0 };
     bool hit;
 
+    selector_match_scrollbar_state(state);
     /* CSS Cascade 6 §3.5.3: a scoped style rule matches an element in scope, with its root as `:scope`, and carries
        §3.1's Scope Proximity. */
     if (scope != NULL)
@@ -2159,6 +2160,7 @@ static void cssd_selector_test(const CssMatchScope *on, const CssAuthorSheet *sh
                               sheet->implicit_scope_root, d->selector, &spec, &proximity, keeps ? &u : NULL) == CSS_SCOPE_HIT;
     else
         hit = selector_match_in(on->node, &on->in, d->selector, id, &spec, keeps ? &u : NULL);
+    selector_match_scrollbar_state(0);
     if (hit && (!a->hit || spec > a->specificity || (spec == a->specificity && proximity < a->proximity))) {
         a->hit = true;
         a->specificity = (uint32_t)spec;
@@ -2214,6 +2216,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
     lxb_css_selector_pseudo_element_id_t pseudo;
     lxb_dom_element_t *origin = cssd_match_origin(subject, &pseudo, &tree_root);
     const bool element = pseudo_element_from(subject) == NULL;
+    const uint32_t state = element ? 0 : pseudo_element_from(subject)->scrollbar_state;
     uint32_t nscopes;
     const CssMatchScope *scopes = css_match_result_scopes(m, &nscopes);
     const uint32_t matched = pseudo_element_anonymous(subject) != NULL ? 0 : nscopes;
@@ -2279,11 +2282,11 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     if (d->pseudo != pseudo) {
                         CssdRuleMatch styled = { 0 };
 
-                        cssd_selector_test(on, sheet, d, d->pseudo, true, &styled);
+                        cssd_selector_test(on, sheet, d, d->pseudo, 0, true, &styled);
                         if (styled.hit || styled.undet.undetermined) css_match_result_pseudo_styled_add(m, d->pseudo);
                         continue;
                     }
-                    cssd_selector_test(on, sheet, d, pseudo, rests, &a);
+                    cssd_selector_test(on, sheet, d, pseudo, state, rests, &a);
                 }
                 /* A resting build keeps Kleene's third answer: the job's step machine forks on the predicate
                    (layout_job_decline) and the build parks at this rule, which the next run tests again with
@@ -2293,6 +2296,7 @@ static bool cssd_match_result_run(CssMatchResult *m, bool rests)
                     goto out;
                 }
                 if (!a.hit) continue;
+                if (!element && pseudo != LXB_CSS_SELECTOR_PSEUDO_ELEMENT__UNDEF) css_match_result_pseudo_styled_add(m, pseudo);
                 /* CSS Conditional 5 §5.4: "Style declarations within the @container rule are filtered by its
                    condition to only match when the container query is true for their element's query
                    container." */
@@ -4631,6 +4635,9 @@ static const struct { const char *name; const char *initial; } CSSD_INITIAL_UNRE
     { "aspect-ratio", "auto" },
     /* Pointer Events 4 §7.1 "The touch-action CSS property", `Initial: auto`; lexbor's registry has none. */
     { "touch-action", "auto" },
+    /* css-scrollbars-1 §2's scrollbar-color and css-overflow-3 §3.3's scrollbar-gutter, each `Initial: auto`; lexbor's registry
+       has neither. */
+    { "scrollbar-color", "auto" }, { "scrollbar-gutter", "auto" },
     /* css-backgrounds-3 §6.1 "Drop Shadows: the box-shadow property" and css-text-decor-4 §4 "Text Shadows: the
        text-shadow property", each `Initial: none`; lexbor's registry carries neither. */
     { "box-shadow", "none" }, { "text-shadow", "none" },
