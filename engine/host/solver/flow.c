@@ -10132,6 +10132,8 @@ Flow *flow_next_to_run(const Flow *incumbent, bool turn, FlowScan why) {
     return flow_pick(share, incumbent && incumbent->at->share == share ? incumbent : NULL, NULL, turn, why);
 }
 
+double flow_turn_margin(const Flow *held) { return held->row ? 0.0 : FLOW_TURN_MARGIN; }
+
 bool flow_turn_yields(const Flow *held, const Flow *rival) {
     return held->row || flow_weight(rival) - flow_weight(held) > FLOW_TURN_MARGIN;
 }

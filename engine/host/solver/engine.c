@@ -13592,8 +13592,8 @@ static int preempt_hook(int kind) {
             "fall, so a credit to its family's reward (flow_credit_emit) or another writer lost its rank-change "
             "raise, or flow_order_key composes a term that moves without a write",
             g_rival_w, flow_weight(g_rival), (long long)g_rival_fam_coord_notch, (long long)flow_family_notch(g_rival));
-    if (cur && g_rival && flow_weight(g_rival) > flow_weight(cur) &&   /* value yield */
-        !(engine_turn_lasts() && !flow_turn_yields(cur, g_rival))) {
+    if (cur && g_rival && flow_weight(g_rival) - flow_weight(cur) >
+                              (engine_turn_lasts() ? flow_turn_margin(cur) : 0.0)) {   /* value yield */
         /* The value yield may fire only on a rank change: a flow picked to run, against which nothing has changed,
            must still be running ("a top-ranked flow runs on at ~zero switch cost"). What can change the answer is
            exactly what is snapshotted at switch-in: the frontier generation (a fork or finish, and an emission, bump
