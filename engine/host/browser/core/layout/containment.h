@@ -41,5 +41,11 @@ bool containment_layout_paint_applies(lxb_dom_element_t *el);
    body elements, propagation of properties from the body element to the initial containing block, the
    viewport, or the canvas background, is disabled." Whether that holds for document `doc`. */
 bool containment_disables_body_propagation(const lxb_dom_node_t *doc);
+/* Whether the root element alone settles it: no style of the body is read then, which where the root is a query container
+   waits for the root's size, and so for the window's bars that the body's `overflow` would be asked for. */
+bool containment_root_disables_body_propagation(const lxb_dom_node_t *doc);
+/* The body element of `doc` whose properties are propagated, NULL where there is none, it has no box, or containment disables
+   it: the one door to the body for a question of the window. */
+lxb_dom_node_t *containment_propagating_body(const lxb_dom_node_t *doc);
 
 #endif
