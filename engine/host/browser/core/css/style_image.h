@@ -1,6 +1,6 @@
 /* The images a document's style names by url, Blink's StyleFetchedImage and ElementStyleResources: css-backgrounds-3 §2.3
  * "Image Sources: the background-image property"'s `<url>` layers and css-lists-3 §3.3 "Image Markers: the list-style-image
- * property"'s, fetched when a style is resolved and drawn by core/paint/box_paint.c.
+ * property"'s, and css-ui-4 §5.1.1's cursor images, fetched when a style is resolved and drawn by core/paint/box_paint.c.
  *
  * A fetch is css-values-4 §4.5.4 "URL Processing Model"'s fetch a style resource, destination "image" and CORS mode
  * "no-cors", which holds the document's load event. When it starts is Chrome 159's, measured: at the style change event
@@ -9,7 +9,7 @@
  * whose `content` is declared; not for `display: none`, its descendants, or a declaration that lost the cascade. One url is asked once
  * for the document's life.
  *
- * Named residual. Not covered: the urls of mask-image, border-image-source, cursor and content, which
+ * Named residual. Not covered: the urls of mask-image, border-image-source and content, which
  * Chrome fetches at the same event. Next: each of those properties as its paint is built. Absence shows as: no request for a mask's image. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_STYLE_IMAGE_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_STYLE_IMAGE_H
