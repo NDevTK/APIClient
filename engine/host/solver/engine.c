@@ -9669,7 +9669,7 @@ static void engine_entry_note(JSContext *ctx, uint64_t hash, const char *act, bo
 
 /* Each entry point finishing flow `f`, whose path an attacker reaches, performed, at the first call of each listener its chain drives under an act,
    noted with the class its path holds of each source the act handed it (concolic_input_class_of). */
-static void engine_entry_paths(JSContext *ctx, const Flow *f) {
+static void engine_entry_paths(JSContext *ctx, Flow *f) {
     DCHECK(flow_running() == f, "an entry point's path was read off a flow whose constraint is not installed");
     if (!attack_reaches(f)) return;
     for (int k = 0; k < f->orphan_chain_n; k++) {

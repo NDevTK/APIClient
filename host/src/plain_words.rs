@@ -149,6 +149,10 @@ pub fn not_asked(differ: &[RequestPart]) -> Option<String> {
 
 /// A state a path assumed that this visit did not have, in a record of `origin`.
 pub fn assumption(a: &Assumption, origin: &str) -> String {
+    // flow.h's FLOW_ORDER_NAME.
+    if a.name.starts_with("the order of events: ") {
+        return "replies, timers and frames come in another order than on this visit".to_owned();
+    }
     let what = source(&a.name, origin);
     match a.kind.as_str() {
         "absent-arm" => format!("a check on {what} goes the other way than on this visit"),

@@ -3289,7 +3289,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
        source's root into the later read, so a later load's request is marked with the attacker's open in its
        acts. Path-wise is exact: forced execution also reaches a request that does not depend on an act on a
        sibling path without it, where `victimAct` reads false. The attacker-host rule below reads `reached` too. */
-    const Flow *gf = flow_running();
+    Flow *gf = flow_running();
     int off_park = door == EPD_REPLY_CHUNK || door == EPD_DOCUMENT_SCRIPT || door == EPD_INJECTED_SCRIPT;
     DCHECK(!gf || off_park || !flow_attacker_acts_only(gf) || (!flow_path_victim_driven(gf) && driven),
            "a path whose only acts are the attacker's own reads as gated, or not as the tool's — the two halves of "

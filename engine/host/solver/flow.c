@@ -3493,6 +3493,13 @@ int flow_priced_log(Flow *f) {
     return set;
 }
 
+int flow_against_env_chosen(Flow *f) {
+    while (f->priced_log.orders < f->env_slots_n &&
+           !strncmp(f->env_slot_names[f->priced_log.orders], FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1))
+        f->priced_log.orders++;
+    return f->priced_log.orders < f->env_slots_n;
+}
+
 /* `f`'s priced lists lost a decision, or took one under those its assumption set covers. */
 static void flow_priced_log_drop(Flow *f) { memset(&f->priced_log, 0, sizeof f->priced_log); }
 

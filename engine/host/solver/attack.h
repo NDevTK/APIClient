@@ -12,8 +12,8 @@ struct Flow;
    path: attack_reaches of a page's own path, and attack_missing of a candidate world, whose delivered sources and
    pins it also asks. */
 /* Whether `f`'s path is one an attacker reaches: no function driven that no act calls, no state taken as present or
-   environment unknown against its example (the priced slots), and nothing else supposed (`path_supposed`). */
-int attack_reaches(const struct Flow *f);
+   environment unknown against its example (the priced slots, an order of events excepted), and nothing else supposed (`path_supposed`). */
+int attack_reaches(struct Flow *f);
 /* One thing a fire rests on that no attacker's page does. `kind`, owned, is
      `state`     browser or application state the world put in place, which no code of this path wrote; `by` is then
                  who else could, CookieSetter bits (core/loader/cookie_jar.h), 0 for nobody known;
@@ -26,7 +26,7 @@ int attack_reaches(const struct Flow *f);
 typedef struct { char *kind, *name; unsigned by; } AttackMissing;
 /* What the running fire in candidate world `f`, whose delivery root is `root`, rests on so, `*n` entries, owned
    (attack_missing_free); 0 of them is a fire its record alone performs. */
-AttackMissing *attack_missing(JSContext *ctx, const struct Flow *f, const char *root, int *n);
+AttackMissing *attack_missing(JSContext *ctx, struct Flow *f, const char *root, int *n);
 void attack_missing_free(AttackMissing *m, int n);
 /* `m` as `[{"kind":..,"name":..[,"by":["sibling-subdomain","plain-http"]]},..]`. */
 void attack_missing_json(JsonBuf *b, const AttackMissing *m, int n);

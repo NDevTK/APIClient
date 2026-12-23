@@ -143,10 +143,10 @@ static bool attack_not_asked(JsonBuf *b, const char *from, const char *to, const
     return true;
 }
 
-int attack_reaches(const Flow *f)
+int attack_reaches(Flow *f)
 {
     DCHECK(f != NULL, "whether an attacker reaches a path was asked of no flow");
-    return act_list_drivable(f) && !f->path_supposed && flow_assumed(f) == 0 && flow_against_env(f) == 0;
+    return act_list_drivable(f) && !f->path_supposed && flow_assumed(f) == 0 && !flow_against_env_chosen(f);
 }
 
 typedef struct { AttackMissing *e; int n; const UrlRecord *opened; JSContext *ctx; } MissingList;
@@ -172,7 +172,7 @@ static void missing_state(void *ud, const char *src, const char *kind, const cha
     if (!strcmp(src, "document.cookie")) m->by = cookie_jar_string_setters(l->ctx, l->opened, read);
 }
 
-AttackMissing *attack_missing(JSContext *ctx, const Flow *f, const char *root, int *n)
+AttackMissing *attack_missing(JSContext *ctx, Flow *f, const char *root, int *n)
 {
     static const char ABSENT[] = "absent-arm";
     const char *answered = document_creation_url(attacker_window_opened(ctx));
@@ -193,14 +193,15 @@ AttackMissing *attack_missing(JSContext *ctx, const Flow *f, const char *root, i
         snprintf(hash, sizeof hash, "%016llx", (unsigned long long)f->orphan_chain[k]);
         (void)missing_push(&l, "caller", hash);
     }
-    /* A decision over state the world put in place is that state's entry, not one of its own. */
+    /* A decision over state the world put in place is that state's entry, and an order is no one's. */
     priced = flow_priced_set(f, &npriced);
     for (int i = 0; i < npriced; i++) {
         char *sep = strchr(priced[i], '\x1f');
 
         CHECK(sep, "attack: a priced decision has no kind");
         *sep = 0;
-        if (strcmp(priced[i], ABSENT) || !concolic_absent_state_delivered(sep + 1))
+        if (strcmp(priced[i], ABSENT) ? strncmp(sep + 1, FLOW_ORDER_NAME, sizeof FLOW_ORDER_NAME - 1) != 0
+                                      : !concolic_absent_state_delivered(sep + 1))
             (void)missing_push(&l, priced[i], sep + 1);
         free(priced[i]);
     }

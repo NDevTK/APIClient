@@ -959,9 +959,10 @@ typedef struct Flow {
     const char **env_slot_names;
     int   env_slots_n;
     /* The path's priced decisions as a set of the assumption log (flow_priced_log), over the first `slots` and `env`
-       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. A cache over the
-       lists, fork-carried with them. */
-    struct { int set, slots, env; } priced_log;
+       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. `orders` is how
+       many of `env_slots`' first are known to be orders (flow_against_env_chosen). A cache over the lists,
+       fork-carried with them. */
+    struct { int set, slots, env, orders; } priced_log;
     /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
        re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
        under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
@@ -2764,6 +2765,13 @@ char **flow_priced_set(const Flow *f, int *n);
 /* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. A call
    adds the ones taken since the last. */
 int    flow_priced_log(Flow *f);
+/* What a priced decision over an order begins its name with (decide.c's dec_priced_name): which of a reply, a timer and a
+   frame comes first is decided by no party and differs between two visits of one page, so any order the event loop
+   allows is a visit's own, and an attack rests on no condition for it. It is priced, since the example's order is explored
+   first. */
+#define FLOW_ORDER_NAME "the order of events: "
+/* Whether some arm of `f`'s path against an environment unknown's example is more than an order. Amortized O(1). */
+int    flow_against_env_chosen(Flow *f);
 /* Visits each of `f`'s priced decisions, each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);
