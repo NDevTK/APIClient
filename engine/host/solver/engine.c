@@ -9885,6 +9885,8 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
 /* The census rows and slot keys of the two drive mints (decide_fork_arrival), each keyed with the body's locator. */
 #define ORPHAN_SEED_WHY  "(a function the page never called was driven — no predicate was asked)"
 #define DRIVE_ROW_WHY    "(the drives of a task boundary were left to a row — no predicate was asked)"
+#define DRIVE_CALL_WHY   "(a drive built its call at a boundary of its own path — no predicate was asked)"
+#define DRIVE_ROW_ITSELF_WHY "(a path with nothing left to run became a drive row — no predicate was asked)"
 #define LISTENER_ACT_WHY "(a person or the attacker acted on a listener's target — no predicate was asked)"
 
 /* The act that runs `fn` as a listener in the running flow's world (core/events/listener_act.h), malloc'd, or NULL. */
@@ -9999,7 +10001,11 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, OrphanCallAt where) {
                "a resumed orphan drive built its call frame while another flow was switched in — the receiver and "
                "arguments would carry that flow's generation");
         hash = f->orphan_chain[f->orphan_claim_at];
-        why = engine_is_listener(ctx, f->orphan_claim_fn) ? LISTENER_ACT_WHY : ORPHAN_SEED_WHY;
+        /* Off any row, under a key of its own: a replay builds the call at the same boundary, where the slot of a
+           row's take would have it wait for that row (engine_drive_recorded). */
+        why = where == ORPHAN_CALL_AT_RECORD                    ? DRIVE_CALL_WHY
+              : engine_is_listener(ctx, f->orphan_claim_fn)     ? LISTENER_ACT_WHY
+                                                                : ORPHAN_SEED_WHY;
         ahead = decide_arrival_taken_ahead(why, orphan_member_key(hash, f->orphan_chain_doc[f->orphan_claim_at]));
         if (where == ORPHAN_CALL_AT_RECORD && ahead) return 0;
         g_orphan_resumes_built++;
@@ -11657,6 +11663,19 @@ static StepUnit engine_row_act(JSContext *ctx, Flow *f);
    that count doubled, and where the path has nothing left to run (`rest`) at any later one. */
 static bool engine_row_due(int64_t now, int64_t last, bool rest) { return rest ? now > last : now >= 2 * last; }
 
+/* Whether the running path, with nothing left to run, becomes the row of the kinds `bits` itself. Its becoming lands an
+   arrival slot, since a later boundary of one path may leave the same kinds to a row: a replay forks here where its
+   record's next row was forked, and is the row where the record says so or holds no row. */
+static bool engine_row_is_itself(int bits)
+{
+    const int self = decide_arrival_slot(DRIVE_ROW_ITSELF_WHY, (uint64_t)bits),
+              left = decide_arrival_slot(DRIVE_ROW_WHY, (uint64_t)bits);
+
+    if (left >= 0 && (self < 0 || left < self)) return false;
+    if (self >= 0 || !decide_path_ahead()) decide_arrival_landed(DRIVE_ROW_ITSELF_WHY, (uint64_t)bits);
+    return true;
+}
+
 /* Leaves the drives the task boundary `f` stands at offers to a drive row (flow.h's `row`): the acts of the listeners
    its world holds, and its uncalled bodies likewise where no outstanding work can run page code (`gate`,
    engine_outstanding_runs_page_code). A path whose page code goes on leaves each kind where its page_units doubled,
@@ -11679,7 +11698,7 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate, bool rest)
         f->row_news_at = f->orphan_news;
     }
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LEAVE_DRIVE_ROW);
-    if (rest && !flow_observed(f) && decide_arrival_recorded(DRIVE_ROW_WHY, (uint64_t)bits) < 0) {
+    if (rest && !flow_observed(f) && engine_row_is_itself(bits)) {
         row = f;
     } else if (decide_fork_arrival(DRIVE_ROW_WHY, (uint64_t)bits, &dblob) == 1) {
         row = f;
@@ -11756,10 +11775,14 @@ static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
    boundary before the one the recording left that row at. */
 static bool engine_drive_recorded(const Flow *f) {
     uint64_t key;
+    int act, seed, call;
 
     if (!f->orphan_want) return false;
     key = orphan_member_key(f->orphan_chain[f->orphan_claim_at], f->orphan_chain_doc[f->orphan_claim_at]);
-    return decide_arrival_held(LISTENER_ACT_WHY, key) || decide_arrival_held(ORPHAN_SEED_WHY, key);
+    act = decide_arrival_held_at(LISTENER_ACT_WHY, key);
+    seed = decide_arrival_held_at(ORPHAN_SEED_WHY, key);
+    call = decide_arrival_held_at(DRIVE_CALL_WHY, key);   /* a chain may name one body twice, this call the first */
+    return (act >= 0 && (call < 0 || act < call)) || (seed >= 0 && (call < 0 || seed < call));
 }
 
 /* A drive of a listener act whose record holds no slot of its act (a replay off its recorded path, a seated search's)
