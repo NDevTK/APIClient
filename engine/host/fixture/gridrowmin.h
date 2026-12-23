@@ -1,11 +1,11 @@
 /* The rows an item's minimum contribution sizes (`gridrowmin`): css-grid-1 §11.5 "Resolve Intrinsic Track Sizes" and §6.6
  * "Automatic Minimum Size of Grid Items" on the block axis, over items of a content height the grid has no room for: a scroll
  * container and one with a `min-height`, whose `1fr` row then fills the grid and no more; one with neither; fixed maxima, edges,
- * definite and percentage heights, spans, and grids of automatic height under a `max-height` or over a `min-height`, against
+ * definite and percentage heights, percentage and calc() minima, spans, and grids of automatic height under a `max-height` or over a `min-height`, against
  * which §11.7 redoes its step. A row is the grid's height; the item's top, height and
- * client width; its first child's height; the grid's scrollHeight; and the used rows; Chrome 159.0.8154.112's. One of
- * test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c defines before
- * including it. */
+ * client width; its first child's height; the grid's scrollHeight; the used rows; and the grid's width, which percentage
+ * minimum widths leave to the container; Chrome 159.0.8154.112's. One of test_forced.c's exploring documents (its TF_DOCS
+ * table). It ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_GRIDROWMIN_H
 #define ENGINE_HOST_FIXTURE_GRIDROWMIN_H
 #ifndef TF_CANVAS_INK
@@ -33,10 +33,15 @@ static const char HTML_GRIDROWMIN[] =
     "-height:50%')+'</div>','<div>'+g(b+d('overflow:auto'),'height:auto;max-height:50%')+'</div>',g('<b class=d><u></u></b>"
     "'+b,'height:auto;max-height:90px;grid:minmax(10px,80px) minmax(5px,200px)/1fr'),g('<b class=d><u></u></b>'+b,'height:a"
     "uto;min-height:40px;max-height:300px;grid:1fr 3fr/1fr'),g(b+d('overflow:auto'),'height:auto;min-height:60px;max-height"
-    ":40px')];var D=document.createElement('div');document.body.appendChild(D);T.forEach(function(t,i){D.innerHTML=t;var e="
-    "D.querySelector('.d'),r=e.getBoundingClientRect(),q=D.getBoundingClientRect(),G=D.querySelector('.g');fetch('/api/grm/"
-    "r'+i+'?v='+[G.offsetHeight,r.top-q.top,e.offsetHeight,e.clientWidth,e.firstElementChild.offsetHeight,G.scrollHeight,ge"
-    "tComputedStyle(G).gridTemplateRows.replace(/ /g,'_')])});"
+    ":40px'),g(b+d('min-height:calc(25% + 20px)')),g(b+d('min-height:calc(25% + 20px)'),'height:auto'),g(b+d('min-height:ca"
+    "lc(100% + 220px)'),'height:auto'),g(b+d('min-height:calc(100% + 130px);overflow:hidden')),g(b+d('box-sizing:border-box"
+    ";min-height:30px;padding:3px;border:1px solid;overflow:hidden'),'height:auto;grid:auto 1fr/1fr'),g(d('min-width:25%','"
+    "<p style=\"width:300px\"></p>')),g(d('min-width:25%','<p style=\"width:300px\"></p>'),'width:min-content'),g(d('min-wi"
+    "dth:calc(25% + 30px)','<p style=\"width:300px\"></p>'),'width:min-content')];var D=document.createElement('div');docum"
+    "ent.body.appendChild(D);T.forEach(function(t,i){D.innerHTML=t;var e=D.querySelector('.d'),r=e.getBoundingClientRect(),"
+    "q=D.getBoundingClientRect(),G=D.querySelector('.g');fetch('/api/grm/r'+i+'?v='+[G.offsetHeight,r.top-q.top,e.offsetHei"
+    "ght,e.clientWidth,e.firstElementChild.offsetHeight,G.scrollHeight,getComputedStyle(G).gridTemplateRows.replace(/ /g,'_"
+    "'),G.offsetWidth])});"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";
