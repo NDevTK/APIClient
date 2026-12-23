@@ -22,10 +22,26 @@ same way would keep all of that. What changes is the memory.
   because they hold no address.
 - So the cost of a world is what it wrote, a fork and a switch cost the same however much it wrote, and no code captures
   anything.
-- Handles are given out per world, in the order the path makes records. A replay therefore gives every record the handle
-  it had, and which other world ran in between is no input.
+- Handles are given out per world, in the order the path makes records, and a world never uses one twice. A replay under the
+  same build therefore gives every record the handle it had, whenever memory was reclaimed and whatever ran in between.
+- The root also holds what every path writes at each step: its clock, its top frame, the ends of its queue and its journal.
 - Worlds share only blocks nobody writes, so several threads can run worlds of one instance, each on its own root. Every
   world keeps its own work clock, so what a path does cannot depend on the thread. The scheduler alone orders the picks.
+
+Four things are not records of a world, and each has its one place:
+
+- **What a content names**: reply bytes, compiled code, parsed markup, style sheets, names, shapes. One store for the
+  instance, written once and found by content, so two worlds that load one script after their fork share it. A park holds the
+  name.
+- **What is derived**: matched styles, boxes, layout, shaped text. An area of its own, never parked and never named by a
+  record. It is charged by the question asked and not by the computing, so a path cannot tell whether an answer still stood.
+- **What the solver learned from other worlds**: an example, a count for a place in the code. A world that reads one takes an
+  input, and it stands in the journal.
+- **The solver's own work on a path**, such as probing an example or printing a value. It runs in a fork that is thrown away,
+  so it takes no handle and leaves no trace.
+
+A handle means nothing outside its world and its build. The panel, the ABI and any memo key on the world and the handle; a
+journal entry, a recipe and a finding name things as `docs/spec/time-travel-resume.md` says, never by handle.
 
 ## 2. What the compiler refuses
 
@@ -50,9 +66,15 @@ same way would keep all of that. What changes is the memory.
 
 ## 4. Reclaiming memory
 
-*Open.* Blocks are counted, so a dropped world frees what only it held. Dead records inside a living world need tracing.
-The proposal: a fork freezes what the world holds, a frozen part is traced once for all worlds that share it, and a world
-traces only what it made since. What is dead in a frozen part stays until the last world above it goes.
+Blocks are counted, so a dropped or parked world frees what only it held. Dead records inside a living world are traced: a world
+traces what it alone holds and takes what it shares as alive.
+
+- When the last other holder of a shared part goes, the part is the remaining world's own again and is traced with the rest.
+  Without this a page's long run would keep every temporary that was alive at one of its forks.
+- Marks lie outside the blocks, or a trace would copy them.
+- Reclaiming is no input: it moves no handle and no charge.
+
+*Open:* how much two long-lived worlds keep alive between them on a real site, and how much a block holds for one live record.
 
 ## 5. What stays
 
@@ -80,7 +102,8 @@ Both are measured against the C engine on the same machine in the same session, 
 | Correct trees | html5lib tree construction and WPT parsing: nothing the C engine passes fails, and every other difference is settled with Chrome |
 | Parsing the saved pages | no more processor time than Lexbor |
 | Property reads, calls and closures in loops | no more than 1.3 times the C interpreter's processor time, unknowns off |
-| 10,000 live worlds that each wrote one attribute | less memory a world than today, and a switch whose cost does not grow with what a world wrote |
+| The writes of real worlds, recorded from the C engine on helix, react.dev and linear, replayed on the heap | less memory a live world than the C engine's on each, and a switch whose cost does not grow with what a world wrote |
+| A loop that forks once a turn, one arm ending, 100,000 turns | flat memory |
 | Parked at every step of a small page and resumed | the same bytes |
 | Two and four threads on independent worlds | the same results as one thread, and at least 1.6 and 2.8 times the work a second |
 | Code | no capture written by hand; `unsafe` only in the heap; lines beside the C they replace |
