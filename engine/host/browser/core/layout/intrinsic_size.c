@@ -517,8 +517,8 @@ typedef struct {
 typedef struct {
     bool answered;
     bool rederive;               /* a paid key's answer, not yet re-derived (intrinsic_size_record_shed) */
-    uint64_t reads;              /* the context reads its own activations made (layout_job_context_taint); an
-                                    answer with none is one no grid row context decided */
+    LayoutCostNode cost;         /* its node (core/layout/layout_cost.h); a flex container's walk has its own two */
+    SizingReads reads;           /* what its own activations asked of the sizing context (core/layout/sizing_context.h) */
     IsMeasure *meas;             /* a run's or a label's measurement while begun and not released; owned */
     IntrinsicInlineSizes sizes;  /* a run's answer, once `answered` */
     lxb_dom_node_t *prev;        /* a stack's last break whose run and child are answered */
@@ -527,23 +527,25 @@ typedef struct {
     IsMenuList *menu;            /* a drop-down box's, while walked and not released; owned */
 } IsHeld;
 
-/* `held` NULL is a paid key: a run's or a label's answer the job had and a shed released, with the context reads
-   its activations made, which serving it re-states. */
+/* `held` NULL is a paid key: a run's or a label's answer the job had and a shed released, with what its activations asked
+   of the sizing context, which serving it re-states. A key has an entry, numbered `v` from 0, for each way that was found. */
 typedef struct IsEntry {
     lxb_dom_element_t *el;          /* the container; NULL is empty, and nothing is removed */
     IsKind kind;
+    unsigned v;
     lxb_dom_node_t *after, *end;    /* the run, for a run entry; NULL for a walk */
     IsHeld *held;                   /* owned */
-    uint64_t paid_reads;
+    LayoutCostNode paid_cost;
+    SizingReads paid_reads;
 } IsEntry;
 
-static size_t is_key_slot(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run, size_t cap)
+static size_t is_key_slot(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run, unsigned v, size_t cap)
 {
     uint64_t h = (uint64_t)(uintptr_t)el * 0x9E3779B97F4A7C15ull;
 
     h ^= (uint64_t)(uintptr_t)run.after * 0xC2B2AE3D27D4EB4Full;
     h ^= (uint64_t)(uintptr_t)run.end * 0x165667B19E3779F9ull;
-    h ^= ((uint64_t)kind + 1u) * 0x27D4EB2F165667C5ull;
+    h ^= ((uint64_t)kind + 1u + ((uint64_t)v << 8)) * 0x27D4EB2F165667C5ull;
     h ^= h >> 31;
     h *= 0xbf58476d1ce4e5b9ull;
     h ^= h >> 29;
@@ -551,12 +553,12 @@ static size_t is_key_slot(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run, 
 }
 
 /* The slot the key occupies, or the empty slot it would be inserted at. */
-static size_t is_key_probe(const IsEntry *tab, size_t cap, lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
+static size_t is_key_probe(const IsEntry *tab, size_t cap, lxb_dom_element_t *el, IsKind kind, BlockFlowRun run, unsigned v)
 {
-    size_t i = is_key_slot(el, kind, run, cap);
+    size_t i = is_key_slot(el, kind, run, v, cap);
 
     while (tab[i].el != NULL &&
-           (tab[i].el != el || tab[i].kind != kind || tab[i].after != run.after || tab[i].end != run.end))
+           (tab[i].el != el || tab[i].kind != kind || tab[i].v != v || tab[i].after != run.after || tab[i].end != run.end))
         i = (i + 1) & (cap - 1);
     return i;
 }
@@ -573,7 +575,7 @@ static void is_record_grow(IntrinsicSizeRecord *r)
         if (r->tab[i].el == NULL) continue;
         run.after = r->tab[i].after;
         run.end = r->tab[i].end;
-        tab[is_key_probe(tab, cap, r->tab[i].el, r->tab[i].kind, run)] = r->tab[i];
+        tab[is_key_probe(tab, cap, r->tab[i].el, r->tab[i].kind, run, r->tab[i].v)] = r->tab[i];
     }
     free(r->tab);
     r->tab = tab;
@@ -677,6 +679,7 @@ void intrinsic_size_record_shed(IntrinsicSizeRecord *r)
         DCHECK(e->held->meas == NULL && e->held->table == NULL,
                "an answered run or label entry still holds the state that computed it — its answer is two numbers");
         e->paid_reads = e->held->reads;
+        e->paid_cost = e->held->cost;
         free(e->held);
         e->held = NULL;
         METRIC_ADD(answers_shed, 1);
@@ -696,79 +699,34 @@ static IsHeld *is_paid_held(IntrinsicSizeRecord *r, size_t i)
     CHECK(h != NULL, "out of memory re-deriving one intrinsic inline size answer");
     h->rederive = true;
     h->reads = r->tab[i].paid_reads;
+    h->cost = r->tab[i].paid_cost;
     r->tab[i].held = h;
-    return h;
-}
-
-/* The answer the job's shared record holds for a run, which every grid row context serves, or NULL. Only a
-   run's answer is shared: it is the pair it holds, where a walk's entry holds a place its reader re-reads. */
-static IsHeld *is_shared_run(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
-{
-    IntrinsicSizeRecord *s = layout_job_intrinsic_sizes_shared();
-    IsHeld *h;
-    size_t i;
-    char nbuf[160];
-
-    if (s == NULL || s->cap == 0 || kind != IS_ENTRY_RUN) return NULL;
-    i = is_key_probe(s->tab, s->cap, el, kind, run);
-    if (s->tab[i].el == NULL) return NULL;
-    h = s->tab[i].held != NULL ? s->tab[i].held : is_paid_held(s, i);
-    DCHECKF((h->answered || h->rederive) && h->reads == 0,
-            "%s: a run answer every grid row context serves was answered %d with %llu context reads during its "
-            "measurement; only an answer no context decided is shared",
-            box_subject(el, nbuf, sizeof nbuf), (int)h->answered, (unsigned long long)h->reads);
     return h;
 }
 
 /* Runs one activation of `h`'s ask, `steps`, and answers the entry when it is done. Only the activation's own context
    reads are the entry's: another question's between two activations decide nothing about it. */
 #define IS_ACTIVATION(h, done, steps) do {                    \
-    LayoutJobReads reads_;                                    \
+    SizingFrame frame_;                                       \
                                                               \
-    layout_job_reads_begin(&reads_, &(h)->reads);             \
+    layout_cost_open((h)->cost);                              \
+    sizing_frame_begin(&frame_, &(h)->reads, false);          \
     (done) = (steps);                                         \
-    layout_job_reads_end(&reads_);                            \
-    if (done) (h)->answered = true;                           \
+    sizing_frame_end(&frame_);                                \
+    layout_cost_close((h)->cost, (done));                     \
+    if (done) {                                               \
+        (h)->answered = true;                                 \
+        layout_cost_read((h)->cost);                          \
+    }                                                         \
 } while (0)
 
-/* A run answer no grid row context decided, held in the job's shared record as well, where every context
-   serves it. A key the shared record holds already is left as it is. */
-static void is_publish(lxb_dom_element_t *el, BlockFlowRun run, const IsHeld *h)
-{
-    IntrinsicSizeRecord *s = layout_job_intrinsic_sizes_shared();
-    LayoutJobCommit commit;
-    IsHeld *copy;
-    size_t i;
-
-    DCHECK(h->answered && s != NULL, "an intrinsic size entry was shared before it was answered, or with no job");
-    if (h->reads != 0) return;
-    if (s->cap != 0 && s->tab[is_key_probe(s->tab, s->cap, el, IS_ENTRY_RUN, run)].el != NULL) return;
-    layout_job_commit_begin(&commit, NULL, NULL);
-    copy = lexbor_calloc(1, sizeof *copy);
-    CHECK(copy != NULL, "out of memory sharing one intrinsic inline size answer");
-    copy->answered = true;
-    copy->reads = h->reads;
-    copy->sizes = h->sizes;
-    if (s->used * 2 >= s->cap) is_record_grow(s);
-    layout_job_commit_end(&commit);
-    i = is_key_probe(s->tab, s->cap, el, IS_ENTRY_RUN, run);
-    s->tab[i].el = el;
-    s->tab[i].kind = IS_ENTRY_RUN;
-    s->tab[i].after = run.after;
-    s->tab[i].end = run.end;
-    s->tab[i].held = copy;
-    s->used++;
-    s->asks++;
-    s->built++;
-}
-
-/* The entry for the key in the current record (the job's own or its grid row context's), created on its first
-   ask; a run answer the job's shared record holds is served when that record has no entry. Serving an answer a
-   context decided counts a context read for the reader. */
+/* The entry for the key as the current sizing context finds it, created on its first ask. A measurement begun in another
+   context goes on here where this one answers what it has asked alike. */
 static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
 {
     IntrinsicSizeRecord *r = layout_job_intrinsic_sizes();
     LayoutJobCommit commit;
+    unsigned v = 0;
     IsHeld *h;
     size_t i;
 
@@ -778,19 +736,19 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
            "is open and no job is entered, and every ask and every reader is made under one "
            "(core/layout/layout_job.h)");
     r->asks++;
-    if (r->cap != 0) {
-        i = is_key_probe(r->tab, r->cap, el, kind, run);
-        if (r->tab[i].el != NULL) {
-            h = r->tab[i].held != NULL ? r->tab[i].held : is_paid_held(r, i);
-            if (h->answered || h->rederive) r->served++;
-            else                            r->resumed++;
-            if ((h->answered || h->rederive) && h->reads != 0) layout_job_context_taint();
-            return h;
+    for (; r->cap != 0; v++) {
+        i = is_key_probe(r->tab, r->cap, el, kind, run, v);
+        if (r->tab[i].el == NULL) break;
+        h = r->tab[i].held;
+        if (!sizing_reads_hold(h == NULL ? r->tab[i].paid_reads : kind == IS_ENTRY_FLEX ? h->walk.reads : h->reads)) continue;
+        if (h == NULL) h = is_paid_held(r, i);
+        if (h->answered || h->rederive) {
+            r->served++;
+            sizing_reads_read(h->reads);
+            layout_cost_read(h->cost);
+        } else {
+            r->resumed++;
         }
-    }
-    h = is_shared_run(el, kind, run);
-    if (h != NULL) {
-        r->served++;
         return h;
     }
     layout_job_commit_begin(&commit, NULL, NULL);
@@ -798,9 +756,11 @@ static IsHeld *is_held_of(lxb_dom_element_t *el, IsKind kind, BlockFlowRun run)
     CHECK(h != NULL, "out of memory holding one intrinsic inline size measurement");
     if (r->used * 2 >= r->cap) is_record_grow(r);
     layout_job_commit_end(&commit);
-    i = is_key_probe(r->tab, r->cap, el, kind, run);
+    if (kind != IS_ENTRY_FLEX) h->cost = layout_cost_new(el);
+    i = is_key_probe(r->tab, r->cap, el, kind, run, v);
     r->tab[i].el = el;
     r->tab[i].kind = kind;
+    r->tab[i].v = v;
     r->tab[i].after = run.after;
     r->tab[i].end = run.end;
     r->tab[i].held = h;
@@ -1127,22 +1087,13 @@ static size_t is_collect_step(IsHeld *h)
     return m->count > before ? m->count - before : 1;
 }
 
-/* Counts a run measurement answered into the current record, and again when another record of its job holds
-   the run answered. */
+/* Counts a run measurement answered, and again when the run was measured before as another context found it. */
 static void is_count_measure(lxb_dom_element_t *el, BlockFlowRun run)
 {
-    const IntrinsicSizeRecord *r = layout_job_intrinsic_sizes(), *o;
-    size_t i, j;
+    const IntrinsicSizeRecord *r = layout_job_intrinsic_sizes();
 
     METRIC_ADD(run_measures, 1);
-    for (i = 0; (o = layout_job_intrinsic_sizes_at(i)) != NULL; i++) {
-        if (o == r || o->cap == 0) continue;
-        j = is_key_probe(o->tab, o->cap, el, IS_ENTRY_RUN, run);
-        if (o->tab[j].el != NULL && (o->tab[j].held == NULL || o->tab[j].held->answered)) {
-            METRIC_ADD(run_measured_again, 1);
-            return;
-        }
-    }
+    if (r->tab[is_key_probe(r->tab, r->cap, el, IS_ENTRY_RUN, run, 1)].el != NULL) METRIC_ADD(run_measured_again, 1);
 }
 
 static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
@@ -1193,6 +1144,7 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
         IS_COMMIT(h, text_run_measure_finish_step(&k->m));
         layout_job_line_items_charge(1);
     }
+    text_run_measure_cost_styles(&k->m);
     h->sizes.min_content = css_px_max(text_run_measure_min_content(&k->m), k->floats.min);
     h->sizes.max_content = css_px_max(text_run_measure_max_content(&k->m), k->floats.rows);
     /* §5.1's answer is two numbers, so the measurement is freed once they are read. */
@@ -1220,7 +1172,6 @@ bool intrinsic_inline_run_sizes_ask(lxb_dom_element_t *el, BlockFlowRun run)
     IS_ACTIVATION(h, done, is_run_steps(el, run, h));
     if (!done) return false;
     is_count_measure(el, run);
-    is_publish(el, run, h);
     return true;
 }
 

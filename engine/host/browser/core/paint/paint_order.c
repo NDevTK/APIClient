@@ -11,6 +11,7 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_transform_matrix.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/replaced_element.h"
@@ -134,6 +135,12 @@ PaintInlineKind paint_order_inline_kind(lxb_dom_element_t *el)
     if (!po_is_inline_level(el)) return PAINT_INLINE_NONE;
     if (replaced_element_of(el).replaced) return PAINT_INLINE_ATOMIC;
     return css_computed_display_is(el, CSS_KEYWORD_INLINE) ? PAINT_INLINE_NON_ATOMIC : PAINT_INLINE_ATOMIC;
+}
+
+bool paint_order_is_inline_context(lxb_dom_element_t *el)
+{
+    return !po_is_root_element(lxb_dom_interface_node(el)) && po_layer_is_positioned(stacking_layer_of(el)) &&
+           css_computed_display_is(el, CSS_KEYWORD_INLINE) && !replaced_element_of(el).replaced;
 }
 
 /* ---- the member lists CSS 2.1 §E.2's steps are stated over ---------------------------------------------------- */
@@ -342,7 +349,7 @@ static bool po_takes_step_2(lxb_dom_element_t *ce)
             "the cells it spans (CSS 2.1 §17.5.1), which is not built. Build the four intermediate layers' "
             "geometry (box_paint.h's residual), then this box's offer of it at its own layer",
             box_subject(ce, nbuf, sizeof nbuf));
-    return !po_is_inline_level(ce);
+    return !po_is_inline_level(ce) && !paint_order_is_inline_context(ce);
 }
 
 /* CSS 2.1 §E.2's step 7, for ONE of the boxes step 7 names: "If the element is a block-level replaced element, then:
@@ -442,7 +449,8 @@ static bool po_blends(lxb_dom_element_t *el)
     return !css_computed_keyword_is(el, "mix-blend-mode", CSS_KEYWORD_NORMAL);
 }
 
-/* Whether stacking context `ce` is painted as one image before it meets what is under it: css-color-4 §3.3's opacity,
+/* Whether stacking context `ce` is painted as one image before it meets what is under it: a transform that lays it on a plane
+   of its own (css-transforms-1 §2), css-color-4 §3.3's opacity,
    css-masking-1's masks and clipping paths, filter-effects-1's filters, compositing-1 §3.4.1 "The mix-blend-mode property",
    and one of its `members` that blends, which "must blend with all the underlying content of the stacking context that that
    element belongs to" (§3.2 "Behavior specific to HTML") and nothing below it. The root's group is the canvas itself. */
@@ -450,7 +458,7 @@ static bool po_context_groups(lxb_dom_element_t *ce, const PoList *members)
 {
     size_t i;
 
-    if (css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce) || !css_computed_clip_path_is_none(ce) ||
+    if (css_transform_paints_apart(ce) || css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce) || !css_computed_clip_path_is_none(ce) ||
         !css_computed_filter_is_none(ce, "filter") || !css_computed_filter_is_none(ce, "backdrop-filter") || po_blends(ce))
         return true;
     if (po_is_root_element(lxb_dom_interface_node(ce))) return false;
@@ -789,9 +797,9 @@ bool paint_order_next(PaintOrderCursor *c, PaintStep *step, lxb_dom_element_t **
                in-flow, non-positioned, block-level descendants in tree order:" their content. An inline-block's
                pseudo-context takes step 7: it is a block container with line boxes of its own, not an inline
                element. */
-            if (paint_order_inline_kind(ce) == PAINT_INLINE_NON_ATOMIC) {
-                po_list_free(&f->blocks);
-                f->phase = PO_CTX_OUTLINES;
+            if (!f->self && paint_order_is_inline_context(ce)) {
+                /* The blocks it is broken around are its descendants, whose content follows. */
+                f->self = true;
                 *step = PAINT_STEP_INLINE_LINE_BOXES;
                 *el = ce;
                 return true;

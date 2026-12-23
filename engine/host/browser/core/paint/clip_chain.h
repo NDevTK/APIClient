@@ -17,6 +17,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/dom/element_view.h"
 
 struct LayoutJobDrive;
 
@@ -45,17 +46,22 @@ typedef struct {
     CssPx rect[4];
     ClipRRect *rounded;
     size_t rounded_n;
+    bool       parts;     /* it is cut by a box that a scroll of the window moves and `el` is not moved by, or the reverse */
 } ClipRegion;
 
 /* After clip_chain_ask answered true in this activation: the intersection of the chain's clipping regions into `out`,
    which the caller frees (clip_region_free), read for `asker` (the caller's site, as core/dom/element_view.h's served
-   read names it). False, with nothing to free, where no box on the chain clips. */
-bool clip_chain_region(lxb_dom_element_t *el, ClipChain which, ClipRegion *out, const char *asker);
+   read names it), in the coordinates of `frame`, where the clips above the frame's root are not `el`'s: they clip the frame's
+   own image. False, with nothing to free, where no box on the chain clips. */
+bool clip_chain_region(const ElementViewFrame *frame, lxb_dom_element_t *el, ClipChain which, ClipRegion *out,
+                       const char *asker);
 void clip_region_free(ClipRegion *region);
 
 /* Whether the client point (x, y) is inside `r`: a rectangle holds its top and left edges and not its bottom and right
    ones, so two abutting boxes do not both contain a point on their shared edge; a corner holds its curve. Decided on
    the lengths' examples. */
 bool clip_rrect_contains(const ClipRRect *r, double x, double y);
+/* Whether `r`'s rectangle, within `clip`'s where one is given, has an area; the corners' curves take none away. */
+bool clip_rrect_has_area(const ClipRRect *r, const ClipRRect *clip);
 
 #endif

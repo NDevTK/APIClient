@@ -145,8 +145,7 @@ static bool fx_stretched_now(lxb_dom_element_t *container, lxb_dom_element_t *it
 {
     if (!fx_is_stretched(container, item, vertical)) return false;
     if (!flex_container_is_multi_line(container)) return true;
-    layout_job_context_taint();
-    return !layout_job_flex_lines_sizing(container);
+    return !sizing_context_has(container);
 }
 
 /* css-flexbox-1 §9.4 "Cross Size Determination"' step 8 for a single-line container's line (multi-line:

@@ -547,10 +547,9 @@ METRIC(shared_kib, "sharedKiB", GAUGE, "KiB", AGENT, "solver/cold.c", INT)
    35.8 minutes (solver/engine.h's `step_us`; engine.c asserts the width). */
 METRIC(steps, "steps", LIFETIME, "step", PROCESS, "solver/engine.c", INT)
 METRIC(step_us, "stepUs", LIFETIME, "us", PROCESS, "solver/engine.c", INT)
-/* …and the engine work those turns retired, the sum of the aging charges, beside every unit the
-   instance banked. `stepWork / steps` against @QUANTUM's `sliceWork` says whether the loop is
-   slice-bound, the same on every host; `stepUs` prices it on this one. `stepWork <= serviceWork`
-   is asserted at engine_step_unit_runs. */
+/* …and solver/engine.h's two accounts of them: `stepWork` is what those turns' paths retired, `serviceWork` what the
+   instance was served. `serviceWork / steps` against @QUANTUM's `sliceWork` says whether the loop is slice-bound, the same on
+   every host; `stepUs` prices it on this one. */
 METRIC(step_work, "stepWork", LIFETIME, "unit", PROCESS, "solver/engine.c", INT)
 METRIC(service_work, "serviceWork", LIFETIME, "unit", PROCESS, "solver/engine.c", INT)
 /* …and the work residency caused (a sale's scoped collections, a whole-heap one only RAM pressure owed, and the
@@ -662,6 +661,10 @@ METRIC(tw_string_domain_spans, "twStringDomainSpans", LIFETIME, "span", PROCESS,
 METRIC(tw_string_domain_words, "twStringDomainWords", LIFETIME, "word", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_string_domain_us, "twStringDomainUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_canvas_raster_input, "twCanvasRasterInput", LIFETIME, "pixel", PROCESS, "core/timing/thread_work.c", INT)
+/* …and the boxes a hit test read off a standing layout, with its walk's own CPU. */
+METRIC(tw_box_read_spans, "twBoxReadSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
+METRIC(tw_box_read_input, "twBoxReadInput", LIFETIME, "box", PROCESS, "core/timing/thread_work.c", INT)
+METRIC(tw_box_read_us, "twBoxReadUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
 /* …and the rule text a style sheet's CSSOM build made objects of, a rule counting as
    THREAD_WORK_CSSOM_BYTES_PER_RULE bytes, with its spans' own CPU. */
 METRIC(tw_sheet_emit_spans, "twSheetEmitSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)

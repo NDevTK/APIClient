@@ -17,11 +17,15 @@
 #include "core/events/event_target.h"
 #include "core/events/listener_act.h"
 #include "core/frame/window_proxy.h"
+#include "core/html/activation_address.h"
 #include "core/html/html_form.h"
+#include "core/html/html_iframe.h"
 #include "core/html/input_checkedness.h"
 #include "core/html/input_value.h"
 #include "core/json_buf.h"
 #include "core/timing/thread_work.h"
+#include "solver/attacker_window.h"
+#include "solver/compose.h"
 #include "solver/reclaim.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -170,6 +174,75 @@ static bool typing_type(const char *type)
     return !strcmp(type, "input") || !strcmp(type, "keyup") || !strcmp(type, "change");
 }
 
+char *listener_act_frames(JSContext *ctx)
+{
+    JSValue cur = JS_DupValue(ctx, document_window_proxy(ctx)), parent;
+    char *frames = reclaim_strdup("");
+
+    CHECK(frames != NULL, "listener act: OOM spelling a frame path");
+    while (window_proxy_is(parent = window_proxy_parent_navigable(ctx, cur)) && !window_proxy_is_remote(parent)) {
+        JSValue container = window_proxy_container(ctx, cur);
+        lxb_dom_node_t *held = node_of(container);
+        char *loc = held ? listener_act_target_locator(window_proxy_realm(ctx, parent), held) : NULL;
+        char *next = composef("\"%s\"%s%s", loc ? loc : "", *frames ? "," : "", frames);
+
+        CHECK(next != NULL, "listener act: OOM spelling a frame path");
+        free(loc);
+        free(frames);
+        frames = next;
+        JS_FreeValue(ctx, container);
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, parent);
+    JS_FreeValue(ctx, cur);
+    return frames;
+}
+
+/* The place of the navigable `ud` holds among its parent document's children. */
+typedef struct { JSValueConst nav; int at; } ChildPlace;
+static bool child_place_visit(JSContext *ctx, JSValueConst nav, void *ud)
+{
+    ChildPlace *p = ud;
+
+    (void)ctx;
+    if (JS_VALUE_GET_PTR(nav) == JS_VALUE_GET_PTR(p->nav)) return true;
+    p->at++;
+    return false;
+}
+
+char *listener_act_windows(JSContext *ctx)
+{
+    JSValue cur = JS_DupValue(ctx, document_window_proxy(ctx)), parent;
+    char *out = reclaim_strdup("");
+
+    CHECK(out != NULL, "listener act: OOM spelling a window path");
+    while (window_proxy_is(parent = window_proxy_parent_navigable(ctx, cur)) && !window_proxy_is_remote(parent)) {
+        ChildPlace p = { cur, 0 };
+        char *next;
+
+        iframe_each_child_navigable(window_proxy_realm(ctx, parent), child_place_visit, &p);
+        next = composef("%d%s%s", p.at, *out ? "," : "", out);
+        CHECK(next != NULL, "listener act: OOM spelling a window path");
+        free(out);
+        out = next;
+        JS_FreeValue(ctx, cur);
+        cur = parent;
+    }
+    JS_FreeValue(ctx, parent);
+    JS_FreeValue(ctx, cur);
+    return out;
+}
+
+/* The `,"frames":[…]` member of an act in this realm's document: nothing for one no local document frames. */
+static void act_frames(JsonBuf *b, JSContext *ctx)
+{
+    char *frames = listener_act_frames(ctx);
+
+    if (*frames) json_buf_printf(b, ",\"frames\":[%s]", frames);
+    free(frames);
+}
+
 /* An act's envelope, whose `handler` is the listener's name, or an inline handler's text. */
 static char *act_json(JSContext *ctx, JSValueConst fn, const char *kind, const char *type, const char *target)
 {
@@ -178,6 +251,7 @@ static char *act_json(JSContext *ctx, JSValueConst fn, const char *kind, const c
 
     if (!name) name = event_target_handler_text(ctx, fn);
     json_buf_printf(&b, "{\"kind\":\"%s\",\"target\":\"%s\",\"type\":\"%s\"", kind, target, type);
+    act_frames(&b, ctx);
     if (name) {
         json_buf_raw(&b, ",\"handler\":");
         json_buf_str(&b, name);
@@ -301,7 +375,7 @@ static char *window_act(JSContext *ctx, JSValueConst fn, const char *type)
     /* §9.3.3's `message` on the Window is caused by another document's postMessage, so it is an act when
        an attacker document holds this window: as its opener, unless the document's Cross-Origin-Opener-
        Policy severs a cross-origin opener (every value but `unsafe-none`, HTML §7.1.3), or as its parent,
-       where the response lets a cross-origin document embed it (document_message_routes). Its data and origin
+       where the response lets a cross-origin document embed it (attacker_window_routes). Its data and origin
        are the event argument's, which the PoC composition does not solve yet, so solve.c refuses a fire
        verified under one (`firedUnderUnsolvedAct`) and states the act on the parked search. */
     if (!act && !strcmp(type, "message")) {
@@ -309,17 +383,25 @@ static char *window_act(JSContext *ctx, JSValueConst fn, const char *type)
         bool frame, opener;
         const char *route;
 
-        document_message_routes(ctx, &frame, &opener);
+        attacker_window_routes(ctx, &frame, &opener);
         route = opener ? "\"route\":\"opener\""
                 : frame ? "\"route\":\"frame\""
                 : "\"route\":\"none\",\"routeRefused\":\"Cross-Origin-Opener-Policy and the response's "
                   "framing policy\"";
-        size_t n = (name ? strlen(name) : 0) + strlen(route) + 96;
+        JsonBuf b = { 0 };
 
-        act = lexbor_malloc(n);
+        json_buf_printf(&b, "{\"kind\":\"message\",\"target\":\"window\",\"type\":\"message\",%s", route);
+        act_frames(&b, ctx);
+        {
+            char *windows = listener_act_windows(ctx);
+
+            if (*windows) json_buf_printf(&b, ",\"windows\":[%s]", windows);
+            free(windows);
+        }
+        if (name) json_buf_printf(&b, ",\"handler\":\"%s\"", name);
+        json_buf_raw(&b, "}");
+        act = json_buf_take(&b);
         CHECK(act, "listener act: OOM spelling an act");
-        snprintf(act, n, "{\"kind\":\"message\",\"target\":\"window\",\"type\":\"message\",%s%s%s%s}",
-                 route, name ? ",\"handler\":\"" : "", name ? name : "", name ? "\"" : "");
         free(name);
     }
     return act;
@@ -408,6 +490,7 @@ struct ListenerActWalk {
     char *act, *key;
     bool compiles;             /* the walk stops at a handler to compile, rather than passing it */
     char *compile_type;        /* its type, where it stopped at one */
+    bool activates;            /* it stopped at an element to click for its activation behaviour */
 };
 
 static bool act_walk_visit(void *arg, const char *type, JSValueConst cb)
@@ -472,6 +555,26 @@ JSContext *listener_act_walk_realm(const ListenerActWalk *w) { return w->ctx; }
 
 bool listener_act_walk_done(const ListenerActWalk *w) { return w->done; }
 
+/* A person's click on `u` for its activation behaviour alone, where the attacker writes the address it navigates to. */
+static bool act_walk_activation(ListenerActWalk *w, lxb_dom_node_t *u)
+{
+    char *loc, *act, *key;
+
+    if (!w->compiles || u->type != LXB_DOM_NODE_TYPE_ELEMENT ||
+        !activation_address_is_attackers(w->ctx, lxb_dom_interface_element(u)) || !(loc = node_locator(w->ctx, u, w->doc)))
+        return false;
+    act = click_key(loc);
+    key = click_key(loc);
+    free(loc);
+    if (w->skip(w->arg, JS_UNDEFINED, act, key)) { free(act); free(key); return false; }
+    w->fn = node_wrap(w->ctx, u);
+    CHECK(!JS_IsException(w->fn), "listener act: OOM wrapping an element to click");
+    w->act = act;
+    w->key = key;
+    w->activates = true;
+    return true;
+}
+
 static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
                           bool (*skip)(void *arg, JSValueConst fn, const char *act, const char *key), void *arg,
                           JSValue *fn, char **key, char **act)
@@ -496,6 +599,7 @@ static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
         w->u = u;
         w->read++;
         if (JS_IsObject(wrap)) found = event_target_listeners_each(w->ctx, target = wrap, act_walk_visit, w);
+        if (!found) found = act_walk_activation(w, u);
     }
     if (!found && w->next) {
         thread_work_charge(THREAD_WORK_DOM_WALK, w->read);
@@ -522,7 +626,7 @@ static int walk_step_read(ListenerActWalk *w, uint64_t nodes,
     *act = w->act;
     w->fn = JS_UNDEFINED;
     w->key = w->act = NULL;
-    return found;
+    return w->activates ? LISTENER_ACT_ACTIVATE : found;
 }
 
 void listener_act_walk_free(ListenerActWalk *w)
@@ -647,4 +751,12 @@ char *listener_act_target_locator(JSContext *ctx, lxb_dom_node_t *n)
     loc = target_locator_read(ctx, n);
     thread_work_analysis_end(&span);
     return loc;
+}
+
+char *listener_act_click(JSContext *ctx, lxb_dom_node_t *n)
+{
+    char *loc = listener_act_target_locator(ctx, n), *act = loc ? click_key(loc) : NULL;
+
+    free(loc);
+    return act;
 }

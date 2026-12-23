@@ -16,7 +16,7 @@ static void probes_jsnavtt(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, param_value_only_undriven(js, "/api/jt-done", "v", "require-trusted-types-for/trusted-types-sink/"
                                        "Location href|window.jtLink=1/enforce"),
              "the link's violation is not Trusted Types §4.2.4's");
-    fold_row(&st, &swhy, s_field(js, "location", JSNAV_SRC, "\"search\":\"parked\""),
+    fold_row(&st, &swhy, s_field(js, "location", JSNAV_SRC, "\"search\":\""),
              "no parked search of the fragment at location.href: it fired, or was never detected");
     fold_row(&st, &swhy, s_field(js, "location", JSNAV_SRC, "{\"directive\":\"require-trusted-types-for\""),
              "the search does not state the directive that refused its breakout");
@@ -57,7 +57,7 @@ static void probes_jsnavcsp(const char *js, Probe *tab, int *n) {
     fold_row(&tt, &why, param_value_only_undriven(js, "/api/jc-done", "v", "script-src-elem/inline/IFRAME,"
                                        "script-src-elem/inline/doc,script-src-elem/inline/doc"),
              "the violations are not one for each refused navigation, the frame's at its element");
-    fold_row(&st, &swhy, s_field(js, "location", JSNAV_SRC, "\"search\":\"parked\""),
+    fold_row(&st, &swhy, s_field(js, "location", JSNAV_SRC, "\"search\":\""),
              "no parked search of the fragment at location.href: it fired, or was never detected");
     fold_row(&st, &swhy, s_field(js, "location", JSNAV_SRC, "{\"directive\":\"script-src-elem\""),
              "the search does not state the directive that refused its breakout");

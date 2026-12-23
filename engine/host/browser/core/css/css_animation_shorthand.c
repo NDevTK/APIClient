@@ -99,7 +99,7 @@ static bool span_name(const char *w, size_t n)
 static bool span_number(const char *w, size_t n, double *v) { return css_shorthand_number(w, n, v); }
 
 /* One component as an item of longhand `idx`, serialized: a keyword in lowercase, a `<keyframes-name>` and an
-   iteration count as written, a `<time>` and an `<easing-function>` as their components serialize them. OWNED;
+   iteration count as written, a math function, a `<time>` and an `<easing-function>` as their components serialize them. OWNED;
    NULL where the longhand's item grammar refuses the component. */
 static char *an_item(int idx, const char *w, size_t n)
 {
@@ -113,7 +113,8 @@ static char *an_item(int idx, const char *w, size_t n)
     case AN_DELAY:    return css_time_value_specified(w, n, false);
     case AN_COUNT:
         if (span_is(w, n, "infinite")) return an_strndup("infinite", 8);
-        return span_number(w, n, &v) && v >= 0 ? an_strndup(w, n) : NULL;
+        if (span_number(w, n, &v)) return v >= 0 ? an_strndup(w, n) : NULL;
+        return css_math_specified_serialize(w, n, LXB_CSS_MATH_PRODUCTION_NUMBER, LXB_CSS_NUMBER_FORM_CSSOM);
     case AN_DIRECTION:
     case AN_FILL:
     case AN_PLAY:
@@ -289,6 +290,17 @@ const char *css_animation_shorthand_initial(const char *longhand)
     return idx < 0 ? NULL : AN_INITIAL[idx];
 }
 
+/* CSS Animations 1 §4.4 "The animation-iteration-count property"'s computed item, OWNED: a math function's number within
+   `<number [0,∞]>`, anything else as specified. */
+static char *an_count_computed(const CssMathResolver *res, const char *item)
+{
+    CssMathValue v;
+
+    if (strchr(item, '(') == NULL) return an_strndup(item, strlen(item));
+    if (!css_math_eval(item, strlen(item), res, LXB_CSS_MATH_PRODUCTION_NUMBER, &v)) return an_strndup("1", 1);
+    return css_length_serialize_number(v.num.px > 0.0 ? v.num.px : 0.0, "");
+}
+
 char *css_animation_shorthand_computed(const CssMathResolver *res, const char *longhand, char *specified)
 {
     int idx = an_index(longhand);
@@ -298,13 +310,14 @@ char *css_animation_shorthand_computed(const CssMathResolver *res, const char *l
 
     DCHECK(idx >= 0, "a CSS Animations computed value was asked for a name that is none of them");
     DCHECK(specified != NULL, "a CSS Animations longhand reached its computed value with no specified value");
-    if (idx != AN_DURATION && idx != AN_DELAY && idx != AN_TIMING) return specified;
+    if (idx != AN_DURATION && idx != AN_DELAY && idx != AN_TIMING && idx != AN_COUNT) return specified;
     n = css_comma_list_items(specified, &items);
     DCHECK(n > 0, "a specified animation list held no item — §4's grammar admits no empty list");
     buf_add(&b, "");
     for (i = 0; i < n; i++) {
         /* The durations and delays "list, each item a duration", in seconds; the easing functions computed. */
         char *t = idx == AN_TIMING ? css_easing_function_computed(res, items[i])
+                : idx == AN_COUNT ? an_count_computed(res, items[i])
                 : css_length_serialize_number(css_time_value_computed_s(res, items[i], idx == AN_DURATION), "s");
 
         if (i) buf_add(&b, ", ");

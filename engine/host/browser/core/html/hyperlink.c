@@ -462,7 +462,7 @@ enter:
         /* An href holding no example has its holes' string domains propose first, and the behavior is entered again.
            Then its arrival at the solver's URL sink, whose vector is a `javascript:` URL: asked whatever the taint,
            since a candidate's href is concrete. */
-        if (document_address_propose(hrefv, proposed) || solve_url_sink(ctx, hrefv)) {
+        if (document_address_propose(hrefv, proposed) || solve_url_sink_of(ctx, hrefv, solve_write_site_of(ctx, lxb_dom_interface_element(node_of(el)), "href"))) {
             JS_FreeValue(ctx, hrefv);
             return JS_STEP_YIELD;
         }
@@ -573,6 +573,7 @@ out:
 /* Declared once per agent, installed per realm. */
 static int g_hl_set[HL_N];
 static int g_hl_tostring = -1;
+static int g_a_text_get = -1, g_a_text_set = -1;   /* HTML §4.5.1 The a element's `text` */
 
 void hyperlink_declare(JSContext *ctx)
 {
@@ -581,6 +582,8 @@ void hyperlink_declare(JSContext *ctx)
         g_hl_set[i] = HL_M[i].readonly ? -1
                                        : idl_setter_id(ctx, IDL_USVSTRING, false, js_link_set, HL_M[i].member);
     g_hl_tostring = idl_method_id(ctx, NULL, 0, js_link_tostring, 0);
+    g_a_text_get = node_text_content_getter_id(ctx);
+    g_a_text_set = node_text_replace_setter_id(ctx);
     hyperlink_download_declare(ctx);
 }
 
@@ -590,7 +593,7 @@ void hyperlink_free(void)
 
     DCHECK(g_hl_tostring >= 0, "§4.6.3 was released in an agent that never declared it");
     for (i = 0; i < HL_N; i++) g_hl_set[i] = -1;
-    g_hl_tostring = -1;
+    g_hl_tostring = g_a_text_get = g_a_text_set = -1;
     hyperlink_download_free();
 }
 
@@ -602,4 +605,10 @@ void hyperlink_install(JSContext *ctx, JSValueConst proto)
     for (i = 0; i < HL_N; i++)
         idl_install_accessor(ctx, proto, HL_M[i].name, js_link_get, HL_M[i].member, g_hl_set[i]);
     idl_install_method(ctx, proto, "toString", g_hl_tostring);
+}
+
+void hyperlink_install_text(JSContext *ctx, JSValueConst anchor_proto)
+{
+    DCHECK(g_a_text_get >= 0, "HTMLAnchorElement's `text` was installed before it was declared");
+    idl_install_accessor_step(ctx, anchor_proto, "text", g_a_text_get, g_a_text_set);
 }

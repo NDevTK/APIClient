@@ -25,6 +25,8 @@
    - BF_BOX and BF_WALK, the stack of children its body asks for: the baseline pass plus one.
    - GRID_AXIS: the axis, constraint and emptiness (grid_track.c's gt_code).
    - CONTENT_BOX and CB_EXTENT: 1 for the width and 2 for the height, which for CB_EXTENT may be indefinite.
+   - SCROLLING_AREA: the axis, and whether the box is the viewport, which its document element names (scrolling_area.c's
+     sa_code).
    - TABLE_WIDTHS and TABLE_HEIGHTS: 1 with the size a flex or grid container assigns and 2 without it, of a table
      named by core/layout/table_box.h's `table_ref_key`. */
 #define LAYOUT_QUESTIONS(X) \
@@ -47,7 +49,8 @@
     X(LAYOUT_Q_FLOAT_PLACE, "CSS 2.2 §9.5.1 \"Positioning the float: the float property\"' margin box of one float") \
     X(LAYOUT_Q_CB_EXTENT, "CSS 2.1 §10.1 \"Definition of 'containing block'\"' extent of a containing block") \
     X(LAYOUT_Q_PERCENTAGE_HEIGHT, "css-flexbox-1 §9.8 \"Definite and Indefinite Sizes\"' percentages below an item") \
-    X(LAYOUT_Q_BASELINE, "css-align-3 §9.1 \"Determining the Baselines of a Box\"' first baseline of a container")
+    X(LAYOUT_Q_BASELINE, "css-align-3 §9.1 \"Determining the Baselines of a Box\"' first baseline of a container") \
+    X(LAYOUT_Q_SCROLLING_AREA, "CSSOM VIEW §2 \"Terminology\"' scrolling area extent on one axis")
 
 #define LAYOUT_QUESTION_ENUM(id, label) id,
 #define LAYOUT_QUESTION_LABEL(id, label) label,

@@ -57,43 +57,6 @@
  * RETIREMENT: this record goes when `box_paint_step` appends a mark for CSS 2.1 §E.2's step 1
  * second item.
  *
- * NAMED RESIDUAL — THE TWO STEPS THAT STILL APPEND NOTHING, AND THE TWO DIFFERENT THINGS THEY WANT.
- * WHAT IS NOT COVERED: `PAINT_STEP_TABLE_BORDERS` and `PAINT_STEP_INLINE_LINE_BOXES` are each counted as an
- * offer and append nothing, and the two are not waiting on the same thing.
- * THIS RECORD USED TO NAME A THIRD, `PAINT_STEP_REPLACED_CONTENT`, and to say it wanted a VOCABULARY — that
- * CSS 2.1 §E.2's step 7.1 was a SURFACE rather than a mark and core/paint/display_list.h had no kind for it.
- * The kind exists and that step now appends through `bp_replaced_content`, which is the same producer step
- * 7.2.1's item 4 third arm reaches.
- * `PAINT_STEP_INLINE_LINE_BOXES` wants neither a mark nor an
- * enumeration any more, and THIS SENTENCE USED TO SAY IT WANTED THE ENUMERATION core/paint/paint_order.h's
- * residual (c) NAMES: step 6's sub-list is the same step 7.2.1 `bp_step_7_2_1` now performs, so the sequence
- * exists and the gap moved. What it wants is an ENTRY INTO that walk for a box that is ON a line rather than
- * one that establishes the lines — the establishing container, the `BlockFlowRun` this box's items are in and
- * that container's content box origin, which is the triple `bp_line_boxes` derives for a block and which
- * core/layout/line_box.h's `line_box_inline_fragments` already finds for an inline box in its own first step. `PAINT_STEP_TABLE_BORDERS` wants neither: the BORDER mark exists
- * and this file lays it for CSS 2.1 §E.2's step 2 and step 4 BLOCK arms. What that item wants is an
- * ENUMERATION — its text is "all table borders (in tree order for separated borders)" and paint_order.h offers
- * it ONCE carrying the table element, so the boxes whose borders it covers are not named and painting the
- * table's own border at that offer would lay one box's ink where CSS 2.1 §E.2 asks for every box's.
- * AND THE STYLE THIS FILE READS IS THE ELEMENT'S OWN, WHICH IS THE OTHER HALF OF WHY ITEM 7 IS NOT THIS DIFF.
- * `bp_border_style` reads `border-<side>-style` off the box, and for a table or a cell under CSS 2.1 §17.6.2
- * "The collapsing border model" the style that WON at an edge is that model's answer and not the element's
- * declaration — so the widths (which core/layout/used_value.h resolves per model) and the styles would
- * disagree. It is NOT reachable from the two arms painted here: CSS 2.1 §9.2.1 "Block-level elements and block
- * boxes" closes block-level at "'block', 'list-item', and 'table'", a `display: table` box takes CSS 2.1
- * §E.2's TABLE arm rather than its block arm, and every other collapsed-model box is a cell — so every box
- * these two arms reach is one the separated model covers. It becomes reachable the day item 7 is painted, and
- * the diff that paints it owes the collapsed style beside the collapsed width.
- * WHAT THE NEXT DIFF BUILDS: item 7's separated-model enumeration, which is paint_order.h's own residual — a
- * tree-order walk of the table's subtree gated on `border-collapse` being `separate`, after which this file's
- * arm for that step calls `bp_border` per offered box and needs nothing new here.
- * HOW ITS ABSENCE WOULD SHOW: a document's block boxes come out with their borders and a TABLE comes out with
- * none of them — no rule between its cells, none round the table — while every background level the table has
- * is painted; text inside a `<span>` that is itself a stacking context is missing while the same text in an
- * ordinary paragraph is drawn; and every replaced element is an empty area.
- * RETIREMENT: this record loses a clause as each of the three steps gains ink, and goes when every step
- * paint_order.h offers appends at least one mark or a surface.
- *
  * RETIRED CLAUSE — THE TEXT MARK, KEPT BECAUSE ITS NEXT-DIFF HALF NAMED A MECHANISM THE COMPONENT IT POINTED
  * AT FORBIDS. It read, in one run:
  * `The TEXT mark is next and carries core/layout/text_run.h's OWN advances: the geometry core/dom/element_view.h reports was measured with core/fonts/open_type_metrics.h, so a rasterizer that measures text for itself composites one engine's ink onto another engine's layout.`
@@ -182,13 +145,13 @@ typedef enum {
     BOX_PAINT_DECLINE_NO_BORDER_AREA,       /* four USED border widths of zero, which covers no pixel */
     BOX_PAINT_DECLINE_NO_INLINE_CONTEXT,    /* a block-level box establishing no inline formatting context —
                                                CSS 2.2 §9.2.1's container holding only block-level boxes */
-    BOX_PAINT_DECLINE_NO_CHARACTERS,        /* an inline formatting context whose line boxes placed none */
+    BOX_PAINT_DECLINE_NO_CHARACTERS,        /* an inline formatting context whose line boxes placed none, or
+                                               none but those another offer lays */
     BOX_PAINT_DECLINE_NO_REPLACED_CONTENT,  /* a replaced element this engine has an arm for whose pixels are
                                                absent — no request, no reply, a refusal, `broken`, no decoder,
                                                or a canvas in HTML §4.12.5's context mode NONE */
     BOX_PAINT_DECLINE_UNBUILT_REPLACED,     /* a replaced element whose content this agent cannot composite —
                                                see this header's residual for which sentence empties each */
-    BOX_PAINT_DECLINE_UNBUILT_STEP,         /* a CSS 2.1 §E.2 step this painter lays no ink for at all */
     BOX_PAINT_DECLINE_HIDDEN,               /* an element whose used `visibility` is not `visible` */
     BOX_PAINT_DECLINE_NO_OUTLINE,           /* an `outline-style: none`, a non-`auto` outline of width 0, or `auto` of a box with no area */
     BOX_PAINT_DECLINES

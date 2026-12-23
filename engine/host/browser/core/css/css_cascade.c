@@ -10,6 +10,8 @@
 #include "core/css/css_cascade.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/css_layer_order.h"
+#include "core/css/css_pending_substitution.h"
+#include "core/css/css_var.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 
@@ -309,11 +311,14 @@ static unsigned cascade_revert_rule(CssCascade *c, const CssCascadeDecl *w)
     return killed;
 }
 
-char *css_cascade_value(CssCascade *c, CssOrigin *origin, const char **base)
+char *css_cascade_value(CssCascade *c, const CssRollback *replaced, unsigned n, CssOrigin *origin, const char **base)
 {
-    DCHECK(c != NULL, "a cascaded value was asked of no cascade");
+    unsigned used = 0;
+
+    DCHECK(c != NULL && (replaced != NULL || n == 0), "a cascaded value was asked of no cascade");
     for (;;) {
         CssCascadeDecl *w = cascade_winner(c);
+        CssRollback rollback;
         unsigned killed = 0;
         char *out;
 
@@ -322,7 +327,9 @@ char *css_cascade_value(CssCascade *c, CssOrigin *origin, const char **base)
         if (!w) return NULL;
         *origin = (CssOrigin)w->origin;
         *base = w->base;
-        switch (css_rollback_keyword(w->value)) {
+        rollback = used < n && (css_var_references(w->value) || css_pending_is(w->value)) ? replaced[used++]
+                                                                                         : css_rollback_keyword(w->value);
+        switch (rollback) {
         case CSS_ROLLBACK_NONE:
             out = reclaim_strdup(w->value);
             CHECK(out != NULL, "cssom: OOM answering CSS Cascade §6's cascaded value");

@@ -74,6 +74,7 @@
 #include <lexbor/dom/dom.h>
 
 #include "core/css/css_length.h"
+#include "core/layout/layout_question.h"
 
 /* §2's OVERFLOW DIRECTIONS for `el`'s scrolling box, reduced to the one bit every consumer needs: does the
    ENDING edge of the scrolling area sit at the LARGER coordinate on this axis. "A scrolling box of a viewport
@@ -88,16 +89,17 @@
    matters. */
 bool scrolling_area_ending_edge_at_higher_coordinate(lxb_dom_element_t *el, bool vertical);
 
-/* Both columns as a cursor over the descendant walk, for a step machine that rests inside it: `walk_*` opens
-   it, reading no layout, each `step` folds one descendant node (the first step seeds the walk with the box's
-   own edges) or answers false ("not yet": a question it asked was deferred, which is suspended on the current
-   job for the caller's drive, and the cursor still names the node), and `extent` answers once `done`. The element's row needs an element with an
-   associated box (core/dom/element_view.h's one predicate, §6's own step 6). The viewport's row needs a `doc`
-   with a document element, and takes `icb_extent`, this axis of the initial containing block, from
-   core/frame/viewport.h (CSS 2.2 §10.1 gives it "the dimensions of the viewport"); its extent is at least that,
-   since the ICB's edge is an operand of §2's extreme. Every box this component cannot place or measure crashes
-   in the component that owns that half; there is no fallback extent. The cursor holds DOM nodes of the running
-   flow, which a fork shares by address, and lengths. */
+/* The scrolling area's extent on one axis, a question of the current layout job (LAYOUT_Q_SCROLLING_AREA): the walk over
+   the descendants runs once while the layout stands, however often the box scrolls or a script reads it. False is "not
+   yet". The element's row needs an element with an associated box (core/dom/element_view.h's one predicate, §6's own step
+   6). The viewport's is of `doc`, a navigable's active document, and is at least the initial containing block, whose edge
+   is an operand of §2's extreme. Every box this component cannot place or measure crashes in the component that owns that
+   half; there is no fallback extent. */
+bool scrolling_area_element_ask(lxb_dom_element_t *el, bool vertical, CssPx *out);
+bool scrolling_area_viewport_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out);
+
+/* The question's body (core/layout/layout_job.h's LayoutBody), and its walk between two runs. */
+bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a);
 typedef struct {
     lxb_dom_element_t *root;            /* the walk root: the element, or the viewport's document element */
     lxb_dom_element_t *exclude_under;   /* the element for its own row; NULL for the viewport's */
@@ -109,12 +111,6 @@ typedef struct {
     CssPx floor;                        /* the box's own extent the area cannot be below */
     bool  vertical, ending_at_hi, viewport;
 } ScrollingAreaWalk;
-
-void scrolling_area_walk_element(ScrollingAreaWalk *w, lxb_dom_element_t *el, bool vertical);
-void scrolling_area_walk_viewport(ScrollingAreaWalk *w, lxb_dom_node_t *doc, CssPx icb_extent, bool vertical);
-bool scrolling_area_walk_done(const ScrollingAreaWalk *w);
-bool scrolling_area_walk_step(ScrollingAreaWalk *w);
-CssPx scrolling_area_walk_extent(const ScrollingAreaWalk *w);
 
 /* §2's OVERFLOW DIRECTIONS for the VIEWPORT's scrolling box, in the same one bit — does the ENDING edge sit at
    the LARGER coordinate on this axis. §2 gives "a scrolling box of a viewport or element" the same two
