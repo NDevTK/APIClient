@@ -9,6 +9,7 @@
 #include "core/animation/animation_time.h"
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
+#include "core/animation/css_transitions.h"
 #include "core/animation/document_animations.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
@@ -173,6 +174,23 @@ bool document_animations_pending(JSContext *docctx)
     JS_FreeValue(docctx, as);
     JS_FreeValue(docctx, record);
     return any;
+}
+
+bool document_animations_move_style(JSContext *docctx)
+{
+    JSValue record = document_animations_record(docctx), as = da_animations(docctx, record);
+    uint32_t i, n = da_len(docctx, as);
+    bool moves = false;
+
+    for (i = 0; i < n && !moves; i++) {
+        JSValue a = JS_GetPropertyUint32(docctx, as, i);
+
+        moves = css_transitions_is(docctx, a) && animation_needs_frame(docctx, a);
+        JS_FreeValue(docctx, a);
+    }
+    JS_FreeValue(docctx, as);
+    JS_FreeValue(docctx, record);
+    return moves;
 }
 
 /* A queued event runs the page's code where a listener for its type stands on its path. An event at the animation it

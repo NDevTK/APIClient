@@ -118,10 +118,17 @@ static Verify *append(const char *key, const char *src, const char *payload, con
     }
     v = &g_vfy[g_vfy_n++];
     hash_index_add(&g_vfy_index, hash_mix_text(HASH_SEED, key));
-    /* The array's grown room holds no bytes of ours, so an entry is stated whole: a field not named here is zero. */
-    *v = (Verify){ .key = reclaim_strdup(key), .src = src ? reclaim_strdup(src) : NULL,
-                   .payload = payload ? reclaim_strdup(payload) : NULL, .head = head ? reclaim_strdup(head) : NULL,
-                   .composed = 1, .alias = -1 };
+    v->key = reclaim_strdup(key);
+    v->src = src ? reclaim_strdup(src) : NULL;
+    v->payload = payload ? reclaim_strdup(payload) : NULL;
+    v->head = head ? reclaim_strdup(head) : NULL;
+    v->gsrc = v->gval = v->ghead = NULL;
+    v->ng = v->gcap = 0;
+    v->seeded = v->observed = 0;
+    v->composed = 1;
+    v->vc = NULL;
+    v->observe = v->dident = NULL;
+    v->alias = -1;
     CHECK(v->key && (!src || v->src) && (!payload || v->payload) && (!head || v->head),
           "witness_verify: OOM queueing a verification");
     return v;

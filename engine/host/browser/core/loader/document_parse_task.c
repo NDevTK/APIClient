@@ -9,6 +9,8 @@
 #include "core/html/html_parse.h"
 #include "core/html/script_blocking_style_sheet.h"
 #include "core/loader/document_load_timing.h"
+#include "solver/engine.h"   /* the reply clock a parse opens at, and the span its speculative parser's markup is read in */
+#include "solver/flow.h"
 
 void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_document_t *dom, DocumentLoad *load)
 {
@@ -21,6 +23,7 @@ void document_parse_task_open(JSContext *ctx, DocumentParseTask *t, lxb_html_doc
     t->psnap = JS_UNDEFINED;
     t->pepoch = 0;
     t->kept = JS_UNDEFINED;
+    t->opened_at = engine_reply_clock(flow_running());
     html_script_exec_init(&t->exec);
     t->running = t->task_owed = false;
     t->style = (StyleBlockUpdate)STYLE_BLOCK_UPDATE_NONE;
@@ -107,7 +110,10 @@ DocumentParseFill document_parse_task_fill(JSContext *ctx, DocumentParseTask *t,
             JS_FreeValue(ctx, t->kept);
             t->kept = rest;
         } else {
+            /* HTML §13.2.8's speculative parser has the whole response from the open on, and reads HTML only. */
+            engine_speculative_begin(document_load_is_html(t->load) ? t->opened_at : ENGINE_NOT_SPECULATED);
             document_load_step_to_script(ctx, t->load, &t->psnap, &t->pepoch, &imm);
+            engine_speculative_end();
         }
         {
             lxb_dom_node_t *popped = document_load_take_popped_style(t->load);
@@ -252,6 +258,7 @@ static int js_root_parse_step(JSContext *ctx, void *st, JSValue cb_result, JSVal
         s->parse.psnap = JS_DupValue(ctx, o->snap);
         s->parse.pepoch = o->epoch;
         s->parse.kept = JS_UNDEFINED;
+        s->parse.opened_at = engine_reply_clock(flow_running());
     }
     html_script_exec_init(&s->parse.exec);
     s->parse.running = s->parse.task_owed = false;

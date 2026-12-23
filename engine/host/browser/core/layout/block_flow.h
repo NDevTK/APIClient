@@ -344,6 +344,14 @@ bool block_flow_child_breaks_inline_box(lxb_dom_element_t *parent, BoxTreeChild 
    that skipped the question there would be a second box list that happens to agree, and is free to stop. */
 bool block_flow_run_generates_box(lxb_dom_element_t *el, BlockFlowRun run);
 
+/* Whether the run's first line is the first formatted line of a block container (css-pseudo-4 §2.1.1 "Finding the
+   First Formatted Line"): the start of `el`'s content, or a flex or grid container's run, each of which is an anonymous
+   block container of its own (css-flexbox-1 §4 "Flex Items").
+   Named residual. Not covered: the run after a fieldset's rendered legend, which HTML §15.3.12 "The fieldset and legend
+   elements" puts in an anonymous content box. Next diff builds: that box. Absence shows as: `text-indent` missing from
+   text that follows a legend directly. */
+bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run);
+
 /* CSS 2.2 §9.2.1 "Block-level elements and block boxes": "non-replaced table cells are block containers", so
    CSS 2.1 §17.2.1's anonymous cell (`cell->element == NULL`, core/layout/table_box.h) holds one block container's
    content, `[first, end)` of `cell->container`'s sequence, and inherits from that container (§9.2.1.1: "The

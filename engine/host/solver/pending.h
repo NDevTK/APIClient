@@ -503,6 +503,9 @@ int pending_driven_compose(int kind, int path_driven);
     /* the event loop's moment at the ask of an answer given a due point (engine_reply_owe), which its \
        arrival cannot precede; JS_UNDEFINED for every other entry                        */ \
     X(ASKED_AT,   "askedAt",   PEND_SHARE,  JS_UNDEFINED)                              \
+    /* the moment such an answer's request was sent: its ask's, or the beginning of its document's        \
+       speculative parser (engine_speculative_begin)                                      */ \
+    X(SENT_AT,    "sentAt",    PEND_SHARE,  JS_UNDEFINED)                              \
     /* the example this path first gave the arrival of this entry's answer (pending_arrival_example); \
        JS_UNDEFINED until a deadline race asks about it                                   */ \
     X(ARRIVAL_EXAMPLE, "arrivalExample", PEND_SHARE, JS_UNDEFINED)
@@ -795,8 +798,9 @@ JSValue pending_push(JSValue *reg, int kind, int path_forced, int path_pinned, i
 int pending_next_deliverable(JSValueConst reg);
 uint64_t pending_ready_next_seq(JSValueConst reg);
 /* The moment the entry the next delivery takes was asked at (PEND_ASKED_AT), owned: JS_UNDEFINED for a register
-   that can deliver nothing or an entry with no due point. */
-JSValue pending_ready_next_asked_at(JSValueConst reg);
+   that can deliver nothing or an entry with no due point. `*landed` is the point it landed at (PEND_LANDED), 0 for
+   such a register. */
+JSValue pending_ready_next_asked_at(JSValueConst reg, int64_t *landed);
 /* EVERY DELIVERABLE ENTRY ARRIVES NOW: each takes a private copy (pending_unshare) stamped by `next`, in index
    order, so they stay younger than a task queued just before and keep their order among themselves. The
    deadline race's deadline-first arm calls it after its timer fires. */

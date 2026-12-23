@@ -191,6 +191,11 @@ bool block_flow_is_flex_or_grid_container(lxb_dom_element_t *el)
            css_display_spells(d, CSS_KEYWORD_INLINE_GRID);
 }
 
+bool block_flow_run_is_first(lxb_dom_element_t *el, BlockFlowRun run)
+{
+    return run.after == NULL || block_flow_is_flex_or_grid_container(el);
+}
+
 /* Whether `el`'s box is a flex or grid item: its box parent is a flex or grid container. */
 static bool bf_is_flex_or_grid_item(lxb_dom_element_t *el)
 {
@@ -2949,6 +2954,8 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
                            : !is_anon_table && !line_clamp_run_ask(el, anon_run, &w.clamped, &line, &bottom))
                 return false;
             w.clamp = css_px_add(w.pos, bottom);
+            /* The lines of a run after the cut take no room: Chrome 159.0.8154.112 puts the next block at the cut. */
+            if (w.clamped && ce == NULL) b.border_h = bottom;
         }
         w.pos = css_px_add(w.pos, b.border_h);
         w.run = b.bottom;

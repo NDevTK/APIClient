@@ -243,6 +243,24 @@ static const char *const js_parseFloat_steps[] = {
         "19.2.4 steps 2-5 (the trimmed string is parsed as a StrDecimalLiteral)")
     NULL };
 
+/* The completion over an unknown string or radix: a Number derived from the operands the call gave, and from the
+   unknown an object operand's own method answered with, `real` (consumed) being the Number the algorithm computed over
+   their examples, JS_UNDEFINED where one has none. The unknown the coercions recorded is taken off the header, so the
+   driver derives nothing of its own. */
+static int js_parse_num_unknown(JSContext *ctx, JSParseNum *s, JSValue real)
+{
+    JSValue unk = s->hdr.unknown_operand;
+    JSValueConst ops[3] = { step_arg(&s->hdr, 0), step_arg(&s->hdr, 1) };
+    int n = s->hdr.arg && !JS_IsUndefined(ops[1]) ? 2 : 1;
+
+    s->hdr.unknown_operand = JS_UNINITIALIZED;
+    if (!js_value_is_concolic(ops[0]) && !(n == 2 && js_value_is_concolic(ops[1]))) ops[n++] = unk;
+    s->result = g_concolic.derived(ctx, s->hdr.arg ? "parseInt" : "parseFloat", ops, n, real);
+    JS_FreeValue(ctx, unk);
+    DCHECK(js_value_is_concolic(s->result), "a parse over an unknown operand derived no unknown");
+    return 0;
+}
+
 static int js_parse_num_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
 {
     JSParseNum *s = st;
@@ -251,16 +269,9 @@ static int js_parse_num_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
 
     if (s->hdr.stage == PARSENUM_STR) {
         if (s->hdr.str_phase == STR_PH_START) { s->str = JS_UNDEFINED; s->result = JS_UNDEFINED; }
-        /* 19.2.5/19.2.4 OVER UNKNOWN INPUT. §solver states it directly: opacity SURVIVES numeric
-           coercion, so parseInt of an unknown is an unknown NUMBER and a branch on it still forks —
-           never NaN, which is a concrete answer this engine has no basis for, and never the crash the
-           ToString below would give. */
-        {
-            JSValue c = js_concolic_derive(ctx, step_arg(&s->hdr, 0), "parseInt", JS_UNDEFINED);
-            if (!JS_IsUninitialized(c)) { JS_FreeValue(ctx, cb_result); s->result = c; return 0; }
-        }
         r = step_tostring_run(ctx, &s->hdr, step_arg(&s->hdr, 0), cb_result, &s->str, out_cb, out_argc);
         cb_result = JS_UNDEFINED;
+        if (r == JS_STEP_UNKNOWN) return js_parse_num_unknown(ctx, s, JS_UNDEFINED);
         if (r) return r < 0 ? -1 : r;
         s->hdr.stage = PARSENUM_RADIX;
     }
@@ -268,6 +279,7 @@ static int js_parse_num_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         if (s->hdr.arg) {
             r = step_toint32_run(ctx, &s->hdr, step_arg(&s->hdr, 1), cb_result, &s->radix, out_cb, out_argc);
             cb_result = JS_UNDEFINED;
+            if (r == JS_STEP_UNKNOWN) return js_parse_num_unknown(ctx, s, JS_UNDEFINED);
             if (r) return r < 0 ? -1 : r;
         }
         s->hdr.stage = PARSENUM_PARSE;
@@ -290,7 +302,8 @@ static int js_parse_num_step(JSContext *ctx, void *st, JSValue cb_result, JSValu
         }
     }
     JS_FreeCString(ctx, cs);
-    return JS_IsException(s->result) ? (s->result = JS_UNDEFINED, -1) : 0;
+    if (JS_IsException(s->result)) { s->result = JS_UNDEFINED; return -1; }
+    return JS_IsUninitialized(s->hdr.unknown_operand) ? 0 : js_parse_num_unknown(ctx, s, s->result);
 }
 
 /* WHAT THIS MACHINE OWNS (JSTrampStepDef.visit). */

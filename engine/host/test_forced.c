@@ -1697,7 +1697,7 @@ static int tf_provider_holds(const char *line) {
 }
 
 
-/* `--pressure-act none`, or a resumed session: the run takes no forced pressure act, so a document whose act relocates its members runs
+/* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
    schedule and work are the act's run's (engine/build.mjs's pressure parity stage compares the two). */
 int g_tf_pressure_none;
@@ -2398,6 +2398,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
 #include "fixture/observerrest.h"
+#include "fixture/keptlayout.h"
+#include "fixture/framestands.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2523,8 +2525,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
-#include "fixture/driverow.h"
-#include "fixture/drivenname.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -2708,6 +2708,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputparts.h"
 #include "fixture/gridfill.h"
 #include "fixture/gentext.h"
+#include "fixture/parsenum.h"
 #include "fixture/gridtext.h"
 #include "fixture/flextext.h"
 #include "fixture/pointerevents.h"
@@ -2766,6 +2767,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/quirkhints.h"
 #include "fixture/linebreaks.h"
 #include "fixture/lineclamp.h"
+#include "fixture/textindent.h"
+#include "fixture/uasheet.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3268,6 +3271,10 @@ TF_DOCS[] = {
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
     { "observerrest", HTML_OBSERVERREST },
+    { "framestands", HTML_FRAMESTANDS },
+    { "keptread", HTML_KEPTREAD },
+    { "keptwrite", HTML_KEPTWRITE },
+    { "keptstep", HTML_KEPTSTEP },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3405,8 +3412,6 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
-    { "driverow", HTML_DRIVEROW },
-    { "drivenname", HTML_DRIVENNAME },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3592,6 +3597,7 @@ TF_DOCS[] = {
     { "inputparts", HTML_INPUTPARTS },
     { "gridfill", HTML_GRIDFILL },
     { "gentext", HTML_GENTEXT },
+    { "parsenum", HTML_PARSENUM },
     { "gridtext", HTML_GRIDTEXT },
     { "flextext", HTML_FLEXTEXT },
     { "pointerevents", HTML_POINTEREVENTS },
@@ -3653,6 +3659,8 @@ TF_DOCS[] = {
     { "quirkhints", HTML_QUIRKHINTS },
     { "linebreaks", HTML_LINEBREAKS },
     { "lineclamp", HTML_LINECLAMP },
+    { "textindent", HTML_TEXTINDENT },
+    { "uasheet", HTML_UASHEET },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -15562,7 +15570,7 @@ static size_t tf_pt_glyphs(const DisplayList *dl)
    for the reads, so the cascade record is the job's. No DOM write may happen between the two. */
 static LayoutJob *tf_job_enter(void)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
 
     layout_job_enter(job);
     return job;
@@ -15571,7 +15579,7 @@ static LayoutJob *tf_job_enter(void)
 static void tf_job_leave(LayoutJob *job)
 {
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
 }
 
 /* CSS 2.1 §E.2's ink for one stacking context, as update the rendering step 22 lays it (core/paint/box_paint.h's
@@ -15904,7 +15912,7 @@ TF_UNIT void box_paint_text_selftest(JSContext *ctx, lxb_html_document_t *dom)
    `qjs_paint` perform them, over `dom` in `ctx`: the paint on a layout job entered for it. */
 static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSurface *out, DocumentPaintCount *count)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     DocumentPaintFrame *frame;
     bool drew;
 
@@ -15918,7 +15926,7 @@ static bool tf_document_paint(JSContext *ctx, lxb_html_document_t *dom, RasterSu
     }
     document_paint_finish(frame);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     drew = document_paint_raster(frame, out, count);
     document_paint_frame_free(frame);
     return drew;
@@ -16376,7 +16384,7 @@ TF_UNIT void box_paint_svg_selftest(JSContext *ctx, lxb_html_document_t *dom)
 
 TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *dom)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     DocumentPaintFrame *frame;
     JSValue obj, back[1];
     JSFlowGraph *g1, *g2;
@@ -16404,7 +16412,7 @@ TF_UNIT void painted_frame_graph_selftest(JSContext *ctx, lxb_html_document_t *d
     }
     document_paint_finish(frame);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     JS_FreeValue(ctx, tf_graph_program(ctx,
         "(function () { var c = graphCanvas; c.remove(); delete globalThis.graphCanvas; " TF_HOME("c")
         " return 0; })()"));
@@ -21584,9 +21592,6 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
-    /* A resumed session states that the residue replays, so it performs no act: `sale`'s host owes a reply until its
-       act has sold, and an act whose moment the residue is past would hold a member's replay for good. */
-    g_tf_pressure_none |= resumed_doc;
     const char *park_at = arg_val(argc, argv, "--park-at-events");
     if (park_at) {
         char *end;

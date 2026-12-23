@@ -341,8 +341,6 @@ METRIC(host_answers_foreclosed, "hostAnswersForeclosed", LIFETIME, "holder", PRO
    retired count is the flows the peer's exhaustion ended. Left minus retired is the standbys still waiting. */
 METRIC(answer_standbys, "answerStandbys", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
 METRIC(answer_standbys_retired, "answerStandbysRetired", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
-/* The drive rows (solver/flow.h's `row`) that made every choice they held. */
-METRIC(drive_rows_retired, "driveRowsRetired", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
 /* @S candidates the same arm retired because their delivery contradicted an arm their recorded path took
    (solver/decide.c's dec_replay): a pruned timeline, never a leave that keeps exploring. */
 METRIC(cands_contradicted, "candsContradicted", LIFETIME, "flow", PROCESS, "solver/engine.c", INT)
@@ -580,15 +578,14 @@ METRIC(pick_digest, "pickDigest", GAUGE, "digest", PROCESS, "solver/engine.c", I
 METRIC(stand_series, "standSeries", GAUGE, "digest", PROCESS, "solver/flow.c", INT)
 METRIC(stand_moves, "standMoves", GAUGE, "move", PROCESS, "solver/flow.c", INT)
 /* The two phases `stepUs` sums: a step overrunning the slice is the quantum with no asynchronous
-   source to expire it. `betweenStepsUs` is everything in the turn that is not the step: the
-   pick, the swap, the previous iteration's tail and, on a wall clock, any wait that falls
-   there (solver/engine.h), so it is no measure of the scheduler's own cost. Identity
-   asserted at engine_frontier_census. */
+   source to expire it, a dominant pick-and-swap is the ordering costing more than the work.
+   `schedUs` is everything in the turn that is not the step, including the previous iteration's
+   tail (the charge telescopes; solver/engine.h); identity asserted at engine_frontier_census. */
 /* …and `sliceOverruns`, because `stepWork/steps` is a mean no turn is near: a turn whose step
    retired a slice's work, raised once per turn from the work its aging charge is, containment
    asserted at engine_step_unit_runs (solver/engine.h's `slice_overruns`). */
 METRIC(slice_us, "sliceUs", LIFETIME, "us", PROCESS, "solver/engine.c", INT)
-METRIC(between_steps_us, "betweenStepsUs", LIFETIME, "us", PROCESS, "solver/engine.c", INT)
+METRIC(sched_us, "schedUs", LIFETIME, "us", PROCESS, "solver/engine.c", INT)
 METRIC(slice_overruns, "sliceOverruns", LIFETIME, "turn", PROCESS, "solver/engine.c", INT)
 METRIC(step_unit_runs, "stepUnitRuns", LIFETIME, "step", PROCESS, "solver/engine.c", OBJECT)
 /* The thread work outside the interpreter's dispatch (core/timing/thread_work.h): per kind, the outermost

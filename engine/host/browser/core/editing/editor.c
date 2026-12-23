@@ -442,7 +442,7 @@ static int ed_line_place_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, const
     bool context = false, ready;
     int rc;
 
-    if (r->job == NULL) r->job = layout_job_new();
+    if (r->job == NULL) r->job = layout_job_take();
     if ((rc = layout_job_fork(ctx, hdr, r->job))) return rc;
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     layout_job_enter(r->job);
@@ -461,7 +461,7 @@ static int ed_line_place_run(JSContext *ctx, JSStepHdr *hdr, EditorRun *r, const
         layout_job_rested(r->job);
         return JS_STEP_YIELD;
     }
-    layout_job_free(r->job);
+    layout_job_release(r->job);
     r->job = NULL;
     return 0;
 }

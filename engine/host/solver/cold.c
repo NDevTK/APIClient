@@ -3208,7 +3208,7 @@ static void park_rec_sources(const Flow *f)
 }
 
 /* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, a
-   compile standing on a row's body and a candidate's. Its scalars, assumptions, program rows, paid parses, reply
+   compile standing on a row's body, a candidate's and a kept layout. Its scalars, assumptions, program rows, paid parses, reply
    trail and sources are the 'u', 'a', 'l', 'P', 'T' and 't' records', and its drive's values and queued jobs its
    head's. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
@@ -3216,6 +3216,7 @@ static void park_cross_record(const Flow *f, ParkCrossKinds *k)
     if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
     if (f->in_compile) park_cross_kind(k, "record compile");
     if (f->cand_src) park_cross_kind(k, "record candidate");
+    if (f->layout) park_cross_kind(k, "record kept layout");
 }
 
 /* The reply records a member's register names (solver/reply_record.h), each written once per document before the
@@ -6498,9 +6499,7 @@ static void park_scalars_put(Flow *f, const int64_t *v)
     int i = 0;
 
 #define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)v[i++];
-    flow_dispatch_due_set(f, 0);
     FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
-    if (f->dispatch_due) { f->dispatch_due = 0; flow_dispatch_due_set(f, 1); }   /* counted where it is set */
 #undef PARK_SCALAR_PUT
 }
 
@@ -6576,7 +6575,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
         if (job_seq > stamp) stamp = job_seq;
     }
     if (m->ns + m->ne) flow_priced_restore(f, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
-    if (f->orphan || f->row) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
+    if (f->orphan) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
     flow_observed_class_moved(f);
     for (int k = 0; m->row_body && k < m->rows.n; k++) {
         if (m->rows.row[k].id > stamp) stamp = m->rows.row[k].id;

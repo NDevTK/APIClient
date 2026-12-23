@@ -374,7 +374,8 @@ static CssPx fl_automatic_minimum_main(lxb_dom_element_t *el, CssPx inner_main, 
    not share one function. `flex-basis: auto` is §7.1 "The flex Shorthand"'s: "When specified on a flex item,
    the auto keyword retrieves the value of the main size property as the used flex-basis. If that value is
    itself auto, then the used value is content." */
-static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, FlMainSizes measured, bool vertical)
+static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, CssPx surround, bool webkit, FlMainSizes measured,
+                               bool vertical)
 {
     FlMainProps prop = fl_main_props(vertical);
     CssLength basis;
@@ -382,6 +383,13 @@ static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, FlMainSi
 
     /* §4's anonymous item: `flex-basis: auto` over an `auto` main size is `content` (§7.1), which §9.2's
        last arm sizes at max-content. */
+    if (webkit) {
+        /* Chrome 159.0.8154.112 sizes an item of a horizontal `-webkit-box` as css-sizing-3 §3.2's fit-content into the
+           whole container, whatever the items beside it take: a long paragraph in a 100px box wraps at 100px. */
+        CssPx room = css_px_max(css_px_sub(inner_main, surround), measured.min_content);
+
+        measured.max_content = css_px_min(measured.max_content, room);
+    }
     if (el == NULL) return measured.max_content;
     basis = css_computed_length(el, "flex-basis");
     if (basis.kind == CSS_LENGTH_KEYWORD) {
@@ -444,7 +452,7 @@ static void fl_fill(FlItem *it, lxb_dom_element_t *container, CssPx inner_main, 
         it->shrink = webkit ? 0.0 : 1.0;
     }
     it->surround = css_px_add(fl_main_border_padding(it->el, vertical), fl_main_margins(it->el, vertical));
-    it->base = fl_flex_base_size(it->el, inner_main, measured, vertical);
+    it->base = fl_flex_base_size(it->el, inner_main, it->surround, webkit && !vertical, measured, vertical);
     it->has_max = fl_declared_main_px(it->el, inner_main, prop.max_size, CSS_KEYWORD_NONE, vertical, &v);
     it->max_main = it->has_max ? v : css_px(0.0);
     /* css-sizing-3 §3.1.2 "Minimum Size Properties: the min-width and min-height properties" gives both an
@@ -915,7 +923,7 @@ bool flex_lines_answer_same(const struct FlexLinesAnswer *a, const struct FlexLi
 
     if (a->n != b->n || a->lines != b->lines) return false;
     for (i = 0; i < a->n; i++)
-        if (a->members[i].first != b->members[i].first || a->members[i].line != b->members[i].line ||
+        if (!layout_node_same(a->members[i].first, b->members[i].first) || a->members[i].line != b->members[i].line ||
             !layout_example_same(a->target[i], b->target[i]))
             return false;
     return true;

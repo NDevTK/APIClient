@@ -2995,7 +2995,7 @@ bool css_shorthand_complete_for(const char *longhand)
         "text-transform", "letter-spacing", "word-spacing",
         "-webkit-box-orient", "-webkit-box-direction", "-webkit-box-align", "-webkit-box-pack", "-webkit-box-flex",
         "-webkit-box-ordinal-group", "-webkit-line-clamp",
-        "word-break", "line-break", "hyphens", "overflow-wrap", "text-overflow",
+        "word-break", "line-break", "hyphens", "overflow-wrap", "text-overflow", "text-indent",
         "font-size", "line-height", "font-family", "font-style", "font-weight", "font-stretch",
         "font-feature-settings", "font-kerning", "font-language-override", "font-optical-sizing",
         "font-size-adjust", "font-variation-settings",

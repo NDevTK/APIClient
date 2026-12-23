@@ -615,7 +615,7 @@ again:
                MouseEventManager::HandleMouseFocus walks; with none it is the document's viewport, whose focusing
                clears the focused element as Chrome 155's did (a click on a plain div blurred a focused input, and
                one into a cross-origin frame fired its Window's `focus`). */
-            LayoutJob *job = layout_job_new();
+            LayoutJob *job = layout_job_take();
             lxb_dom_node_t *n;
 
             layout_job_enter(job);
@@ -626,7 +626,7 @@ again:
                 area = JS_UNDEFINED;
             }
             layout_job_leave(job);
-            layout_job_free(job);
+            layout_job_release(job);
             s->viewport = JS_IsUndefined(area);
             focus_moves_by_pointer(ctx, s->viewport ? JS_NULL : (JSValueConst)area);
         }

@@ -107,7 +107,7 @@ int caret_reveal_run(JSContext *ctx, JSStepHdr *hdr, CaretReveal *r, JSValueCons
     int rc;
 
     if (r->job == NULL) {
-        r->job = layout_job_new();
+        r->job = layout_job_take();
         r->phase = REVEAL_CARET;
     }
     if ((rc = layout_job_fork(ctx, hdr, r->job))) return rc;
@@ -122,7 +122,7 @@ int caret_reveal_run(JSContext *ctx, JSStepHdr *hdr, CaretReveal *r, JSValueCons
         layout_job_rested(r->job);
         return JS_STEP_YIELD;
     }
-    layout_job_free(r->job);
+    layout_job_release(r->job);
     r->job = NULL;
     return 0;
 }
