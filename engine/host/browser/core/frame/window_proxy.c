@@ -265,7 +265,7 @@ typedef struct {
     uint32_t active_document;
     /* The Document this navigable was created presenting. A navigation mints its incoming Document's name from
        the outgoing one's (solver/world.c's world_mint_doc), so the Documents it has presented are the names from
-       this one down to `doc`, each one segment longer (doc_replaced_here). Written once, at the mint. */
+       this one down to `doc`, each one segment longer (nav_gone_on_from). Written once, at the mint. */
     uint32_t first_doc;
     /* HTML §7.4.2.5 Aborting navigation's ongoing navigation, 0 for null, and the last navigation ID this navigable
        was given: an ID names a navigation among this navigable's own, which is the only comparison the standard
@@ -1689,7 +1689,7 @@ JSContext *window_proxy_realm_of_document(uint32_t doc)
    materializes and captures nothing, so it stands wherever the realm read above stands, including inside a
    DCHECK condition.
    The realm read's NULL has five readings, and this names which one holds. A Document a navigation of this
-   timeline replaced has no navigable naming it, and doc_replaced_here tells it from a name no timeline opened. §7.5.10 "Destroying documents"'
+   timeline replaced has no navigable naming it, and nav_gone_on_from tells it from a name no timeline opened. §7.5.10 "Destroying documents"'
    set-the-Document's-browsing-context-to-null step runs with window_proxy_set_destroyed nulling the navigable's
    realm, so a timeline that ran `window.close()` holds a navigable of that name with no active document. That is
    neither a name no timeline opened nor one this timeline navigated away from (a navigation replaces an active
@@ -1698,9 +1698,9 @@ JSContext *window_proxy_realm_of_document(uint32_t doc)
    The remote arm is not a fourth spelling of absent: a remote navigable is in this table (window_proxy_new_remote
    says why), so the scan finds one, and its realm is NULL because its Document is a peer's and no realm of this
    heap ever will be. */
-/* Whether a live navigable of this timeline presented `doc` before a navigation replaced it: `doc`'s name lies
+/* The live navigable of this timeline that presented `doc` before a navigation replaced it, or NULL: `doc`'s name lies
    strictly between the navigable's active Document's name and its first_doc's, on segment boundaries. */
-static bool doc_replaced_here(uint32_t doc)
+static const ProxyData *nav_gone_on_from(uint32_t doc)
 {
     const char *want = world_doc_name(doc);
     const size_t wl = strlen(want);
@@ -1718,9 +1718,16 @@ static bool doc_replaced_here(uint32_t doc)
         fl = strlen(first);
         if (strlen(cur) > wl && !strncmp(cur, want, wl) && cur[wl] == '.' && fl <= wl && !strncmp(want, first, fl) &&
             (want[fl] == '\0' || want[fl] == '.'))
-            return true;
+            return p;
     }
-    return false;
+    return NULL;
+}
+
+uint32_t window_proxy_document_shown_since(uint32_t doc)
+{
+    const ProxyData *p = JS_IsUndefined(live_nav_of_document(doc)) ? nav_gone_on_from(doc) : NULL;
+
+    return p != NULL ? p->doc : doc;
 }
 
 WindowProxyDocumentState window_proxy_document_state(uint32_t doc)
@@ -1728,7 +1735,7 @@ WindowProxyDocumentState window_proxy_document_state(uint32_t doc)
     JSValueConst proxy = live_nav_of_document(doc);
     const ProxyData *p;
 
-    if (JS_IsUndefined(proxy)) return doc_replaced_here(doc) ? WP_DOC_REPLACED : WP_DOC_NO_NAVIGABLE;
+    if (JS_IsUndefined(proxy)) return nav_gone_on_from(doc) != NULL ? WP_DOC_REPLACED : WP_DOC_NO_NAVIGABLE;
     p = JS_GetOpaque(proxy, g_proxy_class);
     DCHECK(p != NULL, "the document state of a navigable was asked for and the navigable answering it carries "
                       "no §7.2.3 record — live_nav_of_document asserts the same thing of every row it walks");

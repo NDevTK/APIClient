@@ -12407,7 +12407,9 @@ static void flow_perform(JSContext *ctx, Flow *f)
             "a cross-agent operation is taken at asker point %lld, which its asking vector <%s> cannot name — "
             "engine_perform accepted the pair, so a re-queue or a log carried a different point",
             (long long)sent, remote_op_worlds(op));
-    doc = world_doc_intern(remote_op_doc(op));
+    /* A peer's WindowProxy names the Document its navigable showed when the peer last heard of it, and HTML §7.2.3 "The
+       WindowProxy exotic object" asks the Window of the one it shows now. */
+    doc = window_proxy_document_shown_since(world_doc_intern(remote_op_doc(op)));
     n_anc = world_parse(remote_op_worlds(op), &w, &anc, &at);
     /* Asked again when it runs, for flow_deliver's reason: other flows have run since the record arrived. */
     seg = world_segment(ctx, w, anc, at, n_anc);
@@ -12445,6 +12447,11 @@ static void flow_perform(JSContext *ctx, Flow *f)
             perform_token_spent(ctx, token);
         }
         JS_FreeValue(ctx, answer);
+    } else if (doc_realm(doc) == NULL) {
+        /* A release run past doc_realm's crash: no Document here can answer, so the asker is told nobody will. */
+        g_step_unit = STEP_UNIT_CROSS_AGENT_OP_NOT_MINE;
+        perform_taken(f, record, sent);
+        if (token) perform_token_spent(ctx, token);
     } else if (deliver_admits(ctx, f, remote_op_worlds(op), sent) != STEP_UNIT_ROUTED_DELIVERY) {
         /* The program route receives the asking world as a delivery does, so a timeline committed against it
            neither runs the program nor answers; the timeline on the other side of that commitment holds its own
