@@ -3189,6 +3189,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cellref.h"
 #include "fixture/ownrun.h"
 #include "fixture/firstvisit.h"
+#include "fixture/headerlist.h"
 #include "fixture/pagerun.h"
 #include "fixture/looplen.h"
 #include "fixture/ownsplit.h"
@@ -3334,6 +3335,7 @@ TF_DOCS[] = {
     { "dwspin", HTML_DWSPIN },
     { "ownrun", HTML_OWNRUN },
     { "firstvisit", HTML_FIRSTVISIT },
+    { "headerlist", HTML_HEADERLIST },
     { "pagerun", HTML_PAGERUN },
     { "looplen", HTML_LOOPLEN },
     { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
@@ -15901,12 +15903,23 @@ static void tf_job_leave(LayoutJob *job)
 }
 
 /* CSS 2.1 §E.2's ink for one stacking context, as update the rendering step 22 lays it (core/paint/box_paint.h's
-   begin / step / end), on a job entered for the walk. */
+   begin / step / end), on a job entered for the walk. The document's window, a frame's of 300x150 in some fixture documents, is
+   given no scroll bars meanwhile, which what a selftest lays out would overflow it into and be painted over by. */
 static bool tf_box_paint(JSContext *ctx, lxb_dom_element_t *root, DisplayList *out, BoxPaintCensus *census)
 {
-    LayoutJob *job = tf_job_enter();
-    BoxPaintWalk *w = box_paint_begin(ctx, root, out, census);
+    static const char NO_BARS[] = "overflow:hidden!important;";
+    size_t own_n = 0;
+    const lxb_char_t *own = lxb_dom_element_get_attribute(root, (const lxb_char_t *)"style", 5, &own_n);
+    char *was = own != NULL ? strndup((const char *)own, own_n) : NULL, *style = malloc(sizeof NO_BARS + own_n);
+    LayoutJob *job;
+    BoxPaintWalk *w;
     bool ok;
+
+    CHECK(style != NULL && (own == NULL || was != NULL), "out of memory for a paint selftest's style");
+    snprintf(style, sizeof NO_BARS + own_n, "%s%s", NO_BARS, was != NULL ? was : "");
+    dom_cow_set_attribute(root, "style", style, strlen(style), JS_UNDEFINED);
+    job = tf_job_enter();
+    w = box_paint_begin(ctx, root, out, census);
 
     for (;;) {
         while (!box_paint_ready(w))
@@ -15916,6 +15929,16 @@ static bool tf_box_paint(JSContext *ctx, lxb_dom_element_t *root, DisplayList *o
     }
     ok = box_paint_end(w);
     tf_job_leave(job);
+    if (was != NULL) {
+        dom_cow_set_attribute(root, "style", was, own_n, JS_UNDEFINED);
+    } else {
+        lxb_dom_attr_t *made = dom_attr_get_qname(root, "style");
+
+        dom_cow_remove_attribute(root, "style");
+        dom_attr_destroy(made);   /* made for the paint, so nothing names it once it is off the root */
+    }
+    free(was);
+    free(style);
     return ok;
 }
 
