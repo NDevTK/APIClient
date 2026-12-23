@@ -1996,17 +1996,27 @@ static void dec_note_priced(JSValueConst subject, int forced_arm, int slot) {
    precondition the observed world does not hold (application state: absent.c's record members, served or
    missing, and the origin's own stores), a delivery (an attacker source), or a hole a drive minted (the drive's
    argument, receiver or closure binding, which no caller supplied). An environment unknown (a random value, a
-   browser fact) and an observed precondition (a reply's bytes) are grounded by the world, so 0: a witness lists
-   none of their arms (endpoint.h's `witness`). */
+   browser fact) and an observed precondition (a reply's bytes) are grounded by the world, so CONCOLIC_OVER_WORLD: a
+   witness lists none of their arms (endpoint.h's `witness`). */
 static unsigned dec_subject_over(JSValueConst v) {
     const char *root = concolic_root_c(v);
     unsigned over = 0;
 
-    if (!root) return 0;
+    if (!root) return CONCOLIC_OVER_WORLD;
     if (concolic_root_assumable_any(root)) over |= CONCOLIC_OVER_STATE;
     if (concolic_root_delivered_any(root)) over |= CONCOLIC_OVER_ATTACKER;
     if (concolic_root_whose_any(v, CONCOLIC_WHOSE_INSTRUMENT)) over |= CONCOLIC_OVER_DRIVEN;
-    return over;
+    return over ? over : CONCOLIC_OVER_WORLD;
+}
+
+/* The condition a proof states an arm over `v` by (concolic_conditions_each), or NULL where the priced decisions state
+   it (dec_note_priced): `forced_arm` where the arm goes against the example, else none was read. */
+static const char *dec_condition_of(JSValueConst v, int forced_arm) {
+    const char *root = concolic_root_c(v);
+
+    if (forced_arm && (dec_subject_assumed(v) || dec_subject_environment(v))) return NULL;
+    if (root && concolic_root_delivered_any(root)) return "input-arm";
+    return forced_arm ? "held-arm" : "unread-arm";
 }
 
 /* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
@@ -2613,11 +2623,9 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     /* What this flow assumed here, when no observation established the arm (its example contradicts it, or
        there is none) and the arm determined no value: the pin above states an arm that did, and an endpoint's
        witness reads both (solver/endpoint.c). */
-    if ((real == REAL_ARM_UNOBSERVED || arm != real) && !pinned && key) {
-        unsigned over = dec_subject_over(cond);
-
-        if (over) concolic_note_assumed_branch(key, concolic_shape_c(cond), arm, neg, over);
-    }
+    if ((real == REAL_ARM_UNOBSERVED || arm != real) && !pinned && key)
+        concolic_note_assumed_branch(key, concolic_shape_c(cond), arm, neg, dec_subject_over(cond),
+                                     refined >= 0 ? NULL : dec_condition_of(cond, forced_arm));
     free(key);
     /* Back into the value's terms: everything above recorded facts about the predicate, and the interpreter asked
        about the condition, which for a negation is the complement. The forked bit is about the branch, not its
@@ -2756,17 +2764,14 @@ int solver_outcome_settled(JSValueConst over, const char *op, int n) {
 }
 
 /* The completion this walk ended on, filed as an assumed decision under its settled key when it is not the
-   completion the machine declared real (or the machine declared none) and its operand is an input another
-   party sets or a drive minted (dec_subject_over). An operand with no identity has no key, as outcome_settle
+   completion the machine declared real (`forced_arm`, or 0 where the machine declared none). An operand with no identity has no key, as outcome_settle
    answers for it. */
-static void outcome_note_assumed(JSValueConst over, const char *op, int c) {
-    unsigned pop = dec_subject_over(over);
-    char *key;
+static void outcome_note_assumed(JSValueConst over, const char *op, int c, int forced_arm) {
+    char *key = solver_outcome_key(over, op, c);
 
-    if (!pop) return;
-    key = solver_outcome_key(over, op, c);
     if (!key) return;
-    concolic_note_assumed_outcome(key, op, concolic_shape_c(over), c, pop);
+    concolic_note_assumed_outcome(key, op, concolic_shape_c(over), c, dec_subject_over(over),
+                                  dec_condition_of(over, forced_arm));
     free(key);
 }
 
@@ -2882,7 +2887,7 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
                which may have taken this operand's example away, and on the arm that ended the walk, which also
                proved "not d" for every completion it never reached. */
             outcome_settle(over, op, n, c, c == real);
-            if (c != real) outcome_note_assumed(over, op, c);
+            if (c != real) outcome_note_assumed(over, op, c, real >= 0);
             return forked ? (c | SOLVER_FORKED_BIT) : c;
         }
         left[c] = false;
@@ -2901,7 +2906,7 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
     {
         int last = outcome_next(over, op, n, real, left);
         outcome_settle(over, op, n, last, last == real);
-        if (last != real) outcome_note_assumed(over, op, last);
+        if (last != real) outcome_note_assumed(over, op, last, real >= 0);
         return last;
     }
 }

@@ -194,6 +194,9 @@ const char *solve_candidate_payload(void);
    visible, unclipped and takes the pointer): the search keeps it as its `why`, and the candidate ends at its caller's
    next yield. */
 void solve_click_unreachable(void);
+/* Whether the running world proves a record by the acts it performs, an @S candidate's or a witness verification's, so
+   that a click in it is one a person can perform. */
+bool solve_click_proves(void);
 /* URL §4.4 URL parsing: the basic URL parser ran over `input` (`len` bytes) against `base` (NULL for none) and
    returned `out` (NULL for failure). Kept on the running candidate when its input holds the candidate's payload, so
    a URL-context sink's witness is read at the earliest parse those bytes entered, and learned as a request search's
@@ -395,7 +398,7 @@ const char *solve_resume_candidate(const char *src, const char *root, const char
                       [,"sourceEncodes":".."][,"sourceDelivers":".."][,"delivery":".."][,"deliveryPrefix":"#"]
                       [,"deliveryKey":".."][,"precondition":".."][,"principalDemand":".."][,"principalPins":[..]]
                       [,"originCandidates":[..]][,"policyBlocks":[{"directive":..,"policy":..,"poc":..},..]]
-                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U]}`
+                      [,"senderDemand":[[..]..]][,"firedUnderUndeliveredSource":U][,"firedUnstated":U,"missing":".."]}`
    The parked shape exists because absence is never a "safe" verdict: a sink an attacker source REACHES is
    reported whether or not its breakout has been solved, and it carries how far the search got plus the source's
    own declaration. There is deliberately no "verified":false — the entry states what was searched, never that

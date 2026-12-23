@@ -6,6 +6,7 @@
 #include "solver/absent.h"
 #include "solver/driven_function.h"
 #include "solver/flow.h"
+#include "solver/hash_index.h"
 #include "solver/pending.h"   /* the session's context, which a JSON row's quoting runs in (json_row_compose) */
 #include "solver/decide.h"    /* the one speller of a constraint key */
 #include "solver/solve.h"     /* the search is told when a candidate substitution happens (concolic_deliver) */
@@ -296,9 +297,9 @@ typedef struct {
     uint8_t split_rec;
     /* The search an occurrence index answers (JS_FunctionSearchResult): `search_recv` is the receiver's identity,
        `search_tok` its String argument 0, `search_last` whether the last occurrence is asked, `search_start`
-       the index the search starts from (search_start_of). Written on the call result and copied onto a
+       the index the search starts from (search_start_of), `search_of` the receiver's injection identity. Written on the call result and copied onto a
        comparison of it with a Number (search_carry). Owned. */
-    char *search_recv, *search_tok;
+    char *search_recv, *search_tok, *search_of;
     uint8_t search_last;
     double search_start;
     /* A Number that is the first occurrence of `pos_tok` in the String `pos_recv` plus `pos_off` in every world
@@ -314,9 +315,10 @@ typedef struct {
     /* The match a RegExp program's result answers (concolic_match_program_hook): `match_recv` is the subject's
        identity and `match_prog` the compiled program (`match_prog_len` bytes), which matches the subject from
        some index where the result is truthy, and from no index where it is falsy unless `match_from_index`
-       (the match began at a lastIndex the page set); `match_name` is the shape the result was given, which a
+       (the match began at a lastIndex the page set); `match_of` is the subject's injection identity, and
+       `match_name` is the shape the result was given, which a
        capture read off it begins with. Written on the result and carried through a negation. Owned. */
-    char *match_recv, *match_name;
+    char *match_recv, *match_name, *match_of;
     uint8_t *match_prog;
     uint32_t match_prog_len;
     uint8_t match_from_index;
@@ -405,7 +407,7 @@ static const JSRecordField CONCOLIC_FIELDS[] = {
     C_CSTR(cmp_subj_ident), C_CSTR(typeof_of), C_CSTR(cmp_typeof_of), C_CSTR(rel_tok), C_CSTR(rel_subj),
     C_CSTR(ord_term), C_CSTR(step_ident), C_CSTR(step_shape),
     C_CSTR(member), C_CSTR(facet_src), C_CSTR(sp_meth), C_CSTR(sp_subj), C_CSTR(key_atom), C_CSTR(str_of),
-    C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(match_recv), C_CSTR(match_name), C_CSTR(kept_op),
+    C_CSTR(str_of_shape), C_CSTR(search_recv), C_CSTR(search_tok), C_CSTR(search_of), C_CSTR(match_recv), C_CSTR(match_name), C_CSTR(match_of), C_CSTR(kept_op),
     C_CSTR(pos_recv), C_CSTR(pos_tok), C_CSTR(cut_recv), C_CSTR(cut_tok),
     C_CSTR(cat_lit), C_CSTR(cat_lead),
     { offsetof(Concolic, cat_op[0]), JS_REC_VALUE_IF, 0, c_cat_op0, NULL },
@@ -1304,7 +1306,8 @@ static JSValue concolic_alloc(JSContext *ctx, const char *shape, const char *src
 /* adec, adec_what, adec_arm, adec_neg: this flow took an arm no observation of the run established (its
    example contradicts it, or it has none) at the decision this key names, and the arm determined no value (a pin states the ones that did). `adec` is the decision as the
    page wrote it; for a branch `adec_arm` is the predicate's arm and `adec_neg` the polarity `adec` reads it in,
-   for an outcome `adec_arm` is the completion; `adec_over` its subject's ConcolicOver bits. Written once per key
+   for an outcome `adec_arm` is the completion; `adec_over` its subject's ConcolicOver bits, and `adec_open` one past the
+   index in COND_KIND of the condition a proof states it by, 0 for none. Written once per key
    by concolic_note_assumed_branch/_outcome. */
 /* One side of an interval, with its spelling. The number is what a merge orders bounds by; the text is the
    page's own §6.1.6.1.20 Number::toString ( x, radix ) of the literal, so nothing re-spells a double and
@@ -1334,7 +1337,7 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  ConcolicPred *pred; int npred; ConcolicLooseEq *leq; int nleq;
                  ConcolicPrincipalPin *ppin; int nppin; char **ptok; int nptok;
                  signed char truth; signed char truth_seen; signed char ex_contra;
-                 char *adec; int adec_arm; signed char adec_what; signed char adec_neg; unsigned char adec_over;
+                 char *adec; int adec_arm; signed char adec_what; signed char adec_neg; unsigned char adec_over; signed char adec_open;
                  char *tostr;
                  char *prop;   /* the example the source at this key's string domain proposed (concolic_propose_step) */
                  /* …and the last one this path filed here, which a later question's prop_drop leaves: values the
@@ -1343,9 +1346,12 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  unsigned short types_out, lang_in, lang_out;
                  SearchRange *srange; SubFacet *sub; int nsub; RxFacet *rx; int nrx; } Cons;
 
-/* Whether a sighting's witness lists this entry: it holds a pin, an assumed decision or a chosen proposal, the
+/* Whether a sighting's witness lists this entry: it holds a pin, an assumed decision over more than the world, or a chosen proposal, the
    three facts that raise or accompany flow_mark_pinned_value and the assumed notes (concolic_witness_set). */
-static int cons_witnessed(const Cons *e) { return e->val || e->adec || e->prop_chose; }
+static int cons_witnessed(const Cons *e)
+{
+    return e->val || (e->adec && (e->adec_over & ~(unsigned)CONCOLIC_OVER_WORLD)) || e->prop_chose;
+}
 
 static void bound_side_free(BoundSide *s) { free(s->txt); s->txt = NULL; s->present = 0; }
 /* The one copy of one side, used by the fork's copy-up; a field added to BoundSide must be copied here or a
@@ -1794,6 +1800,7 @@ static Cons *cons_entry(const char *key) {
     g_pins[g_pins_n].adec_arm = below ? below->adec_arm : 0;
     g_pins[g_pins_n].adec_neg = below ? below->adec_neg : 0;
     g_pins[g_pins_n].adec_over = below ? below->adec_over : 0;
+    g_pins[g_pins_n].adec_open = below ? below->adec_open : 0;
     g_pins[g_pins_n].tostr = (below && below->tostr) ? reclaim_strdup(below->tostr) : NULL;
     CHECK(!(below && below->tostr) || g_pins[g_pins_n].tostr,
           "concolic: OOM copying an inherited ToString determination");
@@ -2039,6 +2046,16 @@ static char *domain_key(const char *tag, const char *ident, const char *file, in
     return key;
 }
 #define DOMAIN_KEY(tag, ident) domain_key((tag), (ident), __FILE__, __LINE__)
+
+/* The injection identity of `v`, malloc'd, or NULL where it has none. */
+static char *src_copy(JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+    char *r = c && CSRC(c) ? reclaim_strdup(CSRC(c)) : NULL;
+
+    CHECK(r || !c || !CSRC(c), "concolic: OOM copying a value's injection identity");
+    return r;
+}
 
 /* The identity a domain row about `v` is filed under, malloc'd, or NULL where this engine cannot spell `v`. */
 static char *domain_subject(JSValueConst v)
@@ -2681,7 +2698,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     for (int i = 0; i < e->nptok; i++) pin_str(o, e->ptok[i]);
     PIN_PUT(o, e->truth); PIN_PUT(o, e->truth_seen); PIN_PUT(o, e->ex_contra);
     pin_str(o, e->adec); PIN_PUT(o, e->adec_arm); PIN_PUT(o, e->adec_what); PIN_PUT(o, e->adec_neg);
-    PIN_PUT(o, e->adec_over);
+    PIN_PUT(o, e->adec_over); PIN_PUT(o, e->adec_open);
     pin_str(o, e->tostr);
     pin_str(o, e->prop);
     pin_str(o, e->prop_chose);
@@ -2786,7 +2803,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
     for (int i = 0; i < e->nptok && !in->bad; i++) if (!(e->ptok[i] = pin_gstr(in))) in->bad = 1;
     PIN_GET(in, e->truth); PIN_GET(in, e->truth_seen); PIN_GET(in, e->ex_contra);
     e->adec = pin_gstr(in); PIN_GET(in, e->adec_arm); PIN_GET(in, e->adec_what); PIN_GET(in, e->adec_neg);
-    PIN_GET(in, e->adec_over);
+    PIN_GET(in, e->adec_over); PIN_GET(in, e->adec_open);
     e->tostr = pin_gstr(in);
     e->prop = pin_gstr(in);
     e->prop_chose = pin_gstr(in);
@@ -3184,6 +3201,50 @@ void concolic_records_census(JSRuntime *rt, size_t (*block)(const void *p), Conc
 }
 
 
+static int root_declared_row(const char *root);
+static int row_is_state(int row);
+static int row_base(int row);
+static char *base_read_ident(int row);
+
+/* This path filed a facet that holds on a String derived of browser state (`root`'s row, SRC_DELIVER_STATE): the
+   derived String's identity `recv` and its injection identity `of`, listed once under the state's read in filing order
+   as entries whose `tok` is `of` and `vid` is `recv`. The state is composed from them (compose_capture): a page reads a
+   cookie as one piece of `document.cookie`, so what it asks is asked of the piece. */
+static void piece_file(const char *root, const char *recv, const char *of)
+{
+    int row = root ? root_declared_row(root) : -1, n;
+    char *ident, *key;
+    Cons *c;
+    SubFacet *a;
+
+    if (!row_is_state(row) || !of) return;
+    ident = base_read_ident(row_base(row));
+    if (!strcmp(ident, recv)) { free(ident); return; }
+    key = DOMAIN_KEY("pieces", ident);
+    free(ident);
+    c = cons_entry(key);
+    free(key);
+    for (n = 0; n < c->nsub; n++) if (!strcmp(c->sub[n].vid, recv)) return;
+    a = realloc(c->sub, (size_t)(n + 1) * sizeof *a);
+    CHECK(a, "concolic: OOM recording a derived String's facet");
+    c->sub = a;
+    a[n] = (SubFacet){ .tok = reclaim_strdup(of), .holds = 1, .vid = reclaim_strdup(recv) };
+    CHECK(a[n].tok && a[n].vid, "concolic: OOM recording a derived String's facet");
+    c->nsub++;
+}
+
+/* The Strings piece_file listed under the state row `row`'s read, borrowed; `*n` 0 with NULL where none. */
+static const SubFacet *pieces_filed(int row, int *n)
+{
+    char *ident = base_read_ident(row), *key = DOMAIN_KEY("pieces", ident);
+    const Cons *c = cons_find(key);
+
+    free(ident);
+    free(key);
+    *n = c ? c->nsub : 0;
+    return *n ? c->sub : NULL;
+}
+
 void concolic_search_facet(JSValueConst cond, int arm)
 {
     const Concolic *c = JS_GetConcolicRecord(cond);
@@ -3251,7 +3312,10 @@ void concolic_search_facet(JSValueConst cond, int arm)
         double lo = c->search_last ? r->lo : fmax(r->lo, c->search_start);
         double hi = c->search_last ? fmin(r->hi, c->search_start) : r->hi;
 
-        if (lo <= hi) sub_file(c->search_recv, c->search_tok, 1, c->search_last, c->search_start, lo, hi);
+        if (lo <= hi) {
+            sub_file(c->search_recv, c->search_tok, 1, c->search_last, c->search_start, lo, hi);
+            piece_file(c->root, c->search_recv, c->search_of);
+        }
     } else if (r->hi <= -1) {
         sub_file(c->search_recv, c->search_tok, 0, c->search_last, c->search_start, -1, -1);
     }
@@ -3305,6 +3369,7 @@ void concolic_match_facet(JSValueConst cond, int arm)
     if (!c || !c->match_recv) return;
     DCHECK(arm == 0 || arm == 1, "a match's facet was filed for an arm that is neither taken nor not-taken");
     if (arm || !c->match_from_index) rx_file(c->match_recv, c->match_prog, c->match_prog_len, arm, NULL, c->match_name);
+    if (arm) piece_file(c->root, c->match_recv, c->match_of);
 }
 
 /* The occurrence `v` stands at: the first of `*tok` in `*recv`, plus `*off`. */
@@ -3430,6 +3495,7 @@ static void concolic_match_program_hook(JSContext *ctx, JSValueConst r, JSValueC
     c->match_recv = domain_subject(subject);
     if (!c->match_recv) return;
     c->match_name = reclaim_strdup(c->shape);
+    c->match_of = src_copy(subject);
     c->match_prog = reclaim_malloc(len);
     CHECK(c->match_prog && c->match_name, "concolic: OOM recording a match's program");
     memcpy(c->match_prog, bc, len);
@@ -3964,7 +4030,7 @@ static WitSet *cons_wit_set_add(WitSet *set, const Cons *e, const int *wit, int 
             wit_set_unref(set);
             set = nx;
         }
-        if (c->adec) {
+        if (c->adec && (c->adec_over & ~(unsigned)CONCOLIC_OVER_WORLD)) {
             int branch = c->adec_what == (signed char)CONCOLIC_DECISION_BRANCH;
 
             DCHECKF(branch || c->adec_what == (signed char)CONCOLIC_DECISION_OUTCOME,
@@ -4040,7 +4106,18 @@ const char *concolic_over_word(int bit) {
     return word[bit];
 }
 
-void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over) {
+static const char *const COND_KIND[] = { "held-arm", "unread-arm", "input-arm", "request-failed", "request-answered" };
+static signed char cond_kind_index(const char *open)
+{
+    if (!open) return 0;
+    for (size_t i = 0; i < sizeof COND_KIND / sizeof *COND_KIND; i++)
+        if (!strcmp(COND_KIND[i], open)) return (signed char)(i + 1);
+    DFAILF("`%s` is no condition a proof states (concolic_conditions_each)", open);
+    return 2;
+}
+
+void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over,
+                                  const char *open) {
     Cons *c;
     int listed;
 
@@ -4057,19 +4134,20 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
                 "a branch noted assumed under `%s` was noted again for a different decision", key);
         return;   /* `if (p)` and `if (!p)` are one decision; the first spelling states it */
     }
-    listed = cons_witnessed(c);
+    listed = cons_witnessed(c) || !(over & ~(unsigned)CONCOLIC_OVER_WORLD);
     if (!listed) cons_head_wit_reserve();
     c->adec = reclaim_strdup(shape);
     CHECK(c->adec, "concolic: OOM recording an assumed decision");
+    c->adec_over = (unsigned char)over;   /* what the witness list below reads */
     if (!listed) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_BRANCH;
     c->adec_arm = arm;
     c->adec_neg = (signed char)neg;
-    c->adec_over = (unsigned char)over;
+    c->adec_open = cond_kind_index(open);
 }
 
 void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion,
-                                   unsigned over) {
+                                   unsigned over, const char *open) {
     Cons *c;
     char *spelled;
     int listed;
@@ -4091,14 +4169,35 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
         free(spelled);
         return;
     }
-    listed = cons_witnessed(c);
+    listed = cons_witnessed(c) || !(over & ~(unsigned)CONCOLIC_OVER_WORLD);
     if (!listed) cons_head_wit_reserve();
     c->adec = spelled;
+    c->adec_over = (unsigned char)over;
     if (!listed) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_OUTCOME;
     c->adec_arm = completion;
     c->adec_neg = 0;
-    c->adec_over = (unsigned char)over;
+    c->adec_open = cond_kind_index(open);
+}
+
+void concolic_note_unsent(const char *request, int answered)
+{
+    const char *f[1] = { request };
+    char *key = concolic_ident_compose("unsent", f, 1);
+    Cons *c;
+
+    DCHECK(request && *request && (answered == 0 || answered == 1), "an unsent request was noted with no request or outcome");
+    CHECK(key, "concolic: OOM naming an unsent request");
+    c = cons_entry(key);
+    free(key);
+    if (c->adec) return;   /* the same request, unsent again */
+    c->adec = reclaim_strdup(request);
+    CHECK(c->adec, "concolic: OOM recording an unsent request");
+    c->adec_what = (signed char)CONCOLIC_DECISION_REQUEST;
+    c->adec_arm = answered;
+    c->adec_neg = 0;
+    c->adec_over = (unsigned char)CONCOLIC_OVER_WORLD;
+    c->adec_open = cond_kind_index(answered ? "request-answered" : "request-failed");
 }
 
 /* @S candidate injection: during a verification re-run, every read of the source g_cand_at returns
@@ -4205,6 +4304,7 @@ int concolic_src_determined(const char *src) {
 typedef struct { const char *component; char *src; char *encode; char prefix; SourceDeliverKind deliver;
                  int principal; char *key; char *parent; char *(*serialize)(const char *s, size_t n);
                  char *path; char *json; char *event; int getter;
+                 const char *refuses;   /* the units a state row's store cannot hold; static, NULL for none */
                  struct ReadKeys *read;   /* read_keys of `src`, made at the first ask; owned */ }
         SourceDelivery;
 /* The keys of the constraint entries that state what a path asked of source `src`'s reads: the path of the source, its
@@ -4314,6 +4414,18 @@ static int root_member(const char *root, int i, const char **p, size_t *n)
     return 1;
 }
 
+/* Whether row `row`'s bytes are browser state the attack finds standing (SRC_DELIVER_STATE) and no attacker's
+   delivery. */
+static int row_is_state(int row) { return row >= 0 && g_srcs[row].deliver == SRC_DELIVER_STATE; }
+
+/* The declared row of an attacker's delivery one member names, or -1. */
+static int attacker_row(const char *p, size_t n)
+{
+    int row = src_row(p, n);
+
+    return row_is_state(row) ? -1 : row;
+}
+
 /* The named-access row (concolic_declare_named_source) a whole root is, or -1: a member read extends that row's
    path only off the named value itself, and a joint root is a derivation over several operands, never that
    value. Asked apart from root_declared_row, which answers which source carries a value's bytes. */
@@ -4332,6 +4444,9 @@ static int root_named_access_row(const char *root)
  * carries attacker bytes only through the query. That is the ordinary case, since most joints are over
  * environment facts that declare nothing.
  *
+ * A state row answers only where no member is an attacker's and it is the one state member: browser state is no
+ * envelope, so beside an attacker's source it is a precondition, and a value over two states is delivered at neither.
+ *
  * Two declaring members have no single true answer (each has its own percent-encode set and address
  * component), so that crashes. What to build is the per-member emission: one candidate seeded per declaring
  * member, each with its own envelope, emitting the one that fires. */
@@ -4339,10 +4454,11 @@ static int root_declared_row(const char *root)
 {
     const char *p;
     size_t n;
-    int i, row, found = -1;
+    int i, row, found = -1, state = -1, states = 0;
 
     for (i = 0; root_member(root, i, &p, &n); i++) {
         if ((row = src_row(p, n)) < 0) continue;
+        if (row_is_state(row)) { state = row; states++; continue; }
         DCHECK(found < 0,
                "a value's delivery ROOT names TWO declared attacker sources, and a report can state one "
                "percent-encode set and one address component. Answering with either would present one "
@@ -4351,7 +4467,7 @@ static int root_declared_row(const char *root)
                "member, each carrying its own envelope, and emit the one that fires");
         found = row;
     }
-    return found;
+    return found >= 0 || states != 1 ? found : state;
 }
 
 /* How many members of `root` a component declares: root_declared_row's question, asked without its refusal of
@@ -4360,11 +4476,14 @@ static int root_declared_count(const char *root)
 {
     const char *p;
     size_t n;
-    int i, found = 0;
+    int i, row, found = 0, states = 0;
 
     for (i = 0; root && root_member(root, i, &p, &n); i++)
-        if (src_row(p, n) >= 0) found++;
-    return found;
+        if ((row = src_row(p, n)) >= 0) {
+            if (row_is_state(row)) states++;
+            else found++;
+        }
+    return found ? found : states;
 }
 
 /* Composed below, beside the mint whose identity rule it states; declared here because the derivations that
@@ -4469,6 +4588,7 @@ static const char *deliver_token(SourceDeliverKind k)
     case SRC_DELIVER_USER_INPUT:        return "user-input";
     case SRC_DELIVER_NAVIGABLE_NAME:    return "navigable-name";
     case SRC_DELIVER_ATTACKER_SERVER:   return "attacker-server";
+    case SRC_DELIVER_STATE:             return "state";
     }
     DFAIL("a source declared a delivery mechanism with no report token — the token is what the reproduction "
           "envelope states and what the delivery layer switches on, so the mechanism would cross as nothing");
@@ -4522,6 +4642,7 @@ void concolic_declare_source(const char *component, const char *src, const char 
     g_srcs[g_srcs_n].json = NULL;
     g_srcs[g_srcs_n].event = NULL;
     g_srcs[g_srcs_n].getter = 0;
+    g_srcs[g_srcs_n].refuses = NULL;
     g_srcs[g_srcs_n].read = NULL;
     CHECK(g_srcs[g_srcs_n].src && g_srcs[g_srcs_n].encode, "concolic: OOM declaring a source's delivery");
     g_srcs_n++;
@@ -4660,12 +4781,20 @@ static int src_principal(const char *p, size_t n)
     return row >= 0 && g_srcs[row].principal;
 }
 
-/* Whether a member slice names a declared precondition source (the g_pres rows), matched as src_row matches. */
+static int row_base(int row);
+
+/* Whether a member slice names a declared precondition source (the g_pres rows), matched as src_row matches; a row
+   derived of a state row is its base's. */
 static int pre_row(const char *p, size_t n)
 {
+    int row;
+
     for (int j = 0; j < g_pres_n; j++)
         if (!strncmp(g_pres[j].src, p, n) && g_pres[j].src[n] == '\0') return j;
-    return -1;
+    row = src_row(p, n);
+    if (!row_is_state(row) || !g_srcs[row].parent) return -1;
+    row = row_base(row);
+    return pre_row(g_srcs[row].src, strlen(g_srcs[row].src));
 }
 
 int concolic_member_absent_state(const char *p, size_t n)
@@ -4677,7 +4806,7 @@ int concolic_member_absent_state(const char *p, size_t n)
 int concolic_member_held_state(const char *p, size_t n)
 {
     int j = pre_row(p, n);
-    return j >= 0 && !g_pres[j].absent && !g_pres[j].observed && src_row(p, n) < 0;
+    return j >= 0 && !g_pres[j].absent && !g_pres[j].observed && attacker_row(p, n) < 0;
 }
 
 int concolic_member_environment(const char *p, size_t n)
@@ -4689,7 +4818,7 @@ int concolic_member_environment(const char *p, size_t n)
 
 int concolic_member_delivered(const char *p, size_t n)
 {
-    return src_row(p, n) >= 0;
+    return attacker_row(p, n) >= 0;
 }
 
 int concolic_root_reply_any(const char *root)
@@ -4720,7 +4849,12 @@ int concolic_root_assumable_any(const char *root)
 
 int concolic_root_declared_sources(const char *root)
 {
-    return root_declared_count(root);
+    const char *p;
+    size_t n;
+    int found = 0;
+
+    for (int i = 0; root && root_member(root, i, &p, &n); i++) found += attacker_row(p, n) >= 0;
+    return found;
 }
 
 int concolic_root_declared_each(const char *root, void (*cb)(void *ud, const char *p, size_t n), void *ud)
@@ -4759,7 +4893,7 @@ int concolic_root_delivered_any(const char *root)
     size_t n;
 
     for (int i = 0; root_member(root, i, &p, &n); i++)
-        if (src_row(p, n) >= 0) return 1;
+        if (attacker_row(p, n) >= 0) return 1;
     return 0;
 }
 
@@ -4770,7 +4904,7 @@ int concolic_root_delivered_all(const char *root)
     int i;
 
     for (i = 0; root_member(root, i, &p, &n); i++)
-        if (src_row(p, n) < 0) return 0;
+        if (attacker_row(p, n) < 0) return 0;
     return i > 0;
 }
 
@@ -4779,7 +4913,7 @@ int concolic_source_delivery(const char *root, const char **kind, char *prefix)
     int row = root_declared_row(root);
 
     DCHECK(kind != NULL && prefix != NULL, "a source's declared delivery was asked for with nowhere to put it");
-    if (row < 0) return 0;
+    if (row < 0 || row_is_state(row)) return 0;
     *kind = deliver_token(g_srcs[row].deliver);
     *prefix = g_srcs[row].prefix;
     return 1;
@@ -4812,7 +4946,7 @@ static void precondition_declare(const char *component, const char *src, SourceP
     DCHECK(component != NULL && *component, "a precondition source was declared by no component — the row is a "
                                             "claim its claimant gives back at its own release");
     for (i = 0; i < g_srcs_n; i++)
-        DCHECKF(strcmp(g_srcs[i].src, src) != 0, "`%s` was declared a precondition source and %s already "
+        DCHECKF(strcmp(g_srcs[i].src, src) != 0 || row_is_state(i), "`%s` was declared a precondition source and %s already "
                 "declared it an attacker source — a source either has a browser delivery or names what must "
                 "already hold, never both", src, g_srcs[i].component);
     for (i = 0; i < g_pres_n; i++)
@@ -4836,6 +4970,14 @@ static void precondition_declare(const char *component, const char *src, SourceP
 
 void concolic_declare_source_precondition(const char *component, const char *src, SourcePreconditionKind kind)
 {
+    precondition_declare(component, src, kind, 0);
+}
+
+void concolic_declare_source_state(const char *component, const char *src, SourcePreconditionKind kind,
+                                   const char *refuses)
+{
+    concolic_declare_source(component, src, "", 0, SRC_DELIVER_STATE);
+    g_srcs[g_srcs_n - 1].refuses = refuses;
     precondition_declare(component, src, kind, 0);
 }
 
@@ -4899,7 +5041,7 @@ int concolic_value_unattacked(JSValueConst v, const char **pre)
     *pre = NULL;
     if (!root) return 0;
     for (i = 0; root_member(root, i, &p, &n); i++)
-        if (src_row(p, n) >= 0) return 0;
+        if (attacker_row(p, n) >= 0) return 0;
     *pre = concolic_source_precondition(root);
     return i > 0;
 }
@@ -4980,7 +5122,7 @@ const char *concolic_source_encodes(const char *root)
 {
     int row = root_declared_row(root);
 
-    return row < 0 ? NULL : g_srcs[row].encode;
+    return row < 0 || row_is_state(row) ? NULL : g_srcs[row].encode;
 }
 
 /* What the mechanism itself does to a byte nobody declared: the other half of a delivery.
@@ -5019,6 +5161,7 @@ static CarrierKind root_carrier(const char *root)
     case SRC_DELIVER_USER_INPUT:             return CARRIER_VERBATIM;   /* input_value.c sanitizes at the edit */
     case SRC_DELIVER_NAVIGABLE_NAME:         return CARRIER_VERBATIM;   /* HTML §7.2.2.1: the name as written */
     case SRC_DELIVER_ATTACKER_SERVER:        return CARRIER_VERBATIM;   /* the body as the server writes it */
+    case SRC_DELIVER_STATE:                  return CARRIER_VERBATIM;   /* the store answers what was put in it */
     }
     DFAIL("a source declared a delivery mechanism that does not say what it does to an UNDECLARED byte — the "
           "declared set is only the part that distinguishes one component from its siblings, so every "
@@ -5468,6 +5611,10 @@ static LREDomain *domain_of(const char *recv, uint32_t lead, int open_tail, cons
    (frame/location.c), else every printable ASCII unit. Answers the pair count. */
 static int row_units(int row, uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS])
 {
+    if (row >= 0 && g_srcs[row].refuses && !strcmp(g_srcs[row].refuses, ";")) {
+        pairs[0] = 0x21; pairs[1] = ';' - 1; pairs[2] = ';' + 1; pairs[3] = 0x7E;
+        return 2;
+    }
     switch (row >= 0 ? g_srcs[row].prefix : 0) {
     case '#': return url_component_units(URL_SET_FRAGMENT, pairs);
     case '?': return url_component_units(URL_SET_SPECIAL_QUERY, pairs);
@@ -5537,6 +5684,30 @@ struct ConcolicCompose {
     DomainCapture cap;    /* a template's alone (concolic_compose_around): the capture its payload is read by */
 };
 
+/* The identity of the String base row `row` is composed as: its own read, or for a state row whose read holds no facet
+   the first of its pieces (piece_file), with `at` the longest that `at` is derived of. Owned. */
+static char *composed_read_ident(int row, const char *at)
+{
+    char *ident = base_read_ident(row), *out;
+    const SubFacet *ps = NULL;
+    int n = 0, ns = 0, nr = 0, best = -1;
+
+    if (row_is_state(row)) ps = pieces_filed(row, &n);
+    (void)sub_read(ident, &ns);
+    (void)rx_read(ident, &nr);
+    for (int i = 0; !ns && !nr && i < n; i++) {
+        size_t len = strlen(ps[i].tok);
+
+        if (at && strncmp(at, ps[i].tok, len)) continue;
+        if (best < 0 || (at && len > strlen(ps[best].tok))) best = i;
+    }
+    if (best < 0) return ident;
+    free(ident);
+    out = reclaim_strdup(ps[best].vid);
+    CHECK(out, "concolic: OOM naming a composed String");
+    return out;
+}
+
 void concolic_compose_free(ConcolicCompose *c)
 {
     if (!c) return;
@@ -5555,13 +5726,18 @@ void concolic_compose_free(ConcolicCompose *c)
    its list to carry as `name=value&`, its value the String a keyed row of that name is pinned to, else one meeting
    the facets the path filed on the value get(name) answered (`vid`), else a filler. With a `root` the payload
    rides this base, so a tuple the delivery itself carries is left out (tuple_delivered); with none, every held
-   tuple is composed. NULL where a member holds a unit the alphabet cannot spell, which admits no value. */
+   tuple is composed. NULL where a member holds a unit the alphabet cannot spell, which admits no value.
+   Browser state (SRC_DELIVER_STATE) whose read holds no facet is composed as the one derived String that holds some
+   (composed_read_ident): the state standing as that piece alone.
+   Named residual. Not covered: state of which the path asks two pieces (two cookies, two members of one item). Next
+   diff builds: the store's own separator between their compositions. Absence shows as: a search over a cookie, with
+   `substituted` over 0 and `sinkStrings` 0, on a page that reads two. */
 static ConcolicCompose *compose_capture(int row, const char *root, int open_tail, int *unread, const char *at,
                                         DomainCapture *cap)
 {
     int nt = 0;
     const SubFacet *ts;
-    char pre = g_srcs[row].prefix, *ident = base_read_ident(row);
+    char pre = g_srcs[row].prefix, *ident = composed_read_ident(row, at);
     uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
     /* A path's `/` is in every value, so it is a unit the String must begin with; the other delimiters are the
        domain's lead, which an empty component leaves out. */
@@ -6174,23 +6350,24 @@ char *concolic_compose_ident(const ConcolicCompose *c)
 static int base_faceted(int row, int *prog)
 {
     char *ident = base_read_ident(row);
-    int n = 0, nr = 0, nt = 0;
+    int n = 0, nr = 0, nt = 0, np = 0;
 
     (void)sub_read(ident, &n);
     (void)rx_read(ident, &nr);
     free(ident);
     (void)tuple_read(g_srcs[row].src, &nt);
+    if (row_is_state(row)) (void)pieces_filed(row, &np);
     if (prog) *prog = nr > 0;
-    return n || nr || nt;
+    return n || nr || nt || np;
 }
 
-/* The base row a URL-carried `root` is delivered through, or -1. */
+/* The base row a URL-carried `root`, or one over browser state, is delivered through, or -1. */
 static int url_base_row(const char *root)
 {
     int row = root ? root_declared_row(root) : -1;
 
     while (row >= 0 && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
-    return row >= 0 && root_carrier(root) == CARRIER_URL ? row : -1;
+    return row >= 0 && (root_carrier(root) == CARRIER_URL || row_is_state(row)) ? row : -1;
 }
 
 ConcolicCompose *concolic_compose_head(const char *root, const char *at)
@@ -6371,6 +6548,12 @@ int concolic_path_origins(const char *src, void (*cb)(void *ud, ConcolicCompose 
 }
 
 
+/* Whether the store of row `row` can hold `bytes`: anything, but for a state row's refused units. */
+static int state_holds(int row, const char *bytes)
+{
+    return !row_is_state(row) || !g_srcs[row].refuses || !strpbrk(bytes, g_srcs[row].refuses);
+}
+
 void concolic_set_candidate(const char *src, const char *root, const char *payload, const char *head, int lead) {
     int row;
 
@@ -6397,6 +6580,7 @@ void concolic_set_candidate(const char *src, const char *root, const char *paylo
             free(g_cand_bytes);   /* the URL parser removes a dot segment, so no address reads back as these bytes */
             g_cand_bytes = NULL;
         }
+        if (g_cand_bytes && !state_holds(row, g_cand_bytes)) { free(g_cand_bytes); g_cand_bytes = NULL; }
         if (g_cand_bytes) {
             g_cand_at = reclaim_strdup(row >= 0 ? g_srcs[row].src : src);
             CHECK(g_cand_at != NULL, "concolic: OOM installing an @S candidate's delivery");
@@ -6469,16 +6653,23 @@ static int row_base(int row)
     return row;
 }
 
+/* Whether a gate's whole value is delivered at row `row`'s base: the victim's address, the navigable's name, or the
+   browser's state. */
+static int row_carries_gate(int row)
+{
+    return g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME ||
+           row_is_state(row);
+}
+
 /* Whether this file can deliver a pinned value at `row` as the page reads it: a String at a row whose mechanism
-   is the victim's address or the navigable's name, with no markup or JSON composition between it and its base.
+   carries one (row_carries_gate), with no markup or JSON composition between it and its base.
    Named residual. Not covered: a pin on a member of a JSON text the payload's own JSON row also composes,
    which belongs in the same object as the payload's member. Next diff builds: the gate's member joined into the
    payload's JSON text, as tuple_join joins a tuple. Absence shows as: a fire behind a check on a sibling JSON
    member counted under `firedUngated` with no verification run. */
 static int gate_deliverable(int row)
 {
-    return !g_srcs[row].path && !g_srcs[row].json &&
-           (g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME);
+    return !g_srcs[row].path && !g_srcs[row].json && row_carries_gate(row);
 }
 static int gate_composable(int row, const Cons *c)
 {
@@ -6510,10 +6701,12 @@ int concolic_path_gates(const char *root,
         c = cons_find(g_srcs[i].src);
         if (!c || !c->val) continue;
         /* URL §5.1's parse yields no tuple for a name the list does not carry, which `get` answers null; a null
-           component (URL §4.1) is one the reproduction's address leaves absent, as the observed one is. */
-        if ((g_srcs[i].key || (g_srcs[i].deliver == SRC_DELIVER_ADDRESS && !g_srcs[i].parent)) &&
+           component (URL §4.1) is one the reproduction's address leaves absent, as the observed one is. So is a
+           state no store holds: a storage item's null, or no cookie. */
+        if ((g_srcs[i].key || (g_srcs[i].deliver == SRC_DELIVER_ADDRESS && !g_srcs[i].parent) || row_is_state(i)) &&
             c->valkind == (signed char)CONCOLIC_LIT_NULL)
             continue;
+        if (row_is_state(i) && g_srcs[i].refuses && !*c->val) continue;
         found++;
         if (cb) cb(ud, g_srcs[i].src, c->val, gate_composable(i, c) && gate_beside(i, own_row));
     }
@@ -6646,7 +6839,7 @@ int concolic_input_constrained_each(void (*cb)(void *ud, const char *src, Concol
     for (int i = 0; i < g_srcs_n; i++) {
         ConcolicInputClass cls;
 
-        if (g_srcs[i].principal || g_srcs[i].getter) continue;   /* a getter row is its base's read */
+        if (g_srcs[i].principal || g_srcs[i].getter || row_is_state(i)) continue;   /* a getter row is its base's read */
         if ((cls = row_input_class(i)) == CONCOLIC_INPUT_ANY) continue;
         found++;
         cb(ud, g_srcs[facet_row(i)].src, cls);   /* named as the record names it: the getter the page read */
@@ -6671,7 +6864,7 @@ int concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, 
     for (int i = 0; i < g_srcs_n; i++) {
         const Cons *c;
 
-        if (i == own || !cobase_row(i) || !base_faceted(i, NULL)) continue;
+        if (i == own || (!cobase_row(i) && (!row_is_state(i) || g_srcs[i].parent)) || !base_faceted(i, NULL)) continue;
         c = cons_find(g_srcs[i].src);
         if (c && c->val) continue;   /* a whole pin, a gate concolic_path_gates hands out */
         c = cons_find(g_srcs[facet_row(i)].src);
@@ -6692,8 +6885,7 @@ char *concolic_gate_beside(const char *own, const char *src, const char *payload
            "a gate beside a delivery was asked for a member that is no declared row, for the delivery's own "
            "member, or with no payload");
     if (row < 0 || g_srcs[row].principal || g_srcs[row].path || g_srcs[row].json ||
-        (g_srcs[row].deliver != SRC_DELIVER_ADDRESS && g_srcs[row].deliver != SRC_DELIVER_NAVIGABLE_NAME) ||
-        !gate_beside(row, own_row))
+        !row_carries_gate(row) || !gate_beside(row, own_row))
         return NULL;
     /* A keyed row's read is its tuple's value and a base row's its component; a getter row's is the getter's
        answer, delimiter included, which concolic_set_gates takes off again. */
@@ -6714,6 +6906,79 @@ const char *concolic_path_precondition(void)
             return precondition_token(g_pres[j].kind);
     }
     return NULL;
+}
+
+typedef struct { void (*cb)(void *ud, const char *kind, const char *name); void *ud; } ConditionsEach;
+static void conditions_each_one(const Cons *e, void *ud)
+{
+    const ConditionsEach *t = ud;
+    char *name = NULL;
+
+    if (e->adec && e->adec_open) {
+        int taken = e->adec_arm ^ e->adec_neg;
+
+        name = e->adec_what == (signed char)CONCOLIC_DECISION_REQUEST ? shape_cat(e->adec)
+             : e->adec_what == (signed char)CONCOLIC_DECISION_BRANCH ? shape_cat(e->adec, taken ? " is true" : " is false")
+             : shapef("%s completes %d", e->adec, e->adec_arm);
+        CHECK(name, "concolic: OOM spelling a proof's condition");
+        t->cb(t->ud, COND_KIND[e->adec_open - 1], name);
+        free(name);
+    }
+    if (e->val && e->val_assumed && attacker_row(e->key, strlen(e->key)) < 0) {
+        int j = pre_row(e->key, strlen(e->key));
+
+        /* A delivered state is a step, and one this visit lacks is a priced decision (flow_priced_each). */
+        if (j >= 0 && !g_pres[j].observed && (g_pres[j].absent || concolic_src_delivering(g_pres[j].src))) return;
+        name = shape_cat(e->key, " is `", e->val, "`");
+        CHECK(name, "concolic: OOM spelling a proof's condition");
+        t->cb(t->ud, j >= 0 && !g_pres[j].observed ? "held-arm" : "unread-arm", name);
+        free(name);
+    }
+}
+
+void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud)
+{
+    ConditionsEach t = { cb, ud };
+
+    DCHECK(cb != NULL, "a proof's conditions were enumerated with no visitor");
+    cons_each(conditions_each_one, &t);
+}
+
+/* Whether the running candidate is delivered at a read of precondition row `j`'s state or of a member path of it: a
+   value the state holds, where an identity that spells a call is a derivation of one. */
+static int cand_at_state(int j)
+{
+    const char *src = g_pres[j].src;
+    size_t n = strlen(src);
+
+    return g_cand_at && g_cand_bytes && src_row(g_cand_at, strlen(g_cand_at)) < 0 &&
+           concolic_src_within(g_cand_at, src, n) && !strchr(g_cand_at + n, '(');
+}
+
+/* Whether precondition row `j`'s state stands in this world as bytes it delivers. */
+static int pre_delivered(int j)
+{
+    return g_pres[j].observed || concolic_src_delivering(g_pres[j].src) || cand_at_state(j);
+}
+
+int concolic_candidate_stated(void)
+{
+    if (g_cand_at && src_row(g_cand_at, strlen(g_cand_at)) >= 0) return 1;
+    for (int j = 0; j < g_pres_n; j++) if (cand_at_state(j)) return 1;
+    return 0;
+}
+
+int concolic_absent_state_delivered(const char *root)
+{
+    const char *p;
+    size_t n;
+
+    for (int i = 0; root_member(root, i, &p, &n); i++) {
+        int j = pre_row(p, n);
+
+        if (j >= 0 && g_pres[j].absent && !pre_delivered(j)) return 0;
+    }
+    return 1;
 }
 
 static void gates_clear(void)
@@ -6762,8 +7027,7 @@ void concolic_set_gates(char *const *srcs, char *const *vals, char *const *heads
             const char *v = vals[i];
             char *bytes;
 
-            DCHECK(row >= 0 && !g_srcs[row].path && !g_srcs[row].principal &&
-                   (g_srcs[row].deliver == SRC_DELIVER_ADDRESS || g_srcs[row].deliver == SRC_DELIVER_NAVIGABLE_NAME),
+            DCHECK(row >= 0 && !g_srcs[row].path && !g_srcs[row].principal && row_carries_gate(row),
                    "a gate names a row concolic_path_gates does not call composable");
             if (!!g_srcs[row].key != pass) continue;
             if (g_srcs[row].key) {
@@ -6873,6 +7137,12 @@ int concolic_delivered_each(void (*cb)(void *ud, const char *src, const char *ki
         cb(ud, g_cand_at, deliver_token(g_srcs[row].deliver), read);
         free(read);
     }
+    for (int j = 0; j < g_pres_n; j++)
+        if (cand_at_state(j)) {
+            found++;
+            cb(ud, g_cand_at, deliver_token(SRC_DELIVER_STATE), g_cand_bytes);
+            break;
+        }
     for (int k = 0; k < g_gbase_n; k++) {
         int row = src_row(g_gbase_src[k], strlen(g_gbase_src[k]));
         char *read = gate_value(k, &n);
@@ -7628,6 +7898,67 @@ const char *concolic_source_identity(const char *src)
         g_members[m].name = name;
     }
     return g_members[m].name;
+}
+
+/* The injection identities of the lists unknown Strings were split into, each in concolic_source_sequence's spelling, once:
+   agent state, released with it. */
+static char **g_lists;
+static int g_lists_n, g_lists_cap;
+static HashIndex g_lists_index = HASH_INDEX_INIT;
+
+static int list_noted(const char *src, size_t n)
+{
+    char *k = reclaim_strndup(src, n);
+    int found = 0;
+
+    CHECK(k, "concolic: OOM reading a list's identity");
+    for (int i = hash_index_first(&g_lists_index, hash_mix_text(HASH_SEED, k)); i && !found; i = hash_index_next(&g_lists_index, i))
+        found = !strcmp(g_lists[i - 1], k);
+    free(k);
+    return found;
+}
+
+char *concolic_source_sequence(const char *src)
+{
+    const char *s = concolic_source_identity(src);
+    char *out = reclaim_malloc(strlen(s) + 1);
+    size_t n = 0;
+
+    CHECK(out, "concolic: OOM naming a sequence of values");
+    while (*s) {
+        size_t digits = n && out[n - 1] == ')' && *s == '.' ? strspn(s + 1, "0123456789") : 0;
+
+        if (digits && (!s[1 + digits] || strchr(".[(", s[1 + digits])) && list_noted(out, n)) {
+            out[n++] = '.';
+            out[n++] = '*';
+            s += 1 + digits;
+            continue;
+        }
+        out[n++] = *s++;
+    }
+    out[n] = 0;
+    return out;
+}
+
+/* `v` is the list an unknown String was split into. */
+static void list_note(JSValueConst v)
+{
+    const Concolic *c = JS_GetConcolicRecord(v);
+    char *k;
+
+    if (!c || !CSRC(c)) return;
+    k = concolic_source_sequence(CSRC(c));
+    if (list_noted(k, strlen(k))) { free(k); return; }
+    if (g_lists_n == g_lists_cap) {
+        int cap = g_lists_cap ? 2 * g_lists_cap : 16;
+        char **g = reclaim_realloc(g_lists, (size_t)cap * sizeof *g);
+
+        CHECK(g, "concolic: OOM listing the lists Strings were split into");
+        g_lists = g;
+        g_lists_cap = cap;
+    }
+    g_lists[g_lists_n++] = k;
+    hash_index_add(&g_lists_index, hash_mix_text(HASH_SEED, k));
 }
 
 static uint32_t example_units(JSContext *ctx, JSValueConst ex);
@@ -8629,7 +8960,9 @@ static void search_carry_fields(Concolic *d, const Concolic *s) {
     DCHECK(d->search_recv == NULL, "a comparison was given the search facts of two operands");
     d->search_recv = reclaim_strdup(s->search_recv);
     d->search_tok = reclaim_strdup(s->search_tok);
-    CHECK(d->search_recv && d->search_tok, "concolic: OOM carrying a search's receiver onto its comparison");
+    d->search_of = s->search_of ? reclaim_strdup(s->search_of) : NULL;
+    CHECK(d->search_recv && d->search_tok && (d->search_of || !s->search_of),
+          "concolic: OOM carrying a search's receiver onto its comparison");
     d->search_last = s->search_last;
     d->search_start = s->search_start;
 }
@@ -8640,8 +8973,10 @@ static void match_carry_fields(Concolic *d, const Concolic *s) {
     DCHECK(d->match_recv == NULL, "a negation was given the match facts of two operands");
     d->match_recv = reclaim_strdup(s->match_recv);
     d->match_name = reclaim_strdup(s->match_name);
+    d->match_of = s->match_of ? reclaim_strdup(s->match_of) : NULL;
     d->match_prog = reclaim_malloc(s->match_prog_len);
-    CHECK(d->match_recv && d->match_name && d->match_prog, "concolic: OOM carrying a match's subject through a negation");
+    CHECK(d->match_recv && d->match_name && d->match_prog && (d->match_of || !s->match_of),
+          "concolic: OOM carrying a match's subject through a negation");
     memcpy(d->match_prog, s->match_prog, s->match_prog_len);
     d->match_prog_len = s->match_prog_len;
     d->match_from_index = s->match_from_index;
@@ -9708,6 +10043,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
             CHECK(t != NULL, "concolic: OOM reading a search's argument");
             rc->search_recv = recv;
             rc->search_tok = reclaim_strdup(t);
+            rc->search_of = src_copy(this_val);
             JS_FreeCString(ctx, t);
             CHECK(rc->search_tok, "concolic: OOM recording a search's argument");
             rc->search_last = sr == JS_SEARCH_RESULT_LAST;
@@ -9715,6 +10051,7 @@ static JSValue concolic_call_hook(JSContext *ctx, JSValueConst func_obj, JSValue
         }
     }
     if (concolic_is(this_val)) cut_call(ctx, r, this_val, piece != JS_PIECE_RANGE_NONE, builtin_split, argc, argv);
+    if (builtin_split && concolic_is(this_val)) list_note(r);
     if (split_rec && concolic_is(r) && concolic_example_present(r)) split_record(ctx, r, this_val, split_sep);
     /* The result's type set where the callee's algorithm fixes it for these arguments (JSTrampStepDef's
        result_types and result_types_primitive_arg0: §22.1.3.22 String.prototype.slice returns a String). The
@@ -12715,6 +13052,11 @@ void concolic_free(JSContext *ctx)
                "a browser delivery for a document that is gone, and it is what the next agent's declaration "
                "of the same source collides with", g_srcs[0].component, g_srcs[0].src);
 #endif
+    for (int i = 0; i < g_lists_n; i++) free(g_lists[i]);
+    free(g_lists);
+    g_lists = NULL;
+    g_lists_n = g_lists_cap = 0;
+    hash_index_free(&g_lists_index);
     free(g_srcs);
     free(g_src_ix);
     g_src_ix = NULL;

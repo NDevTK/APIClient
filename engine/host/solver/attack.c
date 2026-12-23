@@ -4,9 +4,7 @@
  * bytes the engine's own reads of that source answered when the candidate fired, so live verify opens the address
  * the engine proved, posts the messages it delivered, and composes nothing of its own.
  *
- * Named residual. Not covered: the person's steps with their typed text and file bytes, and the chain links that
- * make the app write its own state. The next diff states each typing act's text beside the source it delivers.
- * Absence shows as: a fired PoC whose `acts` type into a field while its `attack` names no text for it. */
+ * A finding is a proof only where these steps and the person's acts alone perform it (attack_unstated). */
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,6 +12,8 @@
 #include "core/dom/document.h"
 #include "core/frame/location.h"
 #include "core/json_buf.h"
+#include "core/loader/cookie_jar.h"
+#include "core/url/url.h"
 #include "solver/act_list.h"
 #include "solver/attack.h"
 #include "solver/attacker_window.h"
@@ -27,7 +27,32 @@
    and for a referrer delivery, the address of the attacker document the victim is opened from, the bytes
    `document.referrer` answered (HTML §3.1.4 "Resource metadata management"). All owned; `name` and `referrer`
    NULL where no source delivers one. */
-typedef struct { char *address; char *name; char *referrer; JsonBuf serve; } AttackOpen;
+typedef struct { char *address; char *name; char *referrer; const char *answered; JsonBuf state, serve, given; }
+    AttackOpen;
+
+static void attack_state(AttackOpen *o, const char *src, const char *value)
+{
+    JsonBuf *b = &o->state;
+    unsigned by = 0;
+    int n = 0;
+
+    if (!strcmp(src, "document.cookie")) {
+        UrlRecord u;
+
+        url_record_init(&u);
+        CHECK(url_parse(&u, o->answered, strlen(o->answered), NULL), "attack: a document's address does not parse");
+        by = cookie_jar_string_setters(&u.host, value);
+        url_record_free(&u);
+    }
+    json_buf_raw(b, "{");
+    json_buf_key(b, "step"); json_buf_str(b, "state");
+    json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, src);
+    json_buf_raw(b, ","); json_buf_key(b, "value"); json_buf_str(b, value);
+    json_buf_raw(b, ","); json_buf_key(b, "by"); json_buf_raw(b, "[");
+    if (by & COOKIE_SET_BY_SUBDOMAIN) { json_buf_str(b, "sibling-subdomain"); n++; }
+    if (by & COOKIE_SET_BY_PLAIN_HTTP) { json_buf_raw(b, n ? "," : ""); json_buf_str(b, "plain-http"); }
+    json_buf_raw(b, "]},");
+}
 
 static void attack_place(void *ud, const char *src, const char *kind, const char *read)
 {
@@ -60,6 +85,15 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
         json_buf_raw(&o->serve, "},");
         return;
     }
+    if (!strcmp(kind, "state")) { attack_state(o, src, read); return; }
+    if (!strcmp(kind, "user-input") || !strcmp(kind, "user-file")) {
+        json_buf_raw(&o->given, ",{");
+        json_buf_key(&o->given, "step"); json_buf_str(&o->given, !strcmp(kind, "user-file") ? "file" : "type");
+        json_buf_raw(&o->given, ","); json_buf_key(&o->given, "source"); json_buf_str(&o->given, src);
+        json_buf_raw(&o->given, ","); json_buf_key(&o->given, "text"); json_buf_str(&o->given, read);
+        json_buf_raw(&o->given, "}");
+        return;
+    }
     if (strcmp(kind, "address")) return;
     next = location_attack_address(o->address, src, read);
     free(o->address);
@@ -69,13 +103,14 @@ static void attack_place(void *ud, const char *src, const char *kind, const char
 /* One post step: HTML §9.3.3 "Posting messages" from the attacker window on `route`, after `after` of the
    person's acts. */
 static void attack_post(void *ud, int after, const char *route, const char *origin, const char *owned,
-                        const char *data, const char *frames)
+                        const char *data, const char *frames, const char *windows)
 {
     JsonBuf *b = ud;
 
     json_buf_raw(b, ",{");
     json_buf_key(b, "step"); json_buf_str(b, "post");
     if (frames) { json_buf_raw(b, ","); json_buf_key(b, "frames"); json_buf_printf(b, "[%s]", frames); }
+    if (windows) { json_buf_raw(b, ","); json_buf_key(b, "windows"); json_buf_printf(b, "[%s]", windows); }
     json_buf_raw(b, ","); json_buf_key(b, "route"); json_buf_str(b, route);
     if (origin) {
         json_buf_raw(b, ","); json_buf_key(b, "origin"); json_buf_raw(b, origin);
@@ -114,13 +149,56 @@ static bool attack_moves_path(const char *from, const char *to, const char *payl
     return moves;
 }
 
+/* A cookie-string no store holds, of the delivered states. */
+static void attack_state_check(void *ud, const char *src, const char *kind, const char *read)
+{
+    char **what = ud;
+
+    if (*what || strcmp(kind, "state") || strcmp(src, "document.cookie") || cookie_jar_string_holds(read)) return;
+    *what = reclaim_strdup(src);
+    CHECK(*what, "attack: OOM naming a state no store holds");
+}
+
+/* An arm over an attacker's source this world does not deliver. */
+static void attack_input_check(void *ud, const char *kind, const char *name)
+{
+    char **what = ud;
+
+    if (*what || strcmp(kind, "input-arm")) return;
+    *what = reclaim_strdup(name);
+    CHECK(*what, "attack: OOM naming an input no step sets");
+}
+
+const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, char **what)
+{
+    const char *answered = document_creation_url(attacker_window_opened(ctx)), *colon = strchr(answered, ':');
+    char *scheme;
+    bool opens;
+
+    DCHECK(f == flow_running(), "an attack was judged for a flow that is not the world switched in");
+    *what = concolic_candidate_stated() ? NULL : reclaim_strdup(root);
+    CHECK(*what || concolic_candidate_stated(), "attack: OOM naming a state no step sets");
+    if (!*what) concolic_delivered_each(attack_state_check, what);
+    if (*what) return "state-not-stated";
+    concolic_conditions_each(attack_input_check, what);
+    if (*what) return "input-not-stated";
+    scheme = colon ? reclaim_strndup(answered, (size_t)(colon - answered)) : reclaim_strdup("");
+    CHECK(scheme, "attack: OOM reading an address's scheme");
+    opens = url_scheme_is_http_s(scheme);
+    free(scheme);
+    if (opens) return NULL;
+    *what = reclaim_strdup(answered);
+    CHECK(*what, "attack: OOM naming an address no attacker opens");
+    return "address-not-openable";
+}
+
 char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
 {
     JsonBuf b = { 0 };
     /* The navigation's address, not the document's current one: the attacker opens what the victim's navigation
        answered, and a page that rewrote its URL before the fire rewrote it after that open. */
     const char *answered = document_creation_url(attacker_window_opened(ctx));
-    AttackOpen o = { reclaim_strdup(answered), NULL, NULL, { 0 } };
+    AttackOpen o = { .address = reclaim_strdup(answered), .answered = answered };
     char *out;
 
     CHECK(o.address != NULL, "attack: OOM composing a PoC's address");
@@ -129,6 +207,7 @@ char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
     concolic_delivered_each(attack_place, &o);
     if (claimed) *claimed = NULL;
     json_buf_raw(&b, "[");
+    json_buf_splice(&b, &o.state);
     json_buf_splice(&b, &o.serve);
     json_buf_raw(&b, "{");
     json_buf_key(&b, "step"); json_buf_str(&b, "open");
@@ -143,6 +222,7 @@ char *attack_json(JSContext *ctx, const Flow *f, char **claimed)
     if (o.name) { json_buf_raw(&b, ","); json_buf_key(&b, "name"); json_buf_str(&b, o.name); }
     if (o.referrer) { json_buf_raw(&b, ","); json_buf_key(&b, "referrer"); json_buf_str(&b, o.referrer); }
     json_buf_raw(&b, "}");
+    json_buf_splice(&b, &o.given);
     act_list_each_post(f, attack_post, &b);
     json_buf_raw(&b, "]");
     free(o.address);
