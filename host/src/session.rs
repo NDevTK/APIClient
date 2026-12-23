@@ -61,7 +61,7 @@ use apiclient_zone::egress_policy::{
     Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Marks, Pinned, Reach,
     Role, Stated, signal_name, signal_value_name,
 };
-use apiclient_zone::request_referrer::ReferrerPolicy;
+use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
 
 use crate::bad_message::{self, World, received_bad_message};
 use crate::chrome::{ChromeInput, Found};
@@ -291,6 +291,8 @@ enum Load {
         url: String,
         headers: Vec<Header>,
         body: Vec<u8>,
+        /// The referrer of the document it creates (HTML §7.5.1), empty for none.
+        referrer: String,
     },
 }
 
@@ -308,6 +310,7 @@ impl Load {
                     .clone(),
                 headers: r.headers,
                 body: r.body,
+                referrer: r.referrer,
             },
         }
     }
@@ -501,8 +504,10 @@ struct HeldPost {
     clock: u64,
 }
 
-/// The load of an `address` whose response the notice states, for which nothing is sent.
-fn local_load(address: &str, local: &Local) -> Load {
+/// The load of an `address` whose response the notice states, for which nothing is sent. Its document's referrer is what a
+/// request from the document at `initiator` under `policy` would carry, as Chrome 159.0.8154.112 gives an iframe srcdoc
+/// document its container's origin; HTML §7.5.1 has none, for want of a request.
+fn local_load(address: &str, local: &Local, initiator: &str, policy: ReferrerPolicy) -> Load {
     match &local.response {
         Some((content_type, body)) => Load::Loaded {
             url: address.to_owned(),
@@ -511,6 +516,7 @@ fn local_load(address: &str, local: &Local) -> Load {
                 value: content_type.clone(),
             }],
             body: body.clone(),
+            referrer: request_referrer(initiator, policy, initiator, address).unwrap_or_default(),
         },
         None => Load::Failed(format!("{address} names no response")),
     }
@@ -555,6 +561,7 @@ fn facts_owned(f: &InitFacts<'_>) -> Vec<Vec<u8>> {
         f.frame_owner,
         f.creation_sandbox_flags,
         f.about_base_url,
+        f.referrer,
     ]
     .iter()
     .map(|b| b.to_vec())
@@ -583,6 +590,7 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
         frame_owner: &v[16],
         creation_sandbox_flags: &v[17],
         about_base_url: &v[18],
+        referrer: &v[19],
     }
 }
 
@@ -2153,13 +2161,14 @@ fn opener_claim(
 /// HTML §7.5.1 Shared document creation infrastructure's facts for a document that is its own top-level
 /// traversable's (engine/top_level_facts.mjs): its top-level creation URL is its own address; nothing is
 /// inherited, since §7.1.7 clones no creator's policy container for it; it has no parent, container or
-/// ancestor list. Its opener (`N` for none) and creation sandboxing flag set are the caller's.
+/// ancestor list. Its opener (`N` for none), creation sandboxing flag set and referrer are the caller's.
 pub fn top_level_facts<'a>(
     url: &'a [u8],
     doc_id: &'a [u8],
     headers: &'a [u8],
     opener: &'a [u8],
     sandbox: &'a [u8],
+    referrer: &'a [u8],
 ) -> InitFacts<'a> {
     InitFacts {
         url,
@@ -2181,6 +2190,7 @@ pub fn top_level_facts<'a>(
         frame_owner: b"-,-",
         creation_sandbox_flags: sandbox,
         about_base_url: b"",
+        referrer,
     }
 }
 
@@ -5097,6 +5107,10 @@ impl Session {
             &doc.header_block,
             b"N",
             b"none",
+            // Named residual. Not covered: the referrer of an entry the person goes back to or reloads, which its
+            // document state keeps (HTML §7.4.1.2) and the entries of navigation_controller.rs do not. Next diff keeps
+            // it there and sends the request with it. Absence shows as: document.referrer empty after Back.
+            b"-",
         );
         // An opaque origin's document reads no cookie: HTML §3.1.4 Resource metadata management's cookie getter
         // throws a "SecurityError" DOMException for it.
@@ -6556,7 +6570,7 @@ impl Session {
         if let Some(local) = &c.local {
             // The document's origin is opaque by its address or by its flags, which seat_child reads from the zone's
             // record (`sandbox`), and so is its agent cluster.
-            let load = local_load(&c.address, local);
+            let load = local_load(&c.address, local, &creator.record.url, policy);
             self.loading.insert(named.clone(), Vec::new());
             self.creating.insert(named, c.creator.clone());
             return self.provisioned(
@@ -6888,6 +6902,7 @@ impl Session {
             url: r.url.clone(),
             headers: r.headers.clone(),
             body: r.body.clone(),
+            referrer: r.referrer.clone(),
         };
         self.top_level_loaded(t, load)
     }
@@ -6987,7 +7002,13 @@ impl Session {
             .or_default()
             .push((at, req));
         if let Some(local) = &prov.c.local {
-            let load = local_load(&p.address, local);
+            let load = local_load(
+                &p.address,
+                local,
+                &issuer.record.url,
+                ReferrerPolicy::named(&prov.c.referrer_policy)
+                    .unwrap_or(ReferrerPolicy::StrictOriginWhenCrossOrigin),
+            );
             return self.provisioned(prov, load);
         }
         let Some(token) = p.held else {
@@ -7022,6 +7043,7 @@ impl Session {
             url: r.url.clone(),
             headers: r.headers.clone(),
             body: r.body.clone(),
+            referrer: r.referrer.clone(),
         };
         self.provisioned(prov, load)
     }
@@ -7098,7 +7120,7 @@ impl Session {
             record,
             what,
         } = p;
-        let Some((url, headers, bytes, loaded)) =
+        let Some((url, headers, bytes, loaded, referrer)) =
             self.load_parts(self.named_by(at, &c.child), &c.address, &what, load)
         else {
             return Ok(());
@@ -7161,6 +7183,7 @@ impl Session {
                 .and_then(|l| l.about_base_url.as_deref())
                 .unwrap_or("")
                 .as_bytes(),
+            referrer: referrer.as_bytes(),
         };
         // An opaque origin holds no cookies; a tuple origin's document sees the store as a document of its
         // top-level traversable's site does.
@@ -7208,7 +7231,7 @@ impl Session {
     }
 
     fn seat_top_level(&mut self, t: TopLevel, load: Load) -> Result<(), EngineFailure> {
-        let Some((url, headers, bytes, loaded)) =
+        let Some((url, headers, bytes, loaded, referrer)) =
             self.load_parts(self.named_by(t.at, &t.document), &t.address, &t.what, load)
         else {
             return Ok(());
@@ -7242,6 +7265,7 @@ impl Session {
             &block,
             opener.as_bytes(),
             sandbox_flags.as_bytes(),
+            referrer.as_bytes(),
         );
         // A top-level document is same-site with its own top-level traversable's.
         let cookies = matches!(origin, Origin::Tuple { .. })
@@ -7283,7 +7307,7 @@ impl Session {
         address: &str,
         what: &str,
         load: Load,
-    ) -> Option<(String, Vec<Header>, Vec<u8>, bool)> {
+    ) -> Option<(String, Vec<Header>, Vec<u8>, bool, String)> {
         match load {
             Load::Refused(token) => {
                 self.refuse_create(name, what, token);
@@ -7294,9 +7318,20 @@ impl Session {
                     "[host] @LOADFAILED {}",
                     serde_json::json!({"notice": what, "why": why})
                 );
-                Some((address.to_owned(), Vec::new(), Vec::new(), false))
+                Some((
+                    address.to_owned(),
+                    Vec::new(),
+                    Vec::new(),
+                    false,
+                    String::new(),
+                ))
             }
-            Load::Loaded { url, headers, body } => Some((url, headers, body, true)),
+            Load::Loaded {
+                url,
+                headers,
+                body,
+                referrer,
+            } => Some((url, headers, body, true, referrer)),
         }
     }
 

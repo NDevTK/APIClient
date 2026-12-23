@@ -161,6 +161,8 @@ pub struct HeldResponse {
     pub headers: Vec<Header>,
     pub body: Vec<u8>,
     pub how: &'static str,
+    /// The referrer of the Document it creates (fetch.rs's `Response::referrer`).
+    pub referrer: String,
 }
 
 /// The responses the zone holds, by token.
@@ -635,6 +637,7 @@ pub fn answered(
         how: response.how,
         headers: response.headers,
         body: response.body,
+        referrer: response.referrer,
     };
     // HTML §7.4.5 determines the Document's origin over the response URL. A response of another origin never
     // reaches the asking instance, which is origin-keyed (navigable.c's child_in_this_agent): it learns the
@@ -658,6 +661,7 @@ pub fn answered(
     }
     let how = response.how;
     let (record, body) = (response.record.clone(), response.body.clone());
+    let referrer = response.referrer.clone();
     let token = held.hold(response);
     if !in_agent {
         // An answer and not a reply: it is no response, so the engine records nothing under the request.
@@ -671,6 +675,7 @@ pub fn answered(
     let mut meta: serde_json::Value =
         serde_json::from_str(&record).expect("record_json writes JSON");
     meta["setCookies"] = serde_json::json!([]);
+    meta["referrer"] = serde_json::Value::String(referrer);
     meta["held"] = serde_json::Value::String(token);
     Owed::HostReply {
         req,
@@ -916,6 +921,7 @@ mod tests {
             headers: Vec::new(),
             body: Vec::new(),
             how: "unknown",
+            referrer: String::new(),
         };
         let t = h.hold(r(1));
         assert!(h.get(InstanceId(2), &t, "https://a.test/").is_none());
