@@ -4213,6 +4213,11 @@ static const IdlStepDecl NODE_TEXT_SET_STEP = {
 };
 
 
+int node_text_replace_setter_id(JSContext *ctx)
+{
+    return idl_setter_id_step(ctx, IDL_DOMSTRING, false, &NODE_TEXT_SET_STEP, 0);
+}
+
 int node_child_text_getter_id(JSContext *ctx)
 {
     return idl_getter_id_step(ctx, &NODE_TEXT_STEP, NODE_TEXT_CHILDREN);

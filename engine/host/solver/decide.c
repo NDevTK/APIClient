@@ -1616,41 +1616,51 @@ void decide_arrival_landed(const char *why, uint64_t what) {
 /* See decide.h. The arrivals owed behind the cursor first, then dec_replay's scan of the run at it: arrivals
    that have not landed and slots over or touching a source the running candidate delivers, which no question
    re-asks under their recorded key. */
-int decide_arrival_recorded(const char *why, uint64_t what) {
+int decide_arrival_slot(const char *why, uint64_t what) {
     uint32_t asked = dec_arrival_hash(why, &what, sizeof what), k, r;
-    int i, e;
 
-    DCHECK(g_running, "an arrival's recorded arm was asked while no flow's decision state was loaded");
-    for (i = 0; i < g_owed_n; i++) {
-        e = dec_at(g_owed[i], &k, &r);
-        if (k == asked) return e ? 1 : 0;
+    DCHECK(g_running, "an arrival's recorded slot was asked while no flow's decision state was loaded");
+    for (int i = 0; i < g_owed_n; i++) {
+        (void)dec_at(g_owed[i], &k, &r);
+        if (k == asked) return g_owed[i];
     }
-    for (i = g_c; i < dec_total(); i++) {
-        e = dec_at(i, &k, &r);
-        if (k == asked) return e ? 1 : 0;
+    for (int i = g_c; i < dec_total(); i++) {
+        (void)dec_at(i, &k, &r);
+        if (k == asked) return i;
         if (!dec_slot_owed(flow_running(), k, r) && concolic_root_sig_delivered(r) == CONCOLIC_ROOT_SIG_NONE)
             return -1;
     }
     return -1;
 }
 
+int decide_arrival_recorded(const char *why, uint64_t what) {
+    const int at = decide_arrival_slot(why, what);
+    uint32_t k, r;
+
+    return at < 0 ? -1 : dec_at(at, &k, &r) ? 1 : 0;
+}
+
+int decide_path_ahead(void) { return g_c < dec_total(); }
+
 /* See decide.h. Every slot to the end, not only the run at the cursor: one arrival's slots at two task boundaries
    carry one key, so whether the record still speaks about it is a question about the whole remainder. */
-int decide_arrival_held(const char *why, uint64_t what) {
+int decide_arrival_held_at(const char *why, uint64_t what) {
     uint32_t asked = dec_arrival_hash(why, &what, sizeof what), k, r;
     int i;
 
     DCHECK(g_running, "whether an arrival is held was asked while no flow's decision state was loaded");
     for (i = 0; i < g_owed_n; i++) {
         (void)dec_at(g_owed[i], &k, &r);
-        if (k == asked) return 1;
+        if (k == asked) return g_owed[i];
     }
     for (i = g_c; i < dec_total(); i++) {
         (void)dec_at(i, &k, &r);
-        if (k == asked) return 1;
+        if (k == asked) return i;
     }
-    return 0;
+    return -1;
 }
+
+int decide_arrival_held(const char *why, uint64_t what) { return decide_arrival_held_at(why, what) >= 0; }
 
 /* See decide.h. */
 void decide_leave_path(void) {
@@ -1996,17 +2006,27 @@ static void dec_note_priced(JSValueConst subject, int forced_arm, int slot) {
    precondition the observed world does not hold (application state: absent.c's record members, served or
    missing, and the origin's own stores), a delivery (an attacker source), or a hole a drive minted (the drive's
    argument, receiver or closure binding, which no caller supplied). An environment unknown (a random value, a
-   browser fact) and an observed precondition (a reply's bytes) are grounded by the world, so 0: a witness lists
-   none of their arms (endpoint.h's `witness`). */
+   browser fact) and an observed precondition (a reply's bytes) are grounded by the world, so CONCOLIC_OVER_WORLD: a
+   witness lists none of their arms (endpoint.h's `witness`). */
 static unsigned dec_subject_over(JSValueConst v) {
     const char *root = concolic_root_c(v);
     unsigned over = 0;
 
-    if (!root) return 0;
+    if (!root) return CONCOLIC_OVER_WORLD;
     if (concolic_root_assumable_any(root)) over |= CONCOLIC_OVER_STATE;
     if (concolic_root_delivered_any(root)) over |= CONCOLIC_OVER_ATTACKER;
     if (concolic_root_whose_any(v, CONCOLIC_WHOSE_INSTRUMENT)) over |= CONCOLIC_OVER_DRIVEN;
-    return over;
+    return over ? over : CONCOLIC_OVER_WORLD;
+}
+
+/* The condition a proof states an arm over `v` by (concolic_conditions_each), or NULL where the priced decisions state
+   it (dec_note_priced): `forced_arm` where the arm goes against the example, else none was read. */
+static const char *dec_condition_of(JSValueConst v, int forced_arm) {
+    const char *root = concolic_root_c(v);
+
+    if (forced_arm && (dec_subject_assumed(v) || dec_subject_environment(v))) return NULL;
+    if (root && concolic_root_delivered_any(root)) return "input-arm";
+    return forced_arm ? "held-arm" : "unread-arm";
 }
 
 /* Files the display of `subject` as a value the running flow's own run split over: its source is at the start and the
@@ -2207,6 +2227,14 @@ static int dec_reply_unrecorded(JSValueConst subject, uint32_t asked) {
     return 1;
 }
 
+/* Whether the running candidate's delivered bytes ask `key` themselves, run as code by another sink on the way: the
+   question is over a name those bytes spell, which the page's recorded path never held. */
+static int dec_delivery_asks(const char *key) {
+    const Flow *f = flow_running();
+
+    return key && f && f->cand_payload && *f->cand_payload && strstr(key, f->cand_payload) != NULL;
+}
+
 static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int restartable, int nonforking,
                       int real_arm, int refined, int *forked, const char *site) {
     uint32_t asked = key ? dec_key_hash(key) : 0;
@@ -2270,8 +2298,8 @@ static int decide_arm(JSContext *ctx, const char *key, JSValueConst subject, int
         arm = g_ans->arm[dec_answer_of(key, asked)];
         dec_append(arm, asked, dec_subject_sig(subject));
         g_c++;
-    } else if (arm == DEC_REPLAY_CONTRADICTED) {
-        /* The delivery took an arm the recorded path did not, so this candidate's timeline does not exist from
+    } else if (arm == DEC_REPLAY_CONTRADICTED || (g_c < dec_total() && dec_delivery_asks(key))) {
+        /* The delivery took an arm the recorded path did not, or left it for code of its own, so this candidate's timeline does not exist from
            here: no slot, no fork, and the flow parks before its arm (engine.c's preempt policy answers yes for it)
            to be retired at its next step. A branch's arm parks at its first dispatch; a machine's outcome parks
            at the offer quickjs.c's step driver and its two argument-list chains make after every answer, before
@@ -2579,6 +2607,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     concolic_search_facet(cond, arm);
     /* A branch over a RegExp match's result files what the match fixes on its subject. */
     concolic_match_facet(cond, arm);
+    if (real == REAL_ARM_UNOBSERVED || arm != real) concolic_state_asked(cond, arm);
     concolic_cut_facet(ctx, cond, arm);
     /* An arm the component's observed example contradicts, over a question whose answer this path filed on the
        component's read (an equality's failing arm, the read's own truthy arm, a substring or program facet), has
@@ -2613,11 +2642,9 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     /* What this flow assumed here, when no observation established the arm (its example contradicts it, or
        there is none) and the arm determined no value: the pin above states an arm that did, and an endpoint's
        witness reads both (solver/endpoint.c). */
-    if ((real == REAL_ARM_UNOBSERVED || arm != real) && !pinned && key) {
-        unsigned over = dec_subject_over(cond);
-
-        if (over) concolic_note_assumed_branch(key, concolic_shape_c(cond), arm, neg, over);
-    }
+    if ((real == REAL_ARM_UNOBSERVED || arm != real) && !pinned && key)
+        concolic_note_assumed_branch(key, concolic_shape_c(cond), arm, neg, dec_subject_over(cond),
+                                     refined >= 0 ? NULL : dec_condition_of(cond, forced_arm));
     free(key);
     /* Back into the value's terms: everything above recorded facts about the predicate, and the interpreter asked
        about the condition, which for a negation is the complement. The forked bit is about the branch, not its
@@ -2756,17 +2783,14 @@ int solver_outcome_settled(JSValueConst over, const char *op, int n) {
 }
 
 /* The completion this walk ended on, filed as an assumed decision under its settled key when it is not the
-   completion the machine declared real (or the machine declared none) and its operand is an input another
-   party sets or a drive minted (dec_subject_over). An operand with no identity has no key, as outcome_settle
+   completion the machine declared real (`forced_arm`, or 0 where the machine declared none). An operand with no identity has no key, as outcome_settle
    answers for it. */
-static void outcome_note_assumed(JSValueConst over, const char *op, int c) {
-    unsigned pop = dec_subject_over(over);
-    char *key;
+static void outcome_note_assumed(JSValueConst over, const char *op, int c, int forced_arm) {
+    char *key = solver_outcome_key(over, op, c);
 
-    if (!pop) return;
-    key = solver_outcome_key(over, op, c);
     if (!key) return;
-    concolic_note_assumed_outcome(key, op, concolic_shape_c(over), c, pop);
+    concolic_note_assumed_outcome(key, op, concolic_shape_c(over), c, dec_subject_over(over),
+                                  dec_condition_of(over, forced_arm));
     free(key);
 }
 
@@ -2882,7 +2906,7 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
                which may have taken this operand's example away, and on the arm that ended the walk, which also
                proved "not d" for every completion it never reached. */
             outcome_settle(over, op, n, c, c == real);
-            if (c != real) outcome_note_assumed(over, op, c);
+            if (c != real) outcome_note_assumed(over, op, c, real >= 0);
             return forked ? (c | SOLVER_FORKED_BIT) : c;
         }
         left[c] = false;
@@ -2901,7 +2925,7 @@ int solver_outcome_at(JSContext *ctx, JSValueConst over, const char *op, int n, 
     {
         int last = outcome_next(over, op, n, real, left);
         outcome_settle(over, op, n, last, last == real);
-        if (last != real) outcome_note_assumed(over, op, last);
+        if (last != real) outcome_note_assumed(over, op, last, real >= 0);
         return last;
     }
 }

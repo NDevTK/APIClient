@@ -2,6 +2,7 @@
    context, inject it at the source, re-run the page's own code as a candidate flow, and prove it by firing. */
 #include "solver/solve.h"
 #include "solver/attack.h"
+#include "solver/attacker_window.h"
 #include "solver/route_seed.h"   /* a finding whose attack claims what the server answers asks for that page */
 #include "solver/solve_html.h"
 #include "solver/solve_js.h"
@@ -12,6 +13,7 @@
 #include "core/json_buf.h"
 #include "core/frame/csp_directive_list.h"   /* the policy that refused a breakout, as text */
 #include "core/dom/document.h"
+#include "core/dom/creation_name.h"
 #include "core/dom/node.h"             /* node_next_in, the pre-order successor bounded to a subtree */
 #include "core/events/event_target.h"  /* the handler script name and which attributes are event handlers */
 #include "solver/concolic.h"
@@ -268,6 +270,11 @@ typedef struct {
     /* Fires whose run pinned an attacker source it did not deliver: each took an arm a delivery must decide,
        so none is a PoC. Emitted as `firedUnderUndeliveredSource`. */
     int fired_ungated;
+    /* Fires whose record would not perform them alone (attack_unstated): the first one's reason and the state or address
+       it names, `unstated` malloc'd. Emitted as `firedUnstated`, `why` and `missing`. */
+    int fired_unstated;
+    const char *unstated_why;
+    char *unstated;
     /* The runway position as its two halves, emitted as `runwayWalked`/`runwayOf`, so a best of 3/8000 is not
        rounded to 0 as it is in `replay_pm`. Ratcheted on itself by cross-multiplication (observe_runway), in
        integers. `replay_of` is dec_total() at that sample, not `reinject_len`: for an arm forked off a
@@ -380,7 +387,7 @@ typedef struct {
     int seed_listed;   /* it is in g_seed_q */
     const char *cut_why;
     /* The §4.4 context of a navigation's witness that holds no breakout (solve_url_nav_breakouts' token, static),
-       from the last witness derived; NULL while every witness read held one or none was read (`noBreakout`). */
+       from the last witness derived; NULL while every witness read held one or none was read (`why`). */
     const char *nav_why;
     /* `source-encodes` when the last derivation built no escape under the measured delivery table while the
        same witnesses hold escapes under a table where every byte arrives: the source's transform, measured on
@@ -389,6 +396,8 @@ typedef struct {
     /* No origin the attacker can own meets what this route matched a message's origin against (cand_composed), so the
        route seeds nothing more. Released with it. */
     unsigned char origin_none;
+    /* A candidate's click could reach no point of its target (solve_click_unreachable). */
+    unsigned char click_none;
     /* The drives the flow standing at this sink had called (its chain's called members: each body's locator and
        the document ordinal it was called in), frozen with `reinject` because the decisions replayed are those of
        a run that called these bodies in this order. Each candidate is seated on them (engine_orphan_wait_seat).
@@ -733,6 +742,20 @@ static void fire_observed(JSContext *ctx, Flow *f) {
         heads_free(&h);
     }
     if (refire_fired(ctx, f, acts)) return;
+    /* A finding is stated as proven only where its record alone performs it. */
+    {
+        Cand *e = flow_search(f);
+        char *what = NULL;
+        const char *why = attack_unstated(ctx, f, e->root, &what);
+
+        if (why) {
+            e->fired_unstated++;
+            if (!e->unstated_why) { e->unstated_why = why; e->unstated = what; }
+            else free(what);
+            free(acts);
+            return;
+        }
+    }
     record_sink(ctx, sink_class_of_name(fire_target_sink(&f->fire)), f->cand_src, f->cand_payload, acts,
                 acts != NULL);
     /* The PoC is this candidate's output. */
@@ -1413,6 +1436,28 @@ static const SinkClass *sink_class(int sink) {
 }
 static const char *sink_name(int sink) { return sink_class(sink)->name; }
 
+static int write_site_same(SolveWriteSite a, SolveWriteSite b) { return a.frames == b.frames && a.path == b.path; }
+
+/* Whether `src` is of the sequence `id` names (concolic_source_sequence). */
+static int same_sequence(const char *src, const char *id) {
+    char *other = concolic_source_sequence(src);
+    int same = !strcmp(other, id);
+
+    free(other);
+    return same;
+}
+
+/* Of two sources of one sequence, whether `src` is no earlier than `other`: of two elements of a list, the one at the
+   higher index. */
+static int sequence_later(const char *src, const char *other) {
+    size_t i = 0;
+
+    while (src[i] && src[i] == other[i]) i++;
+    while (i && src[i - 1] >= '0' && src[i - 1] <= '9') i--;
+    if (src[i] < '0' || src[i] > '9' || other[i] < '0' || other[i] > '9') return 1;
+    return strtoul(src + i, NULL, 10) >= strtoul(other + i, NULL, 10);
+}
+
 /* The identity of a search (NOVELTY_SINK) or of its fired finding (NOVELTY_FINDING): the class and the name the
    product knows the source by (concolic_source_identity). `sink_search` and record_sink's store are keyed by the
    injection source, which is finer: each event of one sequence is its own unknown, injected at its own read. So
@@ -1433,16 +1478,20 @@ static NoveltyId finding_identity(const Finding *f) {
 static int identity_held_elsewhere(int findings, int sink, const char *src, const void *self) {
     const char *id = concolic_source_identity(src);
     int n = findings ? g_sinks_n : g_pending_n;
+    char *seq = findings ? NULL : concolic_source_sequence(src);
+    int held = 0;
 
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; !held && i < n; i++) {
         const void *at = findings ? (const void *)&g_sinks[i] : (const void *)&g_pending[i];
         int cls = findings ? g_sinks[i].cls : g_pending[i].sink;
         const char *other = findings ? g_sinks[i].source : g_pending[i].src;
 
         if (at == self || cls != sink || (!findings && !g_pending[i].opened)) continue;
-        if (!strcmp(concolic_source_identity(other), id)) return 1;
+        held = !strcmp(concolic_source_identity(other), id) ||
+               (seq && write_site_same(g_pending[i].at, ((const Cand *)self)->at) && same_sequence(other, seq));
     }
-    return 0;
+    free(seq);
+    return held;
 }
 
 /* The class of a candidate flow's marker target (`fire.sink`). The flow holds this table's own name pointer, so the binding is
@@ -1730,6 +1779,11 @@ static int search_solved(const Cand *e) {
 /* Declared here because the detection's half, above the definitions, asks whether a search still seeds and whether its
    identity is solved. */
 static int search_seeds(const Cand *e);
+static int search_pending(const Cand *e);
+/* The flows of `e` that have not ended: every one born, seeded, resumed or forked, less every exit. */
+static long cand_live(const Cand *e) {
+    return (long)e->tried + e->forked - e->ends - e->contradicted - e->measured - e->retired;
+}
 static int solved(int cls, const char *src);
 
 /* One principal's pins, called back by concolic_principal_pins; appended to `user` unless an equal row is
@@ -1917,6 +1971,7 @@ static void cand_route_release(Cand *e) {
     e->route_on_drive = 0;
     e->origin_none = 0;
     e->route_rank = ROUTE_UNDRIVEN;
+    e->click_none = 0;
     e->pg_demand = PG_UNEXAMINED;
     sender_pins_free(&e->pp);
     free(e->dl_tmpl); e->dl_tmpl = NULL;
@@ -1935,7 +1990,7 @@ static void cand_route_release(Cand *e) {
 /* The drives `f` has called (its chain's called members: each body's locator, its document's handle and its
    `orphan_again`) into owned copies at `*chain`, `*doc` and `*again`, answering their count; all NULL for 0. */
 static int chain_take(const Flow *f, uint64_t **chain, uint32_t **doc, unsigned char **again) {
-    int called = f && f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    int called = f ? flow_drives_called(f) : 0;
 
     *chain = NULL; *doc = NULL; *again = NULL;
     if (called <= 0) return 0;
@@ -2276,14 +2331,14 @@ static Cand *add_pending(const char *src, const char *root, int sink, SolveWrite
 }
 
 /* The precondition a fire proves its bytes rest on, owned, NULL for none: a fact of the fired run, never of the
-   detection that opened the search. The candidate's bytes are a precondition's where they were delivered at the
-   root's own identity rather than at a declared attacker source (concolic_candidate_at_root). The firing string
+   detection that opened the search. The candidate's bytes are a precondition's where no attacker source is among the
+   root's. The firing string
    holds the page's bytes and the candidate's, and state no attacker writes where a sink of this run measured a
    string unknown only through it (cand_sink_cstr, noted on the flow): the fire then rests on that state.
    The path's own arms count too: an arm the run took because app state held a value (a pinned precondition
    source) is a link the PoC rests on, so the fire is labelled with it whatever the root is. */
 static char *fired_precondition(const char *root) {
-    const char *pre = concolic_candidate_at_root(root) ? NULL : concolic_source_precondition(root);
+    const char *pre = concolic_root_delivered_any(root) ? NULL : concolic_source_precondition(root);
     const Flow *f = flow_running();
     char *out;
 
@@ -2302,8 +2357,9 @@ static void gate_json(void *ud, const char *src, const char *equals) {
     const char *kind = NULL, *key;
     char prefix = 0;
 
-    CHECK(concolic_source_delivery(src, &kind, &prefix) && kind,
-          "a gate the run delivered names a source that declares no browser delivery");
+    if (!concolic_source_delivery(src, &kind, &prefix)) kind = "state";
+    DCHECKF(prefix || strcmp(kind, "state") || concolic_source_precondition(src),
+            "the gate `%s` the run delivered is neither an attacker's source nor state", src);
     if (b->n > 1) json_buf_raw(b, ",");
     json_buf_raw(b, "{"); json_buf_key(b, "source"); json_buf_str(b, src);
     json_buf_raw(b, ","); json_buf_key(b, "equals"); json_buf_str(b, equals);
@@ -2550,12 +2606,47 @@ static void finding_free(Finding *f) {
     free(f->in);
 }
 
+/* What the running world's path assumed and its attack does not state: its priced decisions less those over state a step
+   delivers (attack.h), then every other condition the path holds under (concolic_conditions_each), in flow_priced_set's
+   form. An empty list says the attack works on a visit like this one. */
+typedef struct { char **e; int n; } AssumeList;
+static void fired_condition_add(void *ud, const char *kind, const char *name) {
+    AssumeList *l = ud;
+    char **g;
+    size_t k = strlen(kind), m = strlen(name);
+
+    g = reclaim_realloc(l->e, (size_t)(l->n + 1) * sizeof *g);
+    CHECK(g, "solve: OOM listing a proof's conditions");
+    l->e = g;
+    g[l->n] = reclaim_malloc(k + m + 2);
+    CHECK(g[l->n], "solve: OOM listing a proof's conditions");
+    memcpy(g[l->n], kind, k);
+    g[l->n][k] = '\x1f';
+    memcpy(g[l->n] + k + 1, name, m + 1);
+    l->n++;
+}
+static char **fired_assumes(int *n) {
+    static const char STATE[] = "absent-arm\x1f";
+    int all = 0, kept = 0;
+    char **set = flow_priced_set(flow_running(), &all);
+
+    for (int i = 0; i < all; i++) {
+        if (!strncmp(set[i], STATE, sizeof STATE - 1) && concolic_absent_state_delivered(set[i] + sizeof STATE - 1))
+            free(set[i]);
+        else set[kept++] = set[i];
+    }
+    AssumeList l = { set, kept };
+    concolic_conditions_each(fired_condition_add, &l);
+    *n = l.n;
+    return l.e;
+}
+
 /* How many things the running world's fire relies on beside a claim about the server: the state its path assumed, the
    acts it performed, the sources delivered beside the root, and a precondition. The zone counts a stated finding by the
    same rule (finding_row.rs's relies_on). */
 static int world_relies_on(const char *root) {
     int n = 0;
-    char **assumes = flow_priced_set(flow_running(), &n);
+    char **assumes = fired_assumes(&n);
     char *pre = fired_precondition(root);
 
     for (int i = 0; i < n; i++) free(assumes[i]);
@@ -2638,11 +2729,8 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
        the report labels; the emission states which (emit_delivery). An attacker source the path pinned beside
        the root was delivered as a gate (fire_observed refuses a fire that pinned one undelivered), and a
        precondition source it pinned labels the finding (fired_precondition).
-       Named residual. Not covered: a stored value the application itself wrote from a declared source in an
-       earlier flow (visit with #x, its setItem stores it, a later load reads it). The next diff links a read of
-       a stored key to the write whose value carried a declared root, emitting the ordered steps. Its absence
-       shows as a finding labelled with a precondition on a page whose own code writes that key from its
-       address. */
+       A value the page itself stored from a declared source is that source's, read back after the act of opening
+       the page again (attack.h states what is not covered). */
     {
         const char *kind = NULL;
         char prefix = 0;
@@ -2676,7 +2764,7 @@ static void record_sink(JSContext *ctx, int cls, const char *source, const char 
     Finding fresh, *f = &fresh;
     int nassumes = 0, nin = 0;
     char *claimed = NULL;
-    char **assumes = flow_priced_set(flow_running(), &nassumes);
+    char **assumes = fired_assumes(&nassumes);
     RouteInput *in = finding_inputs_of(twin, &nin);
     /* Born whole, for sink_search's reason: `g_sinks` is realloc'd and never zeroed. Every blank here is 0 or
        NULL, so the literal names only what is computed. */
@@ -2799,6 +2887,20 @@ SolveWriteSite solve_write_site_here(JSContext *ctx) {
     return w;
 }
 
+SolveWriteSite solve_write_site_of(JSContext *ctx, const lxb_dom_element_t *el, const char *attr) {
+    SolveWriteSite w = solve_write_site_here(ctx);
+    char *name;
+
+    if (w.frames) return w;
+    name = el ? element_creation_name(el) : NULL;
+    w.frames = 1;
+    w.path = UINT64_C(0xcbf29ce484222325);
+    for (const char *s = attr; *s; s++) w.path = (w.path ^ (unsigned char)*s) * UINT64_C(0x100000001b3);
+    for (const char *s = name; s && *s; s++) w.path = (w.path ^ (unsigned char)*s) * UINT64_C(0x100000001b3);
+    free(name);
+    return w;
+}
+
 /* One co-source of search `ud`, learned unless it holds that base already. */
 static void cosource_learn(void *ud, const char *src) {
     Cand *e = ud;
@@ -2814,9 +2916,40 @@ static void cosource_learn(void *ud, const char *src) {
     e->nco++;
 }
 
+/* Whether a detection of `src` at `at` is another sighting of a search that stands for it: one event of a sequence (a
+   listener's next message) hands its listener an unknown of its own, and the search is of the listener, the sink and the
+   write, whichever event reached them first. It is one while that search has a run to come or has fired; once it is over
+   with nothing fired, a later event's path is another way to the write, and opens the next search. The elements of a
+   list a String was split into are such a sequence (concolic_source_sequence): a page's loop over the cookies hands each
+   to one sink, and an earlier one opens its own, since a value that holds it alone is the shortest that gets there. */
+static int sighting_of_search(const char *src, int sink, SolveWriteSite at) {
+    char *id = concolic_source_sequence(src);
+    int sighting = 0;
+
+    for (int i = 0; !sighting && i < g_sinks_n; i++) {
+        const SolveWriteSite w = g_pending[g_sinks[i].search].at;
+
+        sighting = g_sinks[i].cls == sink && write_site_same(w, at) && strcmp(g_sinks[i].source, src) &&
+                   same_sequence(g_sinks[i].source, id);
+    }
+    for (int i = 0; !sighting && i < g_pending_n; i++) {
+        const Cand *e = &g_pending[i];
+
+        if (e->sink != sink || !e->opened || !write_site_same(e->at, at) || !strcmp(e->src, src) ||
+            !same_sequence(e->src, id) || !sequence_later(src, e->src))
+            continue;
+        sighting = search_pending(e) || e->compose_tag || cand_live(e) > 0;
+    }
+    free(id);
+    return sighting;
+}
+
 /* `d` is the value that reached the sink; `root` the member this search is delivered through. */
 static void detect_open(const char *src, const char *root, const DetectIds *d) {
-    Cand *e = d->pinned ? park_on_sender(src, root, d->cls, d->at) : add_pending(src, root, d->cls, d->at, d->shape);
+    Cand *e;
+
+    if (!d->pinned && !search_any(src, d->cls) && sighting_of_search(src, d->cls, d->at)) return;
+    e = d->pinned ? park_on_sender(src, root, d->cls, d->at) : add_pending(src, root, d->cls, d->at, d->shape);
 
     DCHECK(e != NULL || solved(d->cls, src), "a detection opened no search for the identity that reached the sink");
     if (e) concolic_root_cobases(d->root, root, cosource_learn, e);
@@ -3705,17 +3838,17 @@ static int url_escape_rung(Cand *e, JSContext *ctx, const char *url) {
 }
 /* location = arg (or el.href = arg): a URL-context sink. A candidate run's navigation carrying the context probe
    is the witness, read with the document base beside it, which the navigation's parse resolves against. */
-static void url_sink_at(JSContext *ctx, JSValueConst arg) {
+static void url_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     if (is_verifying()) {
         Cand *e;
         const char *url, *rests;
         int run, escaped = 0;
-        cand_note_write(SINK_URL, solve_write_site_here(ctx));
+        cand_note_write(SINK_URL, at);
         /* What the argument's bytes cannot say (see solve_eval_sink). */
         if (!concolic_candidate_delivered()) return;
         if (!(url = cand_sink_cstr(ctx, arg, 0, &rests))) return;   /* the injection did not reach this write */
         if (holds_own_witness(url)) marker_handed(flow_running(), 0);   /* the host's own navigation may run it */
-        if (!(e = candidate_write(SINK_URL, solve_write_site_here(ctx)))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
+        if (!(e = candidate_write(SINK_URL, at))) { JS_FreeCString(ctx, url); return; }   /* another class's or write's */
         if (rests) flow_running()->cand_sink_pre = rests;
         run = filter_survived(url);   /* at this search's own write; see solve_eval_sink */
         /* The partition the other classes make: the context probe carries the inert locator and no witness, a
@@ -3742,7 +3875,7 @@ static void url_sink_at(JSContext *ctx, JSValueConst arg) {
         JS_FreeCString(ctx, url);
         return;
     }
-    detect_sink(ctx, arg, SINK_URL, solve_write_site_here(ctx));
+    detect_sink(ctx, arg, SINK_URL, at);
 }
 
 /* innerHTML = arg: an HTML-context sink. Detection records the source; the candidate run re-parses the injected
@@ -3913,6 +4046,28 @@ static int serve_of(const Flow *f, const char *src) {
     return f->cand_serve_url && !strcmp(f->cand_serve_src, src) ? -1 : -2;
 }
 
+const char *solve_candidate_payload(void) {
+    const Flow *f = flow_running();
+
+    return f && f->cand_verifying && f->cand_src && f->fire.kind == FIRE_SINK ? f->cand_payload : NULL;
+}
+
+bool solve_click_proves(void) {
+    const Flow *f = flow_running();
+
+    return solve_candidate_payload() != NULL || (f && f->cand_src && f->fire.kind == FIRE_REQUEST);
+}
+
+void solve_click_unreachable(void) {
+    Flow *f = flow_running();
+    Cand *e;
+
+    DCHECK(solve_click_proves(), "a click was refused outside a world that proves its record");
+    if (f->fire.kind == FIRE_REQUEST) return;   /* the verification goes on with the click not performed */
+    f->cand_measured = 1;
+    if ((e = flow_search(f)) != NULL) e->click_none = 1;
+}
+
 const char *solve_attacker_serve(const char *method, const char *url) {
     const Flow *f = flow_running();
     Refire *rf;
@@ -3947,14 +4102,15 @@ const char *solve_attacker_serve_url(const char *src, const char **method) {
 
 /* The six sink entries, each run inside an analysis span (core/timing/thread_work.h): what a detection or a
    candidate's arrival does here reads the search table other flows wrote, so none of it is the flow's work. */
-void solve_eval_sink(JSContext *ctx, JSValueConst arg) {
+void solve_eval_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     ThreadWorkAnalysis a;
 
     thread_work_analysis_begin(&a);
-    eval_sink_at(ctx, arg, solve_write_site_here(ctx));
+    eval_sink_at(ctx, arg, at);
     sink_write_passed();
     thread_work_analysis_end(&a);
 }
+void solve_eval_sink(JSContext *ctx, JSValueConst arg) { solve_eval_sink_of(ctx, arg, solve_write_site_here(ctx)); }
 void solve_program_sink(JSContext *ctx, JSValueConst text, SolveWriteSite at) {
     ThreadWorkAnalysis a;
 
@@ -3984,14 +4140,15 @@ void solve_attacker_program_unknown(JSContext *ctx, JSValueConst address, const 
     JS_FreeValue(ctx, body);
     free(rs);
 }
-bool solve_url_sink(JSContext *ctx, JSValueConst arg) {
+bool solve_url_sink(JSContext *ctx, JSValueConst arg) { return solve_url_sink_of(ctx, arg, solve_write_site_here(ctx)); }
+bool solve_url_sink_of(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
     ThreadWorkAnalysis a;
     const Flow *f = flow_running();
     bool before = f && f->cand_measured;
 
     DCHECK(!before, "a candidate that emitted its measurement wrote another URL sink before it retired");
     thread_work_analysis_begin(&a);
-    url_sink_at(ctx, arg);
+    url_sink_at(ctx, arg, at);
     sink_write_passed();
     thread_work_analysis_end(&a);
     return f && f->cand_measured;
@@ -5374,12 +5531,12 @@ static void emit_sender_demand(JsonBuf *b, const SenderDemand *d) {
    matches only declared sources. A root with neither a delivery nor a precondition writes neither; a fired PoC
    always has one (record_sink asserts it), so that silence is a parked search over a source no component
    declares. A missing root is not that fact, which is why it is asserted. The search comes too, for what its path demanded of an attacker's principal. */
-/* The message routes (document_message_routes) beside a cross-document-message delivery; an empty list is the
+/* The message routes (attacker_window_routes) beside a cross-document-message delivery; an empty list is the
    target's response refusing both, and the PoC is not attacker-deliverable. */
 static void emit_message_routes(JsonBuf *b, JSContext *ctx) {
     bool frame, opener;
 
-    document_message_routes(ctx, &frame, &opener);
+    attacker_window_routes(ctx, &frame, &opener);
     json_buf_raw(b, ","); json_buf_key(b, "messageRoutes"); json_buf_raw(b, "[");
     if (frame) json_buf_str(b, "frame");
     if (opener) { if (frame) json_buf_raw(b, ","); json_buf_str(b, "opener"); }
@@ -5627,7 +5784,7 @@ static int row_furthest(int i) {
 /* The counts a row sums over its searches. */
 #define ROW_COUNTS(X) X(tried) X(resumed) X(resumed_withdrawn) X(reached) X(turns) X(ends) X(forked) X(contradicted) \
     X(measured) X(retired) X(served) X(substituted) X(sink_strings) X(cut_seeded) X(escaped) X(nwit) X(fired_no_act) \
-    X(fired_ungated) X(fired_unsolved_act)
+    X(fired_ungated) X(fired_unsolved_act) X(fired_unstated)
 static void row_counts_clear(Cand *r) {
 #define ROW_CLEAR(name) r->name = 0;
     ROW_COUNTS(ROW_CLEAR)
@@ -5635,6 +5792,8 @@ static void row_counts_clear(Cand *r) {
     r->snd = (SenderDemand){ 0 };
     r->refused_acts = NULL;
     r->composition_refused = NULL;
+    r->unstated_why = NULL;
+    r->unstated = NULL;
 }
 static void row_counts_add(Cand *r, const Cand *e) {
 #define ROW_ADD(name) r->name += e->name;
@@ -5642,6 +5801,7 @@ static void row_counts_add(Cand *r, const Cand *e) {
 #undef ROW_ADD
     DCHECK(!e->snd.n || !r->snd.n, "two searches of one identity hold senders — park_on_sender keeps one list");
     if (e->snd.n) r->snd = e->snd;
+    if (!r->unstated_why) { r->unstated_why = e->unstated_why; r->unstated = e->unstated; }
     if (!r->refused_acts) { r->refused_acts = e->refused_acts; r->composition_refused = e->composition_refused; }
 }
 
@@ -5673,6 +5833,23 @@ static void emit_policy_blocks(JsonBuf *b, int i) {
 typedef struct { long unserved, cold, live; } SearchTally;
 PAGED_DEFINE(SearchTallies, SearchTally)
 
+/* Why no payload of the row `r` has run (solve.h's `why`), one word of the engine's: what a derivation measured, and
+   where the search is `over`, how far its candidates got; `policies` counts the refusals the row lists. NULL for a search
+   that may still go on and measured nothing. A search is over once every payload it built has been tried and none of its
+   flows is left: nothing further of it runs, which never says the sink is safe. */
+static const char *search_why(const Cand *r, int over, int policies) {
+    DCHECK(!r->nav_why || !r->enc_why,
+           "a navigation search states a delivery refusal — its derivation reports its own reason");
+    if (r->unstated_why) return r->unstated_why;
+    if (r->origin_none) return "origin-not-ownable";
+    if (r->click_none && r->reached == 0) return "not-clickable";
+    if (r->nav_why || r->enc_why) return r->nav_why ? r->nav_why : r->enc_why;
+    if (!over) return NULL;
+    if (policies > 0) return "policy";
+    if (!cand_has_escape(r)) return r->nwit > 0 ? "no-escape" : r->contradicted > 0 ? "page-check" : "not-reached";
+    return r->reached > 0 ? "did-not-run" : r->contradicted > 0 ? "page-check" : "changed-on-the-way";
+}
+
 int solve_json_array(JsonBuf *b, JSContext *ctx) {
     int n = 0;
     json_buf_raw(b, "[");
@@ -5697,19 +5874,18 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
         SearchTallies_at(&tally, (size_t)(e - g_pending))->unserved++;
         if (flow_cold(uf)) SearchTallies_at(&tally, (size_t)(e - g_pending))->cold++;
     }
-    /* The live flows of each search, walked once for the population assert below; dev-only, as the assert is. */
-#if APICLIENT_DEV
+    /* The live flows of each search, walked once. */
     for (int k = 0; k < flow_count(); k++) {
         Cand *e = flow_search(flow_at(k));
 
         if (e) SearchTallies_at(&tally, (size_t)(e - g_pending))->live++;
     }
-#endif
     for (int i = 0; i < g_pending_n; i++) {
         char t[32];
         Cand r;
         long unserved = 0, unserved_cold = 0, live_flows = 0;
-        int writes = 0;
+        int writes = 0, over = 1, policies = 0;
+        const char *why;
 
         if (g_pending[i].by_recipe || solved(g_pending[i].sink, g_pending[i].src) || row_first(i) != i) continue;
         r = g_pending[row_furthest(i)];
@@ -5720,12 +5896,15 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             unserved += SearchTallies_at(&tally, (size_t)k)->unserved;
             unserved_cold += SearchTallies_at(&tally, (size_t)k)->cold;
             live_flows += SearchTallies_at(&tally, (size_t)k)->live;
+            policies += g_pending[k].nblock;
+            over = over && !search_pending(&g_pending[k]) && !g_pending[k].compose_tag && g_pending[k].snd.n == 0;
             writes++;
         }
+        over = over && r.tried > 0 && live_flows == 0;
         if (n++) json_buf_raw(b, ",");
         json_buf_raw(b, "{"); json_buf_key(b, "sink"); json_buf_str(b, sink_name(r.sink));
         json_buf_raw(b, ","); json_buf_key(b, "source"); json_buf_str(b, r.src);
-        json_buf_raw(b, ","); json_buf_key(b, "search"); json_buf_str(b, "parked");
+        json_buf_raw(b, ","); json_buf_key(b, "search"); json_buf_str(b, over ? "over" : "parked");
         json_buf_raw(b, ","); json_buf_key(b, "tried");
         snprintf(t, sizeof t, "%d", r.tried); json_buf_raw(b, t);
         /* `writes`: how many searches this row folds, one per write (Cand). The counts are their sums; what
@@ -5766,8 +5945,7 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
            running or waiting; `candContradicted` beside `reached:0` names the page's own check, not the
            schedule, as what turned the candidates away. */
         {
-            long live = (long)r.tried + r.forked - r.ends -
-                        r.contradicted - r.measured - r.retired;
+            long live = cand_live(&r);
 
             DCHECKF(live == live_flows,
                     "a search's flow population does not close: %d seeded or resumed and %ld forked, against %d "
@@ -5875,13 +6053,9 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "witnessed");
             snprintf(t, sizeof t, "%d", r.nwit); json_buf_raw(b, t);
         }
-        /* One key: the navigation class's §4.4 reading, the delivery's refusal, which every other derived class
-           states, and a message's origin, whose check no sender the attacker owns meets. */
-        DCHECK(!r.nav_why || !r.enc_why,
-               "a navigation search states a delivery refusal — its derivation reports its own reason");
-        if (r.nav_why || r.enc_why || r.origin_none) {
-            json_buf_raw(b, ","); json_buf_key(b, "noBreakout");
-            json_buf_str(b, r.origin_none ? "origin-not-ownable" : r.nav_why ? r.nav_why : r.enc_why);
+        why = search_why(&r, over, policies);
+        if (why) {
+            json_buf_raw(b, ","); json_buf_key(b, "why"); json_buf_str(b, why);
         }
         emit_delivery_probed(b, &r);
         /* `probes`: how many of `payloads`' entries are probes, from their labels. `payloads.length > probes` is
@@ -5948,6 +6122,13 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "firedUnderUndeliveredSource");
             snprintf(t, sizeof t, "%d", r.fired_ungated); json_buf_raw(b, t);
         }
+        if (r.fired_unstated) {
+            DCHECK(r.unstated_why && r.unstated, "a search counts a fire its record cannot perform and names nothing "
+                                                 "that is missing");
+            json_buf_raw(b, ","); json_buf_key(b, "firedUnstated");
+            snprintf(t, sizeof t, "%d", r.fired_unstated); json_buf_raw(b, t);
+            json_buf_raw(b, ","); json_buf_key(b, "missing"); json_buf_str(b, r.unstated);
+        }
         if (r.fired_unsolved_act) {
             json_buf_raw(b, ","); json_buf_key(b, "firedUnderUnsolvedAct");
             snprintf(t, sizeof t, "%d", r.fired_unsolved_act); json_buf_raw(b, t);
@@ -5995,6 +6176,7 @@ void solve_free(void) {
         free(g_pending[i].chain_again);
         free(g_pending[i].refused_acts);
         free(g_pending[i].composition_refused);
+        free(g_pending[i].unstated);
         for (int k = 0; k < g_pending[i].nvf; k++) {
             free(g_pending[i].vf[k].payload);
             free(g_pending[i].vf[k].dl);

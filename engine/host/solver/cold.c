@@ -43,6 +43,38 @@
    signature. The generation record states it, so a document written at another width is refused whole. */
 #define PARK_DEC_SLOT_CHARS 17
 
+/* The census of the frontier as it stood when the open park, or the one this session ended in, began to write. */
+static ColdCensus g_park_stood;
+static bool g_park_stood_read;
+
+/* A histogram of the stood census, copied for a reader that releases its own; false where the allocator refuses. */
+static bool stood_rows(long **rows, int n)
+{
+    long *own = reclaim_calloc((size_t)n, sizeof *own);
+
+    if (own) memcpy(own, *rows, (size_t)n * sizeof *own);
+    *rows = own;
+    return own != NULL;
+}
+
+static bool cold_stood_census(ColdCensus *out)
+{
+    bool cursors, ahead;
+
+    *out = g_park_stood;
+    cursors = stood_rows(&out->program_cursors, out->program_cursor_n);
+    ahead = stood_rows(&out->programs_ahead, out->programs_ahead_n);
+    if (cursors && ahead) return true;
+    cold_census_release(out);
+    return false;
+}
+
+static void cold_stood_drop(void)
+{
+    if (g_park_stood_read) cold_census_release(&g_park_stood);
+    g_park_stood_read = false;
+}
+
 /* THE WALK IS OVER THE FRONTIER, not over an allocator. Every row below is asked of the component that owns
    that part of a snapshot, because that is the only place the size is known without restating a private
    `sizeof` — and a restated one drifts silently the next time an entry kind is added, which is exactly the
@@ -53,6 +85,7 @@ bool cold_census(ColdCensus *out)
     int i;
 
     DCHECK(out != NULL, "the snapshot census was asked to fill nothing");
+    if (g_park_stood_read && (engine_parking() || engine_frontier_paged())) return cold_stood_census(out);
     memset(out, 0, sizeof *out);
 
     flow_shares_census_begin();   /* a table or paid list several members share is counted once */
@@ -4377,6 +4410,8 @@ void cold_park_begin(void)
     g_park_run.open = true;
     g_park_run.cross_before = g_cross;
     g_park_run.restorable_asked = APICLIENT_DEV && g_preview_census.asks_restorable > 0;
+    cold_stood_drop();
+    g_park_stood_read = cold_census(&g_park_stood);
     cold_park_preview(&g_park_run.would);
     cold_parked(&g_park_run.before);
     /* The heap and the document show the baseline while members are written, so a shared object's body is written
@@ -8073,6 +8108,7 @@ void cold_free(void)
     free(g_park_blob); g_park_blob = NULL; g_park_blob_n = g_park_blob_cap = 0;
     g_park_blob_bytes = 0;
     g_park_room = UINT64_MAX;
+    cold_stood_drop();
     g_park_was_cut = false;
     memset(&g_park_run, 0, sizeof g_park_run);
     free(g_park_blob_page); g_park_blob_page = NULL; g_park_blob_page_cap = 0;

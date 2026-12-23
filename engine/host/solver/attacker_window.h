@@ -22,6 +22,15 @@ bool attacker_window_is(JSValueConst proxy);
 bool attacker_window_names(const char *doc_name);
 /* The attacker page's origin, serialized (HTML §7.1.1 "Origins"). Owned. */
 char *attacker_window_origin(void);
+/* The document the attacker page opens to reach `ctx`'s document: `ctx`'s own at a top-level traversable no page
+   opened, else the outermost document of this agent that frames it, else, for a document of a window a page opened
+   or of a navigable that is gone, the active document of this agent's traversable no page opened. `ctx` where this
+   agent holds none of them. */
+JSContext *attacker_window_opened(JSContext *ctx);
+/* The routes by which the attacker page holds a handle to post `ctx`'s document a message: those of the document it
+   opens (attacker_window_opened, document_message_routes), whose frames it reaches by WindowProxy's indexed access
+   (HTML §7.2.3 The WindowProxy exotic object). */
+void attacker_window_routes(JSContext *ctx, bool *frame, bool *opener);
 /* The running candidate world's victim, opened by the attacker page: where `ctx`'s navigable is top-level, has
    no opener and is not yet auxiliary, and its policies leave the opener route, it becomes an auxiliary browsing
    context whose opener is the attacker page's window (window_proxy_become_auxiliary). A world where it already

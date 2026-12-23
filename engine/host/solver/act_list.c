@@ -144,20 +144,14 @@ static char *message_act(const Flow *f, int k, char **refused, int *unsolved, ch
     return act;
 }
 
-/* How many members of `f`'s chain it has called: a resumed drive's members past its claim have no call yet. */
-static int act_list_called(const Flow *f)
-{
-    return !f->orphan ? 0 : f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n;
-}
-
-int act_list_n(const Flow *f) { return act_list_called(f) + f->user_acts_n; }
+int act_list_n(const Flow *f) { return flow_drives_called(f) + f->user_acts_n; }
 
 int act_list_drivable(const Flow *f)
 {
     int called;
 
     DCHECK(f != NULL, "drivability was asked of no flow");
-    called = act_list_called(f);
+    called = flow_drives_called(f);
     for (int k = 0; k < called; k++)
         if (!f->orphan_acts[k]) return 0;
     return 1;
@@ -197,7 +191,7 @@ static char *acts_json(const Flow *f, int upto, int after, int *no_act, int *uns
 
 char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, char **dl)
 {
-    int called = act_list_called(f);
+    int called = flow_drives_called(f);
 
     *no_act = 0;
     *unsolved = 0;
@@ -216,8 +210,8 @@ char *act_list_json(const Flow *f, int *no_act, int *unsolved, char **refused, c
 
 char *act_list_json_upto(const Flow *f, int upto, int *no_act, int *unsolved, char **refused, char **dl)
 {
-    DCHECKF(upto > 0 && upto <= act_list_called(f),
-            "an act list up to member %d was asked of a flow that has called %d", upto, act_list_called(f));
+    DCHECKF(upto > 0 && upto <= flow_drives_called(f),
+            "an act list up to member %d was asked of a flow that has called %d", upto, flow_drives_called(f));
     *no_act = 0;
     *unsolved = 0;
     *refused = NULL;
@@ -240,9 +234,27 @@ static const char *act_route(const char *act)
     return "none";
 }
 
+/* The elements of an act's array member `key` (`"frames":[` or `"windows":[`), malloc'd, or NULL for an act that states
+   none. Its elements hold no `]`, and a handler's text beside it is escaped, so it spells no member. */
+static char *act_path_of(const char *act, const char *key)
+{
+    const char *at = strstr(act, key), *end;
+    char *out;
+
+    if (!at) return NULL;
+    at += strlen(key);
+    end = strchr(at, ']');
+    CHECK(end != NULL, "act list: an act's frame path has no end");
+    out = reclaim_malloc((size_t)(end - at) + 1);
+    CHECK(out, "act list: OOM reading an act's frame path");
+    memcpy(out, at, (size_t)(end - at));
+    out[end - at] = 0;
+    return out;
+}
+
 void act_list_each_post(const Flow *f, ActPostFn fn, void *ud)
 {
-    int called = act_list_called(f), k, s = 0, before = 0;
+    int called = flow_drives_called(f), k, s = 0, before = 0;
 
     if (!act_list_drivable(f)) return;
     for (k = 0; k <= called; k++) {
@@ -252,20 +264,25 @@ void act_list_each_post(const Flow *f, ActPostFn fn, void *ud)
         {
             char root[96], osrc[96];
             const char *data, *origin;
+            char *frames = act_path_of(f->orphan_acts[k], "\"frames\":[");
+            char *windows = act_path_of(f->orphan_acts[k], "\"windows\":[");
 
             engine_orphan_message_sources(f, k, root, osrc, sizeof root);
             data = flow_delivery_of(f, root);
             origin = flow_delivery_of(f, osrc);
             DCHECK(data && origin, "a post was asked of a message act the world did not deliver — fire_observed "
                                    "records a PoC only where act_list_json solved every message act");
-            fn(ud, before, act_route(f->orphan_acts[k]), origin, origin ? origin_owned(origin) : NULL, data);
+            fn(ud, before, act_route(f->orphan_acts[k]), origin, origin ? origin_owned(origin) : NULL, data, frames,
+               windows);
+            free(frames);
+            free(windows);
         }
     }
 }
 
 char *act_list_message_deliveries(const Flow *f, const char *inject, const char *payload)
 {
-    int called = act_list_called(f);
+    int called = flow_drives_called(f);
     char *out = NULL;
 
     DCHECK(inject && *inject && payload && *payload, "message deliveries were composed with no injection or payload");

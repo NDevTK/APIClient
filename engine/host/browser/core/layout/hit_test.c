@@ -32,6 +32,35 @@ void hit_test_begin_every(HitTest *h, const lxb_dom_node_t *root, double x, doub
     h->every = true;
 }
 
+void hit_test_begin_anywhere(HitTest *h, const lxb_dom_node_t *root)
+{
+    hit_test_begin(h, root, 0, 0);
+    h->anywhere = true;
+}
+
+/* Whether some rectangle of `el` has an area inside the clips over it (both asked in this activation). */
+static bool hit_test_has_area(lxb_dom_element_t *el)
+{
+    CssPx (*r)[4] = NULL;
+    size_t n = element_view_client_rects_px(el, &r);
+    ClipRegion region;
+    ClipRRect clip = { 0 };
+    bool clipped = clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask"), in = false;
+
+    if (clipped) {
+        memcpy(clip.rect, region.rect, sizeof clip.rect);
+        clip_region_free(&region);
+    }
+    for (size_t i = 0; i < n && !in; i++) {
+        ClipRRect box = { 0 };
+
+        memcpy(box.rect, r[i], sizeof box.rect);
+        in = clip_rrect_has_area(&box, clipped ? &clip : NULL);
+    }
+    free(r);
+    return in;
+}
+
 /* Keeps `el` at its place in the painting order. The walk is in tree order, so most targets go last. */
 static void hit_test_keep(JSContext *ctx, HitTest *h, lxb_dom_element_t *el)
 {
@@ -110,7 +139,7 @@ static bool hit_test_clip_path_ask(const HitTest *h, lxb_dom_element_t *el, stru
 
         if (css_computed_clip_path_is_none(c) || !element_view_has_box(n)) continue;
         if (!element_view_client_rects_ask(c, d)) return false;
-        if (!clip_path_used(c, &shape, "core/layout/hit_test.c's hit_test_ask")) continue;
+        if (!clip_path_used(NULL, c, &shape, "core/layout/hit_test.c's hit_test_ask")) continue;
         inside = clip_path_contains(&shape, h->x, h->y);
         clip_path_free(&shape);
     }
@@ -147,7 +176,14 @@ static bool hit_test_walk(JSContext *ctx, HitTest *h, struct LayoutJobDrive *d, 
         el = lxb_dom_interface_element((lxb_dom_node_t *)n);
         if (element_view_has_box(n)) {
             if (!element_view_client_rects_ask(el, d) || !clip_chain_ask(el, CLIP_CHAIN_BOX, d)) return false;
-            if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
+            if (h->anywhere) {
+                if (hit_test_has_area(el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
+                    css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
+                    h->front = el;
+                    h->at = NULL;
+                    break;
+                }
+            } else if (hit_test_contains(h, el) && hit_test_unclipped(h, el) && !css_computed_keyword_is(el, "pointer-events", CSS_KEYWORD_NONE) &&
                 css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) {
                 bool in = false;
 

@@ -1,5 +1,5 @@
-//! A parked sink search the engine stated (solver/solve.h's parked shape: an entry of a result or surface
-//! document's `securitySinks` whose `search` is `parked`) read into one instance's search of the solver panel's
+//! An unfired sink search the engine stated (solver/solve.h's unfired shape: an entry of a result or surface
+//! document's `securitySinks` whose `search` is `parked`, or `over` once every payload it built was tried) read into one instance's search of the solver panel's
 //! parked rows. It carries no identity, so it never enters the product's novelty. A member of another shape
 //! refuses the entry.
 
@@ -19,13 +19,17 @@ pub fn search(o: &Map<String, Value>) -> Read<Search> {
 
 /// The parked search `o` states.
 pub fn read(o: &Map<String, Value>) -> Read<ParkedSearch> {
-    if str_of(o, "search")? != "parked" {
-        return Err("`search` is not `parked`".to_owned());
-    }
+    let over = match str_of(o, "search")?.as_str() {
+        "parked" => false,
+        "over" => true,
+        _ => return Err("`search` is neither `parked` nor `over`".to_owned()),
+    };
     Ok(ParkedSearch {
+        over,
         tried: count(o, "tried")?,
         reached: count(o, "reached")?,
-        no_breakout: text_if(o, "noBreakout")?,
+        why: text_if(o, "why")?,
+        missing: text_if(o, "missing")?,
         sender_demand: sender_demand(o)?,
         policy_blocks: policy_blocks(o)?,
         delivery: delivery(o)?,
@@ -133,6 +137,19 @@ mod tests {
         ] {
             assert!(of(bad).is_err());
         }
+    }
+
+    /// A search with nothing left to try says so and why; another word in `search` refuses the entry.
+    #[test]
+    fn a_search_that_is_over_states_what_stopped_it() {
+        let mut o = parked(None);
+        assert!(!read(&o).expect("a search").over);
+        o.insert("search".to_owned(), "over".into());
+        o.insert("why".to_owned(), "source-encodes".into());
+        let p = read(&o).expect("a search");
+        assert_eq!((p.over, p.why.as_deref()), (true, Some("source-encodes")));
+        o.insert("search".to_owned(), "done".into());
+        assert!(read(&o).is_err());
     }
 
     /// Each refusal states its directive, its policy and the payload; an entry with no refusal states none, and a

@@ -95,6 +95,7 @@ use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
+use crate::poc_page::ATTACKER_SITE;
 use crate::pointer::PointerInput;
 use crate::process_singleton::{ProcessSingleton, SecondStart, StoreLock};
 use crate::record_detail::ProofRun;
@@ -2102,7 +2103,7 @@ pub fn seat_document(
     // and no server answers. Named residual. Not covered: a site the person configures, and its check (one
     // uncredentialed GET of a fresh name under it, no redirect followed). Next diff builds the setting in the
     // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
-    inst.qjs_set_attacker_site(b"attacker.test")?;
+    inst.qjs_set_attacker_site(ATTACKER_SITE.as_bytes())?;
     inst.qjs_set_binary_digest(begin.digest)?;
     for blob in begin.blobs {
         inst.qjs_park_blob_put(blob)?;
@@ -3663,7 +3664,8 @@ impl Session {
             v.panel.show(feed, &self.zone, &self.speakers);
         }
         let opened = v.panel.findings.take_opened(feed);
-        if v.panel.findings.copied(feed) | v.panel.api.copied(feed) {
+        if v.panel.findings.copied(feed, &self.speakers) | v.panel.api.copied(feed, &self.speakers)
+        {
             v.panel.show(feed, &self.zone, &self.speakers);
         }
         if let Some(g) = v.panel.egress.take_asked() {

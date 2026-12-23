@@ -23,11 +23,12 @@ char *act_list_json_upto(const struct Flow *f, int upto, int *no_act, int *unsol
 int act_list_drivable(const struct Flow *f);
 /* Each message act of `f`'s chain, in act_list_json's order, as the post a PoC's attack states: `after` is how
    many of the other acts (the person's) stand before it, `route` the act's route (`opener`, `frame` or `none`),
-   `origin` (a JSON String) and `data` (JSON) the values `f` delivered for it, and `owned` who holds that origin
-   (`attacker-site` or `registered-domain`), all borrowed. A PoC's acts are solved, so both values are delivered,
+   `origin` (a JSON String) and `data` (JSON) the values `f` delivered for it, `owned` who holds that origin
+   (`attacker-site` or `registered-domain`), and `frames` the act's (listener_act_frames, NULL for a post to the
+   opened document itself) and `windows` its listener_act_windows, all borrowed. A PoC's acts are solved, so both values are delivered,
    which is asserted. A flow act_list_json states no acts for (`*no_act`) has no posts either. */
 typedef void (*ActPostFn)(void *ud, int after, const char *route, const char *origin, const char *owned,
-                          const char *data);
+                          const char *data, const char *frames, const char *windows);
 void act_list_each_post(const struct Flow *f, ActPostFn fn, void *ud);
 /* The origin and data of every message act `f`'s chain performed, each composed from its domain
    (message_compose_origin, message_compose), with `payload` at `inject` in the message whose data `inject` is or

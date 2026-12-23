@@ -195,6 +195,22 @@ static bool st_type_is_local(JSContext *ctx, JSValueConst slots)
     return local;
 }
 
+/* Declares the item source `src` (`localStorage["k"]`), once; any other source is not this component's. Not an
+   attacker source: only script of this origin writes this area, so a finding rooted here is labelled with that
+   precondition rather than reported as a delivery. The key is absent from the observed area and `null` is that absence,
+   so an arm against the example takes the key as present (an assumption). */
+static void st_item_claim(const char *src)
+{
+    static const char HEAD[] = "localStorage[\"";
+    size_t n = strlen(src);
+
+    if (n < sizeof HEAD + 1 || strncmp(src, HEAD, sizeof HEAD - 1) || strcmp(src + n - 2, "\"]") ||
+        concolic_source_precondition_declared_by("storage", src))
+        return;
+    concolic_declare_source_state("storage", src, SRC_PRE_SAME_ORIGIN_STORE, NULL);
+    concolic_source_precondition_absent("storage", src);
+}
+
 /* WHAT A KEY THIS MAP DOES NOT HOLD READS AS — §12.2.1's getItem step 1, "If this's map[key] does not exist,
  * then return null", answered as the SOURCE it is rather than as a fact about the program.
  *
@@ -241,8 +257,7 @@ static bool st_type_is_local(JSContext *ctx, JSValueConst slots)
  * key was written by an earlier load of the same session. That is a separate question with its own evidence
  * and it is not answered here.
  *
- * ASKED IN ONE PLACE so the spellings of one question cannot drift apart — see the residual at js_st_get_item
- * for the door that does not route here yet. OWNED. */
+ * Both doors ask it here, getItem and the named property (st_named_step). OWNED. */
 static JSValue st_absent_value(JSContext *ctx, JSValueConst slots, JSAtom key)
 {
     const char *k;
@@ -263,13 +278,7 @@ static JSValue st_absent_value(JSContext *ctx, JSValueConst slots, JSAtom key)
     snprintf(src, (size_t)n + 1, "localStorage[\"%s\"]", k);
     snprintf(shape, (size_t)n + 3, "{%s}", src);
     JS_FreeCString(ctx, k);
-    /* Not an attacker source: only script of this origin writes this area, so a finding rooted here is labelled
-       with that precondition rather than reported as a delivery. The key is absent from the observed area and
-       `null` is that absence, so an arm against the example takes the key as present (an assumption). */
-    if (!concolic_source_precondition_declared_by("storage", src)) {
-        concolic_declare_source_precondition("storage", src, SRC_PRE_SAME_ORIGIN_STORE);
-        concolic_source_precondition_absent("storage", src);
-    }
+    st_item_claim(src);
     /* §12.2.1's `getter DOMString? getItem(DOMString key)`: a prior session's value is a String or null in every
        world. */
     r = concolic_source_wrap(ctx, shape, src, idl_member_types("Storage", "getItem"), JS_NULL);
@@ -454,26 +463,6 @@ static JSValue js_st_key(JSContext *ctx, JSValueConst this_val, int argc, JSValu
 
 /* "The getItem(key) method steps are: 1. If this's map[key] does not exist, then return null. 2. Return
     this's map[key]."
- *
- * NAMED RESIDUAL — THE SECOND DOOR, which asks this member's question and does not route to its answer.
- * WHAT IS NOT COVERED: a read of an absent key spelled as a PROPERTY ACCESS rather than as this call.
- * §3.9.7's step 1 asks whether the name is a supported property name, st_named_visible answers that off the
- * map, and a key the map does not hold fails it — so the read falls through the prototype chain and
- * `localStorage.theme` answers a concrete `undefined` where `localStorage.getItem("theme")` now forks.
- * WHAT THE NEXT DIFF BUILDS: this class's `get_property` exotic hook, which quickjs.h declares beside the
- * four this file already installs, answering AFTER the ordinary lookup has missed and calling
- * st_absent_value. It may NOT be built by making the name visible to §3.9.7 instead: that is the EXTENT
- * rather than the value, and a key nothing wrote would then enter `Object.keys(localStorage)`, `in` and
- * `length`. Answering the read while leaving the extent alone is the split solver/absent.c already makes on
- * the global object, whose absent_unresolved_note records a `typeof` and an `in` and decides neither.
- * HOW ITS ABSENCE WOULD SHOW: a document that reads storage through property access reaches its gates with a
- * concrete value, so a run over it carries no fork-census row naming a `{localStorage[...]}` source while the
- * same document spelled with getItem carries one.
- * WHY IT IS SECOND AND NOT FIRST is MEASURED and not assumed — over ten corpus documents and excalidraw's own
- * 2.2 MB bundle, fetched live, the getItem door carried 21 reads and the property and bracket doors carried
- * ZERO. That number is a floor over one sample and it is re-derived rather than trusted:
- *     grep -c 'localStorage\.getItem(' <file> ; grep -c 'localStorage\[' <file>
- *     grep -oE 'localStorage\.[A-Za-z_$][A-Za-z0-9_$]*' <file> | sort | uniq -c
  *
  * setItem's step 3 EXISTENCE TEST IS DELIBERATELY NOT THIS QUESTION and is left concrete. It reads the
  * engine's OWN map to decide step 3.3's reorder and step 7's oldValue, at the moment this run is writing the
@@ -886,7 +875,99 @@ static int st_prevent_extensions(JSContext *ctx, JSValueConst obj)
     return 0;
 }
 
+/* A key no flow wrote, read by name: Web IDL §3.9.7's step 1, whether it is a supported property name, is unknown, since an
+   earlier visit may have stored it. The item (st_absent_value) is asked whether it is null, as a page's own test of getItem's
+   answer asks it. On yes the lookup misses, and on no the item is the property's value. */
+#define ST_NAMED_ALGORITHM "Web IDL §3.9.7 named property visibility algorithm over a Storage's unknown items"
+#define ST_NAMED_STAGES(X) X(ST_NAMED_ASK, ST_NAMED_ALGORITHM)
+enum { IDL_STEP_STAGE_BASE(ST_NAMED_STAGES) ST_NAMED_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const ST_NAMED_STEPS[] = { ST_NAMED_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+/* `absent` is the item's `=== null`, held across the fork; both are undefined until the first entry. */
+typedef struct { JSValue item, absent; uint8_t asked; } StNamedState;
+
+static void st_named_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    StNamedState *s = st;
+
+    if (!s->asked) return;
+    v->val(ctx, &s->item);
+    v->val(ctx, &s->absent);
+}
+
+/* f(obj, key, receiver, op), op 0 for [[Get]], 1 for [[HasProperty]] and 2 for [[GetOwnProperty]]. */
+static int st_named_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv, JSValue cb_result,
+                         JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    StNamedState *s = st;
+    int op, absent = 0;
+
+    (void)out_cb; (void)out_argc;
+    JS_FreeValue(ctx, cb_result);
+    DCHECK(hdr->stage == ST_NAMED_ASK && argc == 4 && JS_IsString(argv[1]) && JS_VALUE_GET_TAG(argv[3]) == JS_TAG_INT,
+           "a Storage's named-property step was called with a shape the keyed entry does not issue");
+    op = JS_VALUE_GET_INT(argv[3]);
+    if (!s->asked) {
+        JSValue slots = st_slots(ctx, argv[0]);
+        JSAtom a = JS_ValueToAtom(ctx, argv[1]);
+
+        CHECK(a != JS_ATOM_NULL, "storage: OOM interning a key");
+        s->item = st_absent_value(ctx, slots, a);
+        JS_FreeAtom(ctx, a);
+        JS_FreeValue(ctx, slots);
+        if (concolic_is(s->item)) {
+            JSValue sp[2] = { JS_DupValue(ctx, s->item), JS_NULL };
+
+            concolic_cmp_hook(ctx, sp + 2, 0, JS_CONCOLIC_EQ_STRICT);
+            s->absent = sp[0];
+        } else {
+            s->absent = JS_NewBool(ctx, JS_IsNull(s->item));   /* a candidate's or a pinned item */
+        }
+        s->asked = 1;
+    }
+    {
+        int r = step_tobool_run(ctx, hdr, s->absent, ST_NAMED_ALGORITHM, &absent);
+
+        if (r) return r;
+    }
+    *presult = op == 1 ? JS_NewBool(ctx, !absent) : absent ? JS_UNDEFINED : JS_DupValue(ctx, s->item);
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl ST_NAMED_DECL = { st_named_step, sizeof(StNamedState), st_named_visit, NULL, ST_NAMED_ALGORITHM,
+                                           ST_NAMED_STEPS };
+static int g_id_named = -1;
+
+/* JSClassExoticMethods.get_own_property_step: st_named_step for a String key of the local area that no flow wrote and no
+   prototype hides, while the run explores. Owned. */
+static JSValue st_get_own_step(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    JSValue slots, map, held = JS_UNDEFINED;
+    bool asks;
+
+    if (!concolic_is_exploring() || !st_atom_is_string(ctx, prop)) return JS_UNDEFINED;
+    slots = st_slots(ctx, obj);
+    map = st_map(ctx, slots);
+    asks = st_type_is_local(ctx, slots) && JS_GetOwnSlot(ctx, &held, map, prop) <= 0 &&
+           !idl_named_hidden_by_prototype(ctx, obj, prop);
+    JS_FreeValue(ctx, held);
+    JS_FreeValue(ctx, map);
+    JS_FreeValue(ctx, slots);
+    return asks ? idl_step_function(ctx, "Storage named property", g_id_named) : JS_UNDEFINED;
+}
+
+static int st_step_flags(JSContext *ctx, JSValueConst obj, JSAtom prop)
+{
+    (void)ctx; (void)obj; (void)prop;
+    return JS_PROP_WRITABLE | JS_PROP_ENUMERABLE | JS_PROP_CONFIGURABLE;
+}
+
+/* Named residual. Not covered: the area's extent, which `Object.keys(localStorage)`, `length` and `key()` answer from the
+   items this run wrote. Next diff builds: an unknown count of unknown items beside them. Absence shows as: a page that
+   walks its storage reaching no item an earlier visit stored. */
 static const JSClassExoticMethods STORAGE_EXOTIC = {
+    .get_own_property_step = st_get_own_step,
+    .get_own_property_step_flags = st_step_flags,
     .get_own_property = st_get_own,
     .get_own_property_names = st_own_names,
     .delete_property = st_delete,
@@ -982,6 +1063,7 @@ void storage_init(JSContext *ctx)
     JSClassDef d = { "Storage", NULL, NULL, NULL, &STORAGE_EXOTIC };
 
     DCHECK(!g_ready, "storage_init ran twice — the interface is declared once per AGENT");
+    concolic_set_state_claimant(st_item_claim);
     g_key = JS_NewPrivateSymbol(ctx, "storageSlots");
     CHECK(!JS_IsException(g_key), "the Storage slot key could not be allocated");
     JS_NewClassID(JS_GetRuntime(ctx), &g_class);
@@ -991,6 +1073,11 @@ void storage_init(JSContext *ctx)
     g_id_set_item = idl_method_id(ctx, IDL_2STR, 2, js_st_set_item, 0);
     g_id_remove_item = idl_method_id(ctx, IDL_1STR, 1, js_st_remove_item, 0);
     g_id_clear = idl_method_id(ctx, NULL, 0, js_st_clear, 0);
+    {
+        static const IdlArgType ARGS[4] = { IDL_ANY, IDL_ANY, IDL_ANY, IDL_ANY };
+
+        g_id_named = idl_method_id_step(ctx, ARGS, 4, NULL, 0, &ST_NAMED_DECL, 0);
+    }
     g_ready = 1;
     agent_state_value("storage", &g_key, "§12.2.1's private slot Symbol");
     agent_state_class("storage", &g_class, "the Storage class and its per-realm prototype slot");
@@ -1000,16 +1087,18 @@ void storage_init(JSContext *ctx)
     agent_state_id("storage", &g_id_set_item, "§12.2.1's setItem() declaration");
     agent_state_id("storage", &g_id_remove_item, "§12.2.1's removeItem() declaration");
     agent_state_id("storage", &g_id_clear, "§12.2.1's clear() declaration");
+    agent_state_id("storage", &g_id_named, "the named property's step declaration");
     realm_declare_intrinsic(storage_install_realm);
 }
 
 void storage_free(JSRuntime *rt)
 {
     if (!g_ready) return;
-    concolic_undeclare_sources("storage");   /* the precondition rows st_absent_value declared */
+    concolic_set_state_claimant(NULL);
+    concolic_undeclare_sources("storage");   /* the state rows st_item_claim declared */
     JS_FreeValueRT(rt, g_key);   /* the prototypes are the REALMS' — each is released with its context */
     g_key = JS_UNDEFINED;
     g_class = 0;
     g_ready = 0;
-    g_id_key = g_id_get_item = g_id_set_item = g_id_remove_item = g_id_clear = -1;
+    g_id_key = g_id_get_item = g_id_set_item = g_id_remove_item = g_id_clear = g_id_named = -1;
 }

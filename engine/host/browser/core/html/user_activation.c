@@ -184,36 +184,15 @@ static void ua_act_entails(JSContext *ctx, Flow *f)
 
 /* The act a person performs for the activated arm of `ctx`'s Window's sticky question, or a replay where its
    recipe states it (ua_flag_run): an activation triggering input event in its document, with the Window's frame
-   path, each step its container's locator in its parent's document, outermost first, and what it entails
-   (ua_act_entails). A modelled act is the tool's, so its flow's requests are driven (flow_path_driven). Answers
-   false where the path already states it.
-
-   Named residual. Not covered: a Window with ancestors in a peer instance, whose path starts at this agent's
-   outermost document. Next diff builds: the rest of the path from the zone's frame-tree record. Absence shows
-   as: an activation act naming a frame path that does not start at the top-level document. */
+   path (listener_act_frames) and what it entails (ua_act_entails). A modelled act is the tool's, so its flow's
+   requests are driven (flow_path_driven). Answers false where the path already states it. */
 static bool ua_push_act(JSContext *ctx)
 {
     Flow *f = flow_running();
-    JSValue cur = JS_DupValue(ctx, document_window_proxy(ctx)), parent;
-    char *frames = reclaim_strdup(""), *act;
+    char *frames = listener_act_frames(ctx), *act;
     int at;
 
-    CHECK(f != NULL && frames != NULL, "user activation: an activated arm was taken outside a flow, or OOM");
-    while (window_proxy_is(parent = window_proxy_parent_navigable(ctx, cur)) && !window_proxy_is_remote(parent)) {
-        JSValue container = window_proxy_container(ctx, cur);
-        char *loc = listener_act_target_locator(window_proxy_realm(ctx, parent), node_of(container));
-        char *next = composef("\"%s\"%s%s", loc ? loc : "", *frames ? "," : "", frames);
-
-        CHECK(next != NULL, "user activation: OOM spelling an activation act's frame path");
-        free(loc);
-        free(frames);
-        frames = next;
-        JS_FreeValue(ctx, container);
-        JS_FreeValue(ctx, cur);
-        cur = parent;
-    }
-    JS_FreeValue(ctx, parent);
-    JS_FreeValue(ctx, cur);
+    CHECK(f != NULL, "user activation: an activated arm was taken outside a flow");
     act = composef("{\"kind\":\"activation\",\"target\":\"document\",\"frames\":[%s]}", frames);
     free(frames);
     CHECK(act != NULL, "user activation: OOM spelling an activation act");

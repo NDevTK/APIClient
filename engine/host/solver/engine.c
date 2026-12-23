@@ -3,6 +3,7 @@
 #include "core/scripting.h"   /* §8.1.4.4's check if we can run script, asserted at a script element's row */
 #include "core/eventsource/event_source.h"
 #include "core/dom/document_name_index.h"   /* the name index recounted at a session's close */
+#include "core/html/activation_address.h"
 #include "core/events/listener_act.h"   /* the user act a driven listener is reached by, stated by a PoC */
 #include "core/html/input_value.h"      /* the person typing into a text control, a drive's typing act */
 #include "core/clipboard/data_transfer.h"   /* a drop act's drag data store */
@@ -45,6 +46,7 @@
 #include "solver/solve.h"
 #include "solver/attacker_window.h"
 #include "solver/witness_verify.h"
+#include "solver/compose.h"
 #include "solver/delivery_compose.h"   /* the delivery a flow composes as its first work */
 #include "core/frame/javascript_url.h"   /* a javascript: navigation's checks and its null arm */
 #include "core/frame/open_again.h"   /* the attacker opening the page again */
@@ -364,6 +366,21 @@ static char *decline_req_name(JSContext *ctx, JSValueConst e)
     JS_FreeCString(ctx, m); JS_FreeCString(ctx, u);
     JS_FreeValue(ctx, mv); JS_FreeValue(ctx, uv);
     return out;
+}
+
+/* The running path goes on over the request of record `e`, which nobody sent, as if it had failed or been `answered`: a
+   condition of every proof on it (concolic_conditions_each). A synchronous host request is named by its operation. */
+static void engine_note_unsent(JSContext *ctx, JSValueConst e, int answered)
+{
+    JSValue ov = pending_get(e, PEND_OP);
+    const char *op = JS_IsString(ov) ? JS_ToCString(ctx, ov) : NULL;
+    char *name = op ? reclaim_strdup(op) : decline_req_name(ctx, e);
+
+    CHECK(name != NULL && (op || !JS_IsString(ov)), "engine: OOM naming an unsent request");
+    concolic_note_unsent(name, answered);
+    free(name);
+    if (op) JS_FreeCString(ctx, op);
+    JS_FreeValue(ctx, ov);
 }
 
 /* The index of the logged refusal of park `slot` on `f`'s path, or -1. */
@@ -4892,7 +4909,7 @@ static int flow_perform_head_clock_owed(const Flow *f)
 {
     int64_t at = perform_head_due(f);
 
-    return at != INT64_MAX && at > engine_reply_clock(f) && !flow_in_prefix(f) &&
+    return at != INT64_MAX && at > engine_reply_clock(f) && !flow_replays(f) &&
            (f->op_done >= f->op_log_n || f->op_at[f->op_done] > at) &&
            (pending_next_due(f->pending) == 0 || pending_next_due(f->pending) > at) &&
            (f->hold_on || routed_due(f) > at) &&
@@ -7267,6 +7284,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                here rather than at the fork because a sibling is born with no mark its parent lacks. */
             if (fetch_reply_unobserved(ctx, pv)) {
                 flow_mark_forced_arm(FLOW_FORCED_UNSENT_REPLY);
+                engine_note_unsent(ctx, p, 1);
                 DCHECK(flow_path_forced(f), "a flow took a reply no server sent and its path is not forced");
             }
             /* The program a JavaScript-typed body makes, before the settle; a streamed head has no body yet,
@@ -8968,6 +8986,7 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
            so the waiting arm inherits the path from before the refusal. */
         if (g_sess_forking) {
             flow_mark_forced_arm(FLOW_FORCED_DECLINE);
+            engine_note_unsent(ctx, e, 0);
             DCHECK(flow_path_forced(f), "the failure arm of a decline stands on an unobserved outcome and its path "
                                         "is not marked forced — its requests would be graded derived");
         }
@@ -9307,21 +9326,30 @@ static int engine_orphan_claim_open(void) {
    would mint a member from inside a compile with no flow switched in, which the take asserts against. A body
    nobody claimed is held instead (engine_orphan_hold). Answers the mark to raise (quickjs.h's JSOrphanBornFn). */
 static int engine_orphan_hold(JSContext *ctx, JSValueConst fn);
-/* How many drives `f`'s path has called. */
-static int engine_drives_called(const Flow *f) {
-    return f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+/* The names a drive's member is recorded and claimed by: JS_OrphanHash's of its body and JS_OrphanClosureName's of the
+   closure, but one name of its own for an inline handler whose text the attacker writes, whose bytes no two worlds
+   share. */
+static uint64_t engine_body_name(JSContext *ctx, JSValueConst fn) {
+    uint64_t own = event_target_handler_attacker_name(ctx, fn);
+
+    return own ? own : JS_OrphanHash(ctx, fn);
+}
+static uint64_t engine_closure_name(JSContext *ctx, JSValueConst fn) {
+    uint64_t own = event_target_handler_attacker_name(ctx, fn);
+
+    return own ? own : JS_OrphanClosureName(ctx, fn);
 }
 
 static int engine_orphan_born(JSContext *ctx, JSValueConst fn, int argc, void *opaque) {
     (void)opaque;
-    if (flow_running() && flow_running()->orphan) JS_ClosureSetDrives(fn, (uint32_t)engine_drives_called(flow_running()));
+    if (flow_running() && flow_running()->orphan) JS_ClosureSetDrives(fn, (uint32_t)flow_drives_called(flow_running()));
     /* The latch first, before the hash: this hook runs for every function object a page builds, so a session
        with no residue pays one load and one branch, not a fold over source text. */
     if (!g_orphan_claims_closed) {
         /* The locator is this codebase's composition over page bytes, so its well-formedness is ours to assert:
            solver/cold.c refuses the same reserved value on the way in, and the ends must agree or a claim could
            never match. */
-        DCHECK(JS_OrphanHash(ctx, fn) != 0,
+        DCHECK(engine_body_name(ctx, fn) != 0,
                "a body this runtime has just built names itself with the value the cold tier writes to mean 'not a "
                "drive' — solver/cold.c refuses that locator when it reads a residue, so a claim could never match "
                "this body and the fold that produced it has collided with the one reserved answer");
@@ -9467,7 +9495,7 @@ static void engine_orphan_claim_lost(const Flow *f) {
 
 static int engine_orphan_route(JSContext *ctx, JSValueConst fn, int argc) {
     /* A member a take minted is named by its closure, a listener act's by its body (engine_drive_named). */
-    const uint64_t body = JS_OrphanHash(ctx, fn), hash = JS_OrphanClosureName(ctx, fn);
+    const uint64_t body = engine_body_name(ctx, fn), hash = engine_closure_name(ctx, fn);
     Flow *fl;
     int i, open = 0, n = 0;
     uint32_t doc = 0;
@@ -9745,24 +9773,28 @@ static JSValue engine_attacker_drop_event(JSContext *ctx, uint64_t hash, int pos
     return ev;
 }
 
+/* A person's press and release at the element `target` of `realm`'s document (mouse_event_manager_click_new), as a call
+   frame. */
+static JSValue *engine_click_at(JSContext *ctx, JSContext *realm, JSValueConst target) {
+    JSValue click = mouse_event_manager_click_new(realm), *base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 1, &target, false);
+
+    CHECK(base != NULL, "engine: a click act's call frame could not be allocated");
+    JS_FreeValue(ctx, click);
+    return base;
+}
 /* A person's click on the target of the click listener `fn`: the trusted pointer and mouse events a click fires
    there and the click's activation behaviour (core/input/mouse_event_manager.h), run as this flow's call, so every
    listener on the path runs in capture, target and bubble order. */
 static JSValue *engine_act_click_call(JSContext *ctx, JSValueConst fn) {
     JSContext *realm = engine_listener_realm(ctx, fn);   /* where its act was read */
-    JSValue view, target = listener_act_target(realm, fn, &view), click, *base;
-    JSValueConst argv[1];
+    JSValue view, target = listener_act_target(realm, fn, &view), *base;
 
     DCHECK(JS_IsObject(target),
            "a click act's listener is held by no node of the world its call is built in, or by a node no "
            "element's event path reaches (a Document with no document element, a node that is not an element, "
            "Document or shadow root) — the act was read from that world's registrations, so the walk offered a "
            "click no person's pointer can perform there, and must not offer one where no element reaches it");
-    click = mouse_event_manager_click_new(realm);
-    argv[0] = target;
-    base = JS_FlowNewCall(ctx, click, JS_UNDEFINED, 1, argv, false);
-    CHECK(base != NULL, "engine: a click act's call frame could not be allocated");
-    JS_FreeValue(ctx, click);
+    base = engine_click_at(ctx, realm, target);
     JS_FreeValue(ctx, target);
     JS_FreeValue(ctx, view);
     return base;
@@ -9887,6 +9919,8 @@ static JSValue *engine_orphan_call(JSContext *ctx, JSValueConst fn, int argc, ui
 /* The census rows and slot keys of the two drive mints (decide_fork_arrival), each keyed with the body's locator. */
 #define ORPHAN_SEED_WHY  "(a function the page never called was driven — no predicate was asked)"
 #define DRIVE_ROW_WHY    "(the drives of a task boundary were left to a row — no predicate was asked)"
+#define DRIVE_CALL_WHY   "(a drive built its call at a boundary of its own path — no predicate was asked)"
+#define DRIVE_ROW_ITSELF_WHY "(a path with nothing left to run became a drive row — no predicate was asked)"
 #define LISTENER_ACT_WHY "(a person or the attacker acted on a listener's target — no predicate was asked)"
 
 /* The act that runs `fn` as a listener in the running flow's world (core/events/listener_act.h), malloc'd, or NULL. */
@@ -10001,7 +10035,11 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, OrphanCallAt where) {
                "a resumed orphan drive built its call frame while another flow was switched in — the receiver and "
                "arguments would carry that flow's generation");
         hash = f->orphan_chain[f->orphan_claim_at];
-        why = engine_is_listener(ctx, f->orphan_claim_fn) ? LISTENER_ACT_WHY : ORPHAN_SEED_WHY;
+        /* Off any row, under a key of its own: a replay builds the call at the same boundary, where the slot of a
+           row's take would have it wait for that row (engine_drive_recorded). */
+        why = where == ORPHAN_CALL_AT_RECORD                    ? DRIVE_CALL_WHY
+              : engine_is_listener(ctx, f->orphan_claim_fn)     ? LISTENER_ACT_WHY
+                                                                : ORPHAN_SEED_WHY;
         ahead = decide_arrival_taken_ahead(why, orphan_member_key(hash, f->orphan_chain_doc[f->orphan_claim_at]));
         if (where == ORPHAN_CALL_AT_RECORD && ahead) return 0;
         g_orphan_resumes_built++;
@@ -10016,7 +10054,7 @@ static int engine_orphan_resume(JSContext *ctx, Flow *f, OrphanCallAt where) {
         /* The drive stands at its body before its call is built, as a minted drive stands there at its mint and
            builds the call at its first dispatch (engine_drive_dispatch): the build's work is the drive's own,
            on the same side of the move in both. */
-        engine_stand_running(f, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, f->orphan_claim_fn));
+        engine_stand_running(f, FLOW_SITE_DRIVE, engine_body_name(ctx, f->orphan_claim_fn));
         base = engine_orphan_call(ctx, f->orphan_claim_fn, f->orphan_argc, hash,
                                   orphan_chain_position(f, f->orphan_claim_at), f->orphan_acts[f->orphan_claim_at]);
         /* This flow is the drive, so the person types in its own timeline now. */
@@ -10275,7 +10313,7 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
         return 0;
     }
     f->orphan_walk = JS_OrphanWalkNew(ctx, engine_world_reach(ctx, f), f->page_epoch,
-                                       (uint32_t)engine_drives_called(f));
+                                       (uint32_t)flow_drives_called(f));
     f->orphan_walk_gen = gen;
     f->orphan_walk_coord = engine_clock_coord();
     return engine_orphan_take(ctx, f);
@@ -10395,7 +10433,7 @@ static NoveltyId engine_drive_identity(const Flow *f) {
 
 /* See engine.h. */
 bool engine_drive_named(JSContext *ctx, JSValueConst fn, uint64_t hash) {
-    return JS_OrphanClosureName(ctx, fn) == hash || JS_OrphanHash(ctx, fn) == hash;
+    return engine_closure_name(ctx, fn) == hash || engine_body_name(ctx, fn) == hash;
 }
 
 /* The drive row `f` made a choice of one kind (`seed` a body, else an act), whatever became of it: the other kind's is
@@ -10414,7 +10452,7 @@ static void engine_row_took(Flow *f, bool seed) {
    later event repeats its body in the chain and names its unknowns by its chain position (engine_orphan_call). */
 static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc, uint64_t hash, const char *why,
                               char *act) {
-    const int called = engine_drives_called(f);
+    const int called = flow_drives_called(f);
     const uint32_t doc = engine_fn_doc(ctx, fn);
     int pos = 0, recorded;
     void *dblob;
@@ -10458,7 +10496,7 @@ static void engine_drive_mint(JSContext *ctx, Flow *f, JSValueConst fn, int argc
        so one bundle at two addresses is one key. The count lowers this drive's optimism and never removes it.
        Written after the assembly's rank-neutral equality, because the drive is an arrival at the discoverer's
        coordinate and not a branch of its work. */
-    flow_stand_at(sib, FLOW_SITE_DRIVE, JS_OrphanHash(ctx, fn), sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
+    flow_stand_at(sib, FLOW_SITE_DRIVE, engine_body_name(ctx, fn), sib->pc.framed_work, sib->pc.path_work, (uint32_t)sib->pc.birth_share);
     flow_set_orphan_seen(sib, (int64_t)novelty_drive_seen(engine_drive_identity(sib)));
     /* Where it enters the queue, asserted at the one entry that manufactures its own work: a drive entering at
        virtual time zero would carry the full optimism bonus ahead of the backlog, and a bundle has thousands of
@@ -10543,7 +10581,7 @@ static int engine_orphan_seed_taken(JSContext *ctx, Flow *f, JSValue fn, int arg
 
     /* What this closure is called across sessions: every drive must be parkable and the name is its recipe; the
        routing below reads the same number. */
-    hash = JS_OrphanClosureName(ctx, t.fn);
+    hash = engine_closure_name(ctx, t.fn);
 
     /* Whether a drive this session inherited was waiting for exactly this body. The recorded flow carries the
      * path, rank and arms but not the function (a heap reference dies with its session), so the take routes the
@@ -10636,14 +10674,15 @@ static void engine_orphan_seed_stand(Flow *f, int r) {
         engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_ORPHAN_SEED);
 }
 
-/* The act of scrolling the target `loc` names into view, malloc'd: what a PoC states and the key its question is
-   recorded under. */
-static char *scroll_act_of(const char *loc) {
-    size_t n = strlen(loc) + 64;
-    char *act = reclaim_malloc(n);
+/* The act of scrolling the target `loc` names in `ctx`'s document into view, malloc'd: what a PoC states and the key
+   its question is recorded under. */
+static char *scroll_act_of(JSContext *ctx, const char *loc) {
+    char *frames = listener_act_frames(ctx);
+    char *act = composef("{\"kind\":\"scroll\",\"target\":\"%s\",\"type\":\"scroll\"%s%s%s}", loc,
+                         *frames ? ",\"frames\":[" : "", frames, *frames ? "]" : "");
 
+    free(frames);
     CHECK(act, "engine: OOM spelling a scroll act");
-    snprintf(act, n, "{\"kind\":\"scroll\",\"target\":\"%s\",\"type\":\"scroll\"}", loc);
     return act;
 }
 
@@ -10656,7 +10695,7 @@ static bool scroll_already_asked(void *arg, lxb_dom_element_t *t) {
     bool asked;
 
     if (!loc) return true;   /* a target no locator names is one no PoC could tell a person to scroll to */
-    act = scroll_act_of(loc);
+    act = scroll_act_of(k->ctx, loc);
     asked = flow_act_asked(k->f, act);
     free(act);
     free(loc);
@@ -10681,8 +10720,13 @@ static char *listener_act_key(uint32_t doc, uint64_t hash, const char *act, cons
 /* Skips a listener act this flow was asked about since its page code last ran. */
 static bool listener_act_asked(void *arg, JSValueConst fn, const char *act, const char *dispatched) {
     const ActSkip *k = arg;
-    char *key = listener_act_key(document_doc(k->ctx), JS_OrphanHash(k->ctx, fn), act, dispatched);
-    bool asked = flow_act_asked(k->f, key);
+    char *key;
+    bool asked;
+
+    /* A re-fire's member performs the clicks its recipe states (engine_replayed_act) and no other. */
+    if (JS_IsUndefined(fn) && solve_refire_recipe(k->f)) return true;
+    key = listener_act_key(document_doc(k->ctx), dispatched ? 0 : engine_body_name(k->ctx, fn), act, dispatched);
+    asked = flow_act_asked(k->f, key);
 
     free(key);
     return asked;
@@ -10706,6 +10750,37 @@ static void act_pass_note(Flow *f, uint64_t key) {
     own = reclaim_strdup(text);
     CHECK(own != NULL, "engine: OOM noting an act not taken");
     flow_act_asked_push(f, own);
+}
+
+/* A person's click at `target` for its activation behaviour alone (core/html/activation_address.h: a link, or a form's
+   button, whose address the attacker begins): a recorded two-armed choice, as engine_user_scroll's, whose arm 1 clicks
+   as its next frame and states the click. `act` (consumed) is its envelope, `key` its ask's name. */
+#define ACTIVATION_ACT_WHY "(a person clicks an element whose address the attacker writes — no predicate was asked)"
+static void engine_activation_click(JSContext *ctx, Flow *f, JSValueConst target, char *act, const char *key) {
+    lxb_dom_element_t *el = lxb_dom_interface_element(node_of(target));
+    const int at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    uint64_t named = UINT64_C(0xcbf29ce484222325);
+    void *dblob;
+    int arm;
+
+    for (const char *p = key; *p; p++) named = (named ^ (unsigned char)*p) * UINT64_C(0x100000001b3);
+    flow_act_asked_push(f, listener_act_key(document_doc(ctx), 0, act, key));   /* before the fork: both arms' answer */
+    engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LISTENER_ACT);
+    arm = decide_fork_arrival(ACTIVATION_ACT_WHY, named, &dblob);
+    if (arm == 1) {   /* a replay whose recorded path clicked */
+        DCHECK(dblob == NULL, "a recorded click handed back a sibling's decision state");
+        flow_user_act_push(f, act, at);
+        act_record(f, ctx, "tool", "click", el, NULL, "{}");
+        flow_install_base(f, ctx, engine_click_at(ctx, ctx, target));
+    } else if (dblob != NULL) {
+        MintCount *const mark = concolic_mint_mark();
+        Flow *sib = engine_act_arm_assemble_at(ctx, f, engine_click_at(ctx, ctx, target), dblob, mark, __LINE__);
+
+        flow_user_act_push(sib, act, at);
+        act_record(sib, ctx, "tool", "click", el, NULL, "{}");
+    } else {
+        free(act);   /* a replay whose recorded path did not click */
+    }
 }
 
 /* An act another party performs on a listener's target: the person's click, typing or drop, or the attacker's
@@ -10765,12 +10840,20 @@ static StepUnit engine_listener_act(JSContext *ctx, Flow *f) {
             free(act);
             return STEP_UNIT_HANDLER_COMPILE;
         }
+        if (found == LISTENER_ACT_ACTIVATE) {
+            engine_activation_click(ctx, f, fn, act, dispatched);
+            if (flow_frame(f) != NULL) engine_row_ends(f);   /* the row's replay is the click it made */
+            else engine_row_took(f, /*seed*/ false);
+            free(dispatched);
+            JS_FreeValue(ctx, fn);
+            return STEP_UNIT_LISTENER_ACT;
+        }
     }
     if (!act) return STEP_UNIT_NONE;
     DCHECK((dispatched != NULL) == (strstr(act, "\"kind\":\"click\"") != NULL),
            "a listener act's walk keyed a click per listener, or an act that calls one listener per target — "
            "engine_orphan_call dispatches exactly the click acts along their path");
-    hash = JS_OrphanHash(ctx, fn);
+    hash = engine_body_name(ctx, fn);
     engine_entry_note(ctx, hash, act, dispatched != NULL, NULL, NULL, 0);
     /* before the fork, so both arms stand in the answer */
     flow_act_asked_push(f, listener_act_key(document_doc(ctx), hash, act, dispatched));
@@ -10857,13 +10940,13 @@ static int engine_user_scroll(JSContext *ctx, Flow *f) {
     if (!target) return 0;
     loc = listener_act_target_locator(ctx, lxb_dom_interface_node(target));
     DCHECK(loc != NULL, "a target scroll_already_asked admitted has no locator — it refuses exactly those");
-    act = scroll_act_of(loc);
+    act = scroll_act_of(ctx, loc);
     free(loc);
     key = reclaim_strdup(act);
     CHECK(key, "engine: OOM naming a scroll act");
     flow_act_asked_push(f, key);   /* before the fork, so both arms stand in the answer */
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_USER_SCROLL);
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     arm = decide_completion("(the person scrolls an observed target into view)", &dblob);
     if (arm == 1) {   /* a replay whose recorded path scrolled: this flow is the scrolling arm */
         DCHECK(dblob == NULL, "a recorded scroll choice handed back a sibling's decision state");
@@ -10938,7 +11021,7 @@ static int engine_close_request_fork(JSContext *ctx, Flow *f) {
     act = reclaim_strdup(CLOSE_REQUEST_ACT);
     CHECK(act, "engine: OOM spelling a close-request act");
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_CLOSE_REQUEST);
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     arm = decide_completion("(a potential close request arrives at the document)", &dblob);
     if (arm == 1) {   /* a replay whose recorded path sent it: this flow is the arm that performs it */
         DCHECK(dblob == NULL, "a recorded close-request choice handed back a sibling's decision state");
@@ -10998,7 +11081,7 @@ static int engine_open_again(JSContext *ctx, Flow *f) {
     act = strdup(OPEN_AGAIN_ACT);
     CHECK(act, "engine: OOM spelling an open act");
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_OPEN_AGAIN);
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     arm = decide_completion("(the attacker opens this page's address again in a new window)", &dblob);
     if (arm == 1) {   /* a replay whose recorded path opened the page again: this flow is that arm */
         DCHECK(dblob == NULL, "a recorded open choice handed back a sibling's decision state");
@@ -11262,9 +11345,9 @@ static bool replayed_scroll_other(void *arg, lxb_dom_element_t *t) { return t !=
    the path consumed the input its `after` names, the act's document is a fully active document of this agent at the
    recorded readiness or later (HTML §3.1.5), and its target exists there. A recorded input is no fork and marks
    nothing, as engine_person_act's act is not. A pointer act or a wheel is performed at the element its record names,
-   with the recorded point, rather than hit-tested again. The tool's scroll and close request are performed as the arms of
-   engine_user_scroll and engine_close_request_fork that take them, once the act would do what it did when recorded:
-   the target is an observed target out of view, or the close request steps would act; the attacker's open as
+   with the recorded point, rather than hit-tested again. The tool's scroll, click and close request are performed as the
+   arms of engine_user_scroll, engine_activation_click and engine_close_request_fork that take them, once the act would do what it did when recorded:
+   the target is an observed target out of view, or its address the attacker's, or the close request steps would act; the attacker's open as
    engine_open_again's arm that opens, once an open is available. The tool's activation is HTML §6.4.2 Processing
    model's activation notification steps, performed at the first read of its Window's activation state where its
    due point holds (core/html/user_activation.c's ua_flag_run), as the path it was recorded on took it there, so its
@@ -11295,12 +11378,12 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
        zone and the tool's where its recipe's `Q` entry answers the fork, so its entry waits for the prompt. */
     if (!attacker && !strcmp(a->kind, "unload-prompt")) return STEP_UNIT_NONE;
     if (attacker ? strcmp(a->kind, "open")
-        : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request")
+        : tool   ? strcmp(a->kind, "scroll") && strcmp(a->kind, "close-request") && strcmp(a->kind, "click")
                  : replayed_pointer_kind(a->kind) < 0 && strcmp(a->kind, "key") && strcmp(a->kind, "command") && strcmp(a->kind, "navigate") &&
                        strcmp(a->kind, "quit") && strcmp(a->kind, "leave") && strcmp(a->kind, "traverse") &&
                        strcmp(a->kind, "fragment") && strcmp(a->kind, "resize") && strcmp(a->kind, "wheel")) {
         DFAILF("a recorded %s's %s reached a path re-executing it, which performs the person's pointer acts, wheel, "
-               "key, command, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, close request and "
+               "key, command, navigation's start, quit, leave, traversal, fragment navigation and resize, the tool's scroll, click, close request and "
                "activation, and the attacker's open: build its delivery here as engine_person_act or the act's "
                "modelled arm performs it", a->by, a->kind);
         return STEP_UNIT_NONE;
@@ -11312,7 +11395,7 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
     if (strcmp(a->target, "document") && strcmp(a->target, "window") &&
         (el = element_by_creation_name(doc, document, a->target)) == NULL)
         return STEP_UNIT_NONE;
-    at = f->orphan ? (f->orphan_want ? f->orphan_claim_at : f->orphan_chain_n) : 0;
+    at = flow_drives_called(f);
     if (tool && !strcmp(a->kind, "scroll")) {
         char *loc;
 
@@ -11321,11 +11404,25 @@ static StepUnit engine_replayed_act(JSContext *ctx, Flow *f, bool resting) {
             return STEP_UNIT_NONE;
         loc = listener_act_target_locator(doc, lxb_dom_interface_node(el));
         DCHECK(loc != NULL, "a recorded scroll's target has no locator, which every scrolled target had");
-        flow_user_act_push(f, scroll_act_of(loc), at);
+        flow_user_act_push(f, scroll_act_of(doc, loc), at);
         free(loc);
         act_record(f, doc, "tool", "scroll", el, NULL, "{}");
         flow_install_base(f, doc, user_scroll_flow(doc, el));
         return STEP_UNIT_USER_SCROLL;
+    }
+    if (tool && !strcmp(a->kind, "click")) {
+        JSValue target;
+        char *act;
+
+        if (el == NULL || !document_fully_active(doc) || !activation_address_is_attackers(doc, el)) return STEP_UNIT_NONE;
+        act = listener_act_click(doc, lxb_dom_interface_node(el));
+        DCHECK(act != NULL, "a recorded click's target has no locator, which every clicked target had");
+        flow_user_act_push(f, act, at);
+        act_record(f, doc, "tool", "click", el, NULL, "{}");
+        target = node_wrap(doc, lxb_dom_interface_node(el));
+        flow_install_base(f, doc, engine_click_at(doc, doc, target));
+        JS_FreeValue(doc, target);
+        return STEP_UNIT_LISTENER_ACT;
     }
     if (tool) {
         char *act;
@@ -11659,6 +11756,19 @@ static StepUnit engine_row_act(JSContext *ctx, Flow *f);
    that count doubled, and where the path has nothing left to run (`rest`) at any later one. */
 static bool engine_row_due(int64_t now, int64_t last, bool rest) { return rest ? now > last : now >= 2 * last; }
 
+/* Whether the running path, with nothing left to run, becomes the row of the kinds `bits` itself. Its becoming lands an
+   arrival slot, since a later boundary of one path may leave the same kinds to a row: a replay forks here where its
+   record's next row was forked, and is the row where the record says so or holds no row. */
+static bool engine_row_is_itself(int bits)
+{
+    const int self = decide_arrival_slot(DRIVE_ROW_ITSELF_WHY, (uint64_t)bits),
+              left = decide_arrival_slot(DRIVE_ROW_WHY, (uint64_t)bits);
+
+    if (left >= 0 && (self < 0 || left < self)) return false;
+    if (self >= 0 || !decide_path_ahead()) decide_arrival_landed(DRIVE_ROW_ITSELF_WHY, (uint64_t)bits);
+    return true;
+}
+
 /* Leaves the drives the task boundary `f` stands at offers to a drive row (flow.h's `row`): the acts of the listeners
    its world holds, and its uncalled bodies likewise where no outstanding work can run page code (`gate`,
    engine_outstanding_runs_page_code). A path whose page code goes on leaves each kind where its page_units doubled,
@@ -11681,7 +11791,7 @@ static bool engine_drive_row_leave(JSContext *ctx, Flow *f, int gate, bool rest)
         f->row_news_at = f->orphan_news;
     }
     engine_stand_running(f, FLOW_SITE_ACT, STEP_UNIT_LEAVE_DRIVE_ROW);
-    if (rest && !flow_observed(f) && decide_arrival_recorded(DRIVE_ROW_WHY, (uint64_t)bits) < 0) {
+    if (rest && !flow_observed(f) && engine_row_is_itself(bits)) {
         row = f;
     } else if (decide_fork_arrival(DRIVE_ROW_WHY, (uint64_t)bits, &dblob) == 1) {
         row = f;
@@ -11758,10 +11868,14 @@ static bool engine_drive_is_act(JSContext *ctx, const Flow *f) {
    boundary before the one the recording left that row at. */
 static bool engine_drive_recorded(const Flow *f) {
     uint64_t key;
+    int act, seed, call;
 
     if (!f->orphan_want) return false;
     key = orphan_member_key(f->orphan_chain[f->orphan_claim_at], f->orphan_chain_doc[f->orphan_claim_at]);
-    return decide_arrival_held(LISTENER_ACT_WHY, key) || decide_arrival_held(ORPHAN_SEED_WHY, key);
+    act = decide_arrival_held_at(LISTENER_ACT_WHY, key);
+    seed = decide_arrival_held_at(ORPHAN_SEED_WHY, key);
+    call = decide_arrival_held_at(DRIVE_CALL_WHY, key);   /* a chain may name one body twice, this call the first */
+    return (act >= 0 && (call < 0 || act < call)) || (seed >= 0 && (call < 0 || seed < call));
 }
 
 /* A drive of a listener act whose record holds no slot of its act (a replay off its recorded path, a seated search's)
@@ -17898,8 +18012,9 @@ static void engine_park_shed_stub(JSContext *ctx, Flow *f)
  * reaches a member, since the step answers ENGINE_STEP_PARKING and the ABI's intake refuses until DONE. So the
  * registry the cursor stands in keeps its members and their order, which `members` asserts at every step. */
 typedef enum { PARK_IDLE = 0, PARK_RESTORES, PARK_CUTS, PARK_VISITS, PARK_WRITES } ParkPhase;
-/* The members resting on the host as the park began to write, since a stub made after its write rests on nobody. */
-static long g_park_stood_owed;
+/* The members resting on the host as the park began to write, and those of them a residue gave back whole that never ran, since a
+   stub made after its write rests on nobody. */
+static long g_park_stood_owed, g_park_stood_unasked;
 static struct {
     ParkPhase phase;
     int next;       /* the registry position the phase resumes at */
@@ -18005,6 +18120,7 @@ static bool engine_park_step(JSContext *ctx)
         engine_retract_operations(ctx);
         cold_park_begin();
         g_park_stood_owed = flow_host_owed_count();
+        g_park_stood_unasked = flow_restored_unasked();
         g_park.phase = PARK_WRITES;
         return false;
     }
@@ -21997,6 +22113,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->park_moved_segs    = g_park_moved_segs;
     out->park_given_back    = g_park_given_back;
     out->host_owed          = g_park_given_back ? g_park_stood_owed : flow_host_owed_count();
+    out->restored_unasked   = g_park_given_back ? g_park_stood_unasked : flow_restored_unasked();
     out->park_shed_stubs    = g_park_shed_stubs;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
