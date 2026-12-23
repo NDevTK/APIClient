@@ -588,6 +588,14 @@ static CssPx fis_column_inner_main(lxb_dom_element_t *el)
     return h;
 }
 
+/* Whether the items of multi-line `column` container `el` may stand on more than one line while it is itself measured: a height
+   that is its max-content size, which no `max-height` holds, has room for them all. Their heights are then not asked for: they
+   turn on the width being measured. */
+static bool fis_column_breaks(lxb_dom_element_t *el)
+{
+    return !used_value_height_behaves_as_auto(el) || !css_computed_length_is(el, "max-height", CSS_KEYWORD_NONE);
+}
+
 /* §9.9.2's multi-line column max-content arm over the collected `items`: "the sum of the flex line cross sizes
    resulting from sizing the flex container under a cross-axis max-content constraint, using the largest
    max-content cross-size contribution among the flex items as the available space in the cross axis for each
@@ -623,7 +631,8 @@ static CssPx fis_column_lines_max_content(lxb_dom_element_t *el)
    contribution/max-content contribution (respectively) of its flex items", and for a multi-line column "The
    min-content cross size is the largest min-content contribution among all of its flex items" ("This heuristic
    effectively assumes a single flex line, in order to guarantee that the min-content size is smaller than the
-   max-content size."). The multi-line max-content arm is `fis_column_lines_max_content`'s sum.
+   max-content size."). The multi-line max-content arm is `fis_column_lines_max_content`'s sum, which is that maximum for one
+   line.
    Collapsed items are not skipped: §9.9.2 does not say "non-collapsed", and §4.4 gives a collapsed item a
    cross-axis strut. */
 static IntrinsicInlineSizes fis_cross_sizes(lxb_dom_element_t *el, bool multi_line)
@@ -649,7 +658,7 @@ static IntrinsicInlineSizes fis_cross_sizes(lxb_dom_element_t *el, bool multi_li
         out.max_content = css_px_max(out.max_content, one.max_content);
         c = next;
     }
-    if (multi_line) out.max_content = fis_column_lines_max_content(el);
+    if (multi_line && fis_column_breaks(el)) out.max_content = fis_column_lines_max_content(el);
     return out;
 }
 
@@ -715,8 +724,9 @@ static bool fis_sizes_steps(lxb_dom_element_t *el, IntrinsicSizeWalk *w)
 
     /* §4's child list as both of the read's walks enumerate it (`fis_main_sizes`, `fis_cross_sizes`): each
        reads an element item's inline sizes and a text sequence's run, so one walk asks for both. A multi-line
-       column container's lines also read every item's block size (`fis_line_items`), asked here too. */
-    column_lines = flex_container_main_axis(el) == FLEX_MAIN_AXIS_BLOCK && flex_container_is_multi_line(el);
+       column container's lines, where there may be several, also read every item's block size (`fis_line_items`), asked here too. */
+    column_lines = flex_container_main_axis(el) == FLEX_MAIN_AXIS_BLOCK && flex_container_is_multi_line(el) &&
+                   fis_column_breaks(el);
     /* The walk reads the whole child sequence, a text child's §4 text sequence past its next sibling included,
        so every style the sequence resolves is asked first (core/layout/box_tree.h). */
     if (!box_tree_children_style_ask(el)) return false;
