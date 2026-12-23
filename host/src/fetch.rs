@@ -129,6 +129,8 @@ pub struct Response {
     pub how: &'static str,
     /// The grants its sends relied on (`Fetch::grants_text`).
     pub grants: String,
+    /// The last request's referrer (Referrer Policy §8.3), empty for none.
+    pub referrer: String,
 }
 
 /// How a fetch ended. `Declined` is the zone's own refusal, its token in solver/pending_index.h's
@@ -2128,6 +2130,7 @@ impl ZoneFetch {
                     computed_type: String::new(),
                     how,
                     grants: grants.clone(),
+                    referrer: h.referer.clone().unwrap_or_default(),
                 });
                 let count = f.url_list.len();
                 if let (false, Some(response)) = (resumable, &paused) {
@@ -2255,6 +2258,7 @@ impl ZoneFetch {
             computed_type,
             how,
             grants,
+            referrer: h.referer.clone().unwrap_or_default(),
         }))
     }
 }
@@ -2412,6 +2416,7 @@ pub(crate) mod tests {
                 computed_type: String::new(),
                 how: "sent",
                 grants: String::new(),
+                referrer: String::new(),
             },
         }
     }

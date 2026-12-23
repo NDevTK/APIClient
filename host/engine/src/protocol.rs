@@ -490,6 +490,12 @@ pub enum PaintLayer {
 }
 
 impl Picture {
+    /// Whether every pixel is one colour and nothing is composed over them, as a document's first frames are before the
+    /// parser reaches its content.
+    pub fn blank(&self) -> bool {
+        self.layers.is_empty() && self.rgba.chunks_exact(4).all(|px| *px == self.rgba[..4])
+    }
+
     /// The shape rules `decode` holds every picture to, which the C side asserts before it sends.
     pub fn check(&self) -> Result<(), Malformed> {
         let area = u64::from(self.width) * u64::from(self.height);
@@ -1849,6 +1855,23 @@ mod tests {
             rgba: vec![255, 0, 0, 255, 0, 0, 255, 128],
             layers: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_blank_picture_is_one_colour_with_nothing_over_it() {
+        let blank = Picture {
+            rgba: [18, 18, 18, 255].repeat(2),
+            ..picture()
+        };
+        assert!(blank.blank());
+        assert!(!picture().blank());
+        assert!(
+            !Picture {
+                layers: vec![PaintLayer::Picture(vec![0; 8])],
+                ..blank
+            }
+            .blank()
+        );
     }
 
     /// Each shape rule `Picture::check` states refuses the picture that breaks it, on the wire.
