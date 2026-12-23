@@ -647,20 +647,23 @@ void layout_job_inputs_moved(LayoutJob *job)
     job->cascade.stamped = false;
 }
 
-bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached)
+bool layout_job_box_written(LayoutJob *job, lxb_dom_element_t *el)
 {
     const size_t live = c_alloc_live();
 
     DCHECK(job != g_entered && job->left && job->n == 0,
            "a layout job lost its answers that is entered or holds a question; a flow keeps one with neither");
-    if (job->counters.n != 0) return false;
-    for (size_t i = 0; i < reached->cap; i++) {
-        if (reached->v[i] == NULL) continue;
-        if (!css_cascade_record_boxes_written(&job->cascade, reached->v[i])) return false;
-        layout_marks_write(&job->marks, reached->v[i]);
-    }
+    if (job->counters.n != 0 || !css_cascade_record_boxes_written(&job->cascade, el)) return false;
+    layout_marks_write(&job->marks, el);
     kept_paint_release(&job->paint);
     job->held += (int64_t)c_alloc_live() - (int64_t)live;
+    return true;
+}
+
+bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached)
+{
+    for (size_t i = 0; i < reached->cap; i++)
+        if (reached->v[i] != NULL && !layout_job_box_written(job, reached->v[i])) return false;
     return true;
 }
 

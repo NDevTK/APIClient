@@ -437,8 +437,7 @@ void css_cascade_effect_written(lxb_dom_element_t *el, CssPropertyReach reach)
 
     DCHECK(!css_cascade_record_is_held() || !css_cascade_pass_animations_apply(),
            "an animated value was written while a layout job held the styles it is part of");
-    if (reach == CSS_REACH_LAYOUT) layout_input_written();
-    else flow_running_effect_ink_written(pe != NULL ? pe->originating : el);
+    flow_running_effect_written(pe != NULL ? pe->originating : el, reach == CSS_REACH_LAYOUT);
 }
 
 void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach)
@@ -446,7 +445,7 @@ void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach)
     PseudoElement *pe = pseudo_element_from(el);
 
     if (pe != NULL) el = pe->originating;
-    if (reach == CSS_REACH_LAYOUT) visual_update_element_changed(el);
+    if (reach == CSS_REACH_LAYOUT) visual_update_element_box_changed(el);
     else if (reach == CSS_REACH_INK) visual_update_element_ink_changed(el);
 }
 
