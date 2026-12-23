@@ -264,8 +264,10 @@ int solve_eval_sink_announced(void);
    and nothing appended later is missed — the two halves the old `if (tried) continue` could not both say. */
 int  solve_seed_candidates(JSContext *ctx);   /* seeds whatever each search has added since last time */
 int  solve_seeds_owed(void);   /* whether solve_seed_candidates has a payload to consider; it may still withdraw it */
+long solve_seed_visits(void);  /* `seedVisits`: the searches the seeding visited, over the instance */
+long solve_seed_ready(void);   /* `seedReady`: those of them that held a payload they could seed */
 /* The frontier has no member left to run: lifts the wait of the searches a page keeps extending (solve.c's
-   search_waits) for the next solve_seed_candidates, and answers whether that gives it a payload. */
+   search_seeds_from) for the next solve_seed_candidates, and answers whether that gives it a payload. */
 int  solve_seeds_release(void);
 /* How many candidate flows this document has seeded in total. Each one RE-RUNS the page, so this number times
    the page's cost is most of what an @S search spends — and it is what says whether a run got slower because

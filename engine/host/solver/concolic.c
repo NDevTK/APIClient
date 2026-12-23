@@ -4240,6 +4240,41 @@ static void read_keys_free(ReadKeys *k)
 
 static SourceDelivery *g_srcs;
 static int g_srcs_n, g_srcs_cap;
+/* The rows by the FNV-1a hash of `src`, open addressing over a power of two at least twice the rows: one past the row's
+   index, 0 for an empty slot. A page's message acts each declare a source of their own. */
+static int *g_src_ix;
+static size_t g_src_ix_cap;
+
+static size_t src_slot(const char *p, size_t n)
+{
+    uint64_t h = 14695981039346656037ULL;
+    size_t i;
+
+    for (size_t k = 0; k < n; k++) h = (h ^ (unsigned char)p[k]) * 1099511628211ULL;
+    for (i = (size_t)(h ^ h >> 32) & (g_src_ix_cap - 1); g_src_ix[i]; i = (i + 1) & (g_src_ix_cap - 1)) {
+        const char *s = g_srcs[g_src_ix[i] - 1].src;
+
+        if (!strncmp(s, p, n) && s[n] == '\0') break;
+    }
+    return i;
+}
+
+/* The declared row for one member, matched over the slice whole: `location.hash` is no row of `location.hashish`. */
+static int src_row(const char *p, size_t n)
+{
+    return g_srcs_n ? g_src_ix[src_slot(p, n)] - 1 : -1;
+}
+
+/* Indexes the rows afresh, where one left or the table is to grow. */
+static void src_index(void)
+{
+    while (g_src_ix_cap < (size_t)(g_srcs_n + 1) * 2) g_src_ix_cap = g_src_ix_cap ? g_src_ix_cap * 2 : 32;
+    g_src_ix = reclaim_realloc(g_src_ix, g_src_ix_cap * sizeof *g_src_ix);
+    CHECK(g_src_ix != NULL, "concolic: OOM indexing the declared sources");
+    memset(g_src_ix, 0, g_src_ix_cap * sizeof *g_src_ix);
+    for (int i = 0; i < g_srcs_n; i++) g_src_ix[src_slot(g_srcs[i].src, strlen(g_srcs[i].src))] = i + 1;
+}
+
 /* The operation concolic_new_component_serialized keeps its component read under. */
 #define COMPONENT_SERIALIZED_OP "URL §4.5 component"
 /* The precondition rows (concolic.h): a second array beside the delivery rows rather than a column of them,
@@ -4277,17 +4312,6 @@ static int root_member(const char *root, int i, const char **p, size_t *n)
     *p = at;
     *n = s ? (size_t)(s - at) : strlen(at);
     return 1;
-}
-
-/* The declared row for one member, matched over the slice. The terminator test is half the comparison:
-   `strncmp` alone would match `location.hash` against a declared `location.hashish`. */
-static int src_row(const char *p, size_t n)
-{
-    int i;
-
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strncmp(g_srcs[i].src, p, n) && g_srcs[i].src[n] == '\0') return i;
-    return -1;
 }
 
 /* The named-access row (concolic_declare_named_source) a whole root is, or -1: a member read extends that row's
@@ -4466,18 +4490,17 @@ void concolic_declare_source(const char *component, const char *src, const char 
     DCHECK((deliver == SRC_DELIVER_ADDRESS) == (prefix != 0),
            "a source's delivery mechanism and its address component disagree — only a value carried in the "
            "victim's own address has a component, and it always has one");
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strcmp(g_srcs[i].src, src)) {
-            /* Who already owns it says what went wrong: the same component twice is a declaration that ran
-               twice or a dynamic claimant that did not ask first; a different component is two claimants
-               over one source, either of whose release takes a row it does not own. */
-            DFAILF("a source declared its browser delivery twice — `%s` is already declared by %s, and one "
-                   "component owns one source in BOTH directions. A second declaration by that same "
-                   "component is a claimant with dynamic rows that did not ask concolic_source_declared_by "
-                   "first; a declaration by any other is two claimants over one row, whichever of them "
-                   "releases first taking a row it does not own", src, g_srcs[i].component);
-            return;
-        }
+    if ((i = src_row(src, strlen(src))) >= 0) {
+        /* Who already owns it says what went wrong: the same component twice is a declaration that ran
+           twice or a dynamic claimant that did not ask first; a different component is two claimants
+           over one source, either of whose release takes a row it does not own. */
+        DFAILF("a source declared its browser delivery twice — `%s` is already declared by %s, and one "
+               "component owns one source in BOTH directions. A second declaration by that same "
+               "component is a claimant with dynamic rows that did not ask concolic_source_declared_by "
+               "first; a declaration by any other is two claimants over one row, whichever of them "
+               "releases first taking a row it does not own", src, g_srcs[i].component);
+        return;
+    }
     if (g_srcs_n == g_srcs_cap) {
         int c = g_srcs_cap ? g_srcs_cap * 2 : 8;
         SourceDelivery *a = reclaim_realloc(g_srcs, (size_t)c * sizeof *a);
@@ -4502,6 +4525,8 @@ void concolic_declare_source(const char *component, const char *src, const char 
     g_srcs[g_srcs_n].read = NULL;
     CHECK(g_srcs[g_srcs_n].src && g_srcs[g_srcs_n].encode, "concolic: OOM declaring a source's delivery");
     g_srcs_n++;
+    if (g_src_ix_cap < (size_t)g_srcs_n * 2) src_index();
+    else g_src_ix[src_slot(src, strlen(src))] = g_srcs_n;
 }
 
 /* The claim, given back by the component that made it (core/platform.h): a declared row's storage is this
@@ -4516,7 +4541,7 @@ void concolic_declare_source(const char *component, const char *src, const char 
  * rows are dynamic. */
 void concolic_undeclare_sources(const char *component)
 {
-    int i = 0;
+    int i = 0, removed = 0;
 
     DCHECK(component != NULL && *component,
            "the source registry was asked to give back the claims of no component — the claim is keyed by its "
@@ -4535,7 +4560,9 @@ void concolic_undeclare_sources(const char *component)
            walk's order must not depend on which unrelated component released first. */
         memmove(&g_srcs[i], &g_srcs[i + 1], (size_t)(g_srcs_n - i - 1) * sizeof *g_srcs);
         g_srcs_n--;
+        removed = 1;
     }
+    if (removed) src_index();
     /* …and its precondition rows, the same claim in the second array. */
     i = 0;
     while (i < g_pres_n) {
@@ -4554,16 +4581,15 @@ int concolic_source_declared_by(const char *component, const char *src)
            "the source registry was asked whether a component owns a row, with no component or no source — "
            "the answer decides whether a claimant declares a second time, so a half-formed question would "
            "either drop a source or trip the duplicate assert");
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strcmp(g_srcs[i].src, src)) {
-            /* The duplicate assert seen from the other end: a claimant asking about a source another component
-               declared is about to skip a declaration it owes or give back a row it does not own. */
-            DCHECK(strcmp(g_srcs[i].component, component) == 0,
-                   "a component asked whether it owns an attacker source that a DIFFERENT component declared "
-                   "— one source is owned by one component in both directions, so this is either a source "
-                   "identity two components spell the same way or a claimant reaching into another's rows");
-            return 1;
-        }
+    if ((i = src_row(src, strlen(src))) >= 0) {
+        /* The duplicate assert seen from the other end: a claimant asking about a source another component
+           declared is about to skip a declaration it owes or give back a row it does not own. */
+        DCHECK(strcmp(g_srcs[i].component, component) == 0,
+               "a component asked whether it owns an attacker source that a DIFFERENT component declared "
+               "— one source is owned by one component in both directions, so this is either a source "
+               "identity two components spell the same way or a claimant reaching into another's rows");
+        return 1;
+    }
     return 0;
 }
 
@@ -4577,15 +4603,14 @@ void concolic_declare_source_principal(const char *component, const char *src)
     DCHECK(component != NULL && *component && src != NULL,
            "a source was declared a PRINCIPAL by no component, or with no identity — the property rides the "
            "row, and the row is a claim whose claimant releases it");
-    for (i = 0; i < g_srcs_n; i++)
-        if (!strcmp(g_srcs[i].src, src)) {
-            DCHECK(strcmp(g_srcs[i].component, component) == 0,
-                   "a component declared an attacker source a PRINCIPAL that a DIFFERENT component owns — one "
-                   "source is owned by one component in both directions, and a property written onto another "
-                   "claimant's row outlives every release this component makes");
-            g_srcs[i].principal = 1;
-            return;
-        }
+    if ((i = src_row(src, strlen(src))) >= 0) {
+        DCHECK(strcmp(g_srcs[i].component, component) == 0,
+               "a component declared an attacker source a PRINCIPAL that a DIFFERENT component owns — one "
+               "source is owned by one component in both directions, and a property written onto another "
+               "claimant's row outlives every release this component makes");
+        g_srcs[i].principal = 1;
+        return;
+    }
     DFAIL("a source was declared a PRINCIPAL before its delivery was declared. The property is a COLUMN of the "
           "delivery row, so there is nothing here to write it onto — and a registry that grew a row for it "
           "would hold a source whose browser delivery nothing states, which the reproduction envelope reads as "
@@ -5110,8 +5135,7 @@ static char *deliver_value(const char *src, const char *root, const char *payloa
     const char *encode;                /* …and the root's percent-encode set, which every derivation inherits */
     char *out;
 
-    for (int i = 0; i < g_srcs_n; i++)
-        if (src && !strcmp(g_srcs[i].src, src)) { at = &g_srcs[i]; break; }
+    if (src && src_row(src, strlen(src)) >= 0) at = &g_srcs[src_row(src, strlen(src))];
     encode = concolic_source_encodes(root);
     /* The root's declaring member, not the whole root, because a root may name a set: `location.hash +
        {state}.region` has two members of which only the fragment declares anything, and a whole-string
@@ -9002,6 +9026,14 @@ JSValue concolic_example_string(JSContext *ctx, JSValueConst v) {
     return s;
 }
 
+/* Whether `op` over these two examples runs none of the page's code: two primitives, or §7.2.13 IsLooselyEqual
+   against null or undefined, whose steps answer an Object or a Symbol there without a ToPrimitive. */
+static int equality_operable(JSValueConst exa, JSValueConst exb, JSConcolicEqOp op) {
+    if (example_operable(exa) && example_operable(exb)) return 1;
+    return op == JS_CONCOLIC_EQ_LOOSE &&
+           (JS_IsNull(exa) || JS_IsUndefined(exa) || JS_IsNull(exb) || JS_IsUndefined(exb));
+}
+
 /* The comparison's own example: the engine's real equality run over values the run already holds
  * (`JS_IsStrictEqual` is §7.2.14, `JS_IsEqual` is §7.2.13), never a re-implementation of either. The caller
  * states which algorithm through `op`, which matters because `"1" == 1` is true and `"1" === 1` is false.
@@ -9020,7 +9052,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
     int havb = cb ? concolic_example_present(b) : 1;
     JSValue out = JS_UNDEFINED;
 
-    if (hava && havb && example_operable(exa) && example_operable(exb)) {
+    if (hava && havb && equality_operable(exa, exb, op)) {
         int eq;
         DCHECK(!concolic_is(exa) && !concolic_is(exb),
                "an example that is itself a concolic value reached the real comparison — `JS_IsEqual` would "
@@ -9038,7 +9070,7 @@ static JSValue cmp_example(JSContext *ctx, JSValueConst a, JSValueConst b, int c
             /* §7.2.13's only failure is an abrupt ToPrimitive, which the operand test above makes unreachable;
                a -1 means the two disagree about the operands, and the pending throw would surface in the
                page's next statement as a TypeError it never wrote. */
-            CHECK(eq >= 0, "concolic ==: 7.2.13 IsLooselyEqual refused two operands that carry no object");
+            CHECK(eq >= 0, "concolic ==: 7.2.13 IsLooselyEqual refused two operands it needs no ToPrimitive for");
         }
         out = JS_NewBool(ctx, eq ^ (is_neq ? 1 : 0));
     } else if (hava && havb && op != JS_CONCOLIC_EQ_LOOSE &&
@@ -12555,6 +12587,9 @@ void concolic_free(JSContext *ctx)
                "of the same source collides with", g_srcs[0].component, g_srcs[0].src);
 #endif
     free(g_srcs);
+    free(g_src_ix);
+    g_src_ix = NULL;
+    g_src_ix_cap = 0;
     g_srcs = NULL;
     g_srcs_n = g_srcs_cap = 0;
 #if APICLIENT_DEV

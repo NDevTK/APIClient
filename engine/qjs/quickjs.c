@@ -28110,7 +28110,16 @@ bool JS_ParkedFlowsAtCheckpoint(JSRuntime *rt)
    parked in one step resume in the order they suspended, which is the order they would have completed had no
    preempt fired. The scheduler pumps it once per step for every flow it switches in (engine/host/solver/engine.c's
    flow_step), before it asks whether that flow has a program. */
-bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
+JSContext *JS_GetCallRealm(JSContext *ctx, JSValueConst func)
+{
+    JSContext *realm = JS_IsFunction(ctx, func) ? JS_GetFunctionRealm(ctx, func) : ctx;
+
+    if (realm) return realm;
+    JS_FreeValue(ctx, JS_GetException(ctx));
+    return ctx;
+}
+
+bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres, JSContext **prealm) {
     JSAsyncFunctionState *base;
     JSFlowParkFn *fn;
     JSContext *ctx;
@@ -28133,6 +28142,7 @@ bool JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres) {
     fn = base->park_fn;
     ctx = base->park_ctx;
     op = base->park_opaque;
+    if (prealm) *prealm = base->frame.is_call_root ? JS_GetCallRealm(ctx, base->frame.cur_func) : ctx;
     /* THE DISPOSER IS CLEARED AND NEVER CALLED HERE: running the body IS how this park's reference is
        discharged (each resume ends in the release its own park took), so calling it too would be the second
        free of the same reference. The disposer is for the path that does NOT run — teardown, page-out.

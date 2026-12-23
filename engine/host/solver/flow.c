@@ -2929,6 +2929,7 @@ bool flow_row_rank(Flow *f) {
 
     DCHECK((f->row & (FLOW_ROW_ACTS | FLOW_ROW_FRESH | FLOW_ROW_PAST)) && f->at != NULL,
            "a world that is no drive row, or one with no choice left, was ranked as one");
+    if (f->orphan_want) return false;   /* a replay on its way to one recorded choice makes no other */
     f->orphan_seen = g_drives_waiting / FLOW_ROW_WAITING;
     if (f->at->seen != f->orphan_seen) flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
     return f->orphan_seen > was;
@@ -6366,6 +6367,28 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
     cow_engine_write_end();
 }
 
+void flow_job_push_next(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv) {
+    JSValue *q = job_queue_of_realm(f, ctx);
+    int at = job_queue_len(*q);
+    JSValue last;
+
+    job_push(ctx, f, fn, argc, argv, 0, JS_TASK_HANDLE_NONE, 0);
+    if (at == 0) return;
+    cow_engine_write_begin();
+    last = job_entry(*q, at);
+    for (; at > 0; at--) flow_list_put(ctx, *q, (uint32_t)at, job_entry(*q, at - 1));
+    flow_list_put(ctx, *q, 0, last);
+    cow_engine_write_end();
+}
+
+JSContext *flow_job_call_realm(JSContext *ctx, JSValueConst entry) {
+    JSValue fn = JS_GetPropertyUint32(ctx, entry, JOB_HDR);
+    JSContext *realm = JS_GetCallRealm(ctx, fn);
+
+    JS_FreeValue(ctx, fn);
+    return realm;
+}
+
 /* Which entry the next pick would take, without taking it: shared by flow_job_take and flow_task_precedes, because
    the order is not a FIFO pop. Within a kind it is arrival order; across kinds a task may not begin while this
    flow holds a microtask (HTML §8.1.4.4 "Calling scripts"' clean up after running script step 3), so index 0 is
@@ -8782,6 +8805,9 @@ static void flow_count_plateau(FlowShare share, const Flow *seed, const FlowIxAn
    better flow takes the thread at the next opcode. The seed is a live member (engine.c drops an incumbent the
    seeding paged out before asking), so it is read through its handle. */
 static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, bool turn, FlowScan why) {
+    /* A drive row defends no tie: it has no turn, and one that kept the thread would make the choices of the world that
+       ran last, one act deeper each time, ahead of every level row of an earlier world. */
+    const Flow *const holds = seed && seed->row ? NULL : seed;
     FlowIxAnswer a;
     CHECK((unsigned)why < (unsigned)FLOW_SCAN_N,
           "engine: the order was asked through a scan entry not in solver/flow.h's list — the value is written only "
@@ -8790,7 +8816,7 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, b
     DCHECK(!seed || (seed->reg_i >= 0 && seed->reg_i < g_flows_n && FLOW_AT(seed->reg_i) == seed),
            "the runnable ask was seeded with a flow that is not a member — the incumbent engine.c passes is the "
            "member holding the thread, or one it re-checked after the candidate seeding could page it");
-    a = flow_ix_query(share, seed, exclude);
+    a = flow_ix_query(share, holds, exclude);
     g_scan_weights[why] += a.weighed;
     g_ix_entries += a.entries;
     g_ix_asks++;
@@ -8801,7 +8827,7 @@ static Flow *flow_pick(FlowShare share, const Flow *seed, const Flow *exclude, b
        ask. Uncounted, like flow_ix_check: no scan row moves. */
     if (g_ix_asks % (1 + g_flows_n / 16) == 0) {
         long stubs = 0;
-        const Flow *want = flow_pick_oracle(share, seed, exclude, &stubs);
+        const Flow *want = flow_pick_oracle(share, holds, exclude, &stubs);
         DCHECKF(a.best == want,
                 "the order's index answered a runnable ask differently from a walk of the order (index slot %d, walk "
                 "slot %d, %ld written stub(s) in the order) — a stub class's key or aggregate is stale, or a "
