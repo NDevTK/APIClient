@@ -794,6 +794,7 @@ static const IdlStepDecl EL_SET_HTML_STEP = { js_el_set_html, sizeof(FragmentPar
                                               "HTML §8.5.5/§8.5.6 innerHTML/outerHTML setter, §8.5.2 "
                                               "setHTMLUnsafe (over §8.6.4 set and filter HTML's set and filter HTML)",
                                               EL_SET_HTML_STEPS, .unforkable = fragment_parse_unforkable,
+                                              .dropped = fragment_parse_release,
                                               .script_forbidden = fragment_parse_script_forbidden };
 
 const IdlStepDecl *element_set_html_decl(void)
@@ -946,6 +947,7 @@ static const char *const EL_ADJACENT_HTML_STEPS[] = {
 static const IdlStepDecl EL_ADJACENT_HTML_STEP = {
     js_el_insert_adjacent_html, sizeof(FragmentParse), fragment_parse_visit, fragment_parse_release,
     "HTML §8.5.7 Element.insertAdjacentHTML", EL_ADJACENT_HTML_STEPS, .unforkable = fragment_parse_unforkable,
+    .dropped = fragment_parse_release,
     .script_forbidden = fragment_parse_script_forbidden
 };
 
