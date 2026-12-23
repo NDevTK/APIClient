@@ -291,12 +291,13 @@ static void po_collect(lxb_dom_element_t *context_el, PoSet set, PoList *out)
             break;
         case PO_SET_OUTLINE:
             /* Every box but a positioned one or a stacking context, each of which draws its own; floats and
-               atomic inlines are walked through. A replaced element's interior is its content, not boxes. */
+               atomic inlines are walked through. */
             skip = forms || positioned;
             report = !skip;
-            if (report && replaced_element_of(el).replaced) skip = true;
             break;
         }
+        /* What is in a replaced element is not in the box tree (CSS 2.2 §3.1): an `svg`'s `text` is SVG's to paint. */
+        if (replaced_element_of(el).replaced) skip = true;
         if (report) po_push(out, el);
         n = po_next(n, root, skip);
     }
