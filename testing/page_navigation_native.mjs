@@ -59,9 +59,13 @@ const own = `http://127.0.0.1:${near.address().port}`;
 
 const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'];
 const BACK = click(22, 54), FORWARD = click(54, 54), FIRST = click(200, 220), SECOND = click(200, 420), THIRD = click(200, 620);
+const TWICE = (clicked) => [...clicked, ...clicked.slice(1)];
 // What a step does, the document the window shows then, and the ones the servers were asked for.
 const STEPS = [
   ['the address given', [], 'near/start', 'GET near/start'],
+  // Each selects what it is over where that is a text, and an engine that states more than the toolbar takes goes with it.
+  ['a double click on Back, with no page before', TWICE(BACK), ''],
+  ['a double click in the address', TWICE(click(300, 54)), ''],
   ['a popup', SECOND, '', 'GET near/popup'],
   ['a link', FIRST, 'near/two', 'GET near/two'],
   ['a link to another origin', FIRST, 'far/far', 'GET far/far'],
@@ -118,7 +122,7 @@ const rows = [];
 let at = 0;
 for (const [what, , , ...documents] of STEPS) {
   const got = asked.slice(at, at += documents.length);
-  rows.push([`${what} loads ${documents.join(', then ')}`, got.join() === documents.join(), `asked for ${got.join(', ') || 'nothing'}`]);
+  if (documents.length) rows.push([`${what} loads ${documents.join(', then ')}`, got.join() === documents.join(), `asked for ${got.join(', ') || 'nothing'}`]);
 }
 rows.push(['each act leads somewhere within 60 s', stuck === null, stuck ? `not ${stuck}` : 'all']);
 rows.push(['nothing else is loaded', asked.length === at, asked.slice(at).join(', ')]);

@@ -697,6 +697,9 @@ void        concolic_pieces_asked(JSValueConst cond, int against);
    it is derived of browser state (concolic_declare_source_state), is what a proof's state step must hold, so the state
    is composed from it. */
 void        concolic_state_asked(JSValueConst cond, int arm);
+/* The branch over the truthiness of a builtin's type test (`cond`, or its negation: Number.isInteger, Array.isArray), on its
+   arm `arm`: the true arm narrows the types of the value tested to those that pass. */
+void        concolic_type_test_facet(JSValueConst cond, int arm);
 /* The branch over the truthiness of a RegExp match's result (`cond`, or its negation), on its arm `arm`: files
    the compiled program on the subject as matching it on the true arm and as not matching it on the false arm
    (none for a match begun at a lastIndex the page set), the string domain's members (concolic_compose_head). */
