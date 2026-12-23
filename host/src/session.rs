@@ -44,6 +44,7 @@ use apiclient_engine::abi::{
     ENGINE_STEP_DONE, ENGINE_STEP_PARKING, ENGINE_STEP_STALLED, ENGINE_STEP_YIELD,
     EVENT_LOOP_WORK_PER_MS, InitFacts,
 };
+use apiclient_engine::ahead::{Ahead, AheadInk};
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text, room_is_short};
 use apiclient_engine::protocol::{
     Grade, PERSON_KEY_ALT, PERSON_KEY_ALT_GRAPH, PERSON_KEY_CAPS_LOCK, PERSON_KEY_CONTROL,
@@ -107,6 +108,7 @@ use crate::registry::{
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
 use crate::result_delta;
+use crate::scrolled::Scrolled;
 use crate::send_form::{Reply, Sent};
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
@@ -915,6 +917,12 @@ struct PageView {
     /// The document whose last frame was withheld, being blank and the document still loading.
     withheld: Option<(InstanceId, String)>,
     surfaces: BTreeMap<String, Picture>,
+    /// The page as the person scrolled it while its own frame is not there yet, and the picture of that, which `last` is
+    /// behind.
+    scrolled: Scrolled,
+    slid: Option<Picture>,
+    /// The serial of the page's frame `last` is, None where that is another page's or none.
+    marked: Option<u64>,
     /// Device pixels per CSS pixel, the scale of every picture the zone composes (environment.rs).
     ratio: f64,
     /// How many context menus were opened, which numbers them, and what the open one is over: the instance, and the
@@ -941,12 +949,23 @@ struct Mouse {
     held: bool,
 }
 
+/// The page past the window's edges as it was asked of the engine process `peer`.
+struct Reading {
+    peer: u64,
+    margin: i32,
+    asked: Instant,
+}
+
 /// The pointer over what says nothing of it.
 const ARROW: Cursor = Cursor::Named(CursorIcon::Default);
 
 /// The time between two moves handed to a document: a frame at the refresh rate the engine models (rendering.c's 60 Hz),
 /// since Chrome dispatches the moves of a frame as one before it renders.
 const MOVE_EVERY: Duration = Duration::from_micros(16_667);
+
+/// How much of the page is read past each edge of the window, in windows. A choice: a turn of the wheel is a seventh of one
+/// or less, and a page's frame for it takes a second or two at the most on the largest pages measured.
+const AHEAD_WINDOWS: u32 = 1;
 
 /// A person's world and the solving browsing context group re-executing it (ROOT_NAME's group). Each document of
 /// the person's world has its counterpart there under the same creation path below the root (operations.rs's
@@ -1661,6 +1680,8 @@ impl PageView {
         self.panel.findings.proof_is(ProofRun::NoPage);
         self.history.document_gone();
         self.owed.clear();
+        self.scrolled.drop_waiting();
+        self.slid = None;
         self.page_loads = false;
         self.navigates = None;
         self.shown.loading = false;
@@ -1707,7 +1728,31 @@ impl PageView {
         let page = self.page.as_ref();
         let last = self.last.as_ref();
         let last = last.filter(|l| self.root == Some(l.at) && page == Some(&l.document))?;
-        Some((&last.document, &last.picture))
+        Some((&last.document, self.slid.as_ref().unwrap_or(&last.picture)))
+    }
+
+    /// Shows the page, scrolled as the person has it.
+    fn show_page(&mut self) {
+        let Some(last) = &self.last else {
+            return;
+        };
+        let surfaces = &self.surfaces;
+        let child = |document: &str| {
+            let of = surfaces.get(document).filter(|c| c.framed)?;
+            Some(flat(of, surfaces))
+        };
+        self.slid = self
+            .scrolled
+            .picture(&last.picture, child)
+            .filter(|_| self.root == Some(last.at));
+        let shown = match &self.slid {
+            Some(p) => Picture {
+                layers: Vec::new(),
+                ..p.clone()
+            },
+            None => composed(&last.picture, surfaces),
+        };
+        (self.show)(Some(shown));
     }
 
     /// Owes the pointer act `p` of the page's area to the documents it concerns: the one under it, or the one a press in
@@ -1969,19 +2014,30 @@ fn surfaces_of(
     p: &Picture,
     doc: &str,
 ) -> Result<(), EngineFailure> {
+    p.layers
+        .iter()
+        .try_for_each(|l| embeds(reg, creating, at, l, doc))
+}
+
+/// surfaces_of for one layer.
+fn embeds(
+    reg: &Registry,
+    creating: &BTreeMap<Named, String>,
+    at: InstanceId,
+    l: &PaintLayer,
+    doc: &str,
+) -> Result<(), EngineFailure> {
+    let PaintLayer::Surface { document, .. } = l else {
+        return Ok(());
+    };
     let group = reg.group(at).expect("a painting instance is in a group");
-    for l in &p.layers {
-        if let PaintLayer::Surface { document, .. } = l {
-            let container = reg
-                .container_of(at, document)
-                .or_else(|| creating.get(&(group, document.clone())).map(String::as_str));
-            refuse_unless(
-                container == Some(doc),
-                format!("a picture of {doc} embeds {document}, which is not a child of it"),
-            )?;
-        }
-    }
-    Ok(())
+    let container = reg
+        .container_of(at, document)
+        .or_else(|| creating.get(&(group, document.clone())).map(String::as_str));
+    refuse_unless(
+        container == Some(doc),
+        format!("a picture of {doc} embeds {document}, which is not a child of it"),
+    )
 }
 
 /// `p` with each child's picture composed in at its surface (compositor::flatten), each child composed first; a
@@ -2730,6 +2786,9 @@ impl Session {
             last: None,
             withheld: None,
             surfaces: BTreeMap::new(),
+            scrolled: Scrolled::default(),
+            slid: None,
+            marked: None,
             ratio: display.ratio,
             menus: 0,
             menu_at: None,
@@ -3267,6 +3326,7 @@ impl Session {
                 v.page = None;
                 v.leaving = None;
                 v.owed.clear();
+                v.scrolled.drop_waiting();
                 v.check = None;
             }
             // The close supersedes a check of the page's unloading that was not written yet, a navigation's or the quit's.
@@ -3323,6 +3383,7 @@ impl Session {
         let mut pick_of: BTreeMap<usize, u64> = BTreeMap::new();
         // A held pick's step, or None for an instance that failed on it, whose pick is absorbed with no turn.
         let mut held: BTreeMap<u64, (usize, Option<i32>)> = BTreeMap::new();
+        let mut reading: Option<Reading> = None;
         loop {
             self.take_close_requests();
             self.take_second_starts();
@@ -3351,6 +3412,7 @@ impl Session {
             let paced_due = self.pay_waits();
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
+            let ahead_due = self.ask_ahead(&mut out, &mut reading);
             let move_due = self
                 .view
                 .as_ref()
@@ -3480,6 +3542,7 @@ impl Session {
                 .collect();
             for (peer, i) in lost {
                 out.remove(&peer);
+                reading.take_if(|r| r.peer == peer);
                 if let Some(&k) = pick_of.get(&i) {
                     held.insert(k, (i, None));
                 }
@@ -3502,6 +3565,7 @@ impl Session {
                 .into_iter()
                 .chain(paced_due)
                 .chain(move_due)
+                .chain(ahead_due)
                 .chain(early_due)
                 .chain(quit_due)
                 .chain(self.close_due())
@@ -3553,6 +3617,22 @@ impl Session {
                 self.fail_instance(x, f);
                 continue;
             };
+            if let Some(r) = reading.take_if(|r| r.peer == peer) {
+                match self.named(i, |s| s.instances[i].process.ahead_event(ev)) {
+                    Ok(None) => reading = Some(r),
+                    answered => {
+                        out.remove(&peer);
+                        let taken = answered.and_then(|a| {
+                            let a = a.expect("no answer is the arm above");
+                            self.named(i, |s| s.take_ahead(i, &r, a))
+                        });
+                        if let Err(f) = taken {
+                            self.fail_instance(i, f);
+                        }
+                    }
+                }
+                continue;
+            }
             let step = match self.named(i, |s| s.instances[i].process.step_event(ev)) {
                 Ok(None) => continue,
                 Ok(Some(step)) => Some(step),
@@ -3692,28 +3772,45 @@ impl Session {
                     delta,
                     modifiers,
                 } => {
-                    let (doc, client) = match v.seen() {
+                    let over = client;
+                    let (doc, client, page) = match v.seen() {
                         Some((root, last)) => {
                             let (doc, at) = documents_at(root, last, &v.surfaces, v.ratio, client)
                                 .pop()
                                 .expect("the top-level document is under every point");
-                            (Some(doc), at)
+                            let page = doc == root;
+                            (Some(doc), at, page)
                         }
                         None => continue,
                     };
-                    if let Some((
-                        waiting,
-                        PersonAct::Wheel {
-                            delta: sum,
-                            modifiers: held,
-                            ..
-                        },
-                    )) = v.owed.back_mut()
-                        && *waiting == doc
-                        && *held == modifiers
-                        && (sum.0 + delta.0, sum.1 + delta.1) != (0.0, 0.0)
-                    {
-                        *sum = (sum.0 + delta.0, sum.1 + delta.1);
+                    let added = match v.owed.back_mut() {
+                        Some((
+                            waiting,
+                            PersonAct::Wheel {
+                                delta: sum,
+                                modifiers: held,
+                                ..
+                            },
+                        )) if *waiting == doc
+                            && *held == modifiers
+                            && (sum.0 + delta.0, sum.1 + delta.1) != (0.0, 0.0) =>
+                        {
+                            *sum = (sum.0 + delta.0, sum.1 + delta.1);
+                            true
+                        }
+                        _ => false,
+                    };
+                    // One turned sideways or with a key held does something else (mouse_wheel_event_manager.c).
+                    if page {
+                        let plain = delta.0 == 0.0 && modifier_bits(&modifiers) == 0;
+                        let down = if plain { delta.1 * v.ratio } else { 0.0 };
+                        let over = (over.0 * v.ratio, over.1 * v.ratio);
+                        v.scrolled.turn(over, down, added);
+                        if v.scrolled.to().is_some() || v.slid.is_some() {
+                            v.show_page();
+                        }
+                    }
+                    if added {
                         continue;
                     }
                     v.owed.push_back((
@@ -4012,6 +4109,10 @@ impl Session {
                             "screenX": screen.0, "screenY": screen.1, "deltaX": delta.0, "deltaY": delta.1,
                             "modifiers": modifiers});
                         s.handed_person(i, "wheel", Some(doc.clone()), detail);
+                        let v = s.view.as_mut().expect("tested above");
+                        if v.page.as_ref() == Some(&doc) {
+                            v.scrolled.hand();
+                        }
                     }
                     PersonAct::Resize { call, reading } => {
                         let v = s.view.as_mut().expect("tested above");
@@ -4383,6 +4484,7 @@ impl Session {
             v.leaving = Some(LeftPage { at, page });
         }
         v.owed.clear();
+        v.scrolled.drop_waiting();
         v.navigates = None;
         v.sources.clear();
         v.history.document_left();
@@ -4814,6 +4916,7 @@ impl Session {
         v.check = None;
         // What the person did to the document left is no act of the next one; the window's size is.
         v.owed.clear();
+        v.scrolled.drop_waiting();
         v.owed.extend(a.resizes.into_iter().map(|r| (None, r)));
         v.shows(a.document, &a.url);
         if let Some(record) = v.history.seat_record() {
@@ -5945,15 +6048,101 @@ impl Session {
                         v.shown.title = title;
                         v.show_state();
                     }
+                    v.marked = v.withheld.is_none().then_some(mark.serial);
                 }
+            }
+            if v.marked == Some(mark.serial)
+                && let Some(last) = &v.last
+                && last.at == at
+            {
+                v.scrolled.stands(at, &last.document, mark, Instant::now());
+                recompose = recompose || v.scrolled.to().is_some() || v.slid.is_some();
             }
         }
         if recompose
             && let Some(last) = &v.last
             && self.reg.group(last.at) == self.reg.group(at)
         {
-            let p = composed(&last.picture, &v.surfaces);
-            (v.show)(Some(p));
+            v.show_page();
+        }
+        Ok(())
+    }
+
+    /// Asks for the page past the window's edges once its content stood long enough (Scrolled::due), where nothing its instance
+    /// owes or is owed waits: its answer is `out` as a step's is, so the window goes on while it is drawn. Answers when to ask,
+    /// where that is later.
+    fn ask_ahead(
+        &mut self,
+        out: &mut BTreeMap<u64, usize>,
+        reading: &mut Option<Reading>,
+    ) -> Option<Instant> {
+        let v = self.view.as_ref()?;
+        let at = v.root?;
+        let height = v.last.as_ref().filter(|l| l.at == at)?.picture.height;
+        let i = self.index_of(at);
+        let x = &self.instances[i];
+        if x.state.ended() || x.writing || x.left || out.values().any(|&k| k == i) {
+            return None;
+        }
+        let asked = Instant::now();
+        let due = v.scrolled.due(at)?;
+        if due > asked {
+            return Some(due);
+        }
+        let margin = height.saturating_mul(AHEAD_WINDOWS).min(i32::MAX as u32);
+        let sent = self.named(i, |s| {
+            let p = &mut s.instances[i].process;
+            p.send_ahead(margin)?;
+            p.peer_id()
+                .ok_or_else(|| EngineFailure("the engine process ended".to_owned()))
+        });
+        match sent {
+            Ok(peer) => {
+                out.insert(peer, i);
+                *reading = Some(Reading {
+                    peer,
+                    margin: margin as i32,
+                    asked,
+                });
+            }
+            Err(f) => self.fail_instance(i, f),
+        }
+        None
+    }
+
+    /// The page past the window's edges instance `i` answered `reading` with.
+    fn take_ahead(
+        &mut self,
+        i: usize,
+        reading: &Reading,
+        ahead: Result<Ahead, String>,
+    ) -> Result<(), EngineFailure> {
+        let at = self.instances[i].id;
+        let Some(v) = self.view.as_mut().filter(|v| v.root == Some(at)) else {
+            return Ok(());
+        };
+        let Some(page) = &v.page else {
+            return Ok(());
+        };
+        for l in ahead.iter().flat_map(|a| &a.layers) {
+            if let AheadInk::Surface(surface) = &l.ink {
+                embeds(&self.reg, &self.creating, at, surface, page)?;
+            }
+        }
+        let took = reading.asked.elapsed();
+        eprintln!(
+            "[host] @AHEAD {}",
+            match &ahead {
+                Ok(a) =>
+                    serde_json::json!({"instance": at.0, "at": a.at, "end": a.end, "layers": a.layers.len(),
+                                            "held": a.held.len(), "ms": took.as_millis() as u64}),
+                Err(why) => serde_json::json!({"instance": at.0, "refused": why}),
+            }
+        );
+        v.scrolled
+            .reads(ahead.ok(), reading.margin, reading.asked, took);
+        if v.scrolled.to().is_some() || v.slid.is_some() {
+            v.show_page();
         }
         Ok(())
     }
