@@ -44,7 +44,7 @@ static void cp_reference_box(lxb_dom_element_t *el, const char *name, size_t n, 
         for (int k = 0; k < 2; k++) out->radii[c][k] = radii[c][k].px;
 }
 
-bool clip_path_used(const ElementViewFrame *frame, lxb_dom_element_t *el, CssBasicShapeUsed *out, const char *asker)
+bool clip_path_used(lxb_dom_element_t *el, CssBasicShapeUsed *out, const char *asker)
 {
     char *v = css_computed_value(el, "clip-path");
     CssClipPathParts parts;
@@ -61,7 +61,7 @@ bool clip_path_used(const ElementViewFrame *frame, lxb_dom_element_t *el, CssBas
     if (parts.url) {
         DFAIL("css-masking-1 §5.1's reference to a `clipPath` element clips nothing: BUILD the element's shapes as the path");
     } else {
-        element_view_bounding_box_served_px(frame, el, border, asker);
+        element_view_bounding_box_served_px(el, border, asker);
         cp_reference_box(el, parts.box, parts.box_n, border, &box);
         if (parts.shape != NULL) {
             clips = css_basic_shape_used(el, parts.shape, parts.shape_n, box.rect, out);

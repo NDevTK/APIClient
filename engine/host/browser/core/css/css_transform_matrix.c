@@ -849,20 +849,7 @@ bool css_transform_matrix_current_ask(lxb_dom_element_t *el)
     return true;
 }
 
-CssTransformMatrix css_transform_matrix_current(lxb_dom_element_t *el) { return css_transform_matrix_within(el, NULL); }
-
-bool css_transform_paints_apart(lxb_dom_element_t *el)
-{
-    CssTmPlan p;
-    CssPx d;
-
-    if (css_parent_element(el) == NULL) return false;
-    css_tm_plan(el, &p);
-    if (p.applies && p.anchored) return true;
-    return p.applies && css_tm_perspective_parent(el, &d) != NULL;
-}
-
-CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_element_t *stop)
+CssTransformMatrix css_transform_matrix_current(lxb_dom_element_t *el)
 {
     CssTransformMatrix out = css_transform_matrix_identity();
     CssTransformMatrix3d acc = css_tm4_identity(), m;
@@ -877,12 +864,12 @@ CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_el
        rendering context the 4x4s accumulate (css-transforms-2 §4.1.4's accumulated 3D transformation
        matrix); a run of them is flattened where the next ancestor's used transform-style is flat, which
        §4.1.3 "Transformed element hierarchies" states as "create a flattened representation of their content". */
-    for (on = el; on != NULL && on != stop; on = css_parent_element(on)) {
+    for (on = el; on != NULL; on = css_parent_element(on)) {
         if (css_tm_element4(on, on != el && css_tm_child_participates(on), &m)) {
             acc = css_tm4_multiply(&m, &acc);
             open = true;
         }
-        if (open && (css_parent_element(on) == stop || !css_tm_child_participates(css_parent_element(on)))) {
+        if (open && !css_tm_child_participates(css_parent_element(on))) {
             out = css_transform_matrix_multiply(css_tm4_flatten(&acc), out);
             acc = css_tm4_identity();
             open = false;

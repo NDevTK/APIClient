@@ -100,13 +100,6 @@ CssTransformMatrix3d css_transform_list_matrix3d(const CssTransformList *list);
    in its own document, which is the same chain core/css/css_transform.h walks and the same one CSSOM VIEW §6's
    "the transforms that apply to the element and its ancestors" names. */
 CssTransformMatrix css_transform_matrix_current(lxb_dom_element_t *el);
-/* The product over `el` and its ancestors below `stop`, one of them or NULL for all: the map from `el`'s place in layout to
-   the plane `stop`'s content is laid on. */
-CssTransformMatrix css_transform_matrix_within(lxb_dom_element_t *el, lxb_dom_element_t *stop);
-
-/* Whether `el`'s own matrix can be more than a translation of its plane, so its box is painted on a plane of its own
-   (core/dom/element_view.h's ElementViewFrame). Read from computed values alone. */
-bool css_transform_paints_apart(lxb_dom_element_t *el);
 
 /* The layout the matrix above reads, asked under a resting drive (core/layout/layout_job.h): for each element
    on the chain, its reference box size where a percentage reads it and, where the origin bracket survives, its

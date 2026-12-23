@@ -45,7 +45,7 @@ static bool hit_test_has_area(lxb_dom_element_t *el)
     size_t n = element_view_client_rects_px(el, &r);
     ClipRegion region;
     ClipRRect clip = { 0 };
-    bool clipped = clip_chain_region(NULL, el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask"), in = false;
+    bool clipped = clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask"), in = false;
 
     if (clipped) {
         memcpy(clip.rect, region.rect, sizeof clip.rect);
@@ -118,7 +118,7 @@ static bool hit_test_unclipped(const HitTest *h, lxb_dom_element_t *el)
     ClipRRect rect = { 0 };
     bool in;
 
-    if (!clip_chain_region(NULL, el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask")) return true;
+    if (!clip_chain_region(el, CLIP_CHAIN_BOX, &region, "core/layout/hit_test.c's hit_test_ask")) return true;
     memcpy(rect.rect, region.rect, sizeof rect.rect);
     in = clip_rrect_contains(&rect, h->x, h->y);
     for (size_t i = 0; i < region.rounded_n && in; i++) in = clip_rrect_contains(&region.rounded[i], h->x, h->y);
@@ -139,7 +139,7 @@ static bool hit_test_clip_path_ask(const HitTest *h, lxb_dom_element_t *el, stru
 
         if (css_computed_clip_path_is_none(c) || !element_view_has_box(n)) continue;
         if (!element_view_client_rects_ask(c, d)) return false;
-        if (!clip_path_used(NULL, c, &shape, "core/layout/hit_test.c's hit_test_ask")) continue;
+        if (!clip_path_used(c, &shape, "core/layout/hit_test.c's hit_test_ask")) continue;
         inside = clip_path_contains(&shape, h->x, h->y);
         clip_path_free(&shape);
     }

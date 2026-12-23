@@ -11,7 +11,6 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
-#include "core/css/css_transform_matrix.h"
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/replaced_element.h"
@@ -449,8 +448,7 @@ static bool po_blends(lxb_dom_element_t *el)
     return !css_computed_keyword_is(el, "mix-blend-mode", CSS_KEYWORD_NORMAL);
 }
 
-/* Whether stacking context `ce` is painted as one image before it meets what is under it: a transform that lays it on a plane
-   of its own (css-transforms-1 §2), css-color-4 §3.3's opacity,
+/* Whether stacking context `ce` is painted as one image before it meets what is under it: css-color-4 §3.3's opacity,
    css-masking-1's masks and clipping paths, filter-effects-1's filters, compositing-1 §3.4.1 "The mix-blend-mode property",
    and one of its `members` that blends, which "must blend with all the underlying content of the stacking context that that
    element belongs to" (§3.2 "Behavior specific to HTML") and nothing below it. The root's group is the canvas itself. */
@@ -458,7 +456,7 @@ static bool po_context_groups(lxb_dom_element_t *ce, const PoList *members)
 {
     size_t i;
 
-    if (css_transform_paints_apart(ce) || css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce) || !css_computed_clip_path_is_none(ce) ||
+    if (css_computed_opacity(ce) < 1.0 || css_computed_has_mask(ce) || !css_computed_clip_path_is_none(ce) ||
         !css_computed_filter_is_none(ce, "filter") || !css_computed_filter_is_none(ce, "backdrop-filter") || po_blends(ce))
         return true;
     if (po_is_root_element(lxb_dom_interface_node(ce))) return false;

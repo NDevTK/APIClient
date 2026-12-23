@@ -460,13 +460,6 @@ typedef struct {
     DisplayPx radii[4][2];
 } DisplayRRect;
 
-/* A map from the plane a group's marks are laid on to the one it is painted into, a 3x3 matrix row by row
-   (core/graphics/raster_warp.h) in CSS pixels, and the facts it was read from. */
-typedef struct {
-    double    m[9];
-    CssEnvSet env;
-} DisplayMatrix;
-
 /* What ink is clipped to when `on`: `rect` (x, y, width and height) and, inside it, each of the list's rounded
    rectangles from `rounded`, `rounded_n` of them. */
 typedef struct {
@@ -521,9 +514,6 @@ typedef struct {
     uint8_t           group_op;         /* a DisplayGroupOp */
     uint8_t           group_luminance;  /* a mask layer's luminance is its coverage (css-masking-1 §7.2) */
     uint8_t           blend;            /* a CompositeOperator, source-over but under `mix-blend-mode` */
-    /* The GROUP_BEGIN kind's index + 1 into the list's matrices: its marks, its clip paths and its effects are in a transformed
-       box's own coordinates, and its finished image is drawn through the map. 0 for a group in the coordinates around it. */
-    uint32_t          matrix;
     /* The effects applied to a GROUP_BEGIN's finished image or to a BACKDROP's: `effect_n` of the list's from `effect`. */
     uint32_t          effect, effect_n;
     /* The GROUP_BEGIN kind's bounds beside `rect`, written by the list: whether a mark it holds is the canvas,
@@ -548,8 +538,8 @@ typedef struct {
        composited, not when painted: a navigation of the child replaces its document without the embedder
        painting again. */
     uint32_t          surface;
-    /* The clip over the mark's box (core/paint/clip_chain.h): the mark lays ink only inside it. Never on the canvas kind, and
-       on a group only where it has a `matrix`: the clip is then its image's, in the coordinates around it. */
+    /* The clip over the mark's box (core/paint/clip_chain.h): the mark lays ink only inside it. Never on a group
+       kind or the canvas kind. */
     DisplayClip       clip;
     /* Whether its box is held by the viewport and does not move when the window scrolls (display_list_set_held); its clip
        is the same. */
@@ -590,10 +580,6 @@ typedef struct {
     FilterEffect  *effect;
     size_t         effect_n;
     size_t         effect_cap;
-    /* The maps of this list's transformed groups, owned here for the bitmaps' reason. */
-    DisplayMatrix *matrix;
-    size_t         matrix_n;
-    size_t         matrix_cap;
     /* The index + 1 of the innermost GROUP_BEGIN not yet closed, 0 for none: the group an appended mark's
        visual rect is united into. */
     size_t         open_group;
@@ -603,10 +589,6 @@ typedef struct {
     size_t         rrect_cap;
     /* The clip display_list_append lays on each mark that lays ink of a box. */
     DisplayClip    clip;
-    /* Whether later marks are on a transformed box's plane, where its corner is, and the device pixels of a CSS one
-       (display_list_set_plane). */
-    uint8_t        on_plane;
-    double         plane_at[2], plane_ratio;
     /* What display_list_append states of each mark; and whether one is cut to the window (display_list_cut_to_window). */
     uint8_t        held, window_cut;
     /* How far its window was scrolled where it was painted, in device pixels (display_list_set_page). */
@@ -691,13 +673,6 @@ const DisplayPath *display_list_path(const DisplayList *dl, uint32_t index);
 
 /* Takes a copy of the `n` effects `e`, in CSS pixels, and answers the index a mark names the first by. */
 uint32_t display_list_add_effects(DisplayList *dl, const FilterEffect *e, uint32_t n);
-
-/* Sets that every later append is on the plane of a transformed box whose corner is at `at` on it, or on none where `at` is NULL, on
-   a display of `ratio` device pixels to the CSS pixel. A box's edges are moved to whole pixels from that corner, before the
-   plane's map, which may leave them between two of the display's (Blink's PhysicalRect::ToPixelSnappedRect). */
-void display_list_set_plane(DisplayList *dl, const double at[2], double ratio);
-/* Lays the map a transformed group names, whose entries are finite, and answers that name. */
-uint32_t display_list_add_matrix(DisplayList *dl, const DisplayMatrix *matrix);
 
 /* Takes ownership of `gradient`, its used value's stops and interpolations included (the caller's copy is
    left empty), and answers the index a `DISPLAY_MARK_GRADIENT` names it by. The tile is asserted finite and

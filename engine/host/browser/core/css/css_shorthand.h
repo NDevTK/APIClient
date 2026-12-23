@@ -276,8 +276,5 @@ unsigned css_shorthand_shorthands_of(const char *property, const char **out, uns
 char *css_shorthand_serialize_value(const char *shorthand, const char *const *values);
 /* The same, a lexbor registry row's numbers written in `form` (lexbor/css/value.h). */
 char *css_shorthand_serialize_value_in(const char *shorthand, const char *const *values, lxb_css_number_form_t form);
-/* The value a shorthand gives `longhand` where this engine does not support that property, which nothing else can then set:
-   `border` resets css-backgrounds-3 §6's border-image longhands. NULL for every other name. */
-const char *css_shorthand_unsupported_value(const char *longhand);
 
 #endif
