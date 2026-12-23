@@ -79,7 +79,7 @@ function findings(o) {
       const key = `request ${e.method} ${e.url}`, had = groups.get(key);
       if (had) { had.more++; continue; }
       groups.set(key, { page, more: 0, finding: { sink: 'API request', source: `${e.method} ${e.url}`, poc: '', firesOn: 'witness-request',
-                                                  method: e.method, acts: w.acts, attack: w.attack, assumes: w.assumes ?? [] } });
+                                                  method: e.method, acts: w.acts, attack: w.attack } });
     }
     out.push(...groups.values());
   }
@@ -100,6 +100,7 @@ function unperformable(f) {
     if (p.origin && !(new URL(p.origin).hostname + '/').endsWith(ATTACKER_SITE + '/')) return `a message from ${p.origin}, which the attacker does not serve here`;
     if (p.origin !== posts[0].origin) return 'messages from two origins';
   }
+  for (const s of f.attack) if (!['open', 'post', 'serve', 'type', 'file'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
   for (const s of f.attack) if (s.step === 'type' || s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
   for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
   for (const a of personActs(f)) if (!['click', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
@@ -293,29 +294,6 @@ async function victimLog(devtools, session) {
   }).filter(Boolean).map((t) => t.slice(0, 200));
 }
 
-// Writes the state the record says must stand. A cookie is written to the browser's jar, and a storage item through
-// a blank document of the victim's origin.
-async function placeState(devtools, step, address) {
-  const url = new URL(address);
-  if (step.source === 'document.cookie') {
-    const cookies = step.value.split(/; ?/).filter(Boolean).map((c) => {
-      const at = c.indexOf('=');
-      return { name: at < 0 ? '' : c.slice(0, at), value: c.slice(at + 1), url: url.href, path: '/' };
-    });
-    await devtools.send('Storage.setCookies', { cookies });
-    return null;
-  }
-  const item = /^(local|session)Storage\["(.*)"\]$/s.exec(step.source);
-  if (!item || item[1] !== 'local') return `state in ${step.source}, which this runner cannot write`;
-  const { targetId } = await devtools.send('Target.createTarget', { url: `${url.origin}/robots.txt` });
-  await sleep(2500);
-  const session = await devtools.attach({ targetId });
-  await devtools.send('DOMStorage.enable', {}, session);
-  await devtools.send('DOMStorage.setDOMStorageItem', { storageId: { securityOrigin: url.origin, isLocalStorage: true }, key: JSON.parse(`"${item[2]}"`), value: step.value }, session);
-  await devtools.send('Target.closeTarget', { targetId });
-  return null;
-}
-
 async function perform(o, attacker, serverPort, row, id) {
   const f = row.finding, open = f.attack.find((s) => s.step === 'open');
   const no = unperformable(f);
@@ -336,11 +314,6 @@ async function perform(o, attacker, serverPort, row, id) {
     `--host-resolver-rules=MAP ${ATTACKER_SITE}:443 127.0.0.1:${serverPort},MAP *.${ATTACKER_SITE}:443 127.0.0.1:${serverPort}`]);
   try {
     const devtools = await Devtools.connect(port);
-    const states = f.attack.filter((a) => a.step === 'state');
-    for (const s of states) {
-      const why = await placeState(devtools, s, open.address);
-      if (why) return { fired: false, performed: false, why };
-    }
     const blank = await devtools.page((t) => t.url === 'about:blank');
     const session = await devtools.attach(blank);
     await devtools.send('Page.enable', {}, session);
@@ -391,7 +364,7 @@ async function perform(o, attacker, serverPort, row, id) {
     }
     await wait(FIRE_WAIT);
     const hit = did();
-    if (hit) return { fired: true, performed: true, acts, origin: hit.origin, request: hit.url, given: states.map((s) => `${s.source} set by ${s.by.join(' or ') || 'nobody we know of'}`) };
+    if (hit) return { fired: true, performed: true, acts, origin: hit.origin, request: hit.url };
     const v = await victim();
     const log = v ? await victimLog(devtools, await devtools.attach(v)) : ['the victim window is gone'];
     return { fired: false, performed: true, acts, why: [person.length ? acts.join(', ') : 'its record states no act of the person', ...log].join(' | '), url: v?.url,
@@ -410,7 +383,7 @@ for (const [i, row] of list.entries()) {
   const { recipe, ...finding } = row.finding;
   rows.push({ page: row.page, more: row.more, ...r, finding });
   writeFileSync(o.out, JSON.stringify(rows, null, 1));
-  console.log(`${r.fired ? 'FIRED   ' : r.performed ? 'NOT     ' : 'NOT DONE'} ${row.page} | ${finding.sink} <- ${finding.source.slice(0, 60)}${row.more ? ` (+${row.more} like it)` : ''}${r.given?.length ? ' | with ' + r.given.join(', ') : ''}${r.why ? ' | ' + r.why : ''}`);
+  console.log(`${r.fired ? 'FIRED   ' : r.performed ? 'NOT     ' : 'NOT DONE'} ${row.page} | ${finding.sink} <- ${finding.source.slice(0, 60)}${row.more ? ` (+${row.more} like it)` : ''}${r.why ? ' | ' + r.why : ''}`);
 }
 attacker.close();
 const count = (p) => rows.filter(p).length;
