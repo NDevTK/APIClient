@@ -2626,6 +2626,7 @@ static uint64_t stand_fold(uint64_t h, uint64_t v) {
 /* Members the cold tier rebuilt with their parked counters, and of those that reached the parked stand series'
    move count, the ones whose series agreed and the ones whose series left it (flow.h's `resume_met`). Lifetime. */
 static long g_resume_armed, g_resume_met, g_resume_left;
+static long g_resume_ended;   /* flow.h's flow_resume_ended */
 
 void flow_resume_arm(Flow *f, const FlowPathCounters *parked, bool restored) {
     DCHECK(f != NULL && parked != NULL && !f->resume_armed && f->pc.stand_moves == 0 && f->pc.path_work == 0,
@@ -2661,6 +2662,8 @@ void flow_resume_stand(long *armed, long *met, long *left) {
     *met = g_resume_met;
     *left = g_resume_left;
 }
+
+long flow_resume_ended(void) { return g_resume_ended; }
 
 void flow_resume_standing(long *stubs, long *unmet) {
     DCHECK(stubs != NULL && unmet != NULL, "the resumed members standing were asked for with nowhere to put them");
@@ -10145,6 +10148,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
            "a flow was removed still filed in the written stubs' record index or the pager's index — its entries "
            "would dangle");
     flow_dispatch_due_set(f, 0);
+    g_resume_ended += f->resume_armed && !f->resume_met && (f->cand_measured || f->delivery_contradicted);
     DCHECK(f->delta == NULL && f->dom == NULL && f->dom_base == NULL,
            "a flow was removed with its COW state still attached — flow_finish unapplies the heap delta and the DOM "
            "head before they can be freed");
