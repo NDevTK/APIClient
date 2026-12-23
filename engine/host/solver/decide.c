@@ -2589,6 +2589,7 @@ static int decide_branch(JSContext *ctx, JSValueConst cond, int restartable, int
     concolic_search_facet(cond, arm);
     /* A branch over a RegExp match's result files what the match fixes on its subject. */
     concolic_match_facet(cond, arm);
+    if (real == REAL_ARM_UNOBSERVED || arm != real) concolic_state_asked(cond, arm);
     concolic_cut_facet(ctx, cond, arm);
     /* An arm the component's observed example contradicts, over a question whose answer this path filed on the
        component's read (an equality's failing arm, the read's own truthy arm, a substring or program facet), has

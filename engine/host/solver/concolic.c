@@ -3206,10 +3206,10 @@ static int row_is_state(int row);
 static int row_base(int row);
 static char *base_read_ident(int row);
 
-/* This path filed a facet that holds on a String derived of browser state (`root`'s row, SRC_DELIVER_STATE): the
-   derived String's identity `recv` and its injection identity `of`, listed once under the state's read in filing order
-   as entries whose `tok` is `of` and `vid` is `recv`. The state is composed from them (compose_capture): a page reads a
-   cookie as one piece of `document.cookie`, so what it asks is asked of the piece. */
+/* This path took an arm this visit's state does not take over a String `recv` derived of browser state (`root`'s row,
+   SRC_DELIVER_STATE), of injection identity `of`: listed once under the state's read in filing order, as entries whose
+   `tok` is `of` and `vid` is `recv`. The state is composed from them (compose_capture): a page reads a cookie as one
+   piece of `document.cookie`, so what it asks is asked of the piece. */
 static void piece_file(const char *root, const char *recv, const char *of)
 {
     int row = root ? root_declared_row(root) : -1, n;
@@ -3219,7 +3219,6 @@ static void piece_file(const char *root, const char *recv, const char *of)
 
     if (!row_is_state(row) || !of) return;
     ident = base_read_ident(row_base(row));
-    if (!strcmp(ident, recv)) { free(ident); return; }
     key = DOMAIN_KEY("pieces", ident);
     free(ident);
     c = cons_entry(key);
@@ -3243,6 +3242,20 @@ static const SubFacet *pieces_filed(int row, int *n)
     free(key);
     *n = c ? c->nsub : 0;
     return *n ? c->sub : NULL;
+}
+
+void concolic_state_asked(JSValueConst cond, int arm)
+{
+    const Concolic *c = JS_GetConcolicRecord(cond);
+    int n = 0;
+
+    if (c && c->match_recv && arm) piece_file(c->root, c->match_recv, c->match_of);
+    if (c && c->search_recv) {
+        const SubFacet *fs = sub_read(c->search_recv, &n);
+
+        for (int i = 0; i < n; i++)
+            if (fs[i].holds) { piece_file(c->root, c->search_recv, c->search_of); break; }
+    }
 }
 
 void concolic_search_facet(JSValueConst cond, int arm)
@@ -3312,10 +3325,7 @@ void concolic_search_facet(JSValueConst cond, int arm)
         double lo = c->search_last ? r->lo : fmax(r->lo, c->search_start);
         double hi = c->search_last ? fmin(r->hi, c->search_start) : r->hi;
 
-        if (lo <= hi) {
-            sub_file(c->search_recv, c->search_tok, 1, c->search_last, c->search_start, lo, hi);
-            piece_file(c->root, c->search_recv, c->search_of);
-        }
+        if (lo <= hi) sub_file(c->search_recv, c->search_tok, 1, c->search_last, c->search_start, lo, hi);
     } else if (r->hi <= -1) {
         sub_file(c->search_recv, c->search_tok, 0, c->search_last, c->search_start, -1, -1);
     }
@@ -3369,7 +3379,6 @@ void concolic_match_facet(JSValueConst cond, int arm)
     if (!c || !c->match_recv) return;
     DCHECK(arm == 0 || arm == 1, "a match's facet was filed for an arm that is neither taken nor not-taken");
     if (arm || !c->match_from_index) rx_file(c->match_recv, c->match_prog, c->match_prog_len, arm, NULL, c->match_name);
-    if (arm) piece_file(c->root, c->match_recv, c->match_of);
 }
 
 /* The occurrence `v` stands at: the first of `*tok` in `*recv`, plus `*off`. */
@@ -5684,21 +5693,27 @@ struct ConcolicCompose {
     DomainCapture cap;    /* a template's alone (concolic_compose_around): the capture its payload is read by */
 };
 
-/* The identity of the String base row `row` is composed as: its own read, or for a state row whose read holds no facet
-   the first of its pieces (piece_file), with `at` the longest that `at` is derived of. Owned. */
+/* Whether injection identity `at` is derived of the String whose own is `of`: a source's name, or a derivation's shape. */
+static int derived_of(const char *at, const char *of)
+{
+    size_t n = strlen(of);
+
+    return !strncmp(at, of, n) || concolic_src_within(at, of, n);
+}
+
+/* The identity of the String base row `row` is composed as: its own read, or for a state row the first of its pieces
+   (piece_file), with `at` the longest that `at` is derived of. Owned. */
 static char *composed_read_ident(int row, const char *at)
 {
     char *ident = base_read_ident(row), *out;
     const SubFacet *ps = NULL;
-    int n = 0, ns = 0, nr = 0, best = -1;
+    int n = 0, best = -1;
 
     if (row_is_state(row)) ps = pieces_filed(row, &n);
-    (void)sub_read(ident, &ns);
-    (void)rx_read(ident, &nr);
-    for (int i = 0; !ns && !nr && i < n; i++) {
+    for (int i = 0; i < n; i++) {
         size_t len = strlen(ps[i].tok);
 
-        if (at && strncmp(at, ps[i].tok, len)) continue;
+        if (at && !derived_of(at, ps[i].tok)) continue;
         if (best < 0 || (at && len > strlen(ps[best].tok))) best = i;
     }
     if (best < 0) return ident;
@@ -5727,8 +5742,8 @@ void concolic_compose_free(ConcolicCompose *c)
    the facets the path filed on the value get(name) answered (`vid`), else a filler. With a `root` the payload
    rides this base, so a tuple the delivery itself carries is left out (tuple_delivered); with none, every held
    tuple is composed. NULL where a member holds a unit the alphabet cannot spell, which admits no value.
-   Browser state (SRC_DELIVER_STATE) whose read holds no facet is composed as the one derived String that holds some
-   (composed_read_ident): the state standing as that piece alone.
+   Browser state (SRC_DELIVER_STATE) is composed as one String its path asked something of that this visit's state does
+   not answer (composed_read_ident): the state standing as that piece alone.
    Named residual. Not covered: state of which the path asks two pieces (two cookies, two members of one item). Next
    diff builds: the store's own separator between their compositions. Absence shows as: a search over a cookie, with
    `substituted` over 0 and `sinkStrings` 0, on a page that reads two. */
@@ -6345,20 +6360,20 @@ char *concolic_compose_ident(const ConcolicCompose *c)
     return out;
 }
 
-/* Whether the running flow filed any facet on base row `row`'s own read (`*prog` set where a program is among
+/* Whether the running flow filed any facet on the String base row `row` is composed as (`*prog` set where a program is among
    them) or on its list's tuples. */
 static int base_faceted(int row, int *prog)
 {
-    char *ident = base_read_ident(row);
+    char *ident = composed_read_ident(row, NULL);
     int n = 0, nr = 0, nt = 0, np = 0;
 
     (void)sub_read(ident, &n);
     (void)rx_read(ident, &nr);
     free(ident);
     (void)tuple_read(g_srcs[row].src, &nt);
-    if (row_is_state(row)) (void)pieces_filed(row, &np);
     if (prog) *prog = nr > 0;
-    return n || nr || nt || np;
+    if (row_is_state(row)) return pieces_filed(row, &np) != NULL;
+    return n || nr || nt;
 }
 
 /* The base row a URL-carried `root`, or one over browser state, is delivered through, or -1. */
@@ -6706,7 +6721,7 @@ int concolic_path_gates(const char *root,
         if ((g_srcs[i].key || (g_srcs[i].deliver == SRC_DELIVER_ADDRESS && !g_srcs[i].parent) || row_is_state(i)) &&
             c->valkind == (signed char)CONCOLIC_LIT_NULL)
             continue;
-        if (row_is_state(i) && g_srcs[i].refuses && !*c->val) continue;
+        if (row_is_state(i) && (!c->val_assumed || (g_srcs[i].refuses && !*c->val))) continue;
         found++;
         if (cb) cb(ud, g_srcs[i].src, c->val, gate_composable(i, c) && gate_beside(i, own_row));
     }

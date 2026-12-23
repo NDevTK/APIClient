@@ -3,7 +3,11 @@
 /* The rows of the `stateattack` document (fixture/stateattack.h). */
 static void probes_stateattack(const char *js, Probe *tab, int *n) {
     static const struct { const char *sink, *src, *row, *key, *want[2]; } ROW[] = {
-        { "eval", "{document.cookie}", "sa-cookie-stated", "saCookie",
+        { "eval", ".match(", "sa-match-stated", "saMatch",
+          { "\"step\":\"state\",\"source\":\"document.cookie\",\"value\":\"saMatch=void(", "\"assumes\":[]" } },
+        { "eval", ".indexOf(\\\"saSlice=\\\")", "sa-slice-stated", "saSlice",
+          { "\"step\":\"state\",\"source\":\"document.cookie\",\"value\":\"saSlice=void(", "\"assumes\":[]" } },
+        { "eval", ".substr(", "sa-cookie-stated", "saCookie",
           { "\"step\":\"state\",\"source\":\"document.cookie\",\"value\":\"saTheme=void(",
             "\"by\":[\"sibling-subdomain\",\"plain-http\"]" } },
         { "innerHTML", "localStorage[\\\"saItem\\\"]", "sa-item-stated", "saItem",
