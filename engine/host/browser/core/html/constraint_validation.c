@@ -32,6 +32,7 @@
 #include "quickjs.h"
 #include "quickjs-step.h"
 #include "core/css/css_color.h"
+#include "core/css/css_cascade_pass.h"
 #include "core/dom/attr_list.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
@@ -945,12 +946,12 @@ static int cv_report_run(JSContext *ctx, ConstraintValidationRun *r, JSValue in,
         docctx = JS_IsNull(el) ? NULL : document_active_realm_of(lxb_dom_interface_node(node_of(el)->owner_document));
         if (docctx != NULL) {
             /* The candidate's box test reads its style on a layout job this activation owns. */
-            LayoutJob *job = layout_job_new();
+            LayoutJob *job = layout_job_take();
 
             layout_job_enter(job);
             exists = focus_focusable_area_exists(docctx, el);
             layout_job_leave(job);
-            layout_job_free(job);
+            layout_job_release(job);
         }
         if (exists) r->focus = el;
         else JS_FreeValue(ctx, el);
@@ -1273,6 +1274,7 @@ static JSValue js_cv_set_custom_validity(JSContext *ctx, JSValueConst this_val, 
        makes the second write a silent no-op. */
     JS_DefinePropertyValue(ctx, (JSValue)this_val, g_atom_custom, out,
                            JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE);
+    css_cascade_element_state_written(node_of(this_val));   /* `:valid`, `:invalid` */
     return JS_UNDEFINED;
 }
 

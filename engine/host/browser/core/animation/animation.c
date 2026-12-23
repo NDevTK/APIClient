@@ -15,6 +15,7 @@
 #include "core/animation/animation_timeline.h"
 #include "core/animation/css_animations.h"
 #include "core/animation/css_transitions.h"
+#include "core/layout/layout_job.h"   /* a transition's time is an input of the kept layout */
 #include "core/animation/document_animations.h"
 #include "core/animation/transition_event.h"
 #include "core/css/css_easing_function.h"
@@ -69,9 +70,18 @@ JSValue animation_slots(JSContext *ctx, JSValueConst animation)
 }
 
 static JSValue sget(JSContext *ctx, JSValueConst slots, const char *k) { return JS_GetPropertyStr(ctx, slots, k); }
+/* The slots Web Animations §4.4's current time is computed from. */
+static const char *const AN_TIME_SLOT[] = { "hold", "start", "rate", "timeline", "task" };
+
 static void sset(JSContext *ctx, JSValueConst slots, const char *k, JSValue v)
 {
     CHECK(JS_SetPropertyStr(ctx, slots, k, v) >= 0, "an Animation's internal slot could not be written");
+    for (size_t i = 0; i < sizeof AN_TIME_SLOT / sizeof AN_TIME_SLOT[0]; i++) {
+        if (strcmp(k, AN_TIME_SLOT[i]) != 0) continue;
+        /* A transition's time is its property's current value (CSS Transitions Level 1 §4); no other effect's is one. */
+        if (css_transitions_are_slots(ctx, slots)) layout_input_written();
+        break;
+    }
 }
 static int sint(JSContext *ctx, JSValueConst slots, const char *k)
 {

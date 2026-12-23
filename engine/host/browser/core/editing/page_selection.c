@@ -407,7 +407,7 @@ int page_selection_run(JSContext *ctx, JSStepHdr *hdr, PageSelectionRun *r, JSVa
     if (!r->fires) {
         JS_FreeValue(ctx, in);
         in = JS_UNDEFINED;
-        if (r->job == NULL) r->job = layout_job_new();
+        if (r->job == NULL) r->job = layout_job_take();
         if ((rc = layout_job_fork(ctx, hdr, r->job))) return rc;
         /* What a declined activation read is read again. */
         JS_FreeValue(ctx, r->picked);
@@ -428,7 +428,7 @@ int page_selection_run(JSContext *ctx, JSStepHdr *hdr, PageSelectionRun *r, JSVa
             layout_job_rested(r->job);
             return JS_STEP_YIELD;
         }
-        layout_job_free(r->job);
+        layout_job_release(r->job);
         r->job = NULL;
         if (JS_IsUndefined(r->picked)) return 0;
         r->fires = JS_IsObject(r->over);

@@ -15,6 +15,7 @@
 #include "core/animation/css_interpolation.h"
 #include "core/animation/css_transitions.h"
 #include "core/css/css_cascade_pass.h"
+#include "core/layout/layout_job.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_keyword.h"
 #include "core/css/css_length.h"
@@ -89,6 +90,19 @@ static void ct_delete(JSContext *ctx, JSValueConst set, const char *k)
     JS_FreeAtom(ctx, a);
 }
 
+/* Adds the transition `a` (owned) of `prop` to an element's running set, whose values its computed style reads. */
+static void ct_run(JSContext *ctx, JSValueConst running, const char *prop, JSValue a)
+{
+    JS_SetPropertyStr(ctx, running, prop, a);
+    layout_input_written();
+}
+
+static void ct_unrun(JSContext *ctx, JSValueConst running, const char *prop)
+{
+    ct_delete(ctx, running, prop);
+    layout_input_written();
+}
+
 /* Level 2 §3's cancel a transition: disassociate it from its owning element, then Web Animations §4.5.14's
    cancel an animation. */
 static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
@@ -102,7 +116,7 @@ static void ct_cancel(JSContext *ctx, JSValueConst running, const char *prop)
     JS_FreeValue(ctx, slots);
     animation_cancel(ctx, a);
     JS_FreeValue(ctx, a);
-    ct_delete(ctx, running, prop);
+    ct_unrun(ctx, running, prop);
 }
 
 /* ---- matching transition-property values ------------------------------------------------------------------- */
@@ -468,9 +482,9 @@ static void ct_interrupt(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lx
                `after`, so the arm above has already cancelled it. */
             DCHECK(factor > 0, "a reversal reached a shortening factor of 0 with the current value unequal to the "
                                "after-change value");
-            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, end, factor));
+            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, end, factor));
         } else {
-            JS_SetPropertyStr(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, current, 1));
+            ct_run(ctx, running, prop, ct_start(ctx, wrap, l, idx, prop, current, after, gen, current, 1));
         }
     }
     free(current);
@@ -496,7 +510,7 @@ static void ct_property(JSContext *ctx, JSValueConst wrap, JSValueConst rec, lxb
     if (JS_IsObject(run) && strcmp(animation_play_state(ctx, run), "finished") == 0) {
         JSValue end = ct_slot(ctx, run, "cssTransitionEnd");
 
-        ct_delete(ctx, running, prop);
+        ct_unrun(ctx, running, prop);
         JS_SetPropertyStr(ctx, completed, prop, JS_DupValue(ctx, end));
         JS_FreeCString(ctx, c);
         c = JS_ToCString(ctx, end);
@@ -778,6 +792,15 @@ static JSValue ct_order_owner(JSContext *ctx, JSValueConst animation)
     o = ct_slot(ctx, animation, "formerOwner");
     if (!JS_IsObject(o)) { JS_FreeValue(ctx, o); return JS_NULL; }
     return o;
+}
+
+bool css_transitions_are_slots(JSContext *ctx, JSValueConst slots)
+{
+    JSValue p = JS_GetPropertyStr(ctx, slots, "cssTransitionProperty");
+    const bool are = JS_IsString(p);
+
+    JS_FreeValue(ctx, p);
+    return are;
 }
 
 bool css_transitions_is(JSContext *ctx, JSValueConst v)

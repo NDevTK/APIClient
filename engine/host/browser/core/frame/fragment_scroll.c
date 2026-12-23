@@ -237,13 +237,13 @@ static int fs_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValu
     JS_FreeValue(ctx, w);
     if (target == NULL || ask == FS_LOADED) return JS_STEP_DONE;
     {
-        LayoutJob *job = layout_job_new();
+        LayoutJob *job = layout_job_take();
 
         w = node_wrap(ctx, target);
         layout_job_enter(job);
         s->focuses = focus_focusable_area_exists(ctx, w);
         layout_job_leave(job);
-        layout_job_free(job);
+        layout_job_release(job);
         JS_FreeValue(ctx, w);
     }
     hdr->stage = FS_FOCUS;

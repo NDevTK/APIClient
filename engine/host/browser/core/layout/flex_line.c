@@ -913,7 +913,7 @@ bool flex_lines_answer_same(const struct FlexLinesAnswer *a, const struct FlexLi
 
     if (a->n != b->n || a->lines != b->lines) return false;
     for (i = 0; i < a->n; i++)
-        if (a->members[i].first != b->members[i].first || a->members[i].line != b->members[i].line ||
+        if (!layout_node_same(a->members[i].first, b->members[i].first) || a->members[i].line != b->members[i].line ||
             !layout_example_same(a->target[i], b->target[i]))
             return false;
     return true;
