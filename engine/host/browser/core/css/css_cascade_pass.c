@@ -16,7 +16,9 @@
 #include "core/css/css_computed_value.h"   /* css_parent_element */
 #include "core/css/css_match_result.h"
 #include "core/css/css_scope.h"
+#include "core/dom/document.h"
 #include "core/dom/flat_tree.h"
+#include "core/dom/node.h"
 #include "core/dom/pseudo_element.h"
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
@@ -399,6 +401,17 @@ bool css_cascade_record_is_held(void) { return layout_job_cascade() != NULL; }
 bool css_cascade_pass_animations_apply(void) { return !cp_held()->after_change; }
 
 void css_cascade_input_written(void) { flow_running_cascade_written(); }
+
+void css_cascade_tree_written(const lxb_dom_node_t *n)
+{
+    const ElementTable none = { 0 };
+    const lxb_dom_node_t *doc;
+
+    DCHECK(n != NULL, "a tree was written at no node");
+    doc = n->type == LXB_DOM_NODE_TYPE_DOCUMENT ? n : lxb_dom_interface_node(n->owner_document);
+    if (document_active_realm_of(doc) != NULL && node_is_connected(n)) css_cascade_input_written();
+    else flow_running_cascade_reach_written(&none, false);
+}
 
 void css_cascade_sheets_written(void) { flow_running_sheets_written(); }
 
