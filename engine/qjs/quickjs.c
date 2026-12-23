@@ -26957,6 +26957,9 @@ typedef struct JSJsonStr {
        writes nothing, so with a concrete root every world this walk stands for completes with the root's own
        type, and only an unknown root leaves that open. */
     uint8_t root_open;
+    /* Whether an unknown may have been written as no value of its own: a replacer function saw it, it is `space`, or its
+       example is a function or a symbol. */
+    uint8_t untemplated;
     uint8_t b_live;        /* the buffer holds an allocation, so it owes a free */
     uint8_t pro;           /* SJP_* */
     int64_t pn, pi;        /* the replacer array's length and cursor */
@@ -56835,6 +56838,7 @@ typedef struct JSONFrame {
     uint32_t idx;           /* ARRAY: the next element index */
     JSAtom prop_name;       /* OBJECT: the key whose value is being parsed (owned), else JS_ATOM_NULL */
     uint8_t is_array;
+    int hole;               /* the place in JSONParse.ops of the unknown whose text this container is, or 0 */
 } JSONFrame;
 
 /* THE PARSE'S WHOLE STATE, owned by the CALLER. Flattening the recursion took the parse off the C STACK; this
@@ -56849,6 +56853,12 @@ typedef struct JSONParse {
     JSONParseRecord *pr_root;/* the caller's record, which owns the whole tree on the failure path */
     uint8_t resume;
     uint8_t root_null_proto; /* the root object is made with a null prototype (JS_ParseJSONHostRecord) */
+    /* What JSON.stringify wrote the text from (JSJsonStr.ops), borrowed from the text parsed, or NULL: the first value that
+       begins at or past byte `hole_at` is the one the unknown of triple `op` was written as, and `hole` is that unknown's
+       place in `ops` while a primitive or the opening of a container for it is read, 0 for none. */
+    const JSValue *ops;
+    int nops, op, hole;
+    size_t hole_at;
 } JSONParse;
 enum { JPR_START = 0, JPR_VALUE, JPR_DONE_VALUE, JPR_ARRAY_ELEMENT, JPR_OBJECT_KEY };
 
