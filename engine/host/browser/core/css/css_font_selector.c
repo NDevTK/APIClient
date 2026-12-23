@@ -36,6 +36,7 @@
 #include "core/layout/control_text.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/list_marker.h"
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/frame/policy_container.h"
 #include "core/loader/script_fetch.h"   /* Fetch §2.2.3 "Statuses"' ok status */
@@ -410,6 +411,9 @@ static bool sel_face_load(CssFontSelectorWalk *w, SelFace *f, bool load)
     size_t i;
 
     DCHECK(base != NULL, "a document has no base URL for an `@font-face` rule's src to resolve against");
+    /* The first text measured in a face resolves its address and starts its load, whichever text that is, and a name is resolved
+       once in the process: neither is a part of what measuring the text costs. */
+    layout_cost_open_none();
     for (i = 0; i < items->n && !rests; i++) {
         const CssFontSrcItem *it = &items->v[i];
         const char *name;
@@ -420,7 +424,7 @@ static bool sel_face_load(CssFontSelectorWalk *w, SelFace *f, bool load)
         name = css_font_src_resource(f->src, i, base);
         if (name == NULL) continue;   /* §4.5.4's fetch a style resource: "If that failed, return." */
         state = sel_state(w->ctx, name, &f->id);
-        if (state == SEL_NONE && !load) return false;
+        if (state == SEL_NONE && !load) break;
         if (state == SEL_NONE) {
             char *abs = css_font_src_resolve(f->src, i, base);
 
@@ -431,6 +435,7 @@ static bool sel_face_load(CssFontSelectorWalk *w, SelFace *f, bool load)
             rests = state != SEL_ERROR;
         }
     }
+    layout_cost_close_none();
     return rests;
 }
 

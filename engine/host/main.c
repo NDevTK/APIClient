@@ -1731,15 +1731,19 @@ QJS_EXPORT void qjs_apply_view_state(const char *records)
 
 /* Set-Cookie fields of responses the trusted zone fetched for documents of this agent's origin, as a JSON array
    of [URL, field] pairs, received into the agent's jar (cookie_jar_receive_http_pairs) on the host's time, so
-   every timeline reads them. The zone hands an instance its root document's fields after qjs_init and before
-   qjs_begin, and a joined document's before qjs_join, so the jar holds them before any script of that document
-   runs. */
+   every timeline reads them: the root document's, after qjs_init and before qjs_begin. Once a timeline runs, a field
+   is an input of its path.
+   Named residual. Not covered: a joined document's fields. Next diff builds: them stated with qjs_join and received
+   where a path takes the join. Absence shows as: `document.cookie` of an agent's second document without what its
+   own response set. */
 QJS_EXPORT void qjs_receive_cookies(const char *pairs_json)
 {
     JSValue list;
 
     DCHECK_TAKES_ARRIVALS();
     DCHECK(g_ctx != NULL, "qjs_receive_cookies ran before qjs_init built the agent whose jar it writes");
+    DCHECK(!g_begun, "Set-Cookie fields reached the shared jar after the first step — a path rebuilt later would read "
+                     "them from its start, where its recording did not");
     DCHECK(JS_FlowGen() == 0 && cow_current() == NULL,
            "qjs_receive_cookies ran with a flow's stamp or capture route up — the fields would land in that "
            "flow's delta rather than in the jar every timeline of the agent shares");

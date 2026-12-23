@@ -268,6 +268,8 @@ enum Delivery {
     /// The person entered an address that is a fragment of the presented document's (qjs_person_fragment), written
     /// before the instance's next step.
     PersonFragment(String),
+    /// The person traversed by this delta to an entry the instance holds (qjs_person_traverse), written before its next step.
+    PersonTraverse(i32),
     /// The person chose this editing command in the window's menu (qjs_person_command), written before the instance's next
     /// step.
     PersonCommand(&'static str),
@@ -3453,7 +3455,7 @@ impl Session {
             // The profile is let go of before the first solving instance is stepped to write its frontier down.
             let releasing = self.stopping() && self.singleton.is_some();
             let partial_due = self.pay_partials(&out, &pick_of);
-            let paced_due = self.pay_waits();
+            let paced_due = self.pay_waits(&out);
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
             let ahead_due = self.ask_ahead(&mut out, &mut reading);
@@ -4795,19 +4797,8 @@ impl Session {
         let root = v
             .root
             .expect("the history holds entries only of a presented document");
-        let i = self.index_of(root);
-        if self.instances[i].writing {
-            return;
-        }
-        let handed = self.named(i, |s| s.instances[i].process.qjs_person_traverse(delta));
-        self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
-        if let Err(f) = handed {
-            self.fail_instance(i, f);
-            return;
-        }
-        let x = &mut self.instances[i];
-        if x.state == State::Stalled {
-            x.state = State::Running;
+        if !self.instances[self.index_of(root)].writing {
+            self.deliver(root, Delivery::PersonTraverse(delta));
         }
     }
 
@@ -5952,6 +5943,10 @@ impl Session {
                     me.process.qjs_person_fragment(&url)?;
                     self.handed_person(i, "fragment", None, serde_json::json!({"url": url}));
                 }
+                Delivery::PersonTraverse(delta) => {
+                    me.process.qjs_person_traverse(delta)?;
+                    self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
+                }
                 Delivery::PersonCommand(command) => {
                     me.process.qjs_person_command(command)?;
                     self.handed_person(i, "command", None, serde_json::json!({"command": command}));
@@ -6459,12 +6454,13 @@ impl Session {
         next
     }
 
-    /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is.
-    fn pay_waits(&mut self) -> Option<Instant> {
+    /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is. One that is
+    /// `out`, a resting one asked for its page past the window's edges, is told once it answered.
+    fn pay_waits(&mut self, out: &BTreeMap<u64, usize>) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         for i in 0..self.instances.len() {
             let x = &mut self.instances[i];
-            if !x.waits_for_time() {
+            if !x.waits_for_time() || out.values().any(|&k| k == i) {
                 continue;
             }
             let pace = x.pace.as_mut().expect("tested above");

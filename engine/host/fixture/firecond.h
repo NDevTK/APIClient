@@ -13,7 +13,7 @@ static const char HTML_FIRECOND[] =
     "if (fcQ.has('plain')) fcRun('plain');"
     "else if (fcQ.has('absent')) { if (window.FC_STAFF) fcRun('absent'); }"
     "else if (fcQ.has('screen')) { if (screen.width > 9000) fcRun('screen'); }"
-    "else if (fcQ.has('input')) { if (location.hash.length > 3) fcRun('input'); }"
+    "else if (fcQ.has('input')) { if (btoa(location.hash.slice(1)) === 'YWJj') fcRun('input'); }"
     "else if (fcQ.has('held'))"
     "  cookieStore.get('rootc').then(function fcHeld(c) { if (c && /^9/.test(c.value)) fcRun('held'); });"
     "else if (fcQ.has('failed')) fetch('/api/decl-failed', { method: 'PUT' }).catch(function () { fcRun('failed'); });"

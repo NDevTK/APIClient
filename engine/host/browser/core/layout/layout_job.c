@@ -1235,16 +1235,20 @@ void layout_job_drive_end(LayoutJobDrive *d)
 /* Re-derives paid question `q` of memo slot `v`, whose answer a shed released, inside a residency span: a
    drive nested at the ask computes `q` and every question its body defers, takes no allowance (only the job's outermost
    drive spends) and retires nothing on the flow's clock, so the asker goes on as its no-pressure twin did. The span
-   rests at the host's turn its charges offer (thread_work_charge), with the drive on the stack. */
+   rests at the host's turn its charges offer (thread_work_charge), with the drive on the stack. It is computed in the context it
+   was in, which asks what it asked then: one served by the bars found for its container may hold here before they are. */
 static void lj_rederive(LayoutJob *job, LayoutQuestion q, unsigned v)
 {
+    const SizingContext outer = job->sizing.current;
     LayoutJobDrive d;
 
     thread_work_residency_begin();
     layout_job_drive_begin(&d);
+    job->sizing.current = lj_probe(job->memo, job->memo_cap, job->gen, q, v)->at;
     lj_push_stacked(job, q, v);
     (void)block_flow_drive_deferred(&d);
     layout_job_drive_end(&d);
+    job->sizing.current = outer;
     thread_work_residency_end();
 }
 
@@ -1287,20 +1291,27 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
     return same;
 }
 
-STATIC_INSTRUMENT static long long g_served_elsewhere, g_served_kept, g_served_stood, g_check_stood;
+/* How many answers were served that a context, a step or a write stands between, and which of each is checked next. */
+STATIC_INSTRUMENT static long long g_served_elsewhere, g_served_kept, g_served_stood, g_check_elsewhere, g_check_kept, g_check_stood;
+/* How many bodies ran in the page's jobs and in the checks of them. */
+STATIC_INSTRUMENT static long long g_bodies, g_bodies_checking;
+/* A check runs while those of the ones before it are fewer than one in this many of the page's: a question about the root is a
+   layout of the page. */
+#define LJ_BODIES_PER_CHECKED 4
 #endif
 
-/* A dev build answers `q` afresh the first time, the second, the fourth and so on that a context is served an answer
-   `s` another computed, and that a step is served one an earlier step computed; and, about eight times for as many as the job
-   holds, one that stood over a write. A read or a write that a context decides and that did not count itself, a write of an input
-   that did not call layout_input_written, and a read of another box that was not stated show here. */
+/* A dev build answers `q` afresh, as far as the checks' share of the work goes (LJ_BODIES_PER_CHECKED): the first time, the second,
+   the fourth and so on that a context is served an answer `s` another computed, and that a step is served one an earlier step
+   computed; and, about eight times for as many as the job holds, one that stood over a write. A read or a write that a context
+   decides and that did not count itself, a write of an input that did not call layout_input_written, and a read of another box that
+   was not stated show here. */
 static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 {
 #if APICLIENT_DEV
     const bool elsewhere = s->at != job->sizing.current, earlier = s->take != job->takes, stood = s->write != layout_marks_now();
     char abuf[LAYOUT_QUESTION_ASK_CAP];
     uint64_t costs[2] = { 0, 1 };
-    long long n;
+    long long *served, *next;
 
     if ((!elsewhere && !earlier && !stood) || job->checking || APICLIENT_UNPRICED_OPEN() || thread_work_residency_open()) return;
     /* A pseudo-element's record is the job's that holds it, so an empty one cannot be asked of it. Nor may one resolve a style
@@ -1308,13 +1319,10 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
     if (pseudo_element_from(q.element) != NULL || cssom_match_is_building()) return;
     /* Nor is a stack asked before the walks above it wrote its place (block_flow.c's bf_stack_ask), which alone is the check. */
     if (!stood && q.kind == LAYOUT_Q_BF_WALK) return;
-    if (stood) {
-        if (++g_served_stood < g_check_stood) return;
-        g_check_stood = g_served_stood + 1 + (long long)(job->memo_used / 8);
-    } else {
-        n = elsewhere ? ++g_served_elsewhere : ++g_served_kept;
-        if ((n & (n - 1)) != 0) return;
-    }
+    served = stood ? &g_served_stood : elsewhere ? &g_served_elsewhere : &g_served_kept;
+    next = stood ? &g_check_stood : elsewhere ? &g_check_elsewhere : &g_check_kept;
+    if (++*served < *next || g_bodies_checking * LJ_BODIES_PER_CHECKED > g_bodies) return;
+    *next = stood ? *served + 1 + (long long)(job->memo_used / 8) : *served * 2;
     DCHECKF(lj_answers_as_fresh(job, q, s->a, s->cost, stood, costs),
             "%s was answered in sizing context %u %s, and answers otherwise in context %u: %s",
             layout_question_ask(q, abuf, sizeof abuf), (unsigned)s->at,
@@ -1819,6 +1827,8 @@ void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
     run.costs = layout_cost_depth();
     thread_work_begin(&tw);
 #if APICLIENT_DEV
+    if (job->checking) g_bodies_checking++;
+    else g_bodies++;
     run.live = lj_live(job);
     run.kept = job->kept_bytes;
 #endif

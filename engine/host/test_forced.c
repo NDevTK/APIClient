@@ -2643,7 +2643,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/routehash.h"
 #include "fixture/routerequest.h"
 #include "fixture/routeclean.h"
+#include "fixture/inputtests.h"
+#include "fixture/inputpieces.h"
 #include "fixture/routemessage.h"
+#include "fixture/routelater.h"
+#include "fixture/listraised.h"
 #include "fixture/routekinds.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
@@ -4143,7 +4147,11 @@ TF_DOCS[] = {
     { "routehash", HTML_ROUTEHASH },
     { "routerequest", HTML_ROUTEREQUEST },
     { "routeclean", HTML_ROUTECLEAN },
+    { "inputtests", HTML_INPUTTESTS },
+    { "inputpieces", HTML_INPUTPIECES },
     { "routemessage", HTML_ROUTEMESSAGE },
+    { "routelater", HTML_ROUTELATER },
+    { "listraised", HTML_LISTRAISED },
     { "routekinds", HTML_ROUTEKINDS },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },

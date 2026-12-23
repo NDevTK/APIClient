@@ -22,6 +22,7 @@
 #include "core/url/url.h"              /* a host name is the domain the URL parser reads it as */
 #include "core/platform_object_name.h"  /* a DOM node or a realm's singleton as an operand */
 #include "solver/c_alloc.h"   /* a parked constraint's own blocks, for the RAM floor's census */
+#include "solver/input_text.h"
 #include "solver/mint_examples.h"   /* a dev build checks each identity names one example per path */
 #include "solver/mint_count.h"      /* the creation ordinals a path has minted, per stem */
 #include "check.h"
@@ -3212,30 +3213,33 @@ static int root_declared_row(const char *root);
 static int root_declared_count(const char *root);
 static int row_is_state(int row);
 static int row_base(int row);
+static int cobase_row(int row);
 static char *base_read_ident(int row);
 
-/* This path took an arm this visit's state does not take over a String `recv` derived of browser state (`root`'s row,
-   SRC_DELIVER_STATE), of injection identity `of`: listed once under the state's read in filing order, as entries whose
-   `tok` is `of` and `vid` is `recv`. The state is composed from them (compose_capture): a page reads a cookie as one
-   piece of `document.cookie`, so what it asks is asked of the piece. */
-static void piece_file(const char *root, const char *recv, const char *of)
+/* This path decided something of a value `recv`, of injection identity `of`, that it derived of a source an attack or the
+   visit's state gives one text (`root`'s row): listed once under that source's read in filing order, as entries whose `tok`
+   is `of`, `vid` is `recv` and `holds` whether an arm went against the visit's own (`against`). Browser state is composed from them (compose_capture): a page reads a cookie as one piece of
+   `document.cookie`, so what it asks is asked of the piece. A component of the address has them where nothing was asked of
+   the read itself (concolic_path_asks). */
+static void piece_file(const char *root, const char *recv, const char *of, int against)
 {
     int row = root && root_declared_count(root) == 1 ? root_declared_row(root) : -1, n;
     char *ident, *key;
     Cons *c;
     SubFacet *a;
 
-    if (!row_is_state(row) || !of) return;
+    if (row < 0 || !recv || !of || !(row_is_state(row) || cobase_row(row_base(row)))) return;
     ident = base_read_ident(row_base(row));
     key = DOMAIN_KEY("pieces", ident);
     free(ident);
     c = cons_entry(key);
     free(key);
-    for (n = 0; n < c->nsub; n++) if (!strcmp(c->sub[n].vid, recv)) return;
+    for (n = 0; n < c->nsub; n++)
+        if (!strcmp(c->sub[n].vid, recv)) { c->sub[n].holds |= against; return; }
     a = realloc(c->sub, (size_t)(n + 1) * sizeof *a);
     CHECK(a, "concolic: OOM recording a derived String's facet");
     c->sub = a;
-    a[n] = (SubFacet){ .tok = reclaim_strdup(of), .holds = 1, .vid = reclaim_strdup(recv) };
+    a[n] = (SubFacet){ .tok = reclaim_strdup(of), .holds = against, .vid = reclaim_strdup(recv) };
     CHECK(a[n].tok && a[n].vid, "concolic: OOM recording a derived String's facet");
     c->nsub++;
 }
@@ -3252,17 +3256,30 @@ static const SubFacet *pieces_filed(int row, int *n)
     return *n ? c->sub : NULL;
 }
 
+void concolic_pieces_asked(JSValueConst cond, int against)
+{
+    const Concolic *c = JS_GetConcolicRecord(cond);
+
+    if (!c || !c->root || row_is_state(root_declared_count(c->root) == 1 ? root_declared_row(c->root) : -1)) return;
+    piece_file(c->root,
+               c->rel_op != REL_NONE     ? c->rel_subj
+               : c->cmp_op != OPCMP_NONE ? c->cmp_subj
+               : c->match_recv           ? c->match_recv
+                                         : concolic_ident_c(cond),
+               c->match_recv ? c->match_of : CSRC(c), against);
+}
+
 void concolic_state_asked(JSValueConst cond, int arm)
 {
     const Concolic *c = JS_GetConcolicRecord(cond);
     int n = 0;
 
-    if (c && c->match_recv && arm) piece_file(c->root, c->match_recv, c->match_of);
+    if (c && c->match_recv && arm) piece_file(c->root, c->match_recv, c->match_of, 1);
     if (c && c->search_recv) {
         const SubFacet *fs = sub_read(c->search_recv, &n);
 
         for (int i = 0; i < n; i++)
-            if (fs[i].holds) { piece_file(c->root, c->search_recv, c->search_of); break; }
+            if (fs[i].holds) { piece_file(c->root, c->search_recv, c->search_of, 1); break; }
     }
 }
 
@@ -5812,8 +5829,47 @@ static int derived_of(const char *at, const char *of)
     return !strncmp(at, of, n) || concolic_src_within(at, of, n);
 }
 
+static InputFact input_fact_of(int row, const char *src, const char *ident);
+/* The text the comparisons the path made of a tuple's value `vid` ask it to have (solver/input_text.h), malloc'd; NULL where it
+   made none that an empty value fails, or asked a program or a search of it too, which its string domain answers. */
+static char *tuple_value_asked(int row, const char *vid)
+{
+    int n = 0, nr = 0;
+    InputFact f;
+    char *text;
+
+    if (!vid || sub_read(vid, &n) || rx_read(vid, &nr)) return NULL;
+    f = input_fact_of(row, "", vid);
+    text = input_text_for(&f, 1, 0);
+    if (text && !*text) { free(text); return NULL; }
+    return text;
+}
+
+/* The first piece of the address component row `row` a program or a search was asked of, borrowed, where nothing was asked of
+   its read itself; NULL for none. */
+static const SubFacet *piece_searched(int row)
+{
+    char *ident = base_read_ident(row);
+    int n = 0, nr = 0, np = 0, nt = 0;
+    const SubFacet *ps, *found = NULL;
+
+    (void)sub_read(ident, &n);
+    (void)rx_read(ident, &nr);
+    (void)tuple_read(g_srcs[row].src, &nt);
+    free(ident);
+    if (row_is_state(row) || n || nr || nt || !(ps = pieces_filed(row, &np))) return NULL;
+    for (int i = 0; i < np && !found; i++) {
+        int k = 0, r = 0;
+
+        (void)sub_read(ps[i].vid, &k);
+        (void)rx_read(ps[i].vid, &r);
+        if (ps[i].holds && (k || r)) found = &ps[i];
+    }
+    return found;
+}
+
 /* The identity of the String base row `row` is composed as: its own read, or for a state row the first of its pieces
-   (piece_file), with `at` the longest that `at` is derived of. Owned. */
+   (piece_file), with `at` the longest that `at` is derived of, or a component's piece_searched. Owned. */
 static char *composed_read_ident(int row, const char *at)
 {
     char *ident = base_read_ident(row), *out;
@@ -5827,6 +5883,7 @@ static char *composed_read_ident(int row, const char *at)
         if (at && !derived_of(at, ps[i].tok)) continue;
         if (best < 0 || (at && len > strlen(ps[best].tok))) best = i;
     }
+    if (best < 0 && (ps = piece_searched(row)) != NULL) best = 0;
     if (best < 0) return ident;
     free(ident);
     out = reclaim_strdup(ps[best].vid);
@@ -5863,7 +5920,8 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
 {
     int nt = 0;
     const SubFacet *ts;
-    char pre = g_srcs[row].prefix, *ident = composed_read_ident(row, at);
+    /* A piece stands as the component, whose delimiter the page is taken to have cut off. */
+    char pre = piece_searched(row) ? 0 : g_srcs[row].prefix, *ident = composed_read_ident(row, at);
     uint32_t pairs[2 * URL_COMPONENT_UNIT_PAIRS];
     /* A path's `/` is in every value, so it is a unit the String must begin with; the other delimiters are the
        domain's lead, which an empty component leaves out. */
@@ -5901,10 +5959,14 @@ static ConcolicCompose *compose_capture(int row, const char *root, int open_tail
             if (g_srcs[k].key && g_srcs[k].parent && !strcmp(g_srcs[k].parent, g_srcs[row].src) &&
                 !strcmp(g_srcs[k].key, ts[i].tok))
                 pin = cons_find(g_srcs[k].src);
-        if (pin && pin->val && pin->valkind == (signed char)CONCOLIC_LIT_STRING) {
+        char *asked = pin && pin->val ? NULL : tuple_value_asked(row, ts[i].vid);
+        const char *text = pin && pin->val && pin->valkind == (signed char)CONCOLIC_LIT_STRING ? pin->val : asked;
+
+        if (text) {
             DCHECK(g_tuple_serialize != NULL, "a tuple was composed with no URL §5.2 serializer registered");
-            t->val = g_tuple_serialize(pin->val, strlen(pin->val));
+            t->val = g_tuple_serialize(text, strlen(text));
             CHECK(t->val, "concolic: OOM serializing a tuple's value");
+            free(asked);
         } else {
             /* The serializer encodes every unit, so the value's own alphabet is every printable one. */
             const uint32_t any[2] = { 0x20, 0x7E };
@@ -6484,7 +6546,7 @@ static int base_faceted(int row, int *prog)
     (void)tuple_read(g_srcs[row].src, &nt);
     if (prog) *prog = nr > 0;
     if (row_is_state(row)) return pieces_filed(row, &np) != NULL;
-    return n || nr || nt;
+    return n || nr || nt || piece_searched(row) != NULL;
 }
 
 /* The base row a URL-carried `root`, or one over browser state, is delivered through, or -1. */
@@ -6998,7 +7060,77 @@ int concolic_path_heads(const char *root, void (*cb)(void *ud, const char *src, 
         if (c && c->val) continue;   /* …or one on the getter row the page compared */
         /* A base row's gate is its component's bytes, which its composition answers. */
         found++;
-        cb(ud, g_srcs[i].src, compose_capture(i, NULL, 1, NULL, NULL, NULL));
+        cb(ud, g_srcs[i].src, compose_capture(i, NULL, 0, NULL, NULL, NULL));
+    }
+    return found;
+}
+
+/* What the running path decided of the value `ident`, whose display is `src`, computed from base row `row`. */
+static InputFact input_fact_of(int row, const char *src, const char *ident)
+{
+    InputFact f = { src, input_read_of(src), 0, concolic_value_truth(ident) };
+    const Cons *pin = cons_find(src);
+    const char *read = g_srcs[facet_row(row)].src;
+    const size_t n = strlen(read);
+    ConcolicBound b;
+    char *key;
+
+    /* The getter's own answer, whole or by its length, begins with the delimiter. */
+    if (g_srcs[row].prefix && src[0] == '{' && !strncmp(src + 1, read, n) && src[n + 1] == '}' &&
+        (!src[n + 2] || !strcmp(src + n + 2, ".length")))
+        f.lead = 1;
+    f.not_equal = concolic_excluded(ident, &f.n_not_equal);
+    if (concolic_bound_read(ident, &b)) {
+        f.has_lo = b.has_lo; f.lo_incl = b.lo_incl; f.lo = b.lo;
+        f.has_hi = b.has_hi; f.hi_incl = b.hi_incl; f.hi = b.hi;
+        if (f.read == INPUT_TEXT) f.read = INPUT_NUMBER;   /* §7.2.12 compares it with a Number */
+    }
+    /* A String and the number read of it share a display, and the pin is of one of them. */
+    if (pin && pin->val && (pin->valkind != (signed char)CONCOLIC_LIT_STRING || f.read == INPUT_TEXT)) f.equals = pin->val;
+    key = DOMAIN_KEY("looseeq", ident);
+    if ((pin = cons_find(key)) && pin->nleq && !f.equals) f.equals = pin->leq[0].tok;
+    free(key);
+    return f;
+}
+
+int concolic_path_asks(const char *root, void (*cb)(void *ud, const char *src, const char *text), void *ud)
+{
+    const int own = row_base(root ? root_declared_row(root) : -1);
+    int found = 0;
+
+    DCHECK(cb != NULL, "the texts of a path's other sources were composed for no one to take them");
+    for (int i = 0; i < g_srcs_n; i++) {
+        const SubFacet *ps;
+        const char *src = g_srcs[facet_row(i)].src;
+        InputFact *f;
+        char *text, *read;
+        int n = 0, against = 0;
+
+        if (i == own || !cobase_row(i) || base_faceted(i, NULL) || concolic_src_pinned(src) ||
+            concolic_src_pinned(g_srcs[i].src) || !(ps = pieces_filed(i, &n)))
+            continue;
+        for (int k = 0; k < n; k++) against |= ps[k].holds;
+        if (!against) continue;   /* the visit's own text takes these arms */
+        f = reclaim_malloc((size_t)n * sizeof *f);
+        CHECK(f, "concolic: OOM reading what a path decided of a source");
+        for (int k = 0; k < n; k++) f[k] = input_fact_of(i, ps[k].tok, ps[k].vid);
+        text = input_text_for(f, n, g_srcs[i].prefix);
+        if (!text) {
+            /* Independent tests: an arm the visit's own text takes need not be taken again for the write to be reached. */
+            int m = 0;
+
+            for (int k = 0; k < n; k++) if (ps[k].holds) f[m++] = f[k];
+            if (m < n) text = input_text_for(f, m, g_srcs[i].prefix);
+        }
+        free(f);
+        found++;
+        if (text && *text) {
+            read = shapef("%.*s%s", g_srcs[facet_row(i)].getter && g_srcs[i].prefix ? 1 : 0, &g_srcs[i].prefix, text);
+            CHECK(read, "concolic: OOM spelling a source's text");
+            cb(ud, src, read);
+            free(read);
+        }
+        free(text);
     }
     return found;
 }
@@ -7050,6 +7182,18 @@ int concolic_needs_each(void (*cb)(void *ud, const char *src), void *ud)
 }
 
 typedef struct { void (*cb)(void *ud, const char *kind, const char *name); void *ud; } ConditionsEach;
+/* Whether the running path tested the value whose display is `src` as one computed from an address component. */
+static int piece_of_attacker(const char *src)
+{
+    for (int i = 0; i < g_srcs_n; i++) {
+        int n = 0;
+        const SubFacet *ps = cobase_row(i) ? pieces_filed(i, &n) : NULL;
+
+        for (int k = 0; k < n; k++) if (!strcmp(ps[k].tok, src)) return 1;
+    }
+    return 0;
+}
+
 static void conditions_each_one(const Cons *e, void *ud)
 {
     const ConditionsEach *t = ud;
@@ -7072,7 +7216,8 @@ static void conditions_each_one(const Cons *e, void *ud)
         if (j >= 0 && !g_pres[j].observed && (g_pres[j].absent || concolic_src_delivering(g_pres[j].src))) return;
         name = shape_cat(e->key, " is `", e->val, "`");
         CHECK(name, "concolic: OOM spelling a proof's condition");
-        t->cb(t->ud, j >= 0 && !g_pres[j].observed ? "held-arm" : "unread-arm", name);
+        t->cb(t->ud, j >= 0 && !g_pres[j].observed ? "held-arm" : j < 0 && piece_of_attacker(e->key) ? "input-arm" : "unread-arm",
+              name);
         free(name);
     }
 }
@@ -7083,23 +7228,34 @@ static uint64_t arm_hash(uint64_t h, const char *s)
     do h = (h ^ (unsigned char)*s) * 1099511628211ull; while (*s++);
     return h;
 }
+typedef struct { const char *src; uint64_t sum; } ArmsDigest;
+/* The digest of the decision `text` (concolic_event_normal), 0 for one over another event than the digest's own. */
+static uint64_t arm_text_hash(const ArmsDigest *d, const char *text)
+{
+    char *own = concolic_event_normal(text, d->src);
+    uint64_t h = own ? arm_hash(14695981039346656037ull, own) : 0;
+
+    free(own);
+    return h;
+}
 static void attacker_arm_one(const Cons *e, void *ud)
 {
-    uint64_t *sum = ud;
+    ArmsDigest *d = ud;
+    uint64_t h;
 
     /* A sum over the entries, since two paths may have come to the same decisions in another order. */
-    if (e->adec && e->adec_over & CONCOLIC_OVER_ATTACKER)
-        *sum += arm_hash(arm_hash(14695981039346656037ull, e->adec) ^ (uint64_t)(e->adec_arm ^ e->adec_neg), "arm");
-    if (e->val && pre_row(e->key, strlen(e->key)) < 0)
-        *sum += arm_hash(arm_hash(arm_hash(14695981039346656037ull, e->key), e->val) ^ (uint64_t)e->valkind, "pin");
+    if (e->adec && e->adec_over & CONCOLIC_OVER_ATTACKER && (h = arm_text_hash(d, e->adec)))
+        d->sum += arm_hash(h ^ (uint64_t)(e->adec_arm ^ e->adec_neg), "arm");
+    if (e->val && pre_row(e->key, strlen(e->key)) < 0 && (h = arm_text_hash(d, e->key)))
+        d->sum += arm_hash(arm_hash(h, e->val) ^ (uint64_t)e->valkind, "pin");
 }
 
-uint64_t concolic_attacker_arms(void)
+uint64_t concolic_attacker_arms(const char *src)
 {
-    uint64_t sum = 0;
+    ArmsDigest d = { src, 0 };
 
-    cons_each(attacker_arm_one, &sum);
-    return sum;
+    cons_each(attacker_arm_one, &d);
+    return d.sum;
 }
 
 void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud)
@@ -7702,9 +7858,10 @@ static int example_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
 }
 
 /* Records that a define wrote the object example's member `atom` in place: a read of it is then the page's
-   value in every world, not the source's. The record has a null prototype, so its own defines reach no page
+   value in every world, not the source's. `was` is JS_TRUE, or for a `length` a write past the end raised the unknown length
+   that stood before (length_raised). The record has a null prototype, so its own defines reach no page
    code (core/idl_slots.h states the rule). */
-static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
+static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom, JSValueConst was)
 {
     JSValue rec = example_written_record(ctx, ex);
 
@@ -7715,7 +7872,7 @@ static void example_note_written(JSContext *ctx, JSValueConst ex, JSAtom atom)
                                      JS_PROP_CONFIGURABLE | JS_PROP_WRITABLE) == 1,
               "concolic: an example refused its in-place record, which a private key's define cannot do but on OOM");
     }
-    CHECK(JS_DefinePropertyValue(ctx, rec, atom, JS_TRUE, JS_PROP_C_W_E) == 1,
+    CHECK(JS_DefinePropertyValue(ctx, rec, atom, JS_DupValue(ctx, was), JS_PROP_C_W_E) == 1,
           "concolic: OOM noting a member written in place");
     JS_FreeValue(ctx, rec);
 }
@@ -8067,6 +8224,44 @@ const char *concolic_source_identity(const char *src)
     return g_members[m].name;
 }
 
+/* What a cut display holds before its digest (shape_cut): U+2026 HORIZONTAL ELLIPSIS, then a brace no other display opens so. */
+#define SHAPE_CUT_MARK "\xe2\x80\xa6{#"
+
+/* The row of the event `src` is delivered by, or -1 for a source that is none. */
+static int event_row(const char *src)
+{
+    int row = src_row(src, strlen(src)), m;
+
+    if (row < 0 && (m = member_row_of(src)) >= 0) row = src_row(g_members[m].root, strlen(g_members[m].root));
+    while (row >= 0 && !g_srcs[row].event && g_srcs[row].parent) row = src_row(g_srcs[row].parent, strlen(g_srcs[row].parent));
+    return row >= 0 && g_srcs[row].event ? row : -1;
+}
+
+char *concolic_event_normal(const char *text, const char *src)
+{
+    const int row = event_row(src);
+    const char *own = row >= 0 ? g_srcs[row].src : NULL, *event = row >= 0 ? g_srcs[row].event : NULL, *cut;
+    size_t common = 0, on = own ? strlen(own) : 0, en = own ? strlen(event) : 0, n = 0;
+    char *out;
+
+    if (!own) { out = reclaim_strdup(text); CHECK(out, "concolic: OOM spelling an event's display"); return out; }
+    while (own[common] && own[common] == event[common]) common++;
+    while (common && own[common - 1] != ':') common--;   /* what every event of the sequence begins with */
+    DCHECKF(common > 0, "the event `%s` and its sequence `%s` begin with no name of their own", own, event);
+    out = reclaim_malloc(strlen(text) * (en > on ? en : on) / on + en + 1);
+    CHECK(out, "concolic: OOM spelling an event's display");
+    cut = strstr(text, SHAPE_CUT_MARK);
+    while (*text && text != cut) {
+        if (strncmp(text, own, common)) { out[n++] = *text++; continue; }
+        if (strncmp(text, own, on)) { free(out); return NULL; }
+        memcpy(out + n, event, en);
+        n += en;
+        text += on;
+    }
+    out[n] = 0;
+    return out;
+}
+
 /* The injection identities of the lists unknown Strings were split into, each in concolic_source_sequence's spelling, once:
    agent state, released with it. */
 static char **g_lists;
@@ -8232,6 +8427,58 @@ static int primitive_chain_member(JSContext *ctx, JSValueConst v, JSAtom atom, J
     return 0;
 }
 
+/* Whether the running path decided that the unknown length `ident` is over `k - 1`: 1 it is, 0 it is not, -1 undecided. A walk
+   asks one position after the other (quickjs-step-request-length.inc.h), so its answers are 1s and then a 0. */
+static int length_reaches(const char *ident, uint32_t k)
+{
+    uint32_t lo = 0, hi = k;
+    ConcolicBound b;
+
+    while (lo < hi) {
+        const uint32_t at = hi == k ? k - 1 : lo + (hi - lo) / 2;
+        char op[48], *key;
+        int longer;
+
+        snprintf(op, sizeof op, "LengthOfArrayLike>%u", at);
+        key = solver_outcome_key_of(ident, op, 1);
+        longer = key ? concolic_branch_decided(key) : -1;
+        free(key);
+        if (longer == 0) return 0;
+        if (longer > 0 && at == k - 1) return 1;
+        if (longer > 0) lo = at + 1;
+        else hi = at;
+    }
+    if (!concolic_bound_read(ident, &b)) return -1;
+    if (b.has_lo && (b.lo_incl ? b.lo >= k : b.lo >= (double)k - 1)) return 1;
+    return b.has_hi && (b.hi_incl ? b.hi < k : b.hi <= k) ? 0 : -1;
+}
+
+/* A read of the unknown list `c`'s `length` once a define past the end raised it (ECMAScript §10.4.2.1 [[DefineOwnProperty]]
+   ( propertyKey, propertyDesc ) step 2.k): the larger of `was`, the unknown length before, and `k`, one past the highest such
+   define. What the path decided of `was` answers which, else the larger is an unknown of its own. */
+static JSValue length_raised(JSContext *ctx, const Concolic *c, JSValueConst was, uint32_t k)
+{
+    const Concolic *w = JS_GetConcolicRecord(was);
+    const int reaches = w->ident ? length_reaches(w->ident, k) : -1;
+    char num[16], *shape, *ident;
+    const char *f[2] = { w->ident, num };
+
+    DCHECK(k > 0, "a define past the end of a list left it empty");
+    if (reaches == 1) return JS_DupValue(ctx, was);
+    if (reaches == 0) return JS_NewUint32(ctx, k);
+    snprintf(num, sizeof num, "%u", k);
+    shape = shape_cat("Math.max(", w->shape, ", ", num, ")");
+    ident = concolic_ident_compose("length raised to", f, 2);
+    if (!w->ident) nameless_carry(w);
+    {
+        JSValue r = concolic_alloc(ctx, shape, shape, c->root, c->root_whose, ident, JS_NewUint32(ctx, k));
+
+        free(shape);
+        return r;
+    }
+}
+static int array_example_length(JSContext *ctx, JSValueConst ex, uint32_t *len);
+
 static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom, JSValueConst receiver) {
     (void)receiver;
     Concolic *c = JS_GetConcolicRecord(obj);
@@ -8252,6 +8499,18 @@ static JSValue concolic_exotic_get(JSContext *ctx, JSValueConst obj, JSAtom atom
             DCHECK(held && !(wflags & JS_PROP_GETSET),
                    "a member noted as written in place is not a data property of the example — the note is made "
                    "only after the example's own define accepted a value for it, and it is never deleted");
+            {
+                JSValue rec = example_written_record(ctx, wex), was = JS_GetProperty(ctx, rec, atom);
+                uint32_t k;
+
+                JS_FreeValue(ctx, rec);
+                if (concolic_is(was)) {
+                    JS_FreeValue(ctx, wv);
+                    (void)array_example_length(ctx, wex, &k);
+                    wv = length_raised(ctx, c, was, k);
+                }
+                JS_FreeValue(ctx, was);
+            }
             JS_FreeValue(ctx, wex);
             return wv;
         }
@@ -12897,7 +13156,7 @@ static int array_set_length_over_record(JSContext *ctx, JSValueConst obj, JSValu
         CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
         r = JS_DefineProperty(ctx, ex, length, JS_NewUint32(ctx, new_len), JS_UNDEFINED, JS_UNDEFINED, flags);
         if (r > 0)
-            example_note_written(ctx, ex, length);
+            example_note_written(ctx, ex, length, JS_TRUE);
         JS_FreeAtom(ctx, length);
         return r;
     }
@@ -12938,7 +13197,7 @@ static int array_set_length_over_record(JSContext *ctx, JSValueConst obj, JSValu
     array_example_length_put(ctx, ex, has_stop ? stop + 1 : new_len, !new_writable);
     length = JS_NewAtom(ctx, "length");
     CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
-    example_note_written(ctx, ex, length);
+    example_note_written(ctx, ex, length, JS_TRUE);
     JS_FreeAtom(ctx, length);
     return has_stop ? JS_RefuseOrThrowTypeError(ctx, flags, "array element is not configurable") : 1;
 }
@@ -12965,8 +13224,19 @@ static int define_absent_member(JSContext *ctx, const Concolic *c, JSValueConst 
         return JS_RefuseOrThrowTypeError(ctx, flags, "array length is not writable");
     }
     r = JS_DefineProperty(ctx, obj, prop, val, getter, setter, flags | JS_PROP_NO_EXOTIC);     /* steps 2.i-j */
-    if (r > 0 && idx >= len)
-        array_example_length_put(ctx, ex, idx + 1, 0);                        /* step 2.k */
+    if (r > 0 && idx >= len) {                                                /* step 2.k */
+        JSAtom length = JS_NewAtom(ctx, "length");
+
+        CHECK(length != JS_ATOM_NULL, "concolic: OOM naming `length`");
+        if (!example_written(ctx, ex, length)) {
+            JSValue was = concolic_exotic_get(ctx, obj, length, obj);
+
+            if (concolic_is(was)) example_note_written(ctx, ex, length, was);
+            JS_FreeValue(ctx, was);
+        }
+        JS_FreeAtom(ctx, length);
+        array_example_length_put(ctx, ex, idx + 1, 0);
+    }
     JS_FreeValue(ctx, ex);
     return r;
 }
@@ -13031,7 +13301,7 @@ static int concolic_exotic_define_own(JSContext *ctx, JSValueConst obj, JSAtom p
         JS_FreeValue(ctx, cur.value);
         ret = JS_DefineProperty(ctx, ex, prop, val, getter, setter, flags);
         if (ret > 0 && (flags & JS_PROP_HAS_VALUE))
-            example_note_written(ctx, ex, prop);
+            example_note_written(ctx, ex, prop, JS_TRUE);
         JS_FreeValue(ctx, ex);
         return ret;
     }
@@ -13353,7 +13623,7 @@ static char *shape_cut(const char *lead, const uint8_t *d)
     out = reclaim_malloc(head + 5 + 32 + 2);
     if (!out) return NULL;
     memcpy(out, lead, head);
-    memcpy(out + head, "\xe2\x80\xa6{#", 5);   /* U+2026 HORIZONTAL ELLIPSIS, then the braced digest */
+    memcpy(out + head, SHAPE_CUT_MARK, 5);
     for (i = 0; i < 16; i++) {
         out[head + 5 + 2 * i] = HEX[d[i] >> 4];
         out[head + 5 + 2 * i + 1] = HEX[d[i] & 15];
