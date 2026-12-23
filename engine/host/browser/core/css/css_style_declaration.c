@@ -5214,6 +5214,107 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     return s;
 }
 
+/* Whether a declaration of `name` reaches ink alone: no layout question (core/layout/layout_question.h) and nothing a
+   layout job records reads its computed value. */
+static bool cssd_ink_property(const char *name)
+{
+    static const char *const INK[] = {
+        "accent-color", "background-attachment", "background-clip", "background-color", "background-image",
+        "background-origin", "background-position", "background-repeat", "background-size", "border-bottom-color",
+        "border-bottom-left-radius", "border-bottom-right-radius", "border-left-color", "border-right-color",
+        "border-top-color", "border-top-left-radius", "border-top-right-radius", "box-shadow", "caret-color", "color",
+        "cursor", "fill", "fill-opacity", "fill-rule", "image-rendering", "mask-clip", "mask-composite", "mask-image",
+        "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "opacity", "outline-color", "outline-offset",
+        "outline-style", "outline-width", "pointer-events", "stop-color", "stop-opacity", "stroke-linecap",
+        "stroke-linejoin", "stroke-opacity", "text-decoration-color", "text-decoration-line", "text-decoration-style",
+        "text-shadow", "transition-behavior", "transition-delay", "transition-duration", "transition-property",
+        "transition-timing-function", "user-select",
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof INK / sizeof INK[0]; i++)
+        if (strcmp(INK[i], name) == 0) return true;
+    return false;
+}
+
+/* What the declarations of rule `rule` of `view`, parsed as `p`, reach. */
+static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule)
+{
+    const CssomExactDeclarations *sd = view->decls != NULL ? view->decls[rule] : NULL;
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    CssdBlock *k;
+    unsigned j;
+
+    if (sd != NULL) {
+        for (j = 0; j < sd->n; j++) {
+            if (sd->value[j] == NULL) continue;
+            if (!cssd_ink_property(sd->name[j])) return CSSOM_STATE_LAYOUT;
+            effect = CSSOM_STATE_INK;
+        }
+        return effect;
+    }
+    k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
+    for (j = 0; j < k->d.n && effect != CSSOM_STATE_LAYOUT; j++)
+        effect = cssd_ink_property(k->d.v[j].name) ? CSSOM_STATE_INK : CSSOM_STATE_LAYOUT;
+    css_matched_block_unref(&k->shared);
+    return effect;
+}
+
+/* The same for one sheet. A sheet the flow's path never paid to parse was asked by no match, so nothing was resolved
+   against it; its rules are unread and may reach anything. */
+static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, const CssAuthorSheet *sheet,
+                                                RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssdSheetParse scratch = { 0 };
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const RuleFeature *f;
+    const CssdSheetParse *p;
+    uint32_t nf, i;
+    bool parked;
+    size_t j;
+
+    if (sheet->len == 0) return CSSOM_STATE_NONE;
+    if (flow_running_paid(FLOW_PAID_SHEET_UNITS, css_sheet_content_short(&sheet->digest), sheet->len) == 0)
+        return CSSOM_STATE_LAYOUT;
+    p = cssd_sheet_parsed(css_author_sheets_count(sheets), sheet->view.text, sheet->len, &sheet->digest, false, &parked,
+                          &scratch);
+    if (p->rules != NULL) {
+        f = rule_set_features(p->set, state, &nf);
+        for (i = 0; i < nf && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached;
+
+            for (j = 0; j < n && !rule_feature_admits(&f[i], el[j]); j++) {}
+            if (j == n || f[i].rule >= sheet->view.n) continue;
+            reached = cssd_rule_effect(p, &sheet->view, f[i].rule);
+            if (reached > effect) effect = reached;
+        }
+    }
+    if (p == &scratch) cssd_sheet_parse_drop(&scratch);
+    return effect;
+}
+
+CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const lxb_dom_node_t *root;
+    size_t r;
+    uint32_t i;
+
+    css_computed_style_require_record();
+    thread_work_residency_begin();
+    for (r = 0; effect != CSSOM_STATE_LAYOUT && (root = css_cascade_pass_author_paid_at(r)) != NULL; r++) {
+        const CssAuthorSheets *sheets = cssd_author_sheets((lxb_dom_node_t *)root, false);
+
+        for (i = 0; i < css_author_sheets_count(sheets) && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached = cssd_sheet_state_effect(sheets, css_author_sheets_at(sheets, i), state, el, n);
+
+            if (reached > effect) effect = reached;
+        }
+    }
+    thread_work_residency_end();
+    return effect;
+}
+
 CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
 {
     CssAuthorSheets *sheets;
