@@ -17955,7 +17955,9 @@ static void engine_park_close(JSContext *ctx)
  *   and a peer's message already turned into a task goes back onto its delivery queue, the one queue a park writes.
  *   Then the questions this instance was asked and has not answered are handed back: a token is the zone's name for
  *   a flow suspended in another instance and does not outlive the zone session, so it may not enter a recipe.
- * PARK_WRITES: the document, a quantum of its bytes a step. */
+ * PARK_WRITES: the document, a quantum of its bytes a step, each member's state given back once it is written
+ *   (engine_park_give_back): the park is asked for when memory is short, and what the next member's write needs is
+ *   what the last one held. */
 static bool engine_park_step(JSContext *ctx)
 {
     const int64_t from = g_residency_work, budget = quantum_slice_work();
@@ -18462,6 +18464,8 @@ static int engine_park_move(void) {
    allocation past the block is answered as the block was formed. The block's moves are no exit of the edge's asks,
    so they are counted apart (`parkMovedStubs`, `parkMovedSegs`). */
 static long g_park_funded, g_park_unfunded, g_park_moved_stubs, g_park_moved_segs;
+/* The written members a park made stubs of (`parkGivenBack`), no sale. */
+static long g_park_given_back;
 static int g_reclaim_park;
 int engine_park_fund_begin(void) {
     int funded = engine_sale_reserve_give(), moved = 0;
@@ -18486,6 +18490,24 @@ void engine_park_fund_end(int funded) {
     g_reclaim_park = 0;
     engine_sale_reserve_size(funded);
     engine_sale_reserve_settle();
+}
+
+void engine_park_give_back(Flow *f) {
+    JSContext *ctx = g_sess_ctx;
+    JSRuntime *rt = JS_GetRuntime(ctx);
+    JSValue stand_ins;
+
+    DCHECK(engine_parking() && f->paged && !g_reclaim_park,
+           "a member's state was given back outside a park, before its record was written, or inside another's write");
+    if (flow_cold(f)) return;
+    JS_GCResidencyBegin(rt);
+    flow_sale_begin(f);
+    stand_ins = pending_stand_ins_take(&f->pending, f->trail_seen);
+    flow_release_bulk(ctx, f);
+    JS_GCOwe(rt);
+    flow_sale_end(f, stand_ins);
+    JS_GCResidencyEnd(rt);
+    g_park_given_back++;
 }
 
 void engine_park_fund_census(long *funded, long *unfunded) {
@@ -21957,6 +21979,7 @@ void engine_frontier_census(EngineFrontierCensus *out)
     out->paged_park_spent   = g_reclaim_park_spent;
     out->park_moved_stubs   = g_park_moved_stubs;
     out->park_moved_segs    = g_park_moved_segs;
+    out->park_given_back    = g_park_given_back;
     out->park_shed_stubs    = g_park_shed_stubs;
     out->paged_shed         = g_reclaim_shed;
     out->paged_sales        = g_reclaim_sales;
@@ -22048,13 +22071,15 @@ void engine_frontier_census(EngineFrontierCensus *out)
        return is. */
     DCHECKF((long)flow_cold_count() + (long)flow_cold_departed() + out->restored + flow_rebuilt_count() +
                     flow_resume_stub_rebuilt_count() + flow_restore_stub_installed_count() ==
-                out->sold + flow_resume_stub_count() + flow_restore_stub_count(),
+                out->sold + out->park_given_back + flow_resume_stub_count() + flow_restore_stub_count(),
             "the stubs standing (%d), departed (%lld), restored (%ld), rebuilt (%ld), resumed stubs rebuilt (%ld) "
-            "and restoring stubs installed (%ld) do not account for the members sold (%ld) and the resumed (%ld) and "
+            "and restoring stubs installed (%ld) do not account for the members sold (%ld), given back by a park (%ld) "
+            "and the resumed (%ld) and "
             "restoring (%ld) stubs entered — a stub left the registry without flow_remove, or a member went cold "
-            "outside engine_sale_release, flow_resume_stub and flow_restore_stub",
+            "outside engine_sale_release, engine_park_give_back, flow_resume_stub and flow_restore_stub",
             flow_cold_count(), (long long)flow_cold_departed(), out->restored, flow_rebuilt_count(),
             flow_resume_stub_rebuilt_count(), flow_restore_stub_installed_count(), out->sold,
+            out->park_given_back,
             flow_resume_stub_count(), flow_restore_stub_count());
     /* And the two totals partition the frontier's departures, one level up: without this, the frontier's departure
        count and this file's retirement totals are three numbers in two censuses with no identity between them, and

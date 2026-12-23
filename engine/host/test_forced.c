@@ -2639,6 +2639,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/pseudoanim.h"
 #include "fixture/keyframeeffect.h"
 #include "fixture/gridtight.h"
+#include "fixture/varspace.h"
 #include "fixture/gridlisting.h"
 #include "fixture/escapedname.h"
 #include "fixture/tightvalues.h"
@@ -3572,6 +3573,7 @@ TF_DOCS[] = {
     { "pseudoanim", HTML_PSEUDOANIM },
     { "keyframeeffect", HTML_KEYFRAMEEFFECT },
     { "gridtight", HTML_GRIDTIGHT },
+    { "varspace", HTML_VARSPACE },
     { "gridlisting", HTML_GRIDLISTING },
     { "escapedname", HTML_ESCAPEDNAME },
     { "tightvalues", HTML_TIGHTVALUES },

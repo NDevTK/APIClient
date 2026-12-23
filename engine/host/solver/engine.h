@@ -655,6 +655,9 @@ void engine_request_park(void);
 int  engine_park_fund_begin(void);
 void engine_park_fund_end(int funded);
 void engine_park_fund_census(long *funded, long *unfunded);
+/* Makes `f`, whose record the open park has written, an unwritten stub: its frames, heap and document deltas, pins and
+   queued tasks are freed, and what the park's end still reads of it (its path, its trail, its messages) stays. */
+void engine_park_give_back(struct Flow *f);
 /* Sell the frontier's lowest-value flow as the RAM floor's reclaim does (engine_reclaim_tail), for an allocation
    made between steps: the host's result composition, which walks the frontier and so runs with the safepoint
    closed. The caller holds no position in the frontier. Returns 1 if a flow was sold, so the caller retries, and 0
@@ -1740,6 +1743,7 @@ typedef struct {
     /* The moves a park's funding made to form its block (engine_park_fund_begin), no exit of the asks: written
        stubs' bytes and frozen segments moved to the disk tier. */
     long park_moved_stubs, park_moved_segs;
+    long park_given_back;    /* members a park wrote and made stubs of (engine_park_give_back) */
     long park_shed_stubs;     /* written stubs whose snapshot the stop's park shed before its walk, in `snaps_shed` */
     long sale_unfunded;       /* sales that found no reserve held and ran without their census */
     /* Each sale's one outcome (engine.c), summing to `sold`: written for an in-session restore, or waiting for

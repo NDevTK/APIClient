@@ -8,15 +8,15 @@
  *
  * Out of gamut is preserved, not mapped: §11.2 gamut maps only "if dest is a physical output color space", and
  * a computed or used colour is a value, so each transfer function is extended over the real line and no
- * component is clipped. A serialization that needs a range clips there.
- *
- * Named residual. Not covered: three differences of Chrome 159.0.8154.112 from §11 and §16.5, which it follows here: its sRGB
- * and Oklab matrices (red is `lab(54.29 80.8198 69.8997)`), a hue powerless where a conversion into lch or oklch leaves a
- * chroma up to 0.02, and in no other case, and components written with six significant digits. Next diff builds: Chromium's
- * matrices over its D50 pivot, that threshold and that number form. Absence shows as: a relative colour or a color-mix() of a
- * grey reading back other digits than Chrome's, or a different hue. */
+ * component is clipped. A serialization that needs a range clips there. */
 #ifndef ENGINE_HOST_BROWSER_CORE_CSS_CSS_COLOR_CONVERT_H
 #define ENGINE_HOST_BROWSER_CORE_CSS_CSS_COLOR_CONVERT_H
+
+/* Named residual. Not covered: three differences of Chrome 159.0.8154.112 from §11 and §16.5, which it follows here: its sRGB
+   and Oklab matrices (red is `lab(54.29 80.8198 69.8997)`), a hue powerless where a conversion into lch or oklch leaves a
+   chroma up to 0.02, and in no other case, and components written with six significant digits. Next diff builds: Chromium's
+   matrices over its D50 pivot, that threshold and that number form. Absence shows as: a relative colour or a color-mix() of a
+   grey reading back other digits than Chrome's, or a different hue. */
 
 /* Every colour space a CssColor can be in. The first nine are §10's predefined spaces (`xyz` and `xyz-d65` are
    one space: §10.9 gives both the D65 white). The rest are §13.3's `<color-space>` members that are not
