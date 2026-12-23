@@ -2660,6 +2660,13 @@ static CssPx uv_grid_item_automatic_min(lxb_dom_element_t *el, lxb_dom_element_t
 
                 m = used_value_block_level_content_px(el, true);
                 sizing_context_leave(grid, outer);
+                /* "further clamped to less than or equal to the stretch fit into the grid area's maximum size". */
+                if (grid_item_area_fixed_max(grid, el, true, &mx)) {
+                    mx = css_px_sub(mx, css_px_add(uv_surround_total(uv_surround(el, true)),
+                                                   css_px_add(used_value_px(el, "margin-top"),
+                                                              used_value_px(el, "margin-bottom"))));
+                    m = css_px_min(m, css_px_max(mx, css_px(0.0)));
+                }
             }
             else m = grid_item_content_size_suggestion_inline(grid, el);
         }
