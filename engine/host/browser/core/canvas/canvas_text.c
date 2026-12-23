@@ -30,7 +30,7 @@
 struct CanvasTextGlyph {
     FontId face;
     uint16_t      glyph;
-    bool          bold;
+    FontSynthesis synthesis;
     double        x, y;   /* the pen position, y down */
 };
 
@@ -265,7 +265,7 @@ typedef struct {
     UBiDiLevel    level;
     UScriptCode   script;
     FontId face;
-    bool          bold;
+    FontSynthesis synthesis;
     double        width;
     HarfBuzzGlyph *glyphs;
     size_t        nglyphs;
@@ -315,19 +315,19 @@ static CtRun *ct_runs(const FontFallbackList *faces, const uint32_t *cps, const 
     while (!run_segmenter_done(&s, n)) run_segmenter_step(&s, cps, n, scripts);
     *nruns = 0;
     for (i = 0; i < n; i++) {
-        bool bold = false;
+        FontSynthesis synthesis = { false, false };
         FontId face = r != NULL && ct_extends(cps[i]) ? r->face
-                                                             : font_matching_font_for_character(faces, cps[i], &bold);
+                                                             : font_matching_font_for_character(faces, cps[i], &synthesis);
 
-        if (r != NULL && ct_extends(cps[i])) bold = r->bold;
-        if (r == NULL || r->level != levels[i] || r->script != scripts[i] || r->face != face || r->bold != bold) {
+        if (r != NULL && ct_extends(cps[i])) synthesis = r->synthesis;
+        if (r == NULL || r->level != levels[i] || r->script != scripts[i] || r->face != face || !font_synthesis_same(r->synthesis, synthesis)) {
             if (*nruns == cap) {
                 cap = cap ? cap * 2 : 4;
                 v = lexbor_realloc(v, sizeof *v * cap);
                 CHECK(v != NULL, "a canvas's text's runs could not be allocated");
             }
             r = &v[(*nruns)++];
-            *r = (CtRun){ i, i, levels[i], scripts[i], face, bold, 0, NULL, 0 };
+            *r = (CtRun){ i, i, levels[i], scripts[i], face, synthesis, 0, NULL, 0 };
         }
         r->hi = i + 1;
     }
@@ -419,7 +419,7 @@ static void ct_bound(CanvasTextMetrics *m, const CanvasTextGlyph *g, double size
     RasterPath p;
 
     raster_path_init(&p);
-    font_metrics_glyph_outline(g->face, g->glyph, size, 0, 0, g->bold, &p);
+    font_metrics_glyph_outline(g->face, g->glyph, size, 0, 0, g->synthesis, &p);
     if (raster_path_tight_bounds(&p, b)) {
         double x0 = g->x + floor(b[0]), x1 = g->x + ceil(b[2]), up = -(g->y + floor(b[1])), down = g->y + ceil(b[3]);
 
@@ -454,7 +454,7 @@ static void ct_place(CanvasText *t, CtRun *runs, size_t nruns, bool *any)
             /* The shaper answers an odd level's glyphs in logical order. */
             const HarfBuzzGlyph *g = &r->glyphs[r->level & 1 ? r->nglyphs - 1 - k : k];
 
-            t->v[t->n] = (CanvasTextGlyph){ r->face, g->glyph, r->bold, x + g->x_offset / 65536.0, -g->y_offset / 65536.0 };
+            t->v[t->n] = (CanvasTextGlyph){ r->face, g->glyph, r->synthesis, x + g->x_offset / 65536.0, -g->y_offset / 65536.0 };
             ct_bound(&t->metrics, &t->v[t->n++], t->size, any);
             x += g->x_advance / 65536.0;
         }
@@ -488,7 +488,8 @@ void canvas_text_prepare(JSContext *ctx, const CanvasState *s, const char *text,
           "a drawing state's font is no `font` value");
     JS_FreeCString(ctx, font);
     out->size = strtod(size, NULL);
-    font_matching_resolve(family, NULL, 0, fmin(fmax(cf_weight(weight), 1), 1000), &faces);
+    font_matching_resolve(family, NULL, 0, fmin(fmax(cf_weight(weight), 1), 1000), css_font_style_slope(style),
+                          &faces);
     if (s->direction != CANVAS_DIRECTION_INHERIT) rtl = s->direction == CANVAS_DIRECTION_RTL;
     cps = ct_code_points(text, len, &n);
     css_font_selector_context_faces(ctx, family, weight, style, width, out->size, cps, n, &faces);
@@ -544,7 +545,7 @@ void canvas_text_outline(const CanvasText *t, double x, double y, double squeeze
 
     raster_path_init(&p);
     for (i = 0; t->size > 0 && i < t->n; i++)
-        font_metrics_glyph_outline(t->v[i].face, t->v[i].glyph, t->size, t->v[i].x, t->v[i].y, t->v[i].bold, &p);
+        font_metrics_glyph_outline(t->v[i].face, t->v[i].glyph, t->size, t->v[i].x, t->v[i].y, t->v[i].synthesis, &p);
     raster_path_append_mapped(out, p.v, p.n, place);
     raster_path_free(&p);
 }

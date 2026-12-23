@@ -118,7 +118,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "font-stretch", CSS_CONSUMER_FONT, NULL, true },
     { "font-style", CSS_CONSUMER_FONT, NULL, true },
     { "font-synthesis-small-caps", CSS_CONSUMER_LAYOUT, NULL, true },
-    { "font-synthesis-style", CSS_CONSUMER_NONE_YET, NULL, true },
+    { "font-synthesis-style", CSS_CONSUMER_FONT, NULL, true },
     { "font-synthesis-weight", CSS_CONSUMER_FONT, NULL, true },
     { "font-variant-alternates", CSS_CONSUMER_NONE_YET, NULL, true },
     { "font-variant-caps", CSS_CONSUMER_LAYOUT, NULL, true },

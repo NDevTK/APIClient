@@ -1850,7 +1850,7 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
     mark.kind = DISPLAY_MARK_GLYPH;
     mark.glyph.glyph = g->glyph;
     mark.glyph.face = g->face;
-    mark.glyph.synthetic_bold = g->synthetic_bold;
+    mark.glyph.synthesis = g->synthesis;
     mark.glyph.origin_x = display_px_sum(origin_x, g->origin_x);
     mark.glyph.origin_y = display_px_sum(origin_y, g->baseline_y);
     mark.glyph.em = display_px(g->font_size);

@@ -18,6 +18,15 @@ typedef uint32_t FontId;
 #define FONT_ID_NONE UINT32_MAX
 
 bool font_data_is_installed(FontId f);
+/* How Chrome draws a face that lacks what the element asks for (Blink's FontPlatformData synthetic_bold and
+   synthetic_italic): thickened, slanted by a quarter of the height, or both. Neither moves an advance. */
+typedef struct {
+    bool bold, italic;
+} FontSynthesis;
+#define FONT_SYNTHETIC_SLANT 0.25
+
+static inline bool font_synthesis_same(FontSynthesis a, FontSynthesis b) { return a.bold == b.bold && a.italic == b.italic; }
+
 /* The face's OpenType tables, and its immutable HarfBuzz font at its default scale (unitsPerEm). */
 const OpenTypeMetrics *font_data_metrics(FontId f);
 hb_font_t *font_data_harfbuzz(FontId f);
