@@ -15479,8 +15479,9 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    scripts that will execute when the document has finished parsing has its ready to be
                    parser-executed set to true …", once per such row. §8.1.7.3's spin stops the parser's task and
                    queues a new one to continue, so the row's arrival is re-minted, and a rendering task whose frame
-                   is already due on the clock arrived first: it is queued ahead of the re-mint, and the arrival
-                   comparison runs it before the row. A frame still ahead belongs after the continuation.
+                   is due and goes ahead of a runnable task (core/rendering/rendering.c's RENDERING_STARVED_MS) is
+                   queued ahead of the re-mint, so the arrival comparison runs it before the row. Any other frame
+                   belongs after the continuation.
                    Named residual. Not covered: a timer already due at the spin, and §13.2.6.4.8's spin for a
                    parser-blocking script that is ready. Next diff builds: the timer source asked at the spin
                    through the same due-only rule. How its absence would show: a `setTimeout(f, 0)` from a

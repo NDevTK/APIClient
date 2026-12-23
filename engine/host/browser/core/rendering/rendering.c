@@ -55,6 +55,13 @@
 #define RENDERING_REFRESH_HZ 60.0
 #define RENDERING_FRAME_MS   (1000.0 / RENDERING_REFRESH_HZ)
 
+/* How long after an update ended a rendering task goes ahead of another runnable task (HTML §8.1.7.3 Processing model
+   step 2.1 leaves the choice to the user agent). Blink's kDefaultRenderingStarvationThreshold
+   (platform/scheduler/main_thread/main_thread_scheduler_impl.h), below which its main-frame task has a normal
+   priority. Chrome 158.0.8127.88, twelve ready `defer` scripts of 30 ms under a requestAnimationFrame loop: one frame
+   per three or four scripts, never one per script. */
+#define RENDERING_STARVED_MS 100.0
+
 /* §8.1.7.1's LAST RENDER OPPORTUNITY TIME LIVES WITH THE CLOCK IT IS A MOMENT ON — core/timing/event_loop.c.
    It belongs to the event LOOP, which is the agent's, and this file used to say exactly that while holding it
    in a `static double` "rather than in the heap: it is not a document's state and no flow owns it, exactly as
@@ -1425,6 +1432,7 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
                 "ran %lld units of it — the frame-vs-arrival race takes such a frame as commuting with an "
                 "arrival (clause 2: the frame queues no page code), so the step that ran it belongs in that "
                 "predicate", (long long)(engine_framed_coord() - s->quiet_framed));
+        event_loop_rendering_ended(ctx);
         return JS_STEP_DONE;
     }
     docctx = doc_realm(ctx, s);
@@ -1487,7 +1495,9 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
         free(u);
     }
     s->i++;
-    return s->i >= s->ndocs ? JS_STEP_DONE : JS_STEP_YIELD;
+    if (s->i < s->ndocs) return JS_STEP_YIELD;
+    event_loop_rendering_ended(ctx);
+    return JS_STEP_DONE;
 }
 
 static const JSTrampStepDef js_update_rendering_def = {
@@ -1568,6 +1578,24 @@ static JSValue rendering_next_frame(JSContext *ctx, JSValueConst now)
     return next;
 }
 
+/* Whether a rendering task goes ahead of a runnable one at `now`: no opportunity has been taken yet, or the last update
+   ended RENDERING_STARVED_MS ago. */
+static bool rendering_starved(JSContext *ctx, JSValueConst now)
+{
+    JSValue end, ms, at;
+    bool starved;
+
+    if (event_loop_render_opportunities(ctx) == 0) return true;
+    end = event_loop_last_rendering_end(ctx);
+    ms = JS_NewFloat64(ctx, RENDERING_STARVED_MS);
+    at = event_loop_moment_plus(ctx, end, ms);
+    starved = !event_loop_before(ctx, now, at);
+    JS_FreeValue(ctx, at);
+    JS_FreeValue(ctx, ms);
+    JS_FreeValue(ctx, end);
+    return starved;
+}
+
 /* The frame at `next` against the arrivals still to come, the race the in-parallel step's move asks: forked, or,
    where its two orders are one outcome (event_loop_race_commutes), ordered with no fork. This merges nothing:
    where the orders cannot differ there is no fork to merge. */
@@ -1604,10 +1632,10 @@ int rendering_run_opportunity(JSContext *ctx, bool due_only)
     }
     now = event_loop_now(ctx);
     next = rendering_next_frame(ctx, now);
-    /* A SPIN'S ASK: the continuation it waits for is runnable now, so a frame whose moment is still ahead
-       arrives after it and is not this boundary's. Where the clamp fired, `next` is `now` and this costs no
-       predicate. */
-    if (due_only && event_loop_before(ctx, now, next)) {
+    /* A spin's ask: the continuation it waits for is runnable now, so a frame whose moment is still ahead, or that is
+       due while rendering is not yet starved, arrives after it. Where the clamp fired, `next` is `now` and the first
+       costs no predicate. */
+    if (due_only && (event_loop_before(ctx, now, next) || !rendering_starved(ctx, now))) {
         JS_FreeValue(ctx, next);
         JS_FreeValue(ctx, now);
         return rendering_declined(RENDERING_DECLINE_FRAME_AHEAD);
