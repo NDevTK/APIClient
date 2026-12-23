@@ -19,6 +19,13 @@ bool css_basic_shape_is(const char *text, size_t n);
    value outside it (page input, so the declaration is dropped). OWNED. */
 char *css_clip_path_specified(const char *value);
 
+/* The computed value of `specified`, which css_clip_path_specified answered, on `el`: css-shapes-1 §3.2 "Computed Values of Basic
+   Shapes" (lengths absolute, a position as two offsets from the top left, rect() and xywh() as inset()) in §3.3 "Serialization of
+   Basic Shapes"' shortest form, with no border-box beside it. OWNED.
+   Named residual. Not covered: path()'s string and shape(), which stand as specified, and a <url> made absolute. Next diff builds:
+   §3.3's path data. Absence shows as: `clip-path: path("M0 0L1 1")` reading back with no space where Chrome writes them. */
+char *css_clip_path_computed(lxb_dom_element_t *el, const char *specified);
+
 /* A basic shape in the coordinates its reference box is given in: a rectangle with elliptical corners (`rect` x, y, width and
    height, `radii` each corner's horizontal and vertical radius from the top left clockwise) or, where `is_path`, `path`, which
    the caller frees. */

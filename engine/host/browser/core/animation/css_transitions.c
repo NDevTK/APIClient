@@ -180,18 +180,24 @@ static int ct_matching(const CtLists *l, const char *prop)
     return -1;
 }
 
+/* Whether a listed property is a longhand of CSSOM §2 "Terminology"'s supported set here (`vertical-align` is a shorthand). */
+static bool ct_supported(const char *prop)
+{
+    return cssom_supported_css_property_named(prop) != NULL && !css_shorthand_is_shorthand(prop);
+}
+
 /* `prop`'s computed value on `el` as the text Level 1 §3 compares, a length's being its example, which is what C
    compares. OWNED. */
 static char *ct_value(lxb_dom_element_t *el, const char *prop)
 {
-    return css_computed_serialize(el, css_property_id_of(prop));
+    return css_computed_text(el, prop);
 }
 
 /* ---- the before-change style ------------------------------------------------------------------------------- */
 
 /* Level 1 §3's before-change style is "the computed values of all properties on the element as of the previous style
    change event". Only an interpolable longhand starts a transition, so an element the event found rendered holds, on its
-   wrapper, one text of the longhands css_interpolation_property_at lists that this engine computes: in that order, a field
+   wrapper, one text of the longhands css_interpolation_property_at lists that this engine supports: in that order, a field
    per property whose value its declarations and its inheritance decide. A property with no field is one that is not
    inherited and that nothing on the element declares, whose value is the initial one computed
    (css_cascade_pass_initial_box).
@@ -281,7 +287,8 @@ static void ct_declared(lxb_dom_element_t *el, CtSet *own)
         const char *reader = ct_reader_of(name);
         int k = css_interpolation_property_index(name);
 
-        if (k >= 0 && css_computed_models(name)) ct_set_add(own, (size_t)k);
+        /* `border` resets `border-image-*`, longhands outside the supported set. */
+        if (k >= 0 && ct_supported(name)) ct_set_add(own, (size_t)k);
         if (reader != NULL) ct_set_add(own, (size_t)css_interpolation_property_index(reader));
     }
 }
@@ -298,7 +305,7 @@ static char *ct_style_text(lxb_dom_element_t *el, const char *parent)
 
     ct_declared(el, &own);
     for (f.at = 0; parent == NULL && (name = css_interpolation_property_at(f.at)) != NULL; f.at++)
-        if (css_computed_models(name) && css_property_id_inherited(css_property_id_of(name))) ct_set_add(&own, f.at);
+        if (ct_supported(name) && css_property_inherited(name)) ct_set_add(&own, f.at);
     p = parent != NULL ? parent : "";
     more = ct_field_next(&p, &up);
     ct_text_put(&t, "", 0);
@@ -312,7 +319,7 @@ static char *ct_style_text(lxb_dom_element_t *el, const char *parent)
             DCHECKF(strchr(v, CT_FIELD) == NULL, "`%s` computed to a value holding the field separator", name);
             ct_field_put(&t, &f);
             free(v);
-        } else if (more && up.at == f.at && css_property_id_inherited(css_property_id_of(name))) {
+        } else if (more && up.at == f.at && css_property_inherited(name)) {
             ct_field_put(&t, &up);
         }
     }
@@ -332,7 +339,7 @@ static char *ct_style_value(lxb_dom_element_t *el, const char *style, size_t k)
         CHECK(v != NULL, "CSS Transitions: OOM reading a before-change value");
         return v;
     }
-    DCHECKF(!css_property_id_inherited(css_property_id_of(name)), "a before-change style holds no value of `%s`, which is "
+    DCHECKF(!css_property_inherited(name), "a before-change style holds no value of `%s`, which is "
             "inherited", name);
     return ct_value(css_cascade_pass_initial_box(el), name);
 }
@@ -367,7 +374,7 @@ static void ct_style_check(lxb_dom_element_t *el, const char *style)
         for (k = 0; (name = css_interpolation_property_at(k)) != NULL; k++) {
             char *now, *held;
 
-            if (!css_computed_models(name)) continue;
+            if (!ct_supported(name)) continue;
             now = ct_value(el, name);
             held = ct_style_value(el, style, k);
             DCHECKF(strcmp(now, held) == 0, "a before-change style says `%s: %s` where the element computes `%s`: name what "
