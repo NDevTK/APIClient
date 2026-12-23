@@ -178,26 +178,30 @@ static int sb_kept(const lxb_dom_node_t *of)
    Named residual. Not covered: a container whose box went away keeps its pair, where Blink's goes with the box. Next diff builds:
    the pair dropped as a layout finds no box. Absence shows as: a bar on a container shown again, over content that only passes the
    edge beside one. */
-static SbPair sb_last(const lxb_dom_node_t *of)
+static int sb_last_or_first(const lxb_dom_node_t *of)
 {
     const int bars = sb_kept(of);
 
-    if (bars < 0)
-        return (SbPair){ false, of->type == LXB_DOM_NODE_TYPE_DOCUMENT && document_body_of((lxb_dom_node_t *)of) != NULL };
+    if (bars >= 0) return bars;
+    return of->type == LXB_DOM_NODE_TYPE_DOCUMENT && document_body_of((lxb_dom_node_t *)of) != NULL ? 2 : 0;
+}
+
+static SbPair sb_last(const lxb_dom_node_t *of)
+{
+    const int bars = layout_job_last_bars(of, sb_last_or_first);
+
     return (SbPair){ (bars & 1) != 0, (bars & 2) != 0 };
 }
 
 void scroll_bars_keep(LayoutQuestion q, bool has)
 {
     lxb_dom_node_t *of = lxb_dom_interface_node(q.element);
-    SbPair last;
     int bars, bit;
 
     if (q.code == SB_MEASURED) return;
     if (q.code > 2) of = lxb_dom_interface_node(of->owner_document);
-    last = sb_last(of);
     bit = ((q.code - 1u) & 1u) != 0 ? 2 : 1;
-    bars = (last.x ? 1 : 0) | (last.y ? 2 : 0);
+    bars = sb_last_or_first(of);
     if (((bars & bit) != 0) == has && (sb_kept(of) >= 0 || of->type != LXB_DOM_NODE_TYPE_DOCUMENT || document_body_of(of) == NULL))
         return;
     bars = has ? bars | bit : bars & ~bit;

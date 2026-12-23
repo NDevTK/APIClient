@@ -114,6 +114,8 @@ typedef struct {
 
 /* A LAYOUT_Q_SCROLL_BARS answered, and as an activation ends what it holds in no trial. */
 typedef struct { LayoutQuestion q; bool found, has; } LjBar;
+/* The bars the last layout left container `of`, as the job read them first (scroll_bars.c's pairs). */
+typedef struct { const lxb_dom_node_t *of; int bars; } LjLast;
 
 struct LayoutJob {
     LjEntry  *stack;
@@ -164,6 +166,9 @@ struct LayoutJob {
     bool                checking;    /* lj_checking */
     LjBar              *bars;        /* the scroll bars answered that scroll_bars_keep has not been told of, owned */
     size_t              bars_n, bars_cap;
+    LjLast             *lasts;       /* owned; a shed keeps them */
+    size_t              lasts_n, lasts_cap;
+    const LayoutJob    *checked;     /* the job a checking one computes an answer of again, whose `lasts` are its own */
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
@@ -399,6 +404,7 @@ static void lj_release_layout(LayoutJob *job)
     free(job->stack);
     free(job->memo);
     free(job->bars);
+    free(job->lasts);
     lj_answers_free(job);
 }
 
@@ -1189,6 +1195,7 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
     LJ_KEPT(job, {
         fresh = lj_new();
         fresh->checking = true;
+        fresh->checked = job;
         fresh->flow = job->flow;
         fresh->cascade.after_change = job->cascade.after_change;
         fresh->costs.unpriced = APICLIENT_UNPRICED_DEPTH();
@@ -1242,6 +1249,23 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
 #else
     (void)job; (void)q; (void)s;
 #endif
+}
+
+int layout_job_last_bars(const lxb_dom_node_t *of, int (*read)(const lxb_dom_node_t *of))
+{
+    LayoutJob *job = lj_current();
+    const LayoutJob *from = job->checked != NULL ? job->checked : job;
+
+    for (size_t i = 0; i < from->lasts_n; i++)
+        if (from->lasts[i].of == of) return from->lasts[i].bars;
+    DCHECK(job->checked == NULL, "an answer computed again read a container's last scroll bars, which its first computation did not");
+    if (job->lasts_n == job->lasts_cap) {
+        job->lasts_cap = job->lasts_cap ? job->lasts_cap * 2 : 8;
+        LJ_KEPT(job, job->lasts = lexbor_realloc(job->lasts, job->lasts_cap * sizeof *job->lasts));
+        CHECK(job->lasts != NULL, "a layout job's containers' last scroll bars could not be listed");
+    }
+    job->lasts[job->lasts_n++] = (LjLast){ of, read(of) };
+    return job->lasts[job->lasts_n - 1].bars;
 }
 
 bool layout_job_found_bar(LayoutQuestion q, bool *out)
