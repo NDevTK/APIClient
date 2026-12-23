@@ -2621,8 +2621,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
+#include "fixture/transitionevents.h"
 #include "fixture/fontstyle.h"
 #include "fixture/shadowstyle.h"
+#include "fixture/shadowhide.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -3531,8 +3533,10 @@ TF_DOCS[] = {
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
+    { "transitionevents", HTML_TRANSITIONEVENTS },
     { "fontstyle", HTML_FONTSTYLE },
     { "shadowstyle", HTML_SHADOWSTYLE },
+    { "shadowhide", HTML_SHADOWHIDE },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
