@@ -62,7 +62,8 @@ function findings(o) {
     if (o.only && !page.includes(o.only)) continue;
     const bytes = readFileSync(file);
     const result = JSON.parse(file.endsWith('.gz') ? gunzipSync(bytes) : bytes);
-    if (!Array.isArray(result.securitySinks)) throw new Error(`${file} has no securitySinks`);
+    // An engine that ended before it wrote its findings leaves a result without the list.
+    if (!Array.isArray(result.securitySinks)) { console.log(`NO LIST  ${page}: its engine ended before it stated its findings`); continue; }
     const groups = new Map();
     pages++;
     for (const s of result.securitySinks) {

@@ -4138,11 +4138,11 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
     if (!listed) cons_head_wit_reserve();
     c->adec = reclaim_strdup(shape);
     CHECK(c->adec, "concolic: OOM recording an assumed decision");
+    c->adec_over = (unsigned char)over;   /* what the witness list below reads */
     if (!listed) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_BRANCH;
     c->adec_arm = arm;
     c->adec_neg = (signed char)neg;
-    c->adec_over = (unsigned char)over;
     c->adec_open = cond_kind_index(open);
 }
 
@@ -4172,11 +4172,11 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
     listed = cons_witnessed(c) || !(over & ~(unsigned)CONCOLIC_OVER_WORLD);
     if (!listed) cons_head_wit_reserve();
     c->adec = spelled;
+    c->adec_over = (unsigned char)over;
     if (!listed) cons_head_wit_insert((int)(c - g_pins));
     c->adec_what = (signed char)CONCOLIC_DECISION_OUTCOME;
     c->adec_arm = completion;
     c->adec_neg = 0;
-    c->adec_over = (unsigned char)over;
     c->adec_open = cond_kind_index(open);
 }
 
