@@ -268,6 +268,8 @@ enum Delivery {
     /// The person entered an address that is a fragment of the presented document's (qjs_person_fragment), written
     /// before the instance's next step.
     PersonFragment(String),
+    /// The person traversed by this delta to an entry the instance holds (qjs_person_traverse), written before its next step.
+    PersonTraverse(i32),
     /// The person chose this editing command in the window's menu (qjs_person_command), written before the instance's next
     /// step.
     PersonCommand(&'static str),
@@ -3449,7 +3451,7 @@ impl Session {
             // The profile is let go of before the first solving instance is stepped to write its frontier down.
             let releasing = self.stopping() && self.singleton.is_some();
             let partial_due = self.pay_partials(&out, &pick_of);
-            let paced_due = self.pay_waits();
+            let paced_due = self.pay_waits(&out);
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
             let ahead_due = self.ask_ahead(&mut out, &mut reading);
@@ -4003,8 +4005,7 @@ impl Session {
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
-        let folded = v.panel.findings.fold(feed);
-        let findings = v.panel.findings.solver_works(solver.works(), feed) || folded;
+        let findings = v.panel.findings.fold(feed);
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
@@ -4084,22 +4085,16 @@ impl Session {
                 v.owed.push_front((Some(doc), act));
                 return;
             }
-            // A move or a wheel is handed only once its instance took the one before it, and a move once a frame, so
-            // neither a fast mouse nor a busy page grows a queue; an act that follows it lets it go at once, since the
-            // page sees both.
-            let gathered = match &act {
-                PersonAct::Pointer(p) if p.kind == PointerKind::Move => Some(true),
-                PersonAct::Wheel { .. } => Some(false),
-                _ => None,
-            };
-            if let Some(moves) = gathered
+            // A move is handed once a frame, and only once its instance took the one before it, so neither a fast mouse
+            // nor a busy page grows a queue; an act that follows it lets it go at once, since the page sees both.
+            if let PersonAct::Pointer(p) = &act
+                && p.kind == PointerKind::Move
                 && self.view.as_ref().is_some_and(|v| v.owed.is_empty())
             {
-                let waits = self.named(i, |s| s.instances[i].process.qjs_person_gathered_waiting());
+                let waits = self.named(i, |s| s.instances[i].process.qjs_person_move_waiting());
                 let v = self.view.as_mut().expect("tested above");
-                let early = moves && v.mouse.next_move.is_some_and(|t| t > Instant::now());
                 match waits {
-                    Ok(waits) if waits || early => {
+                    Ok(waits) if waits || v.mouse.next_move.is_some_and(|t| t > Instant::now()) => {
                         v.mouse.held = true;
                         v.owed.push_front((Some(doc), act));
                         return;
@@ -4798,19 +4793,8 @@ impl Session {
         let root = v
             .root
             .expect("the history holds entries only of a presented document");
-        let i = self.index_of(root);
-        if self.instances[i].writing {
-            return;
-        }
-        let handed = self.named(i, |s| s.instances[i].process.qjs_person_traverse(delta));
-        self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
-        if let Err(f) = handed {
-            self.fail_instance(i, f);
-            return;
-        }
-        let x = &mut self.instances[i];
-        if x.state == State::Stalled {
-            x.state = State::Running;
+        if !self.instances[self.index_of(root)].writing {
+            self.deliver(root, Delivery::PersonTraverse(delta));
         }
     }
 
@@ -5948,6 +5932,10 @@ impl Session {
                     me.process.qjs_person_fragment(&url)?;
                     self.handed_person(i, "fragment", None, serde_json::json!({"url": url}));
                 }
+                Delivery::PersonTraverse(delta) => {
+                    me.process.qjs_person_traverse(delta)?;
+                    self.handed_person(i, "traverse", None, serde_json::json!({"delta": delta}));
+                }
                 Delivery::PersonCommand(command) => {
                     me.process.qjs_person_command(command)?;
                     self.handed_person(i, "command", None, serde_json::json!({"command": command}));
@@ -6027,7 +6015,7 @@ impl Session {
         // embedders' pictures (Chromium's surface embedding): the embedder's instance never holds their pixels.
         let mut recompose = false;
         for doc in self.reg.child_documents(at) {
-            let (mark, _) = me.process.qjs_paint_serial(Some(&doc))?;
+            let mark = me.process.qjs_paint_serial(Some(&doc))?;
             if me.painted.get(&doc) == Some(&(mark.serial, mark.content)) {
                 continue;
             }
@@ -6049,7 +6037,7 @@ impl Session {
             // window's frame request carried to the engine as the rendering opportunity, on the person's clock. How
             // its absence would show: a page's requestAnimationFrame loop running as fast as the engine steps rather
             // than at the display's rate.
-            let (mark, title) = me.process.qjs_paint_serial(None)?;
+            let mark = me.process.qjs_paint_serial(None)?;
             let loaded = mark.loaded;
             // The tab loads from the person's navigation until their document is completely loaded (HTML §7.5.8
             // Finishing the loading process, after §13.2.7 The end's load event), as Chromium's spinner does.
@@ -6072,7 +6060,7 @@ impl Session {
                     .insert(String::new(), (mark.serial, mark.content));
                 // The person's own instance runs one world and forks nothing, so its picture is never of a forced
                 // path; it lives while the window is open, so its last frame is read with its timeline standing.
-                let p = me.process.qjs_paint()?;
+                let mut p = me.process.qjs_paint()?;
                 refuse_unless(
                     p.grade != Grade::Forced,
                     "the person's own instance painted a forced world".to_owned(),
@@ -6083,6 +6071,7 @@ impl Session {
                     .expect("the presented instance's page is named");
                 surfaces_of(&self.reg, &self.creating, at, &p, &page)?;
                 if p.framed && p.complete {
+                    let title = Some(std::mem::take(&mut p.title)).filter(|t| !t.is_empty());
                     // The page left stays until the next one has something to show, as Chrome 159.0.8154.112 holds its last
                     // frame, measured, to the first text and for 0.5 s at most. Here the end of the load bounds it and not
                     // a time: a blank page has nothing to act on, and white is no truer of it than the page left.
@@ -6106,20 +6095,17 @@ impl Session {
                         v.last = last;
                         recompose = true;
                     }
+                    // The tab shows the document's title, or its address where it has none.
+                    v.title = title.unwrap_or_default();
+                    let title = match &v.title {
+                        t if t.is_empty() => v.shown.address.clone(),
+                        t => t.clone(),
+                    };
+                    if v.shown.title != title {
+                        v.shown.title = title;
+                        v.show_state();
+                    }
                     v.marked = v.withheld.is_none().then_some(mark.serial);
-                }
-            }
-            // The tab shows the title of the document its page has a frame of, or its address where it has none.
-            if mark.serial != 0 {
-                v.title = serde_json::from_str(&title)
-                    .map_err(|e| EngineFailure(format!("qjs_paint_serial's title: {e}")))?;
-                let title = match &v.title {
-                    t if t.is_empty() => v.shown.address.clone(),
-                    t => t.clone(),
-                };
-                if v.shown.title != title {
-                    v.shown.title = title;
-                    v.show_state();
                 }
             }
             if v.marked == Some(mark.serial)
@@ -6457,12 +6443,13 @@ impl Session {
         next
     }
 
-    /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is.
-    fn pay_waits(&mut self) -> Option<Instant> {
+    /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is. One that is
+    /// `out`, a resting one asked for its page past the window's edges, is told once it answered.
+    fn pay_waits(&mut self, out: &BTreeMap<u64, usize>) -> Option<Instant> {
         let mut next: Option<Instant> = None;
         for i in 0..self.instances.len() {
             let x = &mut self.instances[i];
-            if !x.waits_for_time() {
+            if !x.waits_for_time() || out.values().any(|&k| k == i) {
                 continue;
             }
             let pace = x.pace.as_mut().expect("tested above");

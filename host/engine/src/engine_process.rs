@@ -338,7 +338,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_pointer(&doc, &act);
             Event::Unit
         }
-        Call::PersonGatheredWaiting => Event::I32(inst.qjs_person_gathered_waiting()),
+        Call::PersonMoveWaiting => Event::I32(inst.qjs_person_move_waiting()),
         Call::PaceClock => {
             inst.qjs_pace_clock();
             Event::Unit

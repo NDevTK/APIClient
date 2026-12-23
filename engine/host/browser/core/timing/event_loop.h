@@ -369,20 +369,6 @@ void event_loop_set_last_render(JSContext *ctx);
    the task states its end with event_loop_rendering_turn. */
 int64_t event_loop_since_rendering(JSContext *ctx);
 void event_loop_rendering_turn(JSContext *ctx);
-/* Whether a rendering task is queued that has not ended. */
-bool event_loop_frame_queued(JSContext *ctx);
-
-/* What the person did on this timeline since a rendering task last ended: nothing, acts of the kinds gathered to one a
-   frame alone (a move, a wheel), or one the page is to answer with a frame (a press, a release, a key). */
-typedef enum { INPUT_SINCE_FRAME_NONE, INPUT_SINCE_FRAME_GATHERED, INPUT_SINCE_FRAME_DISCRETE } InputSinceFrame;
-/* An act of the person's ended, stated by the machine that performed it. */
-void event_loop_input_turn(JSContext *ctx, bool discrete);
-InputSinceFrame event_loop_input_since_frame(JSContext *ctx);
-/* The acts that had come when the first of INPUT_SINCE_FRAME_DISCRETE ended (solver/engine.h's engine_person_acts_come):
-   those go before the frame, and a later one after it. */
-int64_t event_loop_input_before_frame(JSContext *ctx);
-/* event_loop_since_rendering, or since the person's last act ended where that is later. */
-int64_t event_loop_since_input(JSContext *ctx);
 /* How many times the setter above has run on this timeline: the rendering opportunities taken, per flow. */
 double event_loop_render_opportunities(JSContext *ctx);
 

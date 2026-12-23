@@ -23,7 +23,7 @@ count at the right of the address bar, or F12, opens the solver panel, which fil
 
 | Tab | What it lists |
 |---|---|
-| Findings | Attacks the solver ran in this browser and saw work, then the places attacker input reached and nothing is proven yet, which does not mean they are safe; each says whether it is still being tried. What ran only with something no attacker's page can bring about is folded apart, with what it needs. |
+| Findings | Attacks the solver ran in this browser and saw work, then the places attacker input reached where no payload has run yet, which does not mean they are safe. What ran only with something no attacker's page can bring about is folded apart, with what it needs. |
 | API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit; the events someone else can cause; and the pages it leads to. **attacker** leaves only what an attacker chooses a part of or can make the page send. |
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |

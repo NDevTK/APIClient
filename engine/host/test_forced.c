@@ -2484,7 +2484,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/framemoves.h"
 #include "fixture/framescroll.h"
 #include "fixture/scrollahead.h"
-#include "fixture/childunseen.h"
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
@@ -2681,7 +2680,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/personrelay.h"
 #include "fixture/reopen.h"
 #include "fixture/personslow.h"
-#include "fixture/actorder.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -3448,8 +3446,6 @@ TF_DOCS[] = {
     { "framemoves", HTML_FRAMEMOVES },
     { "framescroll", HTML_FRAMESCROLL },
     { "scrollahead", HTML_SCROLLAHEAD },
-    { "childunseen", HTML_CHILDUNSEEN },
-    { "childkept", HTML_CHILDKEPT },
     { "framepatch", HTML_FRAMEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
@@ -3648,8 +3644,6 @@ TF_DOCS[] = {
     { "reopen", HTML_REOPEN },
     { "personslow", HTML_PERSONSLOW },
     { "personslowrelay", HTML_PERSONSLOWRELAY },
-    { "actorder", HTML_ACTORDER },
-    { "actorderrelay", HTML_ACTORDERRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },

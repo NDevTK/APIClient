@@ -35,8 +35,6 @@ typedef struct {
 } LayoutMarks;
 void layout_marks_release(LayoutMarks *m);
 
-bool layout_marks_name(const LayoutMarks *m, const lxb_dom_element_t *el);
-
 /* `el` and what is below it are laid out otherwise than they were: its style was written, or it is new in the tree. */
 void layout_marks_write(LayoutMarks *m, lxb_dom_element_t *el);
 
@@ -44,7 +42,7 @@ void layout_marks_write(LayoutMarks *m, lxb_dom_element_t *el);
 LayoutMarkOf layout_mark_of(const lxb_dom_element_t *el);
 /* The last write that reached `x`, something below it or something above it. */
 uint32_t layout_mark_written(LayoutMarkOf x);
-/* Whether `y` is `x` or below it. */
+/* Whether `y` is `x` or below it, in steps logarithmic in how deep it is. */
 bool layout_mark_holds(LayoutMarkOf x, LayoutMarkOf y);
 /* The number of the last write. */
 uint32_t layout_marks_now(void);

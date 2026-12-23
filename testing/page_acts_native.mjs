@@ -6,13 +6,12 @@
 //
 // `--engine-native <program>` in place of `--engine` runs the development vehicle. `--saved` names a real page kept on disk, to
 // be served as its own origin: index.json maps each address to {file, status, type}, the page first. A row fails when nothing
-// came within the limit, 10 s by default. Beside the time stand, on Linux, the processor time the page's own engines spent
-// from the act to its picture, which two builds are compared by, and the load of the machine, which the time follows.
+// came within the limit, 10 s by default; the load of the machine stands beside the times, which mean little without it.
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { getPriority, loadavg, tmpdir } from 'node:os';
+import { loadavg, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const args = { limit: '10' };
@@ -39,7 +38,7 @@ const PAGE = `<!doctype html><title>a long page</title><style>body{margin:0 0 0 
 section>div{border-bottom:1px solid #aaa;padding:4px}h2{margin:12px 0}</style><h1>A long page of plain words</h1><img src="http://refused.test/a.png"><input size=30><nav><ul>${
   Array.from({ length: 30 }, (_, i) => `<li><a href="#s${i}">Part ${i}</a></li>`).join('')}</ul></nav>${
   Array.from({ length: 60 }, (_, i) => `<section id=s${i}><h2>Part ${i}</h2>${Array.from({ length: 6 }, (_, k) => `<div><p>${line(i, k).repeat(4)}</p></div>`).join('')}</section>`).join('\n')}
-<script>new Image().src='/never.png';fetch('/never').catch(()=>{});setInterval(()=>{document.title='a long page '+Date.now()%100},500)</script>`;
+<script>new Image().src='/never.png';fetch('/never').catch(()=>{});const titled=setInterval(()=>{document.title='a long page '+Date.now()%100},500);addEventListener('input',()=>clearInterval(titled));setInterval(()=>{},100)</script>`;
 
 const saved = args.saved ? JSON.parse(readFileSync(join(args.saved, 'index.json'))) : { 'http://page.test/': null };
 const first = Object.keys(saved)[0], origin = new URL(first).origin;
@@ -95,32 +94,12 @@ const row = (what, ok, detail) => {
   failed ||= !ok;
   console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
 };
-/** The processor seconds the engines of the person's world have spent (proc_pid_stat(5)'s utime and stime): theirs are the
- * ones at this script's own nice value, which a solving engine's is above. */
-const spent = () => {
-  let ticks = 0;
-  const walk = (pid) => {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'latin1').split(') ').pop().split(' ');
-      if (Number(stat[16]) === getPriority() && readFileSync(`/proc/${pid}/cmdline`, 'latin1').includes('--type=engine')) ticks += +stat[11] + +stat[12];
-      for (const t of readdirSync(`/proc/${pid}/task`)) {
-        const children = readFileSync(`/proc/${pid}/task/${t}/children`, 'latin1').trim();
-        for (const child of children ? children.split(' ') : []) walk(child);
-      }
-    } catch (e) {
-      if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e;  // a process or a thread that ended meanwhile
-    }
-  };
-  walk(host.pid);
-  return ticks / 100;
-};
 /** Acts, and the row of what they lead to: `met` within the limit. */
 const act = async (what, lines, met) => {
-  const before = process.platform === 'linux' ? spent() : null;
   const from = changes().length, t = Date.now();
   host.stdin.write(lines.join('\n') + '\n');
   const ok = await settles(() => met(changes().slice(from)), limit);
-  row(what, ok, `${((Date.now() - t) / 1000).toFixed(1)} s, ${before === null ? '' : `cpu ${(spent() - before).toFixed(1)} s, `}load ${loadavg()[0].toFixed(1)}`);
+  row(what, ok, `${((Date.now() - t) / 1000).toFixed(1)} s, load ${loadavg()[0].toFixed(1)}`);
   return ok;
 };
 // A turn of the page changes far more than a photograph or a caret does.
@@ -141,6 +120,16 @@ if (await settles(() => places?.y === 0 && places.text, limit)) {
 }
 if (await settles(() => places?.y === 0, limit) && places.field) {
   await act('typing changes the field', [...press(places.field), 'key b KeyB 66 b'], (more) => typed !== null && more.length > 0);
+  // As a person reads before they touch: the page, whose title stands since they typed, shows nothing new for as long as
+  // this and rests between its timers.
+  const REST = 5000;
+  let last = Date.now();
+  for (let n = changes().length, end = last + 60000; Date.now() - last < REST && Date.now() < end;) {
+    await new Promise((r) => setTimeout(r, 50));
+    if (changes().length !== n) [n, last] = [changes().length, Date.now()];
+  }
+  typed = null;
+  await act('typing goes on after the page came to rest', ['key c KeyC 67 c'], (more) => typed !== null && more.length > 0);
 }
 const next = places?.link;
 if (next) {

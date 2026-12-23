@@ -455,14 +455,26 @@ impl EngineProcess {
             .send(call.encode());
     }
 
-    /// One call: the answer still owed (the module's `Ready`) first, then the call's frame out and its answer.
+    /// The module's `Ready` taken, the one answer owed with no call out. Any other is the zone's driver's to take from its
+    /// pump (`step_event`, `ahead_event`), which would wait for it without end were it taken here.
+    fn settled(&mut self) -> Result<(), EngineFailure> {
+        debug_assert!(
+            matches!(self.owed, None | Some(AnswerType::Ready)),
+            "the engine process was called while it owes the {:?} answer a driver waits for",
+            self.owed
+        );
+        if self.owed.is_some() {
+            self.answer()?;
+        }
+        Ok(())
+    }
+
+    /// One call: its frame out and its answer.
     fn call(&mut self, call: Call) -> Result<Event, EngineFailure> {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         self.owed = Some(
             call.answer_type()
                 .expect("the zone calls the process with calls that have answers"),
@@ -595,9 +607,7 @@ impl EngineProcess {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         let room = room_share(
             &self.spill,
             self.peer.as_ref().expect("a live process has its peer"),
@@ -614,9 +624,7 @@ impl EngineProcess {
         if let Some(f) = &self.broken {
             return Err(f.clone());
         }
-        if self.owed.is_some() {
-            self.answer()?;
-        }
+        self.settled()?;
         self.leave_owed(Call::PaintAhead(u64::from(margin)));
         Ok(())
     }
@@ -948,13 +956,13 @@ impl EngineProcess {
         })
     }
 
-    /// Whether a move or a wheel handed still waits for its turn; between steps, after `qjs_begin`.
-    pub fn qjs_person_gathered_waiting(&mut self) -> Result<bool, EngineFailure> {
-        match self.i32_call(Call::PersonGatheredWaiting)? {
+    /// Whether a move handed still waits for its document's next task; between steps, after `qjs_begin`.
+    pub fn qjs_person_move_waiting(&mut self) -> Result<bool, EngineFailure> {
+        match self.i32_call(Call::PersonMoveWaiting)? {
             0 => Ok(false),
             1 => Ok(true),
             v => Err(EngineFailure(format!(
-                "qjs_person_gathered_waiting answered {v}, neither yes nor no"
+                "qjs_person_move_waiting answered {v}, neither yes nor no"
             ))),
         }
     }
@@ -1108,23 +1116,18 @@ impl EngineProcess {
         }
     }
 
-    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels, and the
-    /// document's title as JSON. A frame is immutable, so one whose serial was already taken need not be read again.
-    pub fn qjs_paint_serial(
-        &mut self,
-        doc: Option<&str>,
-    ) -> Result<(FrameMark, String), EngineFailure> {
+    /// Which frame a paint of `doc` would read (`qjs_paint`'s document for None) without reading its pixels. A frame is
+    /// immutable, so one whose serial was already taken need not be read again.
+    pub fn qjs_paint_serial(&mut self, doc: Option<&str>) -> Result<FrameMark, EngineFailure> {
         let line = self.bytes_call(Call::PaintSerial(
             doc.unwrap_or_default().as_bytes().to_vec(),
         ))?;
-        FrameMark::parse(&line)
-            .map(|(mark, title)| (mark, title.to_owned()))
-            .ok_or_else(|| {
-                EngineFailure(format!(
-                    "qjs_paint_serial answered {:?}, no frame's mark",
-                    String::from_utf8_lossy(&line)
-                ))
-            })
+        FrameMark::parse(&line).ok_or_else(|| {
+            EngineFailure(format!(
+                "qjs_paint_serial answered {:?}, no frame's mark",
+                String::from_utf8_lossy(&line)
+            ))
+        })
     }
 
     /// The frame the standing world last painted; its shape was refused in `decode` unless it is a picture's.

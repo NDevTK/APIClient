@@ -11,7 +11,6 @@
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/dom/document.h"
-#include "core/encoding/encoding.h"
 #include "core/dom/element_scrolling.h"
 #include "core/events/event.h"
 #include "core/events/event_target.h"
@@ -51,6 +50,18 @@
 #include "solver/metrics.h"     /* `_layoutPaintRests` */
 #include "solver/dom_cow.h"   /* the site-set census this half is asked from — see dom_cow_rendering_asked */
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
+
+/* How long rendering waits, since its last task ended, before its next goes ahead of every other ready task but the
+   user interaction's; until then the other sources go first. HTML §8.1.7.3 Processing model step 2.1 leaves the choice
+   to the user agent, and this is Blink's kDefaultRenderingStarvationThreshold
+   (platform/scheduler/main_thread/main_thread_scheduler_impl.h). It is counted in work on the flow's reply clock
+   (event_loop_since_rendering), never in time. Chrome 158.0.8127.88, sixteen ready tasks of 30 ms each behind frames of
+   60 ms, for window messages, port messages and timers alike: exactly one frame after every fourth task.
+   Named residual. Not covered: below the threshold Chrome's rendering task keeps its place by arrival, so a chain of
+   messages that posts its next one at a time gets a frame between any two; here it gets one per threshold. Next diff
+   builds: the rendering task queued where its frame falls due, with that arrival. Absence shows as: a
+   requestAnimationFrame callback called every sixth frame beside a MessageChannel loop. */
+#define RENDERING_STARVED_MS 100.0
 
 /* §8.1.7.1's LAST RENDER OPPORTUNITY TIME LIVES WITH THE CLOCK IT IS A MOMENT ON — core/timing/event_loop.c.
    It belongs to the event LOOP, which is the agent's, and this file used to say exactly that while holding it
@@ -621,7 +632,7 @@ static void ur_assert_ink_raised(JSContext *docctx, const DocumentPaintFrame *f)
 {
     const DocumentPaintFrame *last = painted_frame_last(docctx);
 
-    if (last == NULL || visual_update_moves(docctx) || document_paint_is_patched(last) || document_paint_is_patched(f)) return;
+    if (last == NULL || visual_update_pending(docctx) || document_paint_is_patched(last) || document_paint_is_patched(f)) return;
     DCHECKF(display_list_ink(document_paint_list(last)) == display_list_ink(document_paint_list(f)),
             "frame %llu draws other ink than frame %llu and no write between them raised a visual update, so a page with "
             "nothing else to do would have kept the old picture: the write of what changed is to call "
@@ -658,7 +669,7 @@ static void ur_assert_scrolled(JSContext *docctx, const DocumentPaintFrame *f)
     double (*scroll)[2];
     size_t n, x, y;
 
-    if (last == NULL || !visual_update_moves(docctx) || visual_update_repaints(docctx) ||
+    if (last == NULL || !visual_update_pending(docctx) || visual_update_repaints(docctx) ||
         (scroll = document_paint_scroll_ask(last, docctx, &n)) == NULL)
         return;
     if (!ur_draws_alike(last, (const double (*)[2])scroll, f, NULL, &x, &y))
@@ -754,7 +765,7 @@ static bool ur_shows_last(JSContext *docctx)
     size_t n;
 
     if (last == NULL || visual_update_repaints(docctx)) return false;
-    if (!visual_update_moves(docctx)) {
+    if (!visual_update_pending(docctx)) {
         if (ur_paints_anyway(docctx)) return false;
         METRIC_ADD(frames_standing, 1);
         return true;
@@ -764,18 +775,6 @@ static bool ur_shows_last(JSContext *docctx)
     free(scroll);
     METRIC_ADD(frames_moved, 1);
     return true;
-}
-
-/* The tab of doc's node navigable shows doc's title, as step 22's user interface. */
-static void ur_title(JSContext *docctx)
-{
-    size_t raw_n, n;
-    char *raw = document_title(lxb_dom_interface_node(document_associated(docctx)), &raw_n);
-    char *title = encoding_scalar_value_string(raw, raw_n, &n);
-
-    painted_frame_titled(docctx, title, n);
-    free(title);
-    free(raw);
 }
 
 /* Step 22's close and step 23: doc reflects its current state, so its pending visual update is taken. */
@@ -1617,7 +1616,6 @@ static int js_update_rendering_step(JSContext *ctx, void *st, JSValue cb_result,
             u->painted = ur_publish(docctx, u);
             if (!u->painted) return JS_STEP_YIELD;
         }
-        if (g_shows && visual_update_pending(docctx)) ur_title(docctx);
         {
             int rc = ur_size_children(ctx, s, docctx, u);
 
@@ -1857,19 +1855,17 @@ int rendering_run_opportunity(JSContext *ctx)
     return 1;
 }
 
-bool rendering_goes_ahead(JSContext *ctx, bool at_once)
+bool rendering_starved(JSContext *ctx)
 {
     double ms = event_loop_render_opportunities(ctx) == 0 ? RENDERING_FRAME_MS : RENDERING_STARVED_MS;
 
-    if (event_loop_frame_queued(ctx)) return false;
-    if (!at_once && (double)event_loop_since_rendering(ctx) < ms * EVENT_LOOP_WORK_PER_MS) return false;
-    return rendering_any_opportunity(ctx, NULL);
+    return (double)event_loop_since_rendering(ctx) >= ms * EVENT_LOOP_WORK_PER_MS && rendering_any_opportunity(ctx, NULL);
 }
 
-void rendering_queue_ahead(JSContext *ctx)
+void rendering_queue_starved(JSContext *ctx)
 {
     dom_cow_rendering_asked();
-    DCHECK(rendering_goes_ahead(ctx, true), "a rendering task was put ahead of the ready tasks while one is queued or none is due");
+    DCHECK(rendering_starved(ctx), "a rendering task was put ahead of the ready tasks while rendering was not starved");
     engine_task_arrival(FLOW_WORK_SEQ_AHEAD);
     rendering_queue(ctx);
     engine_task_arrival(0);
@@ -1907,7 +1903,7 @@ void rendering_init(JSContext *ctx)
     /* THE DRIVER MUST ASK, so it is told where to — registered exactly as the timer step is, and for the same
        reason: the scheduler may not depend on the browser half by name. A host that drives its own pump asks
        rendering_run_opportunity directly. */
-    engine_set_rendering_hooks(rendering_run_opportunity, rendering_goes_ahead, rendering_queue_ahead);
+    engine_set_rendering_hooks(rendering_run_opportunity, rendering_starved, rendering_queue_starved);
     event_loop_deadline_source_set(EVENT_LOOP_DEADLINE_RENDERING, &rendering_deadline_ops);
     agent_state_flag("rendering", &g_ready, "the declaration latch");
     agent_state_flag("rendering", &g_shows, "whether this agent's frames are read");

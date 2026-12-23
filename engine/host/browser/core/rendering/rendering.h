@@ -66,18 +66,6 @@ void rendering_shows_frames(void);
 #define RENDERING_FRAME_MS   (1000.0 / RENDERING_REFRESH_HZ)
 bool rendering_frames_shown(void);
 
-/* How long rendering waits, since its last task ended, before its next goes ahead of every other ready task but the
-   user interaction's; until then the other sources go first. HTML §8.1.7.3 Processing model step 2.1 leaves the choice
-   to the user agent, and this is Blink's kDefaultRenderingStarvationThreshold
-   (platform/scheduler/main_thread/main_thread_scheduler_impl.h). It is counted in work on the flow's reply clock
-   (event_loop_since_rendering), never in time. Chrome 158.0.8127.88, sixteen ready tasks of 30 ms each behind frames of
-   60 ms, for window messages, port messages and timers alike: exactly one frame after every fourth task.
-   Named residual. Not covered: below the threshold Chrome's rendering task keeps its place by arrival, so a chain of
-   messages that posts its next one at a time gets a frame between any two; here it gets one per threshold. Next diff
-   builds: the rendering task queued where its frame falls due, with that arrival. Absence shows as: a
-   requestAnimationFrame callback called every sixth frame beside a MessageChannel loop. */
-#define RENDERING_STARVED_MS 100.0
-
 /* THE IN-PARALLEL LOOP'S ONE STEP, asked by whoever drives the event loop and only when it has nothing else
    to run — the same moment, and for the same reason, that the timer source is asked (timer.h). Two task
    sources become due at moments on the ONE virtual clock, so this defers to the timer source whenever a timer
@@ -87,11 +75,11 @@ bool rendering_frames_shown(void);
    rendering opportunity or a timer is due first. */
 int rendering_run_opportunity(JSContext *ctx);
 
-/* Beside a ready task, where the clock does not move: whether the next rendering task can go ahead of it, a read, after
-   RENDERING_STARVED_MS (the first one as soon as a frame interval has passed), or, `at_once`, where it is to show what an act
-   of the person's did; and that task, queued ahead of every arrival. */
-bool rendering_goes_ahead(JSContext *ctx, bool at_once);
-void rendering_queue_ahead(JSContext *ctx);
+/* Beside a ready task, where the clock does not move: whether the next rendering task goes ahead of it (rendering.c's
+   RENDERING_STARVED_MS; the first one as soon as a frame interval has passed), a read; and that task, queued ahead of
+   every arrival. */
+bool rendering_starved(JSContext *ctx);
+void rendering_queue_starved(JSContext *ctx);
 
 /* The arms by which rendering_run_opportunity declines an ask, in the order it tests them. */
 typedef enum {

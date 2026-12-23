@@ -2564,14 +2564,14 @@ void flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t do
     FlowAct *grown = realloc(f->recipe_acts, (size_t)(f->recipe_acts_n + 1) * sizeof *grown), *a;
     uint64_t last = 0;
     int replies = 0;
-    bool delivered = false;
+    bool landed = false;
 
     CHECK(grown != NULL, "flow: OOM recording an act of a path's recipe");
     f->recipe_acts = grown;
-    /* Up to the newest reply that was delivered: one that is here and still to be delivered comes after the act. */
+    /* Up to the newest reply that has landed: one that is here with its due point ahead comes after the act. */
     for (const ReplyTrailRow *t = f->trail; t; t = reply_trail_up(t)) {
-        if (!delivered && pending_slot_stands(f->pending, reply_trail_slot(t))) continue;
-        delivered = true;
+        if (!landed && pending_slot_unlanded(f->pending, reply_trail_slot(t))) continue;
+        landed = true;
         if (replies && last == reply_trail_id(t)) continue;
         last = reply_trail_id(t);
         replies++;

@@ -39,7 +39,6 @@
 #include "core/input/keyboard_event_manager.h"
 #include "core/input/scroll_manager.h"
 #include "core/layout/layout_job.h"
-#include "core/timing/event_loop.h"
 
 #define KEY_STAGES(X) \
     X(KEY_DOWN,        "UI Events §3.5.6.1 keydown") \
@@ -540,16 +539,8 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
     return JS_STEP_DONE;
 }
 
-static int person_key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_cb, int *out_argc)
-{
-    const int r = key_step(ctx, st, cb_result, out_cb, out_argc);
-
-    if (r == JS_STEP_DONE) event_loop_input_turn(ctx, true);
-    return r;
-}
-
 static const JSTrampStepDef person_key_def = {
-    sizeof(KeyState), person_key_step, NULL, 0, .visit = key_visit,   /* its completion is undefined */
+    sizeof(KeyState), key_step, NULL, 0, .visit = key_visit,   /* its completion is undefined */
     .algorithm = "the person's key: UI Events §3.5.5 Keyboard Event Order with the key's default action",
     .steps = KEY_STEPS,
     .host_steps = 1   /* minted only by keyboard_event_manager_person_key_flow, never reachable from page code */

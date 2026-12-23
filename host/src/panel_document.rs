@@ -137,7 +137,7 @@ pub fn section_words(s: Section) -> (&'static str, &'static str) {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
         Section::Unproven => (
             "Reached, not proven",
-            "input gets there and nothing is proven yet, which does not mean it is safe",
+            "input gets there and no payload has run yet, which does not mean it is safe",
         ),
         Section::Forced => (
             "Not attacker reachable",
@@ -274,13 +274,6 @@ pub enum Solver {
     Done,
     /// Every engine that solved is gone.
     Stopped,
-}
-
-impl Solver {
-    /// Whether it may still find what it has not.
-    pub fn works(self) -> bool {
-        matches!(self, Solver::Waiting | Solver::Running)
-    }
 }
 
 impl PanelState {
@@ -657,7 +650,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         r.push((format!("d{k}-k"), "#text", key));
         r.push((format!("d{k}-v"), "#text", value));
     }
-    let empty = match (state.tab, state.solver.works()) {
+    let empty = match (state.tab, matches!(state.solver, Solver::Waiting | Solver::Running)) {
         _ if state.total > 0 || !list => String::new(),
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))

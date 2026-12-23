@@ -172,6 +172,16 @@ CssPx line_box_content_height(lxb_dom_element_t *style, BlockFlowRun run, LineBo
 bool line_box_content_span_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail,
                                bool vertical, CssPx *lo, CssPx *hi);
 
+/* Where the border boxes of the inline boxes on this context's lines reach on one physical axis, in the frame of
+   `line_box_content_span_ask` and by the rectangles of `line_box_inline_fragments_ask`, where any of them passes what that answers
+   of the axis: `*any` is false otherwise, with `*lo` and `*hi` unwritten. Left out are the boxes that are moved on their line
+   and those inside them, whose place core/layout/flow_position.h answers. Asked after `line_box_atomics_ask` and
+   `line_box_extents_ask` for the same key; false ("not yet") as they are. */
+bool line_box_inline_areas_ask(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, bool vertical, bool *any,
+                               CssPx *lo, CssPx *hi);
+/* Whether inline box `el` is translated from its place on its line (CSS 2.2 §9.4.3 "Relative positioning"). */
+bool line_box_inline_is_moved(lxb_dom_element_t *el);
+
 /* One placed glyph of this context's line boxes: the glyph id, its inline box, and the pen position
  * CSS 2.1 §E.2 "Painting order"'s step 7.2.1 draws it from, as offsets from the establishing box's content box
  * origin (the frame of `line_box_content_span_ask` and of core/layout/block_flow.h's `BlockFlowAnonBox` origin).

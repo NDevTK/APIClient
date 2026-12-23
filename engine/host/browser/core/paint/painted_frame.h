@@ -27,12 +27,6 @@ void painted_frame_publish(JSContext *docctx, DocumentPaintFrame *f);
    (document_paint_scroll_ask), under a new serial. */
 void painted_frame_scroll(JSContext *docctx, const double (*scroll)[2], size_t n);
 
-/* Step 22 read the document's title (HTML §3.1.7's getter steps), `n` bytes of UTF-8, which the tab of its node navigable shows
-   with any frame. */
-void painted_frame_titled(JSContext *docctx, const char *title, size_t n);
-/* It, a scalar value string of `*n` bytes that may hold U+0000, the caller's to free with JS_FreeCString. */
-const char *painted_frame_title(JSContext *docctx, size_t *n);
-
 /* What the document looks like: the last frame published, the scroll positions it is shown at (NULL for the ones it was
    painted at), and the serial of the two together, each borrowed until the next. False where no rendering opportunity of
    this world has painted it. */

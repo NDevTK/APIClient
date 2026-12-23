@@ -71,6 +71,10 @@ struct DocumentPaintFrame {
     BoxPaintCensus census;
     bool           complete;
     unsigned       elements;
+    /* The document's title at this paint (HTML §3.1.7's getter steps), a scalar value string of `title_n` bytes:
+       step 22 updates the user interface of the node navigable too, whose tab shows it. */
+    char          *title;
+    uint32_t       title_n;
     uint64_t       serial;     /* document_paint_serial */
     JSValue       *scroller;   /* the elements of the scroll containers `dl` numbers, from `finish` */
     /* How far down the person's input scrolls the window, then each of those containers, in CSS pixels, from `finish`; `scroll_n`
@@ -206,6 +210,10 @@ DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx)
         f->h = whole->h;
         memcpy(f->canvas, whole->surface, sizeof f->canvas);
         memcpy(f->surface, whole->surface, sizeof f->surface);
+        f->title_n = whole->title_n;
+        f->title = f->title_n ? malloc(f->title_n) : NULL;
+        CHECK(f->title != NULL || f->title_n == 0, "update the rendering step 22 could not hold its frame's title");
+        if (f->title_n) memcpy(f->title, whole->title, f->title_n);
         f->elements = whole->elements;
         f->whole = JS_DupValue(ctx, object);
         f->ctx = ctx;
@@ -236,6 +244,16 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
            "a document was painted with no layout job holding the thread — step 22's caller enters the job "
            "the walk's layout questions and computed values are asked on");
     f = dp_frame_new(ctx);
+    {
+        size_t raw_n, n;
+        char *raw = document_title(lxb_dom_interface_node(doc), &raw_n);
+
+        f->title = encoding_scalar_value_string(raw, raw_n, &n);
+        free(raw);
+        /* A title past 4 GiB is a document past the instance's linear memory. */
+        CHECKF(n <= UINT32_MAX, "a title of %zu bytes is past a frame's count", n);
+        f->title_n = (uint32_t)n;
+    }
 
     /* CSS 2.1 §2.3.1 "The canvas": "rendering generally occurs within a finite region of the canvas, established
        by the user agent according to the target medium". A document no navigable presents has none, and the
@@ -483,7 +501,7 @@ uint32_t document_paint_canvas_color(const DocumentPaintFrame *f)
 }
 
 /* The layout of a finished frame (quickjs.h's JSRecordLayout), by which a published frame's object releases,
-   marks and writes it: the display list's marks, its bitmaps with their pixels and its paths
+   marks and writes it: the title's bytes, the display list's marks, its bitmaps with their pixels and its paths
    with their doubles and their gradients' stops, its gradient images with their stops and interpolations, each
    array exactly its count (display_list_seal), and the three pointers a frame holds only
    while it paints. */
@@ -627,7 +645,12 @@ static uint32_t dp_embeds(const void *r)
 {
     return ((const DocumentPaintFrame *)r)->embed_n;
 }
+static uint32_t dp_title_bytes(const void *r)
+{
+    return ((const DocumentPaintFrame *)r)->title_n;
+}
 static const JSRecordField DP_FRAME_FIELDS[] = {
+    { offsetof(DocumentPaintFrame, title), JS_REC_POD_ARRAY, 1, dp_title_bytes, NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, v), JS_REC_POD_ARRAY, sizeof(DisplayMark),
       dp_marks, NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, img), JS_REC_INLINE_ARRAY, 0, dp_bitmaps,
@@ -689,7 +712,16 @@ void document_paint_frame_free(JSContext *ctx, DocumentPaintFrame *f)
     free(f->embed);
     free(f->measure);
     display_list_free(&f->dl);
+    free(f->title);
     free(f);
+}
+
+const char *document_paint_title(const DocumentPaintFrame *f, size_t *n)
+{
+    DCHECK(f != NULL && n != NULL, "a frame's title was asked of no frame, or with nowhere to put its length");
+    *n = f->title_n;
+    /* A frame restored from its record holds no buffer for an empty title. */
+    return f->title_n ? f->title : "";
 }
 
 bool document_paint_embeds(const DocumentPaintFrame *f)

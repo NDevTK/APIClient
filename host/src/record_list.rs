@@ -88,8 +88,6 @@ pub struct RecordList {
     /// The feed revision folded.
     seen: u64,
     learned: u64,
-    /// Whether the solver works, which an open search's row says.
-    works: bool,
     records: HashMap<RowKey, Record>,
     /// The endpoints each record, and each address the page itself sent to, stands in: a batch is a request of several.
     grouped: HashMap<RowKey, BTreeSet<GroupKey>>,
@@ -173,7 +171,6 @@ impl RecordList {
             tab,
             seen: 0,
             learned: 0,
-            works: true,
             records: HashMap::new(),
             grouped: HashMap::new(),
             held: HashMap::new(),
@@ -295,7 +292,7 @@ impl RecordList {
             (Tab::Api, Row::Entry(e)) => Some(record_row::entry(e)),
             (Tab::Api, Row::Observed(o)) if o.group.is_none() => Some(record_row::observed(o)),
             (Tab::Findings, Row::Finding(f)) => Some(record_row::finding(f)),
-            (Tab::Findings, Row::Parked(p)) => Some(record_row::parked(p, self.works)),
+            (Tab::Findings, Row::Parked(p)) => Some(record_row::parked(p)),
             _ => None,
         }
     }
@@ -371,26 +368,6 @@ impl RecordList {
         self.seen = feed.revision();
         // A shrinking list keeps its last page in view.
         self.first = self.first.min(self.total().saturating_sub(1));
-        any
-    }
-
-    /// Whether the solver works now, once `feed` is folded; whether that changes what a row says.
-    pub fn solver_works(&mut self, works: bool, feed: &Feed) -> bool {
-        debug_assert_eq!(
-            feed.revision(),
-            self.seen,
-            "a list reads its rows from a feed it folded"
-        );
-        if std::mem::replace(&mut self.works, works) == works {
-            return false;
-        }
-        let of = |k: &&RowKey| matches!(k, RowKey::Parked(..));
-        let parked: Vec<RowKey> = self.records.keys().filter(of).cloned().collect();
-        let mut any = false;
-        for key in parked {
-            let row = feed.get(&key).and_then(|row| self.record(row));
-            any |= self.put(key, row);
-        }
         any
     }
 
@@ -545,8 +522,7 @@ impl RecordList {
             None => {
                 let mut l = self.members(key, feed, columns);
                 let own = row.map(|r| {
-                    let run = self.proof_of(key);
-                    record_detail::lines(r, self.engine_record, run, self.works, columns)
+                    record_detail::lines(r, self.engine_record, self.proof_of(key), columns)
                 });
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
@@ -1167,12 +1143,6 @@ mod tests {
         l.fold(&feed);
         assert_eq!(l.count(Section::Unproven).0, 2);
         assert_eq!(l.count(Section::Forced).0, 1);
-        // What is still to try says so while the solver works, and is not finished once it does not.
-        // Both open rows say it, so their heading does.
-        let sub = |l: &RecordList, feed: &Feed| l.view(room(10), feed, &[]).rows[0].sub.clone();
-        assert!(sub(&l, &feed).starts_with("each still being tried"));
-        assert!(l.solver_works(false, &feed) && !l.solver_works(false, &feed));
-        assert!(sub(&l, &feed).starts_with("each not finished"));
         let v = l.view(room(10), &feed, &[]);
         assert_eq!(v.rows.len(), 4, "{:?}", mains(&v));
         assert!(v.rows[0].main.ends_with("Reached, not proven (2)"));
@@ -1221,7 +1191,7 @@ mod tests {
             }],
         };
         a.safe_method = false;
-        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, None, true, 200)
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, None, 200)
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
             .collect();
@@ -1238,7 +1208,7 @@ mod tests {
         unproven.identity.digest = 4;
         unproven.part.part = PartKind::Unproven;
         let unproven = Row::Api(unproven);
-        let lines = record_detail::lines(&unproven, false, None, true, 200);
+        let lines = record_detail::lines(&unproven, false, None, 200);
         assert!(!lines.iter().any(|l| l.value.contains("attacker")));
         assert_eq!(
             record_detail::copy(&unproven, crate::record_detail::CopyForm::Page, &[]),

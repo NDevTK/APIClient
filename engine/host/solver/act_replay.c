@@ -175,15 +175,13 @@ static const RecipeAct *acts_of(const Flow *f, int *n, bool *all)
     return list_of(f->person.list)->a;
 }
 
-int64_t act_replay_done(const Flow *f) { return solve_refire_recipe(f) ? f->recipe_acts_n : f->person.done; }
-
 int act_replay_next(const Flow *f)
 {
     bool all;
     int n, total;
 
     (void)acts_of(f, &total, &all);
-    n = (int)act_replay_done(f);
+    n = all ? f->recipe_acts_n : f->person.done;
     DCHECKF(n <= total || all, "a path performed %d of the person's acts where %d were relayed", n, total);
     return n < total ? n : -1;
 }
@@ -240,8 +238,6 @@ void act_replay_took(Flow *f)
     p->done++;
 }
 
-static bool input_landed(JSContext *ctx, Flow *f, int k);
-
 /* Whether a path that logged `h` holds answers back at its point `here`, `landed` of them being on it. */
 static bool hold_stands(const ActHold *h, uint32_t landed, PathPoint here)
 {
@@ -256,11 +252,11 @@ bool act_replay_holds_answers(JSContext *ctx, Flow *f)
     const PathPoint here = point_here(f);
 
     if (k < 0 || p->yielded == k + 1) return false;
-    if (solve_refire_recipe(f)) return input_landed(ctx, f, k);
+    if (solve_refire_recipe(f)) return act_replay_input_consumed(ctx, f, k);
     if (k < p->n) return hold_stands(&p->takes->at[k].hold, f->answers_landed, here);
     if (flow_replays(f) || (p->hold.landed != 0 && p->hold.until.work >= 0))
         return hold_stands(&p->hold, f->answers_landed, here);
-    if (!input_landed(ctx, f, k)) return false;
+    if (!act_replay_input_consumed(ctx, f, k)) return false;
     if (p->hold.landed == 0)
         p->hold = (ActHold){ .landed = (int64_t)f->answers_landed + 1, .from = here, .until = { .work = -1 } };
     return true;
@@ -281,8 +277,6 @@ void act_replay_yield(Flow *f)
     if (!solve_refire_recipe(f) && k >= p->n) p->hold.until = here;
     p->yielded = k + 1;
 }
-
-bool act_replay_logged(const Flow *f) { return !solve_refire_recipe(f) && f->person.done < f->person.n; }
 
 bool act_replay_point_reached(const Flow *f, int k, bool resting)
 {
@@ -410,9 +404,7 @@ static bool reply_is(uint64_t id, const char *method, size_t mn, const char *url
            !memcmp(k.url, url, un) && !strcmp(hex, body);
 }
 
-/* Whether `f`'s path was answered the reply act `k`'s `after` names, and that answer landed; its park is then
-   `act_seen_slot`. True where it names no reply. */
-static bool input_landed(JSContext *ctx, Flow *f, int k)
+bool act_replay_input_consumed(JSContext *ctx, Flow *f, int k)
 {
     const RecipeAct *a = act_replay_at(f, k);
     const char *occ, *method, *url, *body;
@@ -460,12 +452,6 @@ static bool input_landed(JSContext *ctx, Flow *f, int k)
     if (n > 0) f->act_seen_row = f->trail;
     free(rows);
     return f->act_seen_n > want && !pending_slot_unlanded(f->pending, f->act_seen_slot);
-}
-
-bool act_replay_input_consumed(JSContext *ctx, Flow *f, int k)
-{
-    return input_landed(ctx, f, k) &&
-           (act_replay_at(f, k)->after[0] != 'R' || !pending_slot_stands(f->pending, f->act_seen_slot));
 }
 
 bool act_replay_activation_due(JSContext *ctx, Flow *f)

@@ -1939,6 +1939,22 @@ bool text_run_measure_item_is_atomic(const TextRunMeasure *m, size_t i)
     return m->items[i].kind == TEXT_RUN_ITEM_ATOMIC;
 }
 
+TextRunRoom text_run_measure_item_room(const TextRunMeasure *m, size_t i)
+{
+    const TextRunItem *it;
+    double px;
+
+    tr_require_used_sizes(m);
+    DCHECK(i < m->count, "an item of a collected run was read past its end");
+    it = &m->items[i];
+    if (it->kind == TEXT_RUN_ITEM_CHAR && (it->space != TEXT_RUN_SPACE_NONE || it->cp == '\t')) return TEXT_RUN_ROOM_BY_LINE;
+    /* A float is beside the line and a placeholder's box out of flow (CSS 2.2 §9.5 and §9.6). */
+    if (it->kind != TEXT_RUN_ITEM_CHAR && it->kind != TEXT_RUN_ITEM_ATOMIC && it->kind != TEXT_RUN_ITEM_EDGE) return TEXT_RUN_ROOM_NONE;
+    px = it->kind == TEXT_RUN_ITEM_CHAR ? it->advance.px : it->size[TEXT_RUN_SIZE_MAX_CONTENT].px;
+    if (px == 0.0) return TEXT_RUN_ROOM_NONE;
+    return px < 0.0 || it->kind == TEXT_RUN_ITEM_EDGE ? TEXT_RUN_ROOM_BY_LINE : TEXT_RUN_ROOM_SOME;
+}
+
 bool text_run_measure_item_is_float(const TextRunMeasure *m, size_t i)
 {
     tr_require_answers(m);

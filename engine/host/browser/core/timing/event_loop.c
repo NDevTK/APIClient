@@ -22,9 +22,7 @@
 static int g_slot = -1;
 static JSAtom  g_atom_now = JS_ATOM_NULL, g_atom_render = JS_ATOM_NULL, g_atom_seq = JS_ATOM_NULL,
                g_atom_nest = JS_ATOM_NULL, g_atom_at = JS_ATOM_NULL, g_atom_licence = JS_ATOM_NULL,
-               g_atom_frames = JS_ATOM_NULL, g_atom_origin = JS_ATOM_NULL, g_atom_rendered_at = JS_ATOM_NULL,
-               g_atom_queued = JS_ATOM_NULL, g_atom_input = JS_ATOM_NULL, g_atom_input_at = JS_ATOM_NULL,
-               g_atom_input_before = JS_ATOM_NULL;
+               g_atom_frames = JS_ATOM_NULL, g_atom_origin = JS_ATOM_NULL, g_atom_rendered_at = JS_ATOM_NULL;
 
 /* A FIELD OF THE RECORD, as the VALUE it is. OWNED. The two moments may be unknown external input; the
    insertion counter may not, and el_num_get below is where that half is asserted. */
@@ -167,11 +165,6 @@ static void event_loop_agent_install(JSContext *ctx, JSAgentRecord *agent)
     /* The rendering opportunities this timeline has taken, which names the next frame's deadline in the race
        against an arrival (event_loop_render_opportunities). */
     JS_SetProperty(ctx, rec, g_atom_frames, JS_NewFloat64(ctx, 0));
-    /* What the person did since a frame (event_loop_input_since_frame), and whether one is queued. */
-    JS_SetProperty(ctx, rec, g_atom_queued, JS_NewFloat64(ctx, 0));
-    JS_SetProperty(ctx, rec, g_atom_input, JS_NewFloat64(ctx, INPUT_SINCE_FRAME_NONE));
-    JS_SetProperty(ctx, rec, g_atom_input_at, JS_NewFloat64(ctx, 0));
-    JS_SetProperty(ctx, rec, g_atom_input_before, JS_NewFloat64(ctx, 0));
     /* THE CLOCK STARTS AT A KNOWN MOMENT and becomes unknown only where a task source's own due moment is —
        which is what makes HIGH RESOLUTION TIME Level 3 §4 Time Origin, stamped from this clock at every
        realm's creation, a real number for every document created before the first such task fires. */
@@ -194,15 +187,9 @@ void event_loop_init(JSContext *ctx)
     g_atom_origin = JS_NewAtom(ctx, "replyClockOrigin");
     g_atom_licence = JS_NewAtom(ctx, "deadlineBeforeReplies");
     g_atom_frames = JS_NewAtom(ctx, "renderOpportunitiesTaken");
-    g_atom_queued = JS_NewAtom(ctx, "renderingTaskQueued");
-    g_atom_input = JS_NewAtom(ctx, "inputSinceFrame");
-    g_atom_input_at = JS_NewAtom(ctx, "replyClockAtInputEnd");
-    g_atom_input_before = JS_NewAtom(ctx, "inputBeforeFrame");
     CHECK(g_atom_now != JS_ATOM_NULL && g_atom_render != JS_ATOM_NULL && g_atom_seq != JS_ATOM_NULL
           && g_atom_nest != JS_ATOM_NULL && g_atom_at != JS_ATOM_NULL && g_atom_licence != JS_ATOM_NULL
-          && g_atom_frames != JS_ATOM_NULL && g_atom_origin != JS_ATOM_NULL && g_atom_rendered_at != JS_ATOM_NULL
-          && g_atom_queued != JS_ATOM_NULL && g_atom_input != JS_ATOM_NULL && g_atom_input_at != JS_ATOM_NULL
-          && g_atom_input_before != JS_ATOM_NULL,
+          && g_atom_frames != JS_ATOM_NULL && g_atom_origin != JS_ATOM_NULL && g_atom_rendered_at != JS_ATOM_NULL,
           "event loop: the record's own keys could not be interned");
     g_slot = JS_NewAgentSlot(JS_GetRuntime(ctx));
     agent_declare_install(event_loop_agent_install);
@@ -231,12 +218,6 @@ void event_loop_init(JSContext *ctx)
                      "the key on that record licensing one move to a deadline that came before the owed replies");
     agent_state_atom("event_loop", &g_atom_frames,
                      "the key on that record counting the rendering opportunities this timeline has taken");
-    agent_state_atom("event_loop", &g_atom_queued, "the key on that record stating a queued rendering task");
-    agent_state_atom("event_loop", &g_atom_input, "the key on that record stating the person's acts since a frame");
-    agent_state_atom("event_loop", &g_atom_input_at,
-                     "the key on that record naming the reply clock where the person's last act ended");
-    agent_state_atom("event_loop", &g_atom_input_before,
-                     "the key on that record counting the person's acts that go before the next frame");
 }
 
 /* THE RUNTIME, NOT A REALM, and it is core/platform.c's release column that calls it — see core/platform.h.
@@ -268,13 +249,8 @@ void event_loop_free(JSRuntime *rt)
     JS_FreeAtomRT(rt, g_atom_licence);
     JS_FreeAtomRT(rt, g_atom_frames);
     JS_FreeAtomRT(rt, g_atom_origin);
-    JS_FreeAtomRT(rt, g_atom_queued);
-    JS_FreeAtomRT(rt, g_atom_input);
-    JS_FreeAtomRT(rt, g_atom_input_at);
-    JS_FreeAtomRT(rt, g_atom_input_before);
     g_atom_now = g_atom_render = g_atom_seq = g_atom_nest = g_atom_at = g_atom_licence = JS_ATOM_NULL;
     g_atom_frames = g_atom_origin = g_atom_rendered_at = JS_ATOM_NULL;
-    g_atom_queued = g_atom_input = g_atom_input_at = g_atom_input_before = JS_ATOM_NULL;
 }
 
 /* The moment of reply-clock unit `u` past an agent's origin, in ms: one division of the whole count, so a unit
@@ -1106,39 +1082,7 @@ int64_t event_loop_since_rendering(JSContext *ctx)
     return now - at;
 }
 
-void event_loop_rendering_turn(JSContext *ctx)
-{
-    el_num_set(ctx, g_atom_rendered_at, (double)engine_loop_clock());
-    el_num_set(ctx, g_atom_queued, 0);
-    if (event_loop_input_since_frame(ctx) != INPUT_SINCE_FRAME_NONE) el_num_set(ctx, g_atom_input, INPUT_SINCE_FRAME_NONE);
-}
-
-bool event_loop_frame_queued(JSContext *ctx) { return el_num_get(ctx, g_atom_queued) != 0; }
-
-InputSinceFrame event_loop_input_since_frame(JSContext *ctx) { return (InputSinceFrame)el_num_get(ctx, g_atom_input); }
-
-void event_loop_input_turn(JSContext *ctx, bool discrete)
-{
-    const InputSinceFrame since = event_loop_input_since_frame(ctx);
-
-    el_num_set(ctx, g_atom_input_at, (double)engine_loop_clock());
-    if (discrete && since != INPUT_SINCE_FRAME_DISCRETE) {
-        el_num_set(ctx, g_atom_input, INPUT_SINCE_FRAME_DISCRETE);
-        el_num_set(ctx, g_atom_input_before, (double)engine_person_acts_come());
-    } else if (since == INPUT_SINCE_FRAME_NONE) {
-        el_num_set(ctx, g_atom_input, INPUT_SINCE_FRAME_GATHERED);
-    }
-}
-
-int64_t event_loop_input_before_frame(JSContext *ctx) { return (int64_t)el_num_get(ctx, g_atom_input_before); }
-
-int64_t event_loop_since_input(JSContext *ctx)
-{
-    const int64_t frame = event_loop_since_rendering(ctx), act = engine_loop_clock() - (int64_t)el_num_get(ctx, g_atom_input_at);
-
-    DCHECKF(act >= 0, "the person's last act ended %lld units past the running flow's reply clock", (long long)-act);
-    return act < frame ? act : frame;
-}
+void event_loop_rendering_turn(JSContext *ctx) { el_num_set(ctx, g_atom_rendered_at, (double)engine_loop_clock()); }
 
 void event_loop_set_last_render(JSContext *ctx)
 {
@@ -1148,8 +1092,7 @@ void event_loop_set_last_render(JSContext *ctx)
     JSValue now = event_loop_now(ctx);
 
     el_set(ctx, g_atom_render, now);
-    el_num_set(ctx, g_atom_rendered_at, (double)engine_loop_clock());
-    el_num_set(ctx, g_atom_queued, 1);
+    event_loop_rendering_turn(ctx);
     JS_FreeValue(ctx, now);
     el_num_set(ctx, g_atom_frames, el_num_get(ctx, g_atom_frames) + 1);
 }

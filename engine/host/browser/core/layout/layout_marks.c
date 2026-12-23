@@ -13,12 +13,13 @@
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* `below` is the last write under the element and `on` the last on it. The others are found from its ancestors and hold where
-   `found` is the job's last write: `over` is the last on it or on one of them, `parent` the one it is a child of, 0 for none, and
-   `depth` how many it has. */
+   `found` is the job's last write: `over` is the last on it or on one of them, `parent` the one it is a child of, 0 for none,
+   `depth` how many it has, and `jump` one of them as far up as makes any be reached in steps logarithmic in the depth (Myers, "An
+   applicative random-access stack"), 0 for the one with none. */
 struct LmMark {
     const lxb_dom_element_t *el;
     uint32_t                 below, on, found, over, depth;
-    LayoutMarkOf             parent;
+    LayoutMarkOf             parent, jump;
 };
 
 /* `found` before the first time, which no write's number is. */
@@ -87,14 +88,6 @@ static LayoutMarkOf lm_of(LayoutMarks *m, const lxb_dom_element_t *el)
     return m->tab[at] = ++m->n;
 }
 
-bool layout_marks_name(const LayoutMarks *m, const lxb_dom_element_t *el)
-{
-    if (m->tab_cap == 0) return false;
-    for (uint32_t at = lm_slot(el, m->tab_cap); m->tab[at] != 0; at = (at + 1) & (m->tab_cap - 1))
-        if (m->mark[m->tab[at] - 1].el == el) return true;
-    return false;
-}
-
 static struct LmMark *lm_at(LayoutMarks *m, LayoutMarkOf x)
 {
     DCHECKF(x != 0 && x <= m->n, "a layout mark names element %u of %u", (unsigned)x, (unsigned)m->n);
@@ -152,6 +145,12 @@ static const struct LmMark *lm_found(LayoutMarks *m, LayoutMarkOf x)
 
         v->over = p != NULL && p->over > v->on ? p->over : v->on;
         v->depth = p != NULL ? p->depth + 1 : 0;
+        v->jump = v->parent;
+        if (p != NULL && p->jump != 0) {
+            const struct LmMark *j = lm_at(m, p->jump);
+
+            if (j->jump != 0 && p->depth - j->depth == j->depth - lm_at(m, j->jump)->depth) v->jump = j->jump;
+        }
         v->found = m->writes;
     }
     return lm_at(m, x);
@@ -167,12 +166,16 @@ uint32_t layout_mark_written(LayoutMarkOf x)
 bool layout_mark_holds(LayoutMarkOf x, LayoutMarkOf y)
 {
     LayoutMarks *m = lm_held();
-    uint32_t up;
+    uint32_t depth;
 
     if (x == y) return true;
     (void)lm_found(m, x);
     (void)lm_found(m, y);
-    if (lm_at(m, y)->depth <= lm_at(m, x)->depth) return false;
-    for (up = lm_at(m, y)->depth - lm_at(m, x)->depth; up > 0; up--) y = lm_at(m, y)->parent;
+    depth = lm_at(m, x)->depth;
+    while (lm_at(m, y)->depth > depth) {
+        const struct LmMark *v = lm_at(m, y);
+
+        y = lm_at(m, v->jump)->depth >= depth ? v->jump : v->parent;
+    }
     return x == y;
 }
