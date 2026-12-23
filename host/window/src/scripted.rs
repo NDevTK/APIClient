@@ -1,17 +1,17 @@
 //! A window with no screen, for a test: `run`'s place taken at the `Shell` boundary by a script of what a person does.
-//! The shell is opened, handed input and asked to paint as by a platform's window, and nothing past it can tell the two
-//! apart, so what an act may do is what the person's may. Only who starts the process names a script.
-//!
-//! One act a line, blank lines and lines that begin with `#` aside:
+//! It is opened, handed input and asked to paint as by a platform's window, so what an act may do is what the person's may.
+//! Only who starts the process names a script: one act a line, blank lines and lines that begin with `#` aside:
 //!   wait <milliseconds>
 //!   resize <width> <height>              the window's inner area, in pixels
 //!   move <x> <y>                         the pointer, in window pixels
 //!   press | release                      the primary button
 //!   wheel <dx> <dy>                      turned by that many CSS pixels, rightwards and down
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms
+//!   look <x> <y> <width> <height>        from now on, state each change of the picture there
 //!   close                                as the window's close button asks
 //! The window stands after the last line until the host closes it. Each cursor the pointer takes is written on stderr as
-//! a platform's window would show it: `[window] @CURSOR <css name>`, `hidden`, or `image <width>x<height> at <x>,<y>`.
+//! a platform's window would show it: `[window] @CURSOR <css name>`, `hidden`, or `image <width>x<height> at <x>,<y>`; and
+//! each painting that changed the pixels looked at, as `[window] @CHANGED <how many> of <how many>`.
 
 use std::collections::VecDeque;
 use std::io::BufRead;
@@ -26,8 +26,14 @@ pub enum Act {
     Wait(Duration),
     Resize(f64, f64),
     Input(Input),
+    Look(Look),
     Close,
 }
+
+/// The part of the window whose changes are stated, and the pixels it last had: x, y, width and height.
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Look([usize; 4], Vec<u32>);
 
 /// The acts of `script`, or the line that is none.
 fn parse(script: &str) -> Result<Vec<Act>, String> {
@@ -79,6 +85,13 @@ fn parse(script: &str) -> Result<Vec<Act>, String> {
                         ..key(pressed)
                     })));
                 }
+            }
+            ("look", 5) => {
+                let mut at = [0; 4];
+                for (k, v) in at.iter_mut().enumerate() {
+                    *v = n(k + 1)? as usize;
+                }
+                acts.push(Act::Look(Look(at, Vec::new())));
             }
             ("close", 1) => acts.push(Act::Close),
             _ => return Err(line.to_owned()),
@@ -135,8 +148,9 @@ pub fn run_scripted<S: Shell>(
         }
     });
     let mut size = OPENED;
+    let mut look = Look::default();
     shell.opened(display(size.0, size.1));
-    paint(&mut shell, size);
+    paint(&mut shell, size, &mut look);
     let mut acts = VecDeque::new();
     let mut until = None;
     let mut pointer = Cursor::Named(CursorIcon::Default);
@@ -160,13 +174,17 @@ pub fn run_scripted<S: Shell>(
                         true
                     }
                     Act::Input(input) => shell.input(input),
+                    Act::Look(at) => {
+                        look = at;
+                        true
+                    }
                     Act::Close => {
                         shell.closed();
                         false
                     }
                 };
                 if repaint {
-                    paint(&mut shell, size);
+                    paint(&mut shell, size, &mut look);
                 }
                 continue;
             }
@@ -182,7 +200,7 @@ pub fn run_scripted<S: Shell>(
             }
             Ok(Told::Wake(Wake::Shell)) => {
                 if shell.woken() {
-                    paint(&mut shell, size);
+                    paint(&mut shell, size, &mut look);
                 }
             }
             Ok(Told::Wake(Wake::Raise)) | Err(RecvTimeoutError::Timeout) => {}
@@ -199,10 +217,23 @@ fn described(cursor: &Cursor) -> String {
     }
 }
 
-/// The shell painted as for a redraw, its pixels shown to nobody.
-fn paint<S: Shell>(shell: &mut S, (width, height): (f64, f64)) {
-    let (w, h) = (width as u32, height as u32);
-    shell.paint(&mut vec![0; w as usize * h as usize], w, h);
+/// The shell painted as for a redraw, its pixels shown to nobody, and what changed where the script looks.
+fn paint<S: Shell>(shell: &mut S, (width, height): (f64, f64), Look(at, held): &mut Look) {
+    let (w, h) = (width as usize, height as usize);
+    let mut all = vec![0; w * h];
+    shell.paint(&mut all, w as u32, h as u32);
+    let [x, y, over, down] = *at;
+    let rows = (y..(y + down).min(h)).map(|row| row * w);
+    let seen: Vec<u32> = rows
+        .flat_map(|row| all[row + x.min(w)..row + (x + over).min(w)].iter().copied())
+        .collect();
+    if held.len() == seen.len() {
+        let changed = held.iter().zip(&seen).filter(|(a, b)| a != b).count();
+        if changed > 0 {
+            eprintln!("[window] @CHANGED {changed} of {}", seen.len());
+        }
+    }
+    *held = seen;
 }
 
 #[cfg(test)]
@@ -275,6 +306,7 @@ mod tests {
             "key F12",
             "press hard",
             "wheel 5",
+            "look 1 2 3",
             "dance",
         ] {
             assert_eq!(parse(bad), Err(bad.to_owned()));
