@@ -129,8 +129,7 @@ static bool scroll_next(ScrollManagerRun *r)
     if (r->open) {
         if (r->m.axis < 2 && element_scrolling_measure_next(&r->m)) return true;
         r->open = false;
-        if (scroll_box(r) || r->alone) return false;
-        if (scroll_box(r) || !scroll_chains(r)) return false;
+        if (scroll_box(r) || r->alone || !scroll_chains(r)) return false;
         if (r->m.box.el) {
             r->at = css_parent_element(r->m.box.el);
             return true;
