@@ -43,7 +43,6 @@
 #include "core/layout/line_clamp.h"
 #include "core/layout/list_box.h"
 #include "core/layout/replaced_element.h"
-#include "core/layout/scroll_bars.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/table_box.h"
 #include "core/layout/table_height.h"
@@ -3081,23 +3080,6 @@ static bool bf_box_compute(lxb_dom_element_t *el, BfBaseline pass, BfBox *result
         *result = b;
         return true;
     }
-    /* A scroll container's automatic height holds the bar along its bottom, and is measured with none down its side. It
-       establishes a formatting context, so no margin meets through it or its edges. */
-    if (scroll_container_is(el) && used_value_height_behaves_as_auto(el)) {
-        CssPx w, h;
-        BfBox inner;
-
-        if (used_value_height_is_ratio_dependent(el) && !used_value_border_edge_ask(el, false, &w)) return false;
-        if (!block_flow_auto_height_ask(el, &h)) return false;
-        b.border_h = used_value_border_edge_from_content_px(el, h, true);
-        if (pass != BF_BASELINE_NONE) {
-            if (!bf_walk(el, pass, &inner)) return false;
-            b.baseline = inner.baseline;
-            b.has_line_box = inner.has_line_box;
-        }
-        *result = b;
-        return true;
-    }
     if (!bf_height_needs_content(el)) {
         /* §8.3.1's first adjoining pair, a box's top margin and its first in-flow child's, does not read the
            box's height, so where the margins escape through its top edge the run is the walk's. */
@@ -3334,7 +3316,6 @@ static const LayoutBody BF_BODIES[LAYOUT_Q__COUNT] = {
     [LAYOUT_Q_BASELINE]         = box_baseline_question_run,
     [LAYOUT_Q_PERCENTAGE_HEIGHT] = percentage_height_question_run,
     [LAYOUT_Q_SCROLLING_AREA]   = scrolling_area_question_run,
-    [LAYOUT_Q_SCROLL_BARS]      = scroll_bars_question_run,
 };
 
 bool block_flow_drive_deferred(LayoutJobDrive *d)
@@ -3472,8 +3453,7 @@ static bool bf_flex_auto_block_size(lxb_dom_element_t *el, CssPx *out, bool *ans
     return flex_cross_size_content_based_ask(el, out);
 }
 
-/* block_flow_auto_height_ask's height of the content alone, with the bars it is measured with. */
-static bool bf_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
+bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
 {
     CssDisplay d;
     bool container, flex, grid;
@@ -3488,6 +3468,13 @@ static bool bf_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
        if the element had no content, following the same logic as when sizing as if empty". A block container
        or a flex container with no content has a content height of zero; a grid container's explicit rows and
        gutters still size an empty grid, which its arm below answers. */
+    {
+        CssPx inline_size;
+
+        /* CalculateIntrinsicBlockSizeIgnoringChildren: a form control's default size, then containment. */
+        if (layout_text_control_default_size(el, &inline_size, out)) return true;
+        if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
+    }
     if (containment_size(el) && (container || flex)) {
         *out = css_px(0.0);
         return true;
@@ -3522,24 +3509,6 @@ static bool bf_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
     if (!bf_stack_ask(el, BF_BASELINE_NONE, &b)) return false;
     *out = b.content_h;
     return true;
-}
-
-bool block_flow_auto_height_ask(lxb_dom_element_t *el, CssPx *out)
-{
-    ScrollBarsMeasure m;
-    CssPx inline_size;
-    bool done;
-
-    DCHECK(el != NULL, "a content-based height was asked for with no element");
-    /* CalculateIntrinsicBlockSizeIgnoringChildren: a form control's default size, which has its bar's room, then
-       containment. */
-    if (layout_text_control_default_size(el, &inline_size, out)) return true;
-    if (list_box_is(el)) return list_box_content_block_size_ask(el, out);
-    if (!scroll_bars_measure_begin(&m, el)) return false;
-    done = bf_auto_height_ask(el, out);
-    scroll_bars_measure_end(&m);
-    if (done) *out = css_px_add(*out, m.room);
-    return done;
 }
 
 bool block_flow_laid_out_height_ask(lxb_dom_element_t *el, CssPx *out)

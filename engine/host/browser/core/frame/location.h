@@ -9,11 +9,14 @@
 
 /* The address an attacker opens for a document at `address` so that its `src` component (one of the three
    base rows above) is `read`: URL §4.5's serialization of `address` with that component replaced by the string `read`,
-   the empty one included (`/p?`). Owned. Asserts that URL §4.4's parse of the result reads the component back as
+   the empty one included (`/p?`), but for an empty `read` of a component `address` has none of, which it is already.
+   Owned. Asserts that URL §4.4's parse of the result reads the component back as
    `read`, so the address carries exactly what the engine's delivery answered. */
 char *location_attack_address(const char *address, const char *src, const char *read);
 /* The path of `address`, serialized (URL §4.5). Owned. */
 char *location_address_path(const char *address);
+/* The query of `address` with its `?`, or the empty string for a null one. Owned. */
+char *location_address_query(const char *address);
 
 /* Declared ONCE PER AGENT: the two attacker SOURCES this component owns and how a browser delivers each (a
    source's delivery is a fact about the COMPONENT, not about a document), the brand class, the per-realm slot,

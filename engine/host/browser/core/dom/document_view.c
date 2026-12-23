@@ -142,7 +142,8 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         self = node_of(hdr->this_val);
         root = document_root_node(ctx);
         /* A negative coordinate, one past the viewport, or a document with no viewport (one no navigable of this
-           realm presents) answers none, and so does a document with no root element, which has no box. */
+           realm presents) answers none, and so does a document with no root element, which has no box. The viewport
+           renders no scroll bar. */
         if (x < 0.0 || y < 0.0 || dv_document_of(self) != lxb_dom_interface_node(document_associated(ctx)) ||
             !viewport_exists(ctx) || x > viewport_width(ctx) || y > viewport_height(ctx) || root == NULL)
             return dv_answer_none(ctx, s, presult);
@@ -166,8 +167,6 @@ static int js_dv_point_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, 
         layout_job_rested(s->job);
         return JS_STEP_YIELD;
     }
-    /* A scroll bar of the window is past the viewport: Chrome 159.0.8154.112 answers null there. */
-    if (s->hit.on_bar) return dv_answer_none(ctx, s, presult);
     if (member == DV_FIRST) {
         /* Step 2's target, else step 3's root element. */
         target = hit_test_target(&s->hit);

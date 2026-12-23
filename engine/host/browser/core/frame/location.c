@@ -318,6 +318,12 @@ char *location_attack_address(const char *address, const char *src, const char *
     } else {
         char **part = c == LOC_QUERY ? &rec.query : &rec.fragment;
 
+        if (!*read && !*part) {   /* the loaded address answers it (loc_component_read) */
+            url_record_free(&rec);
+            out = reclaim_strdup(address);
+            CHECK(out, "location: OOM composing an attack address");
+            return out;
+        }
         free(*part);
         *part = reclaim_strdup(read);
         CHECK(*part, "location: OOM composing an attack address");
@@ -351,13 +357,31 @@ char *location_address_path(const char *address)
     return path;
 }
 
+char *location_address_query(const char *address)
+{
+    UrlRecord u;
+    char *query;
+
+    CHECK(url_parse(&u, address, strlen(address), NULL), "the query of an attack's address was asked of no URL");
+    query = u.query ? reclaim_malloc(strlen(u.query) + 2) : reclaim_strdup("");
+    CHECK(query, "location: OOM copying a query");
+    if (u.query) {
+        query[0] = '?';
+        strcpy(query + 1, u.query);
+    }
+    url_record_free(&u);
+    return query;
+}
+
 /* The read of an attacker's component: null (never the path) or a string, with the component of the address that was
    loaded as its example. It is made for each read, because a candidate run delivers its bytes where the source is
-   made. */
+   made. An empty delivery is null where the loaded address has none: it says what the getter answers, and the address
+   needs no delimiter for it (location_attack_address). */
 static JSValue loc_component_read(JSContext *ctx, const UrlRecord *rec, LocComponent c)
 {
     char *owned;
     const char *part = loc_part(rec, c, &owned);
+    const bool none = part == NULL;
     JSValue ex, pin;
 
     DCHECK(loc_attacker_component(ctx, rec->scheme, c),
@@ -383,8 +407,17 @@ static JSValue loc_component_read(JSContext *ctx, const UrlRecord *rec, LocCompo
     ex = part ? JS_NewString(ctx, part) : JS_NULL;
     free(owned);
     CHECK(!JS_IsException(ex), "location: OOM spelling a component's example");
-    return concolic_source_wrap(ctx, LOC_PART[c].shape, LOC_PART[c].src,
-                                c == LOC_PATH ? CONCOLIC_TYF_STRING : CONCOLIC_TYF_NULL | CONCOLIC_TYF_STRING, ex);
+    ex = concolic_source_wrap(ctx, LOC_PART[c].shape, LOC_PART[c].src,
+                              c == LOC_PATH ? CONCOLIC_TYF_STRING : CONCOLIC_TYF_NULL | CONCOLIC_TYF_STRING, ex);
+    if (none && JS_IsString(ex)) {
+        size_t n = 0;
+        const char *b = JS_ToCStringLen(ctx, &n, ex);
+
+        CHECK(b != NULL, "location: OOM reading a delivered component");
+        JS_FreeCString(ctx, b);
+        if (n == 0) { JS_FreeValue(ctx, ex); return JS_NULL; }
+    }
+    return ex;
 }
 
 /* A component as a string after `delim`, or "" for null. With `empty_is_absent` an empty one is "" too, which

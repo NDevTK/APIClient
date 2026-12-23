@@ -699,8 +699,8 @@ void viewport_scroll_measured(const ElementScrollingMeasure *m, ScrollRequest x,
        (core/dom/perform_scroll.h's `scroll_request_resolve`, for every scroll member).
        Steps 7 and 8 are one switch per axis on §2's overflow directions, both arms written once for an element's
        box and a viewport's (core/dom/element_scrolling.h), over the measured viewport: steps 5 and 6's
-       viewport width and height, "excluding the size of a rendered scroll bar", are its extent, and the viewport scrolling
-       area is its walked area. */
+       viewport width and height (no scroll bar is rendered) are its extent, and the viewport scrolling area is
+       its walked area. */
     xp = element_scrolling_measured_clamp(m, false, scroll_request_resolve(x));
     yp = element_scrolling_measured_clamp(m, true, scroll_request_resolve(y));
     /* Step 9 — "let position be the scroll position the viewport would have by aligning the x-coordinate x of

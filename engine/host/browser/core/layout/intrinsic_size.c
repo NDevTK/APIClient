@@ -27,7 +27,6 @@
 #include "core/layout/layout_theme.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/replaced_element.h"
-#include "core/layout/scroll_bars.h"
 #include "core/layout/scroll_container.h"
 #include "core/layout/table_border_collapse.h"
 #include "core/layout/table_box.h"
@@ -1894,19 +1893,6 @@ bool intrinsic_inline_sizes_ask(lxb_dom_element_t *el)
     return is_question_ask(el, &a);
 }
 
-/* `in` with the room of the bar `overflow-y: scroll` gives `el` whatever it holds (css-overflow-3 §5.1 "Scrollbar Contributions
-   to Sizing"). A control's default size has it already. */
-static IntrinsicInlineSizes is_with_bar(lxb_dom_element_t *el, IntrinsicInlineSizes in)
-{
-    CssPx bar, w, h;
-
-    if (!scroll_container_is(el) || layout_text_control_default_size(el, &w, &h)) return in;
-    bar = scroll_bars_forced_px(el, false);
-    in.min_content = css_px_add(in.min_content, bar);
-    in.max_content = css_px_add(in.max_content, bar);
-    return in;
-}
-
 /* The memoized answer, so a container's body reads each child's sizes as its asks left them and the read nests
    no frame per level. A reader that did not ask first computes the question on a drive of its own. */
 IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
@@ -1917,11 +1903,11 @@ IntrinsicInlineSizes intrinsic_inline_sizes(lxb_dom_element_t *el)
     /* A replaced box's natural sizes and a box sized as if empty read no operand, so they are no question: a
        container's dispatch asks neither, and its read takes them here. */
     if (rep.replaced) return is_replaced_sizes(el, &rep);
-    if (is_contained_as_empty(el, &a.intrinsic)) return is_with_bar(el, a.intrinsic);
+    if (is_contained_as_empty(el, &a.intrinsic)) return a.intrinsic;
     LAYOUT_READ(is_question_ask(el, &a));
     /* A box no arm sizes was answered unread, as zero, and its read is the refusal naming it. */
     if (!is_sized(el)) is_refuse_unsized(el);
-    return is_with_bar(el, a.intrinsic);
+    return a.intrinsic;
 }
 
 /* css-sizing-3 §5.1's pair from the operands the question's body asked, each child's read from the memo. */

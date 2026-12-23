@@ -43,7 +43,7 @@ static const char HTML_FRAMESCROLL[] =
     "function step() { var s = scrollY, A = 100 - s, r = 160 - s - a.scrollTop, B = 120 - s - a.scrollTop,"
     "q = B + 30 - b.scrollTop, y; if (n) { for (y = 115 - s; y < 240 - s; y += 9) {"
     "at(50, y, 'ff0000', Math.max(A, r), Math.min(A + 150, r + 300));"
-    "at(150, y, '00ff00', Math.max(A, B, q), Math.min(A + 150, B + 100, q + 40)) }"
+    "at(175, y, '00ff00', Math.max(A, B, q), Math.min(A + 150, B + 100, q + 40)) }"
     "at(320, 325, 'ff00ff', 320 - s, 360 - s); at(320, 270, 'ff00ff', 320 - s, 360 - s);"
     "at(420, 30, '0000ff', 10, 50); at(420, 55, '0000ff', 10, 50) }"
     "if (n++ === 40) { fetch('/api/framescroll?bad=' + bad + '&at=' + [s, a.scrollTop, b.scrollTop]); return }"

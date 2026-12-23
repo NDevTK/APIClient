@@ -29,7 +29,6 @@
 #include "core/html/hyperlink.h"
 #include "core/image/bitmap_image.h"
 #include "core/input/element_resize.h"
-#include "core/input/scrollbar_press.h"
 #include "core/input/pointer_cursor.h"
 #include "core/layout/box_resizer.h"
 #include "core/json_buf.h"
@@ -119,15 +118,10 @@ static bool pc_choose_ask(JSContext *ctx, PointerCursorRun *r, JSValueConst targ
     const char *at, *keyword;
     CssCursorImage image;
     char *computed;
-    bool done = true, on_bar;
+    bool done = true;
 
     if (!element_view_box_tests_ask(lxb_dom_interface_node(hit))) return false;
     if (!element_resize_at_ask(hit, x, y, &resizer)) return false;
-    if (!scrollbar_press_at_ask(hit, x, y, &on_bar)) return false;
-    if (resizer == NULL && on_bar) {
-        pc_set_string(ctx, &r->keyword, "default");
-        return true;
-    }
     if (resizer != NULL) {
         const BoxResizerAxes axes = box_resizer_axes(resizer);
 

@@ -8,7 +8,7 @@ static void probes_frameviewport(const char *js, Probe *tab, int *n) {
         { "/api/fv-b", "200", "100", "a 200px by 100px frame inside a 5px border and 7px padding" },
         { "/api/fv-c", "0", "0", "a `display: none` frame, whose container is not being rendered" },
         { "/api/fv-d", "300", "150", "a frame with no author size (CSS 2.1 §10.3.2)" },
-        { "/api/fv-e", "633", "144", "a 50% by 20vh frame of the 1280 by 720 display beside its scroll bar" },
+        { "/api/fv-e", "640", "144", "a 50% by 20vh frame of the 1280 by 720 display" },
     };
     const char *why = NULL, *grow_why = NULL;
     int tt = 1, grow = 1;

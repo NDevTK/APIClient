@@ -26,7 +26,6 @@
 #include "core/layout/scroll_container.h"
 #include "core/layout/scrolling_area.h"
 #include "core/layout/sticky_position.h"
-#include "core/layout/scroll_bars.h"
 #include "core/layout/used_value.h"
 #include "solver/rest_unit.h"
 
@@ -116,12 +115,11 @@ static void es_box_open_viewport(lxb_dom_node_t *doc, JSContext *dctx, EsBox *b)
     b->dctx = dctx;
     /* THE VIEWPORT'S EDGES IN CLIENT COORDINATES ARE THE ORIGIN AND ITS OWN SIZE, by the definition of the
        space: CSSOM VIEW §2's client coordinates are relative to the viewport's top-left. Its extent is CSS 2.1
-       §10.1's INITIAL CONTAINING BLOCK, which "has the dimensions of the viewport" — less its scroll bars
-       (core/layout/scroll_bars.h). */
+       §10.1's INITIAL CONTAINING BLOCK, which "has the dimensions of the viewport" — core/frame/viewport.h. */
     for (a = ES_X; a <= ES_Y; a++) {
         bool vertical = (a == ES_Y);
 
-        b->extent[a] = scroll_bars_window_extent_px(doc, vertical);
+        b->extent[a] = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
         b->lo[a] = css_px(0.0);
         b->hi[a] = b->extent[a];
         b->ending_at_hi[a] = scrolling_area_viewport_ending_edge_at_higher_coordinate(doc, vertical);
@@ -391,8 +389,6 @@ bool element_scrolling_measure_element_ask(ElementScrollingMeasure *m, lxb_dom_e
     return true;
 }
 
-static bool es_viewport_ask(lxb_dom_node_t *doc);
-
 bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContext *dctx)
 {
     lxb_dom_node_t *root = document_root_node(dctx);
@@ -402,7 +398,7 @@ bool element_scrolling_measure_viewport_ask(ElementScrollingMeasure *m, JSContex
     CHECK(root != NULL && root->owner_document != NULL,
           "CSSOM VIEW §4's scroll() measured a viewport whose realm presents no document element; its step 4, "
           "\"if there is no viewport\", is the step that should have returned");
-    if (!es_viewport_ask(lxb_dom_interface_node(root->owner_document))) return false;
+    if (!scrolling_area_viewport_ending_edge_ask(lxb_dom_interface_node(root->owner_document))) return false;
     m->doc = lxb_dom_interface_node(root->owner_document);
     es_box_open_viewport(m->doc, dctx, &m->box);
     m->axis = ES_X;
@@ -467,17 +463,9 @@ static bool es_box_layout_ask(lxb_dom_element_t *el)
     return ready;
 }
 
-/* What es_box_open_viewport reads: the overflow directions' styles, and the viewport's extent less its scroll bars. */
-static bool es_viewport_ask(lxb_dom_node_t *doc)
-{
-    CssPx unused;
-
-    return scrolling_area_viewport_ending_edge_ask(doc) && scroll_bars_window_extent_ask(doc, false, &unused) &&
-           scroll_bars_window_extent_ask(doc, true, &unused);
-}
-
-/* The same under a resting drive, as es_box_layout_ask asks an element's layout. */
-static bool es_viewport_layout_ask(lxb_dom_node_t *doc)
+/* The viewport's overflow directions' styles, asked under a resting drive as es_box_layout_ask asks an element's
+   layout. */
+static bool es_viewport_styles_ask(lxb_dom_node_t *doc)
 {
     LayoutJobDrive d;
     bool ready = false;
@@ -485,9 +473,9 @@ static bool es_viewport_layout_ask(lxb_dom_node_t *doc)
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     (void)layout_job_drive_begin_resting(&d);
     while (!ready && block_flow_drive_deferred(&d)) {
-        ready = es_viewport_ask(doc);
+        ready = scrolling_area_viewport_ending_edge_ask(doc);
         DCHECK(ready || layout_job_drive_spent(&d) || layout_job_drive_pending(&d),
-               "a viewport's layout answered \"not yet\" with no question suspended and no allowance spent, so "
+               "a viewport's styles answered \"not yet\" with no question suspended and no allowance spent, so "
                "its next activation would ask the same thing for ever");
     }
     layout_job_drive_end(&d);
@@ -519,7 +507,7 @@ bool element_scrolling_measure_open(ElementScrollingMeasure *m, lxb_dom_element_
     JSContext *dctx = document_active_realm_of(doc);
 
     DCHECK(dctx != NULL, "a scrolling box was opened in a document that is no navigable's active document");
-    if (el != NULL ? !es_box_layout_ask(el) : !es_viewport_layout_ask(doc)) return false;
+    if (el != NULL ? !es_box_layout_ask(el) : !es_viewport_styles_ask(doc)) return false;
     if (el != NULL) es_box_open_element(el, dctx, &m->box);
     else            es_box_open_viewport(doc, dctx, &m->box);
     m->doc = doc;

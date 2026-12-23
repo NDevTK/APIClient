@@ -131,8 +131,8 @@ double viewport_device_pixel_ratio(JSContext *ctx);
    IT IS ITS OWN ENVIRONMENT SOURCE ALL THE SAME, by element_view.h's test rather than in spite of it.
    `innerWidth` INCLUDES a rendered scroll bar and the ICB does not, so
    `innerWidth - parseInt(getComputedStyle(document.documentElement).width)` is a bundle measuring the scroll
-   bar — a question with two answers. These are the rectangle with no bar, which media queries and `vw` read;
-   core/layout/scroll_bars.h's scroll_bars_window_extent_ask is the one layout is in. */
+   bar — a question with two answers, which is what makes them different facts even in a UA that renders no
+   scroll bar and reports the same number for both. */
 CssPx viewport_icb_width(JSContext *ctx);
 CssPx viewport_icb_height(JSContext *ctx);
 

@@ -24,11 +24,25 @@ static bool g_replays, g_person_live;
 
 /* The points one path took its acts at, each with its hold (flow.h). A path appends in place while its points are all of
    them, and takes a copy where another path sharing them went on. */
-typedef struct { int64_t clock; int cursor; ActHold hold; } ActPoint;
+typedef struct { PathPoint at; ActHold hold; } ActPoint;
 struct ActTakes { int refs, n, cap; ActPoint *at; };
 /* The boundary act `k` of path `f` was let through at (act_replay_point_reached), which its performance logs: the
    point the performance itself has reached by then holds the act's own work. */
-static struct { const Flow *f; int k; ActPoint at; } g_open;
+static struct { const Flow *f; int k; PathPoint at; } g_open;
+
+/* Where path `f` stands: an arm owing its re-ask stands at that ask (flow.h's FLOW_REASK_COUNTERS), since what its
+   clone re-dispatches in front of it is no work of its path. */
+static PathPoint point_here(const Flow *f)
+{
+    if (f->pc.reask_slot != 0) return (PathPoint){ f->pc.reask_path, f->pc.reask_clock, decide_cursor() };
+    return (PathPoint){ engine_path_coord(f), engine_reply_clock(f), decide_cursor() };
+}
+
+/* Whether a path at `here` has reached `at`. */
+static bool point_reached(PathPoint here, PathPoint at)
+{
+    return here.work >= at.work && here.clock >= at.clock && here.cursor >= at.cursor;
+}
 
 static ActList *list_of(int list)
 {
@@ -176,7 +190,7 @@ void act_replay_took(Flow *f)
 {
     PersonPath *p = &f->person;
     struct ActTakes *t = p->takes;
-    ActPoint here = { engine_reply_clock(f), decide_cursor() };
+    PathPoint here = point_here(f);
     bool prompt;
 
     if (!engine_session_forks() || solve_refire_recipe(f)) return;
@@ -188,10 +202,13 @@ void act_replay_took(Flow *f)
             "act %d of the person's was performed past no boundary that let it through", p->done);
     if (!prompt) here = g_open.at;
     if (p->done < p->n) {
-        DCHECKF(prompt || !flow_in_prefix(f) || (t->at[p->done].clock == here.clock && t->at[p->done].cursor == here.cursor),
-                "a rebuilt member performed the person's act %d at reply clock %lld, slot %d, where its path did at "
-                "%lld, slot %d", p->done, (long long)here.clock, here.cursor, (long long)t->at[p->done].clock,
-                t->at[p->done].cursor);
+        const PathPoint at = t->at[p->done].at;
+
+        DCHECKF(prompt || !flow_in_prefix(f) ||
+                    (at.work == here.work && at.clock == here.clock && at.cursor == here.cursor),
+                "a rebuilt member performed the person's act %d at path work %lld, reply clock %lld, slot %d, where its "
+                "path did at %lld, %lld, slot %d", p->done, (long long)here.work, (long long)here.clock, here.cursor,
+                (long long)at.work, (long long)at.clock, at.cursor);
         p->done++;
         return;
     }
@@ -215,35 +232,33 @@ void act_replay_took(Flow *f)
         t->at = realloc(t->at, (size_t)t->cap * sizeof *t->at);
         CHECK(t->at != NULL, "act replay: OOM logging where a path performed an act");
     }
-    here.hold = p->hold;
+    t->at[t->n++] = (ActPoint){ here, p->hold };
     p->hold = (ActHold){ 0 };
-    t->at[t->n++] = here;
     p->n++;
     p->done++;
 }
 
 /* Whether a path that logged `h` holds answers back at its point `here`, `landed` of them being on it. */
-static bool hold_stands(const ActHold *h, uint32_t landed, ActPoint here)
+static bool hold_stands(const ActHold *h, uint32_t landed, PathPoint here)
 {
-    return h->landed != 0 && landed >= h->landed - 1 && here.clock >= h->from_clock && here.cursor >= h->from_cursor &&
-           (h->until_clock < 0 || here.clock < h->until_clock || here.cursor < h->until_cursor);
+    return h->landed != 0 && landed >= h->landed - 1 && point_reached(here, h->from) &&
+           (h->until.work < 0 || !point_reached(here, h->until));
 }
 
 bool act_replay_holds_answers(JSContext *ctx, Flow *f)
 {
     PersonPath *p = &f->person;
     const int k = act_replay_next(f);
-    const ActPoint here = { engine_reply_clock(f), decide_cursor() };
+    const PathPoint here = point_here(f);
 
     if (k < 0 || p->yielded == k + 1) return false;
     if (solve_refire_recipe(f)) return act_replay_input_consumed(ctx, f, k);
     if (k < p->n) return hold_stands(&p->takes->at[k].hold, f->answers_landed, here);
-    if (flow_replays(f) || (p->hold.landed != 0 && p->hold.until_clock >= 0))
+    if (flow_replays(f) || (p->hold.landed != 0 && p->hold.until.work >= 0))
         return hold_stands(&p->hold, f->answers_landed, here);
     if (!act_replay_input_consumed(ctx, f, k)) return false;
     if (p->hold.landed == 0)
-        p->hold = (ActHold){ .landed = (int64_t)f->answers_landed + 1, .from_clock = here.clock,
-                             .from_cursor = here.cursor, .until_clock = -1 };
+        p->hold = (ActHold){ .landed = (int64_t)f->answers_landed + 1, .from = here, .until = { .work = -1 } };
     return true;
 }
 
@@ -251,29 +266,28 @@ void act_replay_yield(Flow *f)
 {
     PersonPath *p = &f->person;
     const int k = act_replay_next(f);
+    const PathPoint here = point_here(f), from = (k < p->n ? p->takes->at[k].hold : p->hold).from;
 
     DCHECKF(solve_refire_recipe(f) || !flow_in_prefix(f),
-            "a replay below its recorded coordinate rests holding answers back for act %d, which its recorded path "
-            "took, or gave the hold up for, before resting here", k);
-    if (!solve_refire_recipe(f) && k >= p->n) {
-        p->hold.until_clock = engine_reply_clock(f);
-        p->hold.until_cursor = decide_cursor();
-    }
+            "a replay below its recorded coordinate rests holding answers back for act %d of the %d its path took, which "
+            "its recorded path took, or gave the hold up for, before resting here: path work %lld of %lld, reply clock "
+            "%lld, slot %d, held since %lld, %lld, slot %d", k, p->n, (long long)here.work,
+            (long long)f->resume_pc.path_work, (long long)here.clock, here.cursor, (long long)from.work,
+            (long long)from.clock, from.cursor);
+    if (!solve_refire_recipe(f) && k >= p->n) p->hold.until = here;
     p->yielded = k + 1;
 }
 
 bool act_replay_point_reached(const Flow *f, int k, bool resting)
 {
     const PersonPath *p = &f->person;
-    const ActPoint *at;
 
     g_open.f = f;
     g_open.k = k;
-    g_open.at = (ActPoint){ engine_reply_clock(f), decide_cursor() };
+    g_open.at = point_here(f);
     if (solve_refire_recipe(f)) return true;
     if (k >= p->n) return !flow_replays(f) || (resting && !flow_in_prefix(f));
-    at = &p->takes->at[k];
-    return (g_open.at.clock >= at->clock && g_open.at.cursor >= at->cursor) || (resting && !flow_in_prefix(f));
+    return point_reached(g_open.at, p->takes->at[k].at) || (resting && !flow_in_prefix(f));
 }
 
 void act_replay_path_share(PersonPath *dst, const PersonPath *src, int done)
@@ -311,12 +325,11 @@ void act_replay_route_owed(Flow *f, const PersonPath *route)
 
 bool act_replay_parked(const Flow *f) { return !solve_refire_recipe(f) && act_replay_list_n(f->person.list) > 0; }
 
-void act_replay_point(const PersonPath *p, int i, int64_t *clock, int *cursor, ActHold *hold)
+PathPoint act_replay_point(const PersonPath *p, int i, ActHold *hold)
 {
     DCHECKF(i >= 0 && i < p->n, "point %d of the %d a path took was asked", i, p->n);
-    *clock = p->takes->at[i].clock;
-    *cursor = p->takes->at[i].cursor;
     *hold = p->takes->at[i].hold;
+    return p->takes->at[i].at;
 }
 
 void act_replay_path_resumed(Flow *f, int list, ActHold hold)
@@ -329,14 +342,14 @@ void act_replay_path_resumed(Flow *f, int list, ActHold hold)
     f->person.takes->refs = 1;
 }
 
-void act_replay_point_resumed(Flow *f, int64_t clock, int cursor, ActHold hold)
+void act_replay_point_resumed(Flow *f, PathPoint at, ActHold hold)
 {
     struct ActTakes *t = f->person.takes;
 
     DCHECK(t != NULL && t->refs == 1 && f->person.done == 0, "a resumed point was appended to a path not resumed");
     t->at = realloc(t->at, (size_t)(t->n + 1) * sizeof *t->at);
     CHECK(t->at != NULL, "act replay: OOM resuming where a path performed the person's acts");
-    t->at[t->n++] = (ActPoint){ clock, cursor, hold };
+    t->at[t->n++] = (ActPoint){ at, hold };
     t->cap = t->n;
     f->person.n = t->n;
 }

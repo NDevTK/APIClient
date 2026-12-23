@@ -1199,6 +1199,9 @@ static const TfServed TF_SERVED[] = {
     { "https://x.test/data/jsonrest-f.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-x.json", "application/json", JSONREST_BODY },
     { "https://x.test/data/jsonrest-s.json", "application/json", JSONREST_BODY },
+    /* fixture/sheettransition.h's late sheet. */
+    { "https://x.test/sheet/st.css", "text/css",
+      ".t{opacity:0;width:200px;transition:all 10s}.u::before{content:\"b\";color:red;transition:color 10s}" },
     { "https://x.test/sheet/linkrest.css", "text/css", LINKREST_SHEET },
     { "https://x.test/sheet/linknest.css", "text/css", LINKNEST_SHEET },
     { "https://x.test/sheet/fontload.css", "text/css", FONTLOAD_SHEET },
@@ -2653,7 +2656,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/transformpaint.h"
 #include "fixture/sticky.h"
 #include "fixture/scrollextent.h"
-#include "fixture/scrollbars.h"
 #include "fixture/inlinecontext.h"
 #include "fixture/inlineshift.h"
 #include "fixture/gridintrinsic.h"
@@ -2673,7 +2675,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
 #include "fixture/personpointer.h"
-#include "fixture/personscroll.h"
 #include "fixture/personact.h"
 #include "fixture/personleave.h"
 #include "fixture/buvictim.h"
@@ -2900,6 +2901,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
 #include "fixture/transitionstart.h"
+#include "fixture/sheettransition.h"
 #include "fixture/formsched.h"
 #include "fixture/jsframe.h"
 #include "fixture/datablock.h"
@@ -2973,6 +2975,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/uspreckey.h"
 #include "fixture/msglang.h"
 #include "fixture/msglist.h"
+#include "fixture/clockbytes.h"
 #include "fixture/fpaselect.h"
 #include "fixture/uasticky.h"
 #include "fixture/fileparsedrop.h"
@@ -3603,7 +3606,6 @@ TF_DOCS[] = {
     { "transformpaint", HTML_TRANSFORMPAINT },
     { "sticky", HTML_STICKY },
     { "scrollextent", HTML_SCROLLEXTENT },
-    { "scrollbars", HTML_SCROLLBARS },
     { "inlinecontext", HTML_INLINECONTEXT },
     { "inlineshift", HTML_INLINESHIFT },
     { "gridintrinsic", HTML_GRIDINTRINSIC },
@@ -3624,7 +3626,6 @@ TF_DOCS[] = {
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
     { "personpointer", HTML_PERSONPOINTER },
-    { "personscroll", HTML_PERSONSCROLL },
     { "personact", HTML_PERSONACT },
     { "personleave", HTML_PERSONLEAVE },
     { "buvictim", HTML_BUVICTIM },
@@ -3863,6 +3864,7 @@ TF_DOCS[] = {
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
     { "transitionstart", HTML_TRANSITIONSTART },
+    { "sheettransition", HTML_SHEETTRANSITION },
     { "formsched", HTML_FORMSCHED },
     { "jsframe", HTML_JSFRAME },
     { "datablock", HTML_DATABLOCK },
@@ -3949,6 +3951,7 @@ TF_DOCS[] = {
     { "uspreckey", HTML_USPRECKEY },
     { "msglang", HTML_MSGLANG },
     { "msglist", HTML_MSGLIST },
+    { "clockbytes", HTML_CLOCKBYTES },
     { "fpaselect", HTML_FPASELECT },
     { "uasticky", HTML_UASTICKY },
     { "fileparse-drop", HTML_FILEPARSE_DROP },
@@ -4095,6 +4098,7 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
+    { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
 
@@ -22620,7 +22624,7 @@ int main(int argc, char **argv) {
     for (int i = 0; resumed_doc && flow_at(i); i++) {
         const Flow *f = flow_at(i);
 
-        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_host_owed(f);
+        rs_rest += f->resume_restored && !f->resume_met && f->picks == 0 && flow_stood_owed(f);
     }
     if (resumed_doc && g_resumed_doc_moment) {
         DCHECKF(rs_met == g_resumed_doc_stand.met && rs_left == g_resumed_doc_stand.left &&
@@ -22632,19 +22636,21 @@ int main(int argc, char **argv) {
                 rs_armed);
         rs_armed = g_resumed_doc_stand.armed;
     }
+    /* A search or a verification another run settled ends its members before their series is asked. */
+    const long rs_moot = resumed_doc ? flow_resume_moot() : 0;
     /* A session told where to park states whether it parked there; its rows are the whole run's to answer. */
     h_ok = lifecycle ? 1
          : g_park_at_events ? engine_frontier_paged()
          : resumed_doc ? rs_unrunnable || (!g_cr.refused && rs_armed > 0 && rs_left == 0 &&
-                                           (g_resumed_doc_moment || rs_met + rs_rest == rs_armed))
+                                           (g_resumed_doc_moment || rs_met + rs_rest + rs_moot == rs_armed))
          : probes_report(js, true, unanswered, sizeof unanswered, unasked, sizeof unasked);
     if (lifecycle || resumed_doc || g_park_at_events) unasked[0] = 0;
     if (g_park_at_events && !h_ok)
         snprintf(unanswered, sizeof unanswered, "park-at-events (the document drained at %ld events, before %ld)",
                  engine_sched_events(), g_park_at_events);
     if (resumed_doc && !h_ok)
-        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, moment %d)",
-                 g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, g_resumed_doc_moment);
+        snprintf(unanswered, sizeof unanswered, "resumed-doc (refused %ld, armed %ld, met %ld, left %ld, at rest %ld, settled %ld, moment %d)",
+                 g_cr.refused, rs_armed, rs_met, rs_left, rs_rest, rs_moot, g_resumed_doc_moment);
 
     /* The PASS sentence names what this invocation measured: a cold session runs none of the @H/@S rows. */
     /* Three outcomes. NOT ASKED: every row this host could put was answered and the named rows could not be put

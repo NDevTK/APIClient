@@ -119,7 +119,7 @@ void mouse_pointer_removed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t 
 {
     static const uint8_t HELD[] = { MOUSE_POINTER_PENDING, MOUSE_POINTER_DOWN, MOUSE_POINTER_OVER,
                                     MOUSE_POINTER_MOUSE_OVER, MOUSE_POINTER_HOVER, MOUSE_POINTER_ACTIVE,
-                                    MOUSE_POINTER_SELECTING, MOUSE_POINTER_RESIZING, MOUSE_POINTER_SCROLLBAR };
+                                    MOUSE_POINTER_SELECTING, MOUSE_POINTER_RESIZING };
 
     DCHECK(root->parent != parent, "the mouse pointer was told of a removal that has not happened");
     for (size_t i = 0; i < sizeof HELD; i++) {
@@ -129,7 +129,7 @@ void mouse_pointer_removed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t 
             JSValue stays = JS_NULL;
 
             if (HELD[i] != MOUSE_POINTER_PENDING && HELD[i] != MOUSE_POINTER_DOWN && HELD[i] != MOUSE_POINTER_SELECTING &&
-                HELD[i] != MOUSE_POINTER_RESIZING && HELD[i] != MOUSE_POINTER_SCROLLBAR) {
+                HELD[i] != MOUSE_POINTER_RESIZING) {
                 lxb_dom_node_t *p = shadow_root_is(parent) ? lxb_dom_interface_node(shadow_root_host(parent)) : parent;
 
                 if (p && p->type == LXB_DOM_NODE_TYPE_ELEMENT) stays = node_wrap(ctx, p);

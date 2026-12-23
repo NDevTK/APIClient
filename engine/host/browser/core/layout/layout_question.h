@@ -50,8 +50,7 @@
     X(LAYOUT_Q_CB_EXTENT, "CSS 2.1 §10.1 \"Definition of 'containing block'\"' extent of a containing block") \
     X(LAYOUT_Q_PERCENTAGE_HEIGHT, "css-flexbox-1 §9.8 \"Definite and Indefinite Sizes\"' percentages below an item") \
     X(LAYOUT_Q_BASELINE, "css-align-3 §9.1 \"Determining the Baselines of a Box\"' first baseline of a container") \
-    X(LAYOUT_Q_SCROLLING_AREA, "CSSOM VIEW §2 \"Terminology\"' scrolling area extent on one axis") \
-    X(LAYOUT_Q_SCROLL_BARS, "css-overflow-3 §5.1 \"Scrollbar Contributions to Sizing\"' scroll bars of one container")
+    X(LAYOUT_Q_SCROLLING_AREA, "CSSOM VIEW §2 \"Terminology\"' scrolling area extent on one axis")
 
 #define LAYOUT_QUESTION_ENUM(id, label) id,
 #define LAYOUT_QUESTION_LABEL(id, label) label,

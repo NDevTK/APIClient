@@ -2,8 +2,8 @@
    container's content box, and to zero where the container is not being rendered. Five same-origin srcdoc frames
    report their `innerWidth` and `innerHeight` through the embedder once a rendering opportunity has painted them:
    400 by 300 (`a`); 200 by 100 inside a border and padding (`b`); `display: none`, which reports at once (`c`); no
-   author size, CSS 2.1 §10.3.2's 300 by 150 (`d`); and 50% by 20vh of the modelled 1280 by 720 display, 633 by 144
-   (`e`). Chrome 159.0.8154.112 reads the same five sizes for the same styles (1280 by 720, with a scroll bar). Once `a`
+   author size, CSS 2.1 §10.3.2's 300 by 150 (`d`); and 50% by 20vh of the modelled 1280 by 720 display, 640 by 144
+   (`e`). Chrome 155.0.8059.84 reads the same five sizes for the same styles (headless, 1280 by 720). Once `a`
    has reported, the embedder widens it to 500px, and `a`'s `resize` reports the new width (CSSOM View §13.1).
    One of test_forced.c's exploring documents (its TF_DOCS table). It ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */

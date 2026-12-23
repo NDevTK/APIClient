@@ -2640,11 +2640,11 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
         v->refused = no_act ? "the run that verified it called a member no person's act calls"
                    : unsolved ? "the run that verified it handed a message data it did not deliver" : NULL;
         if (!v->refused) {
-            char *what = NULL;
+            int n = 0;
+            AttackMissing *missing = attack_missing(ctx, flow_running(), flow_running()->cand_src, &n);
 
-            if (attack_unstated(ctx, flow_running(), flow_running()->cand_src, &what))
-                v->refused = "the run that verified it rests on state no step of an attack sets";
-            free(what);
+            if (n) v->refused = "the run that verified it rests on something no attacker does";
+            attack_missing_free(missing, n);
         }
         if (!v->refused) {
             v->attack = attack_json(ctx, flow_running(), NULL);
@@ -2780,22 +2780,6 @@ typedef struct EpInput { char *src; int cls; } EpInput;
    is an asked sighting's input classes, sorted by source: every source rooting a marking piece and every
    attacker source its path constrained. `priced` is its path's assumption set in the log (flow_priced_log). */
 typedef struct { int creds, dest, common, asked; char *delivery; int priced; EpInput *in; int nin; } EpSight;
-
-void endpoint_assume_set_json(JsonBuf *b, char *const *e, int n) {
-    json_buf_raw(b, "[");
-    for (int j = 0; j < n; j++) {
-        const char *sep = strchr(e[j], '\x1f');
-        char kind[24];
-
-        CHECK(sep && (size_t)(sep - e[j]) < sizeof kind, "endpoint: an assumption entry has no kind");
-        memcpy(kind, e[j], (size_t)(sep - e[j])); kind[sep - e[j]] = 0;
-        if (j) json_buf_raw(b, ",");
-        json_buf_raw(b, "{"); json_buf_key(b, "kind"); json_buf_str(b, kind);
-        json_buf_raw(b, ","); json_buf_key(b, "name"); json_buf_str(b, sep + 1);
-        json_buf_raw(b, "}");
-    }
-    json_buf_raw(b, "]");
-}
 
 static void assume_set_free(EpAssumeSet *a) {
     free(a->e);
@@ -2979,7 +2963,7 @@ static void endpoint_sight_now(JSContext *ctx, EpSight *sg, int dest, const char
         for (int r = 0; r < n; r++) concolic_root_declared_each(roots[r], sight_source_visit, &st);
         json_buf_raw(&st.out, "]}");
         DCHECK(st.nout > 0, "a marking sighting's roots have no declared delivery — the mark asks "
-                            "concolic_root_delivered_any of each piece's root");
+                            "concolic_root_attackers_any of each piece's root");
         for (int i = 0; i < st.nseen; i++) {
             if (asked) sight_input_add(sg, st.seen[i], (int)concolic_input_class(st.seen[i]));
             free(st.seen[i]);
@@ -3299,15 +3283,13 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
                             "class derived from a provenance it cannot name, and this surface's own reader "
                             "would report the address as one this engine attributed to nothing"); } }
     /* Whether this sighting makes the record security-relevant: an attacker source roots its address and an
-       attacker reaches its path, by the rule an @S fire is a PoC under (solve.c's fire_observed): every act on
-       it is one the attacker performs or a victim performs on the page (act_list_drivable). A drive of code the
-       page never runs is API learning; a victim act is listed in the witness's `acts` and stated as
-       `victimAct`. A delivery from a driven peer is excluded because its acts are held in the peer's instance,
-       so this record could not state them. A value the page stored from an attacker source carries that
+       attacker reaches its path (attack_reaches), the rule an @S fire is a finding under. A path on an assumed arm
+       or in a drive of code the page never runs is API learning; a victim act is listed in the witness's `acts`
+       and stated as `victimAct`. A value the page stored from an attacker source carries that
        source's root into the later read, so a later load's request is marked with the attacker's open in its
        acts. Path-wise is exact: forced execution also reaches a request that does not depend on an act on a
        sibling path without it, where `victimAct` reads false. The attacker-host rule below reads `reached` too. */
-    const Flow *gf = flow_running();
+    Flow *gf = flow_running();
     int off_park = door == EPD_REPLY_CHUNK || door == EPD_DOCUMENT_SCRIPT || door == EPD_INJECTED_SCRIPT;
     DCHECK(!gf || off_park || !flow_attacker_acts_only(gf) || (!flow_path_victim_driven(gf) && driven),
            "a path whose only acts are the attacker's own reads as gated, or not as the tool's — the two halves of "
@@ -3315,10 +3297,11 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     DCHECK(!gf || !gf->cand_src, "a candidate run's request reached the @H surface — endpoint_suppress is keyed "
                                  "on the same field and returns above");
     /* Named residual. Not covered: a door recorded off a park, which has no running producer and states only
-       `driven`, so a program load an attacker reaches through a victim act or a reopened load is left plain.
-       Next diff builds: the producer's reachability carried on the park beside its drive mark. Absence shows
-       as: an attacker-rooted script address read plain whose park's witness lists only drivable acts. */
-    int reached = gf && !off_park ? act_list_drivable(gf) && !gf->path_peer_driven : !driven;
+       `driven` and its grade, so a program load an attacker reaches through a victim act, a reopened load or an arm
+       over an attacker's own source is left plain. Next diff builds: the producer's reachability (attack_reaches)
+       carried on the park beside its drive mark. Absence shows as: an attacker-rooted script address read plain
+       whose park's witness lists only drivable acts. */
+    int reached = gf && !off_park ? attack_reaches(gf) : !driven && prov != PROV_FORCED;
     int victim_act = gf && !off_park ? flow_path_victim_act(gf) : 0;
     /* The same rule over each piece the request carries: the address, each header and the body.
        An XMLHttpRequest body's byte spans are that component's own residual at its record site (its body slot
@@ -3326,7 +3309,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
     DCHECK(!body || !concolic_is(body->text) == (body->kind != EPB_SHAPE),
            "a request body states an unknown and bytes that are not its spelling, or the spelling of one it does not hold");
     unsigned char *hdr_atk = reclaim_calloc((size_t)(nhdrs > 0 ? nhdrs : 1), 1);
-    int atk_addr = aroot != NULL && reached && concolic_root_delivered_any(aroot);
+    int atk_addr = aroot != NULL && reached && concolic_root_attackers_any(aroot);
     /* A body's pieces are its unknown (a shape body) and its spans; each distinct root an attacker source roots
        among them is one piece of the mark and one delivery the sighting needs. */
     const char **body_roots = reclaim_calloc((size_t)(body ? body->nspan : 0) + 1, sizeof *body_roots);
@@ -3337,7 +3320,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
         const char *r = k >= 0 ? body->span[k].root : concolic_is(body->text) ? concolic_root_c(body->text) : NULL;
         int seen = 0;
 
-        if (!r || !concolic_root_delivered_any(r)) continue;
+        if (!r || !concolic_root_attackers_any(r)) continue;
         for (int m = 0; m < nbody; m++) seen |= !strcmp(body_roots[m], r);
         if (!seen) body_roots[nbody++] = r;
     }
@@ -3346,7 +3329,7 @@ static void endpoint_record_mint(JSContext *ctx, const char *method, JSValueCons
 
     CHECK(hdr_atk != NULL, "endpoint: OOM recording which headers an attacker source roots");
     for (int i = 0; i < nhdrs; i++) {
-        hdr_atk[i] = hdrs[i].root && reached && concolic_root_delivered_any(hdrs[i].root);
+        hdr_atk[i] = hdrs[i].root && reached && concolic_root_attackers_any(hdrs[i].root);
         atk |= hdr_atk[i];
     }
     /* The marked piece this sighting's witness is verified through, as a PoC is: the address, else the first
@@ -4189,7 +4172,7 @@ static void endpoint_row_json(JsonBuf *b, const Endpoint *e, int whole) {
                 json_buf_raw(b, ","); json_buf_key(b, "root");
                 if (sp->root) json_buf_str(b, sp->root); else json_buf_raw(b, "false");
                 json_buf_raw(b, ","); json_buf_key(b, "attackerSource");
-                json_buf_raw(b, concolic_root_delivered_any(sp->root) ? "true" : "false");
+                json_buf_raw(b, concolic_root_attackers_any(sp->root) ? "true" : "false");
             }
             json_buf_raw(b, "}");
         }

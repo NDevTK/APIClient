@@ -28,9 +28,7 @@
 #include "core/paint/display_list_places.h"
 #include "core/paint/display_list_raster.h"
 #include "core/paint/document_paint.h"
-#include "core/paint/paint_layer_scrollable_area.h"
 #include "core/paint/painted_frame.h"
-#include "core/paint/scrollable_area_painter.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 #include "core/layout/box_tree.h"
 #include "quickjs.h"
@@ -184,19 +182,6 @@ bool document_paint_ready(DocumentPaintFrame *f)
     return f->walk == NULL || box_paint_ready(f->walk);
 }
 
-/* The window's scroll bars, over the page, which nothing of it reaches: Chrome clips it to what is beside them. */
-static void dp_window_bars(DocumentPaintFrame *f)
-{
-    lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(f->root)->owner_document);
-    CssPx window[4] = { css_px(0.0), css_px(0.0), viewport_icb_width(f->ctx), viewport_icb_height(f->ctx) };
-    const double scroll[2] = { viewport_window_scroll(f->ctx, false), viewport_window_scroll(f->ctx, true) };
-    ScrollbarSet bars;
-
-    LAYOUT_READ(paint_layer_scrollbars_ask(NULL, doc, window, false, &bars));
-    scrollable_area_paint(&f->dl, &bars, (DisplayState){ 0, 0 }, 0, scroll,
-                          css_element_color_scheme(f->root) == CSS_COLOR_SCHEME_DARK);
-}
-
 void document_paint_finish(DocumentPaintFrame *f)
 {
     DCHECK(f != NULL, "a paint was finished through nothing");
@@ -211,7 +196,6 @@ void document_paint_finish(DocumentPaintFrame *f)
         /* A false answer is a painter that met an operand it could not compute and stopped; every mark it laid
            stays in the list, so the frame is a partial picture rather than none. */
         f->complete = box_paint_end(f->walk);
-        if (f->complete) dp_window_bars(f);
         f->walk = NULL;
         f->elements = dp_element_count(f->root);
     }
@@ -362,12 +346,6 @@ static uint32_t dp_sticky(const void *r)
     DCHECK(f->dl.sticky_cap == f->dl.sticky_n, "a published frame's sticky rules hold spare capacity — document_paint_finish seals them");
     return (uint32_t)f->dl.sticky_n;
 }
-static uint32_t dp_thumbs(const void *r)
-{
-    const DocumentPaintFrame *f = r;
-    DCHECK(f->dl.thumb_cap == f->dl.thumb_n, "a published frame's thumbs hold spare capacity — document_paint_finish seals them");
-    return (uint32_t)f->dl.thumb_n;
-}
 static uint32_t dp_clips(const void *r)
 {
     const DocumentPaintFrame *f = r;
@@ -380,9 +358,9 @@ static uint32_t dp_scrollers(const void *r)
 
     return f->scroller != NULL ? f->dl.scroller_n : 0;
 }
-/* A display list's arrays are the twelve the fields below name; one more owes a field and a shrink in display_list_seal, or a
+/* A display list's arrays are the eleven the fields below name; one more owes a field and a shrink in display_list_seal, or a
    copied frame keeps the original's. */
-_Static_assert(offsetof(DisplayList, on_plane) == 12 * 3 * sizeof(size_t) + sizeof(size_t),
+_Static_assert(offsetof(DisplayList, on_plane) == 11 * 3 * sizeof(size_t) + sizeof(size_t),
                "DisplayList's arrays changed and DP_FRAME_FIELDS did not");
 static uint32_t dp_title_bytes(const void *r)
 {
@@ -409,8 +387,6 @@ static const JSRecordField DP_FRAME_FIELDS[] = {
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, place), JS_REC_POD_ARRAY, sizeof(DisplayPlace), dp_places,
       NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, sticky), JS_REC_POD_ARRAY, sizeof(DisplaySticky), dp_sticky,
-      NULL },
-    { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, thumb), JS_REC_POD_ARRAY, sizeof(DisplayThumb), dp_thumbs,
       NULL },
     { offsetof(DocumentPaintFrame, dl) + offsetof(DisplayList, clip), JS_REC_POD_ARRAY, sizeof(DisplayClip), dp_clips,
       NULL },

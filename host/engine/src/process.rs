@@ -17,11 +17,12 @@ use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spe
 
 use super::abi::{InitFacts, RequestIdentity};
 use super::engine_process::switch_of;
+use super::instance::HOST_HEADROOM_BYTES;
 use super::protocol::{
     AnswerType, Call, Event, IDENTITY, PersonKey, PersonPointer, PersonWheel, Picture,
     frames_from_engine,
 };
-use super::spill_store::{DiskTier, SpillStore};
+use super::spill_store::{DiskTier, SpillStore, Standing};
 
 /// What bounds one instance: a test input below what the zone computes, so pressure can be observed on a
 /// machine with more, and the zone's disk tier its spill blobs count against. Cloning shares the tier.
@@ -249,10 +250,15 @@ impl EngineProcess {
     ) -> EngineProcess {
         let ceiling = limits.ram_ceiling.unwrap_or(u64::MAX);
         let peer = pump.add(child, chan);
-        let spill = SpillStore::new(limits.tier);
+        // The host's own document is the person's as the page in view is.
+        let standing = match role {
+            Role::Chrome => Standing::Served,
+            _ => Standing::Working,
+        };
+        let spill = SpillStore::new(limits.tier, standing);
         let module = Call::Module {
             compiled: compiled.to_vec(),
-            room: room_share(spill.tier(), &peer),
+            room: room_share(&spill, &peer),
             ceiling,
         };
         let p = EngineProcess {
@@ -559,6 +565,13 @@ impl EngineProcess {
         self.unit_call(Call::SetArrival(arrival.to_vec()))
     }
 
+    /// The instance stands as `s` in the sharing of the platform's room from its next grant on.
+    pub fn stand(&mut self, s: Standing) {
+        if self.spill.standing() != s {
+            self.spill.stand(s);
+        }
+    }
+
     pub fn qjs_begin(&mut self, recipes: &[u8], writer: &[u8]) -> Result<(), EngineFailure> {
         self.unit_call(Call::Begin {
             recipes: recipes.to_vec(),
@@ -568,7 +581,7 @@ impl EngineProcess {
 
     pub fn qjs_step(&mut self) -> Result<i32, EngineFailure> {
         let room = room_share(
-            self.spill.tier(),
+            &self.spill,
             self.peer.as_ref().expect("a live process has its peer"),
         );
         let ceiling = self.ceiling;
@@ -586,7 +599,7 @@ impl EngineProcess {
         }
         let call = Call::Step {
             room: room_share(
-                self.spill.tier(),
+                &self.spill,
                 self.peer.as_ref().expect("a live process has its peer"),
             ),
             ceiling: self.ceiling,
@@ -1134,20 +1147,22 @@ impl EngineProcess {
     }
 }
 
-/// The platform's room the zone grants one instance, read at each grant: an equal share, among the zone's live
-/// instances (its disk tier's stores, whichever zone thread serves them), of what the system could still commit to
+/// The platform's room the zone grants one instance, read at each grant: its part, by how it stands among the zone's
+/// live instances (DiskTier::room_parts, whichever zone thread serves them), of what the system could still commit to
 /// this host (platform::commit_room), and never more than the instance's own process may still commit under the
 /// limits the OS holds it to (Peer::commit_room; on Windows its job's), which the instance's memory, its runtime's
 /// and the process's own allocations share: so the frontier pages at the grant before the process meets a limit
-/// that would end it. The equal division is a heuristic, set by the coordinator for this host without site evidence
-/// yet.
-fn room_share(tier: &DiskTier, peer: &Peer) -> u64 {
-    let live = tier.live();
-    assert!(
-        live > 0,
-        "the zone grants room to an instance whose store the tier counts"
-    );
-    (apiclient_sandbox::platform::commit_room() / live as u64).min(peer.commit_room())
+/// that would end it. The division is a heuristic, set by the coordinator for this host without site evidence yet.
+fn room_share(spill: &SpillStore, peer: &Peer) -> u64 {
+    let parts = spill.tier().room_parts(spill.standing());
+    (apiclient_sandbox::platform::commit_room() / parts).min(peer.commit_room())
+}
+
+/// Whether the system's room is so short that a working instance's part of it leaves its memory no growth
+/// (Host::wall): it then only pages, and ending one gives the rest more than its work does.
+pub fn room_is_short(tier: &DiskTier) -> bool {
+    apiclient_sandbox::platform::commit_room() / tier.room_parts(Standing::Working)
+        <= HOST_HEADROOM_BYTES
 }
 
 /// The engine's output, on this process's stream of the same number.

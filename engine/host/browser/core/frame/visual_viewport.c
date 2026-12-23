@@ -10,14 +10,8 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
-#include "core/animation/style_change_event.h"
-#include "core/dom/document.h"
 #include "core/events/event_target.h"
 #include "core/frame/viewport.h"
-#include "core/layout/block_flow.h"
-#include "core/layout/layout_job.h"
-#include "core/layout/scroll_bars.h"
-#include "solver/rest_unit.h"
 #include "core/idl_lang_types.h"
 #include "core/frame/visual_viewport.h"
 #include "core/idl_args.h"
@@ -187,11 +181,11 @@ static double vv_value(JSContext *ctx, VisualViewportMember m)
        position over the ICB, i.e. its scroll position. viewport.c owns that; it is not recomputed here. */
     case VV_PAGE_LEFT:  return vv_offset() + viewport_scroll_x(ctx);
     case VV_PAGE_TOP:   return vv_offset() + viewport_scroll_y(ctx);
-    /* The two members are "excluding the width of any rendered vertical classic scrollbar that is fixed to the visual
-       viewport", which js_vv_extent_step takes off with a layout.
-       Named residual. Not covered: §13.1 step 2's `resize` where a bar appears or goes, which Chrome 159.0.8154.112 fires at
-       the VisualViewport. Next diff builds: the window's bars asked in the resize steps' own stage. Absence shows as: a
-       `visualViewport.onresize` that never runs when a page grows past the window. */
+    /* "the width of the visual viewport EXCLUDING the width of any rendered vertical classic scrollbar that is
+       fixed to the visual viewport" — none is rendered, so it is the visual viewport's width, which at scale 1
+       is the layout viewport's. Note that this is where it differs from `innerWidth`, which §4 defines as
+       INCLUDING the scrollbar: the two are equal here because there is no scrollbar, not because they are the
+       same quantity. */
     case VV_WIDTH:      return viewport_width(ctx) / VISUAL_VIEWPORT_SCALE;
     case VV_HEIGHT:     return viewport_height(ctx) / VISUAL_VIEWPORT_SCALE;
     /* "If there is no output device, return 1. Otherwise, return the visual viewport's scale factor." This
@@ -260,84 +254,6 @@ static JSValue js_vv_get(JSContext *ctx, JSValueConst this_val, int magic)
     snprintf(member, sizeof member, "visualViewport.%s", VV_NAME[magic]);
     return viewport_env_value(env, member, idl_member_types("VisualViewport", VV_NAME[magic]), v);
 }
-
-/* `width` and `height`, which read which scroll bars the window has: a layout, under a resting drive. */
-#define VV_EXTENT_STAGES(X) \
-    X(VV_EXTENT_MEASURE, "CSSOM VIEW §12 \"VisualViewport\" width / height (the window's scroll bars, one resting drive per " \
-                         "activation)")
-enum { IDL_STEP_STAGE_BASE(VV_EXTENT_STAGES) VV_EXTENT_STAGES(JS_STEP_STAGE_ENUM) };
-static const char *const VV_EXTENT_STEPS[] = { VV_EXTENT_STAGES(JS_STEP_STAGE_LABEL) NULL };
-
-typedef struct {
-    StyleChangeWalk *walk;   /* the style change event's walk, a cache; NULL while none is in progress */
-    LayoutJob       *job;    /* owned, declared through layout_job_step_ops; NULL before the first activation */
-} VvExtentState;
-
-static void vv_extent_visit(JSContext *ctx, void *st, JSStepVisit *v)
-{
-    VvExtentState *s = st;
-
-    v->cache(ctx, (void **)&s->walk, style_change_walk_destroy);
-    v->tree(ctx, (void **)&s->job, NULL, 0, &layout_job_step_ops);
-}
-
-static int js_vv_extent_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValueConst *argv,
-                             JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
-{
-    VvExtentState *s = st;
-    const int m = idl_step_magic(hdr);
-    LayoutJobDrive d;
-    JSContext *env;
-    lxb_dom_node_t *doc;
-    CssPx px = css_px(0.0);
-    bool done = false;
-    int rc;
-
-    (void)argc; (void)argv; (void)cb_result; (void)out_cb; (void)out_argc;
-    STEP_DISPATCH(VV_EXTENT_STAGES, hdr->stage, hdr->def->algorithm, JS_STEP_ABRUPT);
-
-    STEP_ARM(VV_EXTENT_MEASURE);
-    env = vv_environment(hdr->this_val);
-    if (!viewport_exists(env)) {
-        *presult = JS_NewFloat64(ctx, 0.0);
-        return JS_STEP_DONE;
-    }
-    doc = lxb_dom_interface_node(document_associated(env));
-    if (s->job == NULL) {
-        rc = style_change_event_run_for(ctx, hdr, &s->walk, doc);
-        if (rc) return rc;
-        s->job = layout_job_take();
-    }
-    rc = layout_job_fork(ctx, hdr, s->job);
-    if (rc) return rc;
-    rest_unit_begin(REST_UNIT_LAYOUT_WORK);
-    layout_job_enter(s->job);
-    (void)layout_job_drive_begin_resting(&d);
-    while (!done && block_flow_drive_deferred(&d)) done = scroll_bars_window_extent_ask(doc, m == VV_HEIGHT, &px);
-    layout_job_drive_end(&d);
-    layout_job_leave(s->job);
-    rest_unit_end();
-    if (layout_job_declined(s->job)) {
-        rc = layout_job_fork(ctx, hdr, s->job);
-        return rc ? rc : JS_STEP_YIELD;
-    }
-    if (!done) {
-        layout_job_rested(s->job);
-        return JS_STEP_YIELD;
-    }
-    px = css_px_scale(px, 1.0 / VISUAL_VIEWPORT_SCALE);
-    *presult = viewport_env_derived(px, VIEWPORT_LENGTH_NUMBER, idl_member_types("VisualViewport", VV_NAME[m]),
-                                    JS_NewFloat64(ctx, px.px));
-    return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
-}
-
-static const IdlStepDecl VV_EXTENT_STEP = {
-    js_vv_extent_step, sizeof(VvExtentState), vv_extent_visit, NULL,
-    "CSSOM VIEW §12 \"VisualViewport\" width / height", VV_EXTENT_STEPS
-};
-static int g_id_extent[2] = { -1, -1 };   /* width and height */
-
-static bool vv_is(JSValueConst v) { return g_vv_class != 0 && JS_GetClassID(v) == g_vv_class; }
 
 JSValue visual_viewport_object(JSContext *ctx)
 {
@@ -439,12 +355,8 @@ static void visual_viewport_install(JSContext *ctx)
        §2.7's and not a second listener list. */
     proto = event_target_derived_proto(ctx);
     idl_interface_tag(ctx, proto, "VisualViewport");
-    for (i = 0; i < VV_NAMES; i++) {
-        if (VV_MAGIC[i] == VV_WIDTH || VV_MAGIC[i] == VV_HEIGHT)
-            idl_install_accessor_step(ctx, proto, VV_NAME[i], g_id_extent[VV_MAGIC[i] == VV_HEIGHT], -1);
-        else
-            idl_install_accessor(ctx, proto, VV_NAME[i], js_vv_get, VV_MAGIC[i], -1);
-    }
+    for (i = 0; i < VV_NAMES; i++)
+        idl_install_accessor(ctx, proto, VV_NAME[i], js_vv_get, VV_MAGIC[i], -1);
     /* §12's three event handler IDL attributes, declared ON this interface — the mixin bit is what says so. */
     event_target_install_handlers(ctx, proto, EH_VISUAL_VIEWPORT);
     JS_SetClassProto(ctx, g_vv_class, JS_DupValue(ctx, proto));
@@ -484,10 +396,6 @@ void visual_viewport_init(JSContext *ctx)
     JS_NewClassID(JS_GetRuntime(ctx), &g_vv_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_vv_class, &d) == 0,
           "VisualViewport: the per-realm prototype slot could not be declared");
-    for (int k = 0; k < 2; k++) {
-        g_id_extent[k] = idl_getter_id_step(ctx, &VV_EXTENT_STEP, k ? VV_HEIGHT : VV_WIDTH);
-        idl_this_iface(vv_is, "VisualViewport");
-    }
     /* THE NUMBER WAS WRONG AND IS CORRECTED HERE. This slot used to name "CSSOM VIEW §2 the document's
        associated VisualViewport", and §2 is Terminology — §2.2 Zooming is where that section says anything
        about a visual viewport at all, and what it says is about the SCALE FACTOR, which is the fact the

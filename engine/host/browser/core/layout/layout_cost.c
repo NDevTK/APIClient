@@ -34,7 +34,6 @@ struct LcEdge {
     LayoutCostNode     to;
     uint32_t           next;   /* as `edges` */
     lxb_dom_element_t *style;
-    bool               aside;  /* layout_cost_read_aside's */
 };
 
 /* What is computed, 0 for no answer's work; `again` where the node was whole before, which adds nothing to it. */
@@ -86,12 +85,12 @@ static struct LcNode *lc_node(LayoutCosts *c, LayoutCostNode k)
     return &c->node[k - 1];
 }
 
-static void lc_edge(LayoutCosts *c, LayoutCostNode from, LayoutCostNode to, lxb_dom_element_t *style, bool aside)
+static void lc_edge(LayoutCosts *c, LayoutCostNode from, LayoutCostNode to, lxb_dom_element_t *style)
 {
     struct LcNode *v = lc_node(c, from);
 
     c->edge = lc_grow(c->edge, c->nedge, &c->edge_cap, sizeof *c->edge);
-    c->edge[c->nedge] = (struct LcEdge){ to, v->edges, style, aside };
+    c->edge[c->nedge] = (struct LcEdge){ to, v->edges, style };
     v->edges = ++c->nedge;
 }
 
@@ -101,7 +100,7 @@ LayoutCostNode layout_cost_new(lxb_dom_element_t *el)
 
     c->node = lc_grow(c->node, c->n, &c->cap, sizeof *c->node);
     memset(&c->node[c->n++], 0, sizeof *c->node);
-    if (el != NULL) lc_edge(c, c->n, 0, el, false);
+    if (el != NULL) lc_edge(c, c->n, 0, el);
     return c->n;
 }
 
@@ -213,7 +212,7 @@ static void lc_pay(LayoutCosts *c, LayoutCostNode k)
     lc_settle(owed);
 }
 
-static void lc_read(LayoutCostNode k, bool aside)
+void layout_cost_read(LayoutCostNode k)
 {
     LayoutCosts *c = lc_held();
     const struct LcScope *s;
@@ -229,11 +228,8 @@ static void lc_read(LayoutCostNode k, bool aside)
     /* What a computation reads back of what it wrote beside its answer is its own. */
     if (s->k == 0 || s->k == k || s->again || v->last == s->k || lc_muted(c)) return;
     v->last = s->k;
-    lc_edge(c, s->k, k, NULL, aside);
+    lc_edge(c, s->k, k, NULL);
 }
-
-void layout_cost_read(LayoutCostNode k) { lc_read(k, false); }
-void layout_cost_read_aside(LayoutCostNode k) { lc_read(k, true); }
 
 void layout_cost_from_style(lxb_dom_element_t *el)
 {
@@ -245,7 +241,7 @@ void layout_cost_from_style(lxb_dom_element_t *el)
     s = &c->scope[c->nscope - 1];
     if (s->again || lc_muted(c) || lc_node(c, s->k)->last_style == el) return;
     lc_node(c, s->k)->last_style = el;
-    lc_edge(c, s->k, 0, el, false);
+    lc_edge(c, s->k, 0, el);
 }
 
 void layout_cost_read_style(lxb_dom_element_t *el)
@@ -291,7 +287,7 @@ uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k)
         for (e = v->edges; e != 0; e = c->edge[e - 1].next) {
             const LayoutCostNode to = c->edge[e - 1].to;
 
-            if (to == 0 || c->edge[e - 1].aside || lc_node(c, to)->seen == g_walk) continue;
+            if (to == 0 || lc_node(c, to)->seen == g_walk) continue;
             lc_node(c, to)->seen = g_walk;
             c->walk = lc_grow(c->walk, n, &c->walk_cap, sizeof *c->walk);
             c->walk[n++] = to;

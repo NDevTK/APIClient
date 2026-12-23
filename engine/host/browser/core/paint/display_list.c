@@ -366,13 +366,6 @@ void display_list_seal(DisplayList *dl)
         dl->sticky = v;
         dl->sticky_cap = dl->sticky_n;
     }
-    if (dl->thumb_n < dl->thumb_cap) {
-        DisplayThumb *v = dl->thumb_n ? lexbor_realloc(dl->thumb, dl->thumb_n * sizeof *v) : NULL;
-        CHECK(v != NULL || dl->thumb_n == 0, "a display list could not give back its spare thumb capacity");
-        if (dl->thumb_n == 0) free(dl->thumb);
-        dl->thumb = v;
-        dl->thumb_cap = dl->thumb_n;
-    }
     if (dl->clip_n < dl->clip_cap) {
         DisplayClip *v = dl->clip_n ? lexbor_realloc(dl->clip, dl->clip_n * sizeof *v) : NULL;
         CHECK(v != NULL || dl->clip_n == 0, "a display list could not give back its spare clip capacity");
@@ -406,8 +399,6 @@ void display_list_init(DisplayList *dl)
     dl->place_n = dl->place_cap = 0;
     dl->sticky = NULL;
     dl->sticky_n = dl->sticky_cap = 0;
-    dl->thumb = NULL;
-    dl->thumb_n = dl->thumb_cap = 0;
     dl->clip = NULL;
     dl->clip_n = dl->clip_cap = 0;
     dl->open_group = 0;
@@ -461,9 +452,6 @@ void display_list_free(DisplayList *dl)
     free(dl->sticky);
     dl->sticky = NULL;
     dl->sticky_n = dl->sticky_cap = 0;
-    free(dl->thumb);
-    dl->thumb = NULL;
-    dl->thumb_n = dl->thumb_cap = 0;
     free(dl->clip);
     dl->clip = NULL;
     dl->clip_n = dl->clip_cap = 0;
@@ -782,8 +770,7 @@ uint32_t display_list_add_scroller(DisplayList *dl)
 uint32_t display_list_add_place(DisplayList *dl, const DisplayPlace *place)
 {
     DCHECKF(place->parent <= dl->place_n && place->matrix <= dl->matrix_n && place->scroller <= dl->scroller_n &&
-                place->sticky <= dl->sticky_n && place->thumb <= dl->thumb_n &&
-                (place->matrix != 0) + (place->sticky != 0) + (place->thumb != 0) <= 1 &&
+                place->sticky <= dl->sticky_n && (place->matrix == 0 || place->sticky == 0) &&
                 isfinite(place->at[0]) && isfinite(place->at[1]),
             "a place under place %u of %zu, with matrix %u of %zu, moved by scroller %u of %u, stands at (%g, %g): each is "
             "numbered before what names it", place->parent, dl->place_n, place->matrix, dl->matrix_n, place->scroller,
@@ -805,15 +792,6 @@ uint32_t display_list_add_sticky(DisplayList *dl, const DisplaySticky *sticky)
     dl->sticky = dl_grow(dl->sticky, dl->sticky_n, &dl->sticky_cap, sizeof *dl->sticky);
     dl->sticky[dl->sticky_n++] = *sticky;
     return (uint32_t)dl->sticky_n;
-}
-
-uint32_t display_list_add_thumb(DisplayList *dl, const DisplayThumb *thumb)
-{
-    DCHECKF(thumb->scroller <= dl->scroller_n && thumb->vertical <= 1 && thumb->rule.range > 0.0 && thumb->rule.ratio > 0.0,
-            "a thumb moved by scroller %u of %u over a range of %g pixels", thumb->scroller, dl->scroller_n, thumb->rule.range);
-    dl->thumb = dl_grow(dl->thumb, dl->thumb_n, &dl->thumb_cap, sizeof *dl->thumb);
-    dl->thumb[dl->thumb_n++] = *thumb;
-    return (uint32_t)dl->thumb_n;
 }
 
 uint32_t display_list_add_clip(DisplayList *dl, const DisplayClip *clip)

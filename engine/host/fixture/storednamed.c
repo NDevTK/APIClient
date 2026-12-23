@@ -2,9 +2,11 @@
 
 /* The rows of the `storednamed` document (fixture/storednamed.h). */
 static void probes_storednamed(const char *js, Probe *tab, int *n) {
-    static const struct { const char *row, *sink, *src, *key; } FIRE[] = {
-        { "sn-member-fired", "innerHTML", "localStorage[\\\"snItem\\\"]", "snItem" },
-        { "sn-computed-fired", "eval", "localStorage[\\\"snRun\\\"]", "snKey" },
+    static const struct { const char *row, *sink, *src, *key, *missing; } FIRE[] = {
+        { "sn-member-fired", "innerHTML", "localStorage[\\\"snItem\\\"]", "snItem",
+          "[{\"kind\":\"state\",\"name\":\"localStorage[\\\"snItem\\\"]\"}]" },
+        { "sn-computed-fired", "eval", "localStorage[\\\"snRun\\\"]", "snKey",
+          "[{\"kind\":\"state\",\"name\":\"localStorage[\\\"snRun\\\"]\"}]" },
     };
     const char *none_why = NULL, *in_why = NULL, *own_why = NULL, *why[COUNTOF(FIRE)] = { NULL };
     int none = 1, in = 1, own = 1, ok[COUNTOF(FIRE)];
@@ -14,9 +16,8 @@ static void probes_storednamed(const char *js, Probe *tab, int *n) {
     for (size_t i = 0; i < COUNTOF(FIRE); i++) {
         ok[i] = 1;
         fold_row(&ok[i], &why[i], s_rooted_source(js, FIRE[i].sink, FIRE[i].src, src, sizeof src) &&
-                                      s_stage(js, FIRE[i].sink, src) == S_FIRED &&
-                                      s_field(js, FIRE[i].sink, src, "\"step\":\"state\""),
-                 "NOT REACHED, or the item did not fire with its state stated");
+                                      s_forced(js, FIRE[i].sink, src, NULL, FIRE[i].missing),
+                 "NOT REACHED, or the item's payload did not run, or its search does not state the state it is missing");
         rows[i] = (Probe){ FIRE[i].row, ok[i], FIRE[i].key, SESS_EXPLORE, why[i] };
     }
     fold_row(&none, &none_why, param_value_count_of(js, "/api/sn-none", "t", "undefined") > 0,

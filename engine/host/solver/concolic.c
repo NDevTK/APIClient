@@ -3202,6 +3202,7 @@ void concolic_records_census(JSRuntime *rt, size_t (*block)(const void *p), Conc
 
 
 static int root_declared_row(const char *root);
+static int root_declared_count(const char *root);
 static int row_is_state(int row);
 static int row_base(int row);
 static char *base_read_ident(int row);
@@ -3212,7 +3213,7 @@ static char *base_read_ident(int row);
    piece of `document.cookie`, so what it asks is asked of the piece. */
 static void piece_file(const char *root, const char *recv, const char *of)
 {
-    int row = root ? root_declared_row(root) : -1, n;
+    int row = root && root_declared_count(root) == 1 ? root_declared_row(root) : -1, n;
     char *ident, *key;
     Cons *c;
     SubFacet *a;
@@ -4896,6 +4897,37 @@ int concolic_root_lone(const char *root)
     return root_member(root, 0, &p, &n) && !root_member(root, 1, &p, &n);
 }
 
+static const char *g_acts_prefix[4];
+static int g_acts_prefix_n;
+
+void concolic_declare_source_acts(const char *prefix)
+{
+    for (int i = 0; i < g_acts_prefix_n; i++)
+        if (!strcmp(g_acts_prefix[i], prefix)) return;
+    CHECK(g_acts_prefix_n < (int)(sizeof g_acts_prefix / sizeof *g_acts_prefix),
+          "concolic: more components declare a source the person's acts decide than its table holds");
+    g_acts_prefix[g_acts_prefix_n++] = prefix;
+}
+
+int concolic_root_acts_only(const char *root)
+{
+    const char *p;
+    size_t n;
+    int i;
+
+    for (i = 0; root_member(root, i, &p, &n); i++) {
+        int declared = 0;
+
+        for (int k = 0; !declared && k < g_acts_prefix_n; k++) {
+            size_t m = strlen(g_acts_prefix[k]);
+
+            declared = n >= m && !strncmp(p, g_acts_prefix[k], m);
+        }
+        if (!declared) return 0;
+    }
+    return i > 0;
+}
+
 int concolic_root_delivered_any(const char *root)
 {
     const char *p;
@@ -4903,6 +4935,17 @@ int concolic_root_delivered_any(const char *root)
 
     for (int i = 0; root_member(root, i, &p, &n); i++)
         if (attacker_row(p, n) >= 0) return 1;
+    return 0;
+}
+
+int concolic_root_attackers_any(const char *root)
+{
+    const char *p;
+    size_t n;
+    int row;
+
+    for (int i = 0; root_member(root, i, &p, &n); i++)
+        if ((row = attacker_row(p, n)) >= 0 && g_srcs[row].deliver != SRC_DELIVER_USER_INPUT) return 1;
     return 0;
 }
 
@@ -5063,18 +5106,15 @@ const char *concolic_source_precondition(const char *root)
     return NULL;
 }
 
-int concolic_value_unattacked(JSValueConst v, const char **pre)
+int concolic_value_unattacked(JSValueConst v)
 {
     const char *root = concolic_root_c(v), *p;
     size_t n;
     int i;
 
-    DCHECK(pre != NULL, "the unattacked question was asked with nowhere to put the precondition token");
-    *pre = NULL;
     if (!root) return 0;
     for (i = 0; root_member(root, i, &p, &n); i++)
         if (attacker_row(p, n) >= 0) return 0;
-    *pre = concolic_source_precondition(root);
     return i > 0;
 }
 
@@ -6931,21 +6971,6 @@ char *concolic_gate_beside(const char *own, const char *src, const char *payload
     val = !g_srcs[row].getter ? reclaim_strdup(payload) : shapef("%c%s", g_srcs[row].prefix, payload);
     CHECK(val != NULL, "concolic: OOM composing a gate's value");
     return val;
-}
-
-const char *concolic_path_precondition(void)
-{
-    for (int j = 0; j < g_pres_n; j++) {
-        const Cons *c = g_pres[j].observed ? NULL : cons_find(g_pres[j].src);
-
-        if (gbase_find(g_pres[j].src) >= 0) return precondition_token(g_pres[j].kind);   /* a gate delivers it */
-        /* A null or undefined pin is the state's absence, which a victim who never ran this app's own write
-           holds; only a present value is a link the PoC rests on. */
-        if (c && c->val && c->valkind != (signed char)CONCOLIC_LIT_NULL &&
-            c->valkind != (signed char)CONCOLIC_LIT_UNDEFINED)
-            return precondition_token(g_pres[j].kind);
-    }
-    return NULL;
 }
 
 typedef struct { void (*cb)(void *ud, const char *kind, const char *name); void *ud; } ConditionsEach;
@@ -13065,6 +13090,7 @@ void concolic_free(JSContext *ctx)
     JS_FreeAtom(ctx, g_written_key);
     g_written_key = JS_ATOM_NULL;
     g_agent_ctx = NULL;
+    g_acts_prefix_n = 0;
     for (int i = 0; i < g_members_n; i++) {
         free(g_members[i].src); free(g_members[i].ident); free(g_members[i].root); free(g_members[i].name);
         for (int k = 0; k < g_members[i].n; k++) free(g_members[i].path[k]);

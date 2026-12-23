@@ -34,7 +34,6 @@
 #include "core/layout/used_value.h"
 #include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
-#include "core/layout/scroll_bars.h"
 #include "core/timing/thread_work.h"
 
 /* The subject of a crash in this file is the box being folded, never the element asked about: one scrollWidth measures every box
@@ -154,16 +153,8 @@ static void sa_fold_edge(ScrollingAreaWalk *w, CssPx lo, CssPx hi, bool in_flow)
     if (in_flow && w->pads) w->inner = w->ending_at_hi ? css_px_max(w->inner, hi) : css_px_min(w->inner, lo);
 }
 
-/* A box with no area reaches nowhere, but where its container's own padding follows it. */
 static void sa_fold_rect(ScrollingAreaWalk *w, const CssPx r[4], bool in_flow)
 {
-    if (r[2].px <= 0.0 || r[3].px <= 0.0) {
-        const CssPx best = w->best;
-
-        if (in_flow) sa_fold_edge(w, r[w->vertical], css_px_add(r[w->vertical], r[2 + w->vertical]), true);
-        w->best = best;
-        return;
-    }
     sa_fold_edge(w, r[w->vertical], css_px_add(r[w->vertical], r[2 + w->vertical]), in_flow);
 }
 
@@ -176,8 +167,8 @@ static bool sa_border_box_ask(lxb_dom_element_t *d, CssPx r[4])
     FlowPoint o;
     CssPx captions, px;
 
-    if (!flow_border_box_origin_ask(d, &o) || !used_value_border_edge_ask(d, false, &px) ||
-        !used_value_border_edge_ask(d, true, &px) || !block_flow_table_captions_height_ask(d, &captions))
+    if (!flow_border_box_origin_ask(d, &o) || !used_value_padding_edge_ask(d, false, &px) ||
+        !used_value_padding_edge_ask(d, true, &px) || !block_flow_table_captions_height_ask(d, &captions))
         return false;
     r[0] = o.x;
     r[1] = o.y;
@@ -937,7 +928,8 @@ bool scrolling_area_viewport_ask(lxb_dom_node_t *doc, bool vertical, CssPx *out)
     /* A document with no document element (DOM §4.2.1 lets a page remove it) has no descendant box: the area is the
        initial containing block. */
     if (root == NULL) {
-        return scroll_bars_window_extent_ask(doc, vertical, out);
+        *out = vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx);
+        return true;
     }
     return sa_ask(lxb_dom_interface_element(root), sa_code(vertical, true), out);
 }
@@ -955,11 +947,10 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
     if (!layout_job_walk_resume(q.kind, q.element, &c)) {
         if (viewport) {
             lxb_dom_node_t *doc = lxb_dom_interface_node(lxb_dom_interface_node(q.element)->owner_document);
-            CssPx extent;
+            JSContext *dctx = document_active_realm_of(doc);
 
-            if (!scrolling_area_viewport_ending_edge_ask(doc) || !scroll_bars_window_extent_ask(doc, vertical, &extent))
-                return false;
-            sa_walk_viewport(&c.area, doc, extent, vertical);
+            if (!scrolling_area_viewport_ending_edge_ask(doc)) return false;
+            sa_walk_viewport(&c.area, doc, vertical ? viewport_icb_height(dctx) : viewport_icb_width(dctx), vertical);
         } else if (edge) {
             c.area.vertical = vertical;
             c.area.ending_at_hi = second;
@@ -978,17 +969,6 @@ bool scrolling_area_question_run(LayoutQuestion q, LayoutAnswer *a)
         if (n->type == LXB_DOM_NODE_TYPE_ELEMENT) layout_cost_from_style(lxb_dom_interface_element(n));
         thread_work_charge(THREAD_WORK_BOX_READ, 1);
         layout_job_walk_stage(q.kind, q.element, &c);
-    }
-    /* Nor does in-flow content with no extent across the axis (Chrome 159.0.8154.112), which is as wide as its container and,
-       in a block container, as high as it is laid out. */
-    if (c.area.pads && (vertical || !used_value_height_behaves_as_auto(c.area.root))) {
-        CssPx across, laid = css_px(0.0);
-
-        if (!used_value_padding_edge_ask(c.area.root, !vertical, &across)) return false;
-        if (across.px <= 0.0 && !vertical && sa_is_block_container(c.area.root) &&
-            !block_flow_laid_out_height_ask(c.area.root, &laid))
-            return false;
-        if (across.px <= 0.0 && laid.px <= 0.0) c.area.pads = false;
     }
     a->px = sa_walk_extent(&c.area);
     return true;
