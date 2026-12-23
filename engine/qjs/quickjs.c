@@ -1726,6 +1726,8 @@ typedef struct JSProxyData {
    Spans are part of the buffer's own state, saved and restored with its bytes by JS_BufferStateSave and
    JS_BufferStateRestore. */
 /* JS_AB_SPAN_AT: an unknown value at a known offset, its staleness decided by the recorded bytes.
+   Past the end of a buffer whose length is an unknown it is a store the example's block has no bytes for, which
+   js_ta_get_past_example answers with.
    JS_AB_SPAN_ANY: a write at an unknown offset, which covers every byte the offset could name. It has no recorded bytes
    and stands for the life of the buffer. Where the offset has an example the write is made there too, for a reader that
    asks what the buffer holds in the examples' world (`stored`).
@@ -52317,7 +52319,7 @@ static void fg_rabuf(FGReader *r, JSObject *p)
         s->offset = fg_r32(r);
         s->extent = fg_r32(r);
         memcpy(s->witness, fg_take(r, sizeof s->witness), sizeof s->witness);
-        CHECK(s->kind <= JS_AB_SPAN_IMAGE && s->stored <= (s->kind == JS_AB_SPAN_ANY) && s->extent > 0 && (uint64_t)s->offset + s->extent <= len &&
+        CHECK(s->kind <= JS_AB_SPAN_IMAGE && s->stored <= (s->kind == JS_AB_SPAN_ANY) && s->extent > 0 && ((uint64_t)s->offset + s->extent <= len || (s->kind == JS_AB_SPAN_AT && !JS_IsUninitialized(abuf->length_unknown))) &&
                   (s->kind != JS_AB_SPAN_AT || s->extent <= 8),
               "flow graph: an ArrayBuffer span is not one over the buffer's bytes");
         s->unknown = fg_rvalue(r);

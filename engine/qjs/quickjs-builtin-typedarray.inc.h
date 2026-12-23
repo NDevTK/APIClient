@@ -1760,6 +1760,23 @@ static int js_ta_set_arraylike_store(JSContext *ctx, JSTAIdx *s, JSValue v)
     return 0;
 }
 
+/* The elements of `sp` from `k` on, stored from element `at` of `p`, a view of the same type whose unknown length is
+   longer than its example's block there. */
+static void js_ta_set_past_example(JSContext *ctx, JSObject *p, int64_t at, JSObject *sp, int64_t k)
+{
+    const int shift = typed_array_size_log2(p->class_id);
+    JSTypedArray *const ta = p->u.typed_array;
+
+    for (; k < sp->u.array.count; k++) {
+        JSValue v;
+        const bool got = js_get_fast_array_element(ctx, sp, (uint32_t)k, &v);
+
+        DCHECK(got, "a source element below its stored count has no value");
+        js_ab_span_set(ctx, ta->buffer, ta->offset + (uint32_t)((at + k) << shift), 1 << shift, v);
+        JS_FreeValue(ctx, v);
+    }
+}
+
 /* 23.2.3.26.2 SetTypedArrayFromTypedArray where js_ta_set_from_ta_unknown_asks holds. Step 14's RangeError is a
    predicate over the lengths and targetOffset, so it forks; on its in-range arm the source's example window is read
    first (step 17's clone) as 10.4.5.17 answers each element, then stored as 10.4.5.18 does, and an unknown source
@@ -1818,12 +1835,14 @@ static int js_ta_set_from_ta_unknown(JSContext *ctx, JSTAIdx *s, JSValue cb_resu
         s->off_have = s->off_have && n <= (int64_t)p->u.array.count - s->idx;
         n = min_int64(n, p->u.array.count);
     } else if (n > (int64_t)p->u.array.count - s->idx) {
-        if (!JS_IsUninitialized(ta->length_unknown)) {
-            DFAIL("23.2.3.26.2 steps 21-22 past an unknown-length target's example bytes: build a store past the "
-                  "example window that a read past it answers");
-            return -1;
-        }
-        n = max_int64((int64_t)p->u.array.count - s->idx, 0);   /* this arm bounds the source's length */
+        /* This arm bounds the source's length, or its target is longer than the example, and the elements past the
+           example's block are kept as spans. Named residual. Not covered: a source of another element type, whose
+           elements there would be converted, and a target whose length is unknown over a buffer's stated bytes.
+           Next diff builds: the conversion of an element with no block to store it in. How its absence shows: such
+           an element is read back as an unknown of the target's length and not as the one stored. */
+        if (!JS_IsUninitialized(ta->length_unknown) && p->class_id == sp->class_id)
+            js_ta_set_past_example(ctx, p, s->idx, sp, max_int64((int64_t)p->u.array.count - s->idx, 0));
+        n = max_int64((int64_t)p->u.array.count - s->idx, 0);
     }
     vals = js_malloc(ctx, sizeof(*vals) * (size_t)max_int64(n, 1));
     if (!vals) return -1;
