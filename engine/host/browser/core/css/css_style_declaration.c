@@ -7652,22 +7652,13 @@ static JSValue js_cssd_set_css_text(JSContext *ctx, JSValueConst this_val, JSVal
     return JS_UNDEFINED;
 }
 
-/* CSSOM §7.2's DECLARATIONS OF A COMPUTED BLOCK, which are not stored anywhere and are not the owner element's
-   inline ones: "a list of CSS declarations ... with the following properties: ... declarations: the resolved
-   value of every LONGHAND property that is a supported CSS property, in LEXICOGRAPHICAL ORDER, plus every
-   custom property whose computed value is not the guaranteed-invalid value."
- *
- * THE SUPPORTED SET IS THE ONE THIS ENGINE CAN ANSWER FOR, and that is a real answer rather than a smaller
- * one: `item(i)` names a property, `getPropertyValue` of that name must return its resolved value, and a name
- * whose resolved value this build does not derive would crash the very read the enumeration invites. So the
- * set is `css_computed_models`' — core/css/css_computed_value.h's own list, which is where the `Computed
- * value:` lines live — minus anything css_shorthand.c records as a shorthand, since CSSOM §7.2 says LONGHAND.
- * THE NAMESPACE IS THE UNION OF TWO PLACES and both are asked, because neither alone is the engine's property
- * list: lexbor's registry, and the longhands css_shorthand.c owns the grammar of (the four `border-*-width`
- * and four `border-*-style`, which the registry does not carry at all).
- * NO CUSTOM PROPERTY IS ENUMERATED, and that is a positive statement rather than a gap: a custom property's
- * computed value comes from CSS Cascade §7's defaulting over a registration, and this engine registers none,
- * so every one of them holds the guaranteed-invalid value that CSSOM §7.2's own clause excludes. */
+/* A computed block's declarations are derived per read and stored nowhere: CSSOM §7.2's "resolved value of every longhand
+   property that is a supported CSS property, in lexicographical order". The supported set is css_computed_models', the
+   properties this engine derives a value for, from lexbor's registry and the longhands css_shorthand.c holds the grammar of.
+   Named residual. Not covered: "every custom property whose computed value is not the guaranteed-invalid value", which
+   Chrome 159 lists too. Next diff builds: this list as a job's ask of the element, over the names its registrations and
+   the cascaded styles of it and its ancestors hold. Absence shows as: a copy of an element's style by index without its
+   custom properties. */
 static void cssd_computed_name(CssDecls *d, const char *name)
 {
     if (!css_computed_models(name) || css_shorthand_is_shorthand(name)) return;

@@ -19,6 +19,7 @@
 #include "core/css/css_math.h"
 #include "core/css/css_syntax_match.h"
 #include "core/css/css_transform_function.h"
+#include "core/json_buf.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
 /* ONE VALUE BEING READ. `base`/`len` are the source every span below indexes — lexbor stamps each token with a
@@ -508,8 +509,10 @@ static bool val_type_matches(const char *type, const ValLead *lead, const char *
 
 /* ---- §5.2's multipliers over §5.3's ordered components ---------------------------------------------------- */
 
-/* Does the whole value match ONE syntax component, multiplier included. */
-static bool val_component_matches(const CssSyntaxComponent *c, const char *value, size_t len)
+/* Does the whole value match ONE syntax component, multiplier included. Its computed form goes into `out` where `part` is
+   given; what a refused value left there is the caller's to drop. */
+static bool val_component_matches(const CssSyntaxComponent *c, const char *value, size_t len, CssSyntaxPart part, void *ud,
+                                  JsonBuf *out)
 {
     const char *type = c->name;
     CssSyntaxMultiplier mult = c->multiplier;
@@ -556,6 +559,13 @@ static bool val_component_matches(const CssSyntaxComponent *c, const char *value
         one = val_type_matches(type, &lead, value + begin, end - begin);
         val_lead_free(&lead);
         if (!one) goto done;
+        if (part != NULL) {
+            char *text = part(ud, type, value + begin, end - begin);
+
+            if (matched > 0) json_buf_raw(out, mult == CSS_SYNTAX_MULT_COMMA ? ", " : " ");
+            json_buf_raw(out, text);
+            free(text);
+        }
         matched++;
     }
     /* Neither multiplier has a zero-length arm and an unmultiplied component is exactly one, so an empty value
@@ -567,7 +577,7 @@ done:
     return ok;
 }
 
-bool css_property_syntax_matches(const CssSyntaxDefinition *d, const char *value, size_t len)
+static bool val_matches(const CssSyntaxDefinition *d, const char *value, size_t len, CssSyntaxPart part, void *ud, JsonBuf *out)
 {
     size_t i;
 
@@ -585,7 +595,27 @@ bool css_property_syntax_matches(const CssSyntaxDefinition *d, const char *value
        components are matched in the order specified." — the note spells out why the order is the answer and not
        a detail: "given the syntax string `red | <color>`, matching the value red against it will parse as an
        identifier, while matching the value blue will parse as a <color>". */
-    for (i = 0; i < d->n; i++)
-        if (val_component_matches(&d->v[i], value, len)) return true;
+    for (i = 0; i < d->n; i++) {
+        if (val_component_matches(&d->v[i], value, len, part, ud, out)) return true;
+        if (out != NULL) json_buf_free(out);
+    }
     return false;
+}
+
+bool css_property_syntax_matches(const CssSyntaxDefinition *d, const char *value, size_t len)
+{
+    return val_matches(d, value, len, NULL, NULL, NULL);
+}
+
+bool css_property_syntax_compute(const CssSyntaxDefinition *d, const char *value, size_t len, CssSyntaxPart part, void *ud,
+                                 char **out)
+{
+    JsonBuf b = { 0 };
+    bool ok;
+
+    DCHECK(part != NULL && out != NULL, "a registered value was computed by nobody or into nowhere");
+    ok = val_matches(d, value, len, part, ud, &b);
+    if (ok) *out = json_buf_take(&b);
+    else json_buf_free(&b);
+    return ok;
 }
