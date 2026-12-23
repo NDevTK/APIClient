@@ -3,7 +3,8 @@
 //! instance, named by the SHA-256 of its key (its first document's name and address, session.rs's residue_key),
 //! holding the key, the writer (the digest of the engine module that parked it, which qjs_begin takes beside it),
 //! the environment the parking run ran under (a JSON string of `api call value` lines, which the resuming instance
-//! adopts before qjs_init) and the document. A session's park that wrote nothing deletes the entry, since its frontier drained.
+//! adopts before qjs_init), the session history entry its first document was seated at (a JSON string, or null for none,
+//! which the resuming instance's is seated at) and the document. A session's park that wrote nothing deletes the entry, since its frontier drained.
 //!
 //! A document names each recorded input it holds (a program's text, a reply's bytes) by a `B<SHA-256 hex>,<length>`
 //! record, and the bytes live once in the store, under `blobs/<SHA-256 hex>`, however many entries name them. A blob
@@ -18,14 +19,20 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-/// More than an entry's lines before its document take: its key, its writer and its environment.
+/// More than an entry's lines before its document take: its key, its writer, its environment and its history entry.
 const ENTRY_HEAD_MAX: u64 = 64 << 10;
 
-/// A residue read back for a document: the module digest that wrote it, its records and the blobs they name.
+/// An entry's lines before its document, and the document.
+const ENTRY_PARTS: usize = 5;
+
+/// The residue of a document: the module digest that wrote it, what its run was given, its records and the blobs they name.
 pub struct Residue {
     pub writer: String,
     /// The environment the parking run ran under (`api call value` lines), which the resuming run adopts.
     pub environment: String,
+    /// The history entry the parking run's first document was seated at (qjs_seat_history_entry's record): an input of
+    /// every path it recorded, so a resumed one is seated at it again.
+    pub history: Option<String>,
     pub recipes: Vec<u8>,
     /// The bytes of each blob the records name, in record order, which qjs_park_blob_put hands the engine.
     pub blobs: Vec<Vec<u8>>,
@@ -120,13 +127,16 @@ impl ParkStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
             Err(e) => panic!("the park store's entry for {key} cannot be read: {e}"),
         };
-        let mut lines = bytes.splitn(4, |&b| b == b'\n');
-        let (at, writer, environment, recipes) = (
+        let mut lines = bytes.splitn(ENTRY_PARTS, |&b| b == b'\n');
+        let (at, writer, environment, history, recipes) = (
+            lines.next().unwrap_or_default(),
             lines.next().unwrap_or_default(),
             lines.next().unwrap_or_default(),
             lines.next().unwrap_or_default(),
             lines.next().unwrap_or_default(),
         );
+        // An entry of a build that kept no history entry has its records on that line: it cannot be resumed.
+        let history = serde_json::from_slice(history).ok()?;
         assert!(
             at == key.as_bytes() && !recipes.is_empty(),
             "the park store's entry for {key} names another key or holds no records"
@@ -158,6 +168,7 @@ impl ParkStore {
             environment: serde_json::from_slice(environment).unwrap_or_else(|e| {
                 panic!("the park store's environment for {key} is not a JSON string: {e}")
             }),
+            history,
             recipes: recipes.to_vec(),
             blobs,
         })
@@ -174,19 +185,16 @@ impl ParkStore {
         budget.saturating_sub(others + blobs.sum::<u64>() + ENTRY_HEAD_MAX)
     }
 
-    /// Keeps `recipes`, written by the module `writer`, as the residue under `key`, with `blobs`, the bytes of
-    /// each blob its `B` records name in record order (which the caller has hashed against those names), or
-    /// deletes its entry where `recipes` is empty. Answers false, leaving the store as it was, where the entries
-    /// and the blobs they would name would pass `budget` bytes.
-    pub fn put(
-        &self,
-        key: &str,
-        writer: &str,
-        environment: &str,
-        recipes: &[u8],
-        blobs: &[Vec<u8>],
-        budget: u64,
-    ) -> bool {
+    /// Keeps `residue` under `key`, whose caller has hashed its blobs against the names its `B` records give them, or
+    /// deletes the entry where it has no records. Answers false, leaving the store as it was, where the entries and the
+    /// blobs they would name would pass `budget` bytes.
+    pub fn put(&self, key: &str, residue: &Residue, budget: u64) -> bool {
+        let Residue {
+            writer,
+            recipes,
+            blobs,
+            ..
+        } = residue;
         let path = self.path(key);
         if recipes.is_empty() {
             match std::fs::remove_file(&path) {
@@ -213,8 +221,10 @@ impl ParkStore {
             blobs.len(),
             names.len()
         );
-        let environment = serde_json::to_string(environment).expect("a string is JSON");
-        let entry = (key.len() + writer.len() + environment.len() + 3 + recipes.len()) as u64;
+        let environment = serde_json::to_string(&residue.environment).expect("a string is JSON");
+        let history = serde_json::to_string(&residue.history).expect("a string is JSON");
+        let head = format!("{key}\n{writer}\n{environment}\n{history}\n");
+        let entry = (head.len() + recipes.len()) as u64;
         // The store as it would stand: every other entry, this one, and each blob one of them names, once.
         let (others, mut named) = self.entries_besides(&path);
         let mut held = others + entry;
@@ -252,13 +262,7 @@ impl ParkStore {
                 });
         }
         let tmp = path.with_extension("tmp");
-        let mut out = Vec::with_capacity(entry as usize);
-        out.extend_from_slice(key.as_bytes());
-        out.push(b'\n');
-        out.extend_from_slice(writer.as_bytes());
-        out.push(b'\n');
-        out.extend_from_slice(environment.as_bytes());
-        out.push(b'\n');
+        let mut out = head.into_bytes();
         out.extend_from_slice(recipes);
         std::fs::write(&tmp, &out)
             .and_then(|()| std::fs::rename(&tmp, &path))
@@ -293,7 +297,8 @@ impl ParkStore {
                 panic!("the park store's entry {} cannot be read: {e}", p.display())
             });
             held += bytes.len() as u64;
-            let recipes = bytes.splitn(4, |&b| b == b'\n').nth(3).unwrap_or_default();
+            let mut parts = bytes.splitn(ENTRY_PARTS, |&b| b == b'\n');
+            let recipes = parts.nth(ENTRY_PARTS - 1).unwrap_or_default();
             let names = blob_names(recipes).unwrap_or_else(|e| {
                 panic!(
                     "the park store's entry {} names a blob badly: {e}",
@@ -329,7 +334,18 @@ impl ParkStore {
 
 #[cfg(test)]
 mod tests {
-    use super::{BlobName, ENTRY_HEAD_MAX, ParkStore, blob_digest, blob_names};
+    use super::{BlobName, ENTRY_HEAD_MAX, ParkStore, Residue, blob_digest, blob_names};
+
+    /// A residue of `writer`'s, whose run was seated at no history entry.
+    fn residue(writer: &str, recipes: &[u8], blobs: &[Vec<u8>]) -> Residue {
+        Residue {
+            writer: writer.to_owned(),
+            environment: String::new(),
+            history: None,
+            recipes: recipes.to_vec(),
+            blobs: blobs.to_vec(),
+        }
+    }
 
     fn fresh_dir(name: &str) -> std::path::PathBuf {
         let mut r = [0u8; 8];
@@ -349,18 +365,27 @@ mod tests {
         let s = ParkStore::open(&dir);
         let (a, b) = ("https://a.test/", "https://b.test/");
         assert!(s.residue(a).is_none());
-        assert!(s.put(a, "w1", "wall-clock 0 5\n", b"g0;f-,1", &[], 1000));
+        let mut first = residue("w1", b"g0;f-,1", &[]);
+        first.environment = "wall-clock 0 5\n".to_owned();
+        first.history = Some("1 0 auto 0 0 -".to_owned());
+        assert!(s.put(a, &first, 1000));
         let r = s.residue(a).expect("the residue is kept");
         assert_eq!(
             (r.writer.as_str(), r.environment.as_str(), &r.recipes[..]),
             ("w1", "wall-clock 0 5\n", &b"g0;f-,1"[..])
         );
+        assert_eq!(r.history, first.history);
+        std::fs::write(s.path(a), format!("{a}\nw1\n\"\"\ng0;f-,1")).expect("written");
         assert!(
-            s.put(a, "w2", "", b"g1", &[], 1000),
+            s.residue(a).is_none(),
+            "an entry with no history line is not resumed"
+        );
+        assert!(
+            s.put(a, &residue("w2", b"g1", &[]), 1000),
             "a later park replaces the entry"
         );
         assert_eq!(s.residue(a).expect("kept").recipes, b"g1");
-        let held = 2 + 1 + "w2".len() as u64 + 1 + 2 + a.len() as u64 + 1;
+        let held = (a.len() + "\nw2\n\"\"\nnull\ng1".len()) as u64;
         assert_eq!(
             (
                 s.room(a, held + ENTRY_HEAD_MAX),
@@ -371,12 +396,12 @@ mod tests {
             "an entry's own bytes are its room again, another's are not"
         );
         assert!(
-            !s.put(b, "w", "", &[b'x'; 64], &[], held + 10),
+            !s.put(b, &residue("w", &[b'x'; 64], &[]), held + 10),
             "past the budget, nothing is kept"
         );
         assert!(s.residue(b).is_none());
         assert!(
-            s.put(a, "w2", "", b"", &[], 1000),
+            s.put(a, &residue("w2", b"", &[]), 1000),
             "an empty park deletes the entry"
         );
         assert!(s.residue(a).is_none());
@@ -409,30 +434,17 @@ mod tests {
                 len: bl.len() as u64
             })
         );
-        assert!(s.put(a, "w", "", &da, std::slice::from_ref(&x), 1000));
+        assert!(s.put(a, &residue("w", &da, std::slice::from_ref(&x)), 1000));
         let entry_a = std::fs::metadata(dir.join(blob_digest(a.as_bytes())))
             .expect("kept")
             .len();
-        let entry_b = (b.len() + 1 + 2 + 3 + db.len()) as u64;
+        let entry_b = (b.len() + "\nw\n\"\"\nnull\n".len() + db.len()) as u64;
+        let of_b = residue("w", &db, &[x.clone(), y.clone()]);
         assert!(
-            !s.put(
-                b,
-                "w",
-                "",
-                &db,
-                &[x.clone(), y.clone()],
-                entry_a + entry_b + 100 + 2
-            ),
+            !s.put(b, &of_b, entry_a + entry_b + 100 + 2),
             "the budget counts every blob the entries name, each once"
         );
-        assert!(s.put(
-            b,
-            "w",
-            "",
-            &db,
-            &[x.clone(), y.clone()],
-            entry_a + entry_b + 100 + 3
-        ));
+        assert!(s.put(b, &of_b, entry_a + entry_b + 100 + 3));
         assert_eq!(
             std::fs::read_dir(dir.join("blobs"))
                 .expect("listed")
@@ -441,13 +453,13 @@ mod tests {
             "x is stored once"
         );
         assert_eq!(s.residue(b).expect("kept").blobs, [x.clone(), y.clone()]);
-        assert!(s.put(b, "w", "", b"", &[], 1000), "b's entry goes");
+        assert!(s.put(b, &residue("w", b"", &[]), 1000), "b's entry goes");
         assert_eq!(s.residue(a).expect("kept").blobs, std::slice::from_ref(&x));
         assert!(
             !dir.join("blobs").join(blob_digest(&y)).exists(),
             "y, named by no entry, is collected"
         );
-        assert!(s.put(a, "w", "", b"", &[], 1000));
+        assert!(s.put(a, &residue("w", b"", &[]), 1000));
         assert_eq!(
             std::fs::read_dir(dir.join("blobs"))
                 .expect("listed")
