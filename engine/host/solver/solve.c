@@ -2553,7 +2553,24 @@ static void finding_free(Finding *f) {
 }
 
 /* What the running world's path assumed and its attack does not state: its priced decisions less those over state a step
-   delivers (attack.h), as flow_priced_set gives them. */
+   delivers (attack.h), then every other condition the path holds under (concolic_conditions_each), in flow_priced_set's
+   form. An empty list says the attack works on a visit like this one. */
+typedef struct { char **e; int n; } AssumeList;
+static void fired_condition_add(void *ud, const char *kind, const char *name) {
+    AssumeList *l = ud;
+    char **g;
+    size_t k = strlen(kind), m = strlen(name);
+
+    g = reclaim_realloc(l->e, (size_t)(l->n + 1) * sizeof *g);
+    CHECK(g, "solve: OOM listing a proof's conditions");
+    l->e = g;
+    g[l->n] = reclaim_malloc(k + m + 2);
+    CHECK(g[l->n], "solve: OOM listing a proof's conditions");
+    memcpy(g[l->n], kind, k);
+    g[l->n][k] = '\x1f';
+    memcpy(g[l->n] + k + 1, name, m + 1);
+    l->n++;
+}
 static char **fired_assumes(int *n) {
     static const char STATE[] = "absent-arm\x1f";
     int all = 0, kept = 0;
@@ -2566,8 +2583,10 @@ static char **fired_assumes(int *n) {
         if (open != set[i]) free(open);
         set[kept++] = set[i];
     }
-    *n = kept;
-    return set;
+    AssumeList l = { set, kept };
+    concolic_conditions_each(fired_condition_add, &l);
+    *n = l.n;
+    return l.e;
 }
 
 /* How many things the running world's fire relies on beside a claim about the server: the state its path assumed, the

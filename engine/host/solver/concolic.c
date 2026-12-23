@@ -1305,7 +1305,8 @@ static JSValue concolic_alloc(JSContext *ctx, const char *shape, const char *src
 /* adec, adec_what, adec_arm, adec_neg: this flow took an arm no observation of the run established (its
    example contradicts it, or it has none) at the decision this key names, and the arm determined no value (a pin states the ones that did). `adec` is the decision as the
    page wrote it; for a branch `adec_arm` is the predicate's arm and `adec_neg` the polarity `adec` reads it in,
-   for an outcome `adec_arm` is the completion; `adec_over` its subject's ConcolicOver bits. Written once per key
+   for an outcome `adec_arm` is the completion; `adec_over` its subject's ConcolicOver bits, and `adec_open` one past the
+   index in COND_KIND of the condition a proof states it by, 0 for none. Written once per key
    by concolic_note_assumed_branch/_outcome. */
 /* One side of an interval, with its spelling. The number is what a merge orders bounds by; the text is the
    page's own §6.1.6.1.20 Number::toString ( x, radix ) of the literal, so nothing re-spells a double and
@@ -1335,7 +1336,7 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  ConcolicPred *pred; int npred; ConcolicLooseEq *leq; int nleq;
                  ConcolicPrincipalPin *ppin; int nppin; char **ptok; int nptok;
                  signed char truth; signed char truth_seen; signed char ex_contra;
-                 char *adec; int adec_arm; signed char adec_what; signed char adec_neg; unsigned char adec_over;
+                 char *adec; int adec_arm; signed char adec_what; signed char adec_neg; unsigned char adec_over; signed char adec_open;
                  char *tostr;
                  char *prop;   /* the example the source at this key's string domain proposed (concolic_propose_step) */
                  /* …and the last one this path filed here, which a later question's prop_drop leaves: values the
@@ -1344,9 +1345,12 @@ typedef struct { char *key; char *val; signed char valkind; signed char val_assu
                  unsigned short types_out, lang_in, lang_out;
                  SearchRange *srange; SubFacet *sub; int nsub; RxFacet *rx; int nrx; } Cons;
 
-/* Whether a sighting's witness lists this entry: it holds a pin, an assumed decision or a chosen proposal, the
+/* Whether a sighting's witness lists this entry: it holds a pin, an assumed decision over more than the world, or a chosen proposal, the
    three facts that raise or accompany flow_mark_pinned_value and the assumed notes (concolic_witness_set). */
-static int cons_witnessed(const Cons *e) { return e->val || e->adec || e->prop_chose; }
+static int cons_witnessed(const Cons *e)
+{
+    return e->val || (e->adec && (e->adec_over & ~(unsigned)CONCOLIC_OVER_WORLD)) || e->prop_chose;
+}
 
 static void bound_side_free(BoundSide *s) { free(s->txt); s->txt = NULL; s->present = 0; }
 /* The one copy of one side, used by the fork's copy-up; a field added to BoundSide must be copied here or a
@@ -1795,6 +1799,7 @@ static Cons *cons_entry(const char *key) {
     g_pins[g_pins_n].adec_arm = below ? below->adec_arm : 0;
     g_pins[g_pins_n].adec_neg = below ? below->adec_neg : 0;
     g_pins[g_pins_n].adec_over = below ? below->adec_over : 0;
+    g_pins[g_pins_n].adec_open = below ? below->adec_open : 0;
     g_pins[g_pins_n].tostr = (below && below->tostr) ? reclaim_strdup(below->tostr) : NULL;
     CHECK(!(below && below->tostr) || g_pins[g_pins_n].tostr,
           "concolic: OOM copying an inherited ToString determination");
@@ -2692,7 +2697,7 @@ static void pin_cons(PinBytes *o, const Cons *e) {
     for (int i = 0; i < e->nptok; i++) pin_str(o, e->ptok[i]);
     PIN_PUT(o, e->truth); PIN_PUT(o, e->truth_seen); PIN_PUT(o, e->ex_contra);
     pin_str(o, e->adec); PIN_PUT(o, e->adec_arm); PIN_PUT(o, e->adec_what); PIN_PUT(o, e->adec_neg);
-    PIN_PUT(o, e->adec_over);
+    PIN_PUT(o, e->adec_over); PIN_PUT(o, e->adec_open);
     pin_str(o, e->tostr);
     pin_str(o, e->prop);
     pin_str(o, e->prop_chose);
@@ -2797,7 +2802,7 @@ static void pin_gcons(PinIn *in, Cons *e) {
     for (int i = 0; i < e->nptok && !in->bad; i++) if (!(e->ptok[i] = pin_gstr(in))) in->bad = 1;
     PIN_GET(in, e->truth); PIN_GET(in, e->truth_seen); PIN_GET(in, e->ex_contra);
     e->adec = pin_gstr(in); PIN_GET(in, e->adec_arm); PIN_GET(in, e->adec_what); PIN_GET(in, e->adec_neg);
-    PIN_GET(in, e->adec_over);
+    PIN_GET(in, e->adec_over); PIN_GET(in, e->adec_open);
     e->tostr = pin_gstr(in);
     e->prop = pin_gstr(in);
     e->prop_chose = pin_gstr(in);
@@ -4024,7 +4029,7 @@ static WitSet *cons_wit_set_add(WitSet *set, const Cons *e, const int *wit, int 
             wit_set_unref(set);
             set = nx;
         }
-        if (c->adec) {
+        if (c->adec && (c->adec_over & ~(unsigned)CONCOLIC_OVER_WORLD)) {
             int branch = c->adec_what == (signed char)CONCOLIC_DECISION_BRANCH;
 
             DCHECKF(branch || c->adec_what == (signed char)CONCOLIC_DECISION_OUTCOME,
@@ -4100,7 +4105,18 @@ const char *concolic_over_word(int bit) {
     return word[bit];
 }
 
-void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over) {
+static const char *const COND_KIND[] = { "held-arm", "unread-arm", "input-arm", "request-failed", "request-answered" };
+static signed char cond_kind_index(const char *open)
+{
+    if (!open) return 0;
+    for (size_t i = 0; i < sizeof COND_KIND / sizeof *COND_KIND; i++)
+        if (!strcmp(COND_KIND[i], open)) return (signed char)(i + 1);
+    DFAILF("`%s` is no condition a proof states (concolic_conditions_each)", open);
+    return 2;
+}
+
+void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over,
+                                  const char *open) {
     Cons *c;
     int listed;
 
@@ -4117,7 +4133,7 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
                 "a branch noted assumed under `%s` was noted again for a different decision", key);
         return;   /* `if (p)` and `if (!p)` are one decision; the first spelling states it */
     }
-    listed = cons_witnessed(c);
+    listed = cons_witnessed(c) || !(over & ~(unsigned)CONCOLIC_OVER_WORLD);
     if (!listed) cons_head_wit_reserve();
     c->adec = reclaim_strdup(shape);
     CHECK(c->adec, "concolic: OOM recording an assumed decision");
@@ -4126,10 +4142,11 @@ void concolic_note_assumed_branch(const char *key, const char *shape, int arm, i
     c->adec_arm = arm;
     c->adec_neg = (signed char)neg;
     c->adec_over = (unsigned char)over;
+    c->adec_open = cond_kind_index(open);
 }
 
 void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion,
-                                   unsigned over) {
+                                   unsigned over, const char *open) {
     Cons *c;
     char *spelled;
     int listed;
@@ -4151,7 +4168,7 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
         free(spelled);
         return;
     }
-    listed = cons_witnessed(c);
+    listed = cons_witnessed(c) || !(over & ~(unsigned)CONCOLIC_OVER_WORLD);
     if (!listed) cons_head_wit_reserve();
     c->adec = spelled;
     if (!listed) cons_head_wit_insert((int)(c - g_pins));
@@ -4159,6 +4176,27 @@ void concolic_note_assumed_outcome(const char *key, const char *op, const char *
     c->adec_arm = completion;
     c->adec_neg = 0;
     c->adec_over = (unsigned char)over;
+    c->adec_open = cond_kind_index(open);
+}
+
+void concolic_note_unsent(const char *request, int answered)
+{
+    const char *f[1] = { request };
+    char *key = concolic_ident_compose("unsent", f, 1);
+    Cons *c;
+
+    DCHECK(request && *request && (answered == 0 || answered == 1), "an unsent request was noted with no request or outcome");
+    CHECK(key, "concolic: OOM naming an unsent request");
+    c = cons_entry(key);
+    free(key);
+    if (c->adec) return;   /* the same request, unsent again */
+    c->adec = reclaim_strdup(request);
+    CHECK(c->adec, "concolic: OOM recording an unsent request");
+    c->adec_what = (signed char)CONCOLIC_DECISION_REQUEST;
+    c->adec_arm = answered;
+    c->adec_neg = 0;
+    c->adec_over = (unsigned char)CONCOLIC_OVER_WORLD;
+    c->adec_open = cond_kind_index(answered ? "request-answered" : "request-failed");
 }
 
 /* @S candidate injection: during a verification re-run, every read of the source g_cand_at returns
@@ -6845,6 +6883,42 @@ const char *concolic_path_precondition(void)
     return NULL;
 }
 
+typedef struct { void (*cb)(void *ud, const char *kind, const char *name); void *ud; } ConditionsEach;
+static void conditions_each_one(const Cons *e, void *ud)
+{
+    const ConditionsEach *t = ud;
+    char *name = NULL;
+
+    if (e->adec && e->adec_open) {
+        int taken = e->adec_arm ^ e->adec_neg;
+
+        name = e->adec_what == (signed char)CONCOLIC_DECISION_REQUEST ? shape_cat(e->adec)
+             : e->adec_what == (signed char)CONCOLIC_DECISION_BRANCH ? shape_cat(e->adec, taken ? " is true" : " is false")
+             : shapef("%s completes %d", e->adec, e->adec_arm);
+        CHECK(name, "concolic: OOM spelling a proof's condition");
+        t->cb(t->ud, COND_KIND[e->adec_open - 1], name);
+        free(name);
+    }
+    if (e->val && e->val_assumed && attacker_row(e->key, strlen(e->key)) < 0) {
+        int j = pre_row(e->key, strlen(e->key));
+
+        /* A delivered state is a step, and one this visit lacks is a priced decision (flow_priced_each). */
+        if (j >= 0 && !g_pres[j].observed && (g_pres[j].absent || concolic_src_delivering(g_pres[j].src))) return;
+        name = shape_cat(e->key, " is `", e->val, "`");
+        CHECK(name, "concolic: OOM spelling a proof's condition");
+        t->cb(t->ud, j >= 0 && !g_pres[j].observed ? "held-arm" : "unread-arm", name);
+        free(name);
+    }
+}
+
+void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud)
+{
+    ConditionsEach t = { cb, ud };
+
+    DCHECK(cb != NULL, "a proof's conditions were enumerated with no visitor");
+    cons_each(conditions_each_one, &t);
+}
+
 /* Whether the running candidate is delivered at a read of precondition row `j`'s state or of a member path of it: a
    value the state holds, where an identity that spells a call is a derivation of one. */
 static int cand_at_state(int j)
@@ -6875,19 +6949,6 @@ char *concolic_state_undelivered(const char *root)
         out = reclaim_strdup(g_pres[j].src);
         CHECK(out, "concolic: OOM naming a state no attack states");
         return out;
-    }
-    return NULL;
-}
-
-char *concolic_path_state_undelivered(void)
-{
-    for (int j = 0; j < g_pres_n; j++) {
-        const Cons *c = cons_find(g_pres[j].src);
-
-        if (!c || !c->val || c->valkind == (signed char)CONCOLIC_LIT_NULL ||
-            c->valkind == (signed char)CONCOLIC_LIT_UNDEFINED || (row_is_state(src_row(g_pres[j].src, strlen(g_pres[j].src))) && !*c->val))
-            continue;
-        if (!pre_delivered(j)) return concolic_state_undelivered(g_pres[j].src);
     }
     return NULL;
 }

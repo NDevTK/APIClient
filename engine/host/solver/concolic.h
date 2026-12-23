@@ -753,8 +753,6 @@ const char *concolic_path_precondition(void);
 /* The first member of `root` that names state the victim's browser or the application must hold
    (concolic_root_assumable_any) and that this world does not deliver, malloc'd, or NULL where it delivers each. */
 char       *concolic_state_undelivered(const char *root);
-/* The first such state whose present value the running flow's path pinned, malloc'd, or NULL. */
-char       *concolic_path_state_undelivered(void);
 /* The running flow's gates: further deliveries of the attacker sources its search's path pinned (`srcs` and the
    Strings `vals` they were pinned to, concolic_path_gates), or a witness verification's further sources
    (concolic_gate_beside), installed after its candidate and its deliveries at every switch-in. Each is composed
@@ -1678,17 +1676,22 @@ struct WitSet *concolic_witness_set(long *visited);
    flow's own example contradicts it, or there is no example) is an assumption the pin store cannot state. It
    is recorded as the decision taken, never as a value.
    BRANCH: `spelling` is the condition's shape and `taken` its §7.1.2 ToBoolean ( argument ) on this path.
-   OUTCOME: `spelling` is `op(operand)` and `taken` the completion index the asking machine declared. */
-typedef enum { CONCOLIC_DECISION_NONE = 0, CONCOLIC_DECISION_BRANCH, CONCOLIC_DECISION_OUTCOME } ConcolicDecision;
+   OUTCOME: `spelling` is `op(operand)` and `taken` the completion index the asking machine declared.
+   REQUEST: a request nobody sent, `spelling` its `METHOD address`, and `taken` 0 where the path went on as if it had
+   failed, 1 as if a server had answered; a condition alone (concolic_conditions_each). */
+typedef enum { CONCOLIC_DECISION_NONE = 0, CONCOLIC_DECISION_BRANCH, CONCOLIC_DECISION_OUTCOME,
+               CONCOLIC_DECISION_REQUEST } ConcolicDecision;
 /* What an assumed decision is over: one bit per population some member of its subject's root belongs to, so a
    mixed root states each. `state` is a precondition the observed world does not hold (concolic_root_assumable_any),
    `attacker` a declared delivery (concolic_root_delivered_any), `driven` a hole a drive of code the page never
-   called minted (CONCOLIC_WHOSE_INSTRUMENT: an argument, the receiver or a closure binding). A decision over none
-   of the three is grounded by the observed world and is no assumption. */
+   called minted (CONCOLIC_WHOSE_INSTRUMENT: an argument, the receiver or a closure binding), and `world` where it is
+   over none of the three: what this visit held or nothing read an example of. A witness lists no decision over `world`
+   alone, which is a condition a proof states (concolic_conditions_each). */
 #define CONCOLIC_DECISION_OVER(X) \
     X(CONCOLIC_OVER_STATE,    "state") \
     X(CONCOLIC_OVER_ATTACKER, "attacker") \
-    X(CONCOLIC_OVER_DRIVEN,   "driven")
+    X(CONCOLIC_OVER_DRIVEN,   "driven") \
+    X(CONCOLIC_OVER_WORLD,    "world")
 #define CONCOLIC_OVER_BIT(id, word) id##_BIT,
 enum { CONCOLIC_DECISION_OVER(CONCOLIC_OVER_BIT) CONCOLIC_OVER_COUNT };
 #undef CONCOLIC_OVER_BIT
@@ -1700,13 +1703,25 @@ const char *concolic_over_word(int bit);
 /* decide.c's note on an unobserved or contradicted branch arm that pinned nothing: `key` is the branch's constraint key,
    whose truth decide_arm has recorded as `arm` (asserted), `shape` the condition's display shape, `neg`
    the polarity between the condition and its predicate and `over` its ConcolicOver bits (nonzero, asserted). The
-   first spelling of one key is kept, with its population. */
-void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over);
+   first spelling of one key is kept, with its population. `open` is the condition kind a proof states the arm by
+   (concolic_conditions_each), a static string, or NULL for an arm the path's priced decisions state or an earlier
+   one implies. */
+void concolic_note_assumed_branch(const char *key, const char *shape, int arm, int neg, unsigned over,
+                                  const char *open);
 /* …and on an outcome walk that settled on a completion other than the machine's declared real one (or the
    machine declared none): `key` is the settled completion's outcome key, whose truth outcome_settle has
    recorded as 1 (asserted). */
 void concolic_note_assumed_outcome(const char *key, const char *op, const char *operand_shape, int completion,
-                                   unsigned over);
+                                   unsigned over, const char *open);
+/* …and on a request nobody sent, which the path went on over (engine.c): `request` its `METHOD address`. */
+void concolic_note_unsent(const char *request, int answered);
+/* The conditions a proof on the running flow's path holds under beside its priced decisions (flow_priced_each): every arm
+   no observation of this visit picked, by the kind noted with it, and every value the path pinned on such an arm at a
+   source no gate delivers. `name` is
+   the condition as the page wrote it with the arm the path took. Kinds: `held-arm` (against what this visit
+   holds), `unread-arm` (nothing this visit read tells which way), `input-arm` (an attacker's source the world does not
+   deliver, for which attack_unstated refuses the proof), `request-failed` and `request-answered`. */
+void concolic_conditions_each(void (*cb)(void *ud, const char *kind, const char *name), void *ud);
 /* Visits every decided truth the running flow's constraint holds, once per key: the head and every frozen segment
    under it, where an entry a nearer copy of its key shadows is visited only as that copy, in the chain's order.
    Hands over the key, its truth, and whether it was taken on its example's arm (concolic_branch_seen), borrowed

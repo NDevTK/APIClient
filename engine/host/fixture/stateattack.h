@@ -1,7 +1,6 @@
 /* Sinks fed by the browser's own state: a cookie picked out of `document.cookie` by a check of its name, a whole storage
    item, and a member of a storage item's JSON. Each proof states the whole value the state must hold, which every check of
-   the page's ran on, and who can put it there. The last sink takes the fragment and runs only where the application set a
-   global no step sets, so its search is reached and not proven. */
+   the page's ran on, and who can put it there. */
 #ifndef ENGINE_HOST_FIXTURE_STATEATTACK_H
 #define ENGINE_HOST_FIXTURE_STATEATTACK_H
 #ifndef TF_CANVAS_INK
@@ -17,7 +16,6 @@ static const char HTML_STATEATTACK[] =
     "var saC = saCookie('saTheme'); if (saC) eval(saC);"
     "var saItem = localStorage.getItem('saItem'); if (saItem) document.getElementById('saOut').innerHTML = saItem;"
     "var saText = localStorage.getItem('saJson'); if (saText) { var saJson = JSON.parse(saText); setTimeout(saJson.run, 0); }"
-    "if (window.SA_STAFF) eval(location.hash.slice(1));"
     "</script>" TF_CANVAS_INK "</body></html>";
 
 #endif

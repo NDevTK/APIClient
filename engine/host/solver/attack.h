@@ -28,9 +28,10 @@ struct Flow;
    an earlier visit's attack plants. Next diff builds: that visit's steps before the open, from the write whose value
    carried a declared source. Absence shows as: a state step nobody sets on a site whose own code writes that item from
    its address. */
-/* Why the attack of the running fire, whose delivery root is `root`, cannot be performed from its record alone, a token of search_why's, or NULL where it
-   can: `state-not-stated`, a state the path rests on and no step delivers, or one its store cannot hold, and
-   `address-not-openable`, an opened document whose address no attacker opens. `*what` names the state or the address,
+/* A path that took a check another way than this visit is no such attack's fault: the finding states it as a condition
+   (concolic_conditions_each). Why the attack of the running fire, whose delivery root is `root`, cannot be performed from its record alone, a token of search_why's, or NULL where it
+   can: `state-not-stated`, a state the payload stands in at a value no step sets whole, or that its store cannot hold;
+   `input-not-stated`, an attacker's source the path asks something of that no step sets; and `address-not-openable`, an opened document whose address no attacker opens. `*what` names the state or the address,
    malloc'd. */
 const char *attack_unstated(JSContext *ctx, const struct Flow *f, const char *root, char **what);
 /* The record is also a resume recipe across builds: a step names what it delivers by source, component and bytes, and

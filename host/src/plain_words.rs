@@ -55,6 +55,7 @@ pub fn stopped(why: &str) -> &str {
         "changed-on-the-way" => "the page changed every payload before the sink",
         "did-not-run" => "payloads arrived whole and none of them ran",
         "state-not-stated" => "it ran only with something set in the browser that no step sets",
+        "input-not-stated" => "it ran only with another input set in a way no step sets",
         "address-not-openable" => "it ran in a page nobody can open by its address",
         word => word,
     }
@@ -83,6 +84,10 @@ pub fn assumption(a: &Assumption, origin: &str) -> String {
     match a.kind.as_str() {
         "absent-arm" => format!("a check on {what} goes the other way than on this visit"),
         "environment-arm" => format!("a check on the browser, {what}, goes the other way"),
+        "held-arm" => format!("{what}, which on this visit was not so"),
+        "unread-arm" => format!("{what}, which this visit does not tell"),
+        "request-failed" => format!("the request {what}, which was not sent, fails"),
+        "request-answered" => format!("the request {what}, which was not sent, is answered"),
         kind => format!("{kind} {what}"),
     }
 }

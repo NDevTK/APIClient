@@ -2551,6 +2551,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/attrsink.h"
 #include "fixture/framesink.h"
 #include "fixture/stateattack.h"
+#include "fixture/firecond.h"
 #include "fixture/xhrsink.h"
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
@@ -3920,6 +3921,7 @@ TF_DOCS[] = {
     { "attrsink", HTML_ATTRSINK },
     { "framesink", HTML_FRAMESINK },
     { "stateattack", HTML_STATEATTACK },
+    { "firecond", HTML_FIRECOND },
     { "xhrsink", HTML_XHRSINK },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },

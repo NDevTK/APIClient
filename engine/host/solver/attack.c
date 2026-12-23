@@ -149,14 +149,6 @@ static bool attack_moves_path(const char *from, const char *to, const char *payl
     return moves;
 }
 
-/* The first state a priced decision took as present that this world does not deliver. */
-static void attack_assumed(FlowPricedKind kind, const char *name, void *ud)
-{
-    char **what = ud;
-
-    if (!*what && kind == FLOW_PRICED_ASSUMED_ARM) *what = concolic_state_undelivered(name);
-}
-
 /* A cookie-string no store holds, of the delivered states. */
 static void attack_state_check(void *ud, const char *src, const char *kind, const char *read)
 {
@@ -165,6 +157,16 @@ static void attack_state_check(void *ud, const char *src, const char *kind, cons
     if (*what || strcmp(kind, "state") || strcmp(src, "document.cookie") || cookie_jar_string_holds(read)) return;
     *what = reclaim_strdup(src);
     CHECK(*what, "attack: OOM naming a state no store holds");
+}
+
+/* An arm over an attacker's source this world does not deliver. */
+static void attack_input_check(void *ud, const char *kind, const char *name)
+{
+    char **what = ud;
+
+    if (*what || strcmp(kind, "input-arm")) return;
+    *what = reclaim_strdup(name);
+    CHECK(*what, "attack: OOM naming an input no step sets");
 }
 
 const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, char **what)
@@ -176,9 +178,10 @@ const char *attack_unstated(JSContext *ctx, const Flow *f, const char *root, cha
     DCHECK(f == flow_running(), "an attack was judged for a flow that is not the world switched in");
     /* A root with an attacker's source is delivered there, and its state member reads as the world holds it. */
     *what = concolic_root_delivered_any(root) ? NULL : concolic_state_undelivered(root);
-    if (!*what && (*what = concolic_path_state_undelivered()) == NULL) flow_priced_each(f, attack_assumed, what);
     if (!*what) concolic_delivered_each(attack_state_check, what);
     if (*what) return "state-not-stated";
+    concolic_conditions_each(attack_input_check, what);
+    if (*what) return "input-not-stated";
     scheme = colon ? reclaim_strndup(answered, (size_t)(colon - answered)) : reclaim_strdup("");
     CHECK(scheme, "attack: OOM reading an address's scheme");
     opens = url_scheme_is_http_s(scheme);

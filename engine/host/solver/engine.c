@@ -366,6 +366,21 @@ static char *decline_req_name(JSContext *ctx, JSValueConst e)
     return out;
 }
 
+/* The running path goes on over the request of record `e`, which nobody sent, as if it had failed or been `answered`: a
+   condition of every proof on it (concolic_conditions_each). A synchronous host request is named by its operation. */
+static void engine_note_unsent(JSContext *ctx, JSValueConst e, int answered)
+{
+    JSValue ov = pending_get(e, PEND_OP);
+    const char *op = JS_IsString(ov) ? JS_ToCString(ctx, ov) : NULL;
+    char *name = op ? reclaim_strdup(op) : decline_req_name(ctx, e);
+
+    CHECK(name != NULL && (op || !JS_IsString(ov)), "engine: OOM naming an unsent request");
+    concolic_note_unsent(name, answered);
+    free(name);
+    if (op) JS_FreeCString(ctx, op);
+    JS_FreeValue(ctx, ov);
+}
+
 /* The index of the logged refusal of park `slot` on `f`'s path, or -1. */
 static int decline_log_find(const Flow *f, int64_t slot)
 {
@@ -7267,6 +7282,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                here rather than at the fork because a sibling is born with no mark its parent lacks. */
             if (fetch_reply_unobserved(ctx, pv)) {
                 flow_mark_forced_arm(FLOW_FORCED_UNSENT_REPLY);
+                engine_note_unsent(ctx, p, 1);
                 DCHECK(flow_path_forced(f), "a flow took a reply no server sent and its path is not forced");
             }
             /* The program a JavaScript-typed body makes, before the settle; a streamed head has no body yet,
@@ -8966,6 +8982,7 @@ static void flow_decline_fork(JSContext *ctx, Flow *f, int i) {
            so the waiting arm inherits the path from before the refusal. */
         if (g_sess_forking) {
             flow_mark_forced_arm(FLOW_FORCED_DECLINE);
+            engine_note_unsent(ctx, e, 0);
             DCHECK(flow_path_forced(f), "the failure arm of a decline stands on an unobserved outcome and its path "
                                         "is not marked forced — its requests would be graded derived");
         }
