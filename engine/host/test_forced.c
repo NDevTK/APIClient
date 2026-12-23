@@ -2647,6 +2647,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputpieces.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
+#include "fixture/listraised.h"
 #include "fixture/routekinds.h"
 #include "fixture/stateattack.h"
 #include "fixture/firecond.h"
@@ -4122,6 +4123,7 @@ TF_DOCS[] = {
     { "inputpieces", HTML_INPUTPIECES },
     { "routemessage", HTML_ROUTEMESSAGE },
     { "routelater", HTML_ROUTELATER },
+    { "listraised", HTML_LISTRAISED },
     { "routekinds", HTML_ROUTEKINDS },
     { "stateattack", HTML_STATEATTACK },
     { "firecond", HTML_FIRECOND },
