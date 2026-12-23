@@ -3046,12 +3046,16 @@ impl Session {
         }
     }
 
-    /// Whether solving instance `i` solves a page that is not the one in view: one the person left, or a route.
+    /// Whether solving instance `i` solves a page that is not the one in view: one the person left, whose unloading is over,
+    /// or a route.
     fn behind(&self, i: usize) -> bool {
         let x = &self.instances[i];
         let root = self.view.as_ref().and_then(|v| v.root);
-        let of = self.reg.group(x.id).and_then(|g| self.visits.get(&g));
-        !x.observed && root.is_some_and(|r| self.reg.group(r).as_ref() != of)
+        let group = self.reg.group(x.id);
+        let of = group.and_then(|g| self.visits.get(&g));
+        !x.observed
+            && root.is_some_and(|r| self.reg.group(r).as_ref() != of)
+            && !group.is_some_and(|g| self.replays_person(g))
     }
 
     /// The solving instances behind the page in view (`behind`). They go on while the system has room for them; once it
@@ -5099,7 +5103,11 @@ impl Session {
             match last {
                 Some(at) => {
                     let group = self.reg.group(at);
-                    self.end_solving(group.expect("a seated instance is in a group"));
+                    let group = group.expect("a seated instance is in a group");
+                    // Its record of the visit ends with the unloading of the page.
+                    if !self.replays_person(group) {
+                        self.end_solving(group);
+                    }
                     self.waiting_trunks.push(t);
                 }
                 None => self.seat_trunk(t)?,
