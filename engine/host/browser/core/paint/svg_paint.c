@@ -33,26 +33,9 @@
 #include "core/paint/svg_paint_server.h"
 #include "core/svg/svg_geometry.h"
 #include "core/svg/svg_length.h"
-#include "core/svg/svg_uri_reference.h"
+#include "core/svg/svg_matrix.h"
+#include "core/svg/svg_structure.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
-
-/* An affine map, x' = a·x + c·y + e, y' = b·x + d·y + f. */
-typedef struct {
-    double a, b, c, d, e, f;
-} SvgMatrix;
-
-static SvgMatrix sm_mul(SvgMatrix o, SvgMatrix i)
-{
-    SvgMatrix r = { o.a * i.a + o.c * i.b, o.b * i.a + o.d * i.b, o.a * i.c + o.c * i.d, o.b * i.c + o.d * i.d,
-                    o.a * i.e + o.c * i.f + o.e, o.b * i.e + o.d * i.f + o.f };
-    return r;
-}
-
-static SvgMatrix sm_translate_scale(double tx, double ty, double sx, double sy)
-{
-    SvgMatrix r = { sx, 0, 0, sy, tx, ty };
-    return r;
-}
 
 /* One element of the walk: the map from its parent's user space to client CSS pixels, the nearest viewport's
    size in user units (SVG 2 §8.9 "Units"' percentage basis) and the clip rectangle in client CSS pixels. */
@@ -117,11 +100,6 @@ static void sw_push(SvgWalk *w, const SvgFrame *f)
         w->cap = cap;
     }
     w->v[w->n++] = *f;
-}
-
-static bool svg_is_svg_element(lxb_dom_node_t *n)
-{
-    return n != NULL && n->type == LXB_DOM_NODE_TYPE_ELEMENT && n->ns == LXB_NS_SVG;
 }
 
 /* ---- paint ----------------------------------------------------------------------------------------------- */
@@ -429,7 +407,7 @@ static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
         in = t.v[i].box;
         of.el = box->el;
         of.style = box->style;
-        if (p.n != 0) svg_ink(w, &of, m, &p, t.boxed ? t.bbox : NULL, RASTER_FILL_NONZERO);
+        if (p.n != 0) svg_ink(w, &of, m, &p, t.box[0].boxed ? t.box[0].bbox : NULL, RASTER_FILL_NONZERO);
     }
     svg_text_groups(w, &t, in, 0);
     raster_path_free(&one);
@@ -438,114 +416,6 @@ static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
 }
 
 /* ---- the walk -------------------------------------------------------------------------------------------- */
-
-/* SVG 2 §8.2 "Computing the equivalent transform of an SVG viewport" for an element at (ex, ey) of size ew × eh
-   with `vb`, under its preserveAspectRatio (§8.7: `none | x(Min|Mid|Max)Y(Min|Mid|Max)` and `meet | slice`,
-   default `xMidYMid meet`; a value in error is the default). */
-static SvgMatrix svg_viewport_transform(lxb_dom_element_t *el, double ex, double ey, double ew, double eh,
-                                        const double vb[4])
-{
-    char *par = svg_attr(el, "preserveAspectRatio");
-    int ax = 1, ay = 1;   /* 0 Min, 1 Mid, 2 Max */
-    bool none = false, slice = false;
-    double sx = ew / vb[2], sy = eh / vb[3], tx, ty;
-
-    if (par != NULL) {
-        const char *p = par;
-        static const char *const POS[] = { "Min", "Mid", "Max" };
-        bool ok = true;
-        int nx = 1, ny = 1;
-
-        while (svg_wsp(*p)) p++;
-        if (strncmp(p, "none", 4) == 0) {
-            none = true;
-            p += 4;
-        } else if (p[0] == 'x' && strlen(p) >= 8 && p[4] == 'Y') {
-            nx = ny = -1;
-            for (int i = 0; i < 3; i++) {
-                if (strncmp(p + 1, POS[i], 3) == 0) nx = i;
-                if (strncmp(p + 5, POS[i], 3) == 0) ny = i;
-            }
-            ok = nx >= 0 && ny >= 0;
-            p += 8;
-        } else {
-            ok = false;
-        }
-        while (ok && svg_wsp(*p)) p++;
-        if (ok && strncmp(p, "slice", 5) == 0) { slice = true; p += 5; }
-        else if (ok && strncmp(p, "meet", 4) == 0) p += 4;
-        while (ok && svg_wsp(*p)) p++;
-        if (ok && *p == '\0') {
-            ax = nx;
-            ay = ny;
-        } else {
-            none = slice = false;
-        }
-        free(par);
-    }
-    if (!none) {
-        double s = slice ? fmax(sx, sy) : fmin(sx, sy);
-
-        sx = sy = s;
-    }
-    tx = ex - vb[0] * sx;
-    ty = ey - vb[1] * sy;
-    if (!none) {
-        tx += (ew - vb[2] * sx) * ax / 2.0;
-        ty += (eh - vb[3] * sy) * ay / 2.0;
-    }
-    return sm_translate_scale(tx, ty, sx, sy);
-}
-
-/* The element a use element references (SVG 2 §5.5 "The ‘use’ element"): its `href`'s target, NULL when there is
-   none. */
-static lxb_dom_element_t *svg_use_target(lxb_dom_element_t *use)
-{
-    char *href = svg_uri_reference_href(use);
-    lxb_dom_element_t *found;
-
-    if (href == NULL) return NULL;
-    found = svg_uri_reference_target(use, href, strlen(href), SVG_URI_USE);
-    free(href);
-    return found;
-}
-
-/* Whether `a` is `b` or one of its ancestors: a use element referencing either is a circular reference, which
-   SVG 2 §5.5 makes an error. */
-static bool svg_contains(lxb_dom_element_t *a, lxb_dom_element_t *b)
-{
-    for (lxb_dom_node_t *n = lxb_dom_interface_node(b); n != NULL; n = n->parent)
-        if (n == lxb_dom_interface_node(a)) return true;
-    return false;
-}
-
-/* SVG 2 §5.6 "Conditional processing": a `switch` renders its first direct child whose conditional processing
-   attributes evaluate to true. `requiredExtensions` names no extension this user agent supports unless it is
-   empty; `systemLanguage` is true when one of its comma-separated tags is the user's language `en` or begins with
-   `en-`, the navigator language this engine reports. */
-static bool svg_conditions_true(lxb_dom_element_t *el)
-{
-    char *ext = svg_attr(el, "requiredExtensions"), *lang = svg_attr(el, "systemLanguage");
-    bool ok = true;
-
-    if (ext != NULL) {
-        for (const char *p = ext; *p; p++)
-            if (!svg_wsp(*p)) ok = false;
-        free(ext);
-    }
-    if (lang != NULL) {
-        bool match = false;
-
-        for (char *tok = strtok(lang, ","); tok != NULL; tok = strtok(NULL, ",")) {
-            while (svg_wsp(*tok)) tok++;
-            if (strncasecmp(tok, "en", 2) == 0 && (tok[2] == '\0' || tok[2] == '-' || svg_wsp(tok[2])))
-                match = true;
-        }
-        ok = ok && match;
-        free(lang);
-    }
-    return ok;
-}
 
 /* Pushes `el`'s element children for the walk, last first so the first is taken first (document order is SVG 2
    §5's painting order). */
@@ -556,7 +426,7 @@ static void svg_push_children(SvgWalk *w, lxb_dom_element_t *el, const SvgFrame 
     for (; n != NULL; n = n->prev) {
         SvgFrame c = *base;
 
-        if (!svg_is_svg_element(n)) continue;
+        if (!svg_structure_is_element(n)) continue;
         c.el = lxb_dom_interface_element(n);
         c.style = base->style == base->el ? c.el : css_cascade_pass_instance(c.el, base->style);
         c.exit = false;
@@ -586,7 +456,7 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
            "an SVG element's transform is projective; css-transforms-2's 3D functions on SVG elements are not "
            "flattened here. BUILD the flattening");
     local = (SvgMatrix){ t.a.px, t.b.px, t.c.px, t.d.px, t.e.px, t.f.px };
-    m = sm_mul(f.m, local);
+    m = svg_matrix_mul(f.m, local);
     opacity = css_computed_opacity(f.style);
     if (opacity <= 0) return;
     if (opacity < 1) {
@@ -613,25 +483,20 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
     if (svg_geometry_name_is(el, "g") || svg_geometry_name_is(el, "a")) {
         svg_push_children(w, el, &f);
     } else if (svg_geometry_name_is(el, "switch")) {
-        for (lxb_dom_node_t *n = lxb_dom_interface_node(el)->first_child; n != NULL; n = n->next) {
-            if (!svg_is_svg_element(n) || !svg_conditions_true(lxb_dom_interface_element(n))) continue;
-            f.style = f.style == f.el ? lxb_dom_interface_element(n)
-                                      : css_cascade_pass_instance(lxb_dom_interface_element(n), f.style);
-            f.el = lxb_dom_interface_element(n);
+        lxb_dom_element_t *c = svg_structure_switch_child(el);
+
+        if (c != NULL) {
+            f.style = f.style == f.el ? c : css_cascade_pass_instance(c, f.style);
+            f.el = c;
             sw_push(w, &f);
-            break;
         }
     } else if (svg_geometry_name_is(el, "use")) {
-        lxb_dom_element_t *target = svg_use_target(el);
+        lxb_dom_element_t *target = svg_structure_use_target(el);
         double x = svg_geometry_length(el, "x", SVG_AXIS_X, f.vw, f.vh, 0);
         double y = svg_geometry_length(el, "y", SVG_AXIS_Y, f.vw, f.vh, 0);
 
-        /* SVG 2 §5.5 "The ‘use’ element": "If the referenced element that results from resolving the URL is not an
-           SVG element, then the reference is invalid and the ‘use’ element is in error", as it is for an ancestor. */
-        if (target == NULL || !svg_is_svg_element(lxb_dom_interface_node(target)) || svg_contains(target, el) ||
-            svg_chain_has(w, f.chain, target))
-            return;
-        f.m = sm_mul(f.m, sm_translate_scale(x, y, 1, 1));
+        if (target == NULL || svg_chain_has(w, f.chain, target)) return;
+        f.m = svg_matrix_mul(f.m, svg_matrix_translate_scale(x, y, 1, 1));
         f.el = target;
         f.style = css_cascade_pass_instance(target, f.style);
         f.chain = svg_chain_push(w, f.chain, target);
@@ -641,7 +506,7 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
 
             if (svg_geometry_viewbox(target, vb)) {
                 if (vb[2] == 0 || vb[3] == 0) return;
-                f.m = sm_mul(f.m, svg_viewport_transform(target, 0, 0, uw, uh, vb));
+                f.m = svg_matrix_mul(f.m, svg_geometry_viewport_transform(target, 0, 0, uw, uh, vb));
                 f.vw = vb[2];
                 f.vh = vb[3];
             } else {
@@ -675,11 +540,11 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
         }
         if (svg_geometry_viewbox(el, vb)) {
             if (vb[2] == 0 || vb[3] == 0) return;
-            f.m = sm_mul(f.m, svg_viewport_transform(el, x, y, vw, vh, vb));
+            f.m = svg_matrix_mul(f.m, svg_geometry_viewport_transform(el, x, y, vw, vh, vb));
             f.vw = vb[2];
             f.vh = vb[3];
         } else {
-            f.m = sm_mul(f.m, sm_translate_scale(x, y, 1, 1));
+            f.m = svg_matrix_mul(f.m, svg_matrix_translate_scale(x, y, 1, 1));
             f.vw = vw;
             f.vh = vh;
         }
@@ -707,12 +572,12 @@ static size_t svg_paint_root(lxb_dom_element_t *el, const CssPx box[4], const do
     root.clip[3] = box[1].px + box[3].px;
     if (vb != NULL) {
         if (vb[2] == 0 || vb[3] == 0) return 0;   /* §8.6: "A value of zero disables rendering" */
-        root.m = stretch ? sm_translate_scale(box[0].px, box[1].px, box[2].px / vb[2], box[3].px / vb[3])
-                         : svg_viewport_transform(el, box[0].px, box[1].px, box[2].px, box[3].px, vb);
+        root.m = stretch ? svg_matrix_translate_scale(box[0].px, box[1].px, box[2].px / vb[2], box[3].px / vb[3])
+                         : svg_geometry_viewport_transform(el, box[0].px, box[1].px, box[2].px, box[3].px, vb);
         root.vw = vb[2];
         root.vh = vb[3];
     } else {
-        root.m = sm_translate_scale(box[0].px, box[1].px, zoom, zoom);
+        root.m = svg_matrix_translate_scale(box[0].px, box[1].px, zoom, zoom);
         root.vw = box[2].px / zoom;
         root.vh = box[3].px / zoom;
     }

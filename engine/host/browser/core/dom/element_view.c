@@ -38,6 +38,7 @@
 #include "core/layout/layout_job.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/sticky_position.h"
+#include "core/layout/svg_bounding_box.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/phrasing_break.h"
 #include "core/layout/list_box.h"
@@ -1528,6 +1529,50 @@ ElementViewFragments element_view_fragment_kind(lxb_dom_element_t *el)
     return ELEMENT_VIEW_FRAGMENTS_ONE;
 }
 
+/* §6's step 2 for SVG element `el`: the box around where its bounding box's corners are shown, each mapped as the outermost
+   `svg` that holds it is. */
+static void ev_svg_client_rect_px(const EvTarget *t, lxb_dom_element_t *el, CssPx out[4])
+{
+    lxb_dom_element_t *root = svg_bounding_box_root(el);
+    const FlowPoint o = flow_border_box_origin(root);
+    const CssPx x = css_px_add(o.x, used_value_leading_edge_px(root, false));
+    const CssPx y = css_px_add(o.y, used_value_leading_edge_px(root, true));
+    double corner[4][2];
+    CssPx to[2] = { css_px(0.0), css_px(0.0) };
+
+    svg_bounding_box_corners(el, used_value_content_px(root, false).px, used_value_content_px(root, true).px,
+                             viewport_device_pixel_ratio(t->dctx), corner);
+    for (int k = 0; k < 4; k++) {
+        const CssPx at[4] = { css_px_add(x, css_px(corner[k][0])), css_px_add(y, css_px(corner[k][1])), css_px(0.0), css_px(0.0) };
+        CssPx shown[4];
+
+        ev_client_rect_px(t, root, at, shown);
+        for (int a = 0; a < 2; a++) {
+            out[a] = k == 0 ? shown[a] : css_px_min(out[a], shown[a]);
+            to[a] = k == 0 ? shown[a] : css_px_max(to[a], shown[a]);
+        }
+    }
+    for (int a = 0; a < 2; a++) out[2 + a] = css_px_sub(to[a], out[a]);
+}
+
+/* What it reads, asked. */
+static bool ev_svg_client_rect_ask(lxb_dom_element_t *el)
+{
+    lxb_dom_element_t *root = svg_bounding_box_root(el);
+    CssPx unused, shift[2];
+    FlowPoint o;
+
+    /* Its style, and those of what it is in, tell whether it is rendered. */
+    for (lxb_dom_node_t *n = lxb_dom_interface_node(el); n != lxb_dom_interface_node(root); n = n->parent)
+        if (!cssom_style_ask(lxb_dom_interface_element(n))) return false;
+    if (!cssom_style_ask(root)) return false;
+    if (!svg_bounding_box_is_rendered(el)) return true;
+    return css_transform_matrix_current_ask(root) && sticky_position_shift_ask(root, shift) && flow_border_box_origin_ask(root, &o) &&
+           used_value_surround_ask(root, false) && used_value_surround_ask(root, true) &&
+           used_value_content_ask(root, false, &unused) && used_value_content_ask(root, true, &unused) &&
+           svg_bounding_box_corners_ask(el);
+}
+
 /* §6's getClientRects() steps 1 to 3, in css_length.h's vocabulary: stores a newly allocated array of client
    rectangles (x, y, width, height) at `*out`, which the caller frees, and answers its count. It is the internal
    algorithm (CSSOM View §2: a member "said to call another method" invokes the algorithm), so a page that
@@ -1548,12 +1593,12 @@ static size_t ev_client_rects_px(const EvTarget *t, CssPx (**out)[4])
     if (!t->has_box) return 0;
     /* step 2 */
     if (ev_has_svg_layout_box(t->node)) {
-        DFAIL("CSSOM VIEW §6's getClientRects() step 2: an element with an associated SVG layout box answers "
-              "with a single DOMRect describing \"the bounding box of the element as defined by the SVG "
-              "specification\", SVG 2's object bounding box, which this engine does not lay out. Build it beside "
-              "the CSS border box, in its own component");
-        /* No rectangle: no CSS box holds the element, so ev_client_rects_ask asks none of the reads below. */
-        return 0;
+        if (!svg_bounding_box_is_rendered(el)) return 0;
+        r = lexbor_malloc(sizeof *r);
+        CHECK(r != NULL, "§6's getClientRects() step 2 could not allocate its rectangle");
+        ev_svg_client_rect_px(t, el, r[0]);
+        *out = r;
+        return 1;
     }
     /* A `wbr` reports no rectangle in Chrome 159.0.8154.112, where a `br` reports one (core/layout/phrasing_break.h). */
     if (phrasing_break_of(el) == PHRASING_BREAK_OPPORTUNITY) return 0;
@@ -1606,7 +1651,8 @@ static bool ev_client_rects_ask(const EvTarget *t)
     FlowPoint o;
     CssPx w, h, shift[2];
 
-    if (!t->has_box || ev_has_svg_layout_box(t->node)) return true;
+    if (!t->has_box) return true;
+    if (ev_has_svg_layout_box(t->node)) return ev_svg_client_rect_ask(el);
     /* Step 3's first constraint maps every rectangle through the transforms that apply (ev_client_rect_px). */
     if (!css_transform_matrix_current_ask(el) || !sticky_position_shift_ask(el, shift)) return false;
     kind = element_view_fragment_kind(el);
