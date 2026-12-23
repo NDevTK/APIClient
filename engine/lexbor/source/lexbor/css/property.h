@@ -488,6 +488,10 @@ typedef struct {
 lxb_css_property_text_decoration_style_t;
 
 typedef lxb_css_value_color_t lxb_css_property_text_decoration_color_t;
+typedef lxb_css_value_color_t lxb_css_property__webkit_text_fill_color_t;
+/* A `<length-percentage>` whose type is LXB_CSS_VALUE_AUTO or, of a thickness, LXB_CSS_VALUE_FROM_FONT for a keyword. */
+typedef lxb_css_value_length_percentage_t lxb_css_property_text_decoration_thickness_t;
+typedef lxb_css_value_length_percentage_t lxb_css_property_text_underline_offset_t;
 
 /* SVG 2 §13.2 "Specifying paint"'s `<paint>`: `none`, `context-fill`, `context-stroke`, a colour (`_COLOR`), or a
    URL (`_URL`) with an optional fallback of `none` or a colour (`fallback`, LXB_CSS_VALUE__UNDEF when absent), or
@@ -618,9 +622,10 @@ typedef struct {
 lxb_css_property_background_position_t;
 
 typedef struct {
-    lxb_css_property_text_decoration_line_t  line;
-    lxb_css_property_text_decoration_style_t style;
-    lxb_css_property_text_decoration_color_t color;
+    lxb_css_property_text_decoration_line_t      line;
+    lxb_css_property_text_decoration_thickness_t thickness;
+    lxb_css_property_text_decoration_style_t     style;
+    lxb_css_property_text_decoration_color_t     color;
 }
 lxb_css_property_text_decoration_t;
 
@@ -2667,6 +2672,39 @@ lxb_css_property_stroke_dashoffset_serialize(const void *style,
                                              lexbor_serialize_cb_f cb, void *ctx);
 
 /* Text-decoration. */
+
+LXB_API void *
+lxb_css_property_text_decoration_thickness_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_text_decoration_thickness_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_text_decoration_thickness_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property_text_underline_offset_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property_text_underline_offset_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property_text_underline_offset_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
+
+LXB_API void *
+lxb_css_property__webkit_text_fill_color_create(lxb_css_memory_t *memory);
+
+LXB_API void *
+lxb_css_property__webkit_text_fill_color_destroy(lxb_css_memory_t *memory,
+                                       void *style, bool self_destroy);
+
+LXB_API lxb_status_t
+lxb_css_property__webkit_text_fill_color_serialize(const void *style,
+                                         lexbor_serialize_cb_f cb, void *ctx);
 
 LXB_API void *
 lxb_css_property_text_decoration_create(lxb_css_memory_t *memory);

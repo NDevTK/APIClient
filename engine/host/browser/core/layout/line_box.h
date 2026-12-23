@@ -202,6 +202,9 @@ typedef struct {
     CssPx font_size;            /* the size it is set at, its box's `font-size` but for a synthesized small capital */
     CssPx origin_x;             /* the pen position, from the content box's left edge (horizontal-tb, asserted) */
     CssPx baseline_y;           /* its baseline, from the content box's top edge (horizontal-tb, asserted) */
+    CssPx left, right;          /* its cluster's edges, letter spacing in, as `origin_x` is measured */
+    size_t line;                /* the line box it is on */
+    bool line_skips_ink;        /* `text-decoration-skip-ink: auto` cuts a line at its ink: not in a script written in squares */
 } LineBoxGlyph;
 
 /* css-overflow-3 §6.1 "Overflow Ellipsis: the text-overflow property": a line wider than its line box, of a block
@@ -219,6 +222,10 @@ typedef struct {
 } LineBoxText;
 void line_box_text(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, LineBoxText *out);
 void line_box_text_free(LineBoxText *t);
+/* The baseline of `el` on line box `line`, from the content box's top edge: its own where it is an inline box there, and else
+   the line's, which an ancestor of the content decorates it at. Read after `line_box_text_ask`. */
+CssPx line_box_text_baseline(lxb_dom_element_t *style, BlockFlowRun run, LineBoxAvailableWidth avail, size_t line,
+                             lxb_dom_element_t *el);
 /* What `line_box_text` reads, asked under the caller's resting drive: the fill's atomic inlines and its §10.8
    extents at `avail` (`line_box_atomics_ask`, then `line_box_extents_ask`), and the width a line is cut at. False ("not yet") when one stopped;
    asking again continues, and the read then finds both answered. */

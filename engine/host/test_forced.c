@@ -3948,7 +3948,7 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
     { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "cssshadow", "text-shadow" },
+    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 
@@ -16202,6 +16202,143 @@ TF_UNIT void box_paint_line_through_selftest(JSContext *ctx, lxb_html_document_t
     raster_surface_free(&s);
 }
 
+/* css-text-decor-4 §2's lines (core/paint/text_decoration.h): thickness, offset, style, skipped ink and colour. Each sample is
+   beside an edge, as Chrome 159.0.8154.112 paints it. */
+TF_UNIT void box_paint_decoration_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline|Hop, quay!",
+        "left:110px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-skip-ink:none|Hop, quay!",
+        "left:210px;top:10px;font:16px Arial;line-height:20px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-underline-offset:4px;text-decoration-thickness:3px|Hop, quay!",
+        "left:310px;top:10px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-thickness:from-font|Hum",
+        "left:10px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:double|Hums",
+        "left:80px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:overline;text-decoration-style:double;text-decoration-thickness:2px|Hums",
+        "left:150px;top:45px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:line-through;text-decoration-style:double|   ",
+        "left:210px;top:45px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dotted|Hums",
+        "left:300px;top:45px;font:30px Arial;line-height:38px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dotted;text-decoration-thickness:5px|Hums",
+        "left:10px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed|Hums",
+        "left:80px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed;text-decoration-thickness:1px|Hums",
+        "left:150px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:dashed;text-decoration-thickness:4px|Hums",
+        "left:210px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:wavy|Humms",
+        "left:300px;top:100px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-style:wavy;text-decoration-thickness:4px|Humms",
+        "left:10px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;letter-spacing:4px|Hu ",
+        "left:80px;top:160px;font:40px Arial;line-height:50px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-underline-offset:-5px;text-decoration-thickness:1px|HU",
+        "left:150px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration:underline;"
+        "color:#00ff00;-webkit-text-fill-color:#0000ff|Hums",
+        "left:230px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline;text-decoration-thickness:20%|Hums",
+        "left:300px;top:160px;font:20px Arial;line-height:25px;white-space:pre;text-decoration-color:#ff0000;"
+        "text-decoration-line:underline|漢字g",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 35, 55, 0xffffff, "a decoration line" }, { 82, 44, 0xff0000, "a decoration line" }, { 56, 52, 0xffffff, "a decoration line" },
+        { 57, 69, 0xff0000, "a decoration line" }, { 35, 58, 0xffffff, "a decoration line" }, { 158, 27, 0xffffff, "a decoration line" },
+        { 151, 60, 0xff0000, "a decoration line" }, { 112, 61, 0xffffff, "a decoration line" }, { 127, 26, 0xff0000, "a decoration line" },
+        { 129, 64, 0xffffff, "a decoration line" }, { 283, 21, 0xffffff, "a decoration line" }, { 240, 29, 0xff0000, "a decoration line" },
+        { 276, 75, 0xffffff, "a decoration line" }, { 219, 29, 0xff0000, "a decoration line" }, { 262, 28, 0xffffff, "a decoration line" },
+        { 325, 22, 0xffffff, "a decoration line" }, { 319, 41, 0xff0000, "a decoration line" }, { 322, 60, 0xffffff, "a decoration line" },
+        { 363, 42, 0xff0000, "a decoration line" }, { 306, 66, 0xffffff, "a decoration line" }, { 26, 70, 0xffffff, "a decoration line" },
+        { 23, 65, 0xff0000, "a decoration line" }, { 33, 67, 0xffffff, "a decoration line" }, { 61, 66, 0xff0000, "a decoration line" },
+        { 23, 57, 0xffffff, "a decoration line" }, { 111, 107, 0xffffff, "a decoration line" }, { 94, 41, 0xff0000, "a decoration line" },
+        { 81, 64, 0xffffff, "a decoration line" }, { 111, 41, 0xff0000, "a decoration line" }, { 91, 40, 0xffffff, "a decoration line" },
+        { 150, 108, 0xffffff, "a decoration line" }, { 165, 60, 0xff0000, "a decoration line" }, { 155, 110, 0xffffff, "a decoration line" },
+        { 154, 61, 0xff0000, "a decoration line" }, { 191, 109, 0xffffff, "a decoration line" }, { 245, 78, 0xffffff, "a decoration line" },
+        { 216, 76, 0xff0000, "a decoration line" }, { 267, 67, 0xffffff, "a decoration line" }, { 241, 76, 0xff0000, "a decoration line" },
+        { 269, 76, 0xffffff, "a decoration line" }, { 377, 61, 0xffffff, "a decoration line" }, { 358, 41, 0xff0000, "a decoration line" },
+        { 326, 80, 0xffffff, "a decoration line" }, { 361, 41, 0xff0000, "a decoration line" }, { 303, 104, 0xffffff, "a decoration line" },
+        { 58, 116, 0xffffff, "a decoration line" }, { 30, 120, 0xff0000, "a decoration line" }, { 35, 115, 0xffffff, "a decoration line" },
+        { 15, 121, 0xff0000, "a decoration line" }, { 28, 114, 0xffffff, "a decoration line" }, { 127, 111, 0xffffff, "a decoration line" },
+        { 126, 120, 0xff0000, "a decoration line" }, { 105, 117, 0xffffff, "a decoration line" }, { 96, 120, 0xff0000, "a decoration line" },
+        { 101, 119, 0xffffff, "a decoration line" }, { 189, 119, 0xffffff, "a decoration line" }, { 201, 121, 0xff0000, "a decoration line" },
+        { 177, 119, 0xffffff, "a decoration line" }, { 179, 121, 0xff0000, "a decoration line" }, { 195, 107, 0xffffff, "a decoration line" },
+        { 223, 117, 0xffffff, "a decoration line" }, { 211, 125, 0xff0000, "a decoration line" }, { 258, 114, 0xffffff, "a decoration line" },
+        { 251, 121, 0xff0000, "a decoration line" }, { 256, 114, 0xffffff, "a decoration line" }, { 349, 107, 0xffffff, "a decoration line" },
+        { 342, 129, 0xff0000, "a decoration line" }, { 368, 122, 0xff1b1b, "a decoration line" }, { 367, 108, 0xffffff, "a decoration line" },
+        { 364, 130, 0xff0000, "a decoration line" }, { 25, 179, 0xffffff, "a decoration line" }, { 20, 181, 0xff0000, "a decoration line" },
+        { 41, 182, 0xffffff, "a decoration line" }, { 31, 180, 0xff0000, "a decoration line" }, { 14, 177, 0xffffff, "a decoration line" },
+        { 96, 182, 0xffffff, "a decoration line" }, { 111, 194, 0xff0000, "a decoration line" }, { 135, 190, 0xffffff, "a decoration line" },
+        { 107, 194, 0xff0000, "a decoration line" }, { 130, 175, 0xffffff, "a decoration line" }, { 185, 178, 0xffffff, "a decoration line" },
+        { 152, 166, 0x0000ff, "a decoration line" }, { 197, 171, 0xffffff, "a decoration line" }, { 160, 181, 0x0000ff, "a decoration line" },
+        { 191, 179, 0xffffff, "a decoration line" }, { 273, 175, 0xffffff, "a decoration line" }, { 269, 181, 0xff0000, "a decoration line" },
+        { 243, 177, 0xffffff, "a decoration line" }, { 257, 181, 0xff0000, "a decoration line" }, { 268, 172, 0xffffff, "a decoration line" },
+        { 350, 180, 0xffffff, "a decoration line" }, { 332, 180, 0xff0000, "a decoration line" }, { 337, 175, 0xffffff, "a decoration line" },
+        { 305, 180, 0xff0000, "a decoration line" }, { 306, 182, 0xffffff, "a decoration line" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "DECORATION");
+    raster_surface_free(&s);
+}
+
+/* css-text-decor-4 §4 "Text Shadows: the text-shadow property" over glyphs, decorations and an ellipsis, as Chrome
+   159.0.8154.112 paints them. */
+TF_UNIT void box_paint_text_shadow_selftest(JSContext *ctx, lxb_html_document_t *dom)
+{
+    static const char *const BOX[] = {
+        "left:10px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:3px 4px 0 #ff0000|HE",
+        "left:110px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 3px #000000|HE",
+        "left:210px;top:10px;font:40px Arial;line-height:50px;white-space:pre;color:transparent;"
+        "text-shadow:0 0 12px #000000|HE",
+        "left:10px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 6px 0 #ff0000,0 12px 0 #00ff00;text-decoration:underline|HE",
+        "left:110px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 8px 4px #ff0000;text-decoration:underline|Hy",
+        "left:210px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:-5px 0 0 rgba(255,0,0,.5);letter-spacing:-20px|HH",
+        "left:300px;top:80px;font:40px Arial;line-height:50px;white-space:pre;color:#0000ff;"
+        "text-shadow:0 8px 0;-webkit-text-fill-color:#00ff00|HE",
+        "left:10px;top:160px;font:14px Arial;line-height:18px;white-space:pre;color:transparent;"
+        "text-shadow:2px 2px 1px #000000|Small words",
+        "left:110px;top:160px;font:40px Arial;line-height:50px;white-space:pre;color:#ffffff;"
+        "text-shadow:0 10px 4px #ff0000;text-decoration:underline wavy 3px|HE",
+        "left:210px;top:160px;font:40px Arial;line-height:50px;white-space:pre;width:60px;overflow:hidden;"
+        "text-overflow:ellipsis;text-shadow:0 5px 0 #ff0000;color:#0000ff|HEEEE",
+    };
+    static const TfPaintSample SAMPLE[] = {
+        { 57, 45, 0xffffff, "a text's shadow" }, { 48, 34, 0x0000ff, "a text's shadow" }, { 17, 29, 0xfb0004, "a text's shadow" },
+        { 57, 50, 0xff0000, "a text's shadow" }, { 31, 38, 0xe3001c, "a text's shadow" }, { 128, 22, 0xfefefe, "a text's shadow" },
+        { 148, 31, 0xdbdbdb, "a text's shadow" }, { 144, 41, 0x333333, "a text's shadow" }, { 121, 34, 0x4d4d4d, "a text's shadow" },
+        { 117, 19, 0xf7f7f7, "a text's shadow" }, { 272, 28, 0xfdfdfd, "a text's shadow" }, { 212, 13, 0xfafafa, "a text's shadow" },
+        { 253, 58, 0xf6f6f6, "a text's shadow" }, { 247, 24, 0xb1b1b1, "a text's shadow" }, { 265, 37, 0xededed, "a text's shadow" },
+        { 66, 123, 0xffffff, "a text's shadow" }, { 24, 124, 0x0000ff, "a text's shadow" }, { 17, 111, 0xfb0004, "a text's shadow" },
+        { 59, 130, 0xff0000, "a text's shadow" }, { 14, 133, 0x00ff00, "a text's shadow" }, { 132, 104, 0x0000ff, "a text's shadow" },
+        { 120, 126, 0xffd8d8, "a text's shadow" }, { 133, 110, 0x0000ff, "a text's shadow" }, { 123, 133, 0xff9999, "a text's shadow" },
+        { 133, 115, 0x0000ff, "a text's shadow" }, { 237, 119, 0xffffff, "a text's shadow" }, { 214, 113, 0x0000ff, "a text's shadow" },
+        { 207, 106, 0xffffff, "a text's shadow" }, { 214, 117, 0x0000ff, "a text's shadow" }, { 245, 99, 0xffffff, "a text's shadow" },
+        { 302, 113, 0xffffff, "a text's shadow" }, { 322, 117, 0x00ff00, "a text's shadow" }, { 344, 113, 0x0000ff, "a text's shadow" },
+        { 331, 104, 0xffffff, "a text's shadow" }, { 335, 113, 0x00ff00, "a text's shadow" }, { 15, 177, 0xfefefe, "a text's shadow" },
+        { 74, 176, 0xfafafa, "a text's shadow" }, { 41, 165, 0xe5e5e5, "a text's shadow" }, { 69, 168, 0xd6d6d6, "a text's shadow" },
+        { 80, 165, 0xe3e3e3, "a text's shadow" }, { 110, 179, 0xfffafa, "a text's shadow" }, { 163, 183, 0xffc9c9, "a text's shadow" },
+        { 162, 212, 0xffacac, "a text's shadow" }, { 165, 217, 0xffdada, "a text's shadow" }, { 121, 190, 0xffe1e1, "a text's shadow" },
+        { 236, 193, 0xffffff, "a text's shadow" }, { 216, 182, 0x0000ff, "a text's shadow" }, { 217, 189, 0xfb0004, "a text's shadow" },
+        { 247, 200, 0xff0000, "a text's shadow" }, { 231, 190, 0xe3001c, "a text's shadow" },
+    };
+    RasterSurface s;
+
+    tf_paint_boxes(ctx, dom, BOX, COUNTOF(BOX), &s);
+    tf_paint_samples(&s, SAMPLE, COUNTOF(SAMPLE), "TEXT_SHADOW");
+    raster_surface_free(&s);
+}
+
 /* css-backgrounds-3 §2.7 "Painting Area: the background-clip property" for the background colour, under §4.3's
    inner curves. Chrome for Testing 155.0.8059.84 gives every sample (paint2-chrome/bgclip.html in the lane
    scratchpad); a translucent border shows whether the colour is under it. */
@@ -21854,6 +21991,8 @@ int main(int argc, char **argv) {
     box_paint_cell_context_selftest(ctx, dom);
     box_paint_overline_selftest(ctx, dom);
     box_paint_line_through_selftest(ctx, dom);
+    box_paint_decoration_selftest(ctx, dom);
+    box_paint_text_shadow_selftest(ctx, dom);
     tf_selftest_run("font_matching_language_selftest");
     tf_selftest_run("font_matching_weight_selftest");
     painted_frame_graph_selftest(ctx, dom);
