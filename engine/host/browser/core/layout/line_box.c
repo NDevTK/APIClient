@@ -2609,9 +2609,7 @@ static bool lb_align_partition(lxb_dom_element_t *style, const TextRunMeasure *m
        the establishing container, `line_box_inline_fragments` on that container and on the box asked about
        (css-writing-modes-4 §7.3 "Orthogonal Flows"' pair). */
     /* Chrome's `-webkit-left`, `-webkit-right` and `-webkit-center` align a line's content as `left`, `right`
-       and `center` do. Named residual: Chrome 155 also places block-level children by them (measured: a 50px
-       block child of a 200px `-webkit-center` block sits at x=75, and at x=0 under `center`); the next diff
-       builds that in core/layout's block placement; until then such a child stays at its start edge. */
+       and `center` do; core/layout/flow_position.c places block-level children by them. */
     *centered = strcmp(kw, "center") == 0 || strcmp(kw, "-webkit-center") == 0;
     if (strcmp(kw, "left") == 0 || strcmp(kw, "-webkit-left") == 0) *to_left = true;
     else if (strcmp(kw, "right") == 0 || strcmp(kw, "-webkit-right") == 0) *to_left = false;
