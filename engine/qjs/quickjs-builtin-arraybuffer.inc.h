@@ -383,7 +383,11 @@ static JSValue js_ab_exact_element(JSContext *ctx, JSObject *p, uint32_t idx, JS
     return r;
 }
 
-static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *pval)
+static JSValue js_ab_stored_element(JSContext *ctx, JSObject *p, uint32_t idx, int at);
+
+/* js_ab_span_get over the spans below `top`; with `examples`, what the bytes are where every unknown offset is its
+   example, whose writes the block holds (JSArrayBufferSpan.stored). */
+static bool js_ab_span_get_below(JSContext *ctx, JSObject *p, uint32_t idx, int top, bool examples, JSValue *pval)
 {
     JSObject *bufobj = p->u.typed_array->buffer;
     const JSArrayBuffer *abuf = bufobj->u.array_buffer;
@@ -395,9 +399,11 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
         return false;
     if ((int64_t)offset + length > (int64_t)abuf->byte_length)
         return false;
-    for (i = abuf->n_span - 1; i >= 0; i--) {
+    for (i = top - 1; i >= 0; i--) {
         const JSArrayBufferSpan *s = &abuf->span[i];
 
+        if (examples && s->stored)
+            continue;
         if (s->kind == JS_AB_SPAN_IMAGE) {
             if ((int64_t)offset + length <= (int64_t)s->offset ||
                 (int64_t)offset >= (int64_t)s->offset + (int64_t)s->extent ||
@@ -418,6 +424,10 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
                cost is that a branch on a concrete framing byte now forks, which is work the ordering owns. */
             if (offset < s->offset || (int64_t)offset >= (int64_t)s->offset + (int64_t)s->extent)
                 continue;
+            if (s->stored) {
+                *pval = js_ab_stored_element(ctx, p, idx, i);
+                return true;
+            }
             if (!JS_IsUninitialized(s->unknown)) {
                 /* THE VALUE'S OWN PROVENANCE WHERE THERE IS ONE, because a sink receiving this byte must name
                    the source a candidate is injected at, and the value is what was written. */
@@ -448,6 +458,37 @@ static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *p
         return true;
     }
     return false;
+}
+
+static bool js_ab_span_get(JSContext *ctx, JSObject *p, uint32_t idx, JSValue *pval)
+{
+    return js_ab_span_get_below(ctx, p, idx, p->u.typed_array->buffer->u.array_buffer->n_span, false, pval);
+}
+
+/* The element at `idx` below a write at an unknown offset that the block holds at that offset's example (span
+   `at`): what was written, or what stood here, so an unknown derived from both at this position. Its example is
+   the element the examples' world reads, where that has one. */
+static JSValue js_ab_stored_element(JSContext *ctx, JSObject *p, uint32_t idx, int at)
+{
+    const JSArrayBufferSpan *s = &p->u.typed_array->buffer->u.array_buffer->span[at];
+    JSValue ops[3], under = JS_UNDEFINED, ex, r;
+    int n = 2;
+
+    if (!js_ab_span_get_below(ctx, p, idx, at, true, &under) && !js_get_fast_array_element_concrete(ctx, p, idx, &under))
+        DFAIL("an in-range typed-array element had no concrete value under a write at an unknown offset");
+    ops[0] = JS_IsUninitialized(s->unknown) ? s->index : s->unknown;
+    ops[1] = js_uint32(idx);
+    if (js_value_is_concolic(under)) {
+        ops[n++] = under;
+        ex = js_concolic_held(under) ? js_concolic_operand(ctx, under) : JS_UNDEFINED;
+    } else {
+        ex = js_dup(under);
+    }
+    r = g_concolic.derived(ctx, "10.4.5.17 TypedArrayGetElement after a store at an unknown byteIndexInBuffer", ops, n,
+                           ex);
+    DCHECK(!JS_IsUninitialized(r), "an element below a write at an unknown offset derived no unknown");
+    JS_FreeValue(ctx, under);
+    return r;
 }
 
 /* 10.4.5.17 TypedArrayGetElement step 4's byteIndexInBuffer for the position `rel` bytes into the view's window:
