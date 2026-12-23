@@ -35,9 +35,10 @@ use windows_sys::Win32::System::SystemServices::{
     COMPONENT_FILTER, COMPONENT_KTM, JOB_OBJECT_UILIMIT_ALL,
 };
 use windows_sys::Win32::System::Threading::{
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, CreateProcessAsUserW, DETACHED_PROCESS,
-    DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
-    GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
+    BELOW_NORMAL_PRIORITY_CLASS, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT,
+    CreateProcessAsUserW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
+    EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
+    InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
     PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, PROC_THREAD_ATTRIBUTE_COMPONENT_FILTER,
     PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
     PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, PROCESS_INFORMATION, ResumeThread,
@@ -48,7 +49,7 @@ use windows_sys::Win32::System::Threading::{
 use super::policy::{self, Policy};
 use super::token::{check, impersonation_level, owned, raw, restricted_token};
 use super::{KILLED, last_error, mitigations, wide};
-use crate::{Exit, Role};
+use crate::{Exit, Priority, Role};
 
 /// The job: killed when the zone's handle closes, one process and no breakaway, an unhandled exception ending
 /// it, a commit limit of `process_memory` bytes, and every USER restriction.
@@ -462,7 +463,13 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     let flags = CREATE_SUSPENDED
         | EXTENDED_STARTUPINFO_PRESENT
         | CREATE_UNICODE_ENVIRONMENT
-        | DETACHED_PROCESS;
+        | DETACHED_PROCESS
+        | match spec.priority {
+            Priority::UserBlocking => 0,
+            // Windows runs a lower class only on a core no higher one wants, so this is enough for the person's work to
+            // come first. Chromium's IDLE_PRIORITY_CLASS would put solving behind every other program's too.
+            Priority::BestEffort => BELOW_NORMAL_PRIORITY_CLASS,
+        };
     let mut pi = PROCESS_INFORMATION::default();
     // SAFETY: every pointer names a live buffer; the process starts suspended, in no job yet.
     let r = unsafe {

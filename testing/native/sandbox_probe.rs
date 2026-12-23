@@ -17,7 +17,7 @@ mod common {
 
     use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
     use apiclient_sandbox::{
-        END_GRACE, Exit, Role, Sandboxed, Spec, channel, lockdown, policy_kill,
+        END_GRACE, Exit, Priority, Role, Sandboxed, Spec, channel, lockdown, policy_kill,
     };
 
     pub struct Row {
@@ -56,6 +56,7 @@ mod common {
             env: &[],
             read: &[],
             channel: child,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
         pump.add(s, zone)
@@ -250,6 +251,7 @@ mod common {
             env: &[],
             read: &[],
             channel: channel().1,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0))
         .end(END_GRACE);
@@ -341,6 +343,7 @@ mod common {
             env: &[],
             read: &[],
             channel: child,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
         let mut peer = pump.add(s, zone);
@@ -414,6 +417,7 @@ mod common {
                     env: &[],
                     read: &[],
                     channel: channel().1,
+                    priority: Priority::UserBlocking,
                 })
                 .unwrap_or_else(|r| panic!("{}", r.0))
                 .end(END_GRACE)
@@ -463,7 +467,8 @@ mod probe {
     use apiclient_sandbox::linux::landlock::{self, Grants};
     use apiclient_sandbox::linux::seccomp::{ArgMask, Filter};
     use apiclient_sandbox::{
-        END_GRACE, Exit, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
+        END_GRACE, Exit, Priority, Role, Sandboxed, Spec, channel, enter_reaper_if_requested,
+        lockdown,
     };
 
     /// How a forked case ended.
@@ -717,6 +722,7 @@ mod probe {
             env: &[],
             read: hostname,
             channel: child,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
         write!(zone, "{port}").expect("the port");
@@ -799,6 +805,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: channel().1,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0))
         .end(END_GRACE);
@@ -846,7 +853,7 @@ mod probe {
 
     use super::common::{self, row};
     use apiclient_sandbox::{
-        END_GRACE, Role, Sandboxed, Spec, channel, lockdown, open_objects_for_probe,
+        END_GRACE, Priority, Role, Sandboxed, Spec, channel, lockdown, open_objects_for_probe,
     };
 
     /// An engine-role child that opens the file named on its command line under its initial token and again
@@ -1535,6 +1542,7 @@ mod probe {
             env: &[],
             read,
             channel: child,
+            priority: Priority::UserBlocking,
         };
         let s = match layers {
             Layers::All => Sandboxed::spawn(spec),
@@ -1595,6 +1603,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: child,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
         let mut out = String::new();
@@ -1751,7 +1760,7 @@ mod probe {
     use super::common::{self, row};
     use apiclient_sandbox::pump::PeerEvent;
     use apiclient_sandbox::{
-        END_GRACE, Exit, Role, Sandboxed, Spec, abort_exit, channel, lockdown,
+        END_GRACE, Exit, Priority, Role, Sandboxed, Spec, abort_exit, channel, lockdown,
     };
 
     /// 0 where `open` of `p` succeeds, else its errno.
@@ -1881,6 +1890,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: child,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
         let mut peer = pump.add(s, zone);
@@ -2006,6 +2016,7 @@ mod probe {
             env: &[],
             read,
             channel: child,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
         let mut out = String::new();
@@ -2152,6 +2163,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: channel().1,
+            priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0))
         .end(END_GRACE);

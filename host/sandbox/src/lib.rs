@@ -55,6 +55,17 @@ pub enum Role {
     Chrome,
 }
 
+/// How the OS shares a busy machine's cores with a process, set as it starts and inherited by all of its threads
+/// (Chromium's base::Process::Priority). It is never changed after: on Linux raising it back takes a privilege
+/// (RLIMIT_NICE), so a process starts with the one its whole life needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Priority {
+    /// The person waits on its work: the spawner's own.
+    UserBlocking,
+    /// Work nobody waits on frame by frame, which yields a contended core to the person's.
+    BestEffort,
+}
+
 /// One end of a bidirectional byte stream between the zone and a sandboxed process.
 pub struct Channel(backend::Stream);
 
@@ -132,6 +143,7 @@ pub struct Spec<'a> {
     /// confines itself (Landlock).
     pub read: &'a [&'a Path],
     pub channel: ChildEnd,
+    pub priority: Priority,
 }
 
 /// How a sandboxed process ended.
