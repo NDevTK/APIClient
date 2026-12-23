@@ -20,10 +20,14 @@
 #include "core/css/css_length.h"
 #include "core/css/css_transform.h"
 #include "core/css/css_transform_matrix.h"
+#include "core/css/font_metrics.h"
+#include "core/dom/document.h"
 #include "core/dom/element.h"
+#include "core/frame/viewport.h"
 #include "core/graphics/raster_path.h"
 #include "core/graphics/raster_stroke.h"
 #include "core/graphics/rasterizer.h"
+#include "core/layout/svg_text_layout.h"
 #include "core/paint/display_list.h"
 #include "core/paint/svg_paint.h"
 #include "core/paint/svg_paint_server.h"
@@ -266,38 +270,28 @@ static void svg_dashes(lxb_dom_element_t *el, const SvgFrame *f, DisplayPath *dp
     dp->dash_offset = offset;
 }
 
-/* A shape: §13.8 "Controlling paint operation order"'s normal order, fill then stroke. */
-static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
+/* `p` painted as `f`'s element is, in §13.8 "Controlling paint operation order"'s normal order, fill then stroke. `bbox` is
+   SVG 2 §8.10 "Bounding boxes"' object bounding box, which §8.11's units read, NULL for none; `rule` its fill rule. */
+static void svg_ink(SvgWalk *w, const SvgFrame *f, SvgMatrix m, const RasterPath *p, const double *bbox, RasterFillRule rule)
 {
     lxb_dom_element_t *el = f->style;
-    RasterPath p;
     DisplayPath dp;
     CssColor color;
     SvgGradient server;
-    double bbox[4];
-    bool has_bbox;
 
-    if (!css_computed_keyword_is(el, "visibility", CSS_KEYWORD_VISIBLE)) return;
-    raster_path_init(&p);
-    if (!svg_geometry_equivalent_path(f->el, f->vw, f->vh, &p)) {
-        raster_path_free(&p);
-        return;
-    }
-    /* SVG 2 §8.10 "Bounding boxes"' object bounding box, the fill geometry's, which §8.11's units read. */
-    has_bbox = raster_path_tight_bounds(&p, bbox);
     memset(&dp, 0, sizeof dp);
-    dp.v = p.v;
-    dp.ops = (uint32_t)p.n;
+    dp.v = p->v;
+    dp.ops = (uint32_t)p->n;
     dp.m[0] = m.a; dp.m[1] = m.b; dp.m[2] = m.c; dp.m[3] = m.d; dp.m[4] = m.e; dp.m[5] = m.f;
-    if (svg_paint(f, "fill", "fill-opacity", has_bbox ? bbox : NULL, &color, &server)) {
+    if (svg_paint(f, "fill", "fill-opacity", bbox, &color, &server)) {
         dp.stroke = 0;
-        dp.fill_rule = svg_kw(el, "fill-rule", "evenodd") ? RASTER_FILL_EVENODD : RASTER_FILL_NONZERO;
+        dp.fill_rule = rule;
         dp.server = server;
         svg_mark(w, f, &dp, &color);
         svg_gradient_free(&server);
         memset(&dp.server, 0, sizeof dp.server);
     }
-    if (svg_paint(f, "stroke", "stroke-opacity", has_bbox ? bbox : NULL, &color, &server)) {
+    if (svg_paint(f, "stroke", "stroke-opacity", bbox, &color, &server)) {
         char *sw = css_computed_value(el, "stroke-width"), *ml = css_computed_value(el, "stroke-miterlimit");
         double width = 0, limit = strtod(ml, NULL);
 
@@ -319,11 +313,111 @@ static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
             svg_dashes(el, f, &dp);
             dp.server = server;
             svg_mark(w, f, &dp, &color);
-            if (dp.v != p.v) free(dp.v);
+            if (dp.v != p->v) free(dp.v);
         }
         svg_gradient_free(&server);
     }
+}
+
+static void svg_shape(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
+{
+    RasterPath p;
+    double bbox[4];
+
+    if (!css_computed_keyword_is(f->style, "visibility", CSS_KEYWORD_VISIBLE)) return;
+    raster_path_init(&p);
+    if (svg_geometry_equivalent_path(f->el, f->vw, f->vh, &p))
+        svg_ink(w, f, m, &p, raster_path_tight_bounds(&p, bbox) ? bbox : NULL,
+                svg_kw(f->style, "fill-rule", "evenodd") ? RASTER_FILL_EVENODD : RASTER_FILL_NONZERO);
     raster_path_free(&p);
+}
+
+static void svg_path_empty(RasterPath *p) { *p = (RasterPath){ .v = p->v, .cap = p->cap }; }
+
+/* Opens a group of `opacity`, below 1, and with 1 closes the innermost. */
+static void svg_group(SvgWalk *w, double opacity)
+{
+    DisplayMark g;
+
+    memset(&g, 0, sizeof g);
+    g.kind = opacity < 1 ? DISPLAY_MARK_GROUP_BEGIN : DISPLAY_MARK_GROUP_END;
+    if (opacity < 1) g.opacity = opacity;
+    display_list_append(w->out, &g);
+    w->marks++;
+}
+
+/* Closes the opacity groups of the elements of `t` that are around box `from` and not around box `to`, and opens those that are
+   around `to` alone. A child's box comes after its parent's. The `text`'s own group is svg_enter's. */
+static void svg_text_groups(SvgWalk *w, const SvgTextLayout *t, size_t from, size_t to)
+{
+    size_t *open = NULL, n = 0, cap = 0;
+
+    while (from != to) {
+        if (from > to) {
+            if (css_computed_opacity(t->box[from].style) < 1) svg_group(w, 1);
+            from = t->box[from].parent;
+            continue;
+        }
+        if (n == cap) {
+            cap = cap ? cap * 2 : 8;
+            open = lexbor_realloc(open, cap * sizeof *open);
+            CHECK(open != NULL, "paint: OOM opening an SVG text's groups");
+        }
+        open[n++] = to;
+        to = t->box[to].parent;
+    }
+    while (n > 0) {
+        const double opacity = css_computed_opacity(t->box[open[--n]].style);
+
+        if (opacity < 1) svg_group(w, opacity);
+    }
+    free(open);
+}
+
+/* A `text`: §11.9 "Text rendering order"'s glyphs in the order of its characters, each element's painted as a shape of its own
+   paint with the whole text's bounding box. */
+static void svg_text(SvgWalk *w, const SvgFrame *f, SvgMatrix m)
+{
+    SvgTextLayout t;
+    RasterPath p, one;
+    size_t in = 0;
+
+    svg_text_layout(f->el, f->style, f->vw, f->vh,
+                    sqrt((m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d) / 2) *
+                        viewport_device_pixel_ratio(document_active_realm_of(lxb_dom_interface_node(
+                            lxb_dom_interface_node(f->el)->owner_document))), &t);
+    raster_path_init(&p);
+    raster_path_init(&one);
+    for (size_t i = 0, j; i < t.n; i = j) {
+        const SvgTextBox *box = &t.box[t.v[i].box];
+        const bool shown = css_computed_keyword_is(box->style, "visibility", CSS_KEYWORD_VISIBLE);
+        SvgFrame of = *f;
+
+        svg_path_empty(&p);
+        for (j = i; j < t.n && t.v[j].box == t.v[i].box; j++) {
+            const SvgTextGlyph *g = &t.v[j];
+            const double a = g->turn * (M_PI / 180), c = cos(a), s = sin(a);
+            const double turn[6] = { c, s, -s, c, g->at_x, g->at_y };
+
+            if (!shown || !(g->em > 0)) continue;
+            if (g->turn == 0) {
+                font_metrics_glyph_outline(g->face, g->glyph, g->em, g->x, g->y, g->synthesis, &p);
+                continue;
+            }
+            svg_path_empty(&one);
+            font_metrics_glyph_outline(g->face, g->glyph, g->em, g->x - g->at_x, g->y - g->at_y, g->synthesis, &one);
+            raster_path_append_mapped(&p, one.v, one.n, turn);
+        }
+        svg_text_groups(w, &t, in, t.v[i].box);
+        in = t.v[i].box;
+        of.el = box->el;
+        of.style = box->style;
+        if (p.n != 0) svg_ink(w, &of, m, &p, t.boxed ? t.bbox : NULL, RASTER_FILL_NONZERO);
+    }
+    svg_text_groups(w, &t, in, 0);
+    raster_path_free(&one);
+    raster_path_free(&p);
+    svg_text_layout_free(&t);
 }
 
 /* ---- the walk -------------------------------------------------------------------------------------------- */
@@ -465,13 +559,9 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
     if (!svg_geometry_renderable(el)) return;
     display = css_computed_display(el);
     if (display.kind == CSS_DISPLAY_BOX && display.keyword == CSS_KEYWORD_NONE) return;
-    if (svg_geometry_name_is(el, "text") || svg_geometry_name_is(el, "image") ||
-        svg_geometry_name_is(el, "foreignObject")) {
-        DFAILF("SVG 2's `%s` element is not rendered. BUILD it: §11 \"Text\" over core/layout's text runs, §12.3 "
-               "\"The ‘image’ element\" over core/image, §12.4 \"The ‘foreignObject’ element\" as a CSS box",
-               svg_geometry_name_is(el, "text")    ? "text"
-               : svg_geometry_name_is(el, "image") ? "image"
-                                                   : "foreignObject");
+    if (svg_geometry_name_is(el, "image") || svg_geometry_name_is(el, "foreignObject")) {
+        DFAILF("SVG 2's `%s` element is not rendered. BUILD it: §12.3 \"The ‘image’ element\" over core/image, §12.4 \"The "
+               "‘foreignObject’ element\" as a CSS box", svg_geometry_name_is(el, "image") ? "image" : "foreignObject");
         return;
     }
     t = css_transform_matrix_svg_local(el, NULL, f.vw, f.vh);
@@ -496,6 +586,10 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
     }
     if (svg_geometry_is_shape(el)) {
         svg_shape(w, &f, m);
+        return;
+    }
+    if (svg_geometry_name_is(el, "text")) {
+        svg_text(w, &f, m);
         return;
     }
     f.m = m;

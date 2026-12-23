@@ -75,7 +75,7 @@ static void probes_overscroll(const char *js, Probe *tab, int *n) {
         { "w32", "53%2C46%2C20" },
         { "w33", "53%2C46%2C20" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
+    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -84,7 +84,11 @@ static void probes_overscroll(const char *js, Probe *tab, int *n) {
 
         snprintf(name[i], sizeof name[i], "overscroll-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/osb/%s", R[i][0]);
-        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "overscroll-behavior is read otherwise than Chrome reads it, or the wheel scrolled another box");
+        if (!param_value_only_undriven(js, addr[i], "v", R[i][1])) {
+            param_undriven_values(js, addr[i], "v", got, sizeof got);
+            snprintf(msg[i], sizeof msg[i], "overscroll-behavior is read otherwise than Chrome reads it, or the wheel scrolled another box: `%s`", got);
+            fold_row(&t, &w, 0, msg[i]);
+        }
         rows[i] = (Probe){ name[i], t, "/api/osb/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));

@@ -53,7 +53,7 @@ static void probes_zoom(const char *js, Probe *tab, int *n) {
         { "c0", "1%2C1%2C6%2C2%2C6%2C2%201%201%200%2C120%2C100%2C80%202px%7C20px%7C10px%2050px%7C40px" },
         { "o0", "5%2C50%2C62%2C100%2C50" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
+    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -62,7 +62,11 @@ static void probes_zoom(const char *js, Probe *tab, int *n) {
 
         snprintf(name[i], sizeof name[i], "zoom-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/zom/%s", R[i][0]);
-        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "zoom scales an element's lengths, and a page reads them unscaled");
+        if (!param_value_only_undriven(js, addr[i], "v", R[i][1])) {
+            param_undriven_values(js, addr[i], "v", got, sizeof got);
+            snprintf(msg[i], sizeof msg[i], "zoom scales an element's lengths, and a page reads them unscaled: `%s`", got);
+            fold_row(&t, &w, 0, msg[i]);
+        }
         rows[i] = (Probe){ name[i], t, "/api/zom/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
