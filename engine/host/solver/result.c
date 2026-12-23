@@ -1093,7 +1093,7 @@ int result_swap_json(JsonBuf *b) {
                     became of the member each switch left (engine.h's EngineSwitchCensus). */
                  "\"sampledInstalls\":%ld,\"sampledEntries\":%ld,\"sampledSlots\":%ld,"
                  "\"tiePicks\":%ld,\"tieLevel\":%ld,\"tieCost\":%ld,\"tieLeast\":%ld,"
-                 "\"leftEnded\":%ld,\"leftWaiting\":%ld,\"leftUnseated\":%ld,\"leftUnseatedForked\":%ld,"
+                 "\"leftEnded\":%ld,\"leftWaiting\":%ld,\"leftUnseated\":%ld,\"leftUnseatedForked\":%ld,\"turnsRepeated\":%ld,"
                  /* Retention, which the cost rows are blind to: gauges of the live frozen chains
                     (`g_seg_live`/`g_seg_entries_live`), falling whenever a segment is released — a few flows
                     holding tens of thousands of segments is a lifetime bug that reads healthy above. */
@@ -1164,7 +1164,7 @@ int result_swap_json(JsonBuf *b) {
                  /* Slots captured on a composing class's object, by class: cow_composing_json. */
                  "\"cowComposingCaptures\":%s}",
                  sc, st, sm, sc ? (double)st / (double)sc : 0.0, ss.installs, ss.entries, ss.slots,
-                 ts.picks, ts.level, ts.cost, ts.least, sw.ended, sw.waiting, sw.unseated, sw.unseated_forked, hs, he, ds, de,
+                 ts.picks, ts.level, ts.cost, ts.least, sw.ended, sw.waiting, sw.unseated, sw.unseated_forked, sw.turns_repeated, hs, he, ds, de,
                  dw, dsi, du, dn, df, dr, dss,
                  ka[0], ko[0], kh[0], kp[0], ka[1], ko[1], kh[1], kp[1],
                  ka[2], ko[2], kh[2], kp[2], ka[3], ko[3], kh[3], kp[3],
