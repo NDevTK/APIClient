@@ -2768,6 +2768,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/linebreaks.h"
 #include "fixture/lineclamp.h"
 #include "fixture/textindent.h"
+#include "fixture/uasheet.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3659,6 +3660,7 @@ TF_DOCS[] = {
     { "linebreaks", HTML_LINEBREAKS },
     { "lineclamp", HTML_LINECLAMP },
     { "textindent", HTML_TEXTINDENT },
+    { "uasheet", HTML_UASHEET },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
