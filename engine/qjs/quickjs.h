@@ -2603,11 +2603,14 @@ JS_EXTERN void JS_FlowResidencyBegin(void);
 JS_EXTERN void JS_FlowResidencyEnd(void);
 JS_EXTERN int JS_FlowResidencyOpen(void);
 /* A realization the embedder makes: an object as old as its holder, which the first flow to ask materializes for
-   every member (core/dom/node.c's node wrapper). Its births retire no running flow's work and its creations take no
-   creation ordinal, as a lazy intrinsic's do (JS_AutoInitProperty), since which flow asked first is no fact of any
-   path. Brackets nest. */
-JS_EXTERN void JS_FlowRealizeBegin(void);
-JS_EXTERN void JS_FlowRealizeEnd(void);
+   every member (core/dom/node.c's node wrapper), as a lazy intrinsic is (JS_AutoInitProperty). Its births retire no
+   running flow's work and its creations take no creation ordinal, since which flow asked first is no fact of any path.
+   What is made takes the fork generation `born`, its holder's (0 for a holder older than every flow): under the
+   running flow's it would read as private to that flow, and its writes to a thing every world holds would be captured
+   by none. `Begin` answers the running generation, which `End` puts back with the `born` it was given. Nothing inside
+   may fork. Brackets nest. */
+JS_EXTERN uint32_t JS_FlowRealizeBegin(uint32_t born);
+JS_EXTERN void JS_FlowRealizeEnd(uint32_t born, uint32_t running);
 /* A fork's assembly the embedder makes outside the fork hook (an arm a host act or a delivery forks): the records it
    builds for the arm are made only where the fork is taken live, so their births retire no work and their creations
    take no creation ordinal, as inside JSFlowControlHooks.fork. Brackets nest with the hook's. */

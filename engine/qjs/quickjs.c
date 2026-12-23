@@ -27565,11 +27565,23 @@ void JS_FlowAssembleEnd(void)
     DCHECK(g_flow_fork_depth > 0, "a fork's assembly ended with none open");
     g_flow_fork_depth--;
 }
-void JS_FlowRealizeBegin(void) { g_flow_realize_depth++; }
-void JS_FlowRealizeEnd(void)
+uint32_t JS_FlowRealizeBegin(uint32_t born)
+{
+    const uint32_t running = g_flow_gen;
+
+    DCHECKF(born <= running, "a realization's holder is of generation %u, younger than the live one %u — the counter "
+            "only rises", born, running);
+    g_flow_gen = born;
+    g_flow_realize_depth++;
+    return running;
+}
+void JS_FlowRealizeEnd(uint32_t born, uint32_t running)
 {
     DCHECK(g_flow_realize_depth > 0, "a realization ended with none open");
+    DCHECKF(g_flow_gen == born, "a realization of generation %u ended at %u — a fork inside it moved the counter, which "
+            "putting the running number back would lower", born, g_flow_gen);
     g_flow_realize_depth--;
+    g_flow_gen = running;
 }
 void JS_FlowAnalysisBegin(void) { g_flow_analysis_depth++; }
 void JS_FlowAnalysisEnd(void)

@@ -448,6 +448,9 @@ bool      cow_gen_is_running_flows(uint32_t gen);
  * where the write is made rather than by a generational accident that a later fork invalidates.
  * Nestable, and asserted balanced: an unclosed bracket would silently stop capturing the PAGE's writes. */
 void      cow_engine_write_begin(void);
+/* A field of `obj`'s own record was filled with an answer that is one and the same in every world, by the first world to
+   ask. Told to an audited turn (solver/cow_audit.h), which takes any other such change for a leak; no state moves. */
+void      cow_memo_filled(JSValueConst obj);
 void      cow_engine_write_end(void);
 
 /* The capture census over composing classes (JS_ClassComposesOwnProperty): rows by class id, `rows()` of them;
