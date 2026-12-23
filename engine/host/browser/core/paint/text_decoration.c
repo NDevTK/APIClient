@@ -291,7 +291,7 @@ bool text_decoration_paint(DisplayList *out, lxb_dom_element_t *box, TextDecorat
 
     /* css-text-decor-4 §2.3's `currentcolor` is the colour Chrome fills the box's text with. */
     if (!css_used_color(box, own.currentcolor ? "-webkit-text-fill-color" : "text-decoration-color", &p.color)) return false;
-    if (p.color.a == 0.0 || !(p.x1 > p.x0) || (shadow != NULL && shadow->color.a == 0.0)) return true;
+    if ((shadow != NULL ? shadow->color.a : p.color.a) == 0.0 || !(p.x1 > p.x0)) return true;
     p.env = span->x0.env | span->x1.env | span->baseline.env | span->line_over.env | css_font_size_px(box).env;
     p.thickness = td_thickness(box, em);
     apart = p.thickness + 1.0;
