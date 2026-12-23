@@ -10,6 +10,7 @@
 #include "solver/cold.h"      /* a freed segment's park name is forgotten (cold_dom_seg_freed) */
 #include "core/dom/document.h"   /* document_record_release — a destroyed document hands back its record */
 #include "core/layout/layout_job.h"   /* a layout job's memo, which every write below may invalidate */
+#include "core/css/attribute_change.h"
 #include "core/css/css_cascade_pass.h"   /* the running flow's cascade input generation, which every write raises */
 #include "core/dom/attr_list.h"   /* §4.9's attribute-list algorithms — what the delta restores an attribute THROUGH */
 #include "core/dom/name_intern.h"   /* a node's names are per-DOCUMENT state, so kind 8 moves them with the pointer */
@@ -331,11 +332,14 @@ static int g_dom_capturing;
    activation holds the thread would leave answers it already served computed from a tree that is gone.
    Layout writes nothing, so a write here is a component calling a mutator from inside layout. A macro, so
    the crash names the write entry. */
-#define DOM_WRITE_OUTSIDE_LAYOUT() do { \
+#define DOM_WRITE_CHECK() \
     DCHECK(!layout_job_holds_thread(), \
            "a DOM write was made while a layout job's activation holds the thread — layout reads the tree " \
            "and the cascade and writes neither, and the job's memo is valid only while neither moves; find " \
-           "the mutator called from inside layout and take it out of the walk"); \
+           "the mutator called from inside layout and take it out of the walk")
+/* …and of one that may move any style. */
+#define DOM_WRITE_OUTSIDE_LAYOUT() do { \
+    DOM_WRITE_CHECK(); \
     css_cascade_input_written(); \
 } while (0)
 
@@ -1083,8 +1087,8 @@ static bool dom_attr_is_indexed_for_others(lxb_dom_element_t *el, const char *ns
    head, and that entry's unapply puts the node back only if an entry after it has taken the node off this
    element first. */
 static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *local,
-                             const lxb_dom_attr_t *incoming) {
-    lxb_dom_attr_t *a;
+                             const lxb_dom_attr_t *incoming, const char *now, size_t now_len, bool stated) {
+    lxb_dom_attr_t *a = dom_attr_get_ns(el, ns, local);
     size_t vl = 0, pl = 0;
     const lxb_char_t *cur, *prefix;
     DomUndo u;
@@ -1093,9 +1097,11 @@ static void dom_attr_capture(lxb_dom_element_t *el, const char *ns, const char *
        Non-CSS Presentational Hints") without touching the tree's shape. The layout job's records, cascaded
        values included, are made exclusive with it at the write, ahead of the capture gate, because a write
        performed while capture is off is the same write to the cascade. */
-    DOM_WRITE_OUTSIDE_LAYOUT();
+    DOM_WRITE_CHECK();
+    cur = a ? lxb_dom_attr_value(a, &vl) : NULL;
+    attribute_change_written(el, ns, local, a && !cur ? (const lxb_char_t *)"" : cur, cur ? vl : 0, (const lxb_char_t *)now, now_len,
+                             stated && (!a || JS_IsUndefined(attr_value_concolic(a))));
     if (!g_dom_capture) return;
-    a = dom_attr_get_ns(el, ns, local);
     if (dom_node_is_flows(lxb_dom_interface_node(el)) && (!a || dom_node_is_flows(lxb_dom_interface_node(a))) &&
         (!incoming || dom_node_is_flows(lxb_dom_interface_node(incoming))) &&
         !dom_attr_is_indexed_for_others(el, ns, local)) {
@@ -1219,7 +1225,7 @@ void dom_cow_set_attribute_ns(lxb_dom_element_t *el, const char *ns, const char 
     size_t old_len = 0;
     char *old = (g_attr_hook && g_cow_ctx) ? attr_old_value(el, ns, local, &old_len) : NULL;
 
-    dom_attr_capture(el, ns, local, NULL);   /* baseline into the running flow's delta FIRST (no-op if !g_dom_capture) */
+    dom_attr_capture(el, ns, local, NULL, val, val_len, JS_IsUndefined(taint));   /* baseline into the running flow's delta FIRST (no-op if !g_dom_capture) */
     {
         bool created = false;
         lxb_dom_attr_t *a = dom_attr_write(el, ns, prefix, local, val, val_len, &created);
@@ -1258,7 +1264,7 @@ void dom_cow_remove_attribute_node(lxb_dom_attr_t *a) {
     el = a->owner;
     if (!el) return;   /* §9.4.7 over an attribute whose element is already null */
     attr_ident_of_node(a, &id);
-    dom_attr_capture(el, id.ns, id.local, NULL);
+    dom_attr_capture(el, id.ns, id.local, NULL, NULL, 0, true);
     /* THE DETACHED NODE'S VALUE BECOMES REACHABLE STATE, so it is captured HERE and not at the write that
        changes it. §9.4.7 leaves the removed attribute alive with its value, and a page can write that value
        while it sits detached (`const a = el.removeAttributeNode(x); a.value = "..."`). The node is SHARED —
@@ -1299,8 +1305,8 @@ void dom_cow_put_attribute_node(lxb_dom_element_t *el, lxb_dom_attr_t *a) {
         size_t old_len = 0;
         char *old_val = (g_attr_hook && g_cow_ctx) ? attr_old_value(el, id.ns, id.local, &old_len) : NULL;
 
-        dom_attr_capture(el, id.ns, id.local, a);
         v = lxb_dom_attr_value(a, &vl);
+        dom_attr_capture(el, id.ns, id.local, a, v ? (const char *)v : "", v ? vl : 0, JS_IsUndefined(attr_value_concolic(a)));
         if (old) dom_attr_replace(old, a);             /* step 6 — in place, keeping the index */
         else dom_attr_attach(el, a, NULL);             /* step 7 */
         /* §9.4.8 step 6: ONE change notification, reported against the OLD attribute's name and namespace with

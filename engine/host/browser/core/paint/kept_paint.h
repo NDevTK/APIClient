@@ -14,6 +14,7 @@
 
 #include <lexbor/dom/dom.h>
 
+#include "core/dom/element_table.h"
 #include "core/paint/paint_order.h"
 
 /* One offer, and the marks it laid: those from `from` up to `to` of the frame's list. */
@@ -23,21 +24,15 @@ typedef struct {
     uint32_t           from, to;
 } KeptOffer;
 
-/* A set of elements: `cap` slots, a power of two, NULL where empty. */
-typedef struct {
-    lxb_dom_element_t **v;
-    size_t              n, cap;
-} KeptElements;
-
 typedef struct {
     uint64_t           serial;    /* the frame's own (document_paint_serial); 0 where no paint is held */
     KeptOffer         *v;
     size_t             n, cap;
-    KeptElements       written;   /* the elements whose ink, or that of something below them, was written since */
+    ElementTable       written;   /* the elements whose ink, or that of something below them, was written since */
     uint64_t           writes;    /* the flow's count of ink writes (flow_running_ink_writes) `written` holds up to */
     bool               all;       /* the ink of any element may have been */
     /* From kept_paint_index: the elements of `written` and all above them, and the last parent asked of. */
-    KeptElements       above;
+    ElementTable       above;
     lxb_dom_element_t *parent;
     bool               parent_stands;
 } KeptPaint;

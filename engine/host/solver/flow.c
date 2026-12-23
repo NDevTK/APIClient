@@ -1830,29 +1830,38 @@ void flow_running_cascade_written(void)
     flow_running_layout_drop();
 }
 
-/* Raises `count`, an input of the running flow's styles that no answer of layout's reads: the kept layout stays, the styles of
-   `el` and of what is below it let go, or every style where it is NULL. */
-static void flow_ink_written(uint64_t *count, lxb_dom_element_t *el)
-{
-    const bool kept = layout_job_kept();
-
-    ++*count;
-    if (kept) layout_job_restyled(g_running->layout, el);
-    else flow_running_layout_drop();
-}
-
-void flow_running_cascade_ink_written(void)
+void flow_running_cascade_reach_written(const ElementTable *reached, bool layout)
 {
     FlowPathCounters *pc = flow_written_counters();
+    bool kept;
 
-    if (pc != NULL) flow_ink_written(&pc->cascade_inputs, NULL);
+    if (pc == NULL) return;
+    kept = layout_job_kept() && (!layout || layout_job_layout_moved(g_running->layout));
+    pc->cascade_inputs++;
+    if (!kept) {
+        flow_running_layout_drop();
+        return;
+    }
+    style_write_log_add(layout_job_style_writes(g_running->layout), pc->cascade_inputs, reached);
+    for (size_t i = 0; i < reached->cap; i++)
+        if (reached->v[i] != NULL) layout_job_restyled(g_running->layout, reached->v[i]);
+    layout_job_inputs_moved(g_running->layout);
 }
 
 void flow_running_effect_ink_written(lxb_dom_element_t *el)
 {
     FlowPathCounters *pc = flow_written_counters();
+    bool kept;
 
-    if (pc != NULL) flow_ink_written(&pc->layout_inputs, el);
+    if (pc == NULL) return;
+    kept = layout_job_kept();
+    pc->layout_inputs++;
+    if (!kept) {
+        flow_running_layout_drop();
+        return;
+    }
+    layout_job_restyled(g_running->layout, el);
+    layout_job_inputs_moved(g_running->layout);
 }
 
 void flow_running_ink_written(lxb_dom_element_t *el)

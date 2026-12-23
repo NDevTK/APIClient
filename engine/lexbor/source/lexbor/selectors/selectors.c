@@ -2086,67 +2086,15 @@ lxb_selectors_attribute(const lxb_css_selector_t *selector,
     return NULL;
 }
 
-static bool
-lxb_selectors_match_attribute(lxb_selectors_t *selectors,
-                              const lxb_css_selector_t *selector,
-                              lxb_dom_node_t *node, lxb_selectors_entry_t *entry)
+bool
+lxb_selectors_attribute_value_match(const lxb_css_selector_attribute_t *attr,
+                                    const lexbor_str_t *trg, bool ins)
 {
-    bool res, ins;
-    lxb_dom_attr_t *dom_attr;
-    lxb_dom_element_t *element;
-    const lexbor_str_t *trg, *src;
-    lexbor_str_t host_value;
-    lxb_selectors_predicate_t attr_pred;
-    const lxb_css_selector_attribute_t *attr;
+    const lexbor_str_t *src = &attr->value;
+    bool res;
 
-    static const lexbor_str_t lxb_blank_str = {
-        .data = (lxb_char_t *) "",
-        .length = 0
-    };
-
-    element = lxb_dom_interface_element(node);
-    attr = &selector->u.attribute;
-
-    dom_attr = lxb_selectors_attribute(selector, element, entry);
-    if (dom_attr == NULL) {
-        return false;
-    }
-
-    trg = dom_attr->value;
-    src = &attr->value;
-    ins = attr->modifier == LXB_CSS_SELECTOR_MODIFIER_I
-          || (node->ns == LXB_NS_HTML
-              && node->owner_document->type == LXB_DOM_DOCUMENT_DTYPE_HTML
-              && dom_attr->node.ns == LXB_NS__UNDEF
-              && lxb_selectors_html_value_folds(&selector->name));
-
-    /* §6.1's `[att]` -- "Represents an element with the att attribute, whatever the value of the attribute."
-       The value is never read, so the host is never asked: the answer is a fact about the tree. */
     if (src->data == NULL) {
         return true;
-    }
-
-    if (trg == NULL) {
-        trg = &lxb_blank_str;
-    }
-
-    /* DECIDED BY THE OPERAND ALONE, so no value is read and the host is not asked -- asking there would
-       refuse a match that is false under every value the attribute could hold. §6.1's `~=`: "Also if "val"
-       is the empty string, it will never represent anything." §6.2's three, in its own separate wording:
-       "If "val" is the empty string then the selector does not represent anything." `=` and `|=` with an
-       empty operand DO read it: both match an attribute whose value is the empty string. */
-    if (src->length != 0
-        || attr->match == LXB_CSS_SELECTOR_MATCH_EQUAL
-        || attr->match == LXB_CSS_SELECTOR_MATCH_DASH)
-    {
-        attr_pred.match = attr->match;
-        attr_pred.operand = src;
-        attr_pred.insensitive = ins;
-        trg = lxb_selectors_host_attr_value(selectors, node, dom_attr, &attr_pred,
-                                            &host_value, trg);
-        if (trg == NULL) {
-            return false;   /* undetermined: recorded on the scope, no-match in control flow */
-        }
     }
 
     switch (attr->match) {
@@ -2239,6 +2187,72 @@ lxb_selectors_match_attribute(lxb_selectors_t *selectors,
     }
 
     return false;
+}
+
+static bool
+lxb_selectors_match_attribute(lxb_selectors_t *selectors,
+                              const lxb_css_selector_t *selector,
+                              lxb_dom_node_t *node, lxb_selectors_entry_t *entry)
+{
+    bool ins;
+    lxb_dom_attr_t *dom_attr;
+    lxb_dom_element_t *element;
+    const lexbor_str_t *trg, *src;
+    lexbor_str_t host_value;
+    lxb_selectors_predicate_t attr_pred;
+    const lxb_css_selector_attribute_t *attr;
+
+    static const lexbor_str_t lxb_blank_str = {
+        .data = (lxb_char_t *) "",
+        .length = 0
+    };
+
+    element = lxb_dom_interface_element(node);
+    attr = &selector->u.attribute;
+
+    dom_attr = lxb_selectors_attribute(selector, element, entry);
+    if (dom_attr == NULL) {
+        return false;
+    }
+
+    trg = dom_attr->value;
+    src = &attr->value;
+    ins = attr->modifier == LXB_CSS_SELECTOR_MODIFIER_I
+          || (node->ns == LXB_NS_HTML
+              && node->owner_document->type == LXB_DOM_DOCUMENT_DTYPE_HTML
+              && dom_attr->node.ns == LXB_NS__UNDEF
+              && lxb_selectors_html_value_folds(&selector->name));
+
+    /* §6.1's `[att]` -- "Represents an element with the att attribute, whatever the value of the attribute."
+       The value is never read, so the host is never asked: the answer is a fact about the tree. */
+    if (src->data == NULL) {
+        return true;
+    }
+
+    if (trg == NULL) {
+        trg = &lxb_blank_str;
+    }
+
+    /* DECIDED BY THE OPERAND ALONE, so no value is read and the host is not asked -- asking there would
+       refuse a match that is false under every value the attribute could hold. §6.1's `~=`: "Also if "val"
+       is the empty string, it will never represent anything." §6.2's three, in its own separate wording:
+       "If "val" is the empty string then the selector does not represent anything." `=` and `|=` with an
+       empty operand DO read it: both match an attribute whose value is the empty string. */
+    if (src->length != 0
+        || attr->match == LXB_CSS_SELECTOR_MATCH_EQUAL
+        || attr->match == LXB_CSS_SELECTOR_MATCH_DASH)
+    {
+        attr_pred.match = attr->match;
+        attr_pred.operand = src;
+        attr_pred.insensitive = ins;
+        trg = lxb_selectors_host_attr_value(selectors, node, dom_attr, &attr_pred,
+                                            &host_value, trg);
+        if (trg == NULL) {
+            return false;   /* undetermined: recorded on the scope, no-match in control flow */
+        }
+    }
+
+    return lxb_selectors_attribute_value_match(attr, trg, ins);
 }
 
 static bool

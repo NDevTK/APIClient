@@ -142,6 +142,7 @@ struct LayoutJob {
     LineBoxRecord       line_boxes;  /* core/layout/line_box.h's fills, for this job */
     IntrinsicSizeRecord intrinsic;   /* core/layout/intrinsic_size.h's measurements, for this job */
     KeptPaint           paint;       /* the last whole paint read off these answers */
+    StyleWriteLog       style_writes;
     SelectorUndet       decline;     /* a resting match's decline, borrowed, until layout_job_fork keeps it */
     SelectorPred        kept;        /* the decline's predicate, owned until its fork is answered */
     LayoutJob          *alive_prev, *alive_next;   /* the driven jobs alive, for layout_job_held */
@@ -358,12 +359,11 @@ static void lj_init(LayoutJob *job)
     selector_pred_init(&job->kept);
 }
 
-/* Releases everything the job owns and leaves its fields dangling; the job's allocation and its alive links stay. */
-static void lj_release(LayoutJob *job)
+/* Releases what the job answered of layout, and its stack, and leaves their fields dangling. */
+static void lj_release_layout(LayoutJob *job)
 {
     sizing_contexts_release(&job->sizing);
     flow_placement_record_release(&job->placement);
-    css_cascade_record_release(&job->cascade);
     counters_attachment_record_release(&job->counters);
     control_text_record_release(&job->control_texts);
     line_box_record_release(&job->line_boxes);
@@ -373,6 +373,14 @@ static void lj_release(LayoutJob *job)
     free(job->stack);
     free(job->memo);
     lj_answers_free(job);
+}
+
+/* Releases everything the job owns and leaves its fields dangling; the job's allocation and its alive links stay. */
+static void lj_release(LayoutJob *job)
+{
+    lj_release_layout(job);
+    css_cascade_record_release(&job->cascade);
+    style_write_log_release(&job->style_writes);
 }
 
 /* Returns a left, resting job to the empty state lj_new makes, keeping its allocation, its alive links, the
@@ -531,10 +539,39 @@ void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el)
            "a layout job was restyled that is entered or holds a question; a flow keeps one with neither");
     css_cascade_record_restyle(&job->cascade, el);
     flow_placement_record_restyled(&job->placement);
+}
+
+void layout_job_inputs_moved(LayoutJob *job)
+{
     job->inputs = lj_inputs_now();
+    job->cascade.stamped = false;
+}
+
+bool layout_job_layout_moved(LayoutJob *job)
+{
+    const size_t live = c_alloc_live();
+    LayoutJob kept = { 0 };
+
+    DCHECK(job != g_entered && job->left && job->n == 0,
+           "a layout job lost its answers that is entered or holds a question; a flow keeps one with neither");
+    if (!css_cascade_record_layout_moved(&job->cascade)) return false;
+    lj_release_layout(job);
+    lj_init(&kept);
+    kept.cascade = job->cascade;
+    kept.style_writes = job->style_writes;
+    kept.alive_prev = job->alive_prev;
+    kept.alive_next = job->alive_next;
+    kept.flow = job->flow;
+    kept.own = job->own;
+    kept.held = job->held - (int64_t)(live - c_alloc_live());
+    kept.left = true;
+    kept.takes = job->takes;
+    *job = kept;
+    return true;
 }
 
 KeptPaint *layout_job_kept_paint(LayoutJob *job) { return &job->paint; }
+StyleWriteLog *layout_job_style_writes(LayoutJob *job) { return &job->style_writes; }
 KeptPaint *layout_job_entered_paint(void) { return &lj_current()->paint; }
 
 void layout_input_written(void)
