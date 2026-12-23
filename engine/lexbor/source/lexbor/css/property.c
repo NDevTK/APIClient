@@ -4555,6 +4555,12 @@ LXB_API void *
 lxb_css_property_text_overflow_destroy(lxb_css_memory_t *memory,
                                        void *style, bool self_destroy)
 {
+    lxb_css_property_text_overflow_t *to = style;
+
+    if (to != NULL && to->string.data != NULL) {
+        (void) lexbor_str_destroy(&to->string, memory->mraw, false);
+    }
+
     return lxb_css_property__undef_destroy(memory, style, self_destroy);
 }
 
@@ -4563,6 +4569,10 @@ lxb_css_property_text_overflow_serialize(const void *style,
                                          lexbor_serialize_cb_f cb, void *ctx)
 {
     const lxb_css_property_text_overflow_t *to = style;
+
+    if (to->type == LXB_CSS_VALUE__STRING) {
+        return lxb_css_serialize_string(to->string.data, to->string.length, cb, ctx);
+    }
 
     return lxb_css_value_serialize(to->type, cb, ctx);
 }

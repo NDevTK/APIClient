@@ -4312,6 +4312,9 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
        list, each item a pair of string values`; Chrome 155's grammar has no content-language value, so the
        computed value is the specified one (lexbor's row serializes each string quoted). */
     case CSS_PROPERTY_QUOTES:
+    /* css-overflow-3 §6.1's `text-overflow`: `Computed value: as specified`, of which Chrome 159.0.8154.112's grammar is
+       `clip | ellipsis | <string>`. */
+    case CSS_PROPERTY_TEXT_OVERFLOW:
         return spec;
     case CSS_PROPERTY_COLUMN_COUNT:
         return css_cv_column_count(el, spec);

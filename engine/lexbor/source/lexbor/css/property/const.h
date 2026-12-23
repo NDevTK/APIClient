@@ -2049,7 +2049,8 @@ typedef unsigned int lxb_css_text_orientation_type_t;
 
 enum {
     LXB_CSS_TEXT_OVERFLOW_CLIP     = LXB_CSS_VALUE_CLIP,
-    LXB_CSS_TEXT_OVERFLOW_ELLIPSIS = LXB_CSS_VALUE_ELLIPSIS
+    LXB_CSS_TEXT_OVERFLOW_ELLIPSIS = LXB_CSS_VALUE_ELLIPSIS,
+    LXB_CSS_TEXT_OVERFLOW__STRING  = LXB_CSS_VALUE__STRING
 };
 typedef unsigned int lxb_css_text_overflow_type_t;
 
