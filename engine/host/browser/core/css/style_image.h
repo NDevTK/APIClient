@@ -40,9 +40,12 @@ char *style_image_mask_key(const char *url);
 typedef enum { STYLE_IMAGE_LOADING, STYLE_IMAGE_FAILED, STYLE_IMAGE_LOADED } StyleImageState;
 StyleImageState style_image_state(JSContext *ctx, const char *url);
 
-/* Starts the fetch of each image the style of `el` and of its ::before and ::after names and the document has not asked for.
-   Nothing where `el` is not rendered. The style change event's walk calls it with the styles of `el`'s flat-tree ancestors
-   asked, inside its job and a running flow. False ("not yet") when a pseudo-element's style parked. */
+/* Starts the fetch of each image the style of `el`, of its ::before and ::after and of the parts of its scroll bars names and the
+   document has not asked for. Nothing where `el` is displayed as `none`; no ancestor of it is, which the style change event's walk
+   knows, whose job and running flow it is called in with the ancestors' styles asked. False ("not yet") when a pseudo-element's
+   style parked.
+   Named residual. Not covered: an image a bar's part has under `:hover` or `:active` alone. Next diff builds: its fetch as the
+   pointer comes to the part. Absence shows as: a part whose picture goes away under the pointer. */
 bool style_image_load_pending(lxb_dom_element_t *el);
 
 /* The image data (core/image/bitmap_image.h) of the resource at the absolute `url` in `ctx`'s document, owned, or

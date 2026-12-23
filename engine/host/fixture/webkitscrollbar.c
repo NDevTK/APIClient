@@ -1,4 +1,15 @@
 #include "test_forced_rows.h"
+#include "solver/engine.h"
+
+/* Whether the zone was shown a request for the image of a bar's part: it is a pending line and no record of the page's. */
+static int webkitscrollbar_asked(const char *name)
+{
+    char url[64];
+    const int n = snprintf(url, sizeof url, "https://x.test/api/wk/%s?v=1", name);
+
+    CHECK(n > 0 && (size_t)n < sizeof url, "a scroll bar image row's address did not fit its buffer");
+    return tf_seen_line(url, PENDING_PINNED_NO, NULL) || tf_seen_line(url, PENDING_PINNED_YES, NULL);
+}
 
 /* The rows of the `webkitscrollbar` document (fixture/webkitscrollbar.h), one a statement of the page's. */
 static void probes_webkitscrollbar(const char *js, Probe *tab, int *n) {
@@ -102,7 +113,7 @@ static void probes_webkitscrollbar(const char *js, Probe *tab, int *n) {
           ")%2Cinline" },
         { "s", "true%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Ctrue%2Cfalse%2Cfalse" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
+    static char name[COUNTOF(R)][64], addr[COUNTOF(R)][64], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -119,6 +130,20 @@ static void probes_webkitscrollbar(const char *js, Probe *tab, int *n) {
         rows[i] = (Probe){ name[i], t, "/api/wk/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
+    {
+        const char *why = NULL;
+        int fetched = 1;
+
+        fold_row(&fetched, &why, webkitscrollbar_asked("button") && webkitscrollbar_asked("thumb") && webkitscrollbar_asked("corner"),
+                 "an image of a bar's part Chrome asks for was not asked for");
+        fold_row(&fetched, &why, !webkitscrollbar_asked("none") && !webkitscrollbar_asked("hover"),
+                 "an image of a bar's part Chrome does not ask for was asked for");
+        {
+            const Probe image[] = { { "webkitscrollbar-images", fetched, "/api/wk/button", SESS_EXPLORE, why } };
+
+            probes_append(tab, n, image, (int)COUNTOF(image));
+        }
+    }
 }
 
 TF_ROWS(probes_webkitscrollbar);
