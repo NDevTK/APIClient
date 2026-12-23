@@ -73,22 +73,31 @@ void resize_observer_free(JSRuntime *rt);
 
 /* ---- §3.4's five algorithms, as the seam HTML's update-the-rendering step 16 drives ----------------------- */
 
+/* A walk over observations whose sizes are layout (core/layout/layout_job.h), which rests as a layout step does: the
+   observer (`o`) and the observation (`t`) it stands at, the job it owns and §3.4.5 step 2.2's entries so far (owned).
+   The update-the-rendering machine holds it, `start`ed, and `visit`s it from its own declaration. The gather and the
+   prepare below each return 0 when done, with the walk back at its start, or a step code the caller returns
+   unchanged, after which it calls again. The tree, the depth and the lists they stand on do not change while they
+   rest, since neither runs author code. */
+struct LayoutJob;
+typedef struct {
+    struct LayoutJob *job;
+    uint32_t o, t;
+    JSValue  entries;
+} ResizeObserverWalk;
+void resize_observer_walk_start(ResizeObserverWalk *w);
+void resize_observer_walk_visit(JSContext *ctx, ResizeObserverWalk *w, JSStepVisit *v);
+
 /* §3.4.1 "GATHER ACTIVE RESIZE OBSERVATIONS AT DEPTH" for `docctx`'s document — for each observer, clear its
  * [[activeTargets]] and [[skippedTargets]], then put each observation whose `isActive()` is true into one of
  * the two by comparing §3.4.7's depth for its target against `depth`.
- *
- * IT RUNS NO AUTHOR CODE, which is why it is a call and not a machine: every value it reads is a used length
- * core/layout computed, and its walk is over the page's observers rather than over the page's script. The
- * caller's loop is where the rest point is — step 16 re-enters style and layout between gathers, and a rest
- * inside one gather would leave half a frame's observations classified against a depth the next half no longer
- * agrees with.
  *
  * `depth` IS STEP 16's LOOP VARIABLE and is a signed count of nodes: the loop begins at 0 and each turn passes
  * the depth §3.4.5 returned, so an observation is active exactly while its target is DEEPER than everything
  * already broadcast this frame. That is the whole of the standard's resize-loop protection and it is a
  * NARROWING rather than a bound — an observation the loop skips is reported as a skipped observation and
  * §3.4.6 says so out loud, which is the opposite of a cap silently dropping work. */
-void resize_observer_gather(JSContext *docctx, int32_t depth);
+int resize_observer_gather(JSContext *docctx, JSStepHdr *hdr, ResizeObserverWalk *w, int32_t depth);
 
 /* §3.4.2 "HAS ACTIVE RESIZE OBSERVATIONS" and §3.4.3 "HAS SKIPPED RESIZE OBSERVATIONS" — step 16's two loop
  * conditions, asked of `docctx`'s document. They are TWO ENTRIES over one walk and not one predicate with a
@@ -114,7 +123,7 @@ bool resize_observer_has_skipped(JSContext *docctx);
  *                        many observers the loop will visit.
  *   `_broadcast_prepare` step 2.1 through step 2.4 for observer `i`: continue past an empty [[activeTargets]],
  *                        build the entries (§3.4.4 per observation), set each observation's lastReportedSizes,
- *                        and lower shallowestTargetDepth. Returns JS_UNDEFINED for step 2.1's "continue", and
+ *                        and lower shallowestTargetDepth. `*out` is JS_UNDEFINED for step 2.1's "continue", and
  *                        otherwise a three-member Array [callback, observer, entries] — the callback to
  *                        invoke, the `this` value and second argument step 2.4 names, and the first argument.
  *                        OWNED.
@@ -128,7 +137,8 @@ bool resize_observer_has_skipped(JSContext *docctx);
  * belongs to a later turn of step 16's loop, and it cannot broadcast on this one anyway because it has no
  * active targets yet. */
 uint32_t resize_observer_broadcast_begin(JSContext *docctx);
-JSValue  resize_observer_broadcast_prepare(JSContext *docctx, uint32_t i);
+int      resize_observer_broadcast_prepare(JSContext *docctx, JSStepHdr *hdr, ResizeObserverWalk *w, uint32_t i,
+                                           JSValue *out);
 void     resize_observer_broadcast_finish(JSContext *docctx, uint32_t i);
 double   resize_observer_broadcast_depth(JSContext *docctx);
 

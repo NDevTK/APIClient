@@ -9,6 +9,7 @@
 #include "lexbor/css/selectors/selectors.h"
 #include "lexbor/css/selectors/pseudo.h"
 #include "lexbor/css/selectors/pseudo_const.h"
+#include "lexbor/css/syntax/state.h"
 #include "check.h"
 
 
@@ -1093,6 +1094,15 @@ lxb_css_selectors_state_hash(lxb_css_parser_t *parser,
 
     selectors = parser->selectors;
 
+    /* Selectors 4 §17 "Grammar": an <id-selector> is a <hash-token> "whose value is an identifier", so `#1a` and `#-9` are
+       none. */
+    if (!lxb_css_syntax_state_starts_ident(lxb_css_syntax_token_base(token)->begin + 1,
+                                           lxb_css_syntax_token_base(token)->begin
+                                           + lxb_css_syntax_token_base(token)->length))
+    {
+        return lxb_css_parser_unexpected_status(parser);
+    }
+
     lxb_css_selectors_state_specificity_add(selectors, 1, 0, 0);
     lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
@@ -1151,10 +1161,27 @@ lxb_css_selectors_state_class(lxb_css_parser_t *parser,
     return lxb_css_parser_unexpected_status(parser);
 }
 
+/* The namespace a selector names without a declared prefix: "*" for any, "" for none. */
+static lxb_status_t
+lxb_css_selectors_state_ns_set(lxb_css_parser_t *parser,
+                               lxb_css_selector_t *selector, const char *ns)
+{
+    selector->ns.data = lexbor_mraw_alloc(parser->memory->mraw, 2);
+    if (selector->ns.data == NULL) {
+        return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
+    }
+
+    selector->ns.length = strlen(ns);
+    memcpy(selector->ns.data, ns, selector->ns.length + 1);
+
+    return LXB_STATUS_OK;
+}
+
 static lxb_status_t
 lxb_css_selectors_state_element_ns(lxb_css_parser_t *parser,
                                    const lxb_css_syntax_token_t *token)
 {
+    lxb_status_t status;
     lxb_css_selector_t *selector;
     lxb_css_selectors_t *selectors;
 
@@ -1175,7 +1202,22 @@ lxb_css_selectors_state_element_ns(lxb_css_parser_t *parser,
 
     if (lxb_css_syntax_token_delim_char(token) == '*') {
         lxb_css_syntax_parser_consume(parser);
-        return lxb_css_selectors_state_ns(parser, selector);
+        lxb_css_parser_token_status_m(parser, token);
+
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_DELIM
+            || lxb_css_syntax_token_delim_char(token) != '|')
+        {
+            return LXB_STATUS_OK;
+        }
+
+        status = lxb_css_selectors_state_ns_set(parser, selector, "*");
+    }
+    else {
+        status = lxb_css_selectors_state_ns_set(parser, selector, "");
+    }
+
+    if (status != LXB_STATUS_OK) {
+        return status;
     }
 
     lxb_css_syntax_parser_consume(parser);
@@ -1210,7 +1252,6 @@ lxb_css_selectors_state_element(lxb_css_parser_t *parser,
 static lxb_status_t
 lxb_css_selectors_state_attribute(lxb_css_parser_t *parser)
 {
-    lxb_char_t modifier;
     lxb_status_t status;
     lxb_css_selector_t *selector;
     lxb_css_selectors_t *selectors;
@@ -1224,7 +1265,20 @@ lxb_css_selectors_state_attribute(lxb_css_parser_t *parser)
 
     switch (token->type) {
         case LXB_CSS_SYNTAX_TOKEN_DELIM:
-            if (lxb_css_syntax_token_delim_char(token) != '|') {
+            /* `|name` is of no namespace, as `name` is, and `*|name` of any. */
+            if (lxb_css_syntax_token_delim_char(token) == '*') {
+                status = lxb_css_selectors_state_ns_set(parser, selector, "*");
+                if (status != LXB_STATUS_OK) {
+                    return status;
+                }
+
+                lxb_css_syntax_parser_consume(parser);
+                lxb_css_parser_token_status_m(parser, token);
+            }
+
+            if (token->type != LXB_CSS_SYNTAX_TOKEN_DELIM
+                || lxb_css_syntax_token_delim_char(token) != '|')
+            {
                 goto failed;
             }
 
@@ -1236,15 +1290,6 @@ lxb_css_selectors_state_attribute(lxb_css_parser_t *parser)
             }
 
             selector->type = LXB_CSS_SELECTOR_TYPE_ATTRIBUTE;
-
-            selector->ns.data = lexbor_mraw_alloc(parser->memory->mraw, 2);
-            if (selector->ns.data == NULL) {
-                return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-            }
-
-            selector->ns.data[0] = '*';
-            selector->ns.data[1] = '\0';
-            selector->ns.length = 1;
 
             lxb_css_selectors_state_string_dup_m(parser->selectors,
                                                  &selector->name);
@@ -1282,14 +1327,8 @@ lxb_css_selectors_state_attribute(lxb_css_parser_t *parser)
                 goto assignment;
             }
 
-            selector->ns = selector->name;
-            lexbor_str_clean_all(&selector->name);
-
-            lxb_css_selectors_state_string_dup_m(selectors, &selector->name);
-
-            lxb_css_syntax_parser_consume(parser);
-            lxb_css_parser_token_status_wo_ws_m(parser, token);
-            break;
+            /* A prefix nothing declares (lxb_css_selectors_state_ns). */
+            goto failed;
 
         default:
             goto failed;
@@ -1299,6 +1338,7 @@ lxb_css_selectors_state_attribute(lxb_css_parser_t *parser)
 
     switch (token->type) {
         case LXB_CSS_SYNTAX_TOKEN_RS_BRACKET:
+        case LXB_CSS_SYNTAX_TOKEN__END:
             goto done;
 
         case LXB_CSS_SYNTAX_TOKEN_DELIM:
@@ -1367,7 +1407,9 @@ string_or_ident:
     lxb_css_syntax_parser_consume(parser);
     lxb_css_parser_token_status_wo_ws_m(parser, token);
 
-    if (token->type == LXB_CSS_SYNTAX_TOKEN_RS_BRACKET) {
+    if (token->type == LXB_CSS_SYNTAX_TOKEN_RS_BRACKET
+        || token->type == LXB_CSS_SYNTAX_TOKEN__END)
+    {
         goto done;
     }
 
@@ -1375,32 +1417,31 @@ string_or_ident:
         goto failed;
     }
 
-    modifier = *lxb_css_syntax_token_string(token)->data;
-
-    switch (modifier) {
-        case 'i':
-            attribute->modifier = LXB_CSS_SELECTOR_MODIFIER_I;
-            break;
-
-        case 's':
-            attribute->modifier = LXB_CSS_SELECTOR_MODIFIER_S;
-            break;
-
-        default:
-            goto failed;
+    /* Selectors 4 §6.3 "Case-sensitivity" also has `s`, which makes the selector invalid in Chrome 159.0.8154.112. */
+    if (lxb_css_syntax_token_string(token)->length != 1
+        || (*lxb_css_syntax_token_string(token)->data | 0x20) != 'i')
+    {
+        goto failed;
     }
+
+    attribute->modifier = LXB_CSS_SELECTOR_MODIFIER_I;
 
     lxb_css_syntax_parser_consume(parser);
     lxb_css_parser_token_status_wo_ws_m(parser, token);
 
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_RS_BRACKET) {
+    if (token->type != LXB_CSS_SYNTAX_TOKEN_RS_BRACKET
+        && token->type != LXB_CSS_SYNTAX_TOKEN__END)
+    {
         goto failed;
     }
 
 done:
 
+    /* The end of the sheet closes the block (CSS Syntax 3 §5.4.8 "Consume a simple block"). */
     lxb_css_selectors_state_specificity_add(selectors, 0, 1, 0);
-    lxb_css_syntax_parser_consume(parser);
+    if (token->type != LXB_CSS_SYNTAX_TOKEN__END) {
+        lxb_css_syntax_parser_consume(parser);
+    }
 
     return LXB_STATUS_OK;
 
@@ -1409,6 +1450,11 @@ failed:
     return lxb_css_parser_unexpected_status(parser);
 }
 
+/* A type selector's `|` after an identifier, which is then a namespace prefix. css-namespaces-3 §2 "Declaring namespaces": one
+   that is not declared makes the selector invalid.
+   Named residual. Not covered: a prefix the sheet's `@namespace` declares. Next diff builds: the sheet's prefixes given to
+   the parser, and a namespace a selector carries by its name. Absence shows as: `svg|a {}` under `@namespace svg "..."` is
+   dropped as invalid. */
 static lxb_status_t
 lxb_css_selectors_state_ns(lxb_css_parser_t *parser,
                            lxb_css_selector_t *selector)
@@ -1420,8 +1466,7 @@ lxb_css_selectors_state_ns(lxb_css_parser_t *parser,
     if (token->type == LXB_CSS_SYNTAX_TOKEN_DELIM
         && lxb_css_syntax_token_delim_char(token) == '|')
     {
-        lxb_css_syntax_parser_consume(parser);
-        return lxb_css_selectors_state_ns_ident(parser, selector);
+        return lxb_css_parser_unexpected_status(parser);
     }
 
     return LXB_STATUS_OK;
@@ -1444,7 +1489,6 @@ lxb_css_selectors_state_ns_ident(lxb_css_parser_t *parser,
 
         selector->type = LXB_CSS_SELECTOR_TYPE_ELEMENT;
 
-        selector->ns = selector->name;
         lexbor_str_clean_all(&selector->name);
 
         status = lxb_css_syntax_token_string_dup(lxb_css_syntax_token_string(token),
@@ -1459,18 +1503,8 @@ lxb_css_selectors_state_ns_ident(lxb_css_parser_t *parser,
     {
         lxb_css_syntax_parser_consume(parser);
 
+        /* The name is the `*` lxb_css_selectors_state_element_ns wrote. */
         selector->type = LXB_CSS_SELECTOR_TYPE_ANY;
-
-        selector->ns = selector->name;
-
-        selector->name.data = lexbor_mraw_alloc(parser->memory->mraw, 2);
-        if (selector->name.data == NULL) {
-            return LXB_STATUS_ERROR_MEMORY_ALLOCATION;
-        }
-
-        selector->name.data[0] = '*';
-        selector->name.data[1] = '\0';
-        selector->name.length = 1;
 
         return LXB_STATUS_OK;
     }
@@ -1513,13 +1547,21 @@ lxb_css_selectors_state_pseudo_scope(const lxb_css_selector_t *selector)
     }
 }
 
+/* css-shadow-1 §3.2.4 "Selecting Slot-Assigned Content": a tree-abiding pseudo-element may follow ::slotted(), and no
+   pseudo-class. */
+static const lxb_css_selectors_pseudo_element_data_t lxb_css_selectors_state_pseudo_slotted = {
+    .sub = LXB_CSS_SELECTOR_SUB_SLOTTED
+};
+
 /* The table row of the pseudo-element `scope`, which pseudo_scope answered. */
 static const lxb_css_selectors_pseudo_element_data_t *
 lxb_css_selectors_state_pseudo_data(const lxb_css_selector_t *scope)
 {
-    DCHECK(scope->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT,
-           "a functional pseudo-element originated a selector, and none parses yet: give "
-           "lxb_css_selectors_pseudo_data_pseudo_element_function its follow and sub columns first");
+    if (scope->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION) {
+        DCHECK(scope->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_ELEMENT_FUNCTION_SLOTTED,
+               "a functional pseudo-element other than ::slotted() originated a selector: give it a row of its own");
+        return &lxb_css_selectors_state_pseudo_slotted;
+    }
 
     return lxb_css_selector_pseudo_element_by_id(scope->u.pseudo.type);
 }
@@ -1559,7 +1601,6 @@ lxb_css_selectors_state_pseudo_class(lxb_css_parser_t *parser,
                                      const lxb_css_syntax_token_t *token)
 {
     lxb_status_t status;
-    lxb_css_log_message_t *msg;
     lxb_css_selector_t *selector;
     lxb_css_selectors_t *selectors;
     const lxb_css_selectors_pseudo_data_t *pseudo;
@@ -1576,34 +1617,6 @@ lxb_css_selectors_state_pseudo_class(lxb_css_parser_t *parser,
                                                    selector->name.length);
     if (pseudo == NULL) {
         return lxb_css_parser_unexpected_status(parser);
-    }
-
-    switch (pseudo->id) {
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_CURRENT:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_DEFAULT:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FULLSCREEN:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUTURE:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_IN_RANGE:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_INVALID:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_LOCAL_LINK:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_OUT_OF_RANGE:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_PAST:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_TARGET_WITHIN:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_USER_INVALID:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_VALID:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_WARNING:
-            msg = lxb_css_log_not_supported(parser->log,
-                                            lxb_css_selectors_module_name,
-                                            (const char *) selector->name.data);
-            if (msg == NULL) {
-                return lxb_css_parser_memory_fail(parser);
-            }
-
-            return lxb_css_parser_unexpected_status(parser);
-
-        default:
-            break;
     }
 
     if (!lxb_css_selectors_state_pseudo_class_admitted(selector, pseudo->follow)) {
@@ -1625,6 +1638,7 @@ lxb_css_selectors_state_pseudo_class_function(lxb_css_parser_t *parser,
 {
     lxb_status_t status;
     lxb_css_selector_t *selector;
+    const lxb_css_selector_t *outer;
     lxb_css_selectors_t *selectors;
     lxb_css_log_message_t *msg;
     lxb_css_syntax_rule_t *rule;
@@ -1644,8 +1658,6 @@ lxb_css_selectors_state_pseudo_class_function(lxb_css_parser_t *parser,
     }
 
     switch (func->id) {
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_DIR:
-        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_COL:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_LAST_COL:
             msg = lxb_css_log_not_supported(parser->log,
@@ -1657,9 +1669,27 @@ lxb_css_selectors_state_pseudo_class_function(lxb_css_parser_t *parser,
 
             return lxb_css_parser_unexpected_status(parser);
 
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HOST_CONTEXT:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_DIR:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_LANG:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_CHILD:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_LAST_CHILD:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_LAST_OF_TYPE:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_OF_TYPE:
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION__WEBKIT_ANY:
             lxb_css_selectors_state_specificity_add(selectors, 0, 1, 0);
+            break;
+
+        case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HAS:
+            /* Selectors 4 §4.5: ":has() is not valid within :has()". */
+            for (outer = selector->list->parent; outer != NULL; outer = outer->list->parent) {
+                if (outer->type == LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS_FUNCTION
+                    && outer->u.pseudo.type == LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_HAS)
+                {
+                    return lxb_css_parser_unexpected_status(parser);
+                }
+            }
             break;
 
         default:
@@ -1757,6 +1787,7 @@ lxb_css_selectors_state_pseudo_element_function(lxb_css_parser_t *parser,
 
     selectors = parser->selectors;
 
+    lxb_css_selectors_state_specificity_add(selectors, 0, 0, 1);
     lxb_css_selectors_state_append(parser, selectors, selector);
     selector->type = LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT_FUNCTION;
 
@@ -1764,7 +1795,9 @@ lxb_css_selectors_state_pseudo_element_function(lxb_css_parser_t *parser,
 
     func = lxb_css_selector_pseudo_element_function_by_name(selector->name.data,
                                                             selector->name.length);
-    if (func == NULL) {
+    if (func == NULL || selector->list->parent != NULL
+        || lxb_css_selectors_state_pseudo_scope(selector) != NULL)
+    {
         return lxb_css_parser_unexpected_status(parser);
     }
 
@@ -1852,6 +1885,60 @@ empty:
     (void) lxb_css_log_format(parser->log, LXB_CSS_LOG_SYNTAX_ERROR,
                               "%s. Pseudo function can't be empty: %S()",
                               lxb_css_selectors_module_name, &selector->name);
+
+    lxb_css_selector_remove(selector);
+    lxb_css_selector_destroy(selector);
+
+    lxb_css_parser_failed_set_by_id(parser, -1, true);
+    selectors->err_in_function = true;
+
+    return LXB_STATUS_OK;
+}
+
+/* The end of `:-webkit-any()`, which weighs as one class whatever it lists (Chrome 159.0.8154.112). */
+lxb_status_t
+lxb_css_selectors_state_function_any(lxb_css_parser_t *parser,
+                                     const lxb_css_syntax_token_t *token,
+                                     void *ctx, bool failed)
+{
+    if (parser->selectors->list_last != NULL && parser->selectors->list_last != ctx) {
+        parser->selectors->list_last->specificity = 0;
+    }
+
+    return lxb_css_selectors_state_function_end(parser, token, ctx, failed);
+}
+
+/* The end of a function whose argument is a <compound-selector>: a list, or a selector with a combinator, is invalid. */
+lxb_status_t
+lxb_css_selectors_state_function_compound(lxb_css_parser_t *parser,
+                                          const lxb_css_syntax_token_t *token,
+                                          void *ctx, bool failed)
+{
+    bool compound = true;
+    lxb_css_selector_t *selector;
+    const lxb_css_selector_t *part;
+    const lxb_css_selector_list_t *arg;
+    lxb_css_selectors_t *selectors = parser->selectors;
+    lxb_status_t status = lxb_css_selectors_state_function_end(parser, token, ctx, failed);
+
+    if (status != LXB_STATUS_OK || selectors->err_in_function || selectors->list_last == NULL) {
+        return status;
+    }
+
+    selector = selectors->list_last->last;
+    arg = selector != NULL ? selector->u.pseudo.data : NULL;
+
+    if (arg == NULL) {
+        return LXB_STATUS_OK;
+    }
+
+    for (part = arg->first->next; part != NULL; part = part->next) {
+        compound = compound && part->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE;
+    }
+
+    if (compound && arg->next == NULL) {
+        return LXB_STATUS_OK;
+    }
 
     lxb_css_selector_remove(selector);
     lxb_css_selector_destroy(selector);
@@ -2117,6 +2204,7 @@ lxb_css_selectors_state_function_error(lxb_css_parser_t *parser,
     selectors->err_in_function = false;
 
     if (cy) {
+        selectors->dropped = true;
         lxb_css_selector_list_selectors_remove(selectors, list);
         lxb_css_selector_list_destroy(list);
 

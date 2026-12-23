@@ -12,7 +12,9 @@
 #include "core/editing/page_place.h"
 #include "core/editing/text_boundary.h"
 #include "core/html/html_form.h"
+#include "core/dom/pseudo_element.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/box_tree.h"
 #include "core/layout/flow_position.h"
 #include "core/layout/line_box.h"
 #include "core/layout/replaced_element.h"
@@ -132,7 +134,10 @@ static bool text_with_characters_ask(lxb_dom_node_t *n, const lxb_dom_node_t *ro
 
 /* ---- the place at a point ------------------------------------------------------------------------------------ */
 
-/* The place on the lines of `v`, characters of `block`, nearest to the client point; `*over` the Text node it is on. */
+/* The place on the lines of `v`, characters of `block`, nearest to the client point; `*over` the Text node it is on.
+   Named residual. Not covered: a replaced or inline-block box on the line, which line_box_characters_ask does not report. Next
+   diff builds: those boxes among the characters, each with a place before and one after it. Absence shows as: a press to the
+   right of a line that ends with an image putting the caret before the image. */
 static bool place_on_lines_ask(lxb_dom_element_t *block, const LineBoxCharacter *v, size_t n, double cx, double cy,
                                PagePlace *out, const lxb_dom_node_t **over)
 {
@@ -175,46 +180,61 @@ static bool in_flow_box(lxb_dom_element_t *el)
            !css_computed_keyword_is(el, "position", CSS_KEYWORD_FIXED);
 }
 
-/* The child of `el` the point is on or next to, as LayoutBlock::PositionForPoint takes it: the first whose bottom is below
-   it, else the last, boxes without a height left out. A Text child stands for its line. */
+/* How far below the client point the lines the characters of `text` are on end; false for "not yet". */
+static bool lines_bottom_ask(const lxb_dom_node_t *text, double cx, double cy, double *bottom, bool *any)
+{
+    lxb_dom_element_t *block;
+    LineBoxCharacter *v;
+    FlowPoint o;
+    CssPx p[2];
+    size_t n;
+
+    if (!characters_ask(text, &block, &v, &n)) return false;
+    *any = n > 0;
+    if (n == 0) return true;
+    *bottom = v[n - 1].bottom.px;
+    layout_job_scratch_free(v);
+    if (!element_view_layout_point_ask(block) || !flow_content_origin_ask(block, &o)) return false;
+    element_view_layout_point_px(block, css_px(cx), css_px(cy), p);
+    *bottom += o.y.px - element_scroll_position(block, true) - p[1].px;
+    return true;
+}
+
+/* The box in `el` the point is on or next to, as LayoutBlock::PositionForPoint takes it: the first whose bottom is below
+   it, else the last, boxes without a height left out. An inline box is on the lines of its text, which stands for it, as a
+   Text node does. */
 static bool child_at_ask(lxb_dom_element_t *el, double cx, double cy, lxb_dom_node_t **out)
 {
-    lxb_dom_node_t *c;
-
     *out = NULL;
-    for (c = flat_tree_first_child(lxb_dom_interface_node(el)); c != NULL; c = flat_tree_next_sibling(c)) {
-        double bottom;
+    if (!box_tree_children_style_ask(el)) return false;
+    for (BoxTreeChild m = box_tree_first_child(el); box_tree_child_exists(m); m = box_tree_next_sibling(el, m)) {
+        lxb_dom_node_t *c = m.node;
+        double bottom = 0;
+        bool any = false;
 
+        if (box_tree_child_is_generated(m)) continue;
         if (c->type == LXB_DOM_NODE_TYPE_TEXT || is_break(c)) {
-            lxb_dom_element_t *block;
-            LineBoxCharacter *v;
-            FlowPoint o;
-            CssPx p[2];
-            size_t n;
-
-            if (!characters_ask(c, &block, &v, &n)) return false;
-            if (n == 0) continue;
-            bottom = v[n - 1].bottom.px;
-            layout_job_scratch_free(v);
-            if (!element_view_layout_point_ask(block) || !flow_content_origin_ask(block, &o)) return false;
-            element_view_layout_point_px(block, css_px(cx), css_px(cy), p);
-            bottom += o.y.px - element_scroll_position(block, true) - p[1].px;
-        } else if (c->type == LXB_DOM_NODE_TYPE_ELEMENT) {
+            if (!lines_bottom_ask(c, cx, cy, &bottom, &any)) return false;
+        } else if (c->type == LXB_DOM_NODE_TYPE_ELEMENT && pseudo_element_from(lxb_dom_interface_element(c)) == NULL) {
             lxb_dom_element_t *e = lxb_dom_interface_element(c);
             FlowPoint o;
             CssPx p[2], h;
 
             if (!element_view_box_tests_ask(c)) return false;
             if (!element_view_has_box(c) || !in_flow_box(e)) continue;
-            if (!element_view_layout_point_ask(e) || !flow_border_box_origin_ask(e, &o) ||
-                !used_value_border_edge_ask(e, true, &h))
-                return false;
-            if (h.px <= 0) continue;
-            element_view_layout_point_px(e, css_px(cx), css_px(cy), p);
-            bottom = o.y.px + h.px - p[1].px;
-        } else {
-            continue;
+            if (css_display_spells(css_computed_display(e), CSS_KEYWORD_INLINE) && !replaced_element_of(e).replaced) {
+                if (!text_with_characters_ask(next_text(c, c, true), c, true, &c)) return false;
+                if (c != NULL && !lines_bottom_ask(c, cx, cy, &bottom, &any)) return false;
+            } else {
+                if (!element_view_layout_point_ask(e) || !flow_border_box_origin_ask(e, &o) ||
+                    !used_value_border_edge_ask(e, true, &h))
+                    return false;
+                any = h.px > 0;
+                element_view_layout_point_px(e, css_px(cx), css_px(cy), p);
+                bottom = o.y.px + h.px - p[1].px;
+            }
         }
+        if (!any) continue;
         *out = c;
         if (bottom > 0) return true;
     }

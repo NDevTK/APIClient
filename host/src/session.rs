@@ -320,6 +320,10 @@ impl Load {
 /// mode `navigate`, credentials `include`, its referrer that document, and a body only for §7.4.5 step 6's POST
 /// resource; `marks` are the notice's provenance, drive mark and witness mark, `role` the asking instance's,
 /// and `not_before` when real time reaches the notice's clock.
+/// Named residual. Not covered: the address `client`'s document has now, where the zone's record of it is of the document
+/// seated before it or of its address before history.pushState(). Next diff states the referrer source on
+/// navigable_notice.h's create and provision records, as `document.fetch` does. Absence shows as: a cross-origin frame's
+/// request under `unsafe-url` naming the page's earlier address.
 fn navigation_request(
     address: &str,
     destination: &str,
@@ -1526,9 +1530,9 @@ impl PageView {
             can_forward: self.history.can_go_forward(),
             editing: None,
             panel_open: self.shown.panel_open,
-            records: self.shown.records,
+            solver: self.shown.solver,
+            found: self.shown.found,
             findings: self.shown.findings,
-            gaps: self.shown.gaps,
             menu: None,
         };
         self.show_state();
@@ -2542,9 +2546,9 @@ impl Session {
                 can_forward: false,
                 editing: None,
                 panel_open: false,
-                records: 0,
+                solver: Solver::Running,
+                found: 0,
                 findings: 0,
-                gaps: 0,
                 menu: None,
             },
             history: NavigationController::new(),
@@ -3494,10 +3498,14 @@ impl Session {
         let api = v.panel.api.fold(feed) || moved;
         // One that rests until something new reaches it has run what it could.
         let mut solvers = self.instances.iter().filter(|x| !x.observed).peekable();
+        let gone = self.instances.iter().filter(|x| !x.observed);
+        let mut gone = gone.map(|x| x.state == State::Gone).peekable();
         let solver = if !self.waiting_trunks.is_empty() {
             Solver::Waiting
         } else if solvers.peek().is_none() || solvers.any(|x| x.state == State::Running) {
             Solver::Running
+        } else if gone.peek().is_some() && gone.all(|g| g) {
+            Solver::Stopped
         } else {
             Solver::Done
         };
@@ -3505,10 +3513,10 @@ impl Session {
         if api || refused || gaps || findings || turned {
             let findings = v.panel.findings.count(Section::Proven).0;
             let requests = v.panel.api.count(Section::Requests).0;
-            let records = requests + v.panel.api.count(Section::EntryPoints).0 + findings;
-            let counts = (records, findings, v.panel.gaps.count().0);
-            if counts != (v.shown.records, v.shown.findings, v.shown.gaps) {
-                (v.shown.records, v.shown.findings, v.shown.gaps) = counts;
+            let found = requests + v.panel.api.count(Section::EntryPoints).0;
+            let state = (solver, found, findings);
+            if state != (v.shown.solver, v.shown.found, v.shown.findings) {
+                (v.shown.solver, v.shown.found, v.shown.findings) = state;
                 v.show_state();
             }
             v.panel.show(feed, &self.zone, &self.speakers);

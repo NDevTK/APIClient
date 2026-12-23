@@ -1,5 +1,5 @@
 /* THE NESTED GRID DOCUMENTS: css-grid-1 §11.3 "Track Sizing Algorithm" of grid containers nested through
-   shrink-to-fit atomic inlines, two levels (`gridnest2`) and four (`gridnest4`). Two of test_forced.c's
+   shrink-to-fit atomic inlines, two levels (`gridnest2`), four (`gridnest4`) and eight (`gridnest8`). Three of test_forced.c's
    exploring documents (its TF_DOCS table). Each level is a grid with one `auto` column holding one item, which
    holds an `inline-block` holding the next level; the innermost `inline-block` holds a 10px square. The
    outermost grid is 200px wide, so §11.8 "Stretch auto Tracks" makes its column 200px, and the `inline-block`
@@ -31,6 +31,16 @@
 
 static const char HTML_GRIDNEST2[] = GN_DOC("gridnest2", GN_OPEN, GN_CLOSE);
 static const char HTML_GRIDNEST4[] = GN_DOC("gridnest4", GN_OPEN GN_OPEN GN_OPEN, GN_CLOSE GN_CLOSE GN_CLOSE);
+
+/* `gridnest8` is the same nest eight levels deep. Each level's rows are sized with its items laid out in the context of
+   every row sizing around it, of which there are 2^8, and its columns and intrinsic sizes read nothing those decide,
+   so one job answers these once and not once a context. */
+#define GN_OPEN2 GN_OPEN GN_OPEN
+#define GN_CLOSE2 GN_CLOSE GN_CLOSE
+static const char HTML_GRIDNEST8[] =
+    GN_DOC("gridnest8", GN_OPEN2 GN_OPEN2 GN_OPEN2 GN_OPEN, GN_CLOSE2 GN_CLOSE2 GN_CLOSE2 GN_CLOSE);
+#undef GN_OPEN2
+#undef GN_CLOSE2
 
 /* `gridrun` nests a grid in a grid's item over one text run of 1024 words, longer than one activation's line
    items, so its css-sizing-3 §5.1 measurement rests. The outer grid's columns ask it, and its row sizing lays

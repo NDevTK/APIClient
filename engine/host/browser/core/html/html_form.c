@@ -876,6 +876,11 @@ void html_form_clear_user_validity(JSContext *ctx, JSValueConst wrap)
         node_internal_slot_clear(ctx, n, SLOT_USER_VALIDITY);
 }
 
+bool html_form_user_validity(const lxb_dom_node_t *n)
+{
+    return !JS_IsUninitialized(node_internal_slot(n, SLOT_USER_VALIDITY));
+}
+
 /* §4.10.2's resettable elements: "input, output, select, textarea, form-associated custom elements". */
 static bool form_is_resettable(JSContext *ctx, JSValueConst wrap)
 {
@@ -3122,7 +3127,7 @@ bool html_element_actually_disabled(JSContext *realm, lxb_dom_node_t *n, bool *k
    Telephone, URL, Email, Password, Date, Month, Week, Time, Local Date and Time and Number, and in no other.
    Hidden, Range, Color, Checkbox, Radio Button, File Upload and the four button states do not have it, so a
    `readonly` written on one of those is an attribute with no meaning rather than one that immobilises it. */
-static bool input_readonly_applies(HtmlInputState st)
+bool html_form_readonly_applies(HtmlInputState st)
 {
     switch (st) {
     case INPUT_STATE_TEXT: case INPUT_STATE_SEARCH: case INPUT_STATE_TEL: case INPUT_STATE_URL:
@@ -3145,7 +3150,7 @@ bool html_form_input_is_mutable(JSContext *ctx, JSValueConst wrap)
            "has none at all), and answering it from this one would be that section's algorithm in the wrong "
            "file");
     if (html_form_control_is_disabled(ctx, wrap)) return false;
-    return !(input_readonly_applies(st) && has_attr(lxb_dom_interface_element(n), "readonly"));
+    return !(html_form_readonly_applies(st) && has_attr(lxb_dom_interface_element(n), "readonly"));
 }
 
 bool html_form_textarea_is_mutable(JSContext *ctx, JSValueConst wrap)

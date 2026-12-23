@@ -2379,6 +2379,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inlineflex.h"
 #include "fixture/clientextent.h"
 #include "fixture/paintrest.h"
+#include "fixture/observerrest.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2571,6 +2572,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/mouseselect.h"
 #include "fixture/clipboardkeys.h"
 #include "fixture/undokeys.h"
+#include "fixture/pagepress.h"
 #include "fixture/pageselect.h"
 #include "fixture/richkeys.h"
 #include "fixture/selectionmodify.h"
@@ -2579,6 +2581,12 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/listmarker.h"
 #include "fixture/listimage.h"
 #include "fixture/ruleset.h"
+#include "fixture/selectoredge.h"
+#include "fixture/controlstate.h"
+#include "fixture/familyvar.h"
+#include "fixture/fragmenttarget.h"
+#include "fixture/shadowcascade.h"
+#include "fixture/adoptedsheets.h"
 #include "fixture/groupedreplaced.h"
 #include "fixture/primarykeys.h"
 #include "fixture/personwheel.h"
@@ -3226,6 +3234,7 @@ TF_DOCS[] = {
     { "inlineflex", HTML_INLINEFLEX },
     { "clientextent", HTML_CLIENTEXTENT },
     { "paintrest", HTML_PAINTREST },
+    { "observerrest", HTML_OBSERVERREST },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3265,6 +3274,7 @@ TF_DOCS[] = {
     { "linecrossrest", HTML_LINECROSSREST },
     { "gridnest2", HTML_GRIDNEST2 },
     { "gridnest4", HTML_GRIDNEST4 },
+    { "gridnest8", HTML_GRIDNEST8 },
     { "gridrun", HTML_GRIDRUN },
     { "inlineboxstatic", HTML_INLINEBOXSTATIC },
     { "shadowfloats", HTML_SHADOWFLOATS },
@@ -3426,6 +3436,7 @@ TF_DOCS[] = {
     { "mouseselect", HTML_MOUSESELECT },
     { "clipboardkeys", HTML_CLIPBOARDKEYS },
     { "undokeys", HTML_UNDOKEYS },
+    { "pagepress", HTML_PAGEPRESS },
     { "pageselect", HTML_PAGESELECT },
     { "richkeys", HTML_RICHKEYS },
     { "selectionmodify", HTML_SELECTIONMODIFY },
@@ -3434,6 +3445,13 @@ TF_DOCS[] = {
     { "listmarker", HTML_LISTMARKER },
     { "listimage", HTML_LISTIMAGE },
     { "ruleset", HTML_RULESET },
+    { "selectoredge", HTML_SELECTOREDGE },
+    { "controlstate", HTML_CONTROLSTATE },
+    { "familyvar", HTML_FAMILYVAR },
+    { "fragmenttarget", HTML_FRAGMENTTARGET },
+    { "shadowcascade", HTML_SHADOWCASCADE },
+    { "adoptedsheets", HTML_ADOPTEDSHEETS },
+    { "adoptedfork", HTML_ADOPTEDFORK },
     { "groupedreplaced", HTML_GROUPEDREPLACED },
     { "primarykeys", HTML_PRIMARYKEYS },
     { "personwheel", HTML_PERSONWHEEL },
@@ -8387,8 +8405,8 @@ static int hostreq_answer_all(JSContext *ctx)
                     "Promise.reject(1); hostRead('rj');"
                     "</script></body></html>";
                 /* `document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>
-                   <referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — the
-                   address is the remainder, past the eleventh tab. This fixture reads the fields before it nowhere: it stands in
+                   <referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — the
+                   address is the remainder, past the twelfth tab. This fixture reads the fields before it nowhere: it stands in
                    for a trusted zone's network and has no session to spend. Skipping them is not optional —
                    the response-URL write below would make a glued token part of that Document's ORIGIN. */
                 const char *doc_end = memchr(tab + 1 + 15, '\t', (size_t)(end - (tab + 1 + 15)));
@@ -8402,7 +8420,8 @@ static int hostreq_answer_all(JSContext *ctx)
                                                : NULL;
                 const char *rp_end = dest_end ? memchr(dest_end + 1, '\t', (size_t)(end - (dest_end + 1)))
                                               : NULL;
-                const char *meth_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
+                const char *ref_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
+                const char *meth_end = ref_end ? memchr(ref_end + 1, '\t', (size_t)(end - (ref_end + 1))) : NULL;
                 const char *ct_end = meth_end ? memchr(meth_end + 1, '\t', (size_t)(end - (meth_end + 1))) : NULL;
                 const char *body_end = ct_end ? memchr(ct_end + 1, '\t', (size_t)(end - (ct_end + 1))) : NULL;
                 const char *redir_end = body_end ? memchr(body_end + 1, '\t', (size_t)(end - (body_end + 1))) : NULL;
@@ -8410,9 +8429,9 @@ static int hostreq_answer_all(JSContext *ctx)
 
                 DCHECK(redir_end != NULL && asked < end,
                        "a document.fetch request carried no address after its document, provenance, two marks, "
-                       "destination, referrer policy, method, content-type and body — the load job writes "
+                       "destination, referrer policy, referrer, method, content-type and body — the load job writes "
                        "`document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination>"
-                       "<TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` "
+                       "<TAB><referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` "
                        "(core/frame/navigable.c), so a missing tab or an empty tail is that record's two ends "
                        "disagreeing rather than a page navigating to nothing");
                 if ((size_t)(end - asked) >= sizeof FIXTURE_CROSS_SITE - 1 &&

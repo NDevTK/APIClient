@@ -1282,6 +1282,12 @@ static void viewport_install(JSContext *ctx)
     JS_FreeValue(ctx, global);
 }
 
+JSValue viewport_scroll_function(JSContext *ctx)
+{
+    DCHECK(g_id_scroll >= 0, "the viewport's scroll was asked for before viewport_init declared it");
+    return idl_step_function(ctx, "scroll", g_id_scroll);
+}
+
 void viewport_init(JSContext *ctx)
 {
     DCHECK(g_resize_slot == JS_INVALID_CLASS_ID, "viewport_init ran twice — the §13.1 record's slot is declared once per AGENT");

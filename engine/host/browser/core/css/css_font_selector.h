@@ -85,4 +85,9 @@ typedef struct {
    small letters asked for when the text is first laid out and not at the frame. */
 bool css_font_selector_load_text(lxb_dom_element_t *el, CssFontTextPlace *place);
 
+/* Whether a font of the format, or needing the technology, of this name can be used: `format()` and `tech()` in a `src`, and
+   css-conditional-5 §2's `font-format()` and `font-tech()`. */
+bool css_font_selector_format_supported(const char *format);
+bool css_font_selector_tech_supported(const char *tech);
+
 #endif

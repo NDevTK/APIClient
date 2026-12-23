@@ -1180,6 +1180,18 @@ struct GridAxisAnswer {
     const size_t             *start, *span;
 };
 
+bool grid_axis_answer_same(const struct GridAxisAnswer *a, const struct GridAxisAnswer *b)
+{
+    size_t i;
+
+    if (a->ntracks != b->ntracks || a->nitems != b->nitems || !layout_example_same(a->sum, b->sum)) return false;
+    for (i = 0; i < a->ntracks; i++)
+        if (!layout_example_same(a->base[i], b->base[i]) || !layout_example_same(a->offset[i], b->offset[i])) return false;
+    for (i = 0; i < a->nitems; i++)
+        if (a->items[i] != b->items[i] || a->start[i] != b->start[i] || a->span[i] != b->span[i]) return false;
+    return true;
+}
+
 /* The question's parameter: the axis, the constraint and whether the grid is sized as if empty, never zero. */
 static unsigned gt_code(bool vertical, GridSizingConstraint constraint, bool as_if_empty)
 {

@@ -218,6 +218,8 @@ typedef enum {
     INPUT_STATE_RESET, INPUT_STATE_BUTTON,
 } HtmlInputState;
 HtmlInputState html_form_input_state(const lxb_dom_node_t *n);
+/* Whether the `readonly` attribute applies to an input in state `st`. */
+bool html_form_readonly_applies(HtmlInputState st);
 
 /* §4.10.5.1's `type` AS §2.3.3 DEFINES IT, exported for the consumer that needs the DEFINITION rather than this
    element's state: §2.6.1's `input.type` is a limited-to-only-known-values reflection, so it must hand back the
@@ -284,6 +286,7 @@ JSValue html_form_resettable_controls(JSContext *ctx, JSValueConst form);
 void html_form_set_user_validity(JSContext *ctx, JSValueConst wrap);
 /* §4.10.18.1's user validity to false, as each reset algorithm does first. */
 void html_form_clear_user_validity(JSContext *ctx, JSValueConst wrap);
+bool html_form_user_validity(const lxb_dom_node_t *n);
 
 /* §4.10.22.4 STEP 5'S BRANCH CHAIN, AS THE ONE QUESTION IT IS. The chain asks a mixture of tag and `type`-state
    questions, and every one of them is a Lexbor read — so the classification happens HERE, where §4.10's element

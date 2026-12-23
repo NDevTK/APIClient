@@ -15,6 +15,7 @@
 #include "core/events/hash_change_event.h"
 #include "core/events/pop_state_event.h"
 #include "core/fetch/fetch.h"   /* Referrer Policy §3's policies, for §7.4.1.2's request referrer policy */
+#include "core/frame/fragment_scroll.h"
 #include "core/frame/document_abort.h"   /* the descendant navigables this agent holds */
 #include "core/frame/navigable.h"
 #include "core/frame/navigation.h"
@@ -1294,7 +1295,13 @@ static int sh_apply_history_step_finish(JSContext *ctx, JSStepHdr *hdr, SessionH
     STEP_ARM(SH_APPLY_POPSTATE);
     STEP_ARM(SH_APPLY_RESTORE_OPEN);
     STEP_ARM(SH_APPLY_RESTORE_AREA);
-    return sh_update_document_for_history_step(ctx, hdr, a, in, out_cb, out_argc);
+    {
+        int r = sh_update_document_for_history_step(ctx, hdr, a, in, out_cb, out_argc);
+
+        /* Chrome 159.0.8154.112 also gives the document the target element of the entry's fragment, and moves no focus. */
+        if (r == 0 && !a->update_only) fragment_scroll_traversed(ctx);
+        return r;
+    }
 }
 
 /* §7.4.6.1's APPLY THE PUSH/REPLACE HISTORY STEP: "return the result of applying the history step step to
@@ -2121,29 +2128,10 @@ int session_history_fragment_nav_run(JSContext *ctx, JSStepHdr *hdr, SessionHist
     return JS_STEP_YIELD;
 
     STEP_ARM(SHFRAG_TAIL);
-    JS_FreeValue(ctx, in);
-    /* STEP 15: "Scroll to the fragment given navigable's active document" — §7.4.6.4 "Scrolling to a
-       fragment", which is more than a scroll: it sets the Document's TARGET ELEMENT (the `:target`
-       pseudo-class), runs the ancestor revealing algorithm, runs the FOCUSING STEPS for that element and moves
-       the sequential focus navigation starting point. Only ONE of those four is a scroll.
-       WHICH IS WHY THE ASSERTION IS OVER THE TARGET ELEMENT AND NOT OVER `scrollTo`. This asked
-       `realm_awaits(ctx, "scrollTo", …)`, a name on the global standing in for the state §7.4.6.4 writes, and
-       that proxy was wrong in both directions: installing CSSOM VIEW §4's `scrollTo` on the Window fires it
-       while nothing here can set a target element, and the three non-scrolling effects above are buildable
-       with no scrolling box at all — so the day one of them lands, the probe would have stayed silent.
-       core/dom/document.h owns the field and answers it; this is the one site that would write it. */
-    DCHECK(document_target_element(ctx) == NULL,
-           "HTML §7.4.2.3.3 \"Fragment navigations\" step 15 — \"Scroll to the fragment given navigable's "
-           "active document\" — is unwritten while a Document can now hold a TARGET ELEMENT. §7.4.6.4 "
-           "\"Scrolling to a fragment\" is four observable things and not one: it sets the Document's target "
-           "element from its INDICATED PART (\"the one that its URL's fragment identifies, or null if the "
-           "fragment does not identify anything\", which is what `:target` selects and what §6.6.7's flush "
-           "autofocus candidates step 4 and step 5.8 read — core/html/autofocus.c reads the same field), runs "
-           "the ancestor revealing algorithm, runs §6.6.4 \"Processing model\"'s focusing steps for that "
-           "element with the Document's viewport as the fallback target, and moves the sequential focus "
-           "navigation starting point. Write §7.4.6.4 with its select-the-indicated-part and "
-           "find-a-potential-indicated-element "
-           "sub-algorithms, give the Document the field core/dom/document.h derives, and call it here");
+    /* Step 15: "Scroll to the fragment given navigable's active document". The popstate fire's request is over, so its cursor
+       and buffer carry this one. */
+    r = fragment_scroll_run(ctx, &w->apply.fire_phase, STEP_CB(w->apply.fire_cb), in, out_cb, out_argc);
+    if (r != 0) return r;
     /* STEPS 16-17: "let traversable be navigable's TRAVERSABLE NAVIGABLE. Append the following session history
        SYNCHRONOUS NAVIGATION STEPS involving navigable to traversable: finalize a same-document navigation …;
        invoke WebDriver BiDi fragment navigated …". The finalize is what gives the entry its STEP and its place

@@ -85,6 +85,7 @@ typedef struct CssStyleSheetData {
        create a constructed CSSStyleSheet, and never again: no member of either interface sets or clears it, so
        it does not have to time-travel independently of the record a write captures. */
     bool    constructed;
+    JSValue constructor_document;   /* §6.1's of a constructed sheet, else JS_NULL (OWNED) */
     bool    origin_clean;        /* §6.1 "origin-clean flag", specified when created and never changed */
 } CssStyleSheetData;
 
@@ -92,6 +93,7 @@ static JSClassID g_sheet_class;
 static JSClassID g_stylesheet_proto_slot = JS_INVALID_CLASS_ID;   /* StyleSheet.prototype, per realm */
 static int       g_id_set_disabled = -1, g_id_insert_rule = -1, g_id_delete_rule = -1;
 static int       g_id_replace_sync = -1;         /* §6.1.2's `undefined replaceSync(USVString text)` */
+static int       g_id_replace = -1;              /* §6.1.2's `Promise<CSSStyleSheet> replace(USVString text)` */
 /* CSSOM §6.1.2.1 Deprecated CSSStyleSheet members' two OPERATIONS. `rules` is not here because it is not a
    declaration of its own: §6.1.2.1 states it over `cssRules`, so it is that getter installed under a second
    name. `removeRule` IS here and shares SD_DECL with `deleteRule` — see the declaration for why one machine. */
@@ -108,6 +110,7 @@ static const uint16_t SHEET_VALS[] = {
     (uint16_t)offsetof(CssStyleSheetData, rules),
     (uint16_t)offsetof(CssStyleSheetData, rule_list),
     (uint16_t)offsetof(CssStyleSheetData, media),
+    (uint16_t)offsetof(CssStyleSheetData, constructor_document),
 };
 /* The two flags are the record's only plain bytes, so a rebuilt record is valid when each is a bool. */
 static bool sheet_record_valid(const void *rec)
@@ -128,7 +131,7 @@ static void *sheet_at(JSValueConst owner, uint32_t place)
     return place == 1 ? JS_GetOpaque(owner, g_sheet_class) : NULL;
 }
 static const CowRecordCross SHEET_CROSS = { "css style sheet", sheet_place, .at = sheet_at };
-static const CowRecord SHEET_REC = { .size = sizeof(CssStyleSheetData), .val_off = SHEET_VALS, .n_val = 8,
+static const CowRecord SHEET_REC = { .size = sizeof(CssStyleSheetData), .val_off = SHEET_VALS, .n_val = 9,
                                      .valid = sheet_record_valid, .allocator = &c_record_allocator,
                                      .host = &SHEET_CROSS };
 
@@ -180,8 +183,26 @@ CssSheetContent css_style_sheet_content_digest(CssSheetContent before, const cha
     return out;
 }
 
+/* The constructor document of a constructed sheet. */
+static lxb_dom_document_t *css_style_sheet_constructed_in(const CssStyleSheetData *s)
+{
+    lxb_dom_node_t *n = node_of(s->constructor_document);
+
+    DCHECK(n != NULL && n->type == LXB_DOM_NODE_TYPE_DOCUMENT, "a constructed style sheet has no constructor document");
+    return lxb_dom_interface_document(n);
+}
+
+lxb_dom_document_t *css_style_sheet_constructor_document(JSValueConst sheet)
+{
+    const CssStyleSheetData *s = sheet_of(sheet);
+
+    DCHECK(s != NULL && s->constructed, "the constructor document of a sheet that was not constructed was asked");
+    return css_style_sheet_constructed_in(s);
+}
+
 /* The document whose rendering this sheet takes part in: the node document of its outermost parent CSS style
-   sheet's owner node, or NULL for a sheet no node owns (a constructed sheet, or one §6.2 removed). BORROWED. */
+   sheet's owner node, a constructed sheet's constructor document, which is the one it can be adopted in, or NULL for a
+   sheet §6.2 removed. BORROWED. */
 static lxb_dom_document_t *sheet_rec_document(const CssStyleSheetData *s)
 {
     lxb_dom_node_t *n;
@@ -190,6 +211,7 @@ static lxb_dom_document_t *sheet_rec_document(const CssStyleSheetData *s)
         s = sheet_of(s->parent_style_sheet);
         DCHECK(s != NULL, "a CSS style sheet's parent CSS style sheet is not a CSS style sheet");
     }
+    if (s->constructed) return css_style_sheet_constructed_in(s);
     n = node_of(s->owner_node);
     return n != NULL ? n->owner_document : NULL;
 }
@@ -438,6 +460,12 @@ void css_style_sheet_set_disabled(JSValueConst sheet, bool disabled)
    the assertion for the same reason the disabled flag has none: the one caller reaches this with the value
    §6.1.2's own `sheet_here` already brand-checked, so a NULL here is a caller that skipped the brand, and
    answering `false` for it would let an @import into a constructed sheet for ever. */
+JSClassID css_style_sheet_class_id(void)
+{
+    DCHECK(g_sheet_class != 0, "CSSStyleSheet's class was asked for before css_style_sheet_init");
+    return g_sheet_class;
+}
+
 bool css_style_sheet_constructed(JSValueConst sheet)
 {
     const CssStyleSheetData *s = sheet_of(sheet);
@@ -542,6 +570,7 @@ static JSValue sheet_mint(JSContext *ctx, JSValueConst owner_node, JSValueConst 
            "§6.1's create a constructed CSSStyleSheet");
     s->disabled = disabled;
     s->constructed = constructed;
+    s->constructor_document = constructed ? JS_DupValue(ctx, document_object(ctx)) : JS_NULL;
     s->origin_clean = origin_clean;
     JS_SetOpaque(obj, s);
     return obj;
@@ -786,24 +815,13 @@ static const IdlStepDecl SD_DECL = {
  * definition — "To synchronously replace the rules of a CSSStyleSheet on sheet given text, run these steps" —
  * of FOUR steps in ONE flat list, none of them holding a nested one.
  *
- * IT IS NOT ABSENT FOR `replace`'s REASON, WHICH IS WHY IT IS HERE AND `replace` IS NOT. The deleteRule banner
- * above retires `replace` because its steps settle a promise from work done in parallel, which is a scheduler
- * flow and not a member body. THESE steps run on the CALLING flow — the standard says so by giving the
- * synchronous algorithm its own name and having `replaceSync` invoke it directly — so that argument does not
- * reach this member and a decision covers exactly what its reason reaches.
- *
  * IT IS A PLAIN BODY AND NOT A STEP MACHINE, on the same test §6.1's constructor states: the one value that
  * could have run the page's code is `text`, and `USVString`'s §3.2.6 conversion has finished with it before
  * this body is entered. Everything below is this engine's own C — a parse, a predicate, Array writes — and
  * none of it can reach the page, so there is nothing for a machine to suspend at.
  *
- * STEP 1's SECOND DISJUNCT IS UNREACHABLE AND THAT IS A FACT ABOUT THIS BUILD, NOT A DEFAULT. "If the
- * constructed flag is not set, or the disallow modification flag is set, throw a NotAllowedError
- * DOMException." The first half is `css_style_sheet_constructed`'s flag. The second is the flag whose ONE
- * writer in CSSOM is `replace` — see the deleteRule banner above, which owns that argument — so no sheet in
- * this build has ever had it set, and modelling it today would be a latch nothing can ever write, which is the
- * mirror of the read-with-no-writer defect rather than a fix for it. It lands WITH `replace`, in the diff that
- * gives it a writer.
+ * Step 1's disallow modification flag is one no sheet here has: `replace` below, its one writer in §6.1.2, ends its work
+ * before it returns, as Chrome's does.
  *
  * STEP 3 IS §6.4's REMOVE A CSS RULE AND STEP 4 IS NOT — THE RESIDUAL THIS REPLACED HAD THAT THE OTHER WAY
  * ROUND, AND IT IS RECORDED HERE BECAUSE ITS NEXT-DIFF CLAUSE WOULD HAVE BEEN EXECUTED ONCE. That clause said
@@ -848,7 +866,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     DCHECK(argc == 1,
            "§6.1.2's replaceSync reached its body with an argument count its declaration cannot produce — its "
            "one `USVString text` is required and undefaulted, so §3.6 hands this body exactly one position");
-    /* STEP 1 — the constructed half. The disallow-modification half is the banner's. */
+    /* STEP 1. */
     if (!s->constructed)
         return JS_ThrowDOMException(ctx, "NotAllowedError",
                                     "replaceSync was called on a style sheet whose constructed flag is not "
@@ -911,7 +929,7 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     n = rules_len(ctx, rules);
     css_cascade_sheets_written();
     css_style_sheet_content_set(this_val, content);
-    if (sheet_rec_document(s) != NULL) visual_update_document_changed(sheet_rec_document(s));
+    visual_update_document_changed(sheet_rec_document(s));
     JS_SetPropertyStr(ctx, s->rules, "length", JS_NewUint32(ctx, 0));
     for (i = 0; i < n; i++)
         JS_DefinePropertyValueUint32(ctx, s->rules, i, JS_GetPropertyUint32(ctx, rules, i), JS_PROP_C_W_E);
@@ -922,6 +940,69 @@ static JSValue js_sheet_replace_sync(JSContext *ctx, JSValueConst this_val, int 
     JS_FreeValue(ctx, rules);
     return JS_UNDEFINED;   /* `undefined replaceSync(USVString text)` */
 }
+
+/* ---- CSSOM §6.1.2's `replace` -------------------------------------------------------------------------------
+   The rules are replaced before the member returns and the promise resolves with the sheet in a microtask, where §6.1.2
+   does both "in parallel" under the disallow modification flag: Chrome 159.0.8154.112 shows the new `cssRules` at the next
+   statement and lets a replaceSync() follow. Resolving reads the sheet's `then`, which may be the page's code. */
+#define SR_STAGES(X)                                                                                           \
+    X(SR_REPLACE, "CSSOM §6.1.2 The CSSStyleSheet Interface replace(text) steps 1-5 (replace the rules)")      \
+    X(SR_RESOLVE, "CSSOM §6.1.2 The CSSStyleSheet Interface replace(text) step 4.5 (resolve promise with sheet)")
+enum { IDL_STEP_STAGE_BASE(SR_STAGES) SR_STAGES(JS_STEP_STAGE_ENUM) };
+static const char *const SR_STEPS[] = { SR_STAGES(JS_STEP_STAGE_LABEL) NULL };
+
+typedef struct {
+    JSValue promise, funcs[2];   /* owned */
+    JSValue cb[3];               /* the resolving function's call */
+    uint8_t phase;
+} SheetReplace;
+
+static void sr_visit(JSContext *ctx, void *st, JSStepVisit *v)
+{
+    SheetReplace *s = st;
+    int i;
+
+    v->val(ctx, &s->promise);
+    v->val(ctx, &s->funcs[0]);
+    v->val(ctx, &s->funcs[1]);
+    STEP_CB_FOREACH(s->cb, i) v->val(ctx, &s->cb[i]);
+}
+
+static int js_sheet_replace(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValueConst *argv,
+                            JSValue cb_result, JSValue *presult, JSValue **out_cb, int *out_argc)
+{
+    SheetReplace *s = state;
+    JSValueConst sheet = hdr->this_val;
+    JSValue out = JS_UNDEFINED;
+    int i, r;
+
+    *presult = JS_UNDEFINED;
+    if (hdr->stage == SR_REPLACE) {
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        s->promise = s->funcs[0] = s->funcs[1] = JS_UNDEFINED;
+        s->phase = 0;
+        STEP_CB_FOREACH(s->cb, i) s->cb[i] = JS_UNDEFINED;
+        out = js_sheet_replace_sync(ctx, hdr->this_val, argc, argv, 0);
+        if (JS_IsException(out)) return JS_STEP_ABRUPT;   /* a rejection, by the declaration's return type */
+        s->promise = JS_NewPromiseCapability(ctx, s->funcs);
+        if (JS_IsException(s->promise)) return JS_STEP_ABRUPT;
+        hdr->stage = SR_RESOLVE;
+    }
+    DCHECK(hdr->stage == SR_RESOLVE, "CSSStyleSheet.replace resumed at a stage §6.1.2 does not have");
+    r = step_call_run(ctx, &s->phase, STEP_CB(s->cb), s->funcs[0], JS_UNDEFINED, 1, &sheet, cb_result, &out, out_cb,
+                      out_argc);
+    if (r != 0) return r;
+    JS_FreeValue(ctx, out);
+    *presult = s->promise;
+    s->promise = JS_UNDEFINED;
+    return JS_STEP_DONE;
+}
+
+static const IdlStepDecl SR_DECL = {
+    js_sheet_replace, sizeof(SheetReplace), sr_visit, NULL,
+    "CSSOM §6.1.2 The CSSStyleSheet Interface replace(text)", SR_STEPS, 0, NULL
+};
 
 /* ---- CSSOM §6.1.2.1 "Deprecated CSSStyleSheet members" ----------------------------------------------------
  *
@@ -1187,9 +1268,8 @@ static JSValue js_css_style_sheet_ctor(JSContext *ctx, JSValueConst this_val, in
        accessor rather than as a post-mint write.
        AND STEP 12's media, whose text was computed above — the mint is where §4.4's create a MediaList object
        runs, because every creator specifies this state item and only this one specifies it from a member.
-       STEP 3 ("stylesheet base URL") IS THE ONE RESIDUAL ABOVE.
-       STEP 11's `Constructor document` IS NOT STORED, for the reason css_style_sheet.h gives about every state
-       item this component does not model: its reader is DOM's `adoptedStyleSheets`, which is absent. */
+       AND STEP 11's Constructor document, the realm's own.
+       Step 3's stylesheet base URL is not modelled. */
     obj = sheet_mint(ctx, JS_NULL, JS_NULL, JS_NULL, location, media_text, /*origin_clean, step 9*/ true,
                      /*constructed*/ true, idl_dict_bool(ctx, options, "disabled"));
     free(media_text);
@@ -1274,6 +1354,8 @@ void css_style_sheet_init(JSContext *ctx)
            `USVString` and not `CSSOMString`: the two `insertRule`-family members take the second and this one
            takes the first, which is what the declaration says and is the only place the difference lives. */
         g_id_replace_sync = idl_method_id(ctx, ONE_USVSTRING, 1, js_sheet_replace_sync, 0);
+        g_id_replace = idl_method_id_step(ctx, ONE_USVSTRING, 1, NULL, 0, &SR_DECL, 0);
+        idl_returns_promise();
     }
     {
         /* §6.1.2's `constructor(optional CSSStyleSheetInit options = {})`. The dictionary's members are declared
@@ -1327,6 +1409,7 @@ void css_style_sheet_install_proto(JSContext *ctx)
     idl_install_method(ctx, proto, "deleteRule", g_id_delete_rule);
     /* §6.1.2's `replaceSync`. `replace` is NOT beside it and is not the same absence — see the banner over the
        body for why the reason that retires one does not reach the other. */
+    idl_install_method(ctx, proto, "replace", g_id_replace);
     idl_install_method(ctx, proto, "replaceSync", g_id_replace_sync);
     /* §6.1.2.1 Deprecated CSSStyleSheet members — a PARTIAL on this same interface in this same standard, so
        its three members go on this same prototype. `rules` is `js_sheet_css_rules` under a second name and
