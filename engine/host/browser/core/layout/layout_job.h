@@ -423,9 +423,12 @@ void layout_job_rest_on_bar(LayoutQuestion q);
    An ask of a question already on the stack is its own input: a DFAIL, whose release arm answers zero (no storage),
    so a kind answered through a pointer has readers that take NULL there. */
 bool layout_job_ask(LayoutQuestion q, LayoutAnswer *out);
-/* Asks `q`, answered in memo slot `v`, again where it was asked, for an answer computed from it (layout_cost_stands): through its
-   kind's own ask where that asks another question first. */
+/* Asks `q`, answered in memo slot `v`, again for an answer computed from it that is checked in the current context
+   (layout_cost_stands), there where the slot is `q`'s in it and else in the slot's own: through its kind's own ask where that asks
+   another question first. */
 bool layout_job_reask(LayoutQuestion q, unsigned v);
+/* Whether `q` is being computed in that context, so asking it again would be asking it of itself. */
+bool layout_job_reask_is_open(LayoutQuestion q, unsigned v);
 
 /* A stacked question's body. True with `*a`, zeroed at its call, written, or false when an ask of its answered "not
    yet"; a read that misses does not return. */
