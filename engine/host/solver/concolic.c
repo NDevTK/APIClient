@@ -6899,6 +6899,7 @@ const char *concolic_path_precondition(void)
     for (int j = 0; j < g_pres_n; j++) {
         const Cons *c = g_pres[j].observed ? NULL : cons_find(g_pres[j].src);
 
+        if (gbase_find(g_pres[j].src) >= 0) return precondition_token(g_pres[j].kind);   /* a gate delivers it */
         /* A null or undefined pin is the state's absence, which a victim who never ran this app's own write
            holds; only a present value is a link the PoC rests on. */
         if (c && c->val && c->valkind != (signed char)CONCOLIC_LIT_NULL &&

@@ -15,7 +15,7 @@ static const char HTML_STATEATTACK[] =
     "}"
     "var saC = saCookie('saTheme'); if (saC) eval(saC);"
     "var saItem = localStorage.getItem('saItem'); if (saItem) document.getElementById('saOut').innerHTML = saItem;"
-    "var saText = localStorage.getItem('saJson'); if (saText) { var saJson = JSON.parse(saText); setTimeout(saJson.run, 0); }"
+    "var saText = localStorage.getItem('saJson'); if (saText) { var saJson = JSON.parse(saText); eval(saJson.run); }"
     "</script>" TF_CANVAS_INK "</body></html>";
 
 #endif

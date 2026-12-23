@@ -747,8 +747,8 @@ ConcolicInputClass concolic_input_class_of(const char *src);
    with it; answers how many. */
 int         concolic_input_constrained_each(void (*cb)(void *ud, const char *src, ConcolicInputClass cls), void *ud);
 /* The precondition token of the first declared precondition source (concolic_declare_source_precondition, an
-   observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or
-   NULL: a path that took the arm where app state holds a value. */
+   observed one excepted) the running flow's path pinned a present value of (neither null nor undefined), or that a
+   gate of its world delivers, or NULL: a path that took the arm where app state holds a value. */
 const char *concolic_path_precondition(void);
 /* Whether the running candidate's bytes enter as the whole value of a source an attack's step sets: a declared
    delivery's, a browser state's, or a member's of the state the application holds. */
