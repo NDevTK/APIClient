@@ -49893,7 +49893,7 @@ struct JSFlowGraph {
 /* The open refusable write's escape (JSFlowGraphRoots.refusable), NULL outside one; writes do not nest. A refused
    host allocation inside it leaves every pointer as it was (realloc keeps the old block), and fg_write frees the
    partial writer and graph, each of which holds only what it counted. */
-JS_STATIC_ACTIVATION static jmp_buf *fg_refuse;
+static jmp_buf *fg_refuse;
 static void fg_refused(const void *q)
 {
     if (q == NULL && fg_refuse != NULL) longjmp(*fg_refuse, 1);

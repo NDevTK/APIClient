@@ -19614,6 +19614,7 @@ static int engine_reclaim_edge(JSRuntime *rt, void *opaque, size_t wanted) {
     if (run && run->delta) cow_delta_head_stats(run->delta, &heap_n, &bytes);
     if (run) dom_buf_current(&dom_n, NULL);
     cow_engine_write_begin();
+    static_guard_route(0);   /* the pager runs for the session: its writer's statics are no flow's write */
     JS_SetFlowGen(0);
     g_dom_capture = 0;
     r = engine_reclaim_tail(rt, opaque, wanted);
@@ -19629,6 +19630,7 @@ static int engine_reclaim_edge(JSRuntime *rt, void *opaque, size_t wanted) {
             heap_n_after, dom_n, dom_n_after);
     g_dom_capture = dom_capture;
     JS_SetFlowGen(gen);
+    static_guard_route(route != NULL);
     cow_engine_write_end();
     return r;
 }
