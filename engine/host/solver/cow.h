@@ -669,6 +669,11 @@ void cow_delta_head_stats(const CowDelta *d, long *entries, long *bytes);
 long cow_delta_seg_entries_max(const CowDelta *d);
 size_t cow_delta_block_max(const CowDelta *d);
 
+/* The fork generation of what a cold resume rebuilds: its objects, and the fork every restored head stands past, so a
+   restored member captures its writes to them. A session's own first generation is above it, so what a restored member
+   creates is its own. */
+#define COW_GEN_RESTORED (JS_FLOW_GEN_COMPILE + 1)
+
 /* What a serialized copy of one parked delta's head would hold: entry by kind, the bytes of the host records it
    saved, and each value its flow-side half holds handed to `val` (a parked head, so `cur`). The unit is entries,
    not the host struct, because a serialized entry is a name and a value, not a CowEntry. */
