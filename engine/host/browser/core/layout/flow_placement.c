@@ -13,6 +13,7 @@
 #include "core/css/css_length.h"
 #include "core/layout/flow_placement.h"
 #include "core/layout/flow_position.h"   /* FlowPoint — the second fact a pass holds about a box */
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the record of the job whose activation holds the thread */
 #include "core/timing/thread_work.h"   /* a closed stack's boxes are appended again only in a residency span */
 #include "solver/static_guard.h"   /* STATIC_INSTRUMENT, STATIC_ACTIVATION */
@@ -27,11 +28,13 @@ typedef struct {
     const lxb_dom_element_t *cb;   /* the containing block of CSS 2.1 §10.1's second case, NULL on every other arm */
 } FpOrigin;
 
-/* `v` is owned. `closed` is the stack having answered; `again` counts the boxes a re-derivation of the closed stack
-   (layout_job_shed's residency span) has appended again, each asserted equal to the one recorded. */
+/* `v` is owned. `closed` is the stack having answered, and until then `by` the sizing context it is laid out in; `again`
+   counts the boxes a re-derivation of the closed stack (layout_job_shed's residency span) has appended again, each asserted
+   equal to the one recorded. */
 typedef struct {
     BlockFlowAnonBox *v;
     size_t            n, cap, again;
+    SizingContext     by;
     bool              closed;
 } FpAnon;
 
@@ -64,7 +67,13 @@ typedef enum {
     FP_KINDS
 } FpKind;
 
-#define FP_SIZE(type) ((sizeof(type) + FP_FACT_ALIGN - 1) / FP_FACT_ALIGN * FP_FACT_ALIGN)
+/* What follows a fact: the node of the answer whose computation wrote it (core/layout/layout_cost.h), which a reader's answer
+   is computed from, and what that computation had asked of the sizing context (core/layout/sizing_context.h). */
+typedef struct {
+    LayoutCostNode cost;
+    SizingReads    reads;
+} FpFrom;
+#define FP_SIZE(type) ((sizeof(type) + sizeof(FpFrom) + FP_FACT_ALIGN - 1) / FP_FACT_ALIGN * FP_FACT_ALIGN)
 #define FP_FACT_ALIGN ((size_t)8)
 
 static const uint16_t fp_size[FP_KINDS] = {
@@ -86,10 +95,12 @@ typedef struct {
 } FpEntry;
 _Static_assert(FP_KINDS <= 32, "FpEntry.has is one bit per kind of fact");
 
-/* One table slot: the key, and its entry, owned by the record. `el` NULL is empty; nothing is removed, so there
-   are no tombstones. */
+/* One table slot: the key, and its entry, owned by the record. A box has a slot, numbered `v` from 0, for as many ways as a
+   position of it was found in different sizing contexts; the facts no context decides are in the first. `el` NULL is empty;
+   nothing is removed, so there are no tombstones. */
 typedef struct FpSlot {
     const lxb_dom_element_t *el;
+    unsigned                 v;
     FpEntry                 *e;
 } FpSlot;
 
@@ -113,9 +124,9 @@ STATIC_INSTRUMENT static long long g_anon_derived;
 /* A POINTER'S SLOT. The key is an ADDRESS, whose low bits are all alignment, so the mix is what stops an
    arena's evenly-spaced nodes from probing one cluster. This is splitmix64's finalizer, used for the property
    it is chosen for everywhere else: every input bit reaches every output bit. */
-static size_t fp_slot(const lxb_dom_element_t *el, size_t cap)
+static size_t fp_slot(const lxb_dom_element_t *el, unsigned v, size_t cap)
 {
-    uint64_t h = (uint64_t)(uintptr_t)el;
+    uint64_t h = (uint64_t)(uintptr_t)el + v;
 
     h ^= h >> 30; h *= 0xbf58476d1ce4e5b9ULL;
     h ^= h >> 27; h *= 0x94d049bb133111ebULL;
@@ -125,11 +136,11 @@ static size_t fp_slot(const lxb_dom_element_t *el, size_t cap)
 
 /* THE PROBE, SHARED BY THE READ AND THE WRITE so that a key can never be looked up one way and stored another.
    Answers the slot the key occupies, or the first empty slot at which it would be inserted. */
-static size_t fp_probe(FpSlot *tab, size_t cap, const lxb_dom_element_t *el)
+static size_t fp_probe(FpSlot *tab, size_t cap, const lxb_dom_element_t *el, unsigned v)
 {
-    size_t i = fp_slot(el, cap);
+    size_t i = fp_slot(el, v, cap);
 
-    while (tab[i].el != NULL && tab[i].el != el) i = (i + 1) & (cap - 1);
+    while (tab[i].el != NULL && (tab[i].el != el || tab[i].v != v)) i = (i + 1) & (cap - 1);
     return i;
 }
 
@@ -145,24 +156,25 @@ static void fp_grow(FlowPlacementRecord *r)
                        "position is not a slower answer, it is a box placed against a stack this pass has "
                        "already reported differently");
     for (i = 0; i < r->cap; i++)
-        if (r->tab[i].el != NULL) tab[fp_probe(tab, cap, r->tab[i].el)] = r->tab[i];
+        if (r->tab[i].el != NULL) tab[fp_probe(tab, cap, r->tab[i].el, r->tab[i].v)] = r->tab[i];
     free(r->tab);
     r->tab = tab;
     r->cap = cap;
     layout_job_commit_end(&commit);
 }
 
-/* The slot of `el`, inserted when absent (its entry NULL until its first fact); NULL when no record is held. */
-static FpSlot *fp_slot_for_write(const lxb_dom_element_t *el)
+/* Slot `v` of `el`, inserted when absent (its entry NULL until its first fact); NULL when no record is held. */
+static FpSlot *fp_slot_for_write(const lxb_dom_element_t *el, unsigned v)
 {
     FlowPlacementRecord *r = layout_job_placement();
     size_t i;
 
     if (r == NULL) return NULL;
     if (r->used * 2 >= r->cap) fp_grow(r);
-    i = fp_probe(r->tab, r->cap, el);
+    i = fp_probe(r->tab, r->cap, el, v);
     if (r->tab[i].el == NULL) {
         r->tab[i].el = el;
+        r->tab[i].v = v;
         r->used++;
     }
     return &r->tab[i];
@@ -185,23 +197,69 @@ static const void *fp_fact(const FpEntry *e, FpKind k)
     return fp_has(e, k) ? (const unsigned char *)e->v + fp_offset(e, k) : NULL;
 }
 
+static FpFrom *fp_from(const void *fact, FpKind k)
+{
+    return (FpFrom *)((unsigned char *)fact + fp_size[k] - sizeof(FpFrom));
+}
+
 /* The facts of the box tree's structure, which no sizing context decides. Every other fact is a position or an extent. */
 #define FP_STRUCTURE (UINT32_C(1) << FP_children_style | UINT32_C(1) << FP_inline_context | UINT32_C(1) << FP_inline_scan | \
                       UINT32_C(1) << FP_floats | UINT32_C(1) << FP_float_scan)
 
-/* Fact `k` of `el`, zeroed when this write is its first (`*had` false); NULL when no record is held. The pointer is
-   the caller's until the next fact written for the box, which moves the entry. */
+/* Whether `a` is what a reader of a container's anonymous boxes, or the stack that `writes` them, finds in the current
+   context. A stack being laid out has its boxes in no context but its own, and lays them out beside a closed list; a residency
+   span lays the closed one out again. */
+static bool fp_anon_is(const FpAnon *a, SizingReads reads, bool writes)
+{
+    if (!a->closed) return writes && a->by == layout_job_sizing_contexts()->current;
+    return (!writes || thread_work_residency_open()) && sizing_reads_hold(reads);
+}
+
+/* Fact `k` of `el` as the current context finds it, or NULL, with `*v` the first slot that holds none of the kind. */
+static void *fp_fact_find(const lxb_dom_element_t *el, FpKind k, bool writes, unsigned *v)
+{
+    const FlowPlacementRecord *r = layout_job_placement();
+    bool free_slot = false;
+
+    *v = 0;
+    for (unsigned at = 0; r != NULL && r->cap != 0; at++) {
+        const FpSlot *slot = &r->tab[fp_probe(r->tab, r->cap, el, at)];
+        void *fact;
+
+        if (slot->el == NULL) {
+            if (!free_slot) *v = at;
+            return NULL;
+        }
+        fact = (void *)fp_fact(slot->e, k);
+        if (fact == NULL) {
+            if (!free_slot) *v = at;
+            free_slot = true;
+            if (FP_STRUCTURE >> k & 1) return NULL;
+            continue;
+        }
+        if (k == FP_anon ? fp_anon_is(fact, fp_from(fact, k)->reads, writes) : sizing_reads_hold(fp_from(fact, k)->reads))
+            return fact;
+    }
+    return NULL;
+}
+
+/* Fact `k` of `el` in the current context, zeroed when this write is its first there (`*had` false); NULL when no record is
+   held. The pointer is the caller's until the next fact written for the box, which moves the entry. */
 static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
 {
-    FpSlot *slot = fp_slot_for_write(el);
     LayoutJobCommit commit;
+    FpSlot *slot;
     FpEntry *e;
     size_t at, was;
+    unsigned v;
+    void *fact;
 
-    if (slot == NULL) return NULL;
-    if (!(FP_STRUCTURE >> k & 1)) layout_job_context_taint();
-    *had = fp_has(slot->e, k);
-    if (*had) return (unsigned char *)slot->e->v + fp_offset(slot->e, k);
+    *had = false;
+    if (layout_job_placement() == NULL) return NULL;
+    fact = fp_fact_find(el, k, true, &v);
+    *had = fact != NULL;
+    if (*had) return fact;
+    slot = fp_slot_for_write(el, v);
     was = slot->e != NULL ? slot->e->bytes : 0;
     layout_job_commit_begin(&commit, NULL, NULL);
     e = lexbor_realloc(slot->e, sizeof *e + was + fp_size[k]);
@@ -214,7 +272,9 @@ static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
     memset((unsigned char *)e->v + at, 0, fp_size[k]);
     e->has |= UINT32_C(1) << k;
     e->bytes = (uint32_t)(was + fp_size[k]);
-    return (unsigned char *)e->v + at;
+    fact = (unsigned char *)e->v + at;
+    *fp_from(fact, k) = (FpFrom){ layout_cost_scope(), FP_STRUCTURE >> k & 1 ? 0 : sizing_reads_now() };
+    return fact;
 }
 
 /* `fp_<fact>` reads a fact of an entry, NULL when it is absent; `fp_<fact>_for_write` is fp_fact_for_write. */
@@ -227,22 +287,27 @@ static void *fp_fact_for_write(const lxb_dom_element_t *el, FpKind k, bool *had)
 FP_FACTS(X)
 #undef X
 
-/* The entry `el` holds, or NULL, for a fact of the box tree's structure (FP_STRUCTURE). */
+/* The entry of the box tree's structure (FP_STRUCTURE) `el` holds, or NULL. */
 static const FpEntry *fp_entry_peek(const lxb_dom_element_t *el)
 {
-    FlowPlacementRecord *r = layout_job_placement();
+    const FlowPlacementRecord *r = layout_job_placement();
     size_t i;
 
     if (r == NULL || r->cap == 0) return NULL;
-    i = fp_probe(r->tab, r->cap, el);
+    i = fp_probe(r->tab, r->cap, el, 0);
     return r->tab[i].el == NULL ? NULL : r->tab[i].e;
 }
 
-/* The same for a position or an extent, which a context can decide (layout_job_context_taint). */
-static const FpEntry *fp_fact_peek(const lxb_dom_element_t *el)
+/* Fact `k` of `el`, a position or an extent, as the current context finds it, or NULL. */
+static const void *fp_fact_read(const lxb_dom_element_t *el, FpKind k)
 {
-    layout_job_context_taint();
-    return fp_entry_peek(el);
+    unsigned v;
+    const void *fact = fp_fact_find(el, k, false, &v);
+
+    if (fact == NULL) return NULL;
+    sizing_reads_read(fp_from(fact, k)->reads);
+    layout_cost_read(fp_from(fact, k)->cost);
+    return fact;
 }
 
 void flow_placement_record_release(FlowPlacementRecord *r)
@@ -316,7 +381,7 @@ bool flow_placement_peek(const lxb_dom_element_t *el, CssPx *out)
 
     DCHECK(el != NULL, "CSS 2.1 §9.4.1's placement record was asked about no box");
     DCHECK(out != NULL, "CSS 2.1 §9.4.1's placement record was asked with nowhere to put the answer");
-    v = fp_top(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_top);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -329,7 +394,7 @@ bool flow_placement_origin_peek(const lxb_dom_element_t *el, FlowPoint *out, con
     DCHECK(el != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked about no box");
     DCHECK(out != NULL, "CSS 2 §8.1 \"Box dimensions\"' border-box origin record was asked with nowhere "
                         "to put the answer");
-    v = fp_origin(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_origin);
     if (v == NULL) return false;
     *out = v->at;
     if (cb_out != NULL) *cb_out = v->cb;
@@ -378,7 +443,7 @@ bool flow_placement_anon_peek(const lxb_dom_element_t *el, const BlockFlowAnonBo
 
     DCHECK(el != NULL && v != NULL && n != NULL,
            "CSS 2.2 §9.2.1.1's anonymous-box record was asked about no box or with nowhere to answer");
-    a = fp_anon(fp_fact_peek(el));
+    a = fp_fact_read(el, FP_anon);
     if (a == NULL || !a->closed) return false;
     *v = a->v;
     *n = a->n;
@@ -403,6 +468,7 @@ void flow_placement_anon_append(const lxb_dom_element_t *el, BlockFlowAnonBox bo
     DCHECK(el != NULL, "CSS 2.2 §9.2.1.1's anonymous-box record was handed a box with no container");
     a = fp_anon_for_write(el, &had);
     if (a == NULL) return;
+    if (!had) a->by = layout_job_sizing_contexts()->current;
     if (a->closed) {
         const BlockFlowAnonBox *was = a->again < a->n ? &a->v[a->again] : NULL;
 
@@ -450,6 +516,7 @@ void flow_placement_anon_close(const lxb_dom_element_t *el)
         return;
     }
     a->closed = true;
+    fp_from(a, FP_anon)->reads = sizing_reads_now();
 }
 
 static bool fp_same_run(FlowRunStart a, FlowRunStart b)
@@ -477,12 +544,10 @@ void flow_placement_run_record(const lxb_dom_element_t *container, const lxb_dom
 bool flow_placement_run_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after,
                              FlowRunStart *out)
 {
-    const FpEntry *e;
     const FlowRunStart *v;
 
     DCHECK(container != NULL && out != NULL, "a run start was asked for no container or with nowhere to put it");
-    e = fp_fact_peek(after != NULL ? after : container);
-    v = after != NULL ? fp_run_after(e) : fp_run_first(e);
+    v = after != NULL ? fp_fact_read(after, FP_run_after) : fp_fact_read(container, FP_run_first);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -503,12 +568,10 @@ void flow_placement_run_top_record(const lxb_dom_element_t *container, const lxb
 
 bool flow_placement_run_top_peek(const lxb_dom_element_t *container, const lxb_dom_element_t *after, CssPx *out)
 {
-    const FpEntry *e;
     const CssPx *v;
 
     DCHECK(container != NULL && out != NULL, "a run's line box top was asked for no container or nowhere");
-    e = fp_fact_peek(after != NULL ? after : container);
-    v = after != NULL ? fp_run_top_after(e) : fp_run_top_first(e);
+    v = after != NULL ? fp_fact_read(after, FP_run_top_after) : fp_fact_read(container, FP_run_top_first);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -614,7 +677,7 @@ bool flow_placement_float_box_peek(const lxb_dom_element_t *f, FlowFloatBox *out
     const FlowFloatBox *v;
 
     DCHECK(f != NULL && out != NULL, "a float's placement was asked for no float or with nowhere to put it");
-    v = fp_float_box(fp_fact_peek(f));
+    v = fp_fact_read(f, FP_float_box);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -640,7 +703,7 @@ bool flow_placement_bfc_entry_peek(const lxb_dom_element_t *el, FlowBfcEntry *ou
     const FlowBfcEntry *v;
 
     DCHECK(el != NULL && out != NULL, "a box's place in its formatting context was asked for no box or nowhere");
-    v = fp_bfc_entry(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_bfc_entry);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -665,7 +728,7 @@ bool flow_placement_bfc_frame_peek(const lxb_dom_element_t *el, CssPx *top)
     const CssPx *v;
 
     DCHECK(el != NULL && top != NULL, "a box's content edge in its formatting context was asked for no box or nowhere");
-    v = fp_bfc_top(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_bfc_top);
     if (v == NULL) return false;
     *top = *v;
     return true;
@@ -690,7 +753,7 @@ bool flow_placement_float_avoid_peek(const lxb_dom_element_t *el, FlowFloatAvoid
     const FlowFloatAvoid *v;
 
     DCHECK(el != NULL && out != NULL, "a box's placement beside floats was asked for no box or nowhere");
-    v = fp_float_avoid(fp_fact_peek(el));
+    v = fp_fact_read(el, FP_float_avoid);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -805,7 +868,7 @@ bool flow_placement_table_box_peek(const lxb_dom_element_t *table, CssPx *out)
     const CssPx *v;
 
     DCHECK(table != NULL && out != NULL, "a table box position was asked for no table or with nowhere to put it");
-    v = fp_table_box(fp_fact_peek(table));
+    v = fp_fact_read(table, FP_table_box);
     if (v == NULL) return false;
     *out = *v;
     return true;
@@ -816,7 +879,7 @@ bool flow_placement_anon_table_peek(TableRef table, CssPx *out)
     const CssPx *v;
 
     DCHECK(out != NULL, "an anonymous table's position was asked with nowhere to put it");
-    v = fp_anon_table(fp_fact_peek(fp_anon_table_key(table)));
+    v = fp_fact_read(fp_anon_table_key(table), FP_anon_table);
     if (v == NULL) return false;
     *out = *v;
     return true;

@@ -670,8 +670,8 @@ static IntrinsicInlineSizes fis_inline_sizes(lxb_dom_element_t *el)
     return out;
 }
 
-/* The pair, held in the job's record. One container sized is charged as one layout question answered. */
-/* The pair, in `el`'s lines context. */
+/* The pair, held in the job's record, in `el`'s lines context. One container sized is charged as one layout question
+   answered. */
 static IntrinsicInlineSizes fis_sizes(lxb_dom_element_t *el)
 {
     IntrinsicSizeWalk *w;
@@ -679,16 +679,19 @@ static IntrinsicInlineSizes fis_sizes(lxb_dom_element_t *el)
 
     w = intrinsic_size_walk_of(el);
     if (!w->sized) {
-        uint64_t taints = layout_job_context_taints();
+        SizingFrame frame;
 
+        if (w->sized_cost == 0) w->sized_cost = layout_cost_new(el);
+        layout_cost_open(w->sized_cost);
+        sizing_frame_begin(&frame, &w->reads, false);
         w->sizes = fis_inline_sizes(el);
+        sizing_frame_end(&frame);
         w->sized = true;
-        w->pure = layout_job_context_taints() == taints;
         thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
-    } else if (!w->pure) {
-        /* A held pair a grid row context decided is a context read for its reader. */
-        layout_job_context_taint();
+        layout_cost_close(w->sized_cost, true);
     }
+    sizing_reads_read(w->reads);
+    layout_cost_read(w->sized_cost);
     out = w->sizes;
     return out;
 }
@@ -705,13 +708,10 @@ IntrinsicInlineSizes flex_intrinsic_inline_sizes(lxb_dom_element_t *el)
     return out;
 }
 
-static bool fis_sizes_ask(lxb_dom_element_t *el)
+static bool fis_sizes_steps(lxb_dom_element_t *el, IntrinsicSizeWalk *w)
 {
-    IntrinsicSizeWalk *w;
     bool column_lines;
 
-    w = intrinsic_size_walk_of(el);
-    if (w->answered) return true;
     /* §4's child list as both of the read's walks enumerate it (`fis_main_sizes`, `fis_cross_sizes`): each
        reads an element item's inline sizes and a text sequence's run, so one walk asks for both. A multi-line
        column container's lines also read every item's block size (`fis_line_items`), asked here too. */
@@ -754,8 +754,28 @@ static bool fis_sizes_ask(lxb_dom_element_t *el)
         w->at = next;
         layout_job_line_items_charge(1);
     }
-    w->answered = true;
     return true;
+}
+
+static bool fis_sizes_ask(lxb_dom_element_t *el)
+{
+    IntrinsicSizeWalk *w = intrinsic_size_walk_of(el);
+
+    if (!w->answered) {
+        SizingFrame frame;
+
+        if (w->ask_cost == 0) w->ask_cost = layout_cost_new(el);
+        layout_cost_open(w->ask_cost);
+        sizing_frame_begin(&frame, &w->reads, false);
+        w->answered = fis_sizes_steps(el, w);
+        sizing_frame_end(&frame);
+        layout_cost_close(w->ask_cost, w->answered);
+    }
+    if (w->answered) {
+        sizing_reads_read(w->reads);
+        layout_cost_read(w->ask_cost);
+    }
+    return w->answered;
 }
 
 bool flex_intrinsic_inline_sizes_ask(lxb_dom_element_t *el)

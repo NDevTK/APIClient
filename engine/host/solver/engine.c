@@ -40,6 +40,7 @@
 #include "solver/paged.h"   /* the generator-fork stash and the refusal walks' collected ids */
 #include "solver/c_alloc.h"   /* the C heap's running total, RAM pressure's reading */
 #include "solver/ram_limit.h"   /* the limit RAM pressure is a share of */
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"   /* the resting layout jobs RAM pressure sheds before it sells */
 #include "solver/solve.h"
 #include "solver/attacker_window.h"
@@ -7466,8 +7467,9 @@ static int engine_reclaim_set(int v);
  * where the blobs were taken. */
 /* The work counter (defined with engine_work_bank) and where the open step started on it, read by a fork that moves
    the running member mid-step (engine_sibling_assemble), and the step bracket that says one is open. */
-static int64_t g_service_work;
+static int64_t g_retired_work;
 static int64_t g_step_open_work;
+static int64_t g_step_open_served;    /* …and on the served one (engine.h's two accounts) */
 static int64_t g_step_open_compile;   /* …and on quickjs's compile-work counter */
 static int64_t g_step_open_frameless; /* …and on its frameless-work counter */
 /* The work the running members retired composing their deliveries (engine_compose_delivery), lifetime, and where
@@ -7603,7 +7605,7 @@ static int64_t g_step_loop_clock = -1;
 
 /* What the open step has retired with its compile and its delivery's composition left out: the path's coordinate. */
 static int64_t engine_step_ran(void) {
-    return g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
+    return g_retired_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work
            - ((int64_t)JS_FlowCompileWorkLife() - g_step_open_compile) - (g_compose_work - g_step_open_compose);
 }
 /* See engine.h. */
@@ -7679,16 +7681,16 @@ static void engine_arm_rereaches(Flow *sib, const Flow *parent, bool ahead_of_fr
     sib->pc.birth_share = g_pass_open_share;
 }
 static bool engine_turn_lasts(void);
-/* Banks all the work the running member's open step has retired and not yet banked, to the code site its work is
+/* Banks all the work the running member's open step was served and not yet banked, to the code site its work is
    charged to (flow_pull_begin), before the member moves off the one it stands at, as the step's closing charge reads
    it (flow_age_running).
    The rest of the step is charged at its end to wherever the member then stands. */
 static void engine_bank_step(Flow *f) {
-    int64_t done = g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_step_open_work;
+    int64_t done = engine_thread_work() - g_step_open_served;
 
     DCHECKF(f == flow_running() && g_in_step > 0 && done >= f->site_banked,
-            "a member was moved off its site mid-step while not running or outside a step, or the work its step has "
-            "retired (%lld) fell below what it already banked to sites (%lld) — both read the step's work counter",
+            "a member was moved off its site mid-step while not running or outside a step, or the work its step was "
+            "served (%lld) fell below what it already banked to sites (%lld) — both read the step's work counter",
             (long long)done, (long long)f->site_banked);
     flow_site_bank_running(done - f->site_banked);
     if (!engine_turn_lasts()) flow_pull_end();
@@ -13200,11 +13202,12 @@ static void flow_answer_perform(JSContext *ctx, Flow *f, JSValueConst cv)
        on the stack (solver/quantum.h). */
 static int64_t engine_now_ms(void);   /* the wall clock, for the gap census below: reported, never a verdict */
 
-/* The engine's one currency: the work its flows retired (quickjs.h's JSFlowControlHooks.work), banked here and
-   nowhere else. A lifetime count of this instance, never reset: the slice, a step's aging charge and Level 1's
-   service are each a difference of this one counter, so they cannot disagree about what a unit is. */
-static int64_t g_service_work = 0;
-/* Where the open slice started on that counter, set at engine_sched_step's quantum_begin(). */
+/* The work the instance's flows retired (quickjs.h's JSFlowControlHooks.work), banked here and nowhere else. A lifetime
+   count, never reset. The slice, a step's aging charge and Level 1's service are each a difference of engine_service_work,
+   which is this one and what layout computed ahead of its readers (engine.h's two accounts), so they cannot disagree about
+   what a unit is. */
+static int64_t g_retired_work = 0;
+/* Where the open slice started on engine_service_work, set at engine_sched_step's quantum_begin(). */
 static int64_t g_slice_work0 = 0;
 /* The orphan walk's priced work in the open slice (engine_orphan_take), reset with `g_slice_work0`. The walk is a
    pass over the page-grown heap, so it spends the slice and rests at its quantum like any pass; its stints run in
@@ -13229,11 +13232,11 @@ static void engine_work_bank(JSContext *ctx, uint64_t units) {
             "compile's units among its own", (unsigned long long)units, (unsigned long long)compiled);
     DCHECK(flow_running() != NULL, "work was banked with no flow running — it is no timeline's work, and the "
                                    "interpreter's poll banks only under a flow base");
-    DCHECKF(units <= (uint64_t)(INT64_MAX - g_service_work),
+    DCHECKF(units <= (uint64_t)(INT64_MAX - g_retired_work),
             "banking %llu units would overflow the instance's work counter (%lld) — the units are counted per "
             "dispatch, so this is a count that stopped being one", (unsigned long long)units,
-            (long long)g_service_work);
-    g_service_work += (int64_t)units;
+            (long long)g_retired_work);
+    g_retired_work += (int64_t)units;
     thread_work_note_banked(units);
     /* What an arm's clone re-dispatches before its re-ask is the instance's work and no work of its path: its
        agent's charge stands at the ask, where engine_arm_reask places it. A delivery's composition is the
@@ -13410,7 +13413,7 @@ static void engine_trail_land(JSContext *ctx, Flow *f, int waiting) {
 
 /* The work this slice has banked. The scheduler loop asks it between steps, where the running flow's standing
    count has been banked by the step's close. */
-static int64_t engine_slice_work(void) { return g_service_work - g_slice_work0 + g_slice_walk; }
+static int64_t engine_slice_work(void) { return engine_service_work() - g_slice_work0 + g_slice_walk; }
 
 /* Is the open slice's budget spent, asked while a flow executes: the banked work plus the running flow's standing
    count (JS_FlowPeekRetiredWork), so the answer is exact at any dispatch. Monotone within a slice. */
@@ -13544,7 +13547,7 @@ static int preempt_hook(int kind) {
        offers; `g_gap_last_work` is opened at the turn's bracket, so the first stretch is the one before the first
        offer. */
     {
-        int64_t gap_now = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
+        int64_t gap_now = engine_thread_work();
         int64_t gap = gap_now - g_gap_last_work;
         if (gap > g_gap_max_work) g_gap_max_work = gap;
         g_gap_last_work = gap_now;
@@ -14123,6 +14126,7 @@ static int64_t g_over_gap_work;    /* the worst such stretch over every non-seam
 /* The work every turn that stepped a flow retired, the sum of the aging charges (solver/engine.h's
    `step_work`). */
 static int64_t g_step_work;
+static int64_t g_step_served;   /* and what they were served (engine.h's two accounts) */
 /* The pick sequence's digest (solver/engine.h's `pick_digest`), folded once per turn where the turn's member is
    switched in and has executed nothing. */
 static uint64_t g_pick_digest = 14695981039346656037ULL;
@@ -15161,7 +15165,7 @@ static int flow_resume_parked(JSContext *ctx, Flow *f) {
    (concolic_propose) is the example of a source the page has read, composed as the world's input, and is
    charged as a delivery is: a replay re-reaches its arm and composes it again at the same coordinate. */
 static int engine_compose_delivery(JSContext *ctx, Flow *f) {
-    const int64_t at = g_service_work + (int64_t)JS_FlowPeekRetiredWork();
+    const int64_t at = g_retired_work + (int64_t)JS_FlowPeekRetiredWork();
     const uint32_t births = JS_FlowBirthShareRead();
     uint64_t left;
     int done;
@@ -15182,7 +15186,7 @@ static int engine_compose_delivery(JSContext *ctx, Flow *f) {
     /* None of it is the path's work, its births' share of a unit included: a resumed member composes nothing. */
     JS_FlowBirthShareLoad(births);
     g_composing = 0;
-    g_compose_work += g_service_work - at;
+    g_compose_work += g_retired_work - at;
     return done;
 }
 
@@ -17036,11 +17040,11 @@ void engine_step_unit_runs(EngineStepUnitRuns *out)
     /* And what they cost, in the same reading as the count they are divided by. */
     out->step_us = g_step_us;
     out->step_work = g_step_work;
-    out->service_work = g_service_work;
-    DCHECKF(g_step_work <= g_service_work,
+    out->service_work = engine_service_work();
+    DCHECKF(g_step_work <= g_retired_work,
             "the turns' aging charges (%lld units) exceed the work the instance banked (%lld) — a charge is a "
             "difference of the banked counter across one step, so a larger sum charged work nobody banked",
-            (long long)g_step_work, (long long)g_service_work);
+            (long long)g_step_work, (long long)g_retired_work);
     out->slice_us = g_slice_us;
     out->sched_us = g_sched_us;
     out->slice_overruns = g_slice_over;
@@ -20622,8 +20626,10 @@ int engine_runnable(void) {
     return b != NULL;
 }
 
-int64_t engine_service_work(void) { return g_service_work; }
-int64_t engine_work_retired(void) { return g_service_work + (int64_t)JS_FlowPeekRetiredWork(); }
+int64_t engine_service_work(void) { return g_retired_work + layout_cost_computed() - layout_cost_paid(); }
+bool engine_in_step(void) { return g_in_step > 0 && flow_running() != NULL; }
+int64_t engine_work_retired(void) { return g_retired_work + (int64_t)JS_FlowPeekRetiredWork(); }
+int64_t engine_thread_work(void) { return engine_service_work() + (int64_t)JS_FlowPeekRetiredWork(); }
 
 #if APICLIENT_DEV
 /* A printable, bounded excerpt of page bytes for a diagnostic. The source is whatever the page shipped, so a message
@@ -20869,7 +20875,7 @@ static int engine_sched_slice(void) {
             /* The step's opening on the work counter: the switch-in discarded what stood in the interpreter, so
                everything banked from here to the step's close is this flow's, what the switch-in retired since
                included, its compile and frameless shares bracketed from where the count was zeroed. */
-            const int64_t step_work0 = g_service_work;
+            const int64_t step_work0 = g_retired_work, step_served0 = engine_service_work();
             const int64_t step_compile0 = g_zeroed_compile;
             const int64_t step_frameless0 = g_zeroed_frameless;
             const int64_t standing = (int64_t)JS_FlowPeekRetiredWork();
@@ -20887,6 +20893,7 @@ static int engine_sched_slice(void) {
                     "steps where engine_retired_zeroed did not read the brackets", (long long)standing,
                     (long long)standing_framed);
             g_step_open_work = step_work0;
+            g_step_open_served = step_served0;
             g_step_loop_clock = -1;
             g_step_open_compile = step_compile0;
             g_step_open_frameless = step_frameless0;
@@ -20905,7 +20912,7 @@ static int engine_sched_slice(void) {
             /* The gap census opens from the number the overrun test subtracts from, reset here rather than at
                `t0`, as `pa_slice0` is: a gap measured from the pick would include a span in which no offer was
                possible and read as a missing seam (solver/engine.h's `over_gap_arms`). */
-            g_gap_max_work = 0; g_gap_last_work = step_work0;
+            g_gap_max_work = 0; g_gap_last_work = engine_thread_work();
             stretch_turn_open();
             {
                 uint64_t b = flow_birth_seq(cur);
@@ -20950,7 +20957,7 @@ static int engine_sched_slice(void) {
             g_step_unit_runs[g_step_unit]++;
             /* The turn's tail stretch, to its close on the counter the offers read: residue a finished flow left
                unbanked was retired in this turn. */
-            stretch_turn_close(g_service_work + (int64_t)JS_FlowPeekRetiredWork() - g_gap_last_work, g_step_unit);
+            stretch_turn_close(engine_thread_work() - g_gap_last_work, g_step_unit);
             DCHECKF(g_step_clock_asks == step_unit_below_clock(g_step_unit),
                     "a step recorded `%s`, declared %s the clock boundary in solver/step_unit.h, and asked the "
                     "rendering rung %d time(s) — a unit at or below the rung is written only after one ask and any "
@@ -21060,8 +21067,9 @@ static int engine_sched_slice(void) {
                 if (tail != 0) engine_work_bank(ctx, tail);
                 engine_retired_zeroed();
             }
-            /* What this step retired, its tail included: the aging charge and the overrun test's operand. */
-            const int64_t step_work = g_service_work - step_work0;
+            /* What this step retired, its tail included, and what it was served: the aging charge and the overrun test's
+               operand. */
+            const int64_t step_work = g_retired_work - step_work0, step_served = engine_service_work() - step_served0;
             g_in_step--;
             static_guard_step(g_in_step > 0);
             DCHECKF(g_in_step > 0 || JS_FlowActivationBusy() == NULL,
@@ -21089,7 +21097,7 @@ static int engine_sched_slice(void) {
             /* Whether this turn overran, by the inequality engine_quantum_spent asks: a step that retired a slice's
                work met the budget between two of its asks, which a mean of turn costs cannot report. Counted and
                nothing else; no branch depends on it, since a per-turn overrun test is what a watchdog is built of. */
-            if (step_work >= quantum_slice_work()) {
+            if (step_served >= quantum_slice_work()) {
                 g_slice_over++;
                 /* Keyed on the arm this turn declared, still in hand: `g_step_unit` is written at flow_step's
                    convergence point above and not overwritten until the next step, so arm, readings and budget are
@@ -21161,7 +21169,7 @@ static int engine_sched_slice(void) {
                             (unsigned long long)step_unit_over_asks_total(),
                             (unsigned long long)g_over_asks);
                     /* And the widest stretch of work inside this turn with no point offered, which the sum above is
-                       a proxy for (solver/engine.h's `over_gap_arms`). The tail is closed here: `g_service_work` is
+                       a proxy for (solver/engine.h's `over_gap_arms`). The tail is closed here: the retired count is
                        the turn's closing reading, so its distance from `g_gap_last_work` is the stretch from the
                        last offer to the turn's end, which for a turn that consulted nine times early and then ran
                        on is the finding; `g_gap_max_work` alone would report the early stretches. Only for a non-seamless turn: a turn that offered no point has no
@@ -21169,8 +21177,8 @@ static int engine_sched_slice(void) {
                        `g_step_unit_over_seamless`, and one row holding a turn's worst gap and its length could not
                        be read for either. */
                     {
-                        int64_t gap = g_service_work - g_gap_last_work > g_gap_max_work
-                                      ? g_service_work - g_gap_last_work : g_gap_max_work;
+                        const int64_t tail = engine_thread_work() - g_gap_last_work;
+                        int64_t gap = tail > g_gap_max_work ? tail : g_gap_max_work;
                         /* The headroom is asked before the narrowing, for the ask row's reason against a
                            different horizon: this row is a maximum, so the `long` it must be overflows only for one
                            turn whose worst no-offer stretch exceeds two billion units on a 32-bit host, about 40000
@@ -21208,11 +21216,16 @@ static int engine_sched_slice(void) {
                    "or `step_us` was narrowed");
             g_step_us += now - t0;
             g_step_work += step_work;
+            g_step_served += step_served;
+            DCHECKF(g_step_served - g_step_work == layout_cost_computed() - layout_cost_paid(),
+                    "the steps were served %lld units and their paths retired %lld, and layout computed %lld and was paid %lld: "
+                    "an answer was computed or paid for in no step's bracket", (long long)g_step_served,
+                    (long long)g_step_work, (long long)layout_cost_computed(), (long long)layout_cost_paid());
             {
                 const int64_t frameless = (int64_t)JS_FlowFramelessWorkLife() - step_frameless0;
                 const int64_t composed = g_compose_work - g_step_open_compose;
 
-                charged = flow_age_running(step_work, (int64_t)JS_FlowCompileWorkLife() - step_compile0, composed,
+                charged = flow_age_running(step_served, step_work, (int64_t)JS_FlowCompileWorkLife() - step_compile0, composed,
                                            frameless - composed);
                 if (!engine_turn_lasts()) flow_pull_end();
             }
@@ -21243,7 +21256,7 @@ static int engine_sched_slice(void) {
                identity: flow_family_notch divides by the cooperative quantum and the charge adds the same units to
                `fam_work`, so a full quantum moves it at least one notch. A charge under one quantum is exempt: it
                is below anything this scheduler decides. */
-            DCHECK(!charged || step_work < ENGINE_QUANTUM_WORK || flow_family_notch(cur) > age_notch0,
+            DCHECK(!charged || step_served < ENGINE_QUANTUM_WORK || flow_family_notch(cur) > age_notch0,
                    "a flow consumed a whole cooperative quantum and its rank did not move — the aging term is "
                    "quantised coarser than the thread is handed over");
 #endif
@@ -21304,10 +21317,10 @@ static int engine_sched_slice(void) {
                  * A C stretch that retires and charges nothing (a bare `for(;;);`) is invisible to both, and is
                  * closed by the step-machine conversion rather than by a clock. */
                 long events = engine_sched_events() - ev0;
-                if (step_work > ENGINE_SEAMLESS_STEP_WORK && g_preempt_asked == pa0) {
-                    DFAILF("%lld units of retired work in one step with no suspend point offered (%ld forks+flows+"
+                if (step_served > ENGINE_SEAMLESS_STEP_WORK && g_preempt_asked == pa0) {
+                    DFAILF("%lld units of work in one step with no suspend point offered (%ld forks+flows+"
                            "jobs) — this stretch has no suspend/resume seam; unit=%s script_i=%d",
-                           (long long)step_work, events, step_unit_name(g_step_unit), cur ? cur->script_i : -1);
+                           (long long)step_served, events, step_unit_name(g_step_unit), cur ? cur->script_i : -1);
                 }
                 if (events > ENGINE_SEAMLESS_EVENTS && g_preempt_asked == pa0) {
                     /* The two excerpts are the only bounded things here, because their sources (a payload, a script
@@ -21642,7 +21655,7 @@ long long engine_gc_slice_work_max(void) { return (long long)g_gc_slice_work_max
 long long engine_gc_sale_batches(void) { return g_gc_sale_batches; }
 void engine_turn_witness(EngineTurnWitness *out)
 {
-    out->service_work = g_service_work;
+    out->service_work = engine_service_work();
     out->residency_work = engine_residency_work();
     out->standing = JS_FlowPeekRetiredWork();
     out->frontier_gen = flow_frontier_gen();
@@ -21722,7 +21735,7 @@ int engine_sched_step(void) {
     int r;
     JSRuntime *gc_rt;
     bool collecting, relieving = false;
-    const int64_t work_in = g_service_work + engine_residency_work();
+    const int64_t work_in = engine_service_work() + engine_residency_work();
     /* The earliest reading this engine takes on its own thread, the function's first statement: everything between
        here and engine_sched_slice's entry (arming the quantum, restoring the flow stamp and capture route, the stray
        check) is thread the engine spent, so a span opened past it would report that work as the host's and the
@@ -21770,7 +21783,7 @@ int engine_sched_step(void) {
     /* The slice's budget is counted from here: its work on the instance's counter, and the dispatch countdown
        that decides where the budget is asked, both of which a session resumed from the cold tier also starts
        from. */
-    g_slice_work0 = g_service_work;
+    g_slice_work0 = engine_service_work();
     g_slice_walk = 0;
     /* What the host's own time retired between slices (a provide's address parse, a routed record's) is the
        host's and no flow's path: a step's opening finds only what its own switch-in retired. */
@@ -21844,7 +21857,7 @@ int engine_sched_step(void) {
             g_step_span[k].n++;
             if (t_out - t_in > g_step_span[k].us) {
                 g_step_span[k].us = t_out - t_in;
-                g_step_span[k].work = g_service_work + engine_residency_work() - work_in;
+                g_step_span[k].work = engine_service_work() + engine_residency_work() - work_in;
             }
         }
         /* Carried for the next slice's gap, so the host's time between slices is measured from a reading already

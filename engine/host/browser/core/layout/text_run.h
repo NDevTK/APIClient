@@ -576,6 +576,8 @@ void text_run_visual_line_release(TextRunVisualLine *v);
    exposed: every other field belongs to one kind, and the kind-checking accessors are what catch a walk that
    lost track of which kind it holds. */
 lxb_dom_element_t *text_run_measure_item_style(const TextRunMeasure *m, size_t i);
+/* States the style of every item as one the answer being computed is computed from (core/layout/layout_cost.h). */
+void text_run_measure_cost_styles(const TextRunMeasure *m);
 
 /* Whether item `i` is a character. CSS 2.2 §9.4.2's zero-height rule opens "line boxes that contain no text";
    a forced break is not text for it (it is the next entry's conjunct). */

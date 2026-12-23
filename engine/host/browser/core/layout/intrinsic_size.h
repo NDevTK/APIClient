@@ -36,7 +36,9 @@
 
 #include "core/css/css_length.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_question.h"
+#include "core/layout/sizing_context.h"
 #include "core/layout/table_box.h"
 
 /* CSS 2.2 §9.4.2 "Inline formatting contexts"' outer size at one side of an inline box, as used values in CSS
@@ -156,7 +158,8 @@ CssPx intrinsic_menu_list_label_width(lxb_dom_element_t *select);
    Created zeroed on the first call for `el`; the record owns it. */
 typedef struct {
     bool begun, answered, sized;
-    bool pure;                   /* once `sized`: its computation made no context read */
+    LayoutCostNode ask_cost, sized_cost;   /* the walk's and the pair's nodes */
+    SizingReads reads;           /* what both asked of the sizing context (core/layout/sizing_context.h) */
     lxb_dom_node_t *at;
     IntrinsicInlineSizes sizes;
 } IntrinsicSizeWalk;

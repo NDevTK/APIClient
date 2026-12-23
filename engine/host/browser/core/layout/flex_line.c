@@ -636,13 +636,13 @@ bool flex_lines_context_enter(lxb_dom_element_t *container, bool vertical, FlexL
     DCHECK(container != NULL && c != NULL, "a flex container's lines context was entered with no container");
     *c = (FlexLinesContext){ .container = container };
     if (!fl_needs_context(container, vertical, &c->entered)) return false;
-    if (c->entered) c->outer = layout_job_flex_lines_enter(container);
+    if (c->entered) c->outer = sizing_context_enter(container);
     return true;
 }
 
 void flex_lines_context_leave(const FlexLinesContext *c)
 {
-    if (c->entered) layout_job_flex_lines_leave(c->container, c->outer);
+    if (c->entered) sizing_context_leave(c->container, c->outer);
 }
 
 /* fl_collect's measurements asked, over the same child list and the same two kinds, so the walk that follows

@@ -160,7 +160,7 @@ void rest_unit_begin(RestUnitKind kind)
            "and returns to the frontier");
     g_rest_open    = 1;
     g_rest_kind    = kind;
-    g_rest_mark_work = engine_work_retired();
+    g_rest_mark_work = engine_thread_work();
     thread_work_census(&g_rest_mark_tw);
 #else
     (void)kind;
@@ -173,7 +173,8 @@ void rest_unit_begin(RestUnitKind kind)
    unit's input, so no load moves it. */
 static void ru_overrun_check(void)
 {
-    int64_t spent = engine_work_retired() - g_rest_mark_work;
+    /* What the path pays for an answer was done before it paid. */
+    int64_t spent = engine_thread_work() - g_rest_mark_work;
     ThreadWorkCensus tw;
 
     if (spent < ENGINE_QUANTUM_WORK || rest_unit_items(g_rest_kind) <= 1)
