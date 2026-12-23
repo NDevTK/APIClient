@@ -911,7 +911,7 @@ static void dl_snap_to_layout(const DisplayList *dl, DisplayMark *m)
 uint32_t display_list_add_matrix(DisplayList *dl, const DisplayMatrix *matrix)
 {
     for (int k = 0; k < 9; k++)
-        DCHECKF(isfinite(matrix->m[k]), "entry %d of a transformed group's matrix is %g", k, matrix->m[k]);
+        DCHECKF(isfinite(matrix->map.m[k]), "entry %d of a transformed group's matrix is %g", k, matrix->map.m[k]);
     if (dl->matrix_n == dl->matrix_cap) {
         size_t cap = dl->matrix_cap ? dl->matrix_cap * 2 : 4;
         DisplayMatrix *v = lexbor_realloc(dl->matrix, cap * sizeof *v);
@@ -994,6 +994,7 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
                                  dl->place[mark->plane - 1].matrix != 0 && dl->place[mark->plane - 1].parent == dl->state.place),
             "a display mark of kind %d names plane %u of %zu places and stands in place %u; a group names a plane laid in its own "
             "place", (int)mark->kind, mark->plane, dl->place_n, dl->state.place);
+    DCHECK(!mark->one_sided || mark->plane != 0, "a group on no plane has a back face to hide");
     DCHECK(mark->kind != DISPLAY_MARK_BACKDROP || (dl->open_group > 0 && dl->open_group == dl->n),
            "a backdrop's image is not the first mark of an open group, whose own marks it would take for its backdrop");
     DCHECKF((mark->kind == DISPLAY_MARK_SHADOW) == (mark->shadow_box != 0) && mark->shadow_box <= dl->rrect_n,
@@ -1253,7 +1254,8 @@ uint64_t display_list_ink(const DisplayList *dl)
         h = dl_ink(h, &m->blend, sizeof m->blend);
         h = dl_ink(h, dl->effect + m->effect, m->effect_n * sizeof *dl->effect);
         h = dl_ink_px(h, &m->blur, 1);
-        if (m->plane != 0) h = dl_ink(h, dl->matrix[dl->place[m->plane - 1].matrix - 1].m, sizeof dl->matrix->m);
+        if (m->plane != 0) h = dl_ink(h, &dl->matrix[dl->place[m->plane - 1].matrix - 1].map, sizeof dl->matrix->map);
+        h = dl_ink(h, &m->one_sided, sizeof m->one_sided);
         for (uint32_t c = m->clip; c != 0; c = dl->clip[c - 1].parent) h = dl_ink_px(h, dl->clip[c - 1].edge.rect, 4);
         if (m->kind == DISPLAY_MARK_BORDER)
             for (int k = 0; k < 4; k++) {
