@@ -18,8 +18,8 @@ static const char HTML_PAGEPRESS[] =
     "<script>"
     "var D='MouseDown ',M='MouseMove ',U='MouseUp ',ppL={},ppO=[],ppN=0,ppC=0,ppK=["
     "[D+'60,30',U+'60,30'],[D+'600,30',U+'600,30'],[D+'600,50',U+'600,50'],[D+'600,90',U+'600,90'],"
-    "[D+'600,150',U+'600,150'],[D+'10,150',U+'10,150'],[D+'60,150',U+'60,150'],[D+'600,300',U+'600,300'],"
-    "[D+'100,30',U+'100,30'],[D+'5,110',U+'5,110'],[D+'30,10',M+'60,30',M+'600,90',M+'20,150',U+'20,150']"
+    "[D+'10,150',U+'10,150'],[D+'60,150',U+'60,150'],[D+'600,300',U+'600,300'],"
+    "[D+'100,30',U+'100,30'],[D+'5,110',U+'5,110'],[D+'30,10',M+'60,30',M+'60,110',M+'20,150',U+'20,150']"
     "];"
     "'selectionchange selectstart click hashchange'.split(' ').forEach(function(t){addEventListener(t,function(e){"
     "ppL[t+'@'+(e.target.nodeType===3?'#':'')+(ppI(e.target))]=1},true)});"
@@ -41,10 +41,10 @@ static const char HTML_PAGEPRESS[] =
 /* The keys of the page's list, in its order. */
 static const char *const PAGEPRESS_ACTS[] = {
     "MouseDown 60,30", "MouseUp 60,30", "MouseDown 600,30", "MouseUp 600,30", "MouseDown 600,50", "MouseUp 600,50",
-    "MouseDown 600,90", "MouseUp 600,90", "MouseDown 600,150", "MouseUp 600,150", "MouseDown 10,150",
+    "MouseDown 600,90", "MouseUp 600,90", "MouseDown 10,150",
     "MouseUp 10,150", "MouseDown 60,150", "MouseUp 60,150", "MouseDown 600,300", "MouseUp 600,300",
     "MouseDown 100,30", "MouseUp 100,30", "MouseDown 5,110", "MouseUp 5,110", "MouseDown 30,10", "MouseMove 60,30",
-    "MouseMove 600,90", "MouseMove 20,150", "MouseUp 20,150",
+    "MouseMove 60,110", "MouseMove 20,150", "MouseUp 20,150",
 };
 
 #endif

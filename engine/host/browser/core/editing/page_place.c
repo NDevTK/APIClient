@@ -134,7 +134,10 @@ static bool text_with_characters_ask(lxb_dom_node_t *n, const lxb_dom_node_t *ro
 
 /* ---- the place at a point ------------------------------------------------------------------------------------ */
 
-/* The place on the lines of `v`, characters of `block`, nearest to the client point; `*over` the Text node it is on. */
+/* The place on the lines of `v`, characters of `block`, nearest to the client point; `*over` the Text node it is on.
+   Named residual. Not covered: a replaced or inline-block box on the line, which line_box_characters_ask does not report. Next
+   diff builds: those boxes among the characters, each with a place before and one after it. Absence shows as: a press to the
+   right of a line that ends with an image putting the caret before the image. */
 static bool place_on_lines_ask(lxb_dom_element_t *block, const LineBoxCharacter *v, size_t n, double cx, double cy,
                                PagePlace *out, const lxb_dom_node_t **over)
 {
