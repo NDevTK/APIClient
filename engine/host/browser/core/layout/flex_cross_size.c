@@ -411,7 +411,7 @@ static CssPx fx_member_outer_hypothetical_cross(lxb_dom_element_t *container, co
    wait for these sizes. On an inline cross axis step 7 lays the items out "with the used main size", so outside it. */
 static bool fx_context_enter(lxb_dom_element_t *container, FlexLinesContext *c)
 {
-    if (flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS)) return flex_lines_context_enter(container, c);
+    if (flex_container_axis_is_vertical(container, FLEX_AXIS_CROSS)) return flex_lines_context_enter(container, true, c);
     *c = (FlexLinesContext){ .container = container };
     return true;
 }
