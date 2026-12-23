@@ -2,14 +2,11 @@
  * unknown `data` (HTML §9.3.3's message, the attacker source `message.data:<id>`).
  *
  * The value is read off the unknown's constraint domain and its member structure, never off how a decision was
- * spelled: the member reads under the root (concolic_members_each) are the nodes, and each node's facets are what
- * the flow filed on it — a pinned literal (concolic_src_pin), the types still open (concolic_types), its
- * truthiness (concolic_value_truth), the tokens an equality proved it is not (concolic_excluded), the loose
- * equalities that held, an ordering bound, the string call predicates on either arm, and the languages a
- * component decided it is in or out of (concolic_lang_admits, drawn from concolic_lang_exemplars). A node with
- * members is an object; a node handed to JSON.parse is the String JSON.stringify writes for its ParseJSON node's
- * value; the injection node holds the payload; any other node holds the simplest JSON value its facets admit,
- * and a node nothing constrained is left out. A facet it cannot satisfy refuses, naming the facet and the node.
+ * spelled: the member reads under the root (concolic_members_each) are the nodes, and each node's facets (Rows,
+ * emit_node) are what the flow filed on it. A node with members is an object, and one the path walked as a list an
+ * array of as many elements; a node handed to JSON.parse is the String JSON.stringify writes for its ParseJSON node's
+ * value; the injection node holds the payload; any other node holds the simplest JSON value its facets admit, and a
+ * node nothing constrained is left out. A facet it cannot satisfy refuses, naming the facet and the node.
  *
  * The result is a candidate: the fire it is for ran with the data unknown, so only a fire with this value
  * delivered proves a sender reproduces it. */
@@ -19,6 +16,7 @@
 #include "check.h"
 #include "core/json_buf.h"
 #include "solver/concolic.h"
+#include "solver/decide.h"
 #include "solver/message_compose.h"
 #include "solver/reclaim.h"
 #include "core/url/url.h"
@@ -256,6 +254,49 @@ static int inject_under(const Compose *c, const Node *node)
     return 0;
 }
 
+/* How many elements the path found in `node` where it walked it as a list: the length at which its unknown-length walk
+   (quickjs's step_length_unknown) stopped, or has passed so far; -1 where it walked none. */
+static int list_length(const Compose *c, const Node *node)
+{
+    for (int i = 0; i < c->ns.n; i++) {
+        const Node *ch = &c->ns.v[i];
+
+        if (ch->parse || !ch->ident || !is_child(node, ch) || strcmp(ch->path[ch->n - 1], "length")) continue;
+        for (int k = 0;; k++) {
+            char op[48], *key;
+            int longer;
+
+            snprintf(op, sizeof op, "LengthOfArrayLike>%d", k);
+            key = solver_outcome_key_of(ch->ident, op, 1);
+            longer = key ? concolic_branch_decided(key) : -1;
+            free(key);
+            if (longer != 1) return longer < 0 && k == 0 ? -1 : k;
+        }
+    }
+    return -1;
+}
+
+/* The list of `n` elements `node` is: Web IDL §3.2.21 iterates a sequence's value, which no other JSON value answers. An
+   element the path asked nothing of is null, as JSON.stringify writes one left out. */
+static void emit_list(Compose *c, JsonBuf *b, const Node *node, int n)
+{
+    json_buf_raw(b, "[");
+    for (int k = 0; k < n; k++) {
+        const Node *at = NULL;
+        char name[16];
+        int omitted = 1;
+
+        snprintf(name, sizeof name, "%d", k);
+        for (int i = 0; i < c->ns.n && !at; i++)
+            if (!c->ns.v[i].parse && is_child(node, &c->ns.v[i]) && !strcmp(c->ns.v[i].path[node->n], name))
+                at = &c->ns.v[i];
+        if (k) json_buf_raw(b, ",");
+        if (at) emit_node(c, b, at, &omitted);
+        if (omitted) json_buf_raw(b, "null");
+    }
+    json_buf_raw(b, "]");
+}
+
 /* The ParseJSON node filed under `node`, or NULL where the page never handed `node` to JSON.parse. */
 static const Node *parse_child(const Compose *c, const Node *node)
 {
@@ -322,6 +363,10 @@ static void emit_node(Compose *c, JsonBuf *b, const Node *node, int *omitted)
     }
     if (parse_child(c, node)) {
         emit_text(c, b, node, parse_child(c, node), types, truth);
+        goto done;
+    }
+    if ((types & CONCOLIC_TYF_OBJECT) && truth != 0 && list_length(c, node) >= 0) {
+        emit_list(c, b, node, list_length(c, node));
         goto done;
     }
     /* The member structure is session-wide (concolic.c's member table is a fact about naming, not a world), so

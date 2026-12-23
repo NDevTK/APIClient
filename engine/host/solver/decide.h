@@ -167,6 +167,8 @@ int  solver_outcome_settled(JSValueConst over, const char *op, int n);
    its answer, so a caller states a truth under the name a recipe's `Q` entry carries. Malloc'd, or NULL for an
    operand whose identity this engine cannot spell. */
 char *solver_outcome_key(JSValueConst over, const char *op, int c);
+/* The same for an operand known by its identity (concolic_ident_c). */
+char *solver_outcome_key_of(const char *ident, const char *op, int c);
 
 /* Take the decision vector out of a fork blob (ownership transfers; blob struct freed). For the replay fork. */
 
