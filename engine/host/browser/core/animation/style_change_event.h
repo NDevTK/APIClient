@@ -32,6 +32,10 @@ void style_change_walk_destroy(JSContext *ctx, void *walk);
    methods and scrollIntoView (core/dom/element_view.c) read layout without it. Next diff: each of their machines
    runs it before its job's first read, as offsetWidth's does. Its absence shows as an element made, measured
    through a Range, then given a transition and a new value, holding no CSSTransition. */
+/* Named residual. Not covered: a query container whose size an animation or a transition moves is no write that makes an event due,
+   so what its `@container` rules then change starts no transition. Next diff: a container's extent compared after each layout,
+   and its descendants reached where it moved. Its absence shows as an element with `transition: color`, whose colour a container
+   query sets, changing at once as its container's width transitions. */
 /* An event visits the elements the writes since the last one reached, where each says so (core/css/style_write_log.h).
    Named residual. Not covered: every write but that of an element's state that reaches ink alone, after which the Document is
    stale as a whole and the event takes each element's before-change style. Next diff: the same of an attribute, `class` and
