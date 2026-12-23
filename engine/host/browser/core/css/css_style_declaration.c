@@ -1392,6 +1392,7 @@ static bool cssd_decl_take_in(const lxb_css_rule_declaration_t *d, const char *t
         char *raw = cssd_decl_source_value(d, text, len);
 
         value = raw ? (cssd_block_is_descriptor_body(context) ? css_font_family_descriptor_value(raw)
+                       : css_var_references(raw)              ? cssd_strdup(raw)
                                                               : css_font_family_value(raw))
                     : NULL;
         free(raw);
@@ -5538,7 +5539,7 @@ static char *cssd_parse_value_in(const char *name, const char *value, lxb_css_nu
        asserts both, `CSS.supports` before every one of its ten values and `getComputedStyle` after.
        THE NAME IS COMPARED CASE-SENSITIVELY BECAUSE THIS ENTRY IS, which its own paragraph below states: a
        caller holding a page's spelling has already resolved it through cssom_supported_css_property_named. */
-    if (strcmp(name, "font-family") == 0) return css_font_family_value(value);
+    if (strcmp(name, "font-family") == 0) return css_var_references(value) ? cssd_strdup(value) : css_font_family_value(value);
     css_buf_add(&text, name);
     css_buf_add(&text, ":");
     css_buf_add(&text, value);

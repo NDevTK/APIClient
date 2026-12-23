@@ -2582,6 +2582,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/ruleset.h"
 #include "fixture/selectoredge.h"
 #include "fixture/controlstate.h"
+#include "fixture/familyvar.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -3443,6 +3444,7 @@ TF_DOCS[] = {
     { "ruleset", HTML_RULESET },
     { "selectoredge", HTML_SELECTOREDGE },
     { "controlstate", HTML_CONTROLSTATE },
+    { "familyvar", HTML_FAMILYVAR },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },

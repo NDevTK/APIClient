@@ -78,18 +78,50 @@ static size_t cv_match_paren(const char *s, size_t i)
     return i;
 }
 
+/* The index past the white space and comments from `i` on. */
+static size_t cv_skip_space(const char *s, size_t i)
+{
+    for (;;) {
+        if (cv_space((unsigned char)s[i])) {
+            i++;
+        } else if (s[i] == '/' && s[i + 1] == '*') {
+            const char *end = strstr(s + i + 2, "*/");
+
+            if (end == NULL) return i + strlen(s + i);
+            i = (size_t)(end - s) + 2;
+        } else {
+            return i;
+        }
+    }
+}
+
+/* Whether the arguments of a var() that begin at `i` are css-variables-1 §3's `<custom-property-name> , <declaration-value>?`;
+   `*next` is where what follows the name begins. */
+static bool cv_arguments(const char *s, size_t i, size_t *next)
+{
+    size_t name = cv_skip_space(s, i);
+
+    if (s[name] != '-' || s[name + 1] != '-') return false;
+    for (i = name + 2; s[i] == '\\' ? s[i + 1] != '\0' : cv_ident_byte((unsigned char)s[i]);) i += s[i] == '\\' ? 2 : 1;
+    if (i == name + 2) return false;
+    *next = cv_skip_space(s, i);
+    return s[*next] == ',' || s[*next] == ')' || s[*next] == '\0';
+}
+
 bool css_var_references(const char *value)
 {
     size_t i = 0;
+    bool found = false;
 
     if (value == NULL) return false;
     while (value[i] != '\0') {
         if (value[i] == '\\' && value[i + 1] != '\0') { i += 2; continue; }
         if (value[i] == '"' || value[i] == '\'') { i = cv_skip_string(value, i); continue; }
-        if (cv_at_var(value, i)) return true;
-        i++;
+        if (!cv_at_var(value, i)) { i++; continue; }
+        if (!cv_arguments(value, i + 4, &i)) return false;
+        found = true;
     }
-    return false;
+    return found;
 }
 
 /* ---- the output buffer ---------------------------------------------------------------------------------- */
