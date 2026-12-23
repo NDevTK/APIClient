@@ -148,6 +148,7 @@
 #include "core/css/css_transition_shorthand.h"
 #include "core/css/css_background_shorthand.h"
 #include "core/css/css_shipped_property.h"
+#include "core/css/css_property_consumer.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var(), for the parse-time rule below */
 #include "core/css/css_counter_style_descriptors.h"
@@ -549,6 +550,9 @@ typedef struct {
        `@property` body, as the sheet builds it and as its descriptors are read), so a name outside the property
        set is kept. */
     bool descriptors;
+    /* The text is a feature query's declaration, which asks what this engine supports and applies to nothing, so a
+       property it names crosses no gap. */
+    bool query;
 } CssDecls;
 
 static void cssd_decls_free(CssDecls *d)
@@ -772,6 +776,9 @@ static char *cssd_math_specified(const char *name, char *value, lxb_css_number_f
 static void cssd_decls_collect(CssDecls *d, const char *name, char *value, char *exact, bool important)
 {
     int at = cssd_decls_index(d, name);
+
+    if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors && !d->query)
+        css_property_consumer_declared(name, value);
 
     /* THE ONE POINT EVERY DECLARATION ENTERING A BLOCK CONVERGES ON, which is why the math-function invariant
        is asserted here and not at any of the three call sites. A longhand arrives from the declaration as
@@ -1153,7 +1160,7 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
        this engine has not built, and its drop is the gap a run reports. */
     if ((d->context == CSSOM_BLOCK_UNRESTRICTED || d->context == CSSOM_BLOCK_KEYFRAME) && !d->descriptors &&
         !(name[0] == '-' && name[1] == '-') && cssom_supported_css_property_named(name) == NULL) {
-        if (css_shipped_property_is(name))
+        if (!d->query && css_shipped_property_is(name))
             DFAILF_DETAIL(name, "a page declares `%s`, a property the followed Chrome ships and this engine has not "
                           "built, so the declaration is dropped as an unknown one. Build the property (its grammar, "
                           "computed value and every effect), or the supported property it aliases", name);
@@ -1276,11 +1283,8 @@ static void cssd_decls_collect_declaration(CssDecls *d, const char *name, const 
  * declaration whose value is empty, which is why §6.6's step 4 is conditional — and a `__UNDEF` can never be
  * that, because the re-judge is asked ABOUT the raw span and there is none to ask about.
  * ON FALSE NEITHER OUT-PARAMETER IS WRITTEN, so a caller cannot free what it never received. */
-/* Compat §3.4.1's unprefixed property for `name` where this engine can honour the alias: the property is supported
-   and its grammar is the engine's own, so a declaration renamed to it is validated by that grammar. NULL otherwise.
-   Named residual: an alias of a property lexbor's registry types (`-webkit-align-items`, `-webkit-flex`, the
-   `-webkit-border-*-radius` four, ...) is not honoured, since its value reaches no grammar under the alias. The next
-   diff adds those rows to lexbor's own alias table. Its absence shows as such a declaration dropped. */
+/* The property `name` is a legacy alias of, where that property's grammar is the engine's own, so a declaration renamed to it is
+   validated by that grammar; NULL otherwise. An alias of a property lexbor types is a key of lexbor's own registry. */
 static const char *cssd_host_alias_target(const char *name)
 {
     const char *target = css_legacy_name_alias_target(name);
@@ -2643,6 +2647,21 @@ char *cssom_serialize_declarations(const char *text, size_t len, CssomBlockConte
     out = cssd_serialize_decls(&d);
     cssd_decls_free(&d);
     return out;
+}
+
+bool cssom_supports_declaration(const char *text, size_t len)
+{
+    CssDecls d = { .query = true };
+    unsigned i;
+    bool ok;
+
+    DCHECK(g_ready, "a feature query was answered before cssom_init built the parser it goes through");
+    d.context = CSSOM_BLOCK_UNRESTRICTED;
+    cssd_decls_from_text(text, len, &d);
+    ok = d.n > 0;
+    for (i = 0; i < d.n && ok; i++) ok = css_property_consumer_supports(d.v[i].name, d.v[i].value);
+    cssd_decls_free(&d);
+    return ok;
 }
 
 char *cssom_serialize_stored_declarations(const char *text, size_t len, CssomBlockContext context)
@@ -6883,7 +6902,8 @@ static bool cssom_supported_css_property(uintptr_t id, const lxb_css_entry_data_
     DCHECK(e->length == strlen((const char *)e->name),
            "a lexbor property row's declared length is not its own strlen, so an IDL attribute name derived "
            "from it would be truncated or would read past the row");
-    return true;
+    /* lexbor's grammar for a property the followed Chrome does not ship (`hanging-punctuation`) supports none here. */
+    return css_shipped_property_is((const char *)e->name);
 }
 
 /* CSSOM §2 Terminology's SUPPORTED CSS PROPERTY SET, ASKED BY NAME — the same question the row predicate above
@@ -6971,6 +6991,18 @@ static void cssd_own_init(void)
         cssd_own_add(CSS_TRANSITION_SHORTHAND_LONGHANDS[i]);
     for (i = 0; (n = css_shorthand_name_at(i)) != NULL; i++)
         cssd_own_add(n);
+    css_property_consumer_assert(g_own, g_own_n);
+    {
+        const char *names[LXB_CSS_PROPERTY__LAST_ENTRY];
+        unsigned count = 0;
+
+        for (i = 0; i < LXB_CSS_PROPERTY__LAST_ENTRY; i++) {
+            const lxb_css_entry_data_t *e = lxb_css_property_by_id(i);
+
+            if (cssom_supported_css_property(i, e)) names[count++] = (const char *)e->name;
+        }
+        css_property_consumer_assert(names, count);
+    }
 }
 
 /* ONE ID, ONE NAME — the seam every consumer of the space goes through, so the registry's rows and this

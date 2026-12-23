@@ -3564,13 +3564,6 @@ lxb_css_property_state_overflow_wrap(lxb_css_parser_t *parser,
 }
 
 bool
-lxb_css_property_state_word_wrap(lxb_css_parser_t *parser,
-                                 const lxb_css_syntax_token_t *token, void *ctx)
-{
-    return lxb_css_property_state_overflow_wrap(parser, token, ctx);
-}
-
-bool
 lxb_css_property_state_hanging_punctuation(lxb_css_parser_t *parser,
                                            const lxb_css_syntax_token_t *token, void *ctx)
 {

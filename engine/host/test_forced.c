@@ -121,6 +121,7 @@
 #include "core/css/css_at_rule_prelude.h"
 #include "core/css/css_computed_value.h"   /* css-display-3 §2.8's root rule, asserted where a page could otherwise abort the engine */
 #include "core/css/css_logical.h"   /* css-writing-modes-4 §6.4's table — the one component that answers in a vertical writing mode */
+#include "core/css/css_property_consumer.h"
 #include "core/css/css_property_syntax.h"
 #include "core/css/css_var.h"   /* css-variables-1 §3's var() substitution, the syntax half */
 #include "core/css/css_pending_substitution.h"   /* css-values-5 "Substitution in Shorthand Properties" */
@@ -803,7 +804,21 @@ static JSValue js_painted_frame_pixel(JSContext *ctx, JSValueConst this_val, int
     char hex[7];
     int dx, dy;
 
-    (void)this_val;
+    /* A coordinate that is unknown (a driven function's argument) derives an unknown pixel, read at the example where both
+       coordinates have one. */
+    if (argc >= 2 && (concolic_is(argv[0]) || concolic_is(argv[1]))) {
+        JSValueConst unk[2];
+        JSValue at[2], real = JS_UNDEFINED;
+        int n = 0;
+
+        for (int k = 0; k < 2; k++) {
+            if (concolic_is(argv[k])) unk[n++] = argv[k];
+            at[k] = concolic_is(argv[k]) ? concolic_example(ctx, argv[k]) : JS_DupValue(ctx, argv[k]);
+        }
+        if (!JS_IsUndefined(at[0]) && !JS_IsUndefined(at[1])) real = js_painted_frame_pixel(ctx, this_val, 2, (JSValueConst *)at);
+        for (int k = 0; k < 2; k++) JS_FreeValue(ctx, at[k]);
+        return JS_IsException(real) ? real : concolic_new_derived(ctx, "paintedFramePixel", unk, n, real);
+    }
     if (argc < 2 || JS_ToFloat64(ctx, &x, argv[0]) < 0 || JS_ToFloat64(ctx, &y, argv[1]) < 0)
         return JS_ThrowTypeError(ctx, "paintedFramePixel takes a CSS x and y");
     if (frame == NULL) return JS_NULL;
@@ -2590,6 +2605,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/familyvar.h"
 #include "fixture/varshorthand.h"
 #include "fixture/hiddenpaint.h"
+#include "fixture/namealias.h"
 #include "fixture/fragmenttarget.h"
 #include "fixture/shadowcascade.h"
 #include "fixture/adoptedsheets.h"
@@ -2741,6 +2757,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/operation.h"
 #include "fixture/ttscript.h"
 #include "fixture/navreq.h"
+#include "fixture/docreferrer.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3459,6 +3476,7 @@ TF_DOCS[] = {
     { "familyvar", HTML_FAMILYVAR },
     { "varshorthand", HTML_VARSHORTHAND },
     { "hiddenpaint", HTML_HIDDENPAINT },
+    { "namealias", HTML_NAMEALIAS },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
     { "shadowcascade", HTML_SHADOWCASCADE },
     { "adoptedsheets", HTML_ADOPTEDSHEETS },
@@ -3618,6 +3636,7 @@ TF_DOCS[] = {
     { "ttscript", HTML_TTSCRIPT },
     { "nrcsp", HTML_NRCSP },
     { "nrport", HTML_NRPORT },
+    { "docreferrer", HTML_DOCREFERRER },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3897,6 +3916,26 @@ TF_DOCS[] = {
     { "gapsite", HTML_GAPSITE },
 #endif
 };
+
+#if APICLIENT_DEV
+/* The documents that read the grammar, the cascade or the CSSOM of a property nothing applies yet. A row goes with the diff that
+   builds the property's effect. */
+static const char *const TF_UNAPPLIED[][2] = {
+    { "willchange", "filter" }, { "csstransition", "filter" }, { "csstransition", "transition-behavior" },
+    { "cssui", "cursor" }, { "multicol", "column-fill" }, { "multicol", "column-span" }, { "multicol", "column-wrap" },
+    { "fontvariant", "font-variant-alternates" }, { "fontvariant", "font-variant-emoji" },
+    { "fontvariant", "font-synthesis-weight" }, { "fontvariant", "font-synthesis-style" }, { "namealias", "overflow-wrap" }, { "cssshadow", "text-shadow" },
+    { "scrollbarwidth", "scrollbar-width" },
+};
+
+/* The stacking contexts below are asked of these four, whose own effects are not painted. */
+static void tf_effects_excuse(bool on)
+{
+    static const char *const NAME[] = { "backdrop-filter", "clip-path", "filter", "mix-blend-mode" };
+
+    for (size_t i = 0; i < COUNTOF(NAME); i++) css_property_consumer_excuse(NAME[i], on);
+}
+#endif
 
 /* The member named `name`. Refuses a name that is no member, since the run would answer for no document. */
 TF_UNIT const char *tf_doc_named(const char *name) {
@@ -8415,8 +8454,8 @@ static int hostreq_answer_all(JSContext *ctx)
                     "Promise.reject(1); hostRead('rj');"
                     "</script></body></html>";
                 /* `document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination><TAB>
-                   <referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — the
-                   address is the remainder, past the eleventh tab. This fixture reads the fields before it nowhere: it stands in
+                   <referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` — the
+                   address is the remainder, past the twelfth tab. This fixture reads the fields before it nowhere: it stands in
                    for a trusted zone's network and has no session to spend. Skipping them is not optional —
                    the response-URL write below would make a glued token part of that Document's ORIGIN. */
                 const char *doc_end = memchr(tab + 1 + 15, '\t', (size_t)(end - (tab + 1 + 15)));
@@ -8430,7 +8469,8 @@ static int hostreq_answer_all(JSContext *ctx)
                                                : NULL;
                 const char *rp_end = dest_end ? memchr(dest_end + 1, '\t', (size_t)(end - (dest_end + 1)))
                                               : NULL;
-                const char *meth_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
+                const char *ref_end = rp_end ? memchr(rp_end + 1, '\t', (size_t)(end - (rp_end + 1))) : NULL;
+                const char *meth_end = ref_end ? memchr(ref_end + 1, '\t', (size_t)(end - (ref_end + 1))) : NULL;
                 const char *ct_end = meth_end ? memchr(meth_end + 1, '\t', (size_t)(end - (meth_end + 1))) : NULL;
                 const char *body_end = ct_end ? memchr(ct_end + 1, '\t', (size_t)(end - (ct_end + 1))) : NULL;
                 const char *redir_end = body_end ? memchr(body_end + 1, '\t', (size_t)(end - (body_end + 1))) : NULL;
@@ -8438,9 +8478,9 @@ static int hostreq_answer_all(JSContext *ctx)
 
                 DCHECK(redir_end != NULL && asked < end,
                        "a document.fetch request carried no address after its document, provenance, two marks, "
-                       "destination, referrer policy, method, content-type and body — the load job writes "
+                       "destination, referrer policy, referrer, method, content-type and body — the load job writes "
                        "`document.fetch<TAB><document><TAB><provenance><TAB><driven><TAB><pinned><TAB><destination>"
-                       "<TAB><referrer policy><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` "
+                       "<TAB><referrer policy><TAB><referrer><TAB><method><TAB><content-type><TAB><body><TAB><redirect token><TAB><url>` "
                        "(core/frame/navigable.c), so a missing tab or an empty tail is that record's two ends "
                        "disagreeing rather than a page navigating to nothing");
                 if ((size_t)(end - asked) >= sizeof FIXTURE_CROSS_SITE - 1 &&
@@ -8535,6 +8575,10 @@ static int hostreq_answer_all(JSContext *ctx)
                 }
                 /* This fixture holds no response for a later provision record (`-`). */
                 JS_DefinePropertyValueStr(ctx, v, "held", JS_NewString(ctx, "-"), JS_PROP_C_W_E);
+                /* The referrer is the origin of the asker, and none under no-referrer. */
+                JS_DefinePropertyValueStr(ctx, v, "referrer",
+                                          JS_NewString(ctx, rp_end - (dest_end + 1) == 11 && !memcmp(dest_end + 1, "no-referrer", 11)
+                                                                ? "" : "https://x.test/"), JS_PROP_C_W_E);
                 /* The response's Set-Cookie fields, each beside the URL it answered: none, except the `flow-jar`
                    row's load, which sets one cookie a document can read and one HttpOnly cookie it cannot. */
                 {
@@ -17258,6 +17302,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
         off += (size_t)snprintf(doc + off, sizeof doc - off, "<div style=\"%s\"></div>", cs[i].style);
     if (off < sizeof doc) off += (size_t)snprintf(doc + off, sizeof doc - off, "</body></html>");
     CHECKF(off < sizeof doc, "the %s stacking document outgrew its buffer", label);
+#if APICLIENT_DEV
+    tf_effects_excuse(true);
+#endif
     root = lxb_dom_document_element(lxb_dom_interface_document(bp_scratch_document(ctx, doc)));
     CHECKF(root != NULL, "the %s stacking document parsed with no root element", label);
     job = tf_job_enter();
@@ -17273,6 +17320,9 @@ static void tf_stacking_cases(JSContext *ctx, const TfStackCase *cs, size_t n, c
     }
     CHECKF(i == n, "the %s stacking document has fewer body children than it was written with", label);
     tf_job_leave(job);
+#if APICLIENT_DEV
+    tf_effects_excuse(false);
+#endif
     printf("@STACK %s ok=1\n", label);
 }
 
@@ -18394,6 +18444,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
 
     LayoutJob *job;
 
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", true);
+#endif
     vert = tf_ib_box(d, body, "p", "writing-mode:vertical-rl");
     horz = tf_ib_box(d, body, "p", NULL);
     vrtl = tf_ib_box(d, body, "p", "writing-mode:vertical-rl;direction:rtl");
@@ -18535,6 +18588,9 @@ TF_UNIT void css_logical_writing_mode_selftest(lxb_html_document_t *dom)
        so a vertical element still in this document would abort the next row that paints it. The discard
        destroys every one, so no later walk can reach them. */
     tf_job_leave(job);
+#if APICLIENT_DEV
+    css_property_consumer_excuse("text-orientation", false);
+#endif
     dom_cow_discard_baseline(lxb_dom_interface_node(vert));
     dom_cow_discard_baseline(lxb_dom_interface_node(horz));
     dom_cow_discard_baseline(lxb_dom_interface_node(vrtl));
@@ -19670,6 +19726,7 @@ static int abi_pay(void)
             const char *jframe_owner = abi_take(&p, "container frame element margins");
             const char *jsandbox = abi_take(&p, "creation sandboxing flags");
             const char *jabout_base_url = abi_take(&p, "about base URL");
+            const char *jreferrer = abi_take(&p, "referrer");
             /* How the zone reached this document, a provenance word qjs_join CHECKs. */
             const char *jarrival = abi_take(&p, "arrival grade");
             char **grown;
@@ -19690,7 +19747,7 @@ static int abi_pay(void)
                    "notice's child, which a peer holds a WindowProxy for, so this frontier may not drain");
             jr = qjs_join(jhtml, (unsigned)jb_n, jurl, jdoc, jheaders, jtlu, jcsp, jcsp_ro, jcsp_self, jcoep,
                           jcoep_ep, jcoep_ro, jcoep_ro_ep, jreferrer_policy, jparent, jopener, jcontainer,
-                          jancestors, jframe_owner, jsandbox, jabout_base_url, jarrival);
+                          jancestors, jframe_owner, jsandbox, jabout_base_url, jreferrer, jarrival);
             DCHECK(jr == 0, "qjs_join refused the document this zone routed here");
             free(jheaders);
             free(jcsp);
@@ -20448,7 +20505,7 @@ TF_UNIT int abi_main(int argc, char **argv)
     const char *verb, *url, *doc_id, *top_level_url, *csp_self, *coep, *coep_ep;
     const char *coep_ro, *coep_ro_ep, *referrer_policy, *parent, *opener, *container_policy, *ancestor_origins,
                 *frame_owner;
-    const char *creation_sandbox_flags, *about_base_url, *referenced_f, *arrival_f;
+    const char *creation_sandbox_flags, *about_base_url, *referrer, *referenced_f, *arrival_f;
     char *headers, *html, *csp, *csp_ro;
     size_t headers_n = 0, html_n = 0, csp_n = 0, csp_ro_n = 0;
     int r, referenced;
@@ -20605,6 +20662,7 @@ TF_UNIT int abi_main(int argc, char **argv)
           "`sandbox` attribute forbids");
     /* HTML §7.4.5's about base URL of an iframe srcdoc document, empty for any other. */
     about_base_url = abi_take(&p, "about base URL");
+    referrer = abi_take(&p, "referrer");
     /* AND THE NINETEENTH, WHICH IS NOT A DOCUMENT FACT AT ALL. The eighteen above are HTML §7.5.1's — they
        describe the Document this process builds — and this one describes the INSTANCE: whether some other
        agent created the navigable this document is the active document of, and therefore still holds a
@@ -20641,7 +20699,7 @@ TF_UNIT int abi_main(int argc, char **argv)
     r = qjs_init(html, (unsigned)html_n, url, doc_id, headers, top_level_url,
                  csp, csp_ro, csp_self, coep, coep_ep, coep_ro, coep_ro_ep, referrer_policy,
                  parent, opener, container_policy, ancestor_origins, frame_owner, creation_sandbox_flags,
-                 about_base_url);
+                 about_base_url, referrer);
     DCHECK(r == 0, "qjs_init refused the document this process was handed");
     /* The root document's load, which the entry began, a work quantum per call (the ABI's `Load`). */
     while ((r = qjs_load()) == 1) {}
@@ -21672,6 +21730,8 @@ int main(int argc, char **argv) {
             char *xfo = (char *)tf_doc_xfo(doc_name);
             document_state_x_frame_options(ctx, xfo ? &xfo : NULL, xfo ? 1 : 0);
         }
+        /* No document of the run navigated to it. */
+        document_state_referrer(ctx, NULL);
         JS_FreeValue(ctx, root_proxy);
     }
     selftest_tree = tf_selftest_tree_build(dom);
@@ -21963,6 +22023,10 @@ int main(int argc, char **argv) {
     tf_host_begin();
     /* A document that reads its painted frame is one whose frames are shown; every other one solves. */
     if (doc_name != NULL && strstr(tf_doc_named(doc_name), "paintedFrame")) rendering_shows_frames();
+#if APICLIENT_DEV
+    for (size_t i = 0; doc_name != NULL && i < COUNTOF(TF_UNAPPLIED); i++)
+        if (strcmp(TF_UNAPPLIED[i][0], doc_name) == 0) css_property_consumer_excuse(TF_UNAPPLIED[i][1], true);
+#endif
     {
         ThreadWorkCensus at_run;
 

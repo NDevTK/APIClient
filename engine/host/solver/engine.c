@@ -698,6 +698,21 @@ static JSValue request_metadata_hold(JSContext *ctx, const CspRequestMetadata *m
     return out;
 }
 
+static void engine_reply_owe_sent(JSContext *ctx, Flow *f, JSValueConst e, int64_t sent);
+/* When the running flow `f`'s request was sent, on its reply clock: now, or at the beginning of the speculative
+   parser that found the element it is for. Of what the standing span's markup asks for, a speculative parser finds the
+   requests of script, link and img elements; an image button's, asked for in a task of its own, is not carried. */
+static int64_t engine_request_sent(const Flow *f, const FetchRequest *req)
+{
+    static const char *const found[] = { "script", "link", "img" };
+    int64_t at = engine_speculative_at();
+
+    if (at == ENGINE_NOT_SPECULATED || req->initiator_type == NULL) return engine_reply_clock(f);
+    for (size_t i = 0; i < sizeof found / sizeof *found; i++)
+        if (!strcmp(req->initiator_type, found[i])) return at;
+    return engine_reply_clock(f);
+}
+
 static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const FetchRequest *req)
 {
     JSValue reply = JS_UNDEFINED;
@@ -982,7 +997,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
                 break;
             }
         }
-        engine_reply_owe(ctx, f, e);
+        engine_reply_owe_sent(ctx, f, e, engine_request_sent(f, req));
         /* A park its trail answers waits for its record as for the zone's answer (engine_trail_land). Its due point
            is its ask's reply clock, path state, so the replay asks where its recording did; a replay that asks
            elsewhere has already left its path, and engine_trail_land would find it waiting where its record does
@@ -2410,6 +2425,14 @@ static char *send_record_str(JSContext *ctx, JSValueConst q, const char *k) {
     return out;
 }
 
+/* The field of an op that begins at `from` and ends at the next tab, owned. */
+static char *send_op_field(const char *from) {
+    char *out = reclaim_strndup(from, strcspn(from, "\t"));
+
+    CHECK(out != NULL, "engine: OOM reading a field of a document load's request");
+    return out;
+}
+
 /* The identity of the network send rendezvous `op` names, read off the op as the engine wrote it, into `k`, whose
    six strings are malloc'd and the caller's (host_send_key_free). */
 static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
@@ -2420,32 +2443,29 @@ static void host_send_key(JSContext *ctx, const char *op, ReplyRecordKey *k) {
 
     if (!strncmp(op, "document.fetch\t", 15)) {
         /* HTML §7.4.5's request, named by the fields the load job's op states after the incoming Document's name,
-           which names no part of the request: `navigate` mode with credentials `include`, its referrer `client`,
-           the op's referrer policy (the fifth field), its method (the sixth), its body (the eighth: `-` for null,
-           else base64) and its address (the remainder past the ninth tab, navigable.c's grammar). The ninth, the token
-           of the redirect it follows, is one session's name and no part of the request. */
-        const char *f = strchr(op + 15, '\t'), *at[9];
+           which names no part of the request (navigable.c's nav_load_fetch_op): `navigate` mode with credentials
+           `include`, and the op's own below. The token of the redirect it follows is one session's name and no part of
+           the request. */
+        enum { REACH, DRIVEN, PINNED, DESTINATION, POLICY, REFERRER, METHOD, CONTENT_TYPE, BODY, REDIRECT, FIELDS };
+        const char *f = strchr(op + 15, '\t'), *at[FIELDS];
 
         CHECKF(f != NULL, "a document.fetch op carries nothing after the incoming Document's name: `%.80s`", op);
         f++;
-        for (int t = 0; t < 9; t++) {
+        for (int t = 0; t < FIELDS; t++) {
             at[t] = f;
             f = strchr(f, '\t');
-            CHECKF(f != NULL, "a document.fetch op carries fewer than ten fields: `%.80s`", op);
+            CHECKF(f != NULL, "a document.fetch op carries too few fields: `%.80s`", op);
             f++;
         }
         DCHECK(*f != '\0', "a document.fetch op names no address");
-        method = reclaim_malloc((size_t)(at[6] - at[5]));
-        policy = reclaim_malloc((size_t)(at[5] - at[4]));
-        mode = reclaim_strdup("navigate"); referrer = reclaim_strdup("client");
+        method = send_op_field(at[METHOD]);
+        policy = send_op_field(at[POLICY]);
+        referrer = send_op_field(at[REFERRER]);
+        mode = reclaim_strdup("navigate");
         cred = reclaim_strdup("include"); url = reclaim_strdup(f);
-        CHECK(method && mode && referrer && cred && url && policy, "engine: OOM naming a document load's request");
-        memcpy(method, at[5], (size_t)(at[6] - at[5]) - 1);
-        method[at[6] - at[5] - 1] = '\0';
-        memcpy(policy, at[4], (size_t)(at[5] - at[4]) - 1);
-        policy[at[5] - at[4] - 1] = '\0';
-        b64_n = (size_t)(at[8] - at[7]) - 1;
-        if (!(b64_n == 1 && at[7][0] == '-')) b64 = at[7];
+        CHECK(mode && cred && url, "engine: OOM naming a document load's request");
+        b64_n = (size_t)(at[REDIRECT] - at[BODY]) - 1;
+        if (!(b64_n == 1 && at[BODY][0] == '-')) b64 = at[BODY];
     } else {
         const char *rec = op + 9;
 
@@ -6781,7 +6801,7 @@ static void flow_report_timing(JSContext *ctx, const Flow *f, JSValueConst p, JS
     CHECK(t != NULL && (u != NULL || !JS_IsString(url)), "OOM reading what a resource timing entry names");
     if (concolic_is(url) || (u != NULL && (!strncmp(u, "http:", 5) || !strncmp(u, "https:", 6)))) {
         end = event_loop_moment_at(ctx, landed);
-        start = pending_get(p, PEND_ASKED_AT);
+        start = pending_get(p, PEND_SENT_AT);
         if (JS_IsUndefined(start)) start = JS_DupValue(ctx, end);   /* answered inside its park */
         resource_timing_mark(doc_realm((uint32_t)pending_get_int(p, PEND_DOC)),
                              &(ResourceTimingReport){ url, t, start, end, pv, false });
@@ -7489,10 +7509,41 @@ static int64_t engine_reply_clock_resumed(const Flow *f) {
     return f->resume_armed && parked > at ? parked : at;
 }
 
-void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
+/* The due point of an answer whose request was sent at `sent` on `f`'s reply clock and is asked for now: an answer
+   the network brought before the ask is taken at the ask. */
+static void engine_reply_owe_sent(JSContext *ctx, Flow *f, JSValueConst e, int64_t sent) {
+    int64_t now = engine_reply_clock(f), due = sent + ENGINE_REPLY_LATENCY_WORK;
+
     DCHECK(f != NULL && f == flow_running(), "an answer was owed a due point on a flow that is not running");
-    pending_set_int(e, PEND_DUE, engine_reply_due(f));
+    DCHECKF(sent >= 0 && sent <= now, "a request asked for at reply clock %lld was sent at %lld", (long long)now,
+            (long long)sent);
+    pending_set_int(e, PEND_DUE, due > now ? due : now);
     pending_set(e, PEND_ASKED_AT, event_loop_now(ctx));
+    pending_set(e, PEND_SENT_AT, event_loop_moment_at(ctx, sent));
+}
+
+void engine_reply_owe(JSContext *ctx, Flow *f, JSValueConst e) {
+    engine_reply_owe_sent(ctx, f, e, engine_reply_clock(f));
+}
+
+/* See engine.h. Where the speculative parser whose markup is being read began, on the running flow's reply clock. */
+static int64_t g_speculative_at = ENGINE_NOT_SPECULATED;
+
+void engine_speculative_begin(int64_t at) {
+    DCHECK(g_speculative_at == ENGINE_NOT_SPECULATED && flow_running() != NULL && g_in_step > 0,
+           "a speculative parser's markup was read inside another's, or outside a flow's step");
+    DCHECKF(at == ENGINE_NOT_SPECULATED || (at >= 0 && at <= engine_reply_clock(flow_running())),
+            "a speculative parser began at reply clock %lld, past the running flow's %lld", (long long)at,
+            (long long)engine_reply_clock(flow_running()));
+    g_speculative_at = at;
+}
+
+int64_t engine_speculative_at(void) {
+    return g_speculative_at;
+}
+
+void engine_speculative_end(void) {
+    g_speculative_at = ENGINE_NOT_SPECULATED;
 }
 
 void engine_notice_clock(char buf[ENGINE_CLOCK_TOKEN_CAP]) {

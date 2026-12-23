@@ -318,7 +318,7 @@ fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure>
     p.qjs_set_observed_world()?;
     p.qjs_adopt_environment(e.environment.as_bytes())?;
     p.qjs_set_presented()?;
-    let facts = top_level_facts(ADDRESS, DOCUMENT.as_bytes(), HEADERS, b"N", b"none");
+    let facts = top_level_facts(ADDRESS, DOCUMENT.as_bytes(), HEADERS, b"N", b"none", b"-");
     seat_document(
         p,
         e.document.as_bytes(),
