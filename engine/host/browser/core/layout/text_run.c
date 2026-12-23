@@ -414,8 +414,8 @@ void text_run_measure_add_atomic(TextRunMeasure *m, lxb_dom_element_t *style, Cs
     m->last_cp = TEXT_TRANSFORM_NO_CHARACTER;
 }
 
-/* css-text-4 §5's four properties of `el`. `word-break: break-word` "has the same effect as word-break: normal combined
-   with overflow-wrap: anywhere, regardless of the actual value of the overflow-wrap property" (§5.2). */
+/* css-text-4 §6's four properties of `el`. `word-break: break-word` "has the same effect as word-break: normal and
+   overflow-wrap: anywhere, regardless of the actual value of the overflow-wrap property" (§6.1). */
 static LineBreakStyle tr_line_break_style(lxb_dom_element_t *el)
 {
     CssKeyword line = css_computed_keyword(el, "line-break"), word = css_computed_keyword(el, "word-break");
@@ -1233,7 +1233,7 @@ static void tr_preserved_space_tailor_at(TextRunMeasure *m, size_t i)
         m->actions[i] = LINE_BREAK_PROHIBITED;
 }
 
-/* Whether a line may be cut before item `i`: css-text-4 §5 "never allows soft wrap opportunities within typographic
+/* Whether a line may be cut before item `i`: css-text-4 §6.5 "never allows soft wrap opportunities within typographic
    character units", and a character inside a cluster has no glyph of its own to begin a line with.
    Named residual. Not covered: a ligature of several units, which Chrome shapes again on each side of a break inside
    it. Next diff builds: text_run.h's head reshape. Absence shows as: `word-break: break-all` keeping an "ffi" one font
@@ -1245,7 +1245,7 @@ static bool tr_begins_cluster(const TextRunMeasure *m, size_t i)
     return it->kind != TEXT_RUN_ITEM_CHAR || it->cp == 0x0009 || it->glyph_n > 0;
 }
 
-/* The hyphen of the U+00AD at item `i`: U+2010, or U+002D where the first available font has none (css-text-4 §5.4.1
+/* The hyphen of the U+00AD at item `i`: U+2010, or U+002D where the first available font has none (css-text-4 §6.3.2
    "Hyphens: the hyphenate-character property"'s `auto`, as Blink's ComputedStyle::HyphenString reads it), shaped alone
    in its box's direction with no spacing. A run of them in one box shares its glyphs. */
 static void tr_add_hyphen(TextRunMeasure *m, size_t i)
@@ -1316,8 +1316,8 @@ static const TextRunHyphen *tr_hyphen_of(const TextRunMeasure *m, size_t i)
     return lo < m->nhyphens && m->hyphens[lo].item == i ? &m->hyphens[lo] : NULL;
 }
 
-/* css-text-4 §5's properties at the boundary before code point `i`, those of the box of the character before it: the
-   annex's action tailored, then §5.5's emergency break at a position that has none. */
+/* css-text-4 §6's properties at the boundary before code point `i`, those of the box of the character before it: the
+   annex's action tailored, then §6.4's emergency break at a position that has none. */
 static void tr_style_tailor_at(TextRunMeasure *m, size_t i)
 {
     size_t left = m->item_of_cp[i - 1], right = m->item_of_cp[i];
@@ -1356,7 +1356,7 @@ typedef enum {
     TR_PREP_RUNS,        /* each character's item run and shape run */
     TR_PREP_SHAPE,       /* one shape run shaped per step */
     TR_PREP_BREAKS,      /* core/layout/line_break.h's pass */
-    TR_PREP_TAILOR,      /* css-text-4 §5's properties, css-text-3 §5.5's U+00A0 and §3's preserved white space */
+    TR_PREP_TAILOR,      /* css-text-4 §6's properties, css-text-3 §5.5's U+00A0 and §3's preserved white space */
     TR_PREP_WALK         /* §2.1's walk */
 } TrPrep;
 
@@ -2104,7 +2104,7 @@ static void tr_fill_emit(TextRunFill *f, const TextRunMeasure *m, size_t to, Css
 }
 
 /* Whether the open line, summed to a break position, may end there; false passes the position over. An
-   `overflow-wrap` break is one only while the line has no other (css-text-4 §5.5), and one that shows a hyphen the
+   `overflow-wrap` break is one only while the line has no other (css-text-4 §6.4), and one that shows a hyphen the
    line has no room for only when the line has nowhere earlier to end. */
 static bool tr_fill_takes(const TextRunFill *f, const TextRunMeasure *m, bool emergency, const TextRunHyphen *h)
 {

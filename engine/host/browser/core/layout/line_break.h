@@ -24,7 +24,7 @@
 /* UAX14 §6's three outcomes at a position. `!` is mandatory (LB3, LB4, LB5): css-text-3's forced line break,
    not a soft wrap opportunity. `÷` is a soft wrap opportunity. `×` is prohibited, always by some rule's
    positive statement, since LB31 "Break everywhere else" makes every unprohibited position an opportunity.
-   EMERGENCY is no answer of the annex: css-text-4 §5.5's `overflow-wrap` break, written by core/layout/text_run.c at
+   EMERGENCY is no answer of the annex: css-text-4 §6.4's `overflow-wrap` break, written by core/layout/text_run.c at
    a prohibited position a line may break at when it has no other opportunity. */
 typedef enum {
     LINE_BREAK_PROHIBITED = 0,

@@ -171,7 +171,7 @@ typedef struct {
     /* css-text-3 §3's `nowrap` "suppresses line breaks (text wrapping) within the source" while leaving white
        space collapsible, so whether an opportunity exists is a second per-element fact (§5.5). */
     bool wraps;
-    /* css-text-4 §5's properties of its box, for the break after it (core/layout/line_break_tailoring.h). */
+    /* css-text-4 §6's properties of its box, for the break after it (core/layout/line_break_tailoring.h). */
     LineBreakStyle breaks;
     /* Which white space this character is, or NONE: the same U+0020 meets a line's ends four ways. */
     TextRunSpace space;
@@ -214,7 +214,7 @@ typedef struct {
     bool has_upper;                 /* the last character's small_caps_has_upper */
 } TextRunShapeRun;
 
-/* css-text-4 §5.4 "Hyphenation: the hyphens property"'s hyphen a line shows that ends after the U+00AD of `item`: its
+/* css-text-4 §6.3.1 "Hyphenation Control: the hyphens property"'s hyphen a line shows that ends after the U+00AD of `item`: its
    glyphs `[glyph_lo, glyph_lo + glyph_n)` in the measurement's, its face and its width, snapped alone as Blink's
    HyphenResult is. */
 typedef struct {
@@ -330,7 +330,7 @@ typedef struct {
     const lxb_char_t *data, *p, *end;       /* the node's bytes, and those still to decode */
     TextTransform transform;                /* read once per node */
     WhiteSpaceRules rules;                  /* css-text-3 §3's `white-space`, read once per node */
-    LineBreakStyle breaks;                  /* css-text-4 §5's properties, likewise */
+    LineBreakStyle breaks;                  /* css-text-4 §6's properties, likewise */
     bool language_known;                    /* `breaks.language` is resolved, at the first character that reads it */
     const lxb_dom_node_t *src;              /* the Text node, or NULL for supplied characters */
     uint32_t units;                         /* DOM code units of `src` decoded before `p` */
@@ -417,7 +417,7 @@ typedef struct {
    positions held between steps. `available` is the open line's width, the establishing box's used content width
    unless the caller narrows it beside floats between steps. It is ignored, provably and asserted, when
    `text_run_measure_splits` is false. Greedy, as §9.4.2 is: the widest prefix that fits, or one segment when
-   nothing fits. css-text-4 §5.5 lets an `overflow-wrap` break end a line only "if there are no otherwise-acceptable
+   nothing fits. css-text-4 §6.4 lets an `overflow-wrap` break end a line only "if there are no otherwise-acceptable
    break points in the line", so one is passed over once the line has another, and a line that ends before a passed
    position walks from its end again. The lines partition the items in order (a trailing box edge included), so every box has a line,
    as CSSOM View §6's `getClientRects()` step 3 needs. The run must outlive the fill. */

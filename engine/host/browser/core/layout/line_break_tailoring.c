@@ -15,20 +15,20 @@ static bool tl_is_wide(uint32_t cp)
     return w == U_EA_AMBIGUOUS || w == U_EA_FULLWIDTH || w == U_EA_WIDE;
 }
 
-/* css-text-4 §5.3's "iteration marks" 々 〻 ゝ ゞ ヽ ヾ. */
+/* css-text-4 §6.2's "iteration marks" 々 〻 ゝ ゞ ヽ ヾ. */
 static bool tl_is_iteration_mark(uint32_t cp)
 {
     return cp == 0x3005 || cp == 0x303B || cp == 0x309D || cp == 0x309E || cp == 0x30FD || cp == 0x30FE;
 }
 
-/* §5.3's "certain centered punctuation marks" ・ ： ； ･ ‼ ⁇ ⁈ ⁉ ！ ？. */
+/* §6.2's "certain centered punctuation marks" ・ ： ； ･ ‼ ⁇ ⁈ ⁉ ！ ？. */
 static bool tl_is_centered_punctuation(uint32_t cp)
 {
     return cp == 0x30FB || cp == 0xFF1A || cp == 0xFF1B || cp == 0xFF65 || cp == 0x203C ||
            (cp >= 0x2047 && cp <= 0x2049) || cp == 0xFF01 || cp == 0xFF1F;
 }
 
-/* §5.3's "certain CJK hyphen-like characters" 〜 and ゠, and its "‐" and "–". */
+/* §6.2's "certain CJK hyphen-like characters" 〜 and ゠, and its "‐" and "–". */
 static bool tl_is_cjk_hyphen(uint32_t cp)
 {
     return cp == 0x301C || cp == 0x30A0;
@@ -39,7 +39,7 @@ static bool tl_is_hyphen(uint32_t cp)
     return cp == 0x2010 || cp == 0x2013;
 }
 
-/* §5.3's suffixes and prefixes: classes PO and PR whose East_Asian_Width is Ambiguous, Fullwidth or Wide. */
+/* §6.2's suffixes and prefixes: classes PO and PR whose East_Asian_Width is Ambiguous, Fullwidth or Wide. */
 static bool tl_is_wide_affix(uint32_t cp, LineBreakClass c)
 {
     return (c == LB_CLASS_PO || c == LB_CLASS_PR) && cp > 0x7F && tl_is_wide(cp);
@@ -62,7 +62,7 @@ bool line_break_reads_language(uint32_t cp)
            tl_is_wide_affix(cp, c);
 }
 
-/* Whether §5.3's rules for a Chinese or Japanese text apply; Chrome applies them for Korean too, and reads `auto` as
+/* Whether §6.2's rules for a Chinese or Japanese text apply; Chrome applies them for Korean too, and reads `auto` as
    `normal` for Chinese alone. */
 static bool tl_reads_cjk(const LineBreakStyle *s)
 {
@@ -71,7 +71,7 @@ static bool tl_reads_cjk(const LineBreakStyle *s)
            (s->strictness == LINE_BREAK_AUTO && s->language == LINE_BREAK_LANGUAGE_ZH);
 }
 
-/* A character §5.3 lets a line begin with that the annex does not (class NS): it breaks as an ideograph does. */
+/* A character §6.2 lets a line begin with that the annex does not (class NS): it breaks as an ideograph does. */
 static bool tl_is_freed(const LineBreakStyle *s, uint32_t cp)
 {
     if (s->strictness == LINE_BREAK_LOOSE && tl_is_iteration_mark(cp)) return true;
@@ -122,7 +122,7 @@ static bool tl_is_complex(uint32_t cp)
     return u_getIntPropertyValue((UChar32)cp, UCHAR_LINE_BREAK) == U_LB_COMPLEX_CONTEXT;
 }
 
-/* `word-break: break-all`'s breaks beyond the annex's, by the classes of the two characters: css-text-4 §5.2 treats
+/* `word-break: break-all`'s breaks beyond the annex's, by the classes of the two characters: css-text-4 §6.1 treats
    letters and numbers as ideographs, and Chrome breaks beside some punctuation with them. */
 static bool tl_break_all(uint32_t a, uint32_t b)
 {

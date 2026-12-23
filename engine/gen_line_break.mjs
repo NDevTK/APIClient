@@ -50,7 +50,7 @@
  * are resolved as follows" — AI, SG and XX to AL for any General_Category, SA to CM when Mn or Mc and AL
  * otherwise, CJ to NS for any. (CB is NOT in that table: LB20 "Break before and after unresolved CB" is its
  * own default, so CB survives into the emitted class and is a rule's business rather than this file's.)
- * The "criteria outside the scope" a CSS UA has are css-text-4 §5.2's `word-break` and §5.3's `line-break`, which
+ * The "criteria outside the scope" a CSS UA has are css-text-4 §6.1's `word-break` and §6.2's `line-break`, which
  * core/layout/line_break_tailoring.c applies: it reads the original class of a CJ or SA character from ICU, so the table
  * holds LB1's default for a caller that has none.
  *
