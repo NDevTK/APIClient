@@ -541,7 +541,7 @@ static int js_ta_set_element_unknown(JSContext *ctx, JSObject *p, uint32_t idx, 
     }
     if (!JS_IsUninitialized(ta->offset_unknown)) {
         at = js_ta_byte_index(ctx, ta, (int64_t)idx << shift);
-        js_ab_span_set_any(ctx, ta->buffer, at, val);
+        js_ab_span_set_any(ctx, ta->buffer, at, val, false);
         JS_FreeValue(ctx, at);
         JS_FreeValue(ctx, val);
         return true;
@@ -608,6 +608,7 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
     if (s == NULL)
         s = js_ab_span_push(rt, abuf);
     s->kind = JS_AB_SPAN_AT;
+    s->stored = 0;
     s->offset = offset;
     s->extent = (uint32_t)length;
     memcpy(s->witness, &abuf->data[offset], (size_t)length);
@@ -619,13 +620,13 @@ static void js_ab_span_set(JSContext *ctx, JSObject *bufobj, uint32_t offset, in
 }
 
 /* RECORD THAT SOME ELEMENT OF THIS BUFFER HOLDS THIS VALUE AND NOTHING KNOWS WHICH — 10.4.5.18 with an unknown
-   INDEX. Nothing is written to the block, because there is no offset to write at; the span IS the whole of what
-   this store leaves behind, which is why it is recorded even though no byte moved.
+   INDEX. Nothing is written to the block here; `stored` says the caller makes, or need not make, the write at the
+   index's example.
    IT IS NEVER MERGED WITH AN EXISTING ONE, unlike the AT kind. Two unknown-index writes are two facts about two
    values, and a read covered by both answers with the later — picking the older would be a claim that the
    second write did not happen. */
 static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst index,
-                               JSValueConst unknown)
+                               JSValueConst unknown, bool stored)
 {
     JSRuntime *rt = ctx->rt;
     JSArrayBuffer *abuf = bufobj->u.array_buffer;
@@ -636,6 +637,7 @@ static void js_ab_span_set_any(JSContext *ctx, JSObject *bufobj, JSValueConst in
     cow_capture_buffer_bytes(ctx, bufobj);
     s = js_ab_span_push(rt, abuf);
     s->kind = JS_AB_SPAN_ANY;
+    s->stored = stored;
     s->offset = 0;
     s->extent = (uint32_t)abuf->byte_length;   /* see JSArrayBufferSpan: whole-buffer until a domain hook exists */
     memset(s->witness, 0, sizeof s->witness);
@@ -662,6 +664,7 @@ static void js_ab_span_set_image(JSContext *ctx, JSArrayBuffer *abuf, uint32_t o
                                   "the example bytes in the block as concrete numbers");
     s = js_ab_span_push(ctx->rt, abuf);
     s->kind = JS_AB_SPAN_IMAGE;
+    s->stored = 0;
     s->offset = offset;
     s->extent = extent;
     memset(s->witness, 0, sizeof s->witness);
