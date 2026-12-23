@@ -2780,6 +2780,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/lineclamp.h"
 #include "fixture/textindent.h"
 #include "fixture/uasheet.h"
+#include "fixture/floatcaption.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3683,6 +3684,7 @@ TF_DOCS[] = {
     { "lineclamp", HTML_LINECLAMP },
     { "textindent", HTML_TEXTINDENT },
     { "uasheet", HTML_UASHEET },
+    { "floatcaption", HTML_FLOATCAPTION },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
