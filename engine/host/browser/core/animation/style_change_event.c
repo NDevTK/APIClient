@@ -216,7 +216,7 @@ int style_change_event_run(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **wal
 
 int style_change_event_run_frame(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)
 {
-    return walk_run(ctx, hdr, walk, docctx, visual_update_pending(docctx));
+    return walk_run(ctx, hdr, walk, docctx, visual_update_repaints(docctx));
 }
 
 int style_change_event_run_loading(JSContext *ctx, JSStepHdr *hdr, StyleChangeWalk **walk, JSContext *docctx)

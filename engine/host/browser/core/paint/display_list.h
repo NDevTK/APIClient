@@ -541,6 +541,9 @@ typedef struct {
     /* The clip over the mark's box (core/paint/clip_chain.h): the mark lays ink only inside it. Never on a group
        kind or the canvas kind. */
     DisplayClip       clip;
+    /* Whether its box is held by the viewport and does not move when the window scrolls (display_list_set_held); its clip
+       is the same. */
+    uint8_t           held;
 } DisplayMark;
 
 /* How far a blurred edge reaches on either side of itself, in blur radii: three standard deviations, each half the blur
@@ -586,6 +589,10 @@ typedef struct {
     size_t         rrect_cap;
     /* The clip display_list_append lays on each mark that lays ink of a box. */
     DisplayClip    clip;
+    /* What display_list_append states of each mark; and whether one is cut to the window (display_list_cut_to_window). */
+    uint8_t        held, window_cut;
+    /* How far its window was scrolled where it was painted, in device pixels (display_list_set_page). */
+    int            page[2];
 } DisplayList;
 
 void display_list_init(DisplayList *dl);
@@ -609,6 +616,17 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark);
    gives each chunk its clip node: `rect` (x, y, width and height in client coordinates) and each of the `n` rounded
    rectangles, copied. A producer's mark arrives unclipped. */
 void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n);
+/* Sets whether every later append is of a box the viewport holds, which a scroll of the window leaves where it is, and
+   answers what stood. */
+bool display_list_set_held(DisplayList *dl, bool held);
+/* Sets how far the window the list is painted for is scrolled, in device pixels. */
+void display_list_set_page(DisplayList *dl, int x, int y);
+/* A mark of this list is what the window shows of an area larger than it (an image over the canvas, or one the viewport holds
+   behind a box that moves), so the list draws one scroll position only. */
+void display_list_cut_to_window(DisplayList *dl);
+/* Whether the list draws every scroll position of its window: its marks moved by it, and those held where they are. A group
+   that holds both is one image neither place has. */
+bool display_list_moves(const DisplayList *dl);
 /* Narrows the clip that stands to `edge` too. */
 void display_list_narrow_clip(DisplayList *dl, const DisplayRRect *edge);
 /* Lays the tile an IMAGE mark of a background layer names, and answers that name. */

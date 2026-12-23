@@ -753,6 +753,38 @@ static void dl_rrect_push(DisplayList *dl, const DisplayRRect *r)
     dl->rrect[dl->rrect_n++] = *r;
 }
 
+bool display_list_set_held(DisplayList *dl, bool held)
+{
+    const bool prior = dl->held != 0;
+
+    dl->held = held;
+    return prior;
+}
+
+void display_list_cut_to_window(DisplayList *dl) { dl->window_cut = 1; }
+
+void display_list_set_page(DisplayList *dl, int x, int y)
+{
+    dl->page[0] = x;
+    dl->page[1] = y;
+}
+
+bool display_list_moves(const DisplayList *dl)
+{
+    size_t depth = 0;
+    uint8_t outer = 0;
+
+    if (dl->window_cut) return false;
+    for (size_t i = 0; i < dl->n; i++) {
+        const DisplayMark *m = &dl->v[i];
+
+        if (depth > 0 && m->held != outer && m->kind != DISPLAY_MARK_FILL_CANVAS) return false;
+        if (m->kind == DISPLAY_MARK_GROUP_BEGIN && depth++ == 0) outer = m->held;
+        if (m->kind == DISPLAY_MARK_GROUP_END) depth--;
+    }
+    return true;
+}
+
 void display_list_set_clip(DisplayList *dl, const DisplayPx rect[4], const DisplayRRect *rounded, size_t n)
 {
     DCHECK(dl != NULL && rect != NULL && (n == 0 || rounded != NULL), "a clip was set with an operand missing");
@@ -1041,6 +1073,7 @@ void display_list_append(DisplayList *dl, const DisplayMark *mark)
     if (dl->clip.on && mark->kind != DISPLAY_MARK_GROUP_BEGIN && mark->kind != DISPLAY_MARK_GROUP_END &&
         mark->kind != DISPLAY_MARK_FILL_CANVAS)
         laid->clip = dl->clip;
+    laid->held = dl->held;
     dl_track_groups(dl, dl->n - 1);
 }
 

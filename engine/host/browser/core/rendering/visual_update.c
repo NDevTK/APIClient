@@ -27,23 +27,30 @@ static JSValue vu_record(JSContext *docctx)
     return rec;
 }
 
-static void vu_set(JSContext *docctx, bool pending)
+/* What the record holds, each holding what the one before it asks of a frame. */
+typedef enum { VU_NONE, VU_SCROLLED, VU_CHANGED } VuPending;
+
+static void vu_set(JSContext *docctx, VuPending pending)
 {
     JSValue rec = vu_record(docctx);
 
-    JS_SetProperty(docctx, rec, g_atom_pending, JS_NewBool(docctx, pending));
+    JS_SetProperty(docctx, rec, g_atom_pending, JS_NewInt32(docctx, (int32_t)pending));
     JS_FreeValue(docctx, rec);
 }
 
-bool visual_update_pending(JSContext *docctx)
+static VuPending vu_get(JSContext *docctx)
 {
     JSValue rec = vu_record(docctx), v = JS_GetProperty(docctx, rec, g_atom_pending);
-    bool pending = JS_ToBool(docctx, v);
+    int32_t pending = VU_NONE;
 
+    JS_ToInt32(docctx, &pending, v);
     JS_FreeValue(docctx, v);
     JS_FreeValue(docctx, rec);
-    return pending;
+    return (VuPending)pending;
 }
+
+bool visual_update_pending(JSContext *docctx) { return vu_get(docctx) != VU_NONE; }
+bool visual_update_repaints(JSContext *docctx) { return vu_get(docctx) == VU_CHANGED; }
 
 uint32_t visual_update_frame_unraised(JSContext *docctx)
 {
@@ -59,19 +66,21 @@ uint32_t visual_update_frame_unraised(JSContext *docctx)
 
 void visual_update_taken(JSContext *docctx)
 {
-    if (visual_update_pending(docctx)) vu_set(docctx, false);
+    if (vu_get(docctx) != VU_NONE) vu_set(docctx, VU_NONE);
 }
 
-void visual_update_document_ink_changed(lxb_dom_document_t *doc)
+static void vu_raise(lxb_dom_document_t *doc, VuPending to)
 {
     JSContext *docctx;
 
     if (doc == NULL) return;
     docctx = document_active_realm_of(lxb_dom_interface_node(doc));
     if (docctx == NULL) return;
-    /* Written only on the change from clear, so a flow's run of writes captures the record once. */
-    if (!visual_update_pending(docctx)) vu_set(docctx, true);
+    /* Written only where it rises, so a flow's run of writes captures the record once. */
+    if (vu_get(docctx) < to) vu_set(docctx, to);
 }
+void visual_update_document_ink_changed(lxb_dom_document_t *doc) { vu_raise(doc, VU_CHANGED); }
+void visual_update_document_scrolled(lxb_dom_document_t *doc) { vu_raise(doc, VU_SCROLLED); }
 
 void visual_update_document_changed(lxb_dom_document_t *doc)
 {
@@ -132,7 +141,7 @@ void visual_update_install_proto(JSContext *ctx)
        COW delta rather than private to it. */
     rec = JS_NewObjectProto(ctx, JS_NULL);
     CHECK(!JS_IsException(rec), "a document's pending-visual-update record could not be allocated");
-    JS_SetProperty(ctx, rec, g_atom_pending, JS_FALSE);
+    JS_SetProperty(ctx, rec, g_atom_pending, JS_NewInt32(ctx, VU_NONE));
     JS_SetProperty(ctx, rec, g_atom_unraised, JS_NewUint32(ctx, 0));
     realm_value_set(ctx, g_slot, rec);
 }

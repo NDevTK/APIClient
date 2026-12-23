@@ -99,3 +99,10 @@ bool element_scroll_position_displacement(lxb_dom_element_t *el, double *dx, dou
     }
     return false;
 }
+
+bool element_scroll_position_window_moves(lxb_dom_element_t *el)
+{
+    double dx, dy;
+
+    return element_scroll_position_displacement(el, &dx, &dy);
+}
