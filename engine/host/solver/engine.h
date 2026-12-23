@@ -1077,6 +1077,11 @@ void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *
 /* …and the joins that route's path was handed, `route`, in place of `f`'s own of the same documents; one the route never
    was is taken after them. */
 void engine_join_route_owed(struct Flow *f, const Journal *route);
+/* Writes where the page's own run stands (flow.h's flow_page_run) as one JSON object at the end of `b`: how many paths are
+   of it and what the furthest is doing, its work, the requests it made and the person's acts it took again, out of those
+   it was given; the request or operation it waits for; what its class was served, an open step's work left out; and, where
+   none stands, why the last one left. */
+void engine_page_run_json(JsonBuf *b);
 /* A member the cold tier restored stands at a cursor its prefix advanced in the session that parked it: the rows
    it left and the deepest program it started are this document's, raised into the row census (the deepest row
    left, the deepest program started) as ENGINE_LEAVE_ROW and the compile raise them for a cursor moved here. */

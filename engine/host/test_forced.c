@@ -3188,6 +3188,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cellref.h"
 #include "fixture/ownrun.h"
 #include "fixture/firstvisit.h"
+#include "fixture/pagerun.h"
 #include "fixture/looplen.h"
 #include "fixture/ownsplit.h"
 #if !APICLIENT_DEV
@@ -3332,6 +3333,7 @@ TF_DOCS[] = {
     { "dwspin", HTML_DWSPIN },
     { "ownrun", HTML_OWNRUN },
     { "firstvisit", HTML_FIRSTVISIT },
+    { "pagerun", HTML_PAGERUN },
     { "looplen", HTML_LOOPLEN },
     { "ownsplit", HTML_OWNSPLIT, .cookie = "ossrv=s1; Path=/p" },
     { "sheetblock", HTML_SHEETBLOCK },

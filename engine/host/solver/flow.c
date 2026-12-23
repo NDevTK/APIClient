@@ -1025,6 +1025,7 @@ typedef struct {
 } ShareClock;
 static ShareClock g_share_own, g_share_rest;   /* the page's own run and the rest; in the rest, proofs and worlds */
 static int64_t g_share_work[FLOW_SHARES_N], g_share_contended_work[FLOW_SHARES_N];   /* lifetime */
+static int64_t flow_share_served(FlowShare s) { return g_share_work[s]; }
 static int64_t g_share_new_work;   /* lifetime: what the three were charged, replays left out */
 static uint64_t g_ix_seq;     /* the last treap sequence number flow_new gave a member; never reused */
 static Flow *g_owed_head;     /* the host-owed members, out of the index; see flow_owed_link */
@@ -3370,12 +3371,37 @@ static const char *flow_observed_left_why(const Flow *f) {
     return "a resume";
 }
 
+static const char *g_page_run_left;   /* why the last member to leave the class did (flow_page_run); static text */
+
+FlowPageRun flow_page_run(void)
+{
+    FlowPageRun r = { .served = flow_share_served(FLOW_SHARE_OBSERVED), .left = g_page_run_left };
+
+    for (int s = 0; s < FLOW_SHARES_N; s++) r.of += flow_share_served((FlowShare)s);
+    for (int i = 0; i < g_flows_n; i++) {
+        const Flow *f = FLOW_AT(i);
+        const int64_t work = flow_in_prefix(f) ? f->resume_pc.path_work
+                             : f->pc.reask_slot != 0 ? f->pc.reask_path : engine_path_coord(f);
+
+        if (f->held || !flow_observed_class(f)) continue;
+        r.paths++;
+        if (r.path == NULL || work > r.work) { r.path = f; r.work = work; }
+    }
+    if (r.path != NULL) r.left = NULL;
+    /* A resumed session's members may all be of explored worlds, the run having ended or left before the park. */
+    else if (r.left == NULL && g_flows_n > 0) r.left = "a session before this one";
+    return r;
+}
+
 void flow_observed_class_moved(Flow *f) {
     const FlowShare to = flow_share_of(f);
 
     DCHECK(f != NULL && flow_is_member(f), "a class fact was reported written on a flow outside the frontier");
     if (f->at->share == to) return;
-    if (f->at->share == FLOW_SHARE_OBSERVED && f == g_running) decide_note_observed_left(flow_observed_left_why(f));
+    if (f->at->share == FLOW_SHARE_OBSERVED && f == g_running) {
+        g_page_run_left = flow_observed_left_why(f);
+        decide_note_observed_left(g_page_run_left);
+    }
     flow_site_move(f, flow_site_for(f, f->at->code->kind, f->at->code->key));
 }
 
@@ -10572,6 +10598,7 @@ void flow_remove(JSContext *ctx, Flow *f) {
         if (f->resume_armed && !f->resume_met && f->pc.stand_moves == f->resume_pc.stand_moves)
             flow_resume_meet(f, -1);
         if (f->resume_restored) flow_restored_add(&g_restored_gone, f);
+        if (f->at->share == FLOW_SHARE_OBSERVED) g_page_run_left = "its end";
         /* And out of the order: the index if it is runnable, the host-owed list if it is not, the two exactly
            partitioning the members. Before acct_depart, which clears the bucket and family the index reads. */
         DCHECK(!f->assembling, "a sibling was removed from the frontier before its assembly ended");
