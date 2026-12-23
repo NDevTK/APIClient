@@ -25,6 +25,7 @@
 #include "core/input/mouse_wheel_event_manager.h"
 #include "core/input/person_scroll.h"
 #include "core/input/scroll_manager.h"
+#include "core/timing/event_loop.h"
 #include "solver/act_record.h"
 #include "solver/flow.h"
 
@@ -188,7 +189,9 @@ static int wheel_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out
     WheelState *s = st;
     int r = wheel_run(ctx, st, cb_result, out_cb, out_argc);
 
-    if (r == JS_STEP_DONE && JS_IsUndefined(step_arg(&s->hdr, ARG_TARGET))) person_scroll_wheel_done(ctx);
+    if (r != JS_STEP_DONE) return r;
+    event_loop_input_turn(ctx, false);
+    if (JS_IsUndefined(step_arg(&s->hdr, ARG_TARGET))) person_scroll_wheel_done(ctx);
     return r;
 }
 

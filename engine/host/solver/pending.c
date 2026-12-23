@@ -758,14 +758,14 @@ bool pending_land_due(JSValueConst reg, int64_t now, uint64_t (*next)(void))
     return true;
 }
 
-bool pending_slot_unlanded(JSValueConst reg, int64_t slot)
+bool pending_slot_stands(JSValueConst reg, int64_t slot)
 {
     bool hit = false;
 
     for (int i = 0, n = pend_len(reg); i < n && !hit; i++) {
         JSValue e = pending_entry(reg, i);
 
-        hit = pending_get_int(e, PEND_SLOT) == slot && pending_get_int(e, PEND_DUE) > 0;
+        hit = pending_get_int(e, PEND_SLOT) == slot;
         JS_FreeValue(pend_ctx(), e);
     }
     return hit;

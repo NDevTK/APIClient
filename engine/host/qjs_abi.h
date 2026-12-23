@@ -58,7 +58,7 @@ QJS_EXPORT void qjs_set_presented(void);
 QJS_EXPORT void qjs_person_pointer(const char *doc, int kind, double client_x, double client_y, double screen_x,
                                    double screen_y, double movement_x, double movement_y, int button, int buttons,
                                    int modifiers, int clicks, unsigned act);
-QJS_EXPORT int qjs_person_move_waiting(void);
+QJS_EXPORT int qjs_person_gathered_waiting(void);
 /* The person turned a mouse wheel over that document (main.c). */
 QJS_EXPORT void qjs_person_wheel(const char *doc, double client_x, double client_y, double screen_x,
                                  double screen_y, double delta_x, double delta_y, int modifiers);

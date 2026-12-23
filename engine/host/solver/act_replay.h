@@ -46,6 +46,8 @@ bool act_replay_point_reached(const struct Flow *f, int k, bool resting);
    names the last one before the act), so an answer that landed now would come before an act the recorded path took
    first. Where a path held them is logged, so a re-execution of it holds them there. */
 bool act_replay_holds_answers(JSContext *ctx, struct Flow *f);
+/* Whether path `f` took its next act before, so that its point states where it takes it again. */
+bool act_replay_logged(const struct Flow *f);
 /* `f`, holding answers back, has nothing left to run and cannot take the act: they land, the act after them. */
 void act_replay_yield(struct Flow *f);
 /* `dst`, which holds none, takes the points of `src`, with `done` of them performed on its run; and gives them back. */
@@ -71,9 +73,11 @@ void act_replay_point_resumed(struct Flow *f, PathPoint at, ActHold hold);
 
 /* The index of the next act path `f` performs in its list, or -1 when it has performed every act of it. */
 int act_replay_next(const struct Flow *f);
+/* How many acts of its list path `f` has performed. */
+int64_t act_replay_done(const struct Flow *f);
 /* Act `k` of path `f`'s list, borrowed for the instance's life. */
 const RecipeAct *act_replay_at(const struct Flow *f, int k);
-/* Whether `f`'s path has consumed act `k`'s due input: the reply its `after` names has landed, by its occurrence among
+/* Whether `f`'s path has consumed act `k`'s due input: the reply its `after` names was delivered, by its occurrence among
    the observed replies of that method, URL and body; an act's due point naming the act before it or nothing holds.
    Answered from the rows of `f`'s reply trail added since its last ask, so a path asks in time linear in the
    replies it consumed in all. */
