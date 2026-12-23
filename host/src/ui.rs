@@ -18,8 +18,6 @@ use apiclient_window::{Button, Cursor, Display, Input, Key, Modifiers, Rect, She
 use crate::chrome::ChromeInput;
 use crate::chrome_document::ChromeState;
 use crate::confirmation::{Answer, Confirmation, Shown};
-use crate::context_menu::{Item, Menu};
-use crate::menu_surface::{self, Outcome};
 use crate::panel_document::{self, Panel, Room};
 use crate::pointer::{Area, Pointer, PointerInput, Routed};
 use crate::{bitmap_font, chrome_document, environment};
@@ -55,8 +53,6 @@ pub enum PersonAct {
     /// A key pressed or released: the omnibox's while it is edited, the solver panel's where the person clicked in it
     /// last, else the page's focused element's.
     Key(Key),
-    /// The person chose this row of the context menu of that number, or closed it.
-    Menu { number: u32, chosen: Option<Item> },
     /// The page's area changed size or the window moved: the display's reading `call` (environment.rs's
     /// `reading`), whose viewport is the page's area, the person's `call`-th since the window opened.
     Resize { call: u32, reading: String },
@@ -82,51 +78,14 @@ pub struct Environments {
     pub ratio: f64,
 }
 
-/// The page's, the chrome's and the panel's viewports on a display, in logical pixels.
+/// The areas of one display reading, in logical pixels: the page's, the chrome's and the panel's viewports, and
+/// the client window.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Areas {
     page: Rect,
     chrome: Rect,
     panel: Rect,
-}
-
-/// The display's readings one viewer was stated, the page's session or a surface's thread, each numbered on its own.
-struct Viewer {
-    /// The viewport and the client window of the last.
-    viewport: Rect,
     window: Rect,
-    /// The readings that followed the one the window opened on.
-    readings: u32,
-}
-
-impl Viewer {
-    /// The reading of `viewport` on `display`, where either changed since the last. One too small to hold a whole CSS
-    /// pixel states nothing, and the viewer keeps the last until the window grows.
-    fn next(&mut self, display: &Display, viewport: Rect) -> Option<(u32, String)> {
-        let whole = |r: Rect| r.width.round() >= 1.0 && r.height.round() >= 1.0;
-        let window = display.outer;
-        if (self.viewport, self.window) == (viewport, window) || !whole(viewport) || !whole(window)
-        {
-            return None;
-        }
-        (self.viewport, self.window) = (viewport, window);
-        self.readings += 1;
-        let reading = environment::reading(self.readings, display, viewport);
-        Some((self.readings, reading))
-    }
-
-    /// Whether `frame` is of the last reading: the engine rasterizes a viewport to every pixel it touches.
-    fn drew(&self, frame: &Frame, ratio: f64) -> bool {
-        let px = |v: f64| (v.round() * ratio).ceil() as u32;
-        (frame.width(), frame.height()) == (px(self.viewport.width), px(self.viewport.height))
-    }
-}
-
-/// The window's viewers.
-struct Viewers {
-    page: Viewer,
-    chrome: Viewer,
-    panel: Viewer,
 }
 
 /// The window's end of the solver panel: its frames, the zone's word on whether it is docked, and where the
@@ -147,26 +106,6 @@ pub struct ConfirmLink {
     pub repaint: apiclient_window::Waker,
 }
 
-/// `target`'s pixels in `r`, `width` pixels to a row, no lighter than the ground of a menu's row the person is on.
-fn shade(target: &mut [u32], width: u32, r: apiclient_compositor::Rect) {
-    const GROUND: u32 = 0x00e8_f0fe;
-    let least = |p: u32| {
-        [0x00ff_0000, 0x0000_ff00, 0x0000_00ff]
-            .iter()
-            .fold(0, |c, m| c | (p & m).min(GROUND & m))
-    };
-    for row in target
-        .chunks_mut(width as usize)
-        .skip(r.y as usize)
-        .take(r.height as usize)
-    {
-        let (from, to) = (r.x.min(width) as usize, (r.x + r.width).min(width) as usize);
-        for p in &mut row[from..to] {
-            *p = least(*p);
-        }
-    }
-}
-
 /// The width of the panel in a window `window` CSS pixels wide where the person gave it `wanted`: it leaves the page as little
 /// as the panel itself can be given, or half of a window too narrow for both.
 fn panel_width(window: f64, wanted: f64) -> f64 {
@@ -178,25 +117,10 @@ fn panel_width(window: f64, wanted: f64) -> f64 {
 /// How near the panel's left edge the pointer takes hold of it, in CSS pixels to either side.
 const EDGE: f64 = 4.0;
 
-/// The person's world's frames, the toolbar's, each with the menu it holds the words of, and what the window says until
-/// the first of those.
-pub type Pictures = (
-    Receiver<Option<Page>>,
-    Receiver<(Frame, Option<Menu>)>,
-    Receiver<&'static str>,
-);
-
-/// The person's world's picture, and the word its canvas's colour is, which Chrome too shows beside the picture while a
-/// window grows faster than the page draws.
-pub struct Page {
-    pub frame: Frame,
-    pub canvas: u32,
-}
-
 pub struct Ui {
     /// The person's world's frames, or None while it has none to show (a crashed tab).
-    pages: Receiver<Option<Page>>,
-    chromes: Receiver<(Frame, Option<Menu>)>,
+    pages: Receiver<Option<Frame>>,
+    chromes: Receiver<Frame>,
     /// What the zone does before the toolbar's first frame, and the last it said.
     starting: Receiver<&'static str>,
     said: &'static str,
@@ -222,26 +146,28 @@ pub struct Ui {
     /// The session's waker, once the zone has handed it over.
     zone: Option<Waker>,
     /// The person's world and the chrome as each was last painted; kept until a newer frame arrives.
-    page: Option<Page>,
+    page: Option<Frame>,
     chrome: Option<Frame>,
-    /// The context menu open in the window, the number of the last one opened, and where the secondary button went down
-    /// last, in window pixels.
-    menu: Option<menu_surface::Shown>,
-    opened_menu: u32,
-    secondary: (f64, f64),
     /// Window pixels per logical pixel, as the window opened.
     scale: f64,
     /// The window's inner area, in logical pixels, as the platform last reported it.
     inner: Option<Rect>,
-    /// The display as the platform last reported it, and what each viewer was stated of it, once the window opened.
+    /// The display as the platform last reported it, the areas the last reading stated (the page's, the
+    /// chrome's and the panel's viewports, and the client window), and how many readings followed the first.
     display: Option<Display>,
-    viewers: Option<Viewers>,
+    stated: Option<Areas>,
+    readings: u32,
     pointer: Pointer,
 }
 
 impl Ui {
+    /// The person's world's frames, the toolbar's, and what the window says until the first of those.
     pub fn new(
-        (pages, chromes, starting): Pictures,
+        (pages, chromes, starting): (
+            Receiver<Option<Frame>>,
+            Receiver<Frame>,
+            Receiver<&'static str>,
+        ),
         environment: Sender<Environments>,
         acts: ActLink,
         chrome_acts: Sender<ChromeInput<ChromeState>>,
@@ -268,13 +194,11 @@ impl Ui {
             zone: None,
             page: None,
             chrome: None,
-            menu: None,
-            opened_menu: 0,
-            secondary: (0.0, 0.0),
             scale: 1.0,
             inner: None,
             display: None,
-            viewers: None,
+            stated: None,
+            readings: 0,
             pointer: Pointer::default(),
         }
     }
@@ -394,7 +318,6 @@ impl Ui {
                 self.wanted_width = inner.width - (x - held);
                 self.panel_width = panel_width(inner.width, self.wanted_width);
                 self.wanted_width = self.panel_width;
-                self.state_reading();
             }
             (PointerKind::Release, Some(_)) if act.button == 0 => {
                 self.edge_let_go();
@@ -444,7 +367,7 @@ impl Ui {
                 ..below
             },
             chrome: Rect {
-                height: f64::from(chrome_document::EXTENT),
+                height: band,
                 ..inner
             },
             panel: Rect {
@@ -452,45 +375,54 @@ impl Ui {
                 width: self.panel_width,
                 ..below
             },
+            window: display.outer,
         }
     }
 
-    /// The display's next reading, stated to each viewer whose viewport or window changed since its last: CSSOM View
-    /// §13.1's resize steps observe each. While the person holds the panel's edge, the page and the panel are each stated
-    /// the next once they drew the last, so both follow the edge as fast as they draw and no width waits behind another;
-    /// a viewer with no frame, which has nothing to show late, is stated each. The release states the width it left.
+    /// The display's next reading, stated to the person's world, the chrome and the panel when the areas moved
+    /// since the last one: CSSOM View §13.1's resize steps observe each viewport that changed. Areas too small to
+    /// hold a whole CSS pixel state nothing, and each document keeps the last reading until the window grows.
+    /// The panel's edge states where it was let go, and nothing while it is dragged.
     fn state_reading(&mut self) {
-        let Some(display) = self.display else {
+        let Some(display) = self.display.filter(|_| self.dragged.is_none()) else {
             return;
         };
         let areas = self.areas(&display);
-        let ratio = environment::device_ratio(&display);
-        let held = self.dragged.is_some();
-        let v = self
-            .viewers
-            .as_mut()
-            .expect("the window's display and its viewers are kept together");
-        let ready = |v: &Viewer, f: Option<&Frame>| !held || f.is_none_or(|f| v.drew(f, ratio));
-        let page = ready(&v.page, self.page.as_ref().map(|p| &p.frame))
-            .then(|| v.page.next(&display, areas.page))
-            .flatten();
-        let panel = ready(&v.panel, self.panel.as_ref())
-            .then(|| v.panel.next(&display, areas.panel))
-            .flatten();
+        let whole = |r: &Rect| r.width.round() >= 1.0 && r.height.round() >= 1.0;
+        if self.stated == Some(areas)
+            || ![areas.page, areas.chrome, areas.panel, areas.window]
+                .iter()
+                .all(whole)
+        {
+            return;
+        }
+        self.readings += 1;
+        let call = self.readings;
         // A chrome or panel thread that has ended takes nothing.
-        if let Some((_, reading)) = v.chrome.next(&display, areas.chrome) {
-            let _ = self.chrome_acts.send(ChromeInput::Resize(reading));
-        }
-        if let Some((_, reading)) = panel {
-            let _ = self.panel_link.acts.send(ChromeInput::Resize(reading));
-            self.act(PersonAct::PanelArea {
-                width: areas.panel.width.round() as u32,
-                height: areas.panel.height.floor() as u32,
-            });
-        }
-        if let Some((call, reading)) = page {
-            self.act(PersonAct::Resize { call, reading });
-        }
+        let _ = self
+            .chrome_acts
+            .send(ChromeInput::Resize(environment::reading(
+                call,
+                &display,
+                areas.chrome,
+            )));
+        let _ = self
+            .panel_link
+            .acts
+            .send(ChromeInput::Resize(environment::reading(
+                call,
+                &display,
+                areas.panel,
+            )));
+        self.act(PersonAct::Resize {
+            call,
+            reading: environment::reading(call, &display, areas.page),
+        });
+        self.act(PersonAct::PanelArea {
+            width: areas.panel.width.round() as u32,
+            height: areas.panel.height.floor() as u32,
+        });
+        self.stated = Some(areas);
     }
 
     /// The person's input while a confirmation is shown, which nothing beneath it takes: a click on its Confirm
@@ -534,67 +466,6 @@ impl Ui {
         }
     }
 
-    /// The toolbar's newest picture holds the words of `menu`: one not opened yet opens where the person's press was, and
-    /// none closes the one that stands.
-    fn menu_drawn(&mut self, menu: Option<Menu>) {
-        let Some(m) = menu else {
-            self.menu = None;
-            return;
-        };
-        if m.number == self.opened_menu || self.confirming.is_some() {
-            return;
-        }
-        let Some(inner) = self.inner else { return };
-        self.opened_menu = m.number;
-        let window = (
-            (inner.width * self.scale).round() as u32,
-            (inner.height * self.scale).round() as u32,
-        );
-        self.menu = Some(menu_surface::Shown::new(
-            m,
-            self.secondary,
-            window,
-            self.scale,
-        ));
-        // The press that opened it is over for the page.
-        self.drop_press();
-    }
-
-    /// The open menu gone, with the row the person chose of it.
-    fn close_menu(&mut self, chosen: Option<Item>) {
-        if let Some(m) = self.menu.take() {
-            self.act(PersonAct::Menu {
-                number: m.menu.number,
-                chosen,
-            });
-        }
-    }
-
-    /// The person's input while the menu is open, which nothing beneath it takes; whether the window looks different.
-    fn menu_input(&mut self, input: Input) -> bool {
-        if matches!(
-            input,
-            Input::PointerMoved { .. } | Input::PointerLeft { .. }
-        ) {
-            let _ = self.pointer_input(&input);
-        }
-        let at = self.pointer.at();
-        let m = self.menu.as_mut().expect("asked while a menu is open");
-        let outcome = match (input, at) {
-            (Input::PointerMoved { .. } | Input::PointerLeft { .. }, at) => m.moved(at),
-            (Input::PointerButton { pressed: true, .. }, Some(at)) => m.press(at),
-            (Input::PointerButton { pressed: false, .. }, Some(at)) => m.release(at),
-            (Input::Key(k), _) if k.pressed => m.key(&k.key),
-            _ => Outcome::Open(false),
-        };
-        match outcome {
-            Outcome::Open(changed) => return changed,
-            Outcome::Closed => self.close_menu(None),
-            Outcome::Chosen(item) => self.close_menu(Some(item)),
-        }
-        true
-    }
-
     fn wake_zone(&mut self) {
         if self.zone.is_none() {
             self.zone = self.acts.zone.try_recv().ok();
@@ -626,17 +497,6 @@ impl Shell for Ui {
         if self.confirming.is_some() {
             self.confirming_input(input);
             return true;
-        }
-        if self.menu.is_some() {
-            return self.menu_input(input);
-        }
-        if let Input::PointerButton {
-            button: Button::Secondary,
-            pressed: true,
-            ..
-        } = input
-        {
-            self.secondary = self.pointer.at().unwrap_or(self.secondary);
         }
         match input {
             Input::PointerMoved { .. } | Input::PointerLeft { .. } => {
@@ -679,16 +539,7 @@ impl Shell for Ui {
         self.inner = Some(display.inner);
         self.display = Some(display);
         let areas = self.areas(&display);
-        let viewer = |viewport| Viewer {
-            viewport,
-            window: display.outer,
-            readings: 0,
-        };
-        self.viewers = Some(Viewers {
-            page: viewer(areas.page),
-            chrome: viewer(areas.chrome),
-            panel: viewer(areas.panel),
-        });
+        self.stated = Some(areas);
         let to = self
             .environment
             .take()
@@ -726,7 +577,6 @@ impl Shell for Ui {
         self.display = Some(display);
         // A press that began on an area the layout has since moved lands nowhere.
         self.drop_press();
-        self.close_menu(None);
         if let Some(s) = &mut self.confirming {
             s.moved(Instant::now());
         }
@@ -743,9 +593,8 @@ impl Shell for Ui {
             self.said = text;
             any = true;
         }
-        while let Ok((f, menu)) = self.chromes.try_recv() {
+        while let Ok(f) = self.chromes.try_recv() {
             self.chrome = Some(f);
-            self.menu_drawn(menu);
             any = true;
         }
         while let Ok(f) = self.panel_link.frames.try_recv() {
@@ -754,7 +603,6 @@ impl Shell for Ui {
         }
         while let Ok(c) = self.confirm_link.asks.try_recv() {
             self.confirming = c.map(|c| Shown::new(c, Instant::now()));
-            self.close_menu(None);
             // A press that began beneath the surface lands nowhere.
             self.drop_press();
             any = true;
@@ -798,33 +646,16 @@ impl Shell for Ui {
         let layers: Vec<Layer<'_>> = self
             .chrome
             .iter()
-            .map(|frame| Layer::whole(frame, chrome))
-            .chain(self.page.iter().map(|p| Layer {
-                ground: Some(p.canvas),
-                ..Layer::whole(&p.frame, page)
-            }))
+            .map(|frame| Layer { frame, at: chrome })
+            .chain(self.page.iter().map(|frame| Layer { frame, at: page }))
             .chain(
                 self.panel
                     .iter()
                     .filter(|_| docked)
-                    .map(|frame| Layer::whole(frame, panel)),
+                    .map(|frame| Layer { frame, at: panel }),
             )
-            .chain(self.chrome.iter().zip(&self.menu).map(|(frame, m)| Layer {
-                frame,
-                from: (
-                    0,
-                    (f64::from(chrome_document::MENU_TOP) * self.scale).round() as u32,
-                ),
-                at: m.at,
-                ground: None,
-            }))
             .collect();
         compose(target, width, height, CANVAS, &layers);
-        if let Some(m) = &self.menu
-            && let Some(k) = m.on
-        {
-            shade(target, width, m.row(k));
-        }
         // The toolbar is an engine's picture, so nothing but the window itself can say why there is none yet.
         if self.chrome.is_none() {
             let px = (self.scale * 2.0).round().max(1.0) as u32;
@@ -859,41 +690,5 @@ mod tests {
             250.0,
             "a window too narrow for both"
         );
-    }
-
-    #[test]
-    fn a_viewer_is_stated_what_changed_and_drew_what_it_was_stated() {
-        let r = |width, height| Rect {
-            x: 0.0,
-            y: 0.0,
-            width,
-            height,
-        };
-        let mut display = Display {
-            inner: r(800.0, 600.0),
-            outer: r(800.0, 600.0),
-            monitor: r(1600.0, 900.0),
-            work_area: r(1600.0, 900.0),
-            scale_factor: 1.5,
-            depth: 24,
-        };
-        let mut v = Viewer {
-            viewport: r(401.0, 500.0),
-            window: display.outer,
-            readings: 0,
-        };
-        assert_eq!(v.next(&display, r(401.0, 500.0)), None);
-        assert_eq!(v.next(&display, r(0.2, 500.0)), None, "no whole pixel");
-        let (call, reading) = v.next(&display, r(301.0, 500.0)).expect("narrower");
-        assert_eq!(
-            (call, &*reading),
-            (1, "viewport-size 1 301,500\nwindow-rect 1 0,0,800,600\n")
-        );
-        display.outer.x = 5.0;
-        assert_eq!(v.next(&display, r(301.0, 500.0)).expect("moved").0, 2);
-        let frame =
-            |w: u32, h: u32| Frame::new(w, h, vec![0; (w * h * 4) as usize]).expect("whole");
-        assert!(v.drew(&frame(452, 750), 1.5));
-        assert!(!v.drew(&frame(602, 750), 1.5), "the width before");
     }
 }

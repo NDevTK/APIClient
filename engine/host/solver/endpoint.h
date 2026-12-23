@@ -343,17 +343,11 @@ void    endpoint_record_at(JSContext *ctx, const char *method, JSValueConst url,
    depended on it not at all. `[]` is a record some path reached depending on no attacker source. */
 /* `assumes`: null where no flow composed a sighting, else the minimal sets of priced decisions its sightings'
    paths rested on (solver/flow.h's flow_priced_each), none a subset of another, each by its number in `sets` or
-   null for the empty set: `[null]` is a record some path reached assuming nothing. Its facts are `{kind, name}`:
-   `absent-arm` an arm taking absent application state (a global, a member, a stored key, a cookie) as present,
-   `environment-arm` an arm against an environment unknown's example; `name` the source or root. */
-/* `sightings`: how many times the runs asked for the record, of which `witness` keeps the ones below. */
-/* `witness`: the sightings that rely on the fewest things, by the count a finding's PoC is chosen by
-   (docs/spec/tool-output.md), never a union of two (it would state a combination no flow assumed), never empty: each
-   needs fewer acts or fewer facts than every other, the first told among equals. One that first showed a value or a
-   header stays beside them until a simpler one of the same request comes, and so does one that firing verifies, until
-   a simpler one of the same verification. */
-/* An element is `null` where no flow stood (`witnessClass` `unasked`), else
-   `{verification, world, work, acts, set}`: `world` the sighting's world (solver/world.h's
+   null for the empty set: `[null]` is a record some path reached assuming nothing. Its facts are `{kind, name}`: `absent-arm` an arm taking absent
+   application state (a global, a member, a stored key, a cookie) as present, `environment-arm` an arm against an environment unknown's example; `name` the source or root. */
+/* `witness`: one element per distinct sighting witness, never a union of two (it would state a combination no
+   flow assumed), never empty. An element is `null` where no flow stood (`witnessClass` `unasked`), else
+   `{verification, world, work, acts, set}`: `world` the first such sighting's world (solver/world.h's
    world_name) and `work` its path coordinate there (engine.h's engine_clock_coord), `acts` its flow's acts
    (solver/act_list.h), and `set` the minting flow's assumptions at the act, by their number in `sets` or null for
    none. Its facts are `{source, value, kind}` per pin (the source path, the ToString of the operand its `===` determined,
@@ -408,24 +402,22 @@ int     endpoint_json_array(JsonBuf *b);   /* written at the end of `b`; 0 when 
 /* Writes assumption set `e` (`n` entries of flow_priced_set's form) as `[{"kind":..,"name":..},...]`, the grammar
    of one `assumes` set. */
 void    endpoint_assume_set_json(JsonBuf *b, char *const *e, int n);
-/* What the records' paths assumed, as far as a row names it (solver/assumption_log.h), the surface document's `facts` and
-   `sets`: a fact as `{fact, ...}`, its number and the members `witness` and `assumes` above state, and a set as `{set,
-   from, fact}`, its number, the set it extends (null for none) and the fact it adds, each in the order of its numbers from 1.
+/* What the records' paths assumed (solver/assumption_log.h), the surface document's `facts` and `sets`: every fact as
+   `{fact, ...}`, its number and the members `witness` and `assumes` above state, and every set as `{set, from,
+   fact}`, its number, the set it extends (null for none) and the fact it adds, each in the order of its numbers from 1.
    A set's members are the facts on its chain, each once, a fact about a source replacing every earlier one about it. */
 void    endpoint_facts_json(JsonBuf *b);
 void    endpoint_sets_json(JsonBuf *b);
 /* What changed since the take last reached the end, for the trusted zone's record store: the line
    ENDPOINT_TAKE_SPELLING, then one JSON object per line, in the order it first changed:
      `{fact, ...}` and `{set, from, fact}` as above, each once and in the order of its numbers;
-     a record's row as endpoint_json_array writes it but without `witness`, when a member of the row changed, which
-       `sightings` counts as doing each time it has doubled;
-     `{witness, of, ...}`, one element of the record's `witness` by a number of its own, higher than any the record's
-       earlier ones had, and the record's `identity`, with the element's members, or `asked: false` for a null one, when
-       it was filed and when its verification rose; and `superseded: true` when another took its place.
+     a record's row as endpoint_json_array writes it but without `witness`, when a member of the row changed;
+     `{witness, of, ...}`, one element of the record's `witness` by its index and the record's `identity`, with
+       the element's members, or `asked: false` for a null one, when it was filed and when its verification rose.
    A line names only a number or an identity an earlier line stated. A page holds lines up to a size and at least one;
    "" once every change was taken. The zone asks after each step until "", so a take costs what changed, never the
    surface. The page is this file's until the next call. */
-#define ENDPOINT_TAKE_SPELLING "endpoint-rows/6"
+#define ENDPOINT_TAKE_SPELLING "endpoint-rows/5"
 const char *endpoint_take(void);
 
 /* Marks every record of (`method`, the path shape of `url`) as a static file's address. solver/reply_decode.c calls it

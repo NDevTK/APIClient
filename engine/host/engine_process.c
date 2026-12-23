@@ -50,7 +50,7 @@ enum {
     K_PERSON_LEAVE, K_SET_REPLAYS_PERSON, K_PERSON_ACT, K_PERSON_ENDED, K_PERSON_NAVIGATE, K_PERSON_DISPLAY,
     K_PERSON_QUIT, K_PACE_CLOCK, K_PACED_WAIT, K_PACED_REACHED, K_PERSON_WHEEL, K_PAINT_SERIAL,
     K_PERSON_FRAGMENT, K_WATCH_PROOF,
-    K_PERSON_MOVE_WAITING, K_PARK_ROOM, K_PERSON_COMMAND,
+    K_PERSON_MOVE_WAITING, K_PARK_ROOM,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
     K_SPILL_DROP, K_PICTURE,
 };
@@ -364,8 +364,8 @@ static uint64_t picture_layers(const char *text, uint64_t n, int send)
 }
 
 /* The image `px` that `qjs_paint` or `qjs_paint_document` answered, with its registers, as protocol.rs's
-   `Picture`: the world, the title, its grade, the framed, complete and loaded flags, the canvas colour, the two
-   sides, the first picture's run and the layers above it. The shape rules `Picture::check` refuses by are asserted here before
+   `Picture`: the world, the title, its grade, the framed, complete and loaded flags, the two sides, the first
+   picture's run and the layers above it. The shape rules `Picture::check` refuses by are asserted here before
    the send, so a picture the zone would refuse is this engine's defect at its origin. */
 static void answer_picture(const uint8_t *px)
 {
@@ -373,7 +373,7 @@ static void answer_picture(const uint8_t *px)
     int framed = qjs_paint_framed(), complete = qjs_paint_complete(), loaded = qjs_paint_loaded();
     const char *world = qjs_paint_world(), *forced = qjs_paint_forced(), *title = qjs_paint_title();
     const char *layers = qjs_paint_layers();
-    uint8_t head[FRAME_HEAD], wl[8], tl[8], mid[4 + 3 + 16 + 8];
+    uint8_t head[FRAME_HEAD], wl[8], tl[8], mid[4 + 16 + 8];
     size_t world_n = strlen(world), title_n = qjs_paint_title_bytes();
     uint64_t area = (uint64_t)w * h, layers_n = picture_layers(layers, n, 0);
     int grade = !strcmp(forced, "baseline") ? 0 : !strcmp(forced, "unforced") ? 1 : 2;
@@ -390,10 +390,9 @@ static void answer_picture(const uint8_t *px)
     mid[1] = (uint8_t)framed;
     mid[2] = (uint8_t)complete;
     mid[3] = (uint8_t)loaded;
-    for (int i = 0; i < 3; i++) mid[4 + i] = (uint8_t)(qjs_paint_canvas_color() >> (16 - 8 * i));
-    put_u64(mid + 7, w);
-    put_u64(mid + 15, h);
-    put_u64(mid + 23, n);
+    put_u64(mid + 4, w);
+    put_u64(mid + 12, h);
+    put_u64(mid + 20, n);
     CHECK(fflush(stdout) == 0 && fflush(stderr) == 0, "the engine process could not flush its streams");
     put_head(head, ACEP_HEAD + 8 + world_n + 8 + title_n + sizeof mid + n + layers_n, K_PICTURE);
     v[0] = (struct iovec){ head, sizeof head };
@@ -737,7 +736,6 @@ int engine_process_main(void)
             break;
         }
         case K_PERSON_FRAGMENT: qjs_person_fragment(take_str(&c, "the person's fragment address")); answer_unit(); break;
-        case K_PERSON_COMMAND: qjs_person_command(take_str(&c, "the person's command")); answer_unit(); break;
         case K_WATCH_PROOF: qjs_watch_proof(take_str(&c, "a proof's marker")); answer_unit(); break;
         case K_PERSON_KEY: {
             int pressed = take_flag(&c, "the person's key's pressed flag");

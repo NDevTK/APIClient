@@ -661,9 +661,6 @@ METRIC(tw_string_domain_us, "twStringDomainUs", LIFETIME, "us", PROCESS, "core/t
 METRIC(tw_canvas_raster_input, "twCanvasRasterInput", LIFETIME, "pixel", PROCESS, "core/timing/thread_work.c", INT)
 /* …and the rule text a style sheet's CSSOM build made objects of, a rule counting as
    THREAD_WORK_CSSOM_BYTES_PER_RULE bytes, with its spans' own CPU. */
-METRIC(tw_sheet_emit_spans, "twSheetEmitSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
-METRIC(tw_sheet_emit_rules, "twSheetEmitInput", LIFETIME, "rule", PROCESS, "core/timing/thread_work.c", INT)
-METRIC(tw_sheet_emit_us, "twSheetEmitUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_cssom_build_spans, "twCssomBuildSpans", LIFETIME, "span", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_cssom_build_bytes, "twCssomBuildInput", LIFETIME, "byte", PROCESS, "core/timing/thread_work.c", INT)
 METRIC(tw_cssom_build_us, "twCssomBuildUs", LIFETIME, "us", PROCESS, "core/timing/thread_work.c", INT)

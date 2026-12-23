@@ -77,7 +77,7 @@ pub enum ChromeInput<S> {
 }
 
 /// A chrome thread's loop: the surface's document seated in an instance that lives until the zone's end. Each
-/// state the zone hands over is applied to it as view state and its picture handed to `show` with it, a state followed
+/// state the zone hands over is applied to it as view state and its picture handed to `show`, a state followed
 /// by a newer one before it is drawn being skipped. Each click is the person's act in the instance, whose hit
 /// test names the element's intent, handed to the zone with what the drawn state shows and `zone` woken. An
 /// instance that fails or answers what the zone refuses is shut down (bad_message.rs), as Chromium kills a
@@ -88,7 +88,7 @@ pub fn run<S: Shown>(
     inputs: Receiver<ChromeInput<S>>,
     intents: Sender<Found<S>>,
     zone: Waker,
-    show: impl FnMut(Picture, &S),
+    show: impl FnMut(Picture),
 ) {
     let mut c = Chrome {
         pump: Pump::new(),
@@ -163,7 +163,7 @@ pub fn run<S: Shown>(
 }
 
 /// A chrome thread's instance and what it last showed.
-struct Chrome<S, F: FnMut(Picture, &S)> {
+struct Chrome<S, F: FnMut(Picture)> {
     pump: Pump,
     e: ChromeEngine,
     /// The instance showing the surface; None before the first state and after one is gone.
@@ -178,7 +178,7 @@ struct Chrome<S, F: FnMut(Picture, &S)> {
     show: F,
 }
 
-impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
+impl<S: Shown, F: FnMut(Picture)> Chrome<S, F> {
     /// The zone's latest state drawn and shown, seating an instance where none is.
     fn draw(&mut self) -> Result<(), EngineFailure> {
         let state = self
@@ -201,7 +201,7 @@ impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
             };
             p.qjs_apply_view_state(changed.as_bytes())?;
             rest(p)?;
-            (self.show)(picture(p)?, &state);
+            (self.show)(picture(p)?);
         }
         self.shown = Some(state);
         Ok(())
@@ -214,9 +214,7 @@ impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
         };
         p.qjs_person_resize(reading.as_bytes())?;
         rest(p)?;
-        if let Some(s) = &self.shown {
-            (self.show)(picture(p)?, s);
-        }
+        (self.show)(picture(p)?);
         Ok(())
     }
 
@@ -237,11 +235,7 @@ impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
         {
             return Ok(None);
         }
-        let shown = self
-            .shown
-            .as_ref()
-            .expect("a seated instance has drawn a state");
-        (self.show)(picture(p)?, shown);
+        (self.show)(picture(p)?);
         let word = match act.kind {
             PointerKind::Press | PointerKind::Release if act.button == 0 => {
                 p.qjs_person_hit_intent()?
@@ -255,7 +249,11 @@ impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
         if self.pressed.take().as_ref() != Some(&word) || word.is_empty() {
             return Ok(None);
         }
-        let seen = shown.seen();
+        let seen = self
+            .shown
+            .as_ref()
+            .expect("a seated instance has drawn a state")
+            .seen();
         S::intent(&word).map(|i| Some((i, seen))).ok_or_else(|| {
             EngineFailure(format!(
                 "the chrome's hit test answered the intent `{}`, which its document never wrote",

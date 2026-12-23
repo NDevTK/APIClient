@@ -87,8 +87,6 @@
    twCssomBuildSpans/Input/Us rows read from runs on several JS-heavy app pages, against each run's CPU per unit
    of its other work, with every site's sheets within a stated factor of the fit. */
 #define THREAD_WORK_UNITS_PER_KIB_CSSOM 361
-/* The author origin's emission, per 1024 rules visited: 1 us a rule over 0.222 us an opcode, over a saved site's 52 sheets. */
-#define THREAD_WORK_UNITS_PER_KI_EMITTED_RULES 4608
 #define THREAD_WORK_CSSOM_BYTES_PER_RULE 48
 /* A resting tree walk (a named-property lookup, a live collection) rests at every node and is charged one node per
    rest, so the per-call floor above (rounded up) prices a node at one unit whatever the rate; the rate states that
@@ -148,7 +146,6 @@ typedef enum {
     THREAD_WORK_STRING_DOMAIN,  /* a string domain's search words (solver/concolic.c's composition) */
     THREAD_WORK_CANVAS_RASTER,  /* pixels a canvas's operations are painted over (core/canvas/canvas_flush.h's
                                    price of each, charged where it is recorded) */
-    THREAD_WORK_SHEET_EMIT,     /* rules of a tree's sheets emitted for the cascade (core/css/css_author_sheets.c) */
     THREAD_WORK_N
 } ThreadWorkKind;
 

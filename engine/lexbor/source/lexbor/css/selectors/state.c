@@ -238,31 +238,50 @@ lxb_css_selectors_done(lxb_css_parser_t *parser)
     return lxb_css_parser_states_set_back(parser);
 }
 
-/* Selectors 4 §16 "Calculating a selector's specificity": the counts of `sp` and of one more part of the selector, each count
-   held at its field's greatest value. */
-static uint32_t
-lxb_css_selectors_state_specificity_sum(uint32_t sp, uint32_t a, uint32_t b, uint32_t c)
-{
-    a += lxb_css_selector_sp_a(sp);
-    b += lxb_css_selector_sp_b(sp);
-    c += lxb_css_selector_sp_c(sp);
-
-    lxb_css_selector_sp_set_a(sp, lexbor_min(a, 511));
-    lxb_css_selector_sp_set_b(sp, lexbor_min(b, 511));
-    lxb_css_selector_sp_set_c(sp, lexbor_min(c, 511));
-
-    return sp;
-}
-
-/* One more simple selector of the kind counted by `a`, `b` or `c` in the complex selector being parsed, which may be an
-   argument: that counts whole, and the function takes the greatest of its list's (lxb_css_selectors_state_func_specificity). */
 lxb_inline void
-lxb_css_selectors_state_specificity_add(lxb_css_selectors_t *selectors,
-                                        uint32_t a, uint32_t b, uint32_t c)
+lxb_css_selectors_state_specificity_set_b(lxb_css_selectors_t *selectors)
 {
     lxb_css_selector_list_t *last = selectors->list_last;
 
-    last->specificity = lxb_css_selectors_state_specificity_sum(last->specificity, a, b, c);
+    if (selectors->parent == NULL) {
+        lxb_css_selector_sp_set_b(last->specificity,
+                                  lxb_css_selector_sp_b(last->specificity) + 1);
+    }
+    else if (last->specificity > LXB_CSS_SELECTOR_SP_B_MAX) {
+        if (selectors->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+            lxb_css_selector_sp_set_b(last->specificity, 1);
+        }
+    }
+    else {
+        if (selectors->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+            last->specificity = 0;
+        }
+
+        lxb_css_selector_sp_set_b(last->specificity, 1);
+    }
+}
+
+lxb_inline void
+lxb_css_selectors_state_specificity_set_c(lxb_css_selectors_t *selectors)
+{
+    lxb_css_selector_list_t *last = selectors->list_last;
+
+    if (selectors->parent == NULL) {
+        lxb_css_selector_sp_set_c(last->specificity,
+                                  lxb_css_selector_sp_c(last->specificity) + 1);
+    }
+    else if (last->specificity > LXB_CSS_SELECTOR_SP_C_MAX) {
+        if (selectors->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+            lxb_css_selector_sp_set_c(last->specificity, 1);
+        }
+    }
+    else {
+        if (selectors->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+            last->specificity = 0;
+        }
+
+        lxb_css_selector_sp_set_c(last->specificity, 1);
+    }
 }
 
 lxb_inline void
@@ -1090,10 +1109,23 @@ lxb_css_selectors_state_hash(lxb_css_parser_t *parser,
     lxb_status_t status;
     lxb_css_selector_t *selector;
     lxb_css_selectors_t *selectors;
+    lxb_css_selector_list_t *last;
 
     selectors = parser->selectors;
+    last = selectors->list_last;
 
-    lxb_css_selectors_state_specificity_add(selectors, 1, 0, 0);
+    if (selectors->parent == NULL) {
+        lxb_css_selector_sp_set_a(last->specificity,
+                                  lxb_css_selector_sp_a(last->specificity) + 1);
+    }
+    else if (lxb_css_selector_sp_a(last->specificity) == 0) {
+        if (selectors->combinator != LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+            last->specificity = 0;
+        }
+
+        lxb_css_selector_sp_set_a(last->specificity, 1);
+    }
+
     lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
     selector->type = LXB_CSS_SELECTOR_TYPE_ID;
@@ -1136,7 +1168,7 @@ lxb_css_selectors_state_class(lxb_css_parser_t *parser,
     if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
         selectors = parser->selectors;
 
-        lxb_css_selectors_state_specificity_add(selectors, 0, 1, 0);
+        lxb_css_selectors_state_specificity_set_b(selectors);
         lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
         selector->type = LXB_CSS_SELECTOR_TYPE_CLASS;
@@ -1193,7 +1225,7 @@ lxb_css_selectors_state_element(lxb_css_parser_t *parser,
 
     selectors = parser->selectors;
 
-    lxb_css_selectors_state_specificity_add(selectors, 0, 0, 1);
+    lxb_css_selectors_state_specificity_set_c(selectors);
 
     lxb_css_selectors_state_append_plain(parser, selectors, selector);
 
@@ -1399,7 +1431,7 @@ string_or_ident:
 
 done:
 
-    lxb_css_selectors_state_specificity_add(selectors, 0, 1, 0);
+    lxb_css_selectors_state_specificity_set_b(selectors);
     lxb_css_syntax_parser_consume(parser);
 
     return LXB_STATUS_OK;
@@ -1440,7 +1472,7 @@ lxb_css_selectors_state_ns_ident(lxb_css_parser_t *parser,
     if (token->type == LXB_CSS_SYNTAX_TOKEN_IDENT) {
         selectors = parser->selectors;
 
-        lxb_css_selectors_state_specificity_add(selectors, 0, 0, 1);
+        lxb_css_selectors_state_specificity_set_c(selectors);
 
         selector->type = LXB_CSS_SELECTOR_TYPE_ELEMENT;
 
@@ -1566,7 +1598,6 @@ lxb_css_selectors_state_pseudo_class(lxb_css_parser_t *parser,
 
     selectors = parser->selectors;
 
-    lxb_css_selectors_state_specificity_add(selectors, 0, 1, 0);
     lxb_css_selectors_state_append(parser, selectors, selector);
     selector->type = LXB_CSS_SELECTOR_TYPE_PSEUDO_CLASS;
 
@@ -1659,7 +1690,7 @@ lxb_css_selectors_state_pseudo_class_function(lxb_css_parser_t *parser,
 
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_CHILD:
         case LXB_CSS_SELECTOR_PSEUDO_CLASS_FUNCTION_NTH_LAST_CHILD:
-            lxb_css_selectors_state_specificity_add(selectors, 0, 1, 0);
+            lxb_css_selectors_state_specificity_set_b(selectors);
             break;
 
         default:
@@ -1709,7 +1740,7 @@ lxb_css_selectors_state_pseudo_element(lxb_css_parser_t *parser,
 
     selectors = parser->selectors;
 
-    lxb_css_selectors_state_specificity_add(selectors, 0, 0, 1);
+    lxb_css_selectors_state_specificity_set_c(selectors);
     lxb_css_selectors_state_append(parser, selectors, selector);
     selector->type = LXB_CSS_SELECTOR_TYPE_PSEUDO_ELEMENT;
 
@@ -1943,15 +1974,27 @@ static void
 lxb_css_selectors_state_restore_parent(lxb_css_selectors_t *selectors,
                                        lxb_css_selector_list_t *last)
 {
-    uint32_t src;
+    uint32_t src, dst;
 
     if (selectors->list_last != NULL && selectors->list_last != last) {
+        dst = last->specificity;
         src = selectors->list_last->specificity;
 
         selectors->list_last = 0;
 
-        last->specificity = lxb_css_selectors_state_specificity_sum(last->specificity, lxb_css_selector_sp_a(src),
-                                                                    lxb_css_selector_sp_b(src), lxb_css_selector_sp_c(src));
+        if (last->parent == NULL) {
+            lxb_css_selector_sp_add_a(dst, lxb_css_selector_sp_a(src));
+            lxb_css_selector_sp_add_b(dst, lxb_css_selector_sp_b(src));
+            lxb_css_selector_sp_add_c(dst, lxb_css_selector_sp_c(src));
+        }
+        else if (selectors->combinator == LXB_CSS_SELECTOR_COMBINATOR_CLOSE) {
+            dst |= src;
+        }
+        else if (src > dst) {
+            dst = src;
+        }
+
+        last->specificity = dst;
     }
 
     if (selectors->list != NULL) {

@@ -30,7 +30,6 @@ use base64::engine::general_purpose::STANDARD;
 use fetch_metadata::Origin;
 use url::Url;
 
-use crate::context_menu::Place;
 use crate::fetch::DocumentRecord;
 use crate::navigation_controller::Applied;
 use crate::permissions_policy::InheritedPolicy;
@@ -390,8 +389,6 @@ pub enum Effect {
     /// `clipboard.write` or `selection.write`: the text a copy or a cut of the person's puts on their clipboard, or what
     /// they selected and X11's PRIMARY holds, which the zone writes for such an act alone (clipboard_access.rs).
     ClipboardWrite(Selection, String),
-    /// `contextmenu`: a right click the page left alone, whose menu the window opens for such an act alone.
-    ContextMenu(Place),
     /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
     /// instance re-executing that world only as one it handed (attest_person_act).
     PersonAct(PersonActNotice),
@@ -960,7 +957,7 @@ pub fn attest_person_act(
     };
     let word = match n.kind.as_str() {
         "move" | "press" | "release" | "wheel" => None,
-        "key" | "command" | "pointer-leave" => Some("document"),
+        "key" | "pointer-leave" => Some("document"),
         _ => Some("window"),
     };
     let targets_word = n.target == "document" || n.target == "window";
@@ -1288,14 +1285,10 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
     if verb == "field.value" {
         return Ok(Effect::None);
     }
+    // Named residual. Not covered: the menu a right click opens. Next diff builds: the menu the window draws from this
+    // record's place, link and commands. Absence shows as: a right click a page leaves alone opening nothing.
     if verb == "contextmenu" {
-        let place = f.get(1).filter(|_| f.len() == 2);
-        return place
-            .and_then(|r| Place::parse(r))
-            .map(Effect::ContextMenu)
-            .ok_or_else(|| {
-                EngineFailure(format!("a contextmenu notice is not one place: {line:?}"))
-            });
+        return Ok(Effect::None);
     }
     if verb == "unload.done" {
         if f.len() != 1 {

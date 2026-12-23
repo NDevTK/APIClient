@@ -77,7 +77,6 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paint_title", "i64()"),
     ("qjs_paint_title_bytes", "i32()"),
     ("qjs_paint_loaded", "i32()"),
-    ("qjs_paint_canvas_color", "i32()"),
     ("qjs_paint_complete", "i32()"),
     ("qjs_paint_width", "i32()"),
     ("qjs_paint_height", "i32()"),
@@ -98,7 +97,6 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_wheel", "(i64,f64,f64,f64,f64,f64,f64,i32)"),
     ("qjs_person_traverse", "(i32)"),
     ("qjs_person_fragment", "(i64)"),
-    ("qjs_person_command", "(i64)"),
     ("qjs_watch_proof", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
@@ -767,13 +765,6 @@ impl EngineInstance {
         self.release_args(&a);
     }
 
-    /// qjs_person_command: the person chose the editing command `command` in the window's own menu.
-    pub fn qjs_person_command(&mut self, command: &[u8]) {
-        let a = [self.str_arg(command)];
-        self.call("qjs_person_command", &a, &mut []);
-        self.release_args(&a);
-    }
-
     /// qjs_watch_proof: the person opened the proof whose witness carries `marker`.
     pub fn qjs_watch_proof(&mut self, marker: &[u8]) {
         let a = [self.str_arg(marker)];
@@ -901,7 +892,6 @@ impl EngineInstance {
         let framed = self.u32_entry("qjs_paint_framed") == 1;
         let complete = self.u32_entry("qjs_paint_complete") == 1;
         let loaded = self.u32_entry("qjs_paint_loaded") == 1;
-        let [_, canvas @ ..] = self.u32_entry("qjs_paint_canvas_color").to_be_bytes();
         let width = self.u32_entry("qjs_paint_width");
         let height = self.u32_entry("qjs_paint_height");
         let rgba = if px == 0 {
@@ -934,7 +924,6 @@ impl EngineInstance {
             framed,
             complete,
             loaded,
-            canvas,
             width,
             height,
             rgba,

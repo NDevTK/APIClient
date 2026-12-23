@@ -16,8 +16,6 @@ pub struct Access {
     pub read: Option<Selection>,
     write: bool,
     write_primary: bool,
-    /// Opens the window's context menu.
-    pub menu: bool,
 }
 
 impl Access {
@@ -31,35 +29,21 @@ impl Access {
 }
 
 /// What the act whose record attest_person_act composed is for: a press of a key that copies, cuts, pastes or selects in
-/// Chrome 159 on Linux, which the engine's editing_behavior.c performs, the command of that name chosen in the window's
-/// menu, or a mouse button: the middle one's release pastes PRIMARY, the primary one's ends what a drag or a click
-/// selected, and the secondary one opens the menu. Nothing for every other act.
+/// Chrome 159 on Linux, which the engine's editing_behavior.c performs, or a release of a mouse button, the middle one
+/// pasting PRIMARY and the primary one ending what a drag or a click selected. Nothing for every other act.
 pub fn of_act(record: &str) -> Access {
     let mut fields = record.split('\t');
     let kind = fields.next().expect("an attested act states its kind");
-    if !["key", "command", "press", "release"].contains(&kind) {
+    if kind != "key" && kind != "release" {
         return Access::default();
     }
     let detail = fields.nth(2).expect("an attested act is six fields");
     let d: serde_json::Value = serde_json::from_str(detail).expect("the zone composed the detail");
-    if kind == "press" || kind == "release" {
+    if kind == "release" {
         let button = d["button"].as_u64().expect("the zone states the button");
-        let released = kind == "release";
         return Access {
-            read: (released && button == 1).then_some(Selection::Primary),
-            write_primary: released && button == 0,
-            menu: button == 2,
-            ..Access::default()
-        };
-    }
-    if kind == "command" {
-        let c = d["command"].as_str().expect("the zone states the command");
-        return Access {
-            read: ["Paste", "PasteAndMatchStyle"]
-                .contains(&c)
-                .then_some(Selection::Clipboard),
-            write: ["Copy", "Cut"].contains(&c),
-            write_primary: c == "SelectAll",
+            read: (button == 1).then_some(Selection::Primary),
+            write_primary: button == 0,
             ..Access::default()
         };
     }
@@ -85,7 +69,6 @@ pub fn of_act(record: &str) -> Access {
             ("c" | "x" | "insert", PERSON_KEY_CONTROL) | ("delete", PERSON_KEY_SHIFT)
         ),
         write_primary: held & PERSON_KEY_SHIFT != 0 || (key == "a" && held == PERSON_KEY_CONTROL),
-        ..Access::default()
     }
 }
 
@@ -142,21 +125,6 @@ mod tests {
     }
 
     #[test]
-    fn a_chosen_command_has_what_its_key_has() {
-        let command = |c: &str| act("command", serde_json::json!({"command": c}));
-        const C: u32 = PERSON_KEY_CONTROL;
-        for (c, k, held) in [
-            ("Copy", "c", C),
-            ("Cut", "x", C),
-            ("Paste", "v", C),
-            ("SelectAll", "a", C),
-            ("Undo", "z", C),
-        ] {
-            assert_eq!(command(c), key(k, held, true), "{c}");
-        }
-    }
-
-    #[test]
     fn primary_is_what_a_selecting_act_leaves_and_a_middle_click_pastes() {
         let release = |b: u32| act("release", serde_json::json!({"button": b}));
         let press = act("press", serde_json::json!({"button": 1}));
@@ -164,13 +132,7 @@ mod tests {
         assert_eq!(release(1).read, Some(Selection::Primary));
         assert!(!release(1).take_write(Selection::Primary));
         assert!(release(0).take_write(Selection::Primary));
-        assert_eq!(release(0).read, None);
-        let menu = Access {
-            menu: true,
-            ..Access::default()
-        };
-        let secondary = act("press", serde_json::json!({"button": 2}));
-        assert_eq!((secondary, release(2)), (menu, menu));
+        assert_eq!((release(0).read, release(2)), (None, Access::default()));
         assert!(key("ArrowLeft", PERSON_KEY_SHIFT, true).take_write(Selection::Primary));
         assert!(key("a", PERSON_KEY_CONTROL, true).take_write(Selection::Primary));
         assert!(!key("ArrowLeft", 0, true).take_write(Selection::Primary));

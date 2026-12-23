@@ -17,20 +17,11 @@
 #include "core/css/style_sheet_list.h"
 #include "core/dom/document.h"
 #include "core/dom/shadow_root.h"
-#include "core/layout/layout_job.h"   /* the allowance a path pays a kept body from */
-#include "core/timing/thread_work.h"
-#include "solver/flow.h"
-#include "solver/static_guard.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
 
-/* What the sheets of one root emit in one state of them, which nothing writes once it is sealed: named by the sets that
-   present it and, where a flow built it, by `g_kept`. */
-typedef struct {
-    int                 refs;
-    lxb_dom_node_t     *root;     /* borrowed, and compared alone once no set names the body */
-    CssSheetContent     key;      /* cas_key of the sheets it was made from; none where their content has no name */
-    bool                scoped;   /* a rule in it is scoped, so it holds scoping roots of `root`'s own tree */
+struct CssAuthorSheets {
+    lxb_dom_node_t     *root;
     CssLayerOrder      *order;    /* owned; sealed by the build's last run */
     CssAuthorSheet     *v;        /* owned, `n` long, in the sheet list's order */
     uint32_t            n, cap;
@@ -42,88 +33,16 @@ typedef struct {
     uint32_t            nfont_faces, font_faces_cap;
     CssRuleCounterStyle *counter_styles;  /* every applying sheet's `@counter-style` rules, in order, owned */
     uint32_t            ncounter_styles, counter_styles_cap;
-    MediaQueryMemo     *media;    /* owned: every media answer the build read */
-    bool               *in_set;   /* owned, `nsheets` long: style_sheet_in_enabled_set's answer by sheet list position */
-    uint32_t            nsheets;
-    uint32_t            emits;    /* the rules the build took from an allowance, or would have */
-} CasBody;
-
-/* The set a layout job holds: a body, or the build of one, or a body its path has still to pay for. */
-struct CssAuthorSheets {
-    lxb_dom_node_t     *root;
-    CasBody            *b;        /* one name; built by this set while `building` */
     uint32_t            at;       /* the sheet list position the build reads next */
     CssRuleCascadeWalk *walk;     /* owned: the walk over the sheet at `at`, NULL between sheets */
-    uint32_t            owed;     /* the rules of a body another build made that this path has yet to take */
-    bool                begun, building, sealed;
+    bool                sealed;
 };
-
-/* The bodies last asked, the latest first, each under the root and the state of its sheets it was asked for. An ask in that
-   state is served from there; one in another state is served by a body made of sheets of the same content, whichever flow and
-   for whichever root it was made. How many are kept is a retention policy: a document's own and its shadow trees', in the few
-   states the flows in turn stand in.
-   A registry whose members are the same in every world: a body is written by its build alone, and an ask compares the root
-   and the state's name (which two flows share only while they read the same sheets) or the sheets' content, and every media
-   answer. What a hit costs the path is what the build would have (css_author_sheets_run), so no flow sees which other one
-   built it. */
-typedef struct {
-    const lxb_dom_node_t *root;    /* borrowed, compared alone */
-    uint64_t              state;   /* flow_running_sheets' name */
-    CasBody              *b;       /* one name; NULL is empty, and the empty entries are last */
-} CasKept;
-#define CAS_KEPT 64
-STATIC_REGISTRY static CasKept g_kept[CAS_KEPT];
-
-static void cas_body_unref(CasBody *b)
-{
-    uint32_t i;
-
-    DCHECK(b->refs > 0, "an author origin's body was let go by more than named it");
-    if (--b->refs > 0) return;
-    for (i = 0; i < b->n; i++) {
-        css_rule_cascade_sheet_free(&b->v[i].view);
-        free(b->v[i].location);
-    }
-    for (i = 0; i < b->nregs; i++) css_property_registration_entry_free(&b->regs[i]);
-    free(b->regs);
-    for (i = 0; i < b->nkeyframes; i++) free(b->keyframes[i]);
-    free(b->keyframes);
-    for (i = 0; i < b->nfont_faces; i++) css_rule_font_face_free(&b->font_faces[i]);
-    free(b->font_faces);
-    for (i = 0; i < b->ncounter_styles; i++) css_rule_counter_style_free(&b->counter_styles[i]);
-    free(b->counter_styles);
-    free(b->v);
-    free(b->in_set);
-    if (b->media != NULL) media_query_memo_close(b->media);
-    css_layer_order_free(b->order);
-    free(b);
-}
-
-/* Puts `b` first of the kept for `root` in `state`; the last goes where there is no room. */
-static void cas_keep(const lxb_dom_node_t *root, uint64_t state, CasBody *b)
-{
-    uint32_t at = 0;
-
-    b->refs++;
-    while (at < CAS_KEPT - 1 && g_kept[at].b != NULL && !(g_kept[at].root == root && g_kept[at].state == state)) at++;
-    if (g_kept[at].b != NULL) cas_body_unref(g_kept[at].b);
-    memmove(g_kept + 1, g_kept, at * sizeof *g_kept);
-    g_kept[0] = (CasKept){ root, state, b };
-}
-
-void css_author_sheets_drop_kept(void)
-{
-    for (uint32_t i = 0; i < CAS_KEPT; i++) {
-        if (g_kept[i].b != NULL) cas_body_unref(g_kept[i].b);
-        g_kept[i] = (CasKept){ NULL, 0, NULL };
-    }
-}
 
 /* CSS Cascade 6 §3.5.4 "Identifying Scoping Roots and Limits"' root for an `@scope` with no `<scope-start>` in
    `sheet`: "the parent element of the owner node"; with none, the shadow host of a shadow tree; otherwise "the root
    of the containing node tree", the document, which Chrome 155.0.8059.84 never matches as a scoping root
    (measured: a document's adopted `@scope { p { z-index: 11 } }` leaves every `p` at `auto`), so NULL. */
-static const lxb_dom_node_t *cas_implicit_scope_root(const CasBody *s, JSValueConst sheet)
+static const lxb_dom_node_t *cas_implicit_scope_root(const CssAuthorSheets *s, JSValueConst sheet)
 {
     const lxb_dom_node_t *owner = css_style_sheet_owner_node(sheet);
 
@@ -145,7 +64,7 @@ static char *cas_location(JSContext *ctx, JSValueConst sheet)
     return out;
 }
 
-static void cas_push(CasBody *s, uint32_t si, CssRuleCascadeSheet view, const lxb_dom_node_t *implicit, char *location)
+static void cas_push(CssAuthorSheets *s, uint32_t si, CssRuleCascadeSheet view, const lxb_dom_node_t *implicit, char *location)
 {
     if (s->n == s->cap) {
         uint32_t cap = s->cap ? s->cap * 2 : 8;
@@ -160,12 +79,16 @@ static void cas_push(CasBody *s, uint32_t si, CssRuleCascadeSheet view, const lx
     s->v[s->n].implicit_scope_root = implicit;
     s->v[s->n].location = location;
     s->v[s->n].len = strlen(view.text);
-    s->v[s->n].digest = css_style_sheet_content_digest(CSS_SHEET_CONTENT_NONE, "emission", 0, view.text, s->v[s->n].len);
+    s->v[s->n].digest = 0xcbf29ce484222325ULL;
+    for (size_t i = 0; i < s->v[s->n].len; i++) {
+        s->v[s->n].digest ^= (unsigned char)view.text[i];
+        s->v[s->n].digest *= 0x100000001b3ULL;
+    }
     s->n++;
 }
 
 /* `view`'s registrations moved onto the set's, after every earlier sheet's (document order across sheets). */
-static void cas_take_registrations(CasBody *s, CssRuleCascadeSheet *view)
+static void cas_take_registrations(CssAuthorSheets *s, CssRuleCascadeSheet *view)
 {
     uint32_t i;
 
@@ -187,7 +110,7 @@ static void cas_take_registrations(CasBody *s, CssRuleCascadeSheet *view)
 }
 
 /* `view`'s `@keyframes` names moved onto the set's, after every earlier sheet's. */
-static void cas_take_keyframes(CasBody *s, CssRuleCascadeSheet *view)
+static void cas_take_keyframes(CssAuthorSheets *s, CssRuleCascadeSheet *view)
 {
     uint32_t i;
 
@@ -209,7 +132,7 @@ static void cas_take_keyframes(CasBody *s, CssRuleCascadeSheet *view)
 }
 
 /* `view`'s `@font-face` rules moved onto the set's, after every earlier sheet's. */
-static void cas_take_font_faces(CasBody *s, CssRuleCascadeSheet *view)
+static void cas_take_font_faces(CssAuthorSheets *s, CssRuleCascadeSheet *view)
 {
     uint32_t i;
 
@@ -231,7 +154,7 @@ static void cas_take_font_faces(CasBody *s, CssRuleCascadeSheet *view)
 }
 
 /* `view`'s `@counter-style` rules moved onto the set's, after every earlier sheet's. */
-static void cas_take_counter_styles(CasBody *s, CssRuleCascadeSheet *view)
+static void cas_take_counter_styles(CssAuthorSheets *s, CssRuleCascadeSheet *view)
 {
     uint32_t i;
 
@@ -271,97 +194,33 @@ CssAuthorSheets *css_author_sheets_open(lxb_dom_node_t *root)
     s = lexbor_calloc(1, sizeof *s);
     CHECK(s != NULL, "cssom: OOM building the author origin's sheet set");
     s->root = root;
+    s->order = css_layer_order_create();
     return s;
 }
 
-static uint32_t cas_length(JSContext *ctx, JSValueConst sheets)
+bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
 {
-    uint32_t n = 0;
+    JSContext *ctx = cas_realm(s);
+    MediaQueryMemo *memo;
+    JSValue sheets;
+    uint32_t ns = 0;
 
+    DCHECK(!s->sealed, "the author origin's sheet set was built on after it was sealed");
+    /* The `@media` answers this run reads, shed at its return so none is kept across a rest. */
+    memo = media_query_memo_open(ctx);
+    sheets = style_sheet_list_of(ctx, s->root);
     if (JS_IsArray(sheets)) {
         JSValue len = JS_GetPropertyStr(ctx, sheets, "length");
 
-        JS_ToUint32(ctx, &n, len);
+        JS_ToUint32(ctx, &ns, len);
         JS_FreeValue(ctx, len);
     }
-    return n;
-}
-
-/* The content of `root`'s `ns` sheets and what else of them the emission reads, but for what an ask verifies (cas_holds);
-   none where a sheet's content has no name. */
-static CssSheetContent cas_key(JSContext *ctx, JSValueConst sheets, uint32_t ns)
-{
-    CssSheetContent key = css_style_sheet_content_digest(CSS_SHEET_CONTENT_NONE, "sheets", ns, NULL, 0);
-
-    for (uint32_t k = 0; k < ns && css_sheet_content_named(&key); k++) {
-        JSValue sheet = JS_GetPropertyUint32(ctx, sheets, k);
-        CssSheetContent content = css_style_sheet_content(sheet);
-
-        if (!css_sheet_content_named(&content)) {
-            key = CSS_SHEET_CONTENT_NONE;
-        } else {
-            MediaQuerySet *media = css_style_sheet_media(ctx, sheet);
-            char *text = media_query_serialize(media), *location = cas_location(ctx, sheet);
-
-            CHECK(text != NULL, "cssom: OOM keying a sheet's media");
-            key = css_style_sheet_content_digest(key, "sheet", k, (const char *)content.sha256, sizeof content.sha256);
-            key = css_style_sheet_content_digest(key, location != NULL ? location : "",
-                                                 css_style_sheet_disabled(sheet), text, strlen(text));
-            free(text);
-            free(location);
-            media_query_free(media);
-        }
-        JS_FreeValue(ctx, sheet);
-    }
-    return key;
-}
-
-/* Whether `b`, made of sheets of the same content, is what `root`'s `ns` sheets emit here and now: they are in the enabled
-   sets those were in, the media answers it read hold, and the scoping roots it has are this tree's. */
-static bool cas_holds(JSContext *ctx, const CasBody *b, const lxb_dom_node_t *root, JSValueConst sheets, uint32_t ns)
-{
-    if (b->nsheets != ns || (b->scoped && b->root != root)) return false;
-    for (uint32_t k = 0, v = 0; k < ns; k++) {
-        JSValue sheet = JS_GetPropertyUint32(ctx, sheets, k);
-        bool same = style_sheet_in_enabled_set(ctx, sheet) == b->in_set[k];
-
-        while (v < b->n && b->v[v].si < k) v++;
-        if (b->scoped && v < b->n && b->v[v].si == k)
-            same = same && cas_implicit_scope_root(b, sheet) == b->v[v].implicit_scope_root;
-        JS_FreeValue(ctx, sheet);
-        if (!same) return false;
-    }
-    return media_query_memo_holds(b->media, ctx);
-}
-
-/* The kept body for `root`'s `ns` sheets in state `state`, or NULL with `*key` their content's. */
-static CasBody *cas_kept(JSContext *ctx, const lxb_dom_node_t *root, JSValueConst sheets, uint32_t ns, uint64_t state,
-                         CssSheetContent *key)
-{
-    uint32_t i;
-
-    *key = CSS_SHEET_CONTENT_NONE;
-    for (i = 0; i < CAS_KEPT && g_kept[i].b != NULL; i++)
-        if (g_kept[i].root == root && g_kept[i].state == state && cas_holds(ctx, g_kept[i].b, root, sheets, ns))
-            return g_kept[i].b;
-    *key = cas_key(ctx, sheets, ns);
-    for (i = 0; css_sheet_content_named(key) && i < CAS_KEPT && g_kept[i].b != NULL; i++)
-        if (css_sheet_content_same(&g_kept[i].b->key, key) && cas_holds(ctx, g_kept[i].b, root, sheets, ns)) return g_kept[i].b;
-    return NULL;
-}
-
-/* The build of `s`'s body from where the last run stopped, charged by the rules it visits; false when one was refused. */
-static bool cas_build_run(JSContext *ctx, CssAuthorSheets *s, JSValueConst sheets, bool rests)
-{
-    CasBody *b = s->b;
-
-    for (; s->at < b->nsheets; s->at++) {
+    for (; s->at < ns; s->at++) {
         CssRuleCascadeSheet view = { 0 };
         CssRuleCascadeStep step;
 
         if (s->walk == NULL) {
             JSValue sheet = JS_GetPropertyUint32(ctx, sheets, s->at), rules;
-            MediaQuerySet *media;
             bool applies;
 
             DCHECK(css_style_sheet_is(sheet),
@@ -369,156 +228,44 @@ static bool cas_build_run(JSContext *ctx, CssAuthorSheets *s, JSValueConst sheet
                    "that ever puts one in");
             /* CSSOM §6.1's disabled flag, §6.2's style sheet sets, then HTML §4.2.4.1 "Processing the media attribute"'s outer gate; a
                conditional group rule inside the sheet is the emission's own question. */
-            b->in_set[s->at] = style_sheet_in_enabled_set(ctx, sheet);
-            media = css_style_sheet_media(ctx, sheet);
-            applies = !css_style_sheet_disabled(sheet) && b->in_set[s->at] && media_query_matches_memo(b->media, media);
-            media_query_free(media);
+            applies = !css_style_sheet_disabled(sheet) && style_sheet_in_enabled_set(ctx, sheet) &&
+                      css_style_sheet_media_matches(ctx, sheet);
             if (!applies) {
                 JS_FreeValue(ctx, sheet);
                 continue;
             }
             rules = css_style_sheet_rules(ctx, sheet);
-            s->walk = css_rule_cascade_walk_open(ctx, rules, b->order);
+            s->walk = css_rule_cascade_walk_open(ctx, rules, s->order);
             JS_FreeValue(ctx, rules);
             JS_FreeValue(ctx, sheet);
         }
-        step = css_rule_cascade_walk_run(ctx, s->walk, rests, b->media, &b->emits, &view);
-        if (step == CSS_RULE_CASCADE_PARKED) return false;
+        step = css_rule_cascade_walk_run(ctx, s->walk, rests, memo, &view);
+        if (step == CSS_RULE_CASCADE_PARKED) {
+            media_query_memo_close(memo);
+            JS_FreeValue(ctx, sheets);
+            return false;
+        }
         css_rule_cascade_walk_free(ctx, s->walk);
         s->walk = NULL;
         if (step == CSS_RULE_CASCADE_FAILED) continue;
-        cas_take_registrations(b, &view);
-        cas_take_keyframes(b, &view);
-        cas_take_font_faces(b, &view);
-        cas_take_counter_styles(b, &view);
+        cas_take_registrations(s, &view);
+        cas_take_keyframes(s, &view);
+        cas_take_font_faces(s, &view);
+        cas_take_counter_styles(s, &view);
         /* A sheet of `@layer a, b;` alone emits no rule and has already declared its layers. */
         if (view.text == NULL) { css_rule_cascade_sheet_free(&view); continue; }
         {
             JSValue sheet = JS_GetPropertyUint32(ctx, sheets, s->at);
 
-            b->scoped = b->scoped || view.nscope_owned > 0;
-            cas_push(b, s->at, view, cas_implicit_scope_root(b, sheet), cas_location(ctx, sheet));
+            cas_push(s, s->at, view, cas_implicit_scope_root(s, sheet), cas_location(ctx, sheet));
             JS_FreeValue(ctx, sheet);
         }
     }
-    css_layer_order_seal(b->order);
-    return true;
-}
-
-static bool cas_build(JSContext *ctx, CssAuthorSheets *s, JSValueConst sheets, bool rests)
-{
-    const uint32_t before = s->b->emits;
-    ThreadWorkSpan tw;
-    bool done;
-
-    thread_work_begin(&tw);
-    done = cas_build_run(ctx, s, sheets, rests);
-    thread_work_end(&tw, THREAD_WORK_SHEET_EMIT, s->b->emits - before);
-    thread_work_charge(THREAD_WORK_SHEET_EMIT, s->b->emits - before);
-    return done;
-}
-
-static CasBody *cas_body_new(JSContext *ctx, lxb_dom_node_t *root, uint32_t ns)
-{
-    CasBody *b = lexbor_calloc(1, sizeof *b);
-
-    CHECK(b != NULL, "cssom: OOM building the author origin's sheet set");
-    b->refs = 1;
-    b->root = root;
-    b->nsheets = ns;
-    b->in_set = lexbor_calloc((size_t)ns + 1, sizeof *b->in_set);
-    CHECK(b->in_set != NULL, "cssom: OOM recording which sheets of the author origin are in an enabled set");
-    b->order = css_layer_order_create();
-    b->media = media_query_memo_open(ctx);
-    return b;
-}
-
-#if APICLIENT_DEV
-/* A body served again is what a build would make now. Asked of each doubling count of the hits. */
-static void cas_served_check(JSContext *ctx, const CasBody *b, lxb_dom_node_t *root, JSValueConst sheets)
-{
-    STATIC_INSTRUMENT static uint64_t g_hits;
-    CssAuthorSheets again = { .root = root };
-
-    g_hits++;
-    if ((g_hits & (g_hits - 1)) != 0) return;
-    again.b = cas_body_new(ctx, root, b->nsheets);
-    if (!cas_build_run(ctx, &again, sheets, false)) DFAIL("an author origin built with no resting drive rested");
-    DCHECKF(again.b->n == b->n && again.b->emits == b->emits && again.b->nregs == b->nregs &&
-                again.b->nkeyframes == b->nkeyframes && again.b->nfont_faces == b->nfont_faces &&
-                again.b->ncounter_styles == b->ncounter_styles,
-            "an author origin was served from a kept one of %u sheets and %u rules, and a build now makes %u and %u: a write "
-            "to a sheet, a rule or a list did not call css_cascade_sheets_written, or left the sheet the name of its content", b->n, b->emits, again.b->n,
-            again.b->emits);
-    for (uint32_t i = 0; i < b->n; i++)
-        DCHECKF(css_sheet_content_same(&again.b->v[i].digest, &b->v[i].digest) &&
-                    (!b->scoped || again.b->v[i].implicit_scope_root == b->v[i].implicit_scope_root),
-                "sheet %u of an author origin served from a kept one emits other text or has another scoping root now", i);
-    cas_body_unref(again.b);
-}
-#endif
-
-bool css_author_sheets_run(CssAuthorSheets *s, bool rests)
-{
-    JSContext *ctx = cas_realm(s);
-    JSValue sheets = style_sheet_list_of(ctx, s->root);
-    uint32_t ns = cas_length(ctx, sheets);
-    uint64_t state = 0, writes = 0, paid_writes, paid_answers;
-    CssSheetContent key = CSS_SHEET_CONTENT_NONE;
-    bool named = flow_running_sheets(&state, &writes) && ns > 0, done = true;
-
-    DCHECK(!s->sealed, "the author origin's sheet set was built on after it was sealed");
-    if (!s->begun) {
-        CasBody *kept;
-        bool paid = named && style_sheet_list_paid(ctx, s->root, &paid_writes, &paid_answers) && paid_writes == writes;
-
-        s->begun = true;
-        /* Which bodies are kept is other flows' history, so looking among them is no work of this path's. */
-        thread_work_residency_begin();
-        kept = named ? cas_kept(ctx, s->root, sheets, ns, state, &key) : NULL;
-#if APICLIENT_DEV
-        if (kept != NULL) cas_served_check(ctx, kept, s->root, sheets);
-#endif
-        thread_work_residency_end();
-        if (kept == NULL) {
-            s->b = cas_body_new(ctx, s->root, ns);
-            s->b->key = key;
-            s->building = true;
-        } else {
-            kept->refs++;
-            s->b = kept;
-        }
-        /* A body the path has paid for and this agent no longer holds is made again with no rest, as a shed's is. */
-        if (paid && s->building) {
-            thread_work_residency_begin();
-            if (!cas_build(ctx, s, sheets, false)) DFAIL("an author origin made again with no resting drive rested");
-            thread_work_residency_end();
-            s->building = false;
-        }
-        if (!s->building) s->owed = paid && paid_answers == media_query_memo_digest(s->b->media) ? 0 : s->b->emits;
-    }
-    if (s->building) done = cas_build(ctx, s, sheets, rests);
-    s->building = s->building && !done;
-    /* A path that did not build the body pays what its own build would have cost, and rests where that would have. */
-    if (done && s->owed > 0) {
-        uint32_t taken = 0;
-
-        while (taken < s->owed && (!rests || layout_job_emit_take())) taken++;
-        s->owed -= taken;
-        thread_work_charge(THREAD_WORK_SHEET_EMIT, taken);
-        done = s->owed == 0;
-    }
-    if (done && named) {
-        uint64_t answers = media_query_memo_digest(s->b->media);
-
-        if (!style_sheet_list_paid(ctx, s->root, &paid_writes, &paid_answers) || paid_writes != writes ||
-            paid_answers != answers)
-            style_sheet_list_pay(ctx, s->root, writes, answers);
-        cas_keep(s->root, state, s->b);
-    }
+    media_query_memo_close(memo);
     JS_FreeValue(ctx, sheets);
-    s->sealed = done;
-    return done;
+    css_layer_order_seal(s->order);
+    s->sealed = true;
+    return true;
 }
 
 bool css_author_sheets_sealed(const CssAuthorSheets *s)
@@ -529,9 +276,24 @@ bool css_author_sheets_sealed(const CssAuthorSheets *s)
 
 void css_author_sheets_free(CssAuthorSheets *s)
 {
+    uint32_t i;
+
     DCHECK(s != NULL, "the author origin's sheet set was freed through nothing");
     if (s->walk != NULL) css_rule_cascade_walk_free(cas_realm(s), s->walk);
-    if (s->b != NULL) cas_body_unref(s->b);
+    for (i = 0; i < s->n; i++) {
+        css_rule_cascade_sheet_free(&s->v[i].view);
+        free(s->v[i].location);
+    }
+    for (i = 0; i < s->nregs; i++) css_property_registration_entry_free(&s->regs[i]);
+    free(s->regs);
+    for (i = 0; i < s->nkeyframes; i++) free(s->keyframes[i]);
+    free(s->keyframes);
+    for (i = 0; i < s->nfont_faces; i++) css_rule_font_face_free(&s->font_faces[i]);
+    free(s->font_faces);
+    for (i = 0; i < s->ncounter_styles; i++) css_rule_counter_style_free(&s->counter_styles[i]);
+    free(s->counter_styles);
+    free(s->v);
+    css_layer_order_free(s->order);
     free(s);
 }
 
@@ -544,13 +306,13 @@ const lxb_dom_node_t *css_author_sheets_root(const CssAuthorSheets *s)
 CssLayerOrder *css_author_sheets_order(CssAuthorSheets *s)
 {
     DCHECK(s != NULL && s->sealed, "the author origin's layer order was read through no sheet set or an open one");
-    return s->b->order;
+    return s->order;
 }
 
 uint32_t css_author_sheets_count(const CssAuthorSheets *s)
 {
     DCHECK(s != NULL && s->sealed, "the author origin's sheet count was read through no sheet set or an open one");
-    return s->b->n;
+    return s->n;
 }
 
 bool css_author_sheets_container_queries(const CssAuthorSheets *s)
@@ -558,8 +320,8 @@ bool css_author_sheets_container_queries(const CssAuthorSheets *s)
     uint32_t i;
 
     DCHECK(s != NULL && s->sealed, "the author origin's container queries were asked of no set or an open one");
-    for (i = 0; i < s->b->n; i++)
-        if (s->b->v[i].view.ncq_owned > 0) return true;
+    for (i = 0; i < s->n; i++)
+        if (s->v[i].view.ncq_owned > 0) return true;
     return false;
 }
 
@@ -569,8 +331,8 @@ bool css_author_sheets_registration(const CssAuthorSheets *s, const char *name, 
 
     DCHECK(s != NULL && s->sealed && name != NULL && out != NULL,
            "a registration was read from no sheet set, an open one, for no name or with nowhere to put it");
-    for (i = s->b->nregs; i-- > 0;) {
-        const CssPropertyRegistrationEntry *x = &s->b->regs[i];
+    for (i = s->nregs; i-- > 0;) {
+        const CssPropertyRegistrationEntry *x = &s->regs[i];
 
         if (strcmp(x->name, name) != 0) continue;
         out->syntax = reclaim_strdup(x->reg.syntax);
@@ -588,30 +350,30 @@ bool css_author_sheets_keyframes(const CssAuthorSheets *s, const char *name)
     uint32_t i;
 
     DCHECK(s != NULL && s->sealed && name != NULL, "a `@keyframes` name was asked of no sheet set or an open one");
-    for (i = 0; i < s->b->nkeyframes; i++)
-        if (strcmp(s->b->keyframes[i], name) == 0) return true;
+    for (i = 0; i < s->nkeyframes; i++)
+        if (strcmp(s->keyframes[i], name) == 0) return true;
     return false;
 }
 
 const CssAuthorSheet *css_author_sheets_at(const CssAuthorSheets *s, uint32_t i)
 {
-    DCHECKF(s != NULL && s->sealed && i < s->b->n, "the author origin's sheet %u was read from a set of %u that is "
-            "absent or open", i, s && s->sealed ? s->b->n : 0);
-    return &s->b->v[i];
+    DCHECKF(s != NULL && s->sealed && i < s->n, "the author origin's sheet %u was read from a set of %u that is "
+            "absent or open", i, s ? s->n : 0);
+    return &s->v[i];
 }
 
 const CssRuleFontFace *css_author_sheets_font_faces(const CssAuthorSheets *s, uint32_t *n)
 {
     DCHECK(s != NULL && s->sealed && n != NULL,
            "the `@font-face` rules were asked of no sheet set, an open one, or with nowhere to put their count");
-    *n = s->b->nfont_faces;
-    return s->b->font_faces;
+    *n = s->nfont_faces;
+    return s->font_faces;
 }
 
 const CssRuleCounterStyle *css_author_sheets_counter_styles(const CssAuthorSheets *s, uint32_t *n)
 {
     DCHECK(s != NULL && s->sealed && n != NULL,
            "the `@counter-style` rules were asked of no sheet set, an open one, or with nowhere to put their count");
-    *n = s->b->ncounter_styles;
-    return s->b->counter_styles;
+    *n = s->ncounter_styles;
+    return s->counter_styles;
 }

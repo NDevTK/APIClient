@@ -479,20 +479,6 @@ lxb_dom_document_t *css_rule_node_document(JSValueConst rule)
     return rule_rec_document(r);
 }
 
-void css_rule_sheet_written(JSValueConst sheet)
-{
-    css_cascade_sheets_written();
-    if (JS_IsObject(sheet)) css_style_sheet_content_set(sheet, CSS_SHEET_CONTENT_NONE);
-}
-
-void css_rule_written(JSValueConst rule)
-{
-    const CssRuleData *r = rule_of(rule);
-
-    DCHECK(r != NULL, "a write to a CSS rule was announced for something that is not one");
-    css_rule_sheet_written(r->parent_style_sheet);
-}
-
 #define rule_set(ctx_, owner_, field_, v_)                                                                     \
     do {                                                                                                       \
         JSValue rule_set_v_ = (v_);                                                                            \
@@ -510,7 +496,7 @@ void css_rule_written(JSValueConst rule)
                "the rule this write is replacing, and nothing else in this engine can see it happen. "         \
                "Layout reads the cascade and writes none of its inputs: find the write reached from inside "   \
                "a layout job's activation (core/layout/layout_job.h) and take it out of the walk");            \
-        css_rule_sheet_written(rule_set_r_->parent_style_sheet);                                                \
+        css_cascade_input_written();                                                                           \
                                                                                                                \
         CHECKF(!JS_IsException(rule_set_v_),                                                                    \
                "a CSS rule record's owned slot was published with the FAILURE VALUE of `%s`, so the mint that "  \
@@ -2551,7 +2537,7 @@ JSValue css_rule_list_insert(JSContext *ctx, JSValueConst list, JSValueConst par
            "for it. "
            "Layout reads the cascade and writes none of its inputs: find the write reached from inside "
            "a layout job's activation (core/layout/layout_job.h) and take it out of the walk");
-    css_rule_sheet_written(parent_sheet);
+    css_cascade_input_written();
     /* STEP 2, FIRST and before the parse, which is the order the algorithm states: a bad index throws even for
        text that would not have parsed. `index > length` and NOT `>=` — appending at the very end is LEGAL, and
        that asymmetry against remove's `>=` is the whole reason both are spelled out here. */
@@ -2644,7 +2630,7 @@ JSValue css_rule_list_insert(JSContext *ctx, JSValueConst list, JSValueConst par
     return JS_NewUint32(ctx, index);                     /* STEP 9 */
 }
 
-JSValue css_rule_list_delete(JSContext *ctx, JSValueConst list, JSValueConst parent_sheet, uint32_t index)
+JSValue css_rule_list_delete(JSContext *ctx, JSValueConst list, uint32_t index)
 {
     JSValue old;
 
@@ -2659,7 +2645,7 @@ JSValue css_rule_list_delete(JSContext *ctx, JSValueConst list, JSValueConst par
            "for it. "
            "Layout reads the cascade and writes none of its inputs: find the write reached from inside "
            "a layout job's activation (core/layout/layout_job.h) and take it out of the walk");
-    css_rule_sheet_written(parent_sheet);
+    css_cascade_input_written();
     /* STEP 2 — `index >= length`, the asymmetry against insert's `>`. */
     if (index >= array_len(ctx, list))
         return JS_ThrowDOMException(ctx, "IndexSizeError", "the index is at or past the end of the rule list");
@@ -4925,7 +4911,7 @@ static int js_rule_delete_rule(JSContext *ctx, JSStepHdr *hdr, void *state, int 
            core/idl_index_arg.h's now, beside the chain that answers the unknown half. */
         index = idl_index_arg_known(ctx, argv[0], CSS_RULE_REMOVE_INDEX_ALGORITHM);
     }
-    out = css_rule_list_delete(ctx, list, rule_of(hdr->this_val)->parent_style_sheet, index);
+    out = css_rule_list_delete(ctx, list, index);
     JS_FreeValue(ctx, list);
     if (JS_IsException(out))
         return JS_STEP_ABRUPT;
@@ -5721,7 +5707,7 @@ CssRuleCascadeWalk *css_rule_cascade_walk_open(JSContext *ctx, JSValueConst list
 }
 
 CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk *w, bool rests,
-                                             MediaQueryMemo *memo, uint32_t *emits, CssRuleCascadeSheet *out)
+                                             MediaQueryMemo *memo, CssRuleCascadeSheet *out)
 {
     CascadeFrame *f;
 
@@ -5738,7 +5724,6 @@ CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk 
                 g_emit_memo = NULL;
                 return CSS_RULE_CASCADE_PARKED;
             }
-            ++*emits;
             rule = JS_GetPropertyUint32(ctx, w->top->kids, w->top->i++);
             w->ok = cascade_emit_one(ctx, rule, w->top->e, w->top->cur, w->top->nest, w->top->cq, w->top->scope,
                                      &descend);

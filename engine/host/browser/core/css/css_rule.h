@@ -230,16 +230,10 @@ CssomBlockContext css_rule_declarations_context(JSValueConst rule);
  * 6 is the RANK ORDER CSS Cascade 5 §2 and CSS Namespaces §2 state (imports, then namespaces, then everything else),
  * asked in BOTH directions — a style rule inserted before an existing `@import` is refused by the same test that
  * refuses an `@import` inserted after one.
- * Both leave the sheet with no name of its content, which a caller that can name it gives it again.
  * `css_rule_list_insert` answers CSSOM §6.4 step 9's index, or an exception with the right DOMException pending. */
 JSValue css_rule_list_insert(JSContext *ctx, JSValueConst list, JSValueConst parent_sheet,
                              JSValueConst parent_rule, uint32_t index, const char *text, bool nested);
-JSValue css_rule_list_delete(JSContext *ctx, JSValueConst list, JSValueConst parent_sheet, uint32_t index);
-/* `sheet`, a CSS style sheet or null, holds rules that are no longer what the name of its content says: after a write to a
-   rule at any depth of it. */
-void css_rule_sheet_written(JSValueConst sheet);
-/* The same of the sheet `rule` is in, for a part of a rule that another component writes. */
-void css_rule_written(JSValueConst rule);
+JSValue css_rule_list_delete(JSContext *ctx, JSValueConst list, uint32_t index);
 
 /* CSSOM §6.4's "REMOVE A CSS RULE" STEPS 2 AND 3 OVER AN UNKNOWN INDEX — the one thing either `deleteRule` needs
  * that neither of their files can state, because the algorithm the steps belong to lives here and both members
@@ -461,7 +455,7 @@ typedef struct CssRuleCascadeWalk CssRuleCascadeWalk;
 typedef enum { CSS_RULE_CASCADE_PARKED, CSS_RULE_CASCADE_CLOSED, CSS_RULE_CASCADE_FAILED } CssRuleCascadeStep;
 CssRuleCascadeWalk *css_rule_cascade_walk_open(JSContext *ctx, JSValueConst list, CssLayerOrder *order);
 CssRuleCascadeStep css_rule_cascade_walk_run(JSContext *ctx, CssRuleCascadeWalk *w, bool rests,
-                                             struct MediaQueryMemo *memo, uint32_t *emits, CssRuleCascadeSheet *out);
+                                             struct MediaQueryMemo *memo, CssRuleCascadeSheet *out);
 void css_rule_cascade_walk_free(JSContext *ctx, CssRuleCascadeWalk *w);
 
 

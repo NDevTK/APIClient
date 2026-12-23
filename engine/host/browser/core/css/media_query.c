@@ -2032,36 +2032,6 @@ bool media_query_matches_memo(MediaQueryMemo *m, const MediaQuerySet *set)
     return r;
 }
 
-bool media_query_memo_holds(const MediaQueryMemo *m, JSContext *ctx)
-{
-    for (size_t i = 0; i < m->cap; i++) {
-        MediaQuerySet *set;
-        bool same;
-
-        if (m->key[i] == NULL) continue;
-        set = media_query_parse(m->key[i]);
-        DCHECK(set != NULL, "a media query list's serialization does not parse");
-        same = media_query_matches_now(ctx, set) == m->val[i];
-        media_query_free(set);
-        if (!same) return false;
-    }
-    return true;
-}
-
-uint64_t media_query_memo_digest(const MediaQueryMemo *m)
-{
-    uint64_t sum = 0;
-
-    for (size_t i = 0; i < m->cap; i++) {
-        uint64_t h = 0xcbf29ce484222325ull;
-
-        if (m->key[i] == NULL) continue;
-        for (const char *p = m->key[i]; *p; p++) h = (h ^ (unsigned char)*p) * 0x100000001b3ull;
-        sum += (h ^ (m->val[i] ? 1 : 2)) * 0x9e3779b97f4a7c15ull;
-    }
-    return sum;
-}
-
 void media_query_memo_close(MediaQueryMemo *m)
 {
     size_t i;

@@ -874,22 +874,16 @@ mod tests {
             params: vec![],
             headers: vec![],
             body: None,
-            sightings: 1,
-            witnesses: [(
-                0,
-                Some(std::sync::Arc::new(Witness {
-                    relies: 0,
-                    verification: Verification::Candidate,
-                    world: "w".to_owned(),
-                    work: 1,
-                    acts: None,
-                    assumed: apiclient_view::assumptions::AssumptionLog::default()
-                        .set(0, apiclient_view::assumptions::FactList::Assumed)
-                        .expect("the empty set"),
-                    proof: None,
-                })),
-            )]
-            .into(),
+            witnesses: vec![Some(std::sync::Arc::new(Witness {
+                verification: Verification::Candidate,
+                world: "w".to_owned(),
+                work: 1,
+                acts: None,
+                assumed: apiclient_view::assumptions::AssumptionLog::default()
+                    .set(0, apiclient_view::assumptions::FactList::Assumed)
+                    .expect("the empty set"),
+                proof: None,
+            }))],
         }))
     }
 

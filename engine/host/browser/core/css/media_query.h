@@ -188,15 +188,12 @@ bool    media_query_matches_now(JSContext *ctx, const MediaQuerySet *set);
 
 /* `media_query_matches_now`'s answers in one realm over one span in which no page code runs, keyed by the query
    list's serialization, the text its answer's identity is minted over: the first ask of each list goes through
-   that read, and a repeat is answered from here. Each ask asserts the running flow and its cascade input generation are the
-   ones the memo was opened under, so it is asked across a rest of one flow and by no other.
-   `holds` asks whether every list the memo answered has the same answer in the running flow, now, in realm `ctx`: whether
-   what was made from those answers would be made again. `digest` names the answers, whatever order they were asked in. */
+   that read, and a repeat is answered from here. A memo lives for one C activation and is never parked, copied
+   into a fork or kept across a rest; each ask asserts the running flow's cascade input generation is the one
+   it was opened under. */
 typedef struct MediaQueryMemo MediaQueryMemo;
 MediaQueryMemo *media_query_memo_open(JSContext *ctx);
 bool media_query_matches_memo(MediaQueryMemo *memo, const MediaQuerySet *set);
-bool media_query_memo_holds(const MediaQueryMemo *memo, JSContext *ctx);
-uint64_t media_query_memo_digest(const MediaQueryMemo *memo);
 void media_query_memo_close(MediaQueryMemo *memo);
 
 #endif

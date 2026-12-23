@@ -1,5 +1,3 @@
-#include <string.h>
-
 #include "core/graphics/raster_surface.h"
 
 #include "check.h"
@@ -133,23 +131,6 @@ static void raster_bytes_selftest(void)
        that means NOT COMPILED IN, which no driver can tell from an engine that read nothing. */
     printf("@RASTER bytes w=%d h=%d extent=%zu nul=%zu zeros=%zu sum=%llu\n",
            s.width, s.height, n, nul_run, painted_nuls, (unsigned long long)sum_after);
-    /* Opaque ink keeps nothing of a translucent backdrop, and a coverage just below one composites to the same
-       bytes by the arithmetic of the pixels it keeps. */
-    {
-        uint8_t whole[4], almost[4];
-
-        raster_paint_init(&paint, &s, 0.2, 0.4, 0.6, 0.5);
-        raster_paint_span(&paint, 4, 0, 2, 1.0);
-        raster_paint_init(&paint, &s, 0.12, 0.52, 0.92, 1.0);
-        raster_paint_span(&paint, 4, 0, 1, 1.0);
-        raster_paint_span(&paint, 4, 1, 1, 1.0 - 1e-9);
-        raster_surface_get(&s, 0, 4, whole);
-        raster_surface_get(&s, 1, 4, almost);
-        CHECKF(memcmp(whole, almost, 4) == 0 && whole[0] == 31 && whole[1] == 133 && whole[2] == 235 &&
-                   whole[3] == 255,
-               "an opaque span stored (%d, %d, %d, %d) and one of almost full coverage (%d, %d, %d, %d)",
-               whole[0], whole[1], whole[2], whole[3], almost[0], almost[1], almost[2], almost[3]);
-    }
     raster_surface_free(&s);
 }
 

@@ -86,9 +86,6 @@ bool css_cascade_pass_transitions_apply(void);
 /* A cascade input is being written: raises the running flow's generation (solver/flow.h). Called at every
    chokepoint the validity list above names, beside its assert that no record is held. */
 void css_cascade_input_written(void);
-/* The same of a style sheet, one of its rules or media, or a tree's list of sheets: it also gives the running flow another
-   state of its sheets (flow_running_sheets), under which core/css/css_author_sheets.h keeps their emission. */
-void css_cascade_sheets_written(void);
 
 /* An element state HTML §4.16.3 "Pseudo-classes" matches on (custom element state, popover visibility state,
    is modal, fullscreen flag) is being written on `n`: asserts no record is held (`file`/`line` name the writer),

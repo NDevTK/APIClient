@@ -79,25 +79,10 @@ impl Frame {
     }
 }
 
-/// One frame placed at `at`: its pixel `from` lands on `at`'s corner, and nothing of it outside `at` shows. `ground` is
-/// laid over all of `at` first, a word of the target's, so it shows where the frame does not reach or is not opaque.
+/// One frame placed at `at`: its pixel (0, 0) lands on `at`'s corner, and nothing of it outside `at` shows.
 pub struct Layer<'a> {
     pub frame: &'a Frame,
-    pub from: (u32, u32),
     pub at: Rect,
-    pub ground: Option<u32>,
-}
-
-impl<'a> Layer<'a> {
-    /// The frame's own corner on `at`'s.
-    pub fn whole(frame: &'a Frame, at: Rect) -> Layer<'a> {
-        Layer {
-            frame,
-            from: (0, 0),
-            at,
-            ground: None,
-        }
-    }
 }
 
 /// The window's split into the chrome's band across its top and the page's area below it.
@@ -128,29 +113,18 @@ pub fn compose(target: &mut [u32], width: u32, height: u32, background: u32, lay
     );
     target.fill(background);
     for l in layers {
-        if let Some(ground) = l.ground {
-            let columns =
-                l.at.x.min(width) as usize..l.at.x.saturating_add(l.at.width).min(width) as usize;
-            for row in target
-                .chunks_exact_mut((width as usize).max(1))
-                .take(l.at.y.saturating_add(l.at.height) as usize)
-                .skip(l.at.y as usize)
-            {
-                row[columns.clone()].fill(ground);
-            }
-        }
         let x_end =
             l.at.x
-                .saturating_add(l.at.width.min(l.frame.width.saturating_sub(l.from.0)))
+                .saturating_add(l.at.width.min(l.frame.width))
                 .min(width);
         let y_end =
             l.at.y
-                .saturating_add(l.at.height.min(l.frame.height.saturating_sub(l.from.1)))
+                .saturating_add(l.at.height.min(l.frame.height))
                 .min(height);
         for y in l.at.y..y_end {
             let row = y as usize * width as usize;
             for x in l.at.x..x_end {
-                let px = l.frame.at(x - l.at.x + l.from.0, y - l.at.y + l.from.1);
+                let px = l.frame.at(x - l.at.x, y - l.at.y);
                 let t = &mut target[row + x as usize];
                 *t = over(px, *t);
             }
@@ -475,30 +449,6 @@ mod tests {
     }
 
     #[test]
-    fn a_ground_shows_where_its_frame_does_not_reach() {
-        let half_blue = solid(1, 1, [0, 0, 255, 128]);
-        let at = Rect {
-            x: 1,
-            y: 1,
-            width: 9,
-            height: 1,
-        };
-        let layer = Layer {
-            ground: Some(0x00ff_ffff),
-            ..Layer::whole(&half_blue, at)
-        };
-        let mut t = vec![0; 3 * 3];
-        compose(&mut t, 3, 3, 7, &[layer]);
-        assert_eq!(t, [7, 7, 7, 7, 0x007f_7fff, 0x00ff_ffff, 7, 7, 7]);
-        // A window of no width has no row to lay it on.
-        let layer = Layer {
-            ground: Some(1),
-            ..Layer::whole(&half_blue, at)
-        };
-        compose(&mut [], 0, 3, 7, &[layer]);
-    }
-
-    #[test]
     fn layers_land_in_their_rectangles_and_are_clipped() {
         let red = solid(4, 4, [255, 0, 0, 255]);
         let half_blue = solid(2, 2, [0, 0, 255, 128]);
@@ -510,7 +460,6 @@ mod tests {
             0x00ff_ffff,
             &[
                 Layer {
-                    from: (0, 0),
                     frame: &red,
                     at: Rect {
                         x: 1,
@@ -518,10 +467,8 @@ mod tests {
                         width: 9,
                         height: 1,
                     },
-                    ground: None,
                 },
                 Layer {
-                    from: (0, 0),
                     frame: &half_blue,
                     at: Rect {
                         x: 0,
@@ -529,7 +476,6 @@ mod tests {
                         width: 1,
                         height: 2,
                     },
-                    ground: None,
                 },
             ],
         );

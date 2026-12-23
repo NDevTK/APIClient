@@ -218,13 +218,11 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
    0 for a member resting nowhere.
-   sheet_writes: the writes to a style sheet, a rule or a tree's list of sheets (flow_running_sheets_written), which the
-     payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path. */
@@ -256,8 +254,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
     X(int, route_slots_end, 0, INT32_MAX) \
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
     X(int, orphan_argc, 0, INT32_MAX) X(int, dispatch_due, 0, 1) X(int, call_pos, 0, INT32_MAX) \
-    X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1) \
-    X(int64_t, orphan_news, 0, INT64_MAX - 1) X(int64_t, orphan_walked, 0, INT64_MAX)
+    X(int64_t, orphan_seen, 0, INT64_MAX) X(int64_t, page_epoch, 0, INT64_MAX - 1)
 
 /* Every field and handle cold_park_flow reads off a flow, as its pointers and counts, zero-filled before
    assignment so two compare with memcmp. flow_release_bulk records it, and the sale asserts the flow still reads
@@ -265,7 +262,7 @@ typedef struct { FLOW_PATH_COUNTERS(FLOW_PATH_COUNTER_FIELD) } FlowPathCounters;
    reads. */
 typedef struct {
     const void *dec_blob, *perform_q, *deliver_q, *deliver_world_q, *fn, *agents, *dyn_token;
-    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *cand_co, *cand_head;
+    const void *cand_src, *cand_payload, *cand_dsrc, *cand_dval, *cand_gsrc, *cand_gval, *cand_co, *cand_head, *cand_serve_url;
     const void *orphan_chain;
     const void *family, *acct;
     int n_agents, dyn_n, cand_dn, cand_gn, cand_lead, cand_con, orphan_chain_n;
@@ -371,9 +368,6 @@ typedef struct Flow {
     /* The path's counters (FlowPathCounters): its coordinate, its framed work and next rest, and its stand
        series. Never a weight term. */
     FlowPathCounters pc;
-    /* Which state of the style sheets the path stands in (flow_running_sheets): 0 for the baseline's, and a number no other
-       write gave from its last write on. An arm inherits its parent's; a member the cold tier restores takes a new one. */
-    uint64_t sheets_state;
     /* A member the cold tier rebuilt: the counters its parked path had reached (cold.c's 'k' record), which its
        replay re-derives, and whether the replay's stand series has passed through the parked one
        (flow_stand_at). `resume_armed` is 0 for every other member. */
@@ -464,6 +458,10 @@ typedef struct Flow {
        none: fixed at its seed or at its composition, as its gates are. Owned; crosses the cold tier in the 'c'
        record. */
     char *cand_head;
+    /* The request the attacker's server answers in its world (solve_attacker_serve), by method and URL, and the base
+       source whose bytes it answers with, all NULL for a candidate no request carries: its search's link at its seed,
+       fixed as its gates are. Owned; crosses the cold tier in the 'c' record. */
+    char *cand_serve_method, *cand_serve_url, *cand_serve_src;
     /* Per-flow because a candidate is preempted and resumed among other flows, so a global would record another
        flow's marker or leave the substitution live for the next one. They swap with the flow. */
     /* solve_flow_begin re-derives `cand_verifying` from `cand_src` at every switch-in. What the candidate's own
@@ -712,11 +710,6 @@ typedef struct Flow {
        is handed over once per task boundary, and again at a later one once that code has written state the body
        may read, as an act is offered again (`acts_asked`). */
     int64_t page_epoch;
-    /* What a walk of the heap for uncalled bodies (engine_orphan_seed) can find that this path's list does not hold
-       comes only of a closure the path makes and of a first run of a body that declares functions. `orphan_news`
-       counts both, and `orphan_walked` is one more than its value at the last walk that found nothing, 0 for none: a
-       path with no news since walks no more. */
-    int64_t orphan_news, orphan_walked;
 
     /* Has this flow's recipe been written to the park document? A per-flow fact because a partial self-park
        writes and releases the lowest-value tail while the engine keeps running. flow_release reads it (a
@@ -905,10 +898,6 @@ typedef struct Flow {
     int  *env_slots;
     const char **env_slot_names;
     int   env_slots_n;
-    /* The path's priced decisions as a set of the assumption log (flow_priced_log), over the first `slots` and `env`
-       of the two lists above; a decision that lands under one it holds makes it over the empty prefix. A cache over the
-       lists, fork-carried with them. */
-    struct { int set, slots, env; } priced_log;
     /* A candidate born on a route (flow_priced_take_route) holds the route's priced decisions before its replay
        re-meets them: one past the highest slot the route held, 0 for none, below which a replayed slot may arrive
        under the flow's last held slot. Fork-carried, and a cold-tier scalar (FLOW_RECORD_SCALARS). */
@@ -2430,14 +2419,6 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
-/* The same of the style sheets: a write raises `sheet_writes` and `cascade_inputs`, and gives the path a new state. */
-void  flow_running_sheets_written(void);
-/* Which state of the style sheets the running flow reads, a name for sharing what is derived from them: two asks of one name
-   read the same sheets, rules and lists, whichever flows make them. `*writes` is the path's own count, the same in every
-   run of the path. With no flow running it answers false, as nothing tells the states of host time apart. */
-bool  flow_running_sheets(uint64_t *state, uint64_t *writes);
-/* `f` stands in a state of its own from here on (a member restored from the cold tier, whose sheets are built anew). */
-void  flow_sheets_state_own(Flow *f);
 /* The same of the tree's shape, its path counter `tree_writes`. */
 void  flow_running_tree_written(void);
 const Flow *flow_running_tree_writes(uint64_t *gen);
@@ -2552,8 +2533,12 @@ void  flow_parse_add(Flow *f, char *base, char *input, char *out);
 void  flow_parses_copy(Flow *dst, const Flow *src);
 char *flow_cosources_text(const Flow *f);
 void  flow_cosources_parse(Flow *f, const char *text);
-/* Record that `f` was asked about the act `key` (consumed), whether it was, and release every such record. */
+/* Gives the candidate `f`, which holds none, the request its server answers (`cand_serve_url`). */
+void  flow_serve_set(Flow *f, const char *method, const char *url, const char *src);
+/* Record that `f` was asked about the act `key` (consumed), whether it was, take one such record back, and release
+   every one. */
 void  flow_act_asked_push(Flow *f, char *key);
+void  flow_act_asked_drop(Flow *f, const char *key);
 bool  flow_act_asked(const Flow *f, const char *key);
 void  flow_acts_asked_release(Flow *f);
 /* Whether `f` re-executes below the coordinate its rebuild recorded (`resume_pc`): a replay of its own path. */
@@ -2647,9 +2632,8 @@ const char *flow_priced_token(FlowPricedKind kind);
 /* `f`'s priced decisions as one assumption set: entries `token \x1f name` (flow_priced_token's spelling), sorted
    bytewise, each once, `*n` of them; malloc'd, the caller frees each entry and the array; NULL for none. */
 char **flow_priced_set(const Flow *f, int *n);
-/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. A call
-   adds the ones taken since the last. */
-int    flow_priced_log(Flow *f);
+/* The same decisions as a set of the assumption log (solver/assumption_log.h), in the order the path took them. */
+int    flow_priced_log(const Flow *f);
 /* Visits each of `f`'s priced decisions, each slot list in slot order, with its kind and
    name (borrowed, agent-lifetime); answers how many, which equals flow_assumed(f) + flow_against_env(f). */
 int   flow_priced_each(const Flow *f, void (*visit)(FlowPricedKind kind, const char *name, void *ud), void *ud);
@@ -2729,10 +2713,10 @@ int64_t flow_compile_work_lifetime(void);
 /* Lifetime: the work charged to compile sites (FLOW_SITE_COMPILE), every row compile's work among it. */
 int64_t flow_compile_site_work_lifetime(void);
 int64_t flow_frameless_work_lifetime(void);
-/* Charges the running flow's share of the thread, and no account or coordinate of the flow, with `units` of work its
-   path does not retire: what a search for code to drive read in one activation (engine.c's engine_orphan_take), and a
-   fork. The shares are of the thread, which both hold. */
-void flow_share_spent(int64_t units);
+/* Charges the running flow's share of the thread, and no account or coordinate of the flow, with `units` its search
+   for code to drive read in one activation (engine.c's engine_orphan_take): the search retires nothing on the path,
+   and the halves are shares of the thread, which it holds. */
+void flow_share_search(int64_t units);
 int64_t flow_charged_work_lifetime(void);
 /* Charge the running flow's site, mid-step, for the `us` units its step ran from there before the member moves to
    another site (a fork stands it at the decision). flow_age_running charges the step's remainder to the site the

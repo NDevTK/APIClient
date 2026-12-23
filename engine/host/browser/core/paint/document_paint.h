@@ -103,14 +103,6 @@ uint64_t document_paint_serial(const DocumentPaintFrame *f);
    borrowed for the frame's lifetime, which may hold U+0000. */
 const char *document_paint_title(const DocumentPaintFrame *f, size_t *n);
 
-/* A finished frame's canvas colour as opaque 0xRRGGBB: CSS 2.1 §14.2's background colour over the canvas surface
-   (css-color-adjust-1 §2.4), and none of the background's images. A window shows it wherever a frame has no pixel, as
-   where the person makes the window larger than the last one: Chrome 159 paints rgb(34, 68, 102) there for
-   `body { background: linear-gradient(red, red) #224466 }`. Named residual. Not covered: a frame that is a child
-   navigable of an embedder of another used scheme, whose canvas css-color-adjust-1 §2.4 makes opaque. Next diff lays
-   this colour beneath that child's picture. Absence shows as a dark frame's light text on its light embedder. */
-uint32_t document_paint_canvas_color(const DocumentPaintFrame *f);
-
 /* A finished frame's display list, borrowed for the frame's lifetime: CSS 2.1 §E.2's marks and the bitmaps they
    index, whatever part of them the rendered region shows. */
 const DisplayList *document_paint_list(const DocumentPaintFrame *f);
