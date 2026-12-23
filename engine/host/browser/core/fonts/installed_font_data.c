@@ -3,7 +3,7 @@
  * Each `#if !__has_include` puts its file in the compiler's dependency list, so the build's object cache keys this
  * unit on the faces' bytes as it does on a header's.
  *
- * The eight '.ttf' files are subsets written by engine/fontsubset.mjs, whose header carries the inputs pinned by
+ * The '.ttf' files are subsets written by engine/fontsubset.mjs, whose header carries the inputs pinned by
  * sha256, the commands that obtain them and why each dropped table is sound to drop. Each subset drops 'name', so
  * none carries a font name: a Modified Version of an SIL Open Font License face may not use a Reserved Font Name
  * (Liberation's is "Liberation"), and the Bitstream Vera licence requires a modified font to drop "Bitstream" and
@@ -14,6 +14,9 @@
     !__has_include("core/fonts/dejavu_sans_mono.ttf") || !__has_include("core/fonts/dejavu_sans.ttf") || \
     !__has_include("core/fonts/liberation_serif_bold.ttf") || !__has_include("core/fonts/liberation_sans_bold.ttf") || \
     !__has_include("core/fonts/dejavu_sans_mono_bold.ttf") || !__has_include("core/fonts/dejavu_sans_bold.ttf") || \
+    !__has_include("core/fonts/liberation_serif_italic.ttf") || !__has_include("core/fonts/liberation_serif_bold_italic.ttf") || \
+    !__has_include("core/fonts/liberation_sans_italic.ttf") || !__has_include("core/fonts/liberation_sans_bold_italic.ttf") || \
+    !__has_include("core/fonts/dejavu_sans_mono_oblique.ttf") || !__has_include("core/fonts/dejavu_sans_mono_bold_oblique.ttf") || \
     !__has_include("core/fonts/noto_sans_cjk_regular.ttc") || !__has_include("core/fonts/noto_sans_cjk_bold.ttc")
 #error "an installed face's file is missing beside core/fonts/installed_font_data.c"
 #endif
@@ -48,6 +51,12 @@ INSTALLED_FONT_EMBED(LIBERATION_SERIF_BOLD_SFNT, "core/fonts/liberation_serif_bo
 INSTALLED_FONT_EMBED(LIBERATION_SANS_BOLD_SFNT, "core/fonts/liberation_sans_bold.ttf");
 INSTALLED_FONT_EMBED(DEJAVU_SANS_MONO_BOLD_SFNT, "core/fonts/dejavu_sans_mono_bold.ttf");
 INSTALLED_FONT_EMBED(DEJAVU_SANS_BOLD_SFNT, "core/fonts/dejavu_sans_bold.ttf");
+INSTALLED_FONT_EMBED(LIBERATION_SERIF_ITALIC_SFNT, "core/fonts/liberation_serif_italic.ttf");
+INSTALLED_FONT_EMBED(LIBERATION_SERIF_BOLD_ITALIC_SFNT, "core/fonts/liberation_serif_bold_italic.ttf");
+INSTALLED_FONT_EMBED(LIBERATION_SANS_ITALIC_SFNT, "core/fonts/liberation_sans_italic.ttf");
+INSTALLED_FONT_EMBED(LIBERATION_SANS_BOLD_ITALIC_SFNT, "core/fonts/liberation_sans_bold_italic.ttf");
+INSTALLED_FONT_EMBED(DEJAVU_SANS_MONO_OBLIQUE_SFNT, "core/fonts/dejavu_sans_mono_oblique.ttf");
+INSTALLED_FONT_EMBED(DEJAVU_SANS_MONO_BOLD_OBLIQUE_SFNT, "core/fonts/dejavu_sans_mono_bold_oblique.ttf");
 /* Noto Sans CJK 2.004's Regular OpenType Collection, unmodified and whole (no evidence picks a coverage subset):
    ten faces, five regions in Sans and Mono, sharing one 'CFF ' table. Pinned as
      https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTC/NotoSansCJK-Regular.ttc

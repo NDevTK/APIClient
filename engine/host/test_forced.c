@@ -2507,6 +2507,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/visualupdate.h"
 #include "fixture/svgelement.h"
 #include "fixture/svglocalname.h"
+#include "fixture/uncaught.h"
 #include "fixture/typefacet.h"
 #include "fixture/windowthis.h"
 #include "fixture/listenerglobal.h"
@@ -2546,6 +2547,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/twinread.h"
 #include "fixture/requestsink.h"
 #include "fixture/scriptsrc.h"
+#include "fixture/hostappend.h"
 #include "fixture/tuplegate.h"
 #include "fixture/replysrc.h"
 #include "fixture/storedreq.h"
@@ -2576,6 +2578,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/personslow.h"
+#include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
 #include "fixture/personfragment.h"
@@ -2620,6 +2624,11 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
+#include "fixture/percentheight.h"
+#include "fixture/transitionevents.h"
+#include "fixture/fontstyle.h"
+#include "fixture/shadowstyle.h"
+#include "fixture/shadowhide.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2964,6 +2973,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/recread.h"
 #include "fixture/msgchain.h"
 #include "fixture/msgorigin.h"
+#include "fixture/msgregexp.h"
 #include "fixture/libstate.h"
 #include "fixture/mixedroot.h"
 #include "fixture/envsink.h"
@@ -3418,6 +3428,7 @@ TF_DOCS[] = {
     { "visualupdate", HTML_VISUALUPDATE },
     { "svgelement", HTML_SVGELEMENT },
     { "svglocalname", HTML_SVGLOCALNAME },
+    { "uncaught", HTML_UNCAUGHT },
     { "typefacet", HTML_TYPEFACET },
     { "windowthis", HTML_WINDOWTHIS },
     { "listenerglobal", HTML_LISTENERGLOBAL },
@@ -3484,6 +3495,9 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "personslow", HTML_PERSONSLOW },
+    { "personslowrelay", HTML_PERSONSLOWRELAY },
+    { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
     { "personfragment", HTML_PERSONFRAGMENT },
@@ -3528,6 +3542,11 @@ TF_DOCS[] = {
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
+    { "percentheight", HTML_PERCENTHEIGHT },
+    { "transitionevents", HTML_TRANSITIONEVENTS },
+    { "fontstyle", HTML_FONTSTYLE },
+    { "shadowstyle", HTML_SHADOWSTYLE },
+    { "shadowhide", HTML_SHADOWHIDE },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3900,6 +3919,7 @@ TF_DOCS[] = {
     { "onceread", HTML_ONCEREAD },
     { "requestsink", HTML_REQUESTSINK },
     { "scriptsrc", HTML_SCRIPTSRC },
+    { "hostappend", HTML_HOSTAPPEND },
     { "scriptsrccsp", HTML_SCRIPTSRCCSP },
     { "scriptsrcmodule", HTML_SCRIPTSRCMODULE },
     { "scriptsrcimport", HTML_SCRIPTSRCIMPORT },
@@ -3920,6 +3940,7 @@ TF_DOCS[] = {
     { "recread", HTML_RECREAD },
     { "msgchain", HTML_MSGCHAIN },
     { "msgorigin", HTML_MSGORIGIN },
+    { "msgregexp", HTML_MSGREGEXP },
     { "libstate", HTML_LIBSTATE },
     { "mixedroot", HTML_MIXEDROOT },
     { "envsink", HTML_ENVSINK },
@@ -3998,9 +4019,6 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "multicol", "column-wrap" },
     { "fontvariant", "font-variant-alternates" },
     { "fontvariant", "font-variant-emoji" },
-    { "fontvariant", "font-synthesis-style" },
-    { "varfont", "font-synthesis-style" },
-    { "customprop", "font-synthesis-style" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
@@ -6123,7 +6141,7 @@ static void tf_lk_pump(JSContext *ctx, int g)
     int r;
 
     for (;;) {
-        if (JS_ResumeParkedFlow(rt, &pres)) {
+        if (JS_ResumeParkedFlow(rt, &pres, NULL)) {
             r = JS_IsException(pres) ? -1 : 1;
         } else {
             r = JS_ExecutePendingJob(rt, &jctx);
@@ -6161,7 +6179,7 @@ static int tf_lk_park_mid_walk(JSContext *ctx, int g)
             for (int k = 0; k < TF_LK_N; k++)
                 if (g_tf_lk_mod[g][k] && tf_lk_status(ctx, g_tf_lk_mod[g][k]) == JS_MODULE_EVAL_LINKING) linking++;
             if (linking >= 3) break;
-            CHECK(JS_ResumeParkedFlow(rt, &pres) && !JS_IsException(pres), "a parked link did not resume");
+            CHECK(JS_ResumeParkedFlow(rt, &pres, NULL) && !JS_IsException(pres), "a parked link did not resume");
         }
     }
     return linking;
@@ -13788,7 +13806,7 @@ static uint16_t tf_dejavu_glyph(uint32_t cp)
 static void tf_dejavu_outline(uint32_t cp, double em, double x, double y, RasterPath *out)
 {
     raster_path_init(out);
-    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, false, out);
+    font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(cp), em, x, y, (FontSynthesis){ false, false }, out);
 }
 
 /* Runs `body` once per op of the path `p`, with `i` the op's index in the stream and `w` its width. */
@@ -13847,13 +13865,13 @@ TF_UNIT void face_outline_selftest(void)
        design unit per pixel every coordinate is the design-unit integer, so the relation is an equality. */
     raster_path_init(&acc);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xE9u), (double)face->units_per_em,
-                               0.0, 0.0, false, &acc);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &acc);
     raster_path_init(&letter);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0x65u), (double)face->units_per_em,
-                               0.0, 0.0, false, &letter);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &letter);
     raster_path_init(&accent);
     font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, tf_dejavu_glyph(0xB4u), (double)face->units_per_em,
-                               0.0, 0.0, false, &accent);
+                               0.0, 0.0, (FontSynthesis){ false, false }, &accent);
     CHECKF(acc.n == letter.n + accent.n && memcmp(acc.v, letter.v, letter.n * sizeof *acc.v) == 0,
            "U+00E9 drew %zu values where U+0065 draws %zu and U+00B4 %zu, or its leading values are not "
            "U+0065's; a composite incorporates each component's whole outline", acc.n, letter.n, accent.n);
@@ -13881,7 +13899,7 @@ TF_UNIT void face_outline_selftest(void)
         if (id == 0) continue;
         covered++;
         raster_path_init(&one);
-        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, false, &one);
+        font_metrics_glyph_outline(INSTALLED_FONT_DEJAVU_SANS, id, 16.0, 0.0, 0.0, (FontSynthesis){ false, false }, &one);
         if (one.n > 0) inked++;
         raster_path_free(&one);
     }
@@ -21498,7 +21516,8 @@ int main(int argc, char **argv) {
     /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason, taken before
        the attacker's site is stated: the zone states it, as it does to a WASM instance. */
 #if !defined(__EMSCRIPTEN__)
-    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
+    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH) || arg_has(argc, argv, ENGINE_PROCESS_CHROME_SWITCH))
+        return engine_process_main();
 #endif
     /* The attacker's site (solver/concolic.h's concolic_set_attacker_site): the host the person verifying
        controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike; a

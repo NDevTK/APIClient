@@ -369,6 +369,9 @@ typedef struct {
        same witnesses hold escapes under a table where every byte arrives: the source's transform, measured on
        the path, is what refuses them. Static; NULL otherwise, and while a declared byte awaits its run. */
     const char *enc_why;
+    /* No origin the attacker can own meets what this route matched a message's origin against (cand_composed), so the
+       route seeds nothing more. Released with it. */
+    unsigned char origin_none;
     /* The drives the flow standing at this sink had called (its chain's called members: each body's locator and
        the document ordinal it was called in), frozen with `reinject` because the decisions replayed are those of
        a run that called these bodies in this order. Each candidate is seated on them (engine_orphan_wait_seat).
@@ -544,11 +547,13 @@ static int gates_decide_base(char *const *gsrc, int n, const char *src) {
     return 0;
 }
 
-/* The compositions of the other bases a path filed facets on (concolic_path_heads), each with its source, owned. */
-typedef struct { ConcolicCompose **c; char **src; int n; } HeadsTaken;
+/* The compositions of the other sources a path filed facets on, each with its source, owned: another base's
+   (concolic_path_heads), or a message origin's (concolic_path_origins), whose second and later are tried in turn
+   (`fallback`) until one composes a value. */
+typedef struct { ConcolicCompose **c; char **src; unsigned char *fallback; int n; } HeadsTaken;
 
-static void heads_take(void *ud, const char *src, ConcolicCompose *c) {
-    HeadsTaken *h = ud;
+static void heads_add(HeadsTaken *h, const char *src, ConcolicCompose *c, int fallback) {
+    unsigned char *gf = realloc(h->fallback, (size_t)h->n + 1);
     ConcolicCompose **gc = realloc(h->c, (size_t)(h->n + 1) * sizeof *gc);
     char **gs;
 
@@ -558,13 +563,48 @@ static void heads_take(void *ud, const char *src, ConcolicCompose *c) {
     CHECK(gs, "solve: OOM taking a path's heads");
     h->src = gs;
     h->src[h->n] = reclaim_strdup(src);
-    CHECK(h->src[h->n], "solve: OOM taking a path's heads");
+    CHECK(h->src[h->n] && gf, "solve: OOM taking a path's heads");
+    h->fallback = gf;
+    h->fallback[h->n] = fallback != 0;
     h->c[h->n++] = c;
+}
+
+static void heads_take(void *ud, const char *src, ConcolicCompose *c) { heads_add(ud, src, c, 0); }
+
+static void dl_field(const char **p, const char **at, size_t *n);
+
+typedef struct { HeadsTaken *h; const char *src; int n; } OriginsTaken;
+
+static void origins_take(void *ud, ConcolicCompose *c) {
+    OriginsTaken *o = ud;
+
+    heads_add(o->h, o->src, c, o->n++ > 0);
+}
+
+/* Takes the origins the path admits of each message in the template `tmpl` (Cand.dl_tmpl; NULL for none) whose origin
+   it matched against a RegExp. */
+static void template_origins(const char *tmpl, HeadsTaken *h) {
+    const char *s, *x;
+    size_t sn, xn;
+
+    for (const char *p = tmpl; p && *p;) {
+        const char *hash;
+        char *src;
+
+        dl_field(&p, &s, &sn);
+        dl_field(&p, &x, &xn);
+        hash = memchr(s, '#', sn);
+        if (!hash || (size_t)(hash - s) + 2 != sn || hash[1] != '0') continue;   /* a source's first candidate */
+        src = reclaim_strndup(s, (size_t)(hash - s));
+        CHECK(src, "solve: OOM naming a message's origin");
+        concolic_path_origins(src, origins_take, &(OriginsTaken){ h, src, 0 });
+        free(src);
+    }
 }
 
 static void heads_free(HeadsTaken *h) {
     for (int i = 0; i < h->n; i++) { concolic_compose_free(h->c[i]); free(h->src[i]); }
-    free(h->c); free(h->src);
+    free(h->c); free(h->src); free(h->fallback);
     *h = (HeadsTaken){ 0 };
 }
 
@@ -579,7 +619,7 @@ static DeliveryCompose *heads_delivery(ConcolicCompose *head, HeadsTaken *h) {
     dc = n ? delivery_compose_new(n) : NULL;
     if (head) delivery_compose_set(dc, k++, head, NULL, 0);
     for (int i = 0; i < h->n; i++)
-        if (h->c[i]) { delivery_compose_set(dc, k++, h->c[i], h->src[i], 0); h->c[i] = NULL; }
+        if (h->c[i]) { delivery_compose_set(dc, k++, h->c[i], h->src[i], h->fallback[i]); h->c[i] = NULL; }
     heads_free(h);
     if (dc) delivery_compose_seal(dc);
     return dc;
@@ -1853,6 +1893,7 @@ static void cand_route_release(Cand *e) {
     e->chain = NULL; e->chain_doc = NULL; e->chain_again = NULL; e->chain_n = 0;
     e->route_on_drive = 0;
     e->route_no_act = 0;
+    e->origin_none = 0;
     e->pg_demand = PG_UNEXAMINED;
     sender_pins_free(&e->pp);
     free(e->dl_tmpl); e->dl_tmpl = NULL;
@@ -2051,6 +2092,7 @@ static void cand_learn_path(Cand *e) {
         ConcolicCompose *head;
         HeadsTaken h = { 0 };
 
+        template_origins(e->dl_tmpl, &h);
         e->around = concolic_compose_around(e->root, e->src, &captured);
         head = captured ? NULL : concolic_compose_head(e->root, e->src);
 
@@ -3538,13 +3580,36 @@ static int html_escape_rung(Cand *e, const char *html) {
     return at_exec;
 }
 
+/* A request search's probe failed the parse of its own address (a letter in a port), so no request carries it to the
+   sink: the input is the witness, whose state is read ahead of the probe all the same. */
+static void request_address_failed(const char *input, size_t len, const UrlRecord *base) {
+    ThreadWorkAnalysis a;
+    const Flow *f = flow_running();
+    Cand *e = f->cand_src && f->fire.kind == FIRE_SINK ? candidate_search(SINK_REQUEST) : NULL;
+    char *b, *in, *w;
+
+    if (!e || strcmp(f->cand_payload, SOLVE_URL_LOCATOR)) return;
+    thread_work_analysis_begin(&a);
+    b = url_serialize(base, /*exclude_fragment*/ false);
+    in = reclaim_strndup(input, len);
+    CHECK(b && in, "solve: OOM keeping a probe's URL input");
+    w = solve_url_witness(b, in);
+    learn_witness(e, w);
+    derive_from_witness(e);
+    free(w);
+    free(in);
+    free(b);
+    thread_work_analysis_end(&a);
+}
+
 void solve_url_parsed(const char *input, size_t len, const UrlRecord *base, const UrlRecord *out) {
     Flow *f = flow_running();
     char *b, *in, *o;
 
-    if (g_solver_parses || !out || !base || !f || !f->cand_verifying) return;
+    if (g_solver_parses || !base || !f || !f->cand_verifying) return;
     DCHECK(f->cand_payload != NULL, "a verifying flow parsed a URL with no payload installed");
     if (!memmem(input, len, f->cand_payload, strlen(f->cand_payload))) return;
+    if (!out) { request_address_failed(input, len, base); return; }
     b = url_serialize(base, /*exclude_fragment*/ false);
     o = url_serialize(out, /*exclude_fragment*/ false);
     in = reclaim_malloc(len + 1);
@@ -4065,7 +4130,7 @@ static int search_waits(const Cand *e) {
 
 /* Whether search `e` holds a payload past its cursors that could be seeded but for search_waits. */
 static int search_pending(const Cand *e) {
-    return search_seeds(e) && (e->seeded < e->npl || e->vf_seeded < e->nvf);
+    return search_seeds(e) && !e->origin_none && (e->seeded < e->npl || e->vf_seeded < e->nvf);
 }
 
 int solve_seeds_owed(void) {
@@ -4629,7 +4694,7 @@ int solve_seed_candidates(JSContext *ctx) {
         Cand *e = &g_pending[i];
         /* Asked again at every drain, because between a breakout's append and its seeding another candidate of
            the same search can fire, close it, and release the path the install below reads. */
-        if (!search_seeds(e) || search_waits(e)) continue;
+        if (!search_seeds(e) || e->origin_none || search_waits(e)) continue;
         if (!search_link(e)) continue;
         if (e->tried == 0) e->seeded_at = engine_work_retired();
         /* A composer out: every candidate delivers what it composes, so nothing more is seeded until it has. */
@@ -4830,6 +4895,51 @@ static void cand_install(Flow *f) {
     endpoint_suppress(f && f->cand_src ? 1 : 0);
 }
 
+/* The template `tmpl` with the one candidate `val` (JSON) at the origin source `src`, malloc'd; consumes `tmpl`. */
+static char *template_with_origin(char *tmpl, const char *src, const char *val) {
+    JsonBuf b = { 0 };
+    const char *s, *x;
+    size_t sn, xn, n = strlen(src);
+    char head[48], *out;
+    int placed = 0;
+
+    for (const char *p = tmpl; *p;) {
+        const char *at = p;
+
+        dl_field(&p, &s, &sn);
+        dl_field(&p, &x, &xn);
+        if (sn <= n || memcmp(s, src, n) || s[n] != '#') { json_buf_raw_n(&b, at, (size_t)(p - at)); continue; }
+        if (placed++) continue;
+        snprintf(head, sizeof head, "%zu:", n + 2);
+        json_buf_raw(&b, head);
+        json_buf_raw(&b, src);
+        snprintf(head, sizeof head, "#0%zu:", strlen(val));
+        json_buf_raw(&b, head);
+        json_buf_raw(&b, val);
+    }
+    DCHECKF(placed > 0, "an origin was composed for `%s`, a message its search's template does not post", src);
+    free(tmpl);
+    out = json_buf_take(&b);
+    CHECK(out, "solve: OOM placing a composed origin");
+    return out;
+}
+
+/* The origin `v` its candidate composed for the message source `src`: what the message is posted from. */
+static void cand_origin_composed(Flow *f, Cand *e, int route, const char *src, const char *v) {
+    const char *host = strstr(v, "://");
+    JsonBuf b = { 0 };
+    char *val;
+
+    DCHECKF(host && concolic_host_domain(host + 3), "the origin `%s` composed for a message names no domain", v);
+    if (!host || !concolic_host_domain(host + 3)) return;
+    json_buf_str(&b, v);
+    val = json_buf_take(&b);
+    CHECK(val, "solve: OOM spelling a composed origin");
+    flow_delivery_replace(f, src, val);
+    if (route && e->dl_tmpl) e->dl_tmpl = template_with_origin(e->dl_tmpl, src, val);
+    free(val);
+}
+
 /* What a sink candidate's composition sets (cand_compose_first): its head and each other base's head as its
    own, and, where it is the composer its search awaits on this route, the search's too, so every candidate
    seeded after delivers them; a stale composer (its route released, or a record from another session) composes
@@ -4839,7 +4949,7 @@ static void cand_composed(Flow *f) {
     Cand *e = flow_search(f);
     DeliveryCompose *dc = f->compose;
     uint32_t tag = delivery_compose_owner(dc);
-    int route, vfk = -1, refused = 0;
+    int route, vfk = -1, refused = 0, origins = 0, origin = 0;
 
     CHECK(e != NULL, "solve: a candidate composed for a search this session has no entry for");
     route = tag && e->compose && tag == e->compose_tag;
@@ -4860,6 +4970,12 @@ static void cand_composed(Flow *f) {
             }
             continue;
         }
+        if (flow_delivery_of(f, src)) {   /* a message's origin: no gate, but what that message is posted from */
+            origins += !delivery_compose_fallback(dc, i);
+            if (v) { cand_origin_composed(f, e, route, src, v); origin++; }
+            free(v);
+            continue;
+        }
         /* A base the candidate's own gates already decide takes the gate's bytes; whether its facets admit a
            value says nothing about the world it delivers. */
         if (gates_decide_base(f->cand_gsrc, f->cand_gn, src)) { free(v); continue; }
@@ -4874,6 +4990,14 @@ static void cand_composed(Flow *f) {
         e->compose_tag = 0;
     }
     if (vfk >= 0 && refused) f->cand_measured = 1;
+    /* Named residual. Not covered: another path to the same write, whose check admits an origin this one's does not,
+       is not taken as the search's route once this one is. Next diff builds: the capture of a route whose origins'
+       compositions differ (concolic_compose_ident). Absence shows as: a search that states `origin-not-ownable` on a
+       page where another listener state admits one. */
+    if (origin < origins) {
+        f->cand_measured = 1;
+        if (route) e->origin_none = 1;
+    }
 }
 
 void solve_flow_composed(Flow *f) {
@@ -5641,13 +5765,13 @@ int solve_json_array(JsonBuf *b, JSContext *ctx) {
             json_buf_raw(b, ","); json_buf_key(b, "witnessed");
             snprintf(t, sizeof t, "%d", r.nwit); json_buf_raw(b, t);
         }
-        /* One key, two producers: the navigation class's §4.4 reading, and the delivery's refusal, which every
-           other derived class states. */
+        /* One key: the navigation class's §4.4 reading, the delivery's refusal, which every other derived class
+           states, and a message's origin, whose check no sender the attacker owns meets. */
         DCHECK(!r.nav_why || !r.enc_why,
                "a navigation search states a delivery refusal — its derivation reports its own reason");
-        if (r.nav_why || r.enc_why) {
+        if (r.nav_why || r.enc_why || r.origin_none) {
             json_buf_raw(b, ","); json_buf_key(b, "noBreakout");
-            json_buf_str(b, r.nav_why ? r.nav_why : r.enc_why);
+            json_buf_str(b, r.origin_none ? "origin-not-ownable" : r.nav_why ? r.nav_why : r.enc_why);
         }
         emit_delivery_probed(b, &r);
         /* `probes`: how many of `payloads`' entries are probes, from their labels. `payloads.length > probes` is

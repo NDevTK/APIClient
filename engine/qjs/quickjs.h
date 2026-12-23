@@ -912,6 +912,8 @@ JS_EXTERN JSValue JS_GetFunctionProto(JSContext *ctx);
    caller reaching for Web IDL's term gets a defined answer here where its own standard gives none; that is a
    choice the caller is making and states, never a step it is performing. */
 JS_EXTERN JSContext *JS_GetFunctionRealm(JSContext *ctx, JSValueConst func_obj);
+/* The same for a report about the call of `func`: a revoked Proxy, or a value that is no function, answers `ctx`. */
+JS_EXTERN JSContext *JS_GetCallRealm(JSContext *ctx, JSValueConst func);
 
 /* the following functions are used to select the intrinsic object to
    save memory */
@@ -4376,7 +4378,9 @@ JS_EXTERN bool     JS_HasActivation(JSRuntime *rt);
    again at the one boundary where it can be.
    The read is done ONCE, by the pump, rather than by each park site: a fourth site that forgot would report a
    normal completion over a live throw, which is the exact defect this parameter exists to make impossible. */
-JS_EXTERN bool     JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres);
+/* `prealm`, where not NULL, is given the realm of the function the continuation is a call of, whose global an
+   uncaught throw is reported for (Web IDL "invoke a callback function"). */
+JS_EXTERN bool     JS_ResumeParkedFlow(JSRuntime *rt, JSValue *pres, JSContext **prealm);
 /* A PARKED FLOW IS A PIECE OF ONE FLOW'S TIMELINE, so a host that INTERLEAVES flows must carry them with the
    flow rather than leave them in the runtime. Each continuation owns a suspended async activation and resumes
    under that flow's COW delta; a scheduler that switched to a sibling and resumed one there would run it

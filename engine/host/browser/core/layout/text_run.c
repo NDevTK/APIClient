@@ -98,7 +98,7 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     it->style = style;
     it->cp = 0;
     it->face = FONT_ID_NONE;
-    it->synthetic_bold = false;
+    it->synthesis = (FontSynthesis){ false, false };
     it->advance = css_px(0.0);
     it->seg = TEXT_RUN_NO_SEG;
     it->level = 0;
@@ -138,7 +138,7 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, TextRunText *t, uint32_t o
         css_font_selector_walk_character(m->web_faces, cp);
     c->cp = cp;
     if (cp == 0x0009) m->has_tab = true;
-    c->face = font_matching_font_for_character(&m->faces, cp, &c->synthetic_bold);
+    c->face = font_matching_font_for_character(&m->faces, cp, &c->synthesis);
     if (!t->language_known && line_break_reads_language(cp)) {
         size_t n;
         const char *lang = element_style_locale(style, &n);
@@ -1483,7 +1483,7 @@ static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
         c->seg = m->nsegs++;
     if (c->cp == 0x0009) return;
     joins = p != NULL && p->cp != 0x0009 && p->seg == c->seg && m->scripts[k - 1] == m->scripts[k] &&
-            p->face == c->face && p->synthetic_bold == c->synthetic_bold;
+            p->face == c->face && font_synthesis_same(p->synthesis, c->synthesis);
     caps = css_computed_keyword(c->style, "font-variant-caps");
     if (caps != CSS_KEYWORD_NORMAL) {
         has_upper = small_caps_has_upper(c->cp, joins && m->shapes[p->shape].has_upper);
@@ -2021,10 +2021,10 @@ FontId text_run_measure_item_face(const TextRunMeasure *m, size_t i)
     return m->items[i].face;
 }
 
-bool text_run_measure_item_synthetic_bold(const TextRunMeasure *m, size_t i)
+FontSynthesis text_run_measure_item_synthesis(const TextRunMeasure *m, size_t i)
 {
     (void)text_run_measure_item_face(m, i);   /* the same preconditions */
-    return m->items[i].synthetic_bold;
+    return m->items[i].synthesis;
 }
 
 CssPx text_run_measure_item_font_size(const TextRunMeasure *m, size_t i)

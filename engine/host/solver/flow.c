@@ -1864,6 +1864,15 @@ void flow_running_layout_written(void)
     flow_running_layout_drop();
 }
 
+void flow_running_viewport_scrolled(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc != NULL) pc->viewport_scrolls++;
+}
+
+uint64_t flow_running_viewport_scrolls(void) { return g_running != NULL ? g_running->pc.viewport_scrolls : 0; }
+
 const Flow *flow_running_cascade_writes(uint64_t *gen)
 {
     DCHECK(gen != NULL, "the running flow's cascade input generation was asked with nowhere to put it");
@@ -2336,6 +2345,18 @@ void flow_delivery_add(Flow *f, const char *src, const char *val)
     pair_add(&f->cand_dsrc, &f->cand_dval, &f->cand_dn, src, val);
 }
 
+void flow_delivery_replace(Flow *f, const char *src, const char *val)
+{
+    for (int i = 0; i < f->cand_dn; i++) {
+        if (strcmp(f->cand_dsrc[i], src)) continue;
+        free(f->cand_dval[i]);
+        f->cand_dval[i] = reclaim_strdup(val);
+        CHECK(f->cand_dval[i], "flow: OOM copying a delivery");
+        return;
+    }
+    DFAIL("a delivery was replaced at a source the candidate does not deliver at");
+}
+
 const char *flow_delivery_of(const Flow *f, const char *src)
 {
     return pair_of(f->cand_dsrc, f->cand_dval, f->cand_dn, src);
@@ -2513,10 +2534,14 @@ void flow_recipe_act_push(Flow *f, const char *by, const char *kind, uint32_t do
     FlowAct *grown = realloc(f->recipe_acts, (size_t)(f->recipe_acts_n + 1) * sizeof *grown), *a;
     uint64_t last = 0;
     int replies = 0;
+    bool landed = false;
 
     CHECK(grown != NULL, "flow: OOM recording an act of a path's recipe");
     f->recipe_acts = grown;
+    /* Up to the newest reply that has landed: one that is here with its due point ahead comes after the act. */
     for (const ReplyTrailRow *t = f->trail; t; t = reply_trail_up(t)) {
+        if (!landed && pending_slot_unlanded(f->pending, reply_trail_slot(t))) continue;
+        landed = true;
         if (replies && last == reply_trail_id(t)) continue;
         last = reply_trail_id(t);
         replies++;
@@ -4468,6 +4493,7 @@ void flow_rebuild_begin(Flow *f) {
     free(f->arrival_key); f->arrival_key = NULL;
     free(f->arrival_ex); f->arrival_ex = NULL; f->arrival_n = 0;
     f->join_done = 0;   /* and re-takes every join, where its path took it */
+    f->person.yielded = 0;
     f->person.done = 0;   /* and performs the person's acts, where its path did */
     f->spin_row = 0; f->last_compiled = -1;
     f->orphan_walk_gen = 0; f->orphan_walk_coord = 0;
@@ -4484,6 +4510,7 @@ void flow_rebuild_begin(Flow *f) {
     recipe_acts_release(f);
     f->act_seen_row = NULL;
     f->act_seen_last = 0;
+    f->act_seen_slot = 0;
     f->act_seen_n = f->act_seen_for = 0;
     source_cut_flow_rebuild(f);
     /* And it stands where a from-baseline member stands, at its family's keyless site, so its stand series is
@@ -5401,6 +5428,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->last_compiled = -1;   /* nothing compiled yet; see the no-replay DCHECK at the compile site */
     f->spin_row = 0;
     f->replies_landed = 0;
+    f->answers_landed = 0;
     f->timers_at_step_end = -1;
     f->world = w;
     f->history_floor = 0;
@@ -6318,7 +6346,8 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
 
     DCHECK(argc >= 0, "a job was queued with a negative argument count");
     DCHECK(argc == 0 || argv != NULL, "a job was queued claiming arguments it did not bring");
-    if (task && !seq && f == flow_running()) pending_order_due(f->pending, engine_loop_clock(), flow_work_seq_next);
+    if (task && !seq && f == flow_running() && !act_replay_holds_answers(ctx, f))
+        pending_order_due(f->pending, engine_loop_clock(), flow_work_seq_next);
     e = JS_NewArray(ctx);
     CHECK(!JS_IsException(e),
           "flow: OOM allocating a queued job — a dropped reaction corrupts async exploration, and it is "
@@ -6364,6 +6393,28 @@ static void job_push(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueCo
     }
     flow_list_put(ctx, *q, (uint32_t)at, e);
     cow_engine_write_end();
+}
+
+void flow_job_push_next(JSContext *ctx, Flow *f, JSJobFunc *fn, int argc, JSValueConst *argv) {
+    JSValue *q = job_queue_of_realm(f, ctx);
+    int at = job_queue_len(*q);
+    JSValue last;
+
+    job_push(ctx, f, fn, argc, argv, 0, JS_TASK_HANDLE_NONE, 0);
+    if (at == 0) return;
+    cow_engine_write_begin();
+    last = job_entry(*q, at);
+    for (; at > 0; at--) flow_list_put(ctx, *q, (uint32_t)at, job_entry(*q, at - 1));
+    flow_list_put(ctx, *q, 0, last);
+    cow_engine_write_end();
+}
+
+JSContext *flow_job_call_realm(JSContext *ctx, JSValueConst entry) {
+    JSValue fn = JS_GetPropertyUint32(ctx, entry, JOB_HDR);
+    JSContext *realm = JS_GetCallRealm(ctx, fn);
+
+    JS_FreeValue(ctx, fn);
+    return realm;
 }
 
 /* Which entry the next pick would take, without taking it: shared by flow_job_take and flow_task_precedes, because

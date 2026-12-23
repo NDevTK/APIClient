@@ -20,6 +20,7 @@
 #include "core/css/css_time_value.h"
 #include "core/dom/document.h"
 #include "core/dom/node.h"
+#include "core/dom/shadow_root.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 
@@ -127,17 +128,15 @@ static int ca_int_slot(JSContext *ctx, JSValueConst slots, const char *k, int df
     return n;
 }
 
-/* Queue one AnimationEvent of `type` for `animation` at `owner`, `elapsed_ms` after the animation's start (the
-   table's elapsed time, which places the event on the timeline for §4.4 step 5's sort). */
-static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner, const char *type, double elapsed_ms)
+void css_animations_queue_event(JSContext *ctx, JSValueConst animation, JSValueConst owner, JSValue ev, double elapsed_ms)
 {
-    JSValue slots = animation_slots(ctx, animation), name = JS_GetPropertyStr(ctx, slots, "cssName");
-    JSValue tl = JS_GetPropertyStr(ctx, slots, "timeline"), start = JS_GetPropertyStr(ctx, slots, "start");
-    JSValue rate = JS_GetPropertyStr(ctx, slots, "rate"), ev, record, when = JS_NULL;
+    JSValue slots = animation_slots(ctx, animation), tl = JS_GetPropertyStr(ctx, slots, "timeline");
+    JSValue start = JS_GetPropertyStr(ctx, slots, "start"), rate = JS_GetPropertyStr(ctx, slots, "rate");
+    JSValue record, when = JS_NULL;
     double r = 0, s0 = 0;
 
-    DCHECK(animation_timeline_is(ctx, tl), "a CSS animation event was queued for an animation with no timeline — "
-                                           "its document for timing holds the pending animation event queue");
+    DCHECK(animation_timeline_is(ctx, tl), "an animation event was queued for an animation with no timeline — its "
+                                           "document for timing holds the pending animation event queue");
     if (JS_IsNumber(start) && JS_IsNumber(rate)) {
         JS_ToFloat64(ctx, &s0, start);
         JS_ToFloat64(ctx, &r, rate);
@@ -148,8 +147,6 @@ static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner,
             when = animation_timeline_to_origin_relative(ctx, tl, t);
         }
     }
-    /* "it must be divided by 1,000 to produce a value in seconds before being assigned to the elapsedTime". */
-    ev = animation_event_new(ctx, type, animation, name, elapsed_ms / 1000.0);
     record = animation_timeline_document_record(ctx, tl);
     document_animations_append_event(ctx, record, ev, owner, when, animation);
     JS_FreeValue(ctx, record);
@@ -157,6 +154,17 @@ static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner,
     JS_FreeValue(ctx, rate);
     JS_FreeValue(ctx, start);
     JS_FreeValue(ctx, tl);
+    JS_FreeValue(ctx, slots);
+}
+
+/* Queue one AnimationEvent of `type` for `animation` at `owner`, `elapsed_ms` after the animation's start. */
+static void ca_queue(JSContext *ctx, JSValueConst animation, JSValueConst owner, const char *type, double elapsed_ms)
+{
+    JSValue slots = animation_slots(ctx, animation), name = JS_GetPropertyStr(ctx, slots, "cssName");
+
+    /* "it must be divided by 1,000 to produce a value in seconds before being assigned to the elapsedTime". */
+    css_animations_queue_event(ctx, animation, owner, animation_event_new(ctx, type, animation, name, elapsed_ms / 1000.0),
+                               elapsed_ms);
     JS_FreeValue(ctx, name);
     JS_FreeValue(ctx, slots);
 }
@@ -359,6 +367,17 @@ static const char *const LONGHAND_ORDER[] = {
     "animation-direction", "animation-fill-mode", "animation-play-state",
 };
 
+/* Whether a `@keyframes` rule named `name` (CSS Animations 1 §3) applies to `el`'s animations: one of the shadow tree it
+   hosts, or of its own tree. An outer tree's is none, which css-shadow-1 §4.2 "Name-Defining Constructs and Inheritance"
+   would find and Chrome 159 does not. */
+static bool ca_keyframes(JSContext *ctx, lxb_dom_element_t *el, const char *name)
+{
+    lxb_dom_node_t *hosted = shadow_root_of_element(ctx, el);
+
+    return (hosted != NULL && css_author_sheets_keyframes(cssom_author_sheets(hosted), name)) ||
+           css_author_sheets_keyframes(cssom_author_sheets(node_root(lxb_dom_interface_node(el))), name);
+}
+
 /* `rendered`: whether `el` is displayed, and inside nothing displayed as `none`. */
 static void ca_update(lxb_dom_element_t *el, bool rendered)
 {
@@ -366,7 +385,6 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
     lxb_dom_node_t *node = lxb_dom_interface_node(el);
     JSValue wrap, existing, fresh, out, proto, tl;
     CaList names = { NULL, 0 }, lists[7];
-    struct CssAuthorSheets *sheets;
     int i, j, nl = (int)(sizeof LONGHAND_ORDER / sizeof LONGHAND_ORDER[0]);
     uint32_t k, m;
 
@@ -384,7 +402,6 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         lists[j].n = 0;
         if (names.n) ca_longhand(el, LONGHAND_ORDER[j], &lists[j]);
     }
-    sheets = cssom_author_sheets(lxb_dom_interface_node(node->owner_document));
     proto = JS_GetClassProto(ctx, g_class);
     tl = animation_timeline_default(ctx);
     /* Both lists are the engine's own, so their holes and appends never reach the page's %Array.prototype%. */
@@ -395,7 +412,7 @@ static void ca_update(lxb_dom_element_t *el, bool rendered)
         char *name = ca_name_of(names.v[i]);
         JSValue anim = JS_UNDEFINED, slots, fx;
 
-        if (strcmp(names.v[i], "none") == 0 || !css_author_sheets_keyframes(sheets, name)) { free(name); continue; }
+        if (strcmp(names.v[i], "none") == 0 || !ca_keyframes(ctx, el, name)) { free(name); continue; }
         for (k = ca_len(ctx, existing); k-- > 0;) {
             JSValue a = JS_GetPropertyUint32(ctx, existing, k);
 
@@ -487,11 +504,17 @@ static JSValue ca_slot(JSContext *ctx, JSValueConst animation, const char *k)
     return v;
 }
 
+/* `n`'s parent in the shadow-including tree, a shadow root's being its host. */
+static lxb_dom_node_t *ca_including_parent(lxb_dom_node_t *n)
+{
+    return shadow_root_is(n) ? lxb_dom_interface_node(shadow_root_host(n)) : n->parent;
+}
+
 static int ca_depth(lxb_dom_node_t *n)
 {
     int d = 0;
 
-    for (; n->parent; n = n->parent) d++;
+    while ((n = ca_including_parent(n)) != NULL) d++;
     return d;
 }
 
@@ -501,9 +524,15 @@ int css_animations_tree_order(lxb_dom_node_t *a, lxb_dom_node_t *b)
     lxb_dom_node_t *x;
 
     if (a == b) return 0;
-    for (; da > db; da--) { a = a->parent; if (a == b) return 1; }    /* `b` is an ancestor of `a` */
-    for (; db > da; db--) { b = b->parent; if (b == a) return -1; }   /* `a` is an ancestor of `b` */
-    while (a->parent != b->parent) { a = a->parent; b = b->parent; }
+    for (; da > db; da--) { a = ca_including_parent(a); if (a == b) return 1; }    /* `b` is an ancestor of `a` */
+    for (; db > da; db--) { b = ca_including_parent(b); if (b == a) return -1; }   /* `a` is an ancestor of `b` */
+    while (ca_including_parent(a) != ca_including_parent(b)) {
+        a = ca_including_parent(a);
+        b = ca_including_parent(b);
+    }
+    /* DOM §4.8's shadow-including preorder has a host's shadow root before its children. */
+    if (shadow_root_is(a)) return -1;
+    if (shadow_root_is(b)) return 1;
     for (x = a; x; x = x->next)
         if (x == b) return -1;
     return 1;

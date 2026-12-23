@@ -2040,6 +2040,10 @@ const char *JS_DiagCString(JSContext *ctx, JSValueConst v, char **powned)
         }
     }
 
+    /* A DOMException's name and message are accessors on its prototype, so they are read from its own data. */
+    n = JS_GetDOMExceptionName(ctx, v);
+    m = JS_GetDOMExceptionMessage(ctx, v);
+    if (JS_IsString(n)) goto parts;
     n = JS_DiagGetData(ctx, v, "name");
     /* AN EMPTY NAME IS NO NAME. `ns` = "" composed an empty description, which the page-error surface drops, so
        an object whose `name` is the empty string vanished from the report instead of falling back to its
@@ -2055,6 +2059,7 @@ const char *JS_DiagCString(JSContext *ctx, JSValueConst v, char **powned)
         JS_FreeValue(ctx, c);
     }
     m = JS_DiagGetData(ctx, v, "message");
+ parts:
     ns = JS_IsString(n) && JS_VALUE_GET_STRING(n)->len != 0 ? JS_ToCString(ctx, n) : NULL;   /* the constructor's may be "" too */
     ms = JS_IsString(m) ? JS_ToCString(ctx, m) : NULL;
     JS_FreeValue(ctx, n);

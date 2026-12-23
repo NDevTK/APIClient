@@ -198,7 +198,7 @@ typedef struct {
     uint16_t glyph;             /* the glyph id in `face`, shaped from css-text-3 §4.1.1 Phase I characters */
     lxb_dom_element_t *style;   /* the inline box it is in, whose `color` it has */
     FontId face;         /* the face it was shaped in and is drawn from (core/fonts/font_matching.h) */
-    bool synthetic_bold;        /* drawn with Chrome's synthetic bold (core/fonts/font_matching.h) */
+    FontSynthesis synthesis;
     CssPx font_size;            /* the size it is set at, its box's `font-size` but for a synthesized small capital */
     CssPx origin_x;             /* the pen position, from the content box's left edge (horizontal-tb, asserted) */
     CssPx baseline_y;           /* its baseline, from the content box's top edge (horizontal-tb, asserted) */

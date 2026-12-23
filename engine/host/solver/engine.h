@@ -1239,6 +1239,10 @@ const char *engine_pinned_token(int pinned);
 /* The drive mark for an act that is not a park, read off the running flow. With no running flow the answer is
  * 0, which is the fact: a drive is always a flow (engine.c's orphan seed), so no flow is no drive. */
 int engine_driven_of_running_path(void);
+/* Does only this tool's exploration reach the running path: a forced arm, or a drive no person's act performs (a
+   function the page never called, a candidate's payload, a delivery from one)? What such a path throws is no error of
+   the page's. 0 outside a flow. */
+int engine_path_explored(void);
 /* State that survives a fresh open of the page was changed on the running flow's path: a bottle of the user
    agent's local shed (core/storage/storage_shed.h's one door), the cookie jar, or an IndexedDB database (a
    committed transaction that changed it, or its deletion). It is the precondition of the open-again act

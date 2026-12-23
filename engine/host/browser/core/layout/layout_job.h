@@ -127,8 +127,9 @@ typedef struct {
    LAYOUT_Q_USED_VALUE_PX (core/layout/used_value.h's used length), and `table_widths` and `table_heights` for
    LAYOUT_Q_TABLE_WIDTHS and LAYOUT_Q_TABLE_HEIGHTS (core/layout/table_width.h's and table_height.h's answers,
    in the answer storage), `float_box` for LAYOUT_Q_FLOAT_PLACE (core/layout/float_placement.h's margin box),
-   `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, and `sized` for
-   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's). */
+   `maybe` for LAYOUT_Q_BASELINE (core/layout/box_baseline.h's) and LAYOUT_Q_CB_EXTENT, `sized` for
+   LAYOUT_Q_UV_SIZED (both core/layout/used_value.h's), and `percentage_height` for LAYOUT_Q_PERCENTAGE_HEIGHT
+   (core/layout/percentage_height.h's). */
 struct GridAxisAnswer;
 struct TableUsedWidths;
 struct TableUsedHeights;
@@ -150,6 +151,7 @@ union LayoutAnswer {
     FlowFloatBox                  float_box;
     LayoutMaybePx                 maybe;
     LayoutSized                   sized;
+    bool                          percentage_height;
 };
 
 /* ---- driven jobs ---------------------------------------------------------------------------------------- */
@@ -175,6 +177,15 @@ void layout_job_release(LayoutJob *job);
 LayoutJob *layout_job_take_after_change(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
+/* A viewport scrolled, and an answer read where one stands: a fixed box's containing block is the viewport
+   (css-position-3 §2.1 Containing Blocks of Positioned Boxes), so a layout that placed one ends at the scroll, and
+   every other is kept over it.
+   Named residual. Not covered: the rest of such a layout, which the scroll leaves as it was. Next diff builds: a fixed box
+   placed from the initial containing block's origin and moved by the scroll where a position is read
+   (core/dom/element_scroll_position.h) and where it is painted. Absence shows as: `_layoutStackedDeferred` rising by the
+   page's boxes at each scroll of a page with a fixed box. */
+void layout_viewport_scrolled(void);
+void layout_job_read_viewport_scroll(void);
 /* A cascade input was written that no answer of layout's is a function of, and `job` is what the flow keeps: its styles go
    and its layout stays (solver/flow.c's flow_running_cascade_ink_written). */
 void layout_job_restyled(LayoutJob *job);
