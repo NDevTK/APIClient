@@ -15425,6 +15425,8 @@ int concolic_source_cut_due(const char *const *srcs, int n)
     DCHECK(g_source_overlay != SOURCE_OVERLAY_UNDECLARED,
            "a reading machine asked for a cut before this host said whether it explores");
     if (g_source_overlay != SOURCE_OVERLAY_EXPLORING) return 0;
+    /* A cut's candidates leave the path here, and an arm starts with no layout. */
+    flow_running_layout_drop();
     for (int i = 0; i < n; i++)
         DCHECK(src_row(srcs[i], strlen(srcs[i])) >= 0,
                "a reading machine asked for a cut before a source no component declares — the snapshot serves a "

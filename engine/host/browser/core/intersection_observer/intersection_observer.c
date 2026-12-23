@@ -723,11 +723,11 @@ bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *contai
 
     DCHECK(container != NULL && document_active_realm_of(lxb_dom_interface_node(container->node.owner_document)) == ctx,
            "a peer's viewport intersection was computed for a container outside the realm asked");
-    job = layout_job_new();
+    job = layout_job_take();
     layout_job_enter(job);
     if (!element_view_has_box(lxb_dom_interface_node(container))) {
         layout_job_leave(job);
-        layout_job_free(job);
+        layout_job_release(job);
         return false;
     }
     /* The child's viewport is the container's content box (HTML §15.4.1 "Embedded content"). */
@@ -752,7 +752,7 @@ bool intersection_observer_frame_shown(JSContext *ctx, lxb_dom_element_t *contai
               "this verb in turn (upward only), before the answer is mapped into the child's viewport");
     if (hit) hit = io_clip(&r, io_viewport_rect(ctx), true, true);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     if (!hit) return false;
     out[0] = r.x.px - content.x.px;
     out[1] = r.y.px - content.y.px;
@@ -1382,13 +1382,13 @@ int intersection_observer_update(JSContext *ctx, JSStepHdr *hdr, IoUpdateWalk *w
                 w->answered = w->ask;   /* read where the target is reached, which its root's layout may rest before */
                 w->ask = IO_ASK_NONE;
             }
-            w->job = layout_job_new();
+            w->job = layout_job_take();
         }
         rc = layout_job_activate(ctx, hdr, w->job, io_update_run, &run);
         if (rc == JS_STEP_YIELD) METRIC_ADD(intersect_rests, 1);
         if (rc) return rc;
         if (run.rc) return run.rc;
-        layout_job_free(w->job);
+        layout_job_release(w->job);
         w->job = NULL;
         if (w->ask == IO_ASK_NONE) break;
     }
@@ -1483,13 +1483,13 @@ lxb_dom_element_t *intersection_observer_target_out_of_view(JSContext *ctx,
                                                             bool (*skip)(void *arg, lxb_dom_element_t *t),
                                                             void *arg)
 {
-    LayoutJob *job = layout_job_new();
+    LayoutJob *job = layout_job_take();
     lxb_dom_element_t *found;
 
     layout_job_enter(job);
     found = io_target_out_of_view(ctx, skip, arg);
     layout_job_leave(job);
-    layout_job_free(job);
+    layout_job_release(job);
     return found;
 }
 

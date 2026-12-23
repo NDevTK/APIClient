@@ -78,6 +78,9 @@ typedef union LayoutAnswer LayoutAnswer;
    a second. An example is no value to branch on: a layout reads a concolic length through css_length.h. A NaN is itself
    here, since one derivation run twice agrees with itself. */
 bool layout_example_same(CssPx a, CssPx b);
+/* Whether two answers name one box: a pseudo-element's record is its job's (core/dom/pseudo_element.h), so two jobs'
+   are told by the pair they stand for. */
+bool layout_node_same(const lxb_dom_node_t *a, const lxb_dom_node_t *b);
 /* Two answers of one question of `kind`, compared so. */
 bool layout_answer_same(LayoutQuestionKind kind, const LayoutAnswer *a, const LayoutAnswer *b);
 

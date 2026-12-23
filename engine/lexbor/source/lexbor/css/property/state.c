@@ -3444,6 +3444,7 @@ lxb_css_property_state_word_break(lxb_css_parser_t *parser,
         case LXB_CSS_WORD_BREAK_KEEP_ALL:
         case LXB_CSS_WORD_BREAK_BREAK_ALL:
         case LXB_CSS_WORD_BREAK_BREAK_WORD:
+        case LXB_CSS_WORD_BREAK_AUTO_PHRASE:
             declar->u.word_break->type = type;
             break;
 

@@ -25,6 +25,7 @@
 #include "solver/paged.h"     /* the registry's pages */
 #include "solver/delivery_compose.h" /* the delivery a member composes, its census and teardown */
 #include "core/events/listener_act.h" /* a listener act walk released at teardown */
+#include "core/layout/layout_job.h"   /* a kept layout freed at a write and at teardown */
 #include "check.h"
 #include <stdlib.h>
 #include <math.h>      /* INFINITY: the `nmax` of a treap subtree holding no never-dispatched member */
@@ -1805,7 +1806,33 @@ void flow_running_cascade_written(void)
 {
     FlowPathCounters *pc = flow_written_counters();
 
-    if (pc != NULL) pc->cascade_inputs++;
+    if (pc == NULL) return;
+    pc->cascade_inputs++;
+    flow_running_layout_drop();
+}
+
+static void flow_layout_drop(Flow *f)
+{
+    LayoutJob *job = f->layout;
+
+    f->layout = NULL;
+    if (job != NULL) layout_job_discard(job);
+}
+
+struct LayoutJob **flow_running_layout(void) { return g_running != NULL ? &g_running->layout : NULL; }
+
+void flow_running_layout_drop(void)
+{
+    if (g_running != NULL) flow_layout_drop(g_running);
+}
+
+void flow_running_layout_written(void)
+{
+    FlowPathCounters *pc = flow_written_counters();
+
+    if (pc == NULL) return;
+    pc->layout_inputs++;
+    flow_running_layout_drop();
 }
 
 const Flow *flow_running_cascade_writes(uint64_t *gen)
@@ -2613,11 +2640,29 @@ int flow_in_prefix(const Flow *f) {
     return f->resume_armed && f->pc.path_work < f->resume_pc.path_work;
 }
 
-/* Whether the pager's tail may not sell `f`: a stub is sold already, and a member re-executing below its recorded
-   coordinate holds only a prefix its recipe rebuilds. Selling that one restarts its replay at the baseline, and the
-   replay rests where it rested before, so a pressure that outlasts the replay would sell it at the same rest each
-   time and it would never run past its coordinate. Its exemption ends at the step that reaches the coordinate. */
-static int flow_sale_exempt(const Flow *f) { return f->cold || flow_in_prefix(f); }
+/* Whether the pager's tail may not sell `f`: a stub is sold already, and a rebuilt member that has run nothing new
+   holds only what its recipe rebuilds. Selling that one restarts its replay at the baseline, and the replay rests
+   where it rested before, so a pressure that outlasts the replay would sell it at the same rest each time and it
+   would never run on. Its exemption ends with the first step that opened where its parked path stood; the
+   coordinate alone does not say it stands there, since a drive row's rungs and their forks retire no work. */
+static int flow_sale_exempt(const Flow *f) { return f->cold || (f->resume_armed && f->resume_past < 2); }
+
+/* `f`'s marks beside its path's counters, which its recipe carries. */
+static void flow_marks_counted(Flow *f) {
+    f->pc.marks = (f->path_forced ? FLOW_MARK_FORCED : 0) | (f->path_pinned ? FLOW_MARK_PINNED : 0) |
+                  (f->path_peer_driven ? FLOW_MARK_PEER_DRIVEN : 0) | (f->path_peer_pinned ? FLOW_MARK_PEER_PINNED : 0);
+}
+
+/* The running member's step closed: `resume_past` counts it where the member stands past its parked series. A path's
+   marks only rise, so one that has run past its park holds every mark it was parked with; one short of them would
+   send its next request as the page's own act. */
+static void flow_resume_step_closed(Flow *f) {
+    if (!f->resume_armed || !f->resume_met || f->resume_past == 2) return;
+    f->resume_past++;
+    DCHECKF(f->resume_past < 2 || (f->pc.marks & f->resume_pc.marks) == f->resume_pc.marks,
+            "a rebuilt member ran on with the marks %x where its path was parked with %x — a decision, a pin or a "
+            "peer's delivery its replay met raised no mark", (unsigned)f->pc.marks, (unsigned)f->resume_pc.marks);
+}
 
 /* `us` units of re-execution run standing at code site `c` (NULL for an act site), counted and charged to nothing. */
 static void flow_prefix_charge(const FlowCodeSite *c, int64_t us) {
@@ -3018,6 +3063,7 @@ void flow_mark_forced_arm(FlowForcedBy by) {
             "— that producer is reachable in a session that explores nothing; make it unreachable there", (int)by);
     if (!g_running->path_forced) g_running->forced_by = by;
     g_running->path_forced = 1;
+    flow_marks_counted(g_running);
     flow_observed_class_moved(g_running);
 }
 
@@ -3033,6 +3079,7 @@ void flow_take_peer_marks(Flow *f, FlowPeerMarks m) {
     f->path_forced |= m.forced;
     f->path_peer_pinned |= m.pinned;
     f->path_peer_driven |= m.driven;
+    flow_marks_counted(f);
     flow_observed_class_moved(f);
 }
 
@@ -3541,6 +3588,7 @@ void flow_mark_pinned_value(void) {
            "a determined witness was recorded with no flow running — the determination is a fact about one flow's "
            "path");
     g_running->path_pinned = 1;
+    flow_marks_counted(g_running);
 }
 
 int flow_path_pinned(const Flow *f) {
@@ -3601,11 +3649,10 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
         g_running->pc.framed_work += ran - frameless;
         flow_prefix_charge(g_running->at->code, us - g_running->site_banked);
         g_running->site_banked = 0;
-        if (!flow_in_prefix(g_running)) {   /* its sale exemption ended, and its path says which share it draws on */
-            flow_observed_class_moved(g_running);
-            flow_ix_rekey(g_running);
-        }
+        if (!flow_in_prefix(g_running)) flow_observed_class_moved(g_running);   /* its path says its share now */
         flow_resume_reach(g_running);
+        flow_resume_step_closed(g_running);
+        flow_ix_rekey(g_running);
         return 0;
     }
     flow_share_charge(us, 0);
@@ -3636,6 +3683,7 @@ int flow_age_running(int64_t us, int64_t compile, int64_t composed, int64_t fram
     if (g_running->pc.rereach_path != 0 && g_running->pc.path_work >= g_running->pc.rereach_path)
         g_running->pc.rereach_path = 0;   /* the re-reaching arm has climbed back to its ask */
     flow_resume_reach(g_running);
+    flow_resume_step_closed(g_running);   /* the re-key below reads the exemption */
     /* And the one transition a charge can make: `work` only rises here and the normalise fires only where
        flow_own_silence already answered zero, so base to away is the only direction and a member already away
        stays away. A zero-unit charge against a member at base moves nothing, and the test says so rather
@@ -4008,6 +4056,7 @@ void flow_fork_inherit(Flow *sib, const Flow *parent, FlowPathMarks at_branch) {
     sib->path_pinned = at_branch.pinned;
     sib->path_peer_driven = at_branch.peer_driven;
     sib->path_peer_pinned = at_branch.peer_pinned;
+    flow_marks_counted(sib);
     /* The scheduler's one WFQ, asserted at the fork: a fork is rank-neutral, so at birth the sibling is worth exactly
        what its parent is worth. It fires the moment anything enters flow_weight that a fork does not carry (a depth
        bonus, a script-index term, a separate visit counter, a "prefer flows that have run" tiebreak).
@@ -4350,7 +4399,7 @@ void flow_rebuild_begin(Flow *f) {
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
     /* The reply trail is kept: it is the recipe's record of the replies the path took, and the replay's parks are
        answered from it (engine.c's reply_trail_recorded). */
     f->op_done = 0;   /* the replay re-performs every operation its path took */
@@ -4613,6 +4662,7 @@ void flow_release_bulk(JSContext *ctx, Flow *f) {
     else if (f->ix_in)  flow_ix_remove(f);
     else if (!f->held)  flow_owed_unlink(f);
     flow_orphan_walk_end(ctx, f);
+    flow_layout_drop(f);
     /* And the parked continuations are released here, because the flow owns them: every park takes a reference that
        only the resume gives back. Each park's disposer rides the park (quickjs.h's JSFlowParkFreeFn), so this calls one
        function over the set. `paged` does not excuse it: flow_release's work-item assert is about a dropped item, while
@@ -5263,7 +5313,7 @@ static Flow *flow_new(JSContext *ctx, JSValueConst fn, WorldId w, FlowAcct *unde
     f->pc = (FlowPathCounters){ .path_work = 0, .framed_work = 0, .stand_next = ENGINE_QUANTUM_WORK,
                                 .stand_digest = 14695981039346656037ULL, .stand_moves = 0,
                                 .work_digest = 14695981039346656037ULL, .reply_skip = 0 };
-    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0;
+    f->resume_armed = 0; f->resume_met = 0; f->resume_restored = 0; f->resume_past = 0;
     /* And the dispatch count, which nothing else writes to zero: a member arrives never-chosen and the number only
        rises. */
     f->picks = 0;

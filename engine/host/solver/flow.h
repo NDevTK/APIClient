@@ -213,12 +213,12 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
    birth_share: the births' share of collector work not yet a whole unit, in 1024ths (JS_FlowBirthShareRead).
    replies_taken: the replies taken (flow_deliver_one_reply), which name the arrival slots a replay takes them at.
    entries_pushed: register entries pushed (flow_entry_next); an ordinal names the arrival a deadline races.
-   cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and the
-     generation a Document's style change event is current at (document_animations_style_stale). */
+   cascade_inputs: the cascade inputs written (core/css/css_cascade_pass.h), a layout record's stamp and a Document's
+     style change event's (document_animations_style_stale). layout_inputs: layout's others (core/layout/layout_job.h). */
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(uint32_t, marks) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -227,7 +227,9 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
      payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
-     route's end among the writes of one call path. */
+     route's end among the writes of one call path.
+   marks: the path's marks a request is judged by (FLOW_MARK_*), which a rebuilt path holds before it runs on. */
+enum { FLOW_MARK_FORCED = 1, FLOW_MARK_PINNED = 2, FLOW_MARK_PEER_DRIVEN = 4, FLOW_MARK_PEER_PINNED = 8 };
 /* What the thread is shared between (flow.c's flow_share_dispatch): the observed class, whose paths the page's own
    run takes; the proof searches, the members that replay a path to a sink an attacker value reached with a payload in
    its place; and every other world. */
@@ -387,6 +389,8 @@ typedef struct Flow {
        (flow_stand_at). `resume_armed` is 0 for every other member. */
     FlowPathCounters resume_pc;
     int resume_armed, resume_met, resume_restored;
+    unsigned char resume_past;       /* the steps closed since the series met, at most 2: the second opened past the
+                                        parked point and is the first whose work is new (flow_resume_step_closed) */
     unsigned char resume_observed;   /* whether it was of the observed class when its rebuild began, its class until
                                         its replay ends */
     /* The lineage a host tagged this member or an ancestor it was assembled from with (solver/lineage.h), 0 for
@@ -1236,6 +1240,9 @@ typedef struct Flow {
        executed prefix that a fork's arm inherits, so the arm names its parent's list until either writes
        (flow.c's FlowPaidList). NULL while the path has paid for none. */
     struct FlowPaidList *paid;
+    /* The layout this flow keeps between two steps (core/layout/layout_job.h), owned; NULL while it keeps none or a
+       step holds it. An arm starts with none. */
+    struct LayoutJob *layout;
     /* The path at this member's birth, its parent's at the branch: its coordinate (`pc.path_work`), its decision
        chain's length and its replies taken. What it ran since is `born_work` short of its coordinate, re-derived
        by re-executing from its parent's segment, and the inputs that re-execution reads are the decisions and
@@ -2470,6 +2477,11 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
+/* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
+   layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */
+struct LayoutJob **flow_running_layout(void);
+void  flow_running_layout_drop(void);
+void  flow_running_layout_written(void);
 /* The same of the style sheets: a write raises `sheet_writes` and `cascade_inputs`, and gives the path a new state. */
 void  flow_running_sheets_written(void);
 /* Which state of the style sheets the running flow reads, a name for sharing what is derived from them: two asks of one name

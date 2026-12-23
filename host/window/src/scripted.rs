@@ -9,14 +9,15 @@
 //!   press | release                      the primary button
 //!   key <key> <code> <keyCode> [text]    pressed and released, in UI Events' terms
 //!   close                                as the window's close button asks
-//! The window stands after the last line until the host closes it.
+//! The window stands after the last line until the host closes it. Each cursor the pointer takes is written on stderr as
+//! a platform's window would show it: `[window] @CURSOR <css name>`, `hidden`, or `image <width>x<height> at <x>,<y>`.
 
 use std::collections::VecDeque;
 use std::io::BufRead;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use crate::{Button, Display, Input, Key, Modifiers, Rect, Shell, Wake, Waker};
+use crate::{Button, Cursor, CursorIcon, Display, Input, Key, Modifiers, Rect, Shell, Wake, Waker};
 
 #[doc(hidden)]
 #[derive(Clone, Debug, PartialEq)]
@@ -130,7 +131,13 @@ pub fn run_scripted<S: Shell>(
     paint(&mut shell, size);
     let mut acts = VecDeque::new();
     let mut until = None;
+    let mut pointer = Cursor::Named(CursorIcon::Default);
     loop {
+        let now = shell.cursor();
+        if now != pointer {
+            eprintln!("[window] @CURSOR {}", described(&now));
+            pointer = now;
+        }
         if until.is_none_or(|t| Instant::now() >= t) {
             until = None;
             if let Some(act) = acts.pop_front() {
@@ -176,6 +183,14 @@ pub fn run_scripted<S: Shell>(
     }
 }
 
+fn described(cursor: &Cursor) -> String {
+    match cursor {
+        Cursor::Named(icon) => icon.name().to_owned(),
+        Cursor::Hidden => "hidden".to_owned(),
+        Cursor::Image(i) => format!("image {}x{} at {},{}", i.width, i.height, i.hot.0, i.hot.1),
+    }
+}
+
 /// The shell painted as for a redraw, its pixels shown to nobody.
 fn paint<S: Shell>(shell: &mut S, (width, height): (f64, f64)) {
     let (w, h) = (width as u32, height as u32);
@@ -185,7 +200,6 @@ fn paint<S: Shell>(shell: &mut S, (width, height): (f64, f64)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Cursor;
 
     #[derive(Default)]
     struct Seen(Vec<String>, Option<Waker>);
@@ -214,7 +228,7 @@ mod tests {
             assert_eq!(target.len(), (width * height) as usize);
         }
         fn cursor(&self) -> Cursor {
-            Cursor::Default
+            Cursor::Named(crate::CursorIcon::Default)
         }
         fn closed(&mut self) {
             self.0.push("closed".to_owned());

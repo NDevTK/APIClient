@@ -502,7 +502,7 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
     if (s->hdr.stage == KEY_TAB) {
         if (s->fphase == 0) {
             /* Reading being rendered; the walk has no resting drive (focus_focusable_area_exists's residual). */
-            LayoutJob *job = layout_job_new();
+            LayoutJob *job = layout_job_take();
             JSContext *realm;
 
             layout_job_enter(job);
@@ -510,7 +510,7 @@ static int key_step(JSContext *ctx, void *st, JSValue cb_result, JSValue **out_c
             s->focus = focus_sequential_navigation(ctx, !(key_arg_u32(ctx, s, ARG_MODIFIERS) & ENGINE_KEY_SHIFT),
                                                    &realm);
             layout_job_leave(job);
-            layout_job_free(job);
+            layout_job_release(job);
             if (JS_IsNull(s->focus)) { JS_FreeValue(ctx, in); return JS_STEP_DONE; }
             DCHECK(realm == key_realm(s->focus), "HTML §6.6.5's candidate is not in the realm the search named");
         }
