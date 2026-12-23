@@ -6466,7 +6466,9 @@ static void park_scalars_put(Flow *f, const int64_t *v)
     int i = 0;
 
 #define PARK_SCALAR_PUT(type, name, lo, hi) f->name = (type)v[i++];
+    flow_dispatch_due_set(f, 0);
     FLOW_RECORD_SCALARS(PARK_SCALAR_PUT)
+    if (f->dispatch_due) { f->dispatch_due = 0; flow_dispatch_due_set(f, 1); }   /* counted where it is set */
 #undef PARK_SCALAR_PUT
 }
 
@@ -6542,7 +6544,7 @@ static void park_member_keep(JSContext *ctx, ParkMember *m, const ParkReplies *p
         if (job_seq > stamp) stamp = job_seq;
     }
     if (m->ns + m->ne) flow_priced_restore(f, m->ns, m->sl, m->sn, m->ne, m->el, m->en);
-    if (f->orphan) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
+    if (f->orphan || f->row) flow_orphan_seen_restored(f);   /* its class is keyed by its drive count, once it is not owed */
     flow_observed_class_moved(f);
     for (int k = 0; m->row_body && k < m->rows.n; k++) {
         if (m->rows.row[k].id > stamp) stamp = m->rows.row[k].id;
