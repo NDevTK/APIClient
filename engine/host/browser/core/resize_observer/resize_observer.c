@@ -14,6 +14,7 @@
 #include "core/agent_state.h"
 #include "core/css/css_computed_value.h"
 #include "core/css/css_length.h"
+#include "core/display_lock/display_lock.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/element_view.h"
@@ -404,6 +405,8 @@ static bool ro_observation_is_active(JSContext *ctx, JSValueConst obs)
     RoBoxOption box = ro_box(ctx, obs);
     double now_i, now_b, was_i, was_b;
 
+    /* css-contain-2 §4.5, 2: skipped contents "never change their size". */
+    if (display_lock_over(lxb_dom_interface_node(el), false) != NULL) return false;
     now_i = ro_box_length(ctx, el, box, /*block*/ false).px;
     now_b = ro_box_length(ctx, el, box, /*block*/ true).px;
     was_i = ro_num_at(ctx, obs, ROB_LAST_INLINE);
