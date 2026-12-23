@@ -12,7 +12,7 @@ static void probes_firecond(const char *js, Probe *tab, int *n) {
         { "[sent]", "fc-answered",
           "[{\"kind\":\"request-answered\",\"name\":\"PUT https://x.test/api/decl-sent\"}]" },
         { "[unread]", "fc-unread", "[{\"kind\":\"unread-arm\",\"name\":\"{state}.fcMode is true\"}]" },
-        { "[input]", "fc-input", "[{\"kind\":\"input-arm\",\"name\":\"{location.hash}.length>3 is true\"}]" },
+        { "[input]", "fc-input", "[{\"kind\":\"input-arm\",\"name\":\"{location.hash}.slice(1).btoa()===\\\"YWJj\\\" is true\"}]" },
     };
     char src[256];
     Probe rows[COUNTOF(ROW)];
