@@ -282,6 +282,7 @@ static const CssNumericRow CSS_NUMERIC[] = {
     { "resize",                    S_NONE,      0 },
     { "right",                     S_WHOL,     N_(LENGTH_PERCENTAGE) },
     { "row-gap",                   S_WHOL,     N_(LENGTH_PERCENTAGE) },
+    { "scale",                     S_PARS,     N_(NUMBER) | N_(PERCENTAGE) },
     { "scrollbar-width",           S_NONE,      0 },
     { "stop-color",                S_NONE,      0 },
     { "stop-opacity",              S_WHOL,     N_(NUMBER) | N_(PERCENTAGE) },
