@@ -26,6 +26,20 @@ static const char HTML_KEPTSTEP[] = KL_DOC(
     "  s += e.getBoundingClientRect().top;"
     "  if (++i < 10) setTimeout(next, 0); else fetch('/api/keptstep?s=' + s);"
     "})();");
+/* keptstate: each focus() moves the state three rules read. `#k1:focus` declares ink, so its box is read off the layout kept
+   and its colour is the new one; `#k2` is under no rule; `#k3:focus ~ #e` moves the box. */
+static const char HTML_KEPTSTATE[] =
+    "<style>button{position:absolute;color:rgb(0,0,255)} #k1:focus{color:rgb(255,0,0)} .none:hover,.none:focus{height:9px}"
+    "#k3:focus ~ #e{margin-top:10px}</style><button id=k1>1</button><button id=k2>2</button><button id=k3>3</button>"
+    KL_DOC("var k = [1, 2, 3].map(function(n) { return document.getElementById('k' + n); }), c = 0, t;"
+           "for (; i < 20; i++) {"
+           "  k[0].focus(); s += e.getBoundingClientRect().top;"
+           "  c += getComputedStyle(k[0]).color === 'rgb(255, 0, 0)' ? 1 : 0;"
+           "  k[1].focus(); s += e.getBoundingClientRect().top;"
+           "  c += getComputedStyle(k[0]).color === 'rgb(0, 0, 255)' ? 1 : 0;"
+           "}"
+           "k[2].focus(); t = e.getBoundingClientRect().top; k[1].focus();"
+           "fetch('/api/keptstate?s=' + s + '&c=' + c + '&t=' + t + '&u=' + e.getBoundingClientRect().top);");
 #undef KL_DOC
 #undef KL_ROW
 #undef KL_4

@@ -211,6 +211,35 @@ void css_cascade_record_shed(CssCascadeRecord *r)
     r->author_n = k;
 }
 
+void css_cascade_record_restyle(CssCascadeRecord *r)
+{
+    size_t i;
+
+    for (i = 0; i < r->elem_cap; i++) {
+        CpElement *e = &r->elem[i];
+
+        if (e->el == NULL) continue;
+        DCHECK(e->match == NULL || css_match_result_closed(e->match),
+               "a kept layout's styles were let go with an author match parked; a job is kept with no question open");
+        cp_element_shed(e);
+        e->pseudo_styled = 0;
+        e->match_paid = e->cascaded_paid = false;
+        e->subtree_boxes = 0;
+        e->containers_asked = 0;
+    }
+    css_scope_frames_free(r->scopes);
+    r->scopes = NULL;
+    r->doc_n = 0;
+    r->stamped = false;
+}
+
+const lxb_dom_node_t *css_cascade_pass_author_paid_at(size_t i)
+{
+    const CssCascadeRecord *r = cp_held();
+
+    return i < r->paid_n ? r->paid[i] : NULL;
+}
+
 struct CssScopeFrames *css_cascade_pass_scopes(void)
 {
     CssCascadeRecord *r = cp_held();
@@ -267,7 +296,8 @@ void css_cascade_input_written(void) { flow_running_cascade_written(); }
 
 void css_cascade_sheets_written(void) { flow_running_sheets_written(); }
 
-void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *file, int line)
+/* The assert both state writes make of their caller. */
+static void cp_state_write_check(const lxb_dom_node_t *n, const char *file, int line)
 {
     DCHECK(n != NULL && n->owner_document != NULL, "a pseudo-class's element state was written on no element");
     DCHECKF(!css_cascade_record_is_held(),
@@ -276,8 +306,20 @@ void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *f
             "Layout writes no cascade input: take the write out of the job's activation", file, line);
     (void)file;
     (void)line;
+}
+
+void css_cascade_element_state_written_at(const lxb_dom_node_t *n, const char *file, int line)
+{
+    cp_state_write_check(n, file, line);
     css_cascade_input_written();
     visual_update_document_changed(n->owner_document);
+}
+
+void css_cascade_element_ink_state_written_at(const lxb_dom_node_t *n, const char *file, int line)
+{
+    cp_state_write_check(n, file, line);
+    flow_running_cascade_ink_written();
+    visual_update_document_ink_changed(n->owner_document);
 }
 
 bool css_cascade_pass_author_ask(const lxb_dom_node_t *root, struct CssAuthorSheets **out)

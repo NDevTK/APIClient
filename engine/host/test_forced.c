@@ -1697,7 +1697,7 @@ static int tf_provider_holds(const char *line) {
 }
 
 
-/* `--pressure-act none`: the run takes no forced pressure act, so a document whose act relocates its members runs
+/* `--pressure-act none`, or a resumed session: the run takes no forced pressure act, so a document whose act relocates its members runs
    as its own no-pressure twin. Memory decides where a flow lives, never whether or when it runs, so the twin's
    schedule and work are the act's run's (engine/build.mjs's pressure parity stage compares the two). */
 int g_tf_pressure_none;
@@ -2525,6 +2525,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/cowrange.h"
 #include "fixture/cowattrgen.h"
 #include "fixture/gcpaid.h"
+#include "fixture/driverow.h"
+#include "fixture/drivenname.h"
+#include "fixture/parkmarks.h"
+#include "fixture/agentcompile.h"
 #include "fixture/onepresence.h"
 #include "fixture/forkkey.h"
 #include "fixture/qnamefork.h"
@@ -2616,6 +2620,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/clippath.h"
 #include "fixture/cssfilter.h"
 #include "fixture/varfont.h"
+#include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
 #include "fixture/fragmenttarget.h"
@@ -2781,6 +2786,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/textindent.h"
 #include "fixture/uasheet.h"
 #include "fixture/floatcaption.h"
+#include "fixture/captionrects.h"
+#include "fixture/stoploading.h"
+#include "fixture/textwrap.h"
+#include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
 #include "fixture/cspsrc.h"
 #include "fixture/cspwhere.h"
@@ -3000,6 +3009,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/compilejoin.h"
 #include "fixture/modpreload.h"
 #include "fixture/deferframe.h"
+#include "fixture/deferstarve.h"
+#include "fixture/framestarve.h"
 #include "fixture/slicelen.h"
 #include "fixture/strsearch.h"
 #include "fixture/rxsearch.h"
@@ -3287,6 +3298,7 @@ TF_DOCS[] = {
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
+    { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
@@ -3424,6 +3436,10 @@ TF_DOCS[] = {
     { "cowrange", HTML_COWRANGE },
     { "cowattrgen", HTML_COWATTRGEN },
     { "gcpaid", HTML_GCPAID },
+    { "driverow", HTML_DRIVEROW },
+    { "drivenname", HTML_DRIVENNAME },
+    { "parkmarks", HTML_PARKMARKS, OPENER_POLICY_UNSAFE_NONE, 1 },
+    { "agentcompile", HTML_AGENTCOMPILE, OPENER_POLICY_UNSAFE_NONE, 1 },
     { "onepresence", HTML_ONEPRESENCE },
     { "forkkey", HTML_FORKKEY },
     { "qnamefork", HTML_QNAMEFORK },
@@ -3512,6 +3528,7 @@ TF_DOCS[] = {
     { "clippath", HTML_CLIPPATH },
     { "cssfilter", HTML_CSSFILTER },
     { "varfont", HTML_VARFONT },
+    { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
     { "fragmenttarget", HTML_FRAGMENTTARGET },
@@ -3685,6 +3702,10 @@ TF_DOCS[] = {
     { "textindent", HTML_TEXTINDENT },
     { "uasheet", HTML_UASHEET },
     { "floatcaption", HTML_FLOATCAPTION },
+    { "captionrects", HTML_CAPTIONRECTS },
+    { "stoploading", HTML_STOPLOADING },
+    { "textwrap", HTML_TEXTWRAP },
+    { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
     { "nrhop", HTML_NRHOP },
     { "xlocfork", HTML_XLOCFORK },
@@ -3943,6 +3964,8 @@ TF_DOCS[] = {
     { "compilejoinclassic", HTML_COMPILEJOINCLASSIC },
     { "modpreload", HTML_MODPRELOAD },
     { "deferframe", HTML_DEFERFRAME },
+    { "deferstarve", HTML_DEFERSTARVE },
+    { "framestarve", HTML_FRAMESTARVE },
     { "candcontra", HTML_CANDCONTRA },
     { "candweak", HTML_CANDWEAK },
     { "candoutcome", HTML_CANDOUTCOME },
@@ -3977,6 +4000,7 @@ static const char *const TF_UNAPPLIED[][2] = {
     { "fontvariant", "font-variant-emoji" },
     { "fontvariant", "font-synthesis-style" },
     { "varfont", "font-synthesis-style" },
+    { "customprop", "font-synthesis-style" },
     { "scrollbarwidth", "scrollbar-width" },
 };
 #endif
@@ -21747,6 +21771,9 @@ int main(int argc, char **argv) {
        write what it parks again (`--cold-repark`). Without `--doc` the round trip is HTML_COLD's. */
     int doc_round_trip = doc_name && (cold_park_path || cold_resume_path);
     int resumed_doc = doc_round_trip && cold_resume_path;
+    /* A resumed session states that the residue replays, so it performs no act: `sale`'s host owes a reply until its
+       act has sold, and an act whose moment the residue is past would hold a member's replay for good. */
+    g_tf_pressure_none |= resumed_doc;
     const char *park_at = arg_val(argc, argv, "--park-at-events");
     if (park_at) {
         char *end;

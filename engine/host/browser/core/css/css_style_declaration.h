@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include <lexbor/dom/dom.h>
+#include "core/css/rule_set.h"
 #include "quickjs.h"
 
 void cssom_init(JSContext *ctx);
@@ -29,6 +30,13 @@ void cssom_init(JSContext *ctx);
 char *cssom_cascaded_value(lxb_dom_element_t *el, const char *name);
 /* The same, borrowed from the element's cascaded style until its record lets it go. */
 const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name);
+/* What a change of an element state a pseudo-class matches on can reach: no style, styles of which no layout question reads
+   the property, or layout. In that order. */
+typedef enum { CSSOM_STATE_NONE = 0, CSSOM_STATE_INK, CSSOM_STATE_LAYOUT } CssomStateEffect;
+/* What `state` changing on each of the `n` elements `el` reaches through the author rules of every root the entered layout
+   job's styles were resolved under (core/css/rule_set.h's features). It charges nothing. */
+CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n);
+
 /* The location of the style sheet the declaration that value came from is in, or NULL for an embedded sheet, a style
    attribute and another origin. BORROWED for the current job. */
 const char *cssom_cascaded_sheet(lxb_dom_element_t *el, const char *name);
@@ -122,6 +130,9 @@ void cssom_install(JSContext *ctx, JSValueConst global);
 /* §7.1's ElementCSSInlineStyle `[SameObject, PutForwards=cssText] readonly attribute CSSStyleProperties style`
    — installed by the html layer, because the attribute is HTMLElement's and the object is this component's. */
 void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto);
+/* Declares `name`, a longhand's registry spelling, as `value` in the style attribute of element `el`, as setProperty() does:
+   what a user agent's own act writes there (a person's resizing). */
+void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value);
 
 /* WHICH RULE'S DECLARATION BLOCK THIS IS — the one thing that decides which declarations it may HOLD, and
  * therefore an argument of the serialization below rather than a question any reader asks for itself.

@@ -475,13 +475,32 @@ static bool proxy_name_top_level_origin(JSContext *ctx, const void *rec, const v
 }
 /* `doc` by its document name (solver/world.h's world_doc_name), which the creating history mints alike in every
    process; `creator` by its world's name (world_name), null for a navigable made outside any flow. */
+/* A document's cross-session name: `h` where this agent hosts it, else `p`, then its name. Hosting is stated because no
+   later session re-derives it for a navigable read back (HTML §7.3.1's initial about:blank, adopted at its creation). */
+static char *proxy_doc_text(uint32_t doc)
+{
+    const char *name;
+    char *out;
+    size_t n;
+
+    DCHECK(doc != 0, "a WindowProxy names no active document");
+    name = world_doc_name(doc);
+    n = strlen(name);
+    out = malloc(n + 2);
+    CHECK(out != NULL, "window proxy: OOM naming a document across sessions");
+    out[0] = world_doc_hosted(doc) ? 'h' : 'p';
+    memcpy(out + 1, name, n + 1);
+    return out;
+}
 static bool proxy_name_doc(JSContext *ctx, const void *rec, const void *field, JSValue *out)
 {
-    uint32_t doc = *(const uint32_t *)field;
-
     (void)rec;
-    DCHECK(doc != 0, "a WindowProxy names no active document");
-    if (out) *out = JS_NewString(ctx, world_doc_name(doc));
+    if (out) {
+        char *t = proxy_doc_text(*(const uint32_t *)field);
+
+        *out = JS_NewString(ctx, t);
+        free(t);
+    }
     return true;
 }
 static bool proxy_name_creator(JSContext *ctx, const void *rec, const void *field, JSValue *out)
@@ -603,8 +622,12 @@ static void proxy_unname_doc(JSContext *ctx, void *rec, void *field, JSValueCons
     uint32_t doc;
 
     (void)rec;
-    CHECK(*s, "window proxy: a cross-session record names its document with an empty name");
-    doc = world_doc_intern(s);
+    CHECK((*s == 'h' || *s == 'p') && s[1], "window proxy: a cross-session record names its document with no hosting "
+                                            "statement or an empty name");
+    doc = world_doc_intern(s + 1);
+    if (*s == 'h') world_doc_adopt(doc);
+    CHECK(world_doc_hosted(doc) == (*s == 'h'),
+          "window proxy: a cross-session record names as a peer's a document this agent hosts");
     JS_FreeCString(ctx, s);
     memcpy(field, &doc, sizeof doc);
 }
@@ -1250,6 +1273,16 @@ uint32_t window_proxy_set_ongoing_navigation(JSValueConst proxy)
     /* §7.4.2.2: "If navigable's parent is non-null, then set navigable's is delaying load events to true". */
     if (proxy_has_parent(p)) p->delaying_navigation = p->ongoing_navigation;
     return p->ongoing_navigation;
+}
+
+void window_proxy_clear_ongoing_navigation(JSValueConst proxy)
+{
+    const ProxyData *p = proxy_of(proxy);
+
+    DCHECK(p != NULL, "the navigation of something that is not a WindowProxy was given up");
+    if (p->ongoing_navigation == 0 && p->delaying_navigation == 0) return;
+    proxy_for_write(proxy)->ongoing_navigation = 0;
+    proxy_for_write(proxy)->delaying_navigation = 0;
 }
 
 void window_proxy_navigation_ended(JSValueConst proxy, uint32_t navigation_id)
@@ -4748,8 +4781,8 @@ static bool proxy_graph_doc(const void *rec, const void *field, char **out)
 
     (void)rec;
     memcpy(&doc, field, sizeof doc);
-    DCHECK(doc != 0, "a WindowProxy names no active document");
-    return proxy_graph_text(world_doc_name(doc), out);
+    *out = proxy_doc_text(doc);
+    return true;
 }
 static bool proxy_graph_creator(const void *rec, const void *field, char **out)
 {

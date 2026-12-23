@@ -1889,6 +1889,12 @@ lxb_css_property_state__keyword(lxb_css_parser_t *parser,
         type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
                                      lxb_css_syntax_token_ident(token)->length);
 
+        if (type == LXB_CSS_VALUE_DISTRIBUTE
+            && declar->type == LXB_CSS_PROPERTY_TEXT_JUSTIFY)
+        {
+            type = LXB_CSS_VALUE_INTER_CHARACTER;
+        }
+
         for (i = 0; i < entry->keywords_length; i++) {
             if (entry->keywords[i] == type) {
                 break;
@@ -3199,42 +3205,6 @@ lxb_css_property_state_max_block_size(lxb_css_parser_t *parser,
 }
 
 bool
-lxb_css_property_state_text_justify(lxb_css_parser_t *parser,
-                                    const lxb_css_syntax_token_t *token, void *ctx)
-{
-    lxb_css_value_type_t type;
-    lxb_css_rule_declaration_t *declar = ctx;
-
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
-    }
-
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_TEXT_JUSTIFY_AUTO:
-        case LXB_CSS_TEXT_JUSTIFY_NONE:
-        case LXB_CSS_TEXT_JUSTIFY_INTER_WORD:
-        case LXB_CSS_TEXT_JUSTIFY_INTER_CHARACTER:
-            declar->u.text_justify->type = type;
-            break;
-
-        default:
-            return lxb_css_parser_failed(parser);
-    }
-
-    lxb_css_syntax_parser_consume(parser);
-
-    return lxb_css_parser_success(parser);
-}
-
-bool
 lxb_css_property_state_text_indent(lxb_css_parser_t *parser,
                                    const lxb_css_syntax_token_t *token, void *ctx)
 {
@@ -3346,40 +3316,161 @@ next:
     }
 }
 
+/* css-text-4 §3 "White Space and Wrapping: the white-space property": the six values of CSS 2.1, or
+   `<'white-space-collapse'> || <'text-wrap-mode'>`, a term left out being its longhand's initial value. */
 bool
 lxb_css_property_state_white_space(lxb_css_parser_t *parser,
                                    const lxb_css_syntax_token_t *token, void *ctx)
 {
     lxb_css_value_type_t type;
     lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_white_space_t *ws = declar->u.white_space;
 
-    if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
-        return lxb_css_parser_failed(parser);
+    if (lxb_css_property_state_global(token, &type)) {
+        ws->collapse = type;
+        ws->wrap = type;
+
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
     }
 
-    type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
-                                 lxb_css_syntax_token_ident(token)->length);
-    switch (type) {
-        /* Global. */
-        case LXB_CSS_VALUE_INITIAL:
-        case LXB_CSS_VALUE_INHERIT:
-        case LXB_CSS_VALUE_UNSET:
-        case LXB_CSS_VALUE_REVERT:
-        /* Local. */
-        case LXB_CSS_WHITE_SPACE_NORMAL:
-        case LXB_CSS_WHITE_SPACE_PRE:
-        case LXB_CSS_WHITE_SPACE_NOWRAP:
-        case LXB_CSS_WHITE_SPACE_PRE_WRAP:
-        case LXB_CSS_WHITE_SPACE_BREAK_SPACES:
-        case LXB_CSS_WHITE_SPACE_PRE_LINE:
-            declar->u.white_space->type = type;
-            break;
+    ws->collapse = LXB_CSS_VALUE__UNDEF;
+    ws->wrap = LXB_CSS_VALUE__UNDEF;
 
-        default:
+    do {
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
             return lxb_css_parser_failed(parser);
+        }
+
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+        switch (type) {
+            case LXB_CSS_WHITE_SPACE_NORMAL:
+            case LXB_CSS_WHITE_SPACE_PRE:
+            case LXB_CSS_WHITE_SPACE_PRE_WRAP:
+            case LXB_CSS_WHITE_SPACE_PRE_LINE:
+                if (ws->collapse != LXB_CSS_VALUE__UNDEF
+                    || ws->wrap != LXB_CSS_VALUE__UNDEF)
+                {
+                    return lxb_css_parser_failed(parser);
+                }
+
+                ws->collapse = type == LXB_CSS_WHITE_SPACE_NORMAL ? LXB_CSS_VALUE_COLLAPSE
+                             : type == LXB_CSS_WHITE_SPACE_PRE_LINE ? LXB_CSS_VALUE_PRESERVE_BREAKS
+                                                                    : LXB_CSS_VALUE_PRESERVE;
+                ws->wrap = type == LXB_CSS_WHITE_SPACE_PRE ? LXB_CSS_VALUE_NOWRAP
+                                                           : LXB_CSS_VALUE_WRAP;
+                break;
+
+            case LXB_CSS_VALUE_COLLAPSE:
+            case LXB_CSS_VALUE_PRESERVE:
+            case LXB_CSS_VALUE_PRESERVE_BREAKS:
+            case LXB_CSS_VALUE_BREAK_SPACES:
+                if (ws->collapse != LXB_CSS_VALUE__UNDEF) {
+                    return lxb_css_parser_failed(parser);
+                }
+
+                ws->collapse = type;
+                break;
+
+            case LXB_CSS_VALUE_WRAP:
+            case LXB_CSS_VALUE_NOWRAP:
+                if (ws->wrap != LXB_CSS_VALUE__UNDEF) {
+                    return lxb_css_parser_failed(parser);
+                }
+
+                ws->wrap = type;
+                break;
+
+            default:
+                return lxb_css_parser_failed(parser);
+        }
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
+
+    if (ws->collapse == LXB_CSS_VALUE__UNDEF) {
+        ws->collapse = LXB_CSS_VALUE_COLLAPSE;
     }
 
-    lxb_css_syntax_parser_consume(parser);
+    if (ws->wrap == LXB_CSS_VALUE__UNDEF) {
+        ws->wrap = LXB_CSS_VALUE_WRAP;
+    }
+
+    return lxb_css_parser_success(parser);
+}
+
+/* css-text-4 §5.5 "Joint Wrapping Control: the text-wrap shorthand property":
+   `<'text-wrap-mode'> || <'text-wrap-style'>`. */
+bool
+lxb_css_property_state_text_wrap(lxb_css_parser_t *parser,
+                                 const lxb_css_syntax_token_t *token, void *ctx)
+{
+    lxb_css_value_type_t type;
+    lxb_css_rule_declaration_t *declar = ctx;
+    lxb_css_property_text_wrap_t *tw = declar->u.text_wrap;
+
+    if (lxb_css_property_state_global(token, &type)) {
+        tw->mode = type;
+        tw->style = type;
+
+        lxb_css_syntax_parser_consume(parser);
+
+        return lxb_css_parser_success(parser);
+    }
+
+    tw->mode = LXB_CSS_VALUE__UNDEF;
+    tw->style = LXB_CSS_VALUE__UNDEF;
+
+    do {
+        lxb_css_value_type_t *term;
+
+        if (token->type != LXB_CSS_SYNTAX_TOKEN_IDENT) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        type = lxb_css_value_by_name(lxb_css_syntax_token_ident(token)->data,
+                                     lxb_css_syntax_token_ident(token)->length);
+        switch (type) {
+            case LXB_CSS_VALUE_WRAP:
+            case LXB_CSS_VALUE_NOWRAP:
+                term = &tw->mode;
+                break;
+
+            case LXB_CSS_VALUE_AUTO:
+            case LXB_CSS_VALUE_BALANCE:
+            case LXB_CSS_VALUE_STABLE:
+            case LXB_CSS_VALUE_PRETTY:
+                term = &tw->style;
+                break;
+
+            default:
+                return lxb_css_parser_failed(parser);
+        }
+
+        if (*term != LXB_CSS_VALUE__UNDEF) {
+            return lxb_css_parser_failed(parser);
+        }
+
+        *term = type;
+
+        lxb_css_syntax_parser_consume(parser);
+        token = lxb_css_syntax_parser_token_wo_ws(parser);
+        lxb_css_property_state_check_token(parser, token);
+    }
+    while (token->type != LXB_CSS_SYNTAX_TOKEN__END);
+
+    if (tw->mode == LXB_CSS_VALUE__UNDEF) {
+        tw->mode = LXB_CSS_VALUE_WRAP;
+    }
+
+    if (tw->style == LXB_CSS_VALUE__UNDEF) {
+        tw->style = LXB_CSS_VALUE_AUTO;
+    }
 
     return lxb_css_parser_success(parser);
 }

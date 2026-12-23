@@ -49,6 +49,7 @@
 #include "core/image/bitmap_image.h"      /* an image's decoded frame, and the decode a paint steps */
 #include "core/image/image_resource.h"
 #include "core/svg/svg_image.h"
+#include "core/layout/box_resizer.h"
 #include "core/layout/box_baseline.h"
 #include "core/dom/pseudo_element.h"
 #include "core/graphics/raster_path.h"
@@ -1220,6 +1221,28 @@ static bool bp_outline_drawn(lxb_dom_element_t *el)
     DCHECKF(width.kind == CSS_LENGTH_ABSOLUTE, "an outline's width computed to kind %u, not an absolute length",
             (unsigned)width.kind);
     return width.px.px != 0.0;
+}
+
+static bool bp_resizer_drawn(lxb_dom_element_t *el)
+{
+    const BoxResizerAxes axes = box_resizer_axes(el);
+
+    return axes.horizontal || axes.vertical;
+}
+
+/* The corner `el` is resized by, over its contents.
+   Named residual. Not covered: its positioned descendants, which CSS 2.1 §E.2 paints after this step and Chrome under the
+   corner. Next diff builds: the corner at the end of the painting layer. Absence shows as: a corner hidden by a positioned
+   child. */
+static void bp_resizer(BpState *st, lxb_dom_element_t *el)
+{
+    CssPx rect[4];
+    double left, top;
+
+    if (!bp_resizer_drawn(el)) return;
+    element_view_bounding_box_served_px(el, rect, BP_ASKER);
+    box_resizer_corner(el, rect, &left, &top);
+    native_theme_paint_resizer(st->out, left, top, box_resizer_on_left(el));
 }
 
 /* css-ui-4 §3 "Outline properties"' outline of `el` as Chrome 155 draws it, one BORDER mark (measured,
@@ -2837,7 +2860,7 @@ static bool bp_outside_marker(BpState *st, lxb_dom_element_t *el)
 {
     const BlockFlowRun whole = { NULL, NULL };
     lxb_dom_element_t *marker;
-    const LineBoxAvailableWidth none = line_box_available_width_stated(css_px(0));
+    LineBoxAvailableWidth fits;
     CssPx rect[4], baseline, width, text_baseline, unused, rise, lead, edge, out;
     ListMarkerImage image;
     bool rtl;
@@ -2863,10 +2886,12 @@ static bool bp_outside_marker(BpState *st, lxb_dom_element_t *el)
         return rtl ? bp_marker_symbol(st, marker, edge, css_px_add(edge, out), baseline)
                    : bp_marker_symbol(st, marker, css_px_sub(edge, out), edge, baseline);
     }
-    if (!line_box_sequence_caret(marker, whole, none, 0, false, &unused, &text_baseline)) return true;
-    /* The text is laid out in the width its box shrinks to fit. */
-    out = list_marker_outside_offset(marker, width = used_value_content_px(marker, false));
-    return bp_context_text(st, marker, whole, none, rtl ? css_px_add(edge, css_px_sub(out, width)) : css_px_sub(edge, out),
+    /* The text is laid out in the width its box shrinks to fit, so a right to left one overflows no line's left edge. */
+    width = used_value_content_px(marker, false);
+    fits = line_box_available_width_stated(width);
+    if (!line_box_sequence_caret(marker, whole, fits, 0, false, &unused, &text_baseline)) return true;
+    out = list_marker_outside_offset(marker, width);
+    return bp_context_text(st, marker, whole, fits, rtl ? css_px_add(edge, css_px_sub(out, width)) : css_px_sub(edge, out),
                            css_px_sub(baseline, text_baseline));
 }
 
@@ -2884,7 +2909,7 @@ static bool bp_outside_marker_ask(lxb_dom_element_t *el)
     return box_first_baseline_ask(el, &has, &unused) &&
            (list_marker_symbol(marker) != LIST_MARKER_SYMBOL_NONE ||
             (used_value_content_ask(marker, false, &unused) &&
-             line_box_text_ask(marker, whole, line_box_available_width_stated(css_px(0)))));
+             line_box_text_ask(marker, whole, line_box_available_width_stated(unused))));
 }
 
 /* The caret of the editing host `el` where it has no content, on the line it has all the same. */
@@ -3530,6 +3555,7 @@ static bool bp_visit(PaintStep step, lxb_dom_element_t *el, void *user)
         return bp_offer_done(st, step, before, true);
     }
     case PAINT_STEP_OUTLINES:
+        bp_resizer(st, el);
         return bp_offer_done(st, step, before, bp_outline(st, el));
     }
     /* THE COMPILER IS THE REAL GUARD AND THIS IS ITS BACKSTOP. The switch above carries no `default:` label, so
@@ -3774,7 +3800,7 @@ bool box_paint_ready(BoxPaintWalk *w)
     rest_unit_begin(REST_UNIT_LAYOUT_WORK);
     /* The offer's own reads: an outline that is not drawn reads no rectangle (bp_outline declines it first). */
     ready = layout_job_drive_begin_resting(&d) &&
-            ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el)) ||
+            ((w->step == PAINT_STEP_OUTLINES && !bp_outline_drawn(w->el) && !bp_resizer_drawn(w->el)) ||
              element_view_client_rects_ask(w->el, &d)) &&
             clip_chain_ask(w->el, bp_clip_chain(w->step), &d) &&
             bp_table_step_ask(w->step, w->el, &d) &&

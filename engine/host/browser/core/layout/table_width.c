@@ -62,8 +62,9 @@ static CssPx tw_spacing_total(CssPx spacing, size_t ncols)
    have margins)", and "The left border width of the table is half of the first cell's collapsed left border,
    and the right border width of the table is half of the last cell's collapsed right border."
    core/layout/table_border_collapse.h answers that pair, the outer halves of the
-   perimeter's borders: the inner halves are the outermost cells'. */
-static CssPx tw_table_edges(TableRef ref, bool collapsing)
+   perimeter's borders: the inner halves are the outermost cells'.
+   With `cyclic`, a percentage padding is zero (css-sizing-3 §5.2.1), which reads no containing block. */
+static CssPx tw_table_edges(TableRef ref, bool collapsing, bool cyclic)
 {
     static const char *const PADDINGS[2] = { "padding-left", "padding-right" };
     static const char *const BORDERS[2] = { "border-left-width", "border-right-width" };
@@ -84,14 +85,16 @@ static CssPx tw_table_edges(TableRef ref, bool collapsing)
            "'table-layout' property is reading them as the TABLE BOX's — so the border-edge width §17.4 gives "
            "the wrapper would be assembled out of the wrapper's own edges twice and the table box's not at all");
     for (i = 0; i < 2; i++) {
-        CssLength bor = css_computed_length(table, BORDERS[i]);
+        CssLength bor = css_computed_length(table, BORDERS[i]), pad = css_computed_length(table, PADDINGS[i]);
 
         DCHECK(bor.kind == CSS_LENGTH_ABSOLUTE,
                "a `border-*-width` computed to something that is not an absolute length. css-backgrounds-3 "
                "§3.3 \"Line Thickness: the border-width properties\"' `Computed value:` line is `absolute "
                "length, snapped as a border width` and every arm of that derivation produces one, so a "
                "percentage or a keyword here is a rule that did not run");
-        edges = css_px_add(edges, css_px_add(bor.px, used_value_px(table, PADDINGS[i])));
+        edges = css_px_add(edges, css_px_add(bor.px, !cyclic                            ? used_value_px(table, PADDINGS[i])
+                                                     : pad.kind == CSS_LENGTH_ABSOLUTE ? pad.px
+                                                                                       : css_length_resolve_pct(pad, css_px(0.0))));
     }
     DCHECK(edges.px >= 0.0,
            "CSS 2.1 §17.5.2's table edges came out NEGATIVE. CSS 2.1 §8.4 \"Padding properties: 'padding-top', "
@@ -100,17 +103,6 @@ static CssPx tw_table_edges(TableRef ref, bool collapsing)
            "<line-width> is a non-negative <length>, so lexbor drops either declaration; a negative here is "
            "arithmetic that lost a sign rather than a document");
     return edges;
-}
-
-/* ---- Which box a declared `width` is on --------------------------------------------------------------------
-   The border box if either css-sizing-3 §3.3 "Box Edges for Sizing: the box-sizing property"'s `border-box`
-   applies, or CSS 2.1 §17.6.1 The separated borders model's "However, in HTML and XHTML1, the width of the
-   <table> element is the distance from the left border edge to the right border edge." The second is about
-   the element, so it is Lexbor's namespace-qualified tag test (a `display: table` div is not one; a
-   `<table style="display: inline-table">` is). */
-static bool tw_declared_width_is_border_box(lxb_dom_element_t *table)
-{
-    return css_computed_keyword_is(table, "box-sizing", CSS_KEYWORD_BORDER_BOX) || lxb_html_tree_node_is(lxb_dom_interface_node(table), LXB_TAG_TABLE);
 }
 
 /* ---- The table's own `width`, as a content width -----------------------------------------------------------
@@ -163,7 +155,10 @@ static bool tw_declared_content_width(TableRef ref, CssPx edges, CssPx *out)
     /* css-values-4 §9.1 "Numeric Functions"' used-value clamp and CSS 2.1 §10.2's "negative values for 'width'
        are illegal": a negative here is a math function's result, clamped. */
     declared = css_px_max(declared, css_px(0.0));
-    if (tw_declared_width_is_border_box(table)) declared = css_px_max(css_px_sub(declared, edges), css_px(0.0));
+    /* CSS 2.1 §17.6.1's "in HTML and XHTML1, the width of the <table> element is the distance from the left border edge to
+       the right border edge" is the UA sheet's `box-sizing: border-box`, which an author's `content-box` replaces in Chrome
+       159.0.8154.112. */
+    if (css_computed_keyword_is(table, "box-sizing", CSS_KEYWORD_BORDER_BOX)) declared = css_px_max(css_px_sub(declared, edges), css_px(0.0));
     *out = declared;
     return true;
 }
@@ -202,7 +197,8 @@ static CssPx tw_caption_outer_min(lxb_dom_element_t *caption)
     return intrinsic_outer_contribution(caption, inner).min_content;
 }
 
-static CssPx tw_capmin(TableRef table)
+/* CAPMIN as a width of the table's content box, whose borders and paddings, `edges`, stand under the caption too. */
+static CssPx tw_capmin(TableRef table, CssPx edges)
 {
     lxb_dom_element_t **captions = NULL;
     CssPx capmin = css_px(0.0);
@@ -221,7 +217,7 @@ static CssPx tw_capmin(TableRef table)
            "size, a padding, a border width or a margin, and only the last of those may be negative — a total "
            "below zero is a caption whose margins outrun its content, and §17.5.2.2 then uses that total as a "
            "FLOOR under the table's width, where it would pull the table narrower than its own columns");
-    return capmin;
+    return css_px_max(css_px_sub(capmin, edges), css_px(0.0));
 }
 
 /* ---- §17.5.2.1's distribution ------------------------------------------------------------------------------
@@ -372,7 +368,7 @@ static void tw_auto_layout(TableRef table, const TableGrid *grid, CssPx spacing,
     sums = tw_column_sums(head, n, tw_spacing_total(spacing, n), true);
     min_sum = sums.min;
     max_sum = sums.max;
-    capmin = tw_capmin(table);
+    capmin = tw_capmin(table, edges);
     /* "The used min-width of a table is the greater of the resolved min-width, CAPMIN, and GRIDMIN".
        Named residual. Not covered: the resolved `min-width` term. Next: the table's `min-width` resolved and
        taken into that maximum. How its absence shows: a table narrower than a `min-width` it declares. */
@@ -587,7 +583,7 @@ static void tw_widths(TableRef table, const TableGrid *grid, bool assigned, Tabl
            "`border-spacing`, and core/css/css_computed_value.c asserts that where it computes the pair — so a "
            "negative reaching here is arithmetic that lost a sign rather than a document");
     used_spacing = tw_used_spacing(spacing.horizontal, collapsing);
-    edges = tw_table_edges(table, collapsing);
+    edges = tw_table_edges(table, collapsing, false);
     /* An anonymous table's `table-layout` is the initial `auto`. */
     fixed = table.element != NULL && css_computed_keyword_is(table.element, "table-layout", CSS_KEYWORD_FIXED);
     has_declared = tw_declared_content_width(table, edges, &declared);
@@ -718,9 +714,8 @@ void table_widths_unassigned(TableRef table, const TableGrid *grid, TableUsedWid
    blocks; see core/layout/table_width.h. Nothing here reads the containing block: `table_column_widths` reads
    none, `tw_capmin` zeroes cyclic percentages (css-sizing-3 §5.2.1), and the table's `width` is removed by
    §5.1 ("given an auto preferred size in that axis"). Adding such a read recurses through CSS 2.2 §10.3.5's
-   shrink-to-fit for a table in a float. `tw_table_edges` would be one (its percentage padding resolves
-   against the containing block) and is not needed: the answer is a content-box width and the table's own
-   edges are the caller's css-sizing-3 §3.3 conversion. */
+   shrink-to-fit for a table in a float. The answer is a content-box width; the table's own edges are the caller's
+   css-sizing-3 §3.3 conversion. */
 /* Whether `ref` is inside a table cell. The intrinsic sizes of such a table leave its columns' percentages out, as Blink's
    TableNode::AllowColumnPercentages does, so a table in an `auto` cell is no wider than its content. */
 static bool tw_is_in_cell(TableRef ref)
@@ -762,7 +757,7 @@ IntrinsicInlineSizes table_intrinsic_inline_sizes(TableRef table, const TableGri
        max(CAPMIN, MIN) at zero and max(MAX, CAPMIN) at infinity. The caption is the wrapper's (§17.4), but
        §3.9.1 floors the table's own width by CAPMIN and the wrapper takes its width from that, here as in
        `table_widths`. */
-    capmin = tw_capmin(table);
+    capmin = tw_capmin(table, tw_table_edges(table, collapsing, true));
     out.min_content = css_px_max(sums.min, capmin);
     out.max_content = css_px_max(sums.max, capmin);
     DCHECK(out.min_content.px >= 0.0 && out.max_content.px >= out.min_content.px,

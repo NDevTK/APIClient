@@ -8,7 +8,7 @@
 #include "core/input/mouse_pointer.h"
 
 #include "core/agent_state.h"
-#include "core/css/css_cascade_pass.h"
+#include "core/css/pseudo_state_change.h"
 #include "core/dom/document.h"
 #include "core/dom/element.h"
 #include "core/dom/flat_tree.h"
@@ -73,7 +73,8 @@ void mouse_pointer_set(JSContext *ctx, MousePointerSlot slot, JSValueConst el)
         was = JS_IsNull(old) ? NULL : node_of(old);
         JS_FreeValue(ctx, old);
         if (was == now) return;
-        css_cascade_element_state_written(now != NULL ? now : was);
+        pseudo_state_designation_changing(ctx, slot == MOUSE_POINTER_HOVER ? RULE_FEATURE_HOVER : RULE_FEATURE_ACTIVE, was,
+                                          now);
     }
     record_set(ctx, slot, JS_DupValue(ctx, el));
     if (slot_is_over(slot)) record_set(ctx, MP_STANDS_IN(slot), JS_NewInt32(ctx, 0));
@@ -118,7 +119,7 @@ void mouse_pointer_removed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t 
 {
     static const uint8_t HELD[] = { MOUSE_POINTER_PENDING, MOUSE_POINTER_DOWN, MOUSE_POINTER_OVER,
                                     MOUSE_POINTER_MOUSE_OVER, MOUSE_POINTER_HOVER, MOUSE_POINTER_ACTIVE,
-                                    MOUSE_POINTER_SELECTING };
+                                    MOUSE_POINTER_SELECTING, MOUSE_POINTER_RESIZING };
 
     DCHECK(root->parent != parent, "the mouse pointer was told of a removal that has not happened");
     for (size_t i = 0; i < sizeof HELD; i++) {
@@ -127,7 +128,8 @@ void mouse_pointer_removed(JSContext *ctx, lxb_dom_node_t *root, lxb_dom_node_t 
         if (!JS_IsNull(el) && shadow_root_is_shadow_including_inclusive_ancestor(root, node_of(el))) {
             JSValue stays = JS_NULL;
 
-            if (HELD[i] != MOUSE_POINTER_PENDING && HELD[i] != MOUSE_POINTER_DOWN && HELD[i] != MOUSE_POINTER_SELECTING) {
+            if (HELD[i] != MOUSE_POINTER_PENDING && HELD[i] != MOUSE_POINTER_DOWN && HELD[i] != MOUSE_POINTER_SELECTING &&
+                HELD[i] != MOUSE_POINTER_RESIZING) {
                 lxb_dom_node_t *p = shadow_root_is(parent) ? lxb_dom_interface_node(shadow_root_host(parent)) : parent;
 
                 if (p && p->type == LXB_DOM_NODE_TYPE_ELEMENT) stays = node_wrap(ctx, p);

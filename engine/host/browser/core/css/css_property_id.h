@@ -153,6 +153,10 @@ typedef enum {
     X(LINE_BREAK,          "line-break",          LXB_CSS_PROPERTY_LINE_BREAK,     KEYWORD, ALL, LINE_BREAK)      \
     X(HYPHENS,             "hyphens",             LXB_CSS_PROPERTY_HYPHENS,        KEYWORD, ALL, HYPHENS)         \
     X(OVERFLOW_WRAP,       "overflow-wrap",       LXB_CSS_PROPERTY_OVERFLOW_WRAP,  KEYWORD, ALL, OVERFLOW_WRAP)   \
+    X(WHITE_SPACE_COLLAPSE, "white-space-collapse", LXB_CSS_PROPERTY_WHITE_SPACE_COLLAPSE, KEYWORD, ALL, WHITE_SPACE_COLLAPSE) \
+    X(TEXT_WRAP_MODE,      "text-wrap-mode",      LXB_CSS_PROPERTY_TEXT_WRAP_MODE, KEYWORD, ALL, TEXT_WRAP_MODE)  \
+    X(TEXT_WRAP_STYLE,     "text-wrap-style",     LXB_CSS_PROPERTY_TEXT_WRAP_STYLE, KEYWORD, ALL, TEXT_WRAP_STYLE) \
+    X(TEXT_JUSTIFY,        "text-justify",        LXB_CSS_PROPERTY_TEXT_JUSTIFY,   KEYWORD, ALL, TEXT_JUSTIFY)    \
     X(TEXT_DECORATION_SKIP_INK, "text-decoration-skip-ink", LXB_CSS_PROPERTY_TEXT_DECORATION_SKIP_INK, KEYWORD, ALL, \
       TEXT_DECORATION_SKIP_INK) \
     X(WEBKIT_BOX_ORIENT,   "-webkit-box-orient",  LXB_CSS_PROPERTY__WEBKIT_BOX_ORIENT, KEYWORD, ALL, WEBKIT_BOX_ORIENT) \
@@ -195,7 +199,6 @@ typedef enum {
  * its arm of css_computed_value.c's derivation. */
 #define CSS_PROPERTY_TEXT_LIST(X)                                                                     \
     X(FLOAT,               "float",               LXB_CSS_PROPERTY_FLOAT,          TEXT, ALL, UNTYPED)            \
-    X(WHITE_SPACE,         "white-space",         LXB_CSS_PROPERTY_WHITE_SPACE,    TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN,          "text-align",          LXB_CSS_PROPERTY_TEXT_ALIGN,     TEXT, ALL, UNTYPED)            \
     X(TEXT_ALIGN_LAST,     "text-align-last",     LXB_CSS_PROPERTY_TEXT_ALIGN_LAST, TEXT, ALL, UNTYPED)            \
     X(WEBKIT_LINE_CLAMP,   "-webkit-line-clamp",  LXB_CSS_PROPERTY__WEBKIT_LINE_CLAMP, TEXT, ALL, UNTYPED)         \
@@ -313,6 +316,25 @@ void css_property_id_init(void);
 
 /* The row `name` names, or CSS_PROPERTY_INVALID. One hash probe and one string compare. */
 CssPropertyId css_property_id_of(const char *name);
+
+/* The row of a name a caller asks a computed value of: `name` must have one, which is always checked, since the id indexes
+   the rows. */
+CssPropertyId css_property_id_asked(const char *name);
+
+/* The row a string literal names, found by the compiler: each comparison folds, so a call site costs a constant. A literal
+   no row has does not compile. */
+CssPropertyId css_property_literal_has_no_row(void)
+    __attribute__((error("this property has no row in core/css/css_property_id.h: build its computed value there")));
+static inline __attribute__((always_inline)) CssPropertyId css_property_id_literal(const char *name)
+{
+#define CSS_PROPERTY_LITERAL_ROW(id, row, lxb, shape, range, keywords) \
+    if (__builtin_strcmp(name, row) == 0) return CSS_PROPERTY_##id;
+    CSS_PROPERTY_LIST(CSS_PROPERTY_LITERAL_ROW)
+#undef CSS_PROPERTY_LITERAL_ROW
+    return css_property_literal_has_no_row();
+}
+#define CSS_PROPERTY_ID_OF(name) \
+    __builtin_choose_expr(__builtin_constant_p(name), css_property_id_literal(name), css_property_id_asked(name))
 
 /* A row's name, shape, range and keyword set. `id` must be a row. */
 const char *css_property_name(CssPropertyId id);

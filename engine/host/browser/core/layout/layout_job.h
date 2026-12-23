@@ -175,6 +175,9 @@ void layout_job_release(LayoutJob *job);
 LayoutJob *layout_job_take_after_change(void);
 /* An input of layout was written that is no cascade input. */
 void layout_input_written(void);
+/* A cascade input was written that no answer of layout's is a function of, and `job` is what the flow keeps: its styles go
+   and its layout stays (solver/flow.c's flow_running_cascade_ink_written). */
+void layout_job_restyled(LayoutJob *job);
 /* Whether the running flow keeps a layout the next step would take. */
 bool layout_job_kept(void);
 /* Frees `job` whatever it holds: a flow's kept one at a write or the flow's teardown (solver/flow.c). */

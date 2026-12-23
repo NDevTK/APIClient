@@ -13,19 +13,24 @@ bool line_clamp_is_container(lxb_dom_element_t *el)
     return css_computed_display(el).line_clamp;
 }
 
-/* How many lines the block formatting context `el`'s contents are in shows, with its root; zero where it counts none. */
-static size_t lc_limit(lxb_dom_element_t *el, lxb_dom_element_t **root)
+size_t line_clamp_lines(lxb_dom_element_t *el)
 {
     char *v;
     long n;
 
-    *root = block_flow_context_root(el);
-    if (!line_clamp_is_container(*root)) return 0;
-    v = css_computed_value(*root, "-webkit-line-clamp");
+    DCHECK(line_clamp_is_container(el), "a box that counts no lines was asked how many show");
+    v = css_computed_value(el, "-webkit-line-clamp");
     n = strtol(v, NULL, 10);
     free(v);
     DCHECKF(n >= 1, "a line clamp container shows %ld lines", n);
     return (size_t)n;
+}
+
+/* How many lines the block formatting context `el`'s contents are in shows, with its root; zero where it counts none. */
+static size_t lc_limit(lxb_dom_element_t *el, lxb_dom_element_t **root)
+{
+    *root = block_flow_context_root(el);
+    return line_clamp_is_container(*root) ? line_clamp_lines(*root) : 0;
 }
 
 /* The block container whose box list `el` is on. */

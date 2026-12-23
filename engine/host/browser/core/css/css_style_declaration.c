@@ -2079,7 +2079,8 @@ static const struct {
     /* css-lists-3 §3.1.1 Properties Applying to ::marker, whose `white-space: pre` Chrome 159 gives an outside marker alone. Its `font-variant-numeric: tabular-nums` is of no property
        core/css/css_property_id.h computes. */
     { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "unicode-bidi", "isolate" },
-    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "white-space", "pre" },
+    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "white-space-collapse", "preserve" },
+    { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "text-wrap-mode", "nowrap" },
     { LXB_TAG__UNDEF, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER, "text-transform", "none" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_BEFORE, "content", "open-quote" },
     { LXB_TAG_Q, LXB_CSS_SELECTOR_PSEUDO_ELEMENT_AFTER, "content", "close-quote" },
@@ -2120,7 +2121,8 @@ static void cssd_ua_pseudo_collect(lxb_dom_element_t *el, CssCascadedStyle *s, u
     DCHECK(pe != NULL, "the UA origin's pseudo-element rules were collected for an element of a document");
     for (i = 0; i < sizeof UA_PSEUDO / sizeof UA_PSEUDO[0]; i++)
         if (cssd_ua_pseudo_row_matches(i, pe->originating, pe->id) &&
-            (pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER || strcmp(UA_PSEUDO[i].prop, "white-space") != 0 ||
+            (pe->id != LXB_CSS_SELECTOR_PSEUDO_ELEMENT_MARKER ||
+             (strcmp(UA_PSEUDO[i].prop, "white-space-collapse") != 0 && strcmp(UA_PSEUDO[i].prop, "text-wrap-mode") != 0) ||
              css_marker_is_outside(pe->originating)))
             css_cascaded_style_add_held(s, UA_PSEUDO[i].prop, CSS_ORIGIN_UA, false, false, NULL, 0, seq, k++,
                                         UA_PSEUDO[i].value);
@@ -3323,14 +3325,12 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "blockquote", "margin-inline-start", "40px" }, { "blockquote", "margin-inline-end", "40px" },
     { "figure", "margin-inline-start", "40px" },     { "figure", "margin-inline-end", "40px" },
     /* HTML §15.3.3's `listing, plaintext, pre, xmp { font-family: monospace; white-space: pre; }`, read by
-       core/fonts/font_matching.h's family walk and core/layout/text_run.c's white space processing.
-       `pre[wrap] { white-space: pre-wrap; }` is an attribute selector, which this table's keys do not express,
-       and its value is one text_run.c does not build yet. */
-    { "listing", "font-family", "monospace" },   { "listing", "white-space", "pre" },
-    { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space", "pre" },
-    { "pre", "font-family", "monospace" },       { "pre", "white-space", "pre" },
-    { "xmp", "font-family", "monospace" },       { "xmp", "white-space", "pre" },
-    { "nobr", "white-space", "nowrap" },
+       core/fonts/font_matching.h's family walk and core/layout/white_space.c. `pre[wrap]` is css_flow_hints.c's. */
+    { "listing", "font-family", "monospace" },   { "listing", "white-space-collapse", "preserve" }, { "listing", "text-wrap-mode", "nowrap" },
+    { "plaintext", "font-family", "monospace" }, { "plaintext", "white-space-collapse", "preserve" }, { "plaintext", "text-wrap-mode", "nowrap" },
+    { "pre", "font-family", "monospace" },       { "pre", "white-space-collapse", "preserve" }, { "pre", "text-wrap-mode", "nowrap" },
+    { "xmp", "font-family", "monospace" },       { "xmp", "white-space-collapse", "preserve" }, { "xmp", "text-wrap-mode", "nowrap" },
+    { "nobr", "white-space-collapse", "collapse" }, { "nobr", "text-wrap-mode", "nowrap" },
     /* HTML §15.3.4 Phrasing content's `code, kbd, samp, tt { font-family: monospace; }` */
     { "code", "font-family", "monospace" }, { "kbd", "font-family", "monospace" },
     { "samp", "font-family", "monospace" }, { "tt", "font-family", "monospace" },
@@ -3471,7 +3471,7 @@ static const struct { const char *tag; const char *prop; const char *value; } UA
     { "select", "display", "inline-block" }, { "textarea", "display", "inline-block" },
     { "option", "display", "block" }, { "optgroup", "display", "block" },
     { "optgroup", "font-weight", "bolder" },
-    { "option", "font-weight", "normal" }, { "option", "white-space", "nowrap" },
+    { "option", "font-weight", "normal" }, { "option", "white-space-collapse", "collapse" }, { "option", "text-wrap-mode", "nowrap" },
     { "option", "padding-inline-start", "2px" }, { "option", "padding-inline-end", "2px" },
     { "option", "padding-block-end", "1px" }, { "option", "min-block-size", "1.2em" },
     /* HTML §15.3.12 "The fieldset and legend elements"' MARGINS AND PADDINGS, transcribed verbatim from the
@@ -3818,6 +3818,12 @@ static void cssd_form_set(CssdUaForm *f, const char *prop, const char *value, bo
     f->d[i] = (CssdUaDecl){ prop, value, important };
 }
 
+static void cssd_form_white_space(CssdUaForm *f, const char *collapse, const char *wrap)
+{
+    cssd_form_set(f, "white-space-collapse", collapse, false);
+    cssd_form_set(f, "text-wrap-mode", wrap, false);
+}
+
 static void cssd_form_padding(CssdUaForm *f, const char *block, const char *inline_)
 {
     cssd_form_set(f, "padding-block-start", block, false);
@@ -3977,7 +3983,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     cssd_form_set(f, "color", "FieldText", false);
     cssd_form_set(f, "text-align", "start", false);
     if (textarea) {
-        cssd_form_set(f, "white-space", "pre-wrap", false);
+        cssd_form_white_space(f, "preserve", "wrap");
         cssd_form_set(f, "overflow-wrap", "break-word", false);
         cssd_form_set(f, "font-family", "monospace", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
@@ -3990,7 +3996,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
         cssd_form_padding(f, "1px", "2px");
     }
     if (button || (input && cssd_type_in(v, vlen, BUTTONS))) {
-        if (input) cssd_form_set(f, "white-space", "pre", false);
+        if (input) cssd_form_white_space(f, "preserve", "nowrap");
         cssd_form_set(f, "box-sizing", "border-box", false);
         cssd_form_set(f, "text-align", "center", false);
         cssd_form_padding(f, "1px", "6px");
@@ -4000,7 +4006,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     }
     if (select) {
         cssd_form_set(f, "box-sizing", "border-box", false);
-        cssd_form_set(f, "white-space", "pre", false);
+        cssd_form_white_space(f, "preserve", "nowrap");
         cssd_form_set(f, "background-color", "Field", false);
         cssd_form_border(f, "1px", "solid", FIELD_BORDER);
         cssd_form_set(f, "align-items", "center", false);
@@ -4018,7 +4024,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
         cssd_form_set(f, "overflow-x", "hidden", false);
         cssd_form_set(f, "overflow-y", "scroll", false);
         cssd_form_set(f, "alignment-baseline", "text-bottom", false);
-        cssd_form_set(f, "white-space", "nowrap", false);
+        cssd_form_white_space(f, "collapse", "nowrap");
     } else if (select) {
         cssd_form_set(f, "background-color", "ButtonFace", false);
         cssd_form_set(f, "overflow-x", "clip", true);
@@ -4037,7 +4043,7 @@ static void cssd_ua_form_control(lxb_dom_element_t *el, const lxb_char_t *tag, s
     if (input && cssd_attr_is_ascii_ci(v, vlen, "file")) {
         cssd_form_set(f, "color", "inherit", false);
         cssd_form_set(f, "text-align", "start", true);
-        cssd_form_set(f, "white-space", "pre", false);
+        cssd_form_white_space(f, "preserve", "nowrap");
         cssd_form_set(f, "text-overflow", "ellipsis", false);
     }
     if (input && cssd_type_in(v, vlen, TICK)) {
@@ -4296,7 +4302,7 @@ static const struct {
       { { "baseline-source", "auto" }, { "alignment-baseline", "middle" }, { "baseline-shift", "0px" } } },
     { "table", true, { { "font-weight", "initial" }, { "font-style", "initial" }, { "font-variant-caps", "initial" } } },
     { "table", true, { { "font-size", "initial" }, { "line-height", "initial" }, { "text-align", "initial" } } },
-    { "table", true, { { "white-space", "initial" } } },
+    { "table", true, { { "white-space-collapse", "initial" }, { "text-wrap-mode", "initial" } } },
     { "li", true, { { "list-style-position", "inside" } } },
     { "li dir,li menu,li ol,li ul", true, { { "list-style-position", "outside" } } },
     { UA_IN_ITEMS " dir," UA_IN_ITEMS " menu," UA_IN_ITEMS " ol," UA_IN_ITEMS " ul," UA_IN_ITEMS " li", true,
@@ -5210,6 +5216,107 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     css_cascade_pass_cascaded_hold(s);
     css_cascaded_style_resolve(s);
     return s;
+}
+
+/* Whether a declaration of `name` reaches ink alone: no layout question (core/layout/layout_question.h) and nothing a
+   layout job records reads its computed value. */
+static bool cssd_ink_property(const char *name)
+{
+    static const char *const INK[] = {
+        "accent-color", "background-attachment", "background-clip", "background-color", "background-image",
+        "background-origin", "background-position", "background-repeat", "background-size", "border-bottom-color",
+        "border-bottom-left-radius", "border-bottom-right-radius", "border-left-color", "border-right-color",
+        "border-top-color", "border-top-left-radius", "border-top-right-radius", "box-shadow", "caret-color", "color",
+        "cursor", "fill", "fill-opacity", "fill-rule", "image-rendering", "mask-clip", "mask-composite", "mask-image",
+        "mask-mode", "mask-origin", "mask-position", "mask-repeat", "mask-size", "opacity", "outline-color", "outline-offset",
+        "outline-style", "outline-width", "pointer-events", "stop-color", "stop-opacity", "stroke-linecap",
+        "stroke-linejoin", "stroke-opacity", "text-decoration-color", "text-decoration-line", "text-decoration-style",
+        "text-shadow", "transition-behavior", "transition-delay", "transition-duration", "transition-property",
+        "transition-timing-function", "user-select",
+    };
+    size_t i;
+
+    for (i = 0; i < sizeof INK / sizeof INK[0]; i++)
+        if (strcmp(INK[i], name) == 0) return true;
+    return false;
+}
+
+/* What the declarations of rule `rule` of `view`, parsed as `p`, reach. */
+static CssomStateEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule)
+{
+    const CssomExactDeclarations *sd = view->decls != NULL ? view->decls[rule] : NULL;
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    CssdBlock *k;
+    unsigned j;
+
+    if (sd != NULL) {
+        for (j = 0; j < sd->n; j++) {
+            if (sd->value[j] == NULL) continue;
+            if (!cssd_ink_property(sd->name[j])) return CSSOM_STATE_LAYOUT;
+            effect = CSSOM_STATE_INK;
+        }
+        return effect;
+    }
+    k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
+    for (j = 0; j < k->d.n && effect != CSSOM_STATE_LAYOUT; j++)
+        effect = cssd_ink_property(k->d.v[j].name) ? CSSOM_STATE_INK : CSSOM_STATE_LAYOUT;
+    css_matched_block_unref(&k->shared);
+    return effect;
+}
+
+/* The same for one sheet. A sheet the flow's path never paid to parse was asked by no match, so nothing was resolved
+   against it; its rules are unread and may reach anything. */
+static CssomStateEffect cssd_sheet_state_effect(const CssAuthorSheets *sheets, const CssAuthorSheet *sheet,
+                                                RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssdSheetParse scratch = { 0 };
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const RuleFeature *f;
+    const CssdSheetParse *p;
+    uint32_t nf, i;
+    bool parked;
+    size_t j;
+
+    if (sheet->len == 0) return CSSOM_STATE_NONE;
+    if (flow_running_paid(FLOW_PAID_SHEET_UNITS, css_sheet_content_short(&sheet->digest), sheet->len) == 0)
+        return CSSOM_STATE_LAYOUT;
+    p = cssd_sheet_parsed(css_author_sheets_count(sheets), sheet->view.text, sheet->len, &sheet->digest, false, &parked,
+                          &scratch);
+    if (p->rules != NULL) {
+        f = rule_set_features(p->set, state, &nf);
+        for (i = 0; i < nf && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached;
+
+            for (j = 0; j < n && !rule_feature_admits(&f[i], el[j]); j++) {}
+            if (j == n || f[i].rule >= sheet->view.n) continue;
+            reached = cssd_rule_effect(p, &sheet->view, f[i].rule);
+            if (reached > effect) effect = reached;
+        }
+    }
+    if (p == &scratch) cssd_sheet_parse_drop(&scratch);
+    return effect;
+}
+
+CssomStateEffect cssom_state_effect(RuleFeatureState state, lxb_dom_element_t *const *el, size_t n)
+{
+    CssomStateEffect effect = CSSOM_STATE_NONE;
+    const lxb_dom_node_t *root;
+    size_t r;
+    uint32_t i;
+
+    css_computed_style_require_record();
+    thread_work_residency_begin();
+    for (r = 0; effect != CSSOM_STATE_LAYOUT && (root = css_cascade_pass_author_paid_at(r)) != NULL; r++) {
+        const CssAuthorSheets *sheets = cssd_author_sheets((lxb_dom_node_t *)root, false);
+
+        for (i = 0; i < css_author_sheets_count(sheets) && effect != CSSOM_STATE_LAYOUT; i++) {
+            CssomStateEffect reached = cssd_sheet_state_effect(sheets, css_author_sheets_at(sheets, i), state, el, n);
+
+            if (reached > effect) effect = reached;
+        }
+    }
+    thread_work_residency_end();
+    return effect;
 }
 
 CssAuthorSheets *cssom_author_sheets(lxb_dom_node_t *root)
@@ -7650,22 +7757,13 @@ static JSValue js_cssd_set_css_text(JSContext *ctx, JSValueConst this_val, JSVal
     return JS_UNDEFINED;
 }
 
-/* CSSOM §7.2's DECLARATIONS OF A COMPUTED BLOCK, which are not stored anywhere and are not the owner element's
-   inline ones: "a list of CSS declarations ... with the following properties: ... declarations: the resolved
-   value of every LONGHAND property that is a supported CSS property, in LEXICOGRAPHICAL ORDER, plus every
-   custom property whose computed value is not the guaranteed-invalid value."
- *
- * THE SUPPORTED SET IS THE ONE THIS ENGINE CAN ANSWER FOR, and that is a real answer rather than a smaller
- * one: `item(i)` names a property, `getPropertyValue` of that name must return its resolved value, and a name
- * whose resolved value this build does not derive would crash the very read the enumeration invites. So the
- * set is `css_computed_models`' — core/css/css_computed_value.h's own list, which is where the `Computed
- * value:` lines live — minus anything css_shorthand.c records as a shorthand, since CSSOM §7.2 says LONGHAND.
- * THE NAMESPACE IS THE UNION OF TWO PLACES and both are asked, because neither alone is the engine's property
- * list: lexbor's registry, and the longhands css_shorthand.c owns the grammar of (the four `border-*-width`
- * and four `border-*-style`, which the registry does not carry at all).
- * NO CUSTOM PROPERTY IS ENUMERATED, and that is a positive statement rather than a gap: a custom property's
- * computed value comes from CSS Cascade §7's defaulting over a registration, and this engine registers none,
- * so every one of them holds the guaranteed-invalid value that CSSOM §7.2's own clause excludes. */
+/* A computed block's declarations are derived per read and stored nowhere: CSSOM §7.2's "resolved value of every longhand
+   property that is a supported CSS property, in lexicographical order". The supported set is css_computed_models', the
+   properties this engine derives a value for, from lexbor's registry and the longhands css_shorthand.c holds the grammar of.
+   Named residual. Not covered: "every custom property whose computed value is not the guaranteed-invalid value", which
+   Chrome 159 lists too. Next diff builds: this list as a job's ask of the element, over the names its registrations and
+   the cascaded styles of it and its ancestors hold. Absence shows as: a copy of an element's style by index without its
+   custom properties. */
 static void cssd_computed_name(CssDecls *d, const char *name)
 {
     if (!css_computed_models(name) || css_shorthand_is_shorthand(name)) return;
@@ -8570,6 +8668,18 @@ void cssom_install_style_attribute(JSContext *ctx, JSValueConst proto)
 {
     DCHECK(g_ready, "the style attribute was installed before cssom_init ran");
     idl_install_accessor(ctx, proto, "style", js_el_get_style, 0, g_put_forwards_id);
+}
+
+void cssom_set_inline_property(JSContext *ctx, JSValueConst el, const char *name, const char *value)
+{
+    JSValue style = js_el_get_style(ctx, el, 0), block;
+
+    CHECK(!JS_IsException(style), "cssom: OOM reaching an element's style attribute");
+    block = cssd_block(ctx, style);
+    CHECK(!JS_IsException(block), "cssom: an element's style attribute has no declaration block");
+    cssd_write_declaration(ctx, block, name, CSSD_WRITE_VALUE, value, false, JS_UNDEFINED);
+    JS_FreeValue(ctx, block);
+    JS_FreeValue(ctx, style);
 }
 
 void cssom_install(JSContext *ctx, JSValueConst global)

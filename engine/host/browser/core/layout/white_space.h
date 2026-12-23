@@ -13,8 +13,8 @@
 /* What css-text-3 §4.1 makes of a white space character (a space or a tab; a segment break is a forced break or
    a space by then), which decides how it meets a line's two ends in §4.1.2:
      COLLAPSIBLE  §4.1.1's surviving space of a collapsed run: removed at the beginning and at the end of a line.
-     PRESERVED    `pre`: content like any other character.
-     HANGS        `pre-wrap`: kept at the beginning of a line; at the end it hangs, so it keeps its advance and
+     PRESERVED    preserved in text that does not wrap (`pre`): content like any other character.
+     HANGS        `preserve` in text that wraps (`pre-wrap`): kept at the beginning of a line; at the end it hangs, so it keeps its advance and
                   is left out of the line's size (its fit, and min-content). §4.1.2 hangs it conditionally before
                   a forced break, which counts it in max-content.
      BREAKS       `break-spaces`: "cannot hang nor have their advance width collapsed", and there is a soft wrap
