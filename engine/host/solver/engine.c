@@ -368,6 +368,23 @@ static char *decline_req_name(JSContext *ctx, JSValueConst e)
     return out;
 }
 
+/* Whether the reply `pv`, which no server sent, to the request of record `e` is the attacker's own server's: the running
+   world holds the serve act that answers it (solve_attacker_serve), or its body is an attacker source, since the
+   attacker chose the address (Fetch's own same-origin test). */
+static int engine_reply_attackers(JSContext *ctx, JSValueConst e, JSValueConst pv)
+{
+    char *name = decline_req_name(ctx, e), *url = strchr(name, ' ');
+    JSValue body = fetch_reply_unknown_body(ctx, pv);
+    int r = concolic_is(body) && concolic_root_delivered_any(concolic_root_c(body));
+
+    CHECK(url != NULL, "engine: a request was named with no address");
+    *url = 0;
+    r = r || solve_attacker_serve(name, url + 1) != NULL;
+    free(name);
+    JS_FreeValue(ctx, body);
+    return r;
+}
+
 /* The running path goes on over the request of record `e`, which nobody sent, as if it had failed or been `answered`: a
    condition of every proof on it (concolic_conditions_each). A synchronous host request is named by its operation. */
 static void engine_note_unsent(JSContext *ctx, JSValueConst e, int answered)
@@ -7285,7 +7302,7 @@ static void flow_deliver_one_reply(JSContext *ctx, Flow *f) {
                here rather than at the fork because a sibling is born with no mark its parent lacks. */
             if (fetch_reply_unobserved(ctx, pv)) {
                 flow_mark_forced_arm(FLOW_FORCED_UNSENT_REPLY);
-                engine_note_unsent(ctx, p, 1);
+                if (!engine_reply_attackers(ctx, p, pv)) engine_note_unsent(ctx, p, 1);
                 DCHECK(flow_path_forced(f), "a flow took a reply no server sent and its path is not forced");
             }
             /* The program a JavaScript-typed body makes, before the settle; a streamed head has no body yet,
