@@ -112,6 +112,32 @@ pub fn state_setters(by: &[&str]) -> String {
     }
 }
 
+/// One row of an open step's `answeredTo` (solver/attack.h's attack_set_seen): a header field the page was asked for with and
+/// the attacker's page sends otherwise.
+pub fn answered_to(d: &serde_json::Value) -> String {
+    let said = |key: &str| d.get(key).and_then(serde_json::Value::as_str);
+    let name = said("name").unwrap_or_default();
+    if name == "Cookie" {
+        let names = |key: &str| -> Vec<&str> {
+            said(key).map_or_else(Vec::new, |v| v.split("; ").collect())
+        };
+        let (sent, opened) = (names("sent"), names("opened"));
+        let lost: Vec<&str> = sent.into_iter().filter(|c| !opened.contains(c)).collect();
+        if !lost.is_empty() {
+            return format!(
+                "it does so without the cookie {}, which went with your request and does not go with one from another site",
+                lost.join(", ")
+            );
+        }
+    }
+    let with = |key: &str| said(key).map_or(format!("no {name}"), |v| format!("{name}: {v}"));
+    format!(
+        "the server says its answer may change with {name}: your request had {}, the attacker's has {}",
+        with("sent"),
+        with("opened")
+    )
+}
+
 /// A state a path assumed that this visit did not have, in a record of `origin`.
 pub fn assumption(a: &Assumption, origin: &str) -> String {
     let what = source(&a.name, origin);

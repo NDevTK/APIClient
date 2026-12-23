@@ -64,6 +64,10 @@ pub struct SeedDocument {
     pub header_block: Vec<u8>,
     pub body: Vec<u8>,
     pub record: DocumentRecord,
+    /// The referrer of a document another document navigated to (HTML §7.5.1), empty for none.
+    pub referrer: Option<String>,
+    /// It was asked for as an attack opens its address (`outside_request`).
+    pub outside: bool,
 }
 
 /// The root document's name, `d1`, the first of the session's document names: the solving instance's.
@@ -100,6 +104,58 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode) -> FetchRequest {
         asker: Role::Person.into(),
         asks_redirects: false,
     }
+}
+
+/// The site the attacker's page is of: RFC 2606's `attacker.test`, which no victim lists and no server answers.
+pub const ATTACKER_SITE: &str = "attacker.test";
+/// The attacker's page, as the client of the requests it makes.
+const ATTACKER_PAGE: &str = "attacker page";
+
+/// The request the attacker's page makes for `address`, opening it (`document`) or framing it (`iframe`), without a
+/// referrer: cross-site, so no `SameSite=Strict` cookie goes with it. The tool's act.
+pub fn outside_request(address: &str, destination: &str) -> FetchRequest {
+    let page =
+        Url::parse(&format!("https://{ATTACKER_SITE}/")).expect("the attacker's page is a URL");
+    FetchRequest {
+        destination: destination.to_owned(),
+        client: Some(DocumentRecord {
+            name: ATTACKER_PAGE.to_owned(),
+            url: page.to_string(),
+            origin: crate::fetch::origin_of_url(&page),
+            record: DocRecord {
+                reach: Reach::Observed,
+                driven: false,
+                pinned: false,
+            },
+        }),
+        provenance: Reach::Derived,
+        driven: Driven::Driven,
+        asker: Role::Solving.into(),
+        ..seed_request(address, CacheMode::Default)
+    }
+}
+
+/// Whether `r` is the attacker's page's own (`outside_request`).
+pub fn from_outside(r: &FetchRequest) -> bool {
+    r.client.as_ref().is_some_and(|c| c.name == ATTACKER_PAGE)
+}
+
+/// What the server showed of how it tells a load from an attack's own open, as solver/attack.h's attack_set_seen takes it:
+/// one `H<TAB>name<TAB>sent<TAB>opened<TAB>framed` line for each header, a field not sent empty, and `O` where the attack's
+/// open is asked of the server.
+pub fn seen_text(outside: &[crate::fetch::OutsideHeader], asked: bool) -> String {
+    let field = |v: &Option<String>| v.as_deref().unwrap_or_default().replace(['\t', '\n'], " ");
+    let mut text: String = outside
+        .iter()
+        .map(|h| {
+            let (sent, opened, framed) = (field(&h.sent), field(&h.opened), field(&h.framed));
+            format!("H\t{}\t{sent}\t{opened}\t{framed}\n", h.name)
+        })
+        .collect();
+    if asked {
+        text.push_str("O\n");
+    }
+    text
 }
 
 /// The seed's document, from the outcome of its navigation (`seed_request`); Err says why there is none.
@@ -154,6 +210,8 @@ pub fn loaded_document(
         computed_type: r.computed_type,
         body: r.body,
         record: doc_record,
+        referrer: None,
+        outside: false,
     })
 }
 
