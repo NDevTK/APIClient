@@ -1,7 +1,7 @@
 /* solver/request_observe.h — a request observed leaving the engine, the proof a request fire reads.
  *
- * The observation point is engine.c's pending_park_request, at the arm whose request goes to the trusted zone
- * over the network: after Fetch §4.1's upgrade and blocking steps, so a request a policy blocks or a local
+ * The observation points are engine.c's pending_park_request and XMLHttpRequest's own main fetch, each at the arm whose
+ * request goes to the trusted zone over the network: after Fetch §4.1's upgrade and blocking steps, so a request a policy blocks or a local
  * scheme answers never counts as having left. What is read is the request exactly as it leaves (method, URL
  * bytes, headers, body), never the page's value it was built from. */
 #ifndef ENGINE_HOST_SOLVER_REQUEST_OBSERVE_H
@@ -20,7 +20,7 @@ int request_observed(const FetchRequest *req, const char *method, RequestPiece p
                      const char *marker);
 
 /* Hands the request leaving the engine to the running flow's fire, when that flow is a candidate. Called once per
-   such request by pending_park_request. */
+   such request by each. */
 void request_observe_park(JSContext *ctx, const FetchRequest *req);
 
 #endif

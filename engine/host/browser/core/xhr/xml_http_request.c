@@ -52,6 +52,8 @@
 #include "core/timing/resource_timing.h"
 #include "core/xhr/xml_http_request.h"
 #include "core/timing/timer.h"
+#include "solver/request_observe.h"
+#include "solver/solve.h"
 #include "solver/c_alloc.h"
 #include "solver/concolic.h"
 #include "core/idl_lang_types.h"
@@ -2245,6 +2247,7 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     req.url = u;   /* the two fields §4.3 Scheme fetch reads */
     /* The rest of the request is stated as the zone is told it, though scheme fetch reads only the URL and the
        method. */
+    req.destination = "";
     req.credentials = xhr_credentials_mode(d);
     req.mode = FETCH_MODE_CORS;
     /* §3.5.6's list states no referrer and no referrer policy, so they are Fetch §2.2.5's initial values. */
@@ -2260,10 +2263,24 @@ static bool xhr_main_fetch_local(JSContext *ctx, JSValueConst self, XhrData *d)
     case SCHEME_FETCH_NETWORK_ERROR:
         local = true;
         break;
-    default:
-        /* §4.3 Scheme fetch's "HTTP(S) scheme" arm, which hands to §4.4 HTTP fetch — the trusted host's to answer. */
+    default: {
+        /* §4.3 Scheme fetch's "HTTP(S) scheme" arm, which hands to §4.4 HTTP fetch: the request leaves here, past
+           §4.1's upgrade and blocking steps, as pending_park_request's does. The trusted host answers it, or for one
+           at the attacker's own site, the world's serve act. An address with no bytes leaves for nobody. */
+        const char *served = NULL;
+
         local = false;
+        if (req.address == FETCH_ADDRESS_UNKNOWN) break;
+        request_observe_park(ctx, &req);
+        if (request_observed(&req, NULL, REQUEST_PIECE_HOST, NULL, concolic_attacker_site()))
+            served = solve_attacker_serve(req.method, req.url);
+        if (!served) break;
+        reply = fetch_reply_attacker_served(ctx, req.url, fetch_mode_token(req.mode), served);
+        xhr_take_reply(ctx, self, d, reply);
+        JS_FreeValue(ctx, reply);
+        local = true;
         break;
+    }
     }
     JS_FreeCString(ctx, m);
     JS_FreeCString(ctx, u);
