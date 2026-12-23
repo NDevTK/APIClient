@@ -2288,7 +2288,7 @@ bool used_value_height_is_ratio_dependent(lxb_dom_element_t *el)
  * itself definite because it's a percentage resolved against a definite length". A size-computing answer would
  * re-run each ancestor's layout once per level. */
 static bool uv_height_is_definite(lxb_dom_element_t *el);
-static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical);
+static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical, bool with_border);
 static bool uv_grid_replaced_stretches(lxb_dom_element_t *el, const ReplacedElement *rep, bool vertical);
 
 bool used_value_height_behaves_as_auto(lxb_dom_element_t *el)
@@ -3996,7 +3996,7 @@ CssPx used_value_replaced_row_height_px(lxb_dom_element_t *el, const ReplacedEle
     return uv_content_size(el, true, uv_surround(el, true));
 }
 
-static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical);
+static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical, bool with_border);
 
 bool used_value_replaced_auto_height_ask(lxb_dom_element_t *el, const ReplacedElement *rep)
 {
@@ -4006,7 +4006,7 @@ bool used_value_replaced_auto_height_ask(lxb_dom_element_t *el, const ReplacedEl
          rep->has_height) ||
         !rep->has_ratio)
         return true;
-    return uv_edge_ask(el, false);
+    return uv_edge_ask(el, false, true);
 }
 
 CssPx used_value_replaced_content_based_minimum(lxb_dom_element_t *el, const ReplacedElement *rep, bool vertical)
@@ -5807,7 +5807,7 @@ bool used_value_content_question_run(LayoutQuestion q, LayoutAnswer *a)
 bool used_value_padding_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     DCHECK(el != NULL && out != NULL, "a padding edge's extent was asked for with no element or no answer");
-    if (!uv_edge_ask(el, vertical)) return false;
+    if (!uv_edge_ask(el, vertical, false)) return false;
     *out = used_value_padding_edge_px(el, vertical);
     return true;
 }
@@ -5859,10 +5859,10 @@ static bool uv_cb_width_ask(lxb_dom_element_t *el)
     return uv_grid_item_container(el) != NULL || uv_cb_question_ask(el, false, &a);
 }
 
-/* What `uv_edge_px(el, vertical, …)` reads, asked: the box's used size and its surround on the axis, or for a row
+/* What `uv_edge_px(el, vertical, with_border)` reads, asked: the box's used size and its surround on the axis, or for a row
    group's block-axis edges, which are its §17.5 rule 2 extent, its table's row heights. False ("not yet") when one
    was deferred. */
-static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
+static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical, bool with_border)
 {
     LayoutAnswer a;
     bool bar;
@@ -5874,7 +5874,7 @@ static bool uv_edge_ask(lxb_dom_element_t *el, bool vertical)
         return table_box_table_of_ask(el, &table) && table_heights_question_ask(table, true, &heights);
     }
     return uv_px_question_ask(el, vertical ? UV_PX_HEIGHT + 1u : UV_PX_WIDTH + 1u, &a) &&
-           used_value_surround_ask(el, vertical) && scroll_bar_ask(el, !vertical, &bar);
+           used_value_surround_ask(el, vertical) && (with_border || scroll_bar_ask(el, !vertical, &bar));
 }
 
 bool used_value_declared_margins_ask(lxb_dom_element_t *el, bool vertical, CssPx out[2])
@@ -5968,7 +5968,7 @@ bool used_value_offset_operands_ask(lxb_dom_element_t *el, bool vertical)
     unsigned side;
 
     DCHECK(el != NULL, "a used offset's operands were asked for with no element");
-    if (!uv_edge_ask(el, vertical)) return false;
+    if (!uv_edge_ask(el, vertical, true)) return false;
     /* The two margins on the axis, except a flex item's `auto` one: that is its container's §9.5 or §9.6
        placement (`flex_position_item_margin`), whose operands are these. */
     if (box == UV_BOX_TABLE && uv_table_item_container(el) != NULL) box = UV_BOX_ITEM;
@@ -5984,7 +5984,7 @@ bool used_value_offset_operands_ask(lxb_dom_element_t *el, bool vertical)
 bool used_value_border_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     DCHECK(el != NULL && out != NULL, "a border edge's extent was asked for with no element or no answer");
-    if (!uv_edge_ask(el, vertical)) return false;
+    if (!uv_edge_ask(el, vertical, true)) return false;
     *out = used_value_border_edge_px(el, vertical);
     return true;
 }
@@ -6025,7 +6025,7 @@ bool used_value_table_border_box_ask(TableRef table, bool vertical, CssPx *out)
 bool used_value_margin_edge_ask(lxb_dom_element_t *el, bool vertical, CssPx *out)
 {
     DCHECK(el != NULL && out != NULL, "a margin edge's extent was asked for with no element or no answer");
-    if (!uv_edge_ask(el, vertical) || !used_value_margins_ask(el, vertical)) return false;
+    if (!uv_edge_ask(el, vertical, true) || !used_value_margins_ask(el, vertical)) return false;
     *out = used_value_margin_edge_px(el, vertical);
     return true;
 }

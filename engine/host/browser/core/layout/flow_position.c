@@ -1208,7 +1208,8 @@ bool flow_border_box_origin_ask(lxb_dom_element_t *el, FlowPoint *out)
 
     DCHECK(el != NULL && out != NULL, "a border box's position was asked for with no element or no out");
     /* While its scroll bars are found out a container is at the origin, since they turn on no box around it. */
-    if (sizing_context_tries(lxb_dom_interface_node(el))) {
+    if (!cssom_style_ask(el)) return false;
+    if (scroll_bars_are_tried(el)) {
         *out = (FlowPoint){ css_px(0.0), css_px(0.0) };
         return true;
     }

@@ -22,7 +22,7 @@ static int pl_border(lxb_dom_element_t *el, const char *name, double ratio)
     return pl_round(css_computed_length(el, name).px.px * ratio);
 }
 
-bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const CssPx box[4], ScrollbarSet *out)
+bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, const CssPx box[4], bool on_plane, ScrollbarSet *out)
 {
     JSContext *dctx = document_active_realm_of(doc);
     BoxResizerAxes resizer = { false, false };
@@ -47,10 +47,13 @@ bool paint_layer_scrollbars_ask(lxb_dom_element_t *el, lxb_dom_node_t *doc, cons
     thin = scroll_bars_are_thin(el, doc);
     thickness = scrollbar_theme_thickness(out->ratio, thin);
     /* The rectangle inside the borders, which the bars are at the edges of. */
-    in[0] = pl_round(box[0].px * out->ratio);
-    in[1] = pl_round(box[1].px * out->ratio);
-    in[2] = pl_round((box[0].px + box[2].px) * out->ratio);
-    in[3] = pl_round((box[1].px + box[3].px) * out->ratio);
+    for (int k = 0; k < 2; k++) {
+        const double from = box[k].px * out->ratio;
+
+        out->at[k] = on_plane ? from : floor(from + 0.5);
+        in[k] = 0;
+        in[k + 2] = pl_round(on_plane ? box[k + 2].px * out->ratio : from + box[k + 2].px * out->ratio - out->at[k]);
+    }
     if (el != NULL) {
         in[0] += pl_border(el, "border-left-width", out->ratio);
         in[1] += pl_border(el, "border-top-width", out->ratio);

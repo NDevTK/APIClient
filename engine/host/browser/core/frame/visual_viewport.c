@@ -290,7 +290,6 @@ static int js_vv_extent_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
     JSContext *env;
     lxb_dom_node_t *doc;
     CssPx px = css_px(0.0);
-    char member[64];
     bool done = false;
     int rc;
 
@@ -326,9 +325,9 @@ static int js_vv_extent_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         layout_job_rested(s->job);
         return JS_STEP_YIELD;
     }
-    snprintf(member, sizeof member, "visualViewport.%s", VV_NAME[m]);
-    *presult = viewport_env_value(env, member, idl_member_types("VisualViewport", VV_NAME[m]),
-                                  JS_NewFloat64(ctx, px.px / VISUAL_VIEWPORT_SCALE));
+    px = css_px_scale(px, 1.0 / VISUAL_VIEWPORT_SCALE);
+    *presult = viewport_env_derived(px, VIEWPORT_LENGTH_NUMBER, idl_member_types("VisualViewport", VV_NAME[m]),
+                                    JS_NewFloat64(ctx, px.px));
     return JS_IsException(*presult) ? JS_STEP_ABRUPT : JS_STEP_DONE;
 }
 

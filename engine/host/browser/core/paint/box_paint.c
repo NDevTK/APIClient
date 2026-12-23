@@ -1451,7 +1451,7 @@ static void bp_scroll_bars(BpState *st, lxb_dom_element_t *el)
 
     if (!bp_scrolls(el)) return;
     element_view_bounding_box_served_px(bp_frame(st), el, rect, BP_ASKER);
-    LAYOUT_READ(paint_layer_scrollbars_ask(el, lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), rect, &bars));
+    LAYOUT_READ(paint_layer_scrollbars_ask(el, lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), rect, bp_frame(st) != NULL, &bars));
     if (!bars.bar[0].shown && !bars.bar[1].shown) return;
     for (int k = 0; k < 2; k++) scroll[k] = element_scroll_position(el, k == 1);
     scrollable_area_paint(st->out, &bars, paint_property_tree_state(st->tree, el, CLIP_CHAIN_BOX, BP_ASKER),
@@ -1473,7 +1473,7 @@ static bool bp_scroll_bars_ask(PaintStep step, lxb_dom_element_t *el)
     ScrollbarSet unused;
 
     return (step != PAINT_STEP_CONTEXT_BOX && step != PAINT_STEP_DESCENDANT_BOX) || !bp_scrolls(el) ||
-           paint_layer_scrollbars_ask(el, lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), box, &unused);
+           paint_layer_scrollbars_ask(el, lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), box, false, &unused);
 }
 
 /* CSS 2 §8.1 "Box dimensions"' CONTENT BOX ORIGIN of `el`, in CLIENT COORDINATES — the border box corner

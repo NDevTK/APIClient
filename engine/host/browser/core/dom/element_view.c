@@ -249,14 +249,6 @@ static JSValue ev_length_long(JSContext *ctx, CssPx px)
     return element_view_length_long(ctx, px);
 }
 
-/* A `long` member that reports the VIEWPORT: the modelled geometry as the EXAMPLE of a concolic, minted
-   through viewport.h's one seam and keyed on the element's document — see element_view.h for why these are
-   sources and the scroll positions are not. */
-static JSValue ev_env_long(JSContext *ctx, const EvTarget *t, const char *member, double v)
-{
-    return viewport_env_value(t->dctx, member, idl_member_types("Element", member), ev_long(ctx, v));
-}
-
 /* THE `scrollX`/`scrollY` ATTRIBUTES' OWN ANSWER, which four of the steps below invoke by name, is
    `viewport_window_scroll` — the component that owns the derivation owns the member's "or zero if there is no
    viewport" with it. It was a private static here, and a THIRD caller (CSSOM VIEW §10's `pageX`/`pageY` step 2,
@@ -1306,14 +1298,7 @@ static int js_ev_client_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc,
         METRIC_ADD(client_extent_rests, 1);
         return JS_STEP_YIELD;
     }
-    if (s->viewport) {
-        const char *member = vertical ? "clientHeight" : "clientWidth";
-
-        *presult = viewport_env_value(document_active_realm_of(lxb_dom_interface_node(el->node.owner_document)), member,
-                                      idl_member_types("Element", member), ev_long(ctx, floor(px.px + 0.5)));
-    } else {
-        *presult = ev_length_long(ctx, px);
-    }
+    *presult = ev_length_long(ctx, px);
     return JS_STEP_DONE;
 }
 
@@ -2271,13 +2256,7 @@ static int js_ev_view_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
                                : scrolling_area_element_ask(el, vertical, &extent);
         layout_job_drive_end(&d);
         rest_unit_end();
-        if (done && !s->viewport) *presult = ev_length_long(ctx, extent);
-        else if (done) {
-            /* The viewport's area is a real length, as the element arm's is, and crosses its `long` by the same
-               nearest-integer conversion (element_view_length_long); it is non-negative, so the tie-break is unreachable. */
-            ev_target(hdr->this_val, &t);
-            *presult = ev_env_long(ctx, &t, vertical ? "scrollHeight" : "scrollWidth", floor(extent.px + 0.5));
-        }
+        if (done) *presult = ev_length_long(ctx, extent);
         layout_job_leave(s->job);
         if (layout_job_declined(s->job)) {
             rc = layout_job_fork(ctx, hdr, s->job);

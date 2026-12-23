@@ -359,7 +359,7 @@ static bool ptr_is_observable(JSContext *ctx, PointerState *s)
 
     if (boundary_event_due(ctx, MOUSE_POINTER_OVER, s->target) || boundary_event_due(ctx, MOUSE_POINTER_MOUSE_OVER, s->target) ||
         !ptr_slot_is(ctx, MOUSE_POINTER_HOVER, s->target) ||
-        selection_controller_selecting(ctx) || element_resize_running(ctx) || scrollbar_press_dragging(ctx) ||
+        selection_controller_selecting(ctx) || element_resize_running(ctx) || scrollbar_press_holding(ctx) ||
         (s->act.buttons == 0 && (mouse_pointer_pressed(ctx) || mouse_pointer_fact(ctx, MOUSE_POINTER_PREVENTED))))
         return true;
     pending = mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
@@ -524,7 +524,7 @@ again:
             JSValue pending = kind == ENGINE_POINTER_LEAVE || (kind == ENGINE_POINTER_MOVE && s->act.buttons == 0)
                                   ? JS_NULL : mouse_pointer_get(ctx, MOUSE_POINTER_PENDING);
 
-            if (kind == ENGINE_POINTER_MOVE && s->act.buttons != 0 && scrollbar_press_dragging(ctx)) {
+            if ((kind == ENGINE_POINTER_RELEASE || (kind == ENGINE_POINTER_MOVE && s->act.buttons != 0)) && scrollbar_press_holding(ctx)) {
                 JS_FreeValue(ctx, pending);
                 pending = scrollbar_press_target(ctx);
             }
@@ -567,7 +567,7 @@ again:
             JS_FreeValue(ctx, in);
             return r;
         }
-        if (kind == ENGINE_POINTER_MOVE && scrollbar_press_dragging(ctx)) {
+        if (kind == ENGINE_POINTER_MOVE && scrollbar_press_holding(ctx)) {
             JS_FreeValue(ctx, in);
             r = scrollbar_press_move_run(ctx, &s->hdr, &s->bar, &s->act);
             return r ? r : JS_STEP_DONE;
@@ -845,7 +845,7 @@ again:
     DCHECK(s->hdr.stage == PTR_CURSOR, "a pointer act resumed at a stage PTR_STAGES does not name");
     JS_FreeValue(ctx, in);
     /* A corner being dragged keeps the cursor it was taken with. */
-    if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE || element_resize_running(ctx) || scrollbar_press_dragging(ctx))
+    if (s->listener || s->recorded || kind == ENGINE_POINTER_LEAVE || element_resize_running(ctx) || scrollbar_press_holding(ctx))
         return JS_STEP_DONE;
     r = pointer_cursor_run(ctx, &s->hdr, &s->cursor, s->target, s->act.client_x, s->act.client_y,
                            s->act.buttons != 0 && selection_controller_selecting(ctx));
