@@ -97,18 +97,22 @@ static CssPx cp_metric(void *ctx, CssFontMetric which)
         root = lxb_dom_document_element(lxb_dom_interface_node(el)->owner_document);
     if (root != NULL && root != pseudo_element_restyled_of(el)) el = root;
     if (css_computed_style_deriving(el, CSS_PROPERTY_FONT_SIZE) ||
+        css_computed_style_deriving(d->el, CSS_PROPERTY_ZOOM) ||
         (lh && css_computed_style_deriving(el, CSS_PROPERTY_LINE_HEIGHT))) {
         d->cyclic = true;
         return css_px(0.0);
     }
-    return d->font.resolve(d->font.ctx, which);
+    /* A registered length is unscaled: the property that substitutes it scales it. */
+    return css_unscaled_px(d->el, d->font.resolve(d->font.ctx, which));
 }
 
 static bool cp_container(void *ctx, CssContainerAxis which, bool *vertical, CssPx *out)
 {
     CpDeriving *d = ctx;
 
-    return d->font.container(d->font.ctx, which, vertical, out);
+    if (!d->font.container(d->font.ctx, which, vertical, out)) return false;
+    *out = css_unscaled_px(d->el, *out);
+    return true;
 }
 
 /* The dimension or number `text` in its type's canonical unit, which its production `want` names. */
@@ -134,7 +138,7 @@ static char *cp_part(void *ud, const char *type, const char *span, size_t len)
 {
     CpDeriving *d = ud;
     JSContext *realm = document_realm_of(lxb_dom_interface_node(lxb_dom_interface_node(d->el)->owner_document));
-    CssFontMetrics font = { cp_metric, d, cp_container };
+    CssFontMetrics font = { cp_metric, d, cp_container, 1.0 };
     char *text = cp_copy(span, len), *out = NULL;
     CssLength length;
 
