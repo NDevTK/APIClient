@@ -57,6 +57,8 @@ typedef struct {
     CssPx floor;                        /* the box's own extent the area cannot be below */
     bool  vertical, ending_at_hi, viewport;
     bool  pads;                         /* the root is a scroll container, whose padding follows its content */
+    lxb_dom_element_t *clip_of;         /* the last containing block a clip was looked for from, and whether one was found */
+    bool  clip;
     bool  overflow;                     /* the walk is for one edge of the root and all that reaches out of it */
 } ScrollingAreaWalk;
 
