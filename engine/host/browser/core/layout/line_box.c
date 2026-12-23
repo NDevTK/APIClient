@@ -4289,13 +4289,14 @@ bool line_box_text_fragments_ask(const lxb_dom_node_t *text, uint32_t start, uin
                     else ci = j + 1;
                     continue;
                 }
-                /* A partly covered code unit pair is covered whole: CSSOM View §9's "the full typographic
-                   character unit must be included". */
+                /* A partly covered code unit pair is covered whole, as a grapheme cluster is below: CSSOM View §9's "the
+                   full typographic character unit must be included". */
                 if (off >= end || off + len <= start) continue;
                 if (lo == SIZE_MAX) lo = j;
                 hi = j + 1;
             }
             if (lo == SIZE_MAX) continue;
+            text_run_measure_item_unit(&f->m, &lo, &hi);
             frags = layout_job_scratch_realloc(frags, (nf + 1) * sizeof *frags);
             CHECK(frags != NULL, "out of memory reporting CSSOM View §9's text rectangles");
             frags[nf++] = lb_text_fragment(f, style, &ctx, b, facts, i, lo, hi,

@@ -878,12 +878,18 @@ static void tr_end_close(const TextRunMeasure *m, TextRunLineEnd *e)
     e->pend_lo = e->end;
 }
 
-/* Character `i` joins the open run, or opens one in another item run. A preserved tab is in no shape run, so
-   every advance before it is settled and its tab stop is measured from where it begins. */
+/* Character `i` joins the open run, or opens one in another item run. A preserved tab is an item run of its own, whose tab
+   stop is measured from where the snapped run before it ends. */
 static void tr_end_add_char(const TextRunMeasure *m, TextRunLineEnd *e, size_t i)
 {
     const TextRunItem *c = tr_char_at(m, i);
 
+    if (c->cp == 0x0009) {
+        tr_end_close(m, e);
+        css_px_sum_add(&e->closed, tr_snapped_width(tr_tab_advance(c->style, css_px_sum_value(&e->closed))));
+        e->pend_lo = e->end = i + 1;
+        return;
+    }
     if (e->run_seg != c->seg) {
         tr_end_close(m, e);
         e->run_seg = c->seg;
@@ -891,15 +897,6 @@ static void tr_end_add_char(const TextRunMeasure *m, TextRunLineEnd *e, size_t i
     }
     DCHECKF(e->end == i, "item %zu joined a shaping run that ends at item %zu, so a character between them is "
             "on the line and in no run", i, e->end);
-    if (c->cp == 0x0009) {
-        tr_end_settle(m, e, i);
-        DCHECKF(e->pend_lo == i, "a tab at item %zu follows an unsettled advance at item %zu, but no shape run "
-                "holds a tab, so the run before it ended", i, e->pend_lo);
-        css_px_sum_add(&e->run, tr_tab_advance(c->style, css_px_add(css_px_sum_value(&e->closed),
-                                                                   css_px_sum_value(&e->run))));
-        e->pend_lo = e->end = i + 1;
-        return;
-    }
     e->end = i + 1;
     tr_end_settle(m, e, i + 1);
 }
@@ -1073,7 +1070,7 @@ static CssPx tr_line_prefix_of(const TextRunMeasure *m, const TextRunLineSum *s,
 
     if (upto > keep_hi) return *raw = tr_end_size(m, &s->hung, hi);
     *raw = tr_end_offset(m, &s->sum, hi);
-    continues = upto < keep_hi && m->items[upto].kind == TEXT_RUN_ITEM_CHAR &&
+    continues = upto < keep_hi && m->items[upto].kind == TEXT_RUN_ITEM_CHAR && m->items[upto].cp != 0x0009 &&
                 m->items[upto].seg == s->sum.run_seg;
     return continues ? *raw : tr_end_size(m, &s->sum, hi);
 }
@@ -1326,7 +1323,11 @@ static void tr_style_tailor_at(TextRunMeasure *m, size_t i)
     size_t left = m->item_of_cp[i - 1], right = m->item_of_cp[i];
     const TextRunItem *l = &m->items[left], *r = &m->items[right];
 
-    if (l->kind != TEXT_RUN_ITEM_CHAR || r->kind != TEXT_RUN_ITEM_CHAR) return;
+    if (l->kind != TEXT_RUN_ITEM_CHAR) return;
+    if (r->kind != TEXT_RUN_ITEM_CHAR) {
+        if (m->actions[i] == LINE_BREAK_OPPORTUNITY && l->cp == 0x00AD && l->breaks.soft_hyphens) tr_add_hyphen(m, left);
+        return;
+    }
     m->actions[i] = line_break_tailor(&l->breaks, m->cps, m->ncps, i, m->actions[i]);
     if (m->actions[i] == LINE_BREAK_MANDATORY) return;
     if (!tr_begins_cluster(m, right)) {
@@ -1465,8 +1466,8 @@ static void tr_bidi_paragraph_step(TextRunMeasure *m)
 }
 
 /* Item `i`'s item run and shape run, given its code point `k`'s script and level. A character continues the
-   previous item's item run when that is a character of the same element, script and level, and its shape run
-   when it also has the same face, drawn alike (Blink's font run is one SimpleFontData), in the same case run of
+   previous item's item run when that is a character of the same element and level, and its shape run when it also
+   has the same script and face, drawn alike (Blink's font run is one SimpleFontData), in the same case run of
    `font-variant-caps`, and neither is a tab. */
 static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
 {
@@ -1476,13 +1477,13 @@ static void tr_form_runs_at(TextRunMeasure *m, size_t i, size_t k)
     bool joins, has_upper = false;
     CssKeyword caps;
 
-    if (p != NULL && p->style == c->style && m->scripts[k - 1] == m->scripts[k] && m->levels[k - 1] == m->levels[k])
+    if (p != NULL && p->style == c->style && m->levels[k - 1] == m->levels[k])
         c->seg = p->seg;
     else
         c->seg = m->nsegs++;
     if (c->cp == 0x0009) return;
-    joins = p != NULL && p->cp != 0x0009 && p->seg == c->seg && p->face == c->face &&
-            p->synthetic_bold == c->synthetic_bold;
+    joins = p != NULL && p->cp != 0x0009 && p->seg == c->seg && m->scripts[k - 1] == m->scripts[k] &&
+            p->face == c->face && p->synthetic_bold == c->synthetic_bold;
     caps = css_computed_keyword(c->style, "font-variant-caps");
     if (caps != CSS_KEYWORD_NORMAL) {
         has_upper = small_caps_has_upper(c->cp, joins && m->shapes[p->shape].has_upper);
@@ -2427,6 +2428,24 @@ static bool tr_edge_closes(const TextRunMeasure *m, size_t i)
     return el == NULL;
 }
 
+/* [UAX29] GB9's character that ends no grapheme cluster before it. */
+static bool tr_extends_cluster(const TextRunItem *it)
+{
+    return it->kind == TEXT_RUN_ITEM_CHAR && u_hasBinaryProperty((UChar32)it->cp, UCHAR_GRAPHEME_EXTEND);
+}
+
+void text_run_measure_item_unit(const TextRunMeasure *m, size_t *lo, size_t *hi)
+{
+    const lxb_dom_node_t *src = m->items[*lo].src;
+
+    DCHECK(*lo < *hi && *hi <= m->count, "a typographic character unit was asked for of no item");
+    while (*lo > 0 && tr_extends_cluster(&m->items[*lo]) && m->items[*lo - 1].kind == TEXT_RUN_ITEM_CHAR &&
+           m->items[*lo - 1].src == src)
+        --*lo;
+    src = m->items[*hi - 1].src;
+    while (*hi < m->count && tr_extends_cluster(&m->items[*hi]) && m->items[*hi].src == src) ++*hi;
+}
+
 /* The opportunities beside item `i`, an atomic inline or the character that begins a grapheme cluster. The collapsible spaces
    css-text-4 §4.1.2 removes from the line's beginning have none. */
 static JustificationOpportunity tr_justify_item(TextRunJustifyWalk *w, const TextRunMeasure *m, size_t i)
@@ -2437,7 +2456,7 @@ static JustificationOpportunity tr_justify_item(TextRunJustifyWalk *w, const Tex
     if (it->kind != TEXT_RUN_ITEM_CHAR && it->kind != TEXT_RUN_ITEM_ATOMIC) return none;
     if (!w->content && !tr_item_is_kept(it)) return none;
     w->content = true;
-    if (it->kind == TEXT_RUN_ITEM_CHAR && u_hasBinaryProperty((UChar32)it->cp, UCHAR_GRAPHEME_EXTEND)) return none;
+    if (tr_extends_cluster(it)) return none;
     if (it->style != w->of) {
         w->of = it->style;
         w->method = css_computed_keyword(it->style, "text-justify");
