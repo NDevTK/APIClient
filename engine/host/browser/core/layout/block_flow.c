@@ -1645,7 +1645,7 @@ static size_t bf_wrapper_boxes(lxb_dom_element_t *table, lxb_dom_element_t ***ou
 
 /* The table box's contribution to its wrapper's stack: §17.4 gives it the initial `margin-*` ("the computed
    values of properties … 'margin-*' … on the table element are used on the table wrapper box and not the table
-   box"), so its runs are zero margins that still collapse with an adjoining caption's, and its height is its
+   box"), so its runs are zero margins, and its height is its
    border edge (CSS 2.1 §17.5.3 "Table height algorithms" through core/layout/used_value.h). */
 static BfBox bf_table_box(lxb_dom_element_t *table)
 {
@@ -2633,6 +2633,10 @@ static bool bf_layout(lxb_dom_element_t *el, BfBaseline pass, BfBox *result)
         anon_run.end = w.brk;
         if (wrapper) {
             if (w.wi == wn) break;
+            /* Chrome 159.0.8154.112 places the captions and the table box apart, no margin of theirs collapsing: two
+               captions with 7px and 5px between them stand 12px apart. */
+            w.pos = css_px_add(w.pos, bf_run_value(w.run));
+            w.run = bf_run_empty();
             ce = wl[w.wi];
             if (ce != NULL && held) bf_entry_write(el, ce, &w, &entry, has_frame, frame_top, &pre);
             if (ce == NULL) {
@@ -4199,14 +4203,11 @@ CssPx block_flow_table_wrapper_height(lxb_dom_element_t *table)
     return h;
 }
 
-/* One side's captions as the wrapper's stack places them, in document order between the table box's zero
-   margins and the wrapper's edge: each caption's border box and the collapsed margins between neighbours,
-   including the outermost, which stays inside the wrapper because it establishes a block formatting context
-   (css-tables-3 §3.11). Fills `*out` and answers true, or answers
+/* One side's captions as the wrapper's stack places them: each caption's border box and its margins, which collapse with
+   nothing (bf_stack_ask). Fills `*out` and answers true, or answers
    false ("not yet") when a caption's box deferred. */
 static bool bf_caption_side_extent(lxb_dom_element_t *const *caps, size_t n, CssPx *out)
 {
-    BfRun run = bf_run_of(css_px(0.0));
     CssPx pos = css_px(0.0);
     size_t i;
 
@@ -4214,15 +4215,10 @@ static bool bf_caption_side_extent(lxb_dom_element_t *const *caps, size_t n, Css
         BfBox b;
 
         if (!bf_box(caps[i], BF_BASELINE_NONE, &b)) return false;
-        run = bf_run_merge(run, b.top);
-        if (b.collapse_through) {
-            run = bf_run_merge(run, b.bottom);
-            continue;
-        }
-        pos = css_px_add(css_px_add(pos, bf_run_value(run)), b.border_h);
-        run = b.bottom;
+        DCHECK(!b.collapse_through, "a caption, whose box is a block formatting context, collapsed through");
+        pos = css_px_add(css_px_add(css_px_add(pos, bf_run_value(b.top)), b.border_h), bf_run_value(b.bottom));
     }
-    *out = css_px_add(pos, bf_run_value(run));
+    *out = pos;
     return true;
 }
 
@@ -4249,6 +4245,24 @@ void block_flow_table_caption_extents(lxb_dom_element_t *table, CssPx *above, Cs
 {
 
     LAYOUT_READ(block_flow_table_caption_extents_ask(table, above, below));
+}
+
+bool block_flow_table_captions_height_ask(lxb_dom_element_t *el, CssPx *out)
+{
+    CssPx above = css_px(0.0), below = css_px(0.0);
+
+    if (table_wrapper_generates(css_computed_display(el)) && !block_flow_table_caption_extents_ask(el, &above, &below))
+        return false;
+    *out = css_px_add(above, below);
+    return true;
+}
+
+CssPx block_flow_table_captions_height(lxb_dom_element_t *el)
+{
+    CssPx h;
+
+    LAYOUT_READ(block_flow_table_captions_height_ask(el, &h));
+    return h;
 }
 
 size_t block_flow_anonymous_boxes(lxb_dom_element_t *el, BlockFlowAnonBox **out)

@@ -76,6 +76,7 @@
 #include "core/layout/flow_position.h"
 #include "core/layout/generated_content.h"
 #include "core/layout/layout_theme.h"
+#include "core/layout/block_flow.h"
 #include "core/layout/used_value.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 #include "solver/reclaim.h"
@@ -5237,6 +5238,8 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
             if (css_resolved_origin(ctx, el, name, &out)) return out;
             break;
         }
+        if (strcmp(name, "height") == 0)
+            return css_resolved_px(ctx, css_px_add(used_value_px(el, name), block_flow_table_captions_height(el)));
         return css_resolved_px(ctx, used_value_px(el, name));
     case CSS_RESOLVED_USED_IF_POSITIONED:
         /* "If the property applies to a positioned element and the resolved value of the display property is
@@ -5436,7 +5439,8 @@ static bool css_resolved_longhand_ask(lxb_dom_element_t *el, const char *name)
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
         if (strcmp(name, "transform-origin") == 0) return css_transform_origin_used_ask(el);
         if (strcmp(name, "perspective-origin") == 0) return css_perspective_origin_used_ask(el);
-        return used_value_px_ask(el, name, &px);
+        return used_value_px_ask(el, name, &px) &&
+               (strcmp(name, "height") != 0 || block_flow_table_captions_height_ask(el, &px));
     case CSS_RESOLVED_USED_IF_POSITIONED:
         if (!resolved_display_generates_a_box_ask(el)) return false;
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) return true;
