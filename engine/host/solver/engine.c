@@ -10176,6 +10176,14 @@ static int engine_orphan_seed(JSContext *ctx, Flow *f) {
                                    "resumes the take before any rung (engine_orphan_take_resume)");
     DCHECK(f->row & (FLOW_ROW_FRESH | FLOW_ROW_PAST), "a body to drive was asked by a world that is no drive row");
     if (!g_sess_forking) return 0;
+    /* A claimant handed its body at the body's birth (a seated search's) finds it at no take: the row's replay is the
+       drive where the record's next slot is that take. */
+    if (f->orphan_want && !JS_IsUndefined(f->orphan_claim_fn) &&
+        decide_arrival_recorded(ORPHAN_SEED_WHY, orphan_member_key(f->orphan_chain[f->orphan_claim_at],
+                                                                   f->orphan_chain_doc[f->orphan_claim_at])) == 1) {
+        f->row = 0;
+        return engine_orphan_resume(ctx, f, ORPHAN_CALL_AT_TAKE);
+    }
     /* A row's fresh bodies first, then every one its world reaches. */
     if (f->row & FLOW_ROW_FRESH) {
         OrphanTake t = { JS_UNDEFINED, -1, 0, 0 };
@@ -11674,6 +11682,13 @@ static int engine_drive_row_step(JSContext *ctx, Flow *f, bool take_ended) {
     if (f->row & (FLOW_ROW_ACTS | FLOW_ROW_FRESH | FLOW_ROW_PAST)) {
         flow_row_rank(f);
         g_step_unit = STEP_UNIT_DRIVE_ROW;
+        return 0;
+    }
+    /* A replayed row whose record's take or act was not met here: the call leaves the path, as where a path has nothing
+       left to run. */
+    if (f->orphan_want && !JS_IsUndefined(f->orphan_claim_fn)) {
+        f->row = 0;
+        engine_orphan_seed_stand(f, engine_orphan_resume(ctx, f, ORPHAN_CALL_OFF_RECORD));
         return 0;
     }
     if (f->row & FLOW_ROW_ENDS) {   /* the flow that became it has only to finish */
