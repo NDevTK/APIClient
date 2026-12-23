@@ -51,7 +51,8 @@ void close_watcher_destroy(JSContext *wctx, JSValueConst watcher);
 /* Whether the watcher is active: some group of the manager contains it. */
 bool close_watcher_is_active(JSContext *wctx, JSValueConst watcher);
 
-/* Whether process close watchers would change anything now: there is a group, or an allowance above 1. */
+/* Whether process close watchers would do anything now: the last group has an enabled watcher, or the allowance is above
+   1. A group whose watchers are all disabled (a dialog that takes no close request) is walked to no effect. */
 bool close_watcher_manager_acts(JSContext *wctx);
 /* Whether the manager is as it was built: no group, an allowance of 1, and a new group allowed. */
 bool close_watcher_manager_initial(JSContext *wctx);
