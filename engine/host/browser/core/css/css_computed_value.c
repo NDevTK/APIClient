@@ -342,16 +342,14 @@ static char *css_cv_specified(lxb_dom_element_t *el, const char *name)
    The next diff keeps lexbor's typed declaration beside the text for a registry-typed property and has
    css_computed_length read it, the first reader of many. Its absence shows as a computed or used value that
    differs from the declared one where only re-serializing the declaration changes it. */
-static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
+static char *cv_substituted(lxb_dom_element_t *el, const char *name, char *cascaded)
 {
-    char *cascaded = cssom_cascaded_value(el, name);
     char *shorthand = NULL;
     const char *original = NULL;
     char *sub, *out;
     bool physical;
 
-    DCHECK(name != NULL, "css-variables-1 §3's substitution step was asked for no property");
-    if (cascaded == NULL) return NULL;
+    DCHECK(name != NULL && cascaded != NULL, "css-variables-1 §3's substitution step was asked for no property or no value");
 
     /* css-values-5 "Appendix A: Arbitrary Substitution Functions" / "Substitution in Shorthand Properties" —
        AN APPENDIX, so the titles are the citation and no § is written beside them. THE SECOND HALF OF THE
@@ -419,6 +417,36 @@ static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
     }
     free(sub);
     return out != NULL ? out : css_cv_strdup("unset");
+}
+
+/* `name`'s cascaded value with its substitution functions replaced, NULL where the cascade has none. OWNED. A value that
+   becomes one roll-back keyword (WordPress writes `display: var(--x,revert-layer)`) rolls its own declaration back, and the
+   next to win is substituted in turn; each round takes a declaration out, so there are no more rounds than declarations.
+   Named residual. Not covered: cssom_cascaded_base and cssom_author_declares, which answer for the declaration that won
+   before the roll-back. Next diff builds: both read from css_cascaded_style_rolled_back's cascade. Absence shows as: a
+   relative URL a rolled-back declaration uncovers resolving against the other sheet's address. */
+static char *css_cv_cascaded(lxb_dom_element_t *el, const char *name)
+{
+    char *cascaded = cssom_cascaded_value(el, name), *out = NULL;
+    CssRollback *replaced = NULL;
+    unsigned n = 0;
+
+    while (cascaded != NULL) {
+        const bool substitutes = css_var_references(cascaded) || css_pending_is(cascaded);
+        CssRollback rollback;
+
+        out = cv_substituted(el, name, cascaded);
+        rollback = substitutes ? css_rollback_keyword(cv_trimmed(out)) : CSS_ROLLBACK_NONE;
+        if (rollback == CSS_ROLLBACK_NONE) break;
+        free(out);
+        out = NULL;
+        replaced = lexbor_realloc(replaced, (n + 1) * sizeof *replaced);
+        CHECK(replaced != NULL, "css: OOM listing the roll-backs a property's substitutions made");
+        replaced[n++] = rollback;
+        cascaded = cssom_cascaded_rolled_back(el, name, replaced, n);
+    }
+    free(replaced);
+    return out;
 }
 
 /* ---- CSS Display §2.7 and §2.8's computed value ----------------------------------------------------------- */
@@ -1833,12 +1861,18 @@ static char *computed_font_weight(lxb_dom_element_t *el, char *spec)
     if (css_cv_is(spec, "normal")) { free(spec); return css_length_serialize_number(400.0, ""); }
     if (css_cv_is(spec, "bold")) { free(spec); return css_length_serialize_number(700.0, ""); }
     if (!bolder && !lighter) {
-        if (strchr(spec, '(') != NULL)
-            DFAILF("`font-weight: %s`: css-values-4 §10 admits a math function for §2.2's <number [1,1000]>, "
-                   "and this computed value evaluates none; build it through core/css/css_math.h", spec);
-        out = strtod(spec, &end);
-        DCHECK(end != spec && *end == '\0', "a cascaded font-weight is neither a keyword nor a number, and the "
-                                            "property's grammar admits nothing else");
+        if (strchr(spec, '(') != NULL) {
+            CssComputedFont slot;
+            CssFontMetrics font = css_computed_font_metrics(&slot, el, "font-weight");
+
+            /* §2.2's `<number [1,1000]>` as a math function, whose result is clamped to the range. */
+            if (!css_length_math_number(css_cv_realm(el), &font, spec, &out)) out = 400.0;
+            out = out > 1000.0 ? 1000.0 : out > 1.0 ? out : 1.0;
+        } else {
+            out = strtod(spec, &end);
+            DCHECK(end != spec && *end == '\0', "a cascaded font-weight is neither a keyword nor a number, and the "
+                                                "property's grammar admits nothing else");
+        }
         free(spec);
         /* css-fonts-4 §2.2 computes "a number"; Chrome 155 holds it in quarters, truncated (549.4 and 549.3
            compute to 549.25, 549.9 to 549.75, 400.125 to 400; css6-chrome/fs-chrome155.txt, paint6-chrome's
@@ -1863,13 +1897,19 @@ static char *computed_font_weight(lxb_dom_element_t *el, char *spec)
 /* css-fonts-4 §2.3 "Font width: the font-width property" (`font-stretch` is its legacy name alias):
    `Computed value: a percentage`, each keyword mapped by that section's table. css-fonts-4 §5.2 "Matching
    font styles" narrows a family's faces by it. */
-static char *computed_font_stretch(char *spec)
+static char *computed_font_stretch(lxb_dom_element_t *el, char *spec)
 {
     CssFontRange r;
 
-    if (!css_font_face_width(spec, &r) || r.lo != r.hi)
-        DFAILF("`font-stretch: %s`: css-values-4 §10 admits a math function for §2.3's <percentage [0,∞]>, "
-               "and this computed value evaluates none; build it through core/css/css_math.h", spec);
+    if (strchr(spec, '(') != NULL) {
+        CssComputedFont slot;
+        CssFontMetrics font = css_computed_font_metrics(&slot, el, "font-stretch");
+
+        /* §2.3's `<percentage [0,∞]>` as a math function. */
+        r.lo = r.hi = css_length_math_number(css_cv_realm(el), &font, spec, &r.lo) && r.lo > 0.0 ? r.lo * 100.0 : 0.0;
+    } else if (!css_font_face_width(spec, &r) || r.lo != r.hi) {
+        DFAILF("`font-stretch: %s` is one width of css-fonts-4 §2.3's by its grammar and none to its reader", spec);
+    }
     free(spec);
     return css_length_serialize_number(r.lo, "%");
 }
@@ -2223,15 +2263,21 @@ static bool cv_line_height_of(lxb_dom_element_t *el, char *spec, CssLineHeight *
        the way to turn one production into the other silently: §5.1's `Value:` line is
        `<length-percentage [0,∞]>`, and `line-height: 120%` is the commonest declaration this property has. */
     if (!css_length_is_length_percentage(spec)) {
-        bool number_math = css_math_matches(spec, strlen(spec), LXB_CSS_MATH_PRODUCTION_NUMBER);
+        const bool number = css_math_matches(spec, strlen(spec), LXB_CSS_MATH_PRODUCTION_NUMBER);
+        CssComputedFont slot;
+        CssFontMetrics font;
 
+        /* §5.1's `<number [0,∞]>` as a math function, whose result css-values-4 §10.12 "Range Checking" clamps. */
+        if (number) {
+            font = css_computed_font_metrics(&slot, el, "line-height");
+            if (css_length_math_number(css_cv_realm(el), &font, spec, &out->number)) {
+                out->number = out->number > 0.0 ? out->number : 0.0;
+                out->kind = CSS_LINE_HEIGHT_NUMBER;
+                free(spec);
+                return true;
+            }
+        }
         free(spec);
-        /* A math function of type `<number>` is in §5.1's grammar through `<number [0,∞]>`. */
-        if (number_math)
-            DFAIL("a `line-height` is a math function whose css-values-4 §10.9 \"Type Checking\" type is "
-                  "`<number>`, such as `calc(2 * 1.5)`, which css-inline-3 §5.1 admits through `<number [0,∞]>`. "
-                  "core/css/css_math.h evaluates a math function only to a length; BUILD the `<number>` "
-                  "evaluation beside it, and this arm becomes the number arm above");
         return false;
     }
     if (!computed_length(el, "line-height", spec, &len)) return false;
@@ -2305,6 +2351,17 @@ static bool cv_tab_size_of(lxb_dom_element_t *el, char *spec, CssTabSize *out)
         out->is_number = true;
         /* §4.2: "Negative values are not allowed." */
         return out->number >= 0.0;
+    }
+    if (css_math_is_lone_function(spec, strlen(spec))) {
+        CssComputedFont slot;
+        CssFontMetrics font = css_computed_font_metrics(&slot, el, "tab-size");
+
+        if (css_length_math_number(css_cv_realm(el), &font, spec, &out->number)) {
+            free(spec);
+            out->is_number = true;
+            out->number = out->number > 0.0 ? out->number : 0.0;
+            return true;
+        }
     }
     if (!css_length_is_length(spec)) { free(spec); return false; }
     if (!computed_length(el, "tab-size", spec, &len)) return false;
@@ -4008,7 +4065,7 @@ static char *css_cv_computed(lxb_dom_element_t *el, CssPropertyId id)
     case CSS_PROPERTY_FONT_WEIGHT:
         return computed_font_weight(el, spec);
     case CSS_PROPERTY_FONT_STRETCH:
-        return computed_font_stretch(spec);
+        return computed_font_stretch(el, spec);
     /* css-lists-3 §3.3's row leaves here by NAME rather than through the as-specified assert below, which
        would fire with a true message about the wrong thing: §3.3's `Computed value:` line is "the keyword
        noneor the computed <image>" (the draft's own bytes), and only two of its three arms are the specified

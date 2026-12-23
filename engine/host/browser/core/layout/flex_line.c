@@ -404,6 +404,11 @@ static CssPx fl_flex_base_size(lxb_dom_element_t *el, CssPx inner_main, CssPx su
             return measured.max_content;
         }
     }
+    /* css-flexbox-1 §7.2.3: "if that containing block's size is indefinite, the used value for flex-basis is content", as a
+       `column` container's of automatic height is, though its lines are filled at the size its items gave it. */
+    if (vertical && (basis.kind == CSS_LENGTH_PERCENTAGE || basis.kind == CSS_LENGTH_CALCULATED) &&
+        !used_value_containing_block_height(el, &v))
+        return measured.max_content;
     if (fl_declared_main_px(el, inner_main, "flex-basis", CSS_KEYWORD_AUTO, vertical, &v)) return v;
     return measured.max_content;
 }

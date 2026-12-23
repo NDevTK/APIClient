@@ -186,8 +186,8 @@ pub(crate) fn engine() -> Engine {
 }
 
 /// The compiler of the engine module: `runtime_config` for every machine of this host's platform, never for the CPU it
-/// runs on, so one compiled module serves them all: on x86-64 one with SSE3, which every such CPU sold since 2005 has,
-/// and on AArch64 one with no extension. The engine process that loads the module checks its CPU against it
+/// runs on, so one compiled module serves them all: on x86-64 one with SSE4.2 and POPCNT, which Windows 11 24H2
+/// asks for (the engine's bit sets are counted at every style lookup), and on AArch64 one with no extension. The engine process that loads the module checks its CPU against it
 /// (Module::deserialize).
 pub(crate) fn compiler() -> Engine {
     let mut config = runtime_config();
@@ -195,9 +195,11 @@ pub(crate) fn compiler() -> Engine {
         .target(env!("APICLIENT_TARGET"))
         .unwrap_or_else(|e| panic!("Cranelift does not compile for this host's platform: {e:?}"));
     #[cfg(target_arch = "x86_64")]
-    // SAFETY: it states a CPU feature, which the process that loads the module checks its CPU has.
+    // SAFETY: each states a CPU feature, which the process that loads the module checks its CPU has.
     unsafe {
-        config.cranelift_flag_enable("has_sse3");
+        for feature in ["has_sse3", "has_ssse3", "has_sse41", "has_sse42", "has_popcnt"] {
+            config.cranelift_flag_enable(feature);
+        }
     }
     Engine::new(&config).unwrap_or_else(|e| panic!("wasmtime refused its configuration: {e:?}"))
 }
