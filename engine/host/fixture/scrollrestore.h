@@ -1,17 +1,15 @@
-/* THE SCROLL RESTORATION DOCUMENTS: HTML §7.4.6.5 "Persisted history entry state" over a same-document
-   traversal. One of test_forced.c's exploring documents each (its TF_DOCS table).
-   `scrollrestore` scrolls the viewport to 400, pushes an entry, scrolls to 900 and goes back. The text saves
-   persisted state only in §7.4.6.1's activate history entry, to the outgoing active entry: going back saves 900
-   into the pushed entry, and the first entry, left by `pushState` rather than by an activation, holds no scroll
-   position data, so nothing is restored and the row reads r1=900. Chrome 155.0.8059.84 reads 400 after
-   `popstate`, a save at push time the text has no step for (docs/claude-record.md).
-   `scrollclamp` saves 1500, then shrinks the document to fit the viewport before going back: the restored 1500
-   lies outside the document's scrolling area now, and Chrome 155.0.8059.84 lands at 0 (r2=0).
-   Under the text neither of those two restores anything: each goes back to an entry no activation saved.
-   `scrollfwd` restores. It goes back (saving 900 into the pushed entry), scrolls to 200 in that popstate and goes
-   forward: forward saves 200 into the first entry and, after the second popstate (p=200), restores the pushed
-   entry's 900 (r3=900). `scrollfwdclamp` is the same with the document shrunk to 100px inside the second popstate,
-   so the restore, measured after it, clamps 900 into an empty scrolling area (r4=0) while p is still 200.
+/* The scroll restoration documents: HTML §7.4.6.5 "Persisted history entry state" over a same-document traversal, as
+   Chrome 159.0.8154.112 reads each of them. One of test_forced.c's exploring documents each (its TF_DOCS table).
+   Chrome keeps the outgoing entry's position at a push as well, a step the text lacks: HTML §7.4.6.1 saves persisted
+   state in activate history entry alone, which `pushState` does not reach.
+   `scrollrestore` scrolls to 400, pushes an entry, scrolls to 900 and goes back: the first entry holds the 400 of the
+   push, which is restored after popstate (r1=400; the text restores nothing and leaves 900).
+   `scrollclamp` pushes at 1500 and shrinks the document before going back: the kept 1500 lies outside the document's
+   scrolling area, and it lands at 0 (r2=0).
+   `scrollfwd` goes back from 900, scrolls to 200 in that popstate and asks to go forward. Step 6.4.4 of §7.4.6.2
+   restores the first entry's 400 after that popstate, over the 200, so the second popstate reads 400 (p=400; 200 under
+   the text, whose first entry holds nothing). Then the pushed entry's 900 is restored (r3=900). `scrollfwdclamp` shrinks
+   the document to 100px inside the second popstate, so the 900 clamps into an empty scrolling area (r4=0).
    Each ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_SCROLLRESTORE_H
 #define ENGINE_HOST_FIXTURE_SCROLLRESTORE_H
