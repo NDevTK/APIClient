@@ -4189,6 +4189,7 @@ TF_DOCS[] = {
     { "inputmaps", HTML_INPUTMAPS },
     { "inputreverse", HTML_INPUTREVERSE },
     { "selfnavigate", HTML_SELFNAVIGATE },
+    { "pathrequest", HTML_PATHREQUEST },
     { "handlerhole", HTML_HANDLERHOLE },
     { "callspell", HTML_CALLSPELL },
     { "callleave", HTML_CALLLEAVE },
