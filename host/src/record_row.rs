@@ -293,7 +293,7 @@ pub fn entry(e: &EntryRow) -> Record {
         said,
         learned: 0,
         not_asked: false,
-        attacker: e.reached && !e.sources.is_empty(),
+        attacker: e.class == RecordClass::SecurityApi,
         text,
         members: Vec::new(),
     }

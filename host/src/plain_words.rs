@@ -119,6 +119,9 @@ pub fn missing(m: &Missing, origin: &str) -> String {
             };
             format!("{what} holding the payload already: {who}")
         }
+        "typed" => {
+            format!("the person typing the attacker's text as {what}, which only attacks themself")
+        }
         "caller" => "a call of a function of the page that nothing seen calls".to_owned(),
         "peer" => "another page of the site doing by itself what the solver made it do".to_owned(),
         "address" => format!("a page nobody can open by its address, {}", m.of.name),

@@ -589,7 +589,7 @@ static void spans_json(JsonBuf *b, const Spans *sp, bool bytes)
             json_buf_key(b, "root");
             if (s->root) json_buf_str(b, s->root); else json_buf_raw(b, "false");
             json_buf_raw(b, ","); json_buf_key(b, "attackerSource");
-            json_buf_raw(b, concolic_root_delivered_any(s->root) ? "true" : "false");
+            json_buf_raw(b, concolic_root_attackers_any(s->root) ? "true" : "false");
             json_buf_raw(b, ","); json_buf_key(b, "shape"); json_buf_str(b, s->shape);
             if (s->gates) {
                 json_buf_raw(b, ","); json_buf_key(b, "domain");
