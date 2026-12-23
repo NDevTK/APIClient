@@ -49,7 +49,9 @@ typedef enum {
        Z is 0: a CssTransformOrigin */
     CSS_COMPUTED_SHAPE_ORIGIN,
     /* css-transforms-2 §8's "the keyword none or an absolute length": a CssPerspective */
-    CSS_COMPUTED_SHAPE_PERSPECTIVE
+    CSS_COMPUTED_SHAPE_PERSPECTIVE,
+    /* css-viewport-1 §4's "as specified, but with <percentage> converted to the equivalent <number>": a CssZoom */
+    CSS_COMPUTED_SHAPE_ZOOM
 } CssComputedShape;
 
 /* The range a property's grammar admits for its numeric values, which css-values-4 §9.1 "Numeric Functions"
@@ -109,6 +111,7 @@ typedef enum {
     X(SCROLL_PADDING_LEFT,    "scroll-padding-left",  LXB_CSS_PROPERTY__UNDEF, LENGTH, NON_NEGATIVE, INSET)      \
     X(OVERSCROLL_BEHAVIOR_X,   "overscroll-behavior-x", LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, OVERSCROLL_BEHAVIOR) \
     X(OVERSCROLL_BEHAVIOR_Y,   "overscroll-behavior-y", LXB_CSS_PROPERTY__UNDEF, KEYWORD, ALL, OVERSCROLL_BEHAVIOR) \
+    X(ZOOM,                "zoom",                LXB_CSS_PROPERTY__UNDEF, ZOOM, NON_NEGATIVE, UNTYPED)               \
     X(OUTLINE_OFFSET,      "outline-offset",      LXB_CSS_PROPERTY_OUTLINE_OFFSET, LENGTH, ALL, NONE)            \
     X(FONT_SIZE,           "font-size",           LXB_CSS_PROPERTY_FONT_SIZE,      LENGTH, NON_NEGATIVE, FONT_SIZE) \
     X(BASELINE_SHIFT,      "baseline-shift",      LXB_CSS_PROPERTY_BASELINE_SHIFT, LENGTH, ALL, BASELINE_SHIFT)   \

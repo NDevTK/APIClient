@@ -470,6 +470,8 @@ typedef struct {
     CssPx (*resolve)(void *ctx, CssFontMetric which);
     void  *ctx;
     bool  (*container)(void *ctx, CssContainerAxis which, bool *vertical, CssPx *out);
+    double zoom;   /* css-viewport-1 §4's effective zoom of the element, above 0: every length is that many times itself. The
+                      two callbacks answer already scaled for the element. */
 } CssFontMetrics;
 
 /* CLASSIFY AND ABSOLUTIZE a length-valued property's value, as the cascade serialized it — CSS 2.1 §4.3.2's

@@ -106,6 +106,7 @@ typedef struct {
     lxb_dom_element_t *el;
     bool affecting;      /* the property is font-affecting: `em` and its like are the parent's */
     bool lh_affecting;   /* or `line-height`, whose `lh` is the parent's too */
+    double zoom;   /* the effective zoom the lengths are derived at (CssFontMetrics) */
 } CssComputedFont;
 /* The metrics of `el` for a value of its property `name`; `slot` outlives them. */
 CssFontMetrics css_computed_font_metrics(CssComputedFont *slot, lxb_dom_element_t *el, const char *name);
@@ -177,6 +178,21 @@ typedef struct {
     CssPx depth;   /* zero under `none` */
 } CssPerspective;
 CssPerspective css_computed_perspective(lxb_dom_element_t *el);
+
+/* css-viewport-1 §4 "The zoom property"'s computed value `own`, and the effective zoom, "the product of its computed value of
+   zoom and all flat tree ancestors' computed values of zoom", in two parts: `current` is that product, and `effective` is what
+   scales the element's lengths, 1 inside an outermost svg, whose content is scaled as a whole. All above 0. */
+typedef struct {
+    double own;
+    double current;
+    double effective;
+} CssZoom;
+/* The zoom every length core/layout and core/paint read of `el`'s style is scaled by, and §4.1's currentCSSZoom. */
+double css_effective_zoom(lxb_dom_element_t *el);
+double css_current_zoom(lxb_dom_element_t *el);
+/* css-viewport-1 §4's unscaled value of `px`, "the scaled value divided by the element's effective zoom": what a member
+   of CSSOM or CSSOM View other than a client rectangle gives a page. */
+CssPx css_unscaled_px(lxb_dom_element_t *el, CssPx px);
 
 /* css-transforms-2 §9 "The perspective-origin Property"'s computed value of `el`: two offsets from the reference box
    corner, percentages left unresolved, and a Z of 0. Borrowed from `el`'s computed style. */
