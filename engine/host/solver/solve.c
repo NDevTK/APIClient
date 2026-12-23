@@ -111,6 +111,11 @@ typedef struct { SenderPins *set; int n; } SenderDemand;
 /* One policy's refusal of a search's breakout: the directive (static), the policy's text and the payload, owned. */
 typedef struct { const char *directive; char *policy, *poc; } PolicyBlock;
 
+/* What a search's route stands on, the cheaper proof first: no drive, so a candidate may start at the snapshot before
+   its source read (source_cut.h); drives an act calls, each candidate of which runs the page again; or a drive no act of
+   a page user calls, on which every fire counts in `fired_no_act` and none is a PoC (act_list_drivable). */
+typedef enum { ROUTE_UNDRIVEN, ROUTE_DRIVEN, ROUTE_NO_ACT } RouteRank;
+
 /* The verdict on what a search's frozen path demanded of an attacker's principal: whether it pinned one (the
    evidence is `pp`). A test that pins nothing is not stated here: the candidates deliver origins composed from
    the path's constants (message_compose_origins), the fire decides, and the PoC's acts carry the origin.
@@ -388,9 +393,8 @@ typedef struct {
     /* Whether the flow standing at this sink was a drive (Flow.orphan), taken with `reinject`: its path stands on
        the drive, called or not yet calling another, whatever `chain_n` says. */
     int route_on_drive;
-    /* Whether that chain holds a member no act a page user performs calls (act_list_drivable), so every fire on
-       it counts in `fired_no_act` and none is a PoC. Such a route is the one a later detection may supersede. */
-    int route_no_act;
+    /* What a later detection may supersede the route for: see RouteRank. */
+    RouteRank route_rank;
     /* Whether that frozen path pinned an attacker's principal, captured beside the path
        (cand_learn_principal_gates) because every candidate replays that one path; see PrincipalDemand. */
     PrincipalDemand pg_demand;
@@ -1869,7 +1873,7 @@ static void cand_route_release(Cand *e) {
     free(e->chain); free(e->chain_doc); free(e->chain_again);
     e->chain = NULL; e->chain_doc = NULL; e->chain_again = NULL; e->chain_n = 0;
     e->route_on_drive = 0;
-    e->route_no_act = 0;
+    e->route_rank = ROUTE_UNDRIVEN;
     e->pg_demand = PG_UNEXAMINED;
     sender_pins_free(&e->pp);
     free(e->dl_tmpl); e->dl_tmpl = NULL;
@@ -1909,10 +1913,8 @@ static int chain_take(const Flow *f, uint64_t **chain, uint32_t **doc, unsigned 
    with this source, which is the only property a replayed path needs. It cannot re-open a fired search, because
    the guard is the fire itself (search_solved), and it pushes nothing, which keeps solve_resume_candidate's door
    free of seeding.
-   It is one capture per route. A PoC needs a route an attacker and a page user's acts can drive, and a drive of a
-   function no act calls is API learning, so a route whose chain holds such a member is superseded by the first
-   flow standing at this sink whose chain holds none, in whichever order the scheduler reached the two. A route
-   with no such member is never superseded. */
+   It is one capture per route, and a route of a lower RouteRank supersedes one of a higher, in whichever order the
+   scheduler reached the two. */
 /* One attacker source's minimal input class on a route (concolic.h's ConcolicInputClass); `src` owned. */
 typedef struct RouteInput { char *src; ConcolicInputClass cls; } RouteInput;
 
@@ -1963,21 +1965,25 @@ static void route_inputs_take(Cand *e) {
     e->route_in_asked = 1;
 }
 
+static RouteRank route_rank_of(const Flow *f) {
+    return !act_list_drivable(f) ? ROUTE_NO_ACT : f->orphan ? ROUTE_DRIVEN : ROUTE_UNDRIVEN;
+}
+
 static void cand_learn_path(Cand *e) {
     const Flow *f = flow_running();
-    int drivable;
+    RouteRank rank;
 
     DCHECK(e != NULL, "a re-injection point was taken for no search");
     CHECK(f != NULL, "a re-injection point was taken with no flow standing at the sink — both doors run inside "
                       "the flow that reached it, and the path frozen would be the last flow's");
-    drivable = act_list_drivable(f);
+    rank = route_rank_of(f);
     if (e->reinject) {
-        if (!e->route_no_act || !drivable) return;   /* the route stands */
+        if (rank >= e->route_rank) return;   /* the route stands */
         cand_route_release(e);
     } else if (search_solved(e)) {
         return;  /* a solved search seeds no further candidates — see record_sink */
     }
-    e->route_no_act = !drivable;
+    e->route_rank = rank;
     /* A resumed search's probe may read further writes of its own route, whose contexts its candidates need too. */
     e->end = f->pc.sink_writes;
     if (f->cand_src && f->cand_write.end > e->end) e->end = f->cand_write.end;
@@ -2136,7 +2142,7 @@ static Cand *detection_search(const char *src, int sink, SolveWriteSite at, cons
     for (; (e = search_at(src, sink, at, route)) != NULL && e->opened; route++) last = e;
     if (!e && solved(sink, src)) return last;
     if (!e && last && last->tried == 0 && search_seeds(last) && f && last->route_by == f->serial &&
-        (last->route_no_act || act_list_drivable(f))) {
+        last->route_rank >= route_rank_of(f)) {
         cand_route_release(last);
         e = last;
         route = last->route;
