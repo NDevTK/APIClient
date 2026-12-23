@@ -43,9 +43,6 @@ void visual_update_element_changed(lxb_dom_element_t *el);
 void visual_update_document_ink_changed(lxb_dom_document_t *doc);
 void visual_update_element_ink_changed(lxb_dom_element_t *el);
 
-/* The same for how the scroll bars of the window over `doc` look, which every frame lays anew: nothing else of it. */
-void visual_update_document_bars_changed(lxb_dom_document_t *doc);
-
 /* The scroll position of the window over `doc`, or of a scroll container `el`, was written: what the document renders is what
    its last frame draws, elsewhere. */
 void visual_update_document_scrolled(lxb_dom_document_t *doc);

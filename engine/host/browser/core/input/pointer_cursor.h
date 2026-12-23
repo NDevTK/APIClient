@@ -15,7 +15,6 @@ typedef struct {
     JSValue       image;     /* the address of the image chosen instead (owned), JS_UNDEFINED for none */
     int           x, y;      /* its hot spot, in its CSS pixels */
     double        dppx;      /* its image pixels a CSS pixel */
-    int           bar;       /* the scroll bar it is on (core/input/scrollbar_press.h) */
     JSValue       bitmap;    /* its image data (owned), JS_UNDEFINED for none */
     ImageDecoder *decoder;   /* the decode's cache */
 } PointerCursorRun;

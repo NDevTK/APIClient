@@ -112,6 +112,9 @@ typedef struct {
    growth; they are freed with the job or its shed. */
 #define LJ_ANSWER_CHUNK ((size_t)64)
 
+/* A LAYOUT_Q_SCROLL_BARS answered, and as an activation ends what it holds in no trial. */
+typedef struct { LayoutQuestion q; bool found, has; } LjBar;
+
 struct LayoutJob {
     LjEntry  *stack;
     size_t    n, cap;
@@ -159,6 +162,8 @@ struct LayoutJob {
     int64_t             shed_at;     /* `held` when it was last shed, 0 before */
     size_t              live_at_enter;
     bool                checking;    /* lj_checking */
+    LjBar              *bars;        /* the scroll bars answered that scroll_bars_keep has not been told of, owned */
+    size_t              bars_n, bars_cap;
     LjInputs            inputs;      /* what its answers read, as its last activation ended; meaningful where `left` */
     bool                left;        /* an activation ended since it was made or restarted */
     uint64_t            takes;       /* how many steps took it from its flow */
@@ -393,6 +398,7 @@ static void lj_release_layout(LayoutJob *job)
     kept_paint_release(&job->paint);
     free(job->stack);
     free(job->memo);
+    free(job->bars);
     lj_answers_free(job);
 }
 
@@ -621,8 +627,23 @@ void layout_job_enter(LayoutJob *job)
     job->live_at_enter = c_alloc_live();
 }
 
+/* Tells of the bars found in no trial, which are their containers' until the next layout. One answered in a trial alone waits
+   for what that finds. */
+static void lj_keep_bars(LayoutJob *job)
+{
+    size_t kept = 0;
+
+    for (size_t i = 0; i < job->bars_n; i++) {
+        if (job->bars[i].found) scroll_bars_keep(job->bars[i].q, job->bars[i].has);
+        else job->bars[kept++] = job->bars[i];
+    }
+    job->bars_n = kept;
+}
+
 void layout_job_leave(LayoutJob *job)
 {
+    const bool keeps = !job->checking && !job->cascade.after_change;
+
     DCHECK(g_entered == job, "a layout job was left by a driver that did not enter it");
     DCHECKF(lj_all_suspended(job) && job->drives == 0,
             "a layout job was left with a computing question on its stack of %zu or %u drives open; a rest "
@@ -636,8 +657,10 @@ void layout_job_leave(LayoutJob *job)
            "that began it or at the unwind of its body's run");
     DCHECK(!thread_work_residency_open(), "a layout job was left inside a residency span; a paid key's "
                                           "re-derivation ends at the ask that opened it");
+    for (size_t i = 0; keeps && i < job->bars_n; i++) job->bars[i].found = layout_job_found_bar(job->bars[i].q, &job->bars[i].has);
     g_entered = NULL;
     job->held += (int64_t)c_alloc_live() - (int64_t)job->live_at_enter;
+    if (keeps) lj_keep_bars(job);
     job->inputs = lj_inputs_now();
     job->left = true;
 }
@@ -1363,6 +1386,18 @@ void *layout_job_answer_storage(size_t bytes)
     return p;
 }
 
+static void lj_bar_answered(LayoutJob *job, LayoutQuestion q)
+{
+    for (size_t i = 0; i < job->bars_n; i++)
+        if (job->bars[i].q.element == q.element && job->bars[i].q.code == q.code) return;
+    if (job->bars_n == job->bars_cap) {
+        job->bars_cap = job->bars_cap ? job->bars_cap * 2 : 8;
+        LJ_KEPT(job, job->bars = lexbor_realloc(job->bars, job->bars_cap * sizeof *job->bars));
+        CHECK(job->bars != NULL, "a layout job's scroll bars could not be listed");
+    }
+    job->bars[job->bars_n++].q = q;
+}
+
 /* The computing body at `at` completed: pops it and memoizes `answer`. */
 static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
 {
@@ -1398,7 +1433,10 @@ static void lj_answer(LayoutJob *job, size_t at, const LayoutAnswer *answer)
     s->rest = job->rests;
     s->a = lj_answer_alloc(job);
     *s->a = *answer;
-    if (e->q.kind == LAYOUT_Q_SCROLL_BARS) s->bar = answer->scroll_bar;
+    if (e->q.kind == LAYOUT_Q_SCROLL_BARS) {
+        s->bar = answer->scroll_bar;
+        lj_bar_answered(job, e->q);
+    }
     job->n--;
     job->nest--;
     job->sizing.current = e->outer;

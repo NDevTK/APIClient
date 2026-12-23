@@ -22,7 +22,6 @@
 #include "core/css/css_text_size_adjust.h"
 #include "core/css/css_user_select.h"
 #include "core/css/css_touch_action.h"
-#include "core/css/css_scrollbar.h"
 #include "core/css/css_shadow.h"
 #include "core/css/css_filter.h"
 #include "core/css/css_font_shorthand.h"
@@ -1288,8 +1287,6 @@ bool css_shorthand_validates_longhand(const char *longhand)
     if (strcmp(longhand, "aspect-ratio") == 0) return true;
     /* Pointer Events 4 §7.1's `touch-action`; core/css/css_touch_action.h owns its grammar. */
     if (strcmp(longhand, "touch-action") == 0) return true;
-    /* css-scrollbars-1 §2's and css-overflow-3 §3.3's two; core/css/css_scrollbar.h owns their grammars. */
-    if (strcmp(longhand, "scrollbar-color") == 0 || strcmp(longhand, "scrollbar-gutter") == 0) return true;
     /* css-backgrounds-3 §6.1's `box-shadow` and css-text-decor-4 §4's `text-shadow`; core/css/css_shadow.h. */
     if (strcmp(longhand, "box-shadow") == 0 || strcmp(longhand, "text-shadow") == 0) return true;
     /* SEVEN OF css-backgrounds-3 §2.10's EIGHT, for the same reason and with the same split: lexbor's registry
@@ -1374,11 +1371,6 @@ char *css_shorthand_longhand_value(const char *longhand, const char *value)
     }
     if (strcmp(longhand, "aspect-ratio") == 0) return css_aspect_ratio_specified(value);
     if (strcmp(longhand, "touch-action") == 0) return css_touch_action_specified(value);
-    if (strcmp(longhand, "scrollbar-color") == 0) return css_scrollbar_color_specified(value);
-    if (strcmp(longhand, "scrollbar-gutter") == 0) {
-        kw = css_scrollbar_gutter_specified(value);
-        return kw != NULL ? css_sh_strdup(kw) : NULL;
-    }
     if (strcmp(longhand, "box-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_BOX);
     if (strcmp(longhand, "text-shadow") == 0) return css_shadow_specified(value, CSS_SHADOW_TEXT);
     /* css-lists-3 §3.3's grammar, AFTER §7.3's keywords, which its `Value:` line does not name. */
@@ -2912,8 +2904,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "opacity", "filter", "backdrop-filter", "mix-blend-mode", "isolation",
         /* css-images-3 §4.5, §5.1 and §5.2, each declared standalone. */
         "object-fit", "image-orientation", "image-rendering",
-        /* css-scrollbars-1 §2 and §3 and css-overflow-3 §3.3, each declared standalone. */
-        "scrollbar-color", "scrollbar-width", "scrollbar-gutter",
+        /* css-scrollbars-1 §3, declared standalone. */
+        "scrollbar-width",
         /* css-ui-4 §4.1 and SVG 2 §13.10.2, each declared standalone. */
         "resize", "text-rendering",
         /* css-masking-1 §5.1 and Appendix A, each declared standalone. */

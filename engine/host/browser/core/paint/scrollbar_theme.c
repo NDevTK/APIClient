@@ -32,20 +32,6 @@ int scrollbar_thumb_offset(const ScrollbarThumb *t, double scroll)
     return pos > 0.0f && pos < 1.0f ? 1 : (int)pos;
 }
 
-int scrollbar_theme_minimum_thumb(double ratio, bool thin)
-{
-    return (int)((float)ST_THUMB_MINIMUM * st_proportion(thin) * (float)ratio);
-}
-
-/* cc::ScrollUtils::CalculateScrollbarThumbLength. */
-int scrollbar_theme_thumb_length(int track, int visible, int total, int minimum)
-{
-    int length = total > 0 ? (int)lroundf((float)visible / (float)total * (float)track) : 0;
-
-    if (length < minimum) length = minimum;
-    return length > track ? track : length;
-}
-
 ScrollbarParts scrollbar_theme_parts(int length, double ratio, bool thin, int visible, int total)
 {
     ScrollbarParts p;
@@ -54,12 +40,17 @@ ScrollbarParts scrollbar_theme_parts(int length, double ratio, bool thin, int vi
     DCHECKF(length >= 0 && visible >= 0 && total >= 0, "a bar %d long over %d pixels of %d", length, visible, total);
     p.length = length;
     p.thickness = scrollbar_theme_thickness(ratio, thin);
-    p.before = st_scaled(ST_BUTTON, ratio, thin);
-    if (length < 2 * p.before) p.before = length / 2;
-    p.track_at = p.after = p.before;
-    p.track = length - 2 * p.before;
-    if (total > visible)
-        p.thumb = scrollbar_theme_thumb_length(p.track, visible, total, scrollbar_theme_minimum_thumb(ratio, thin));
+    p.button = st_scaled(ST_BUTTON, ratio, thin);
+    if (length < 2 * p.button) p.button = length / 2;
+    p.track = length <= 2 * p.button ? 0 : length - 2 * p.button;
+    /* cc::ScrollUtils::CalculateScrollbarThumbLength; a thumb longer than its track is as long as it. */
+    if (total > visible) {
+        const int minimum = (int)((float)ST_THUMB_MINIMUM * st_proportion(thin) * (float)ratio);
+
+        p.thumb = (int)lroundf((float)visible / (float)total * (float)p.track);
+        if (p.thumb < minimum) p.thumb = minimum;
+        if (p.thumb > p.track) p.thumb = p.track;
+    }
     p.thumb_thickness = st_scaled(ST_THUMB_THICKNESS, ratio, thin);
     p.thumb_thickness -= (p.thickness - p.thumb_thickness) % 2;
     return p;
@@ -100,58 +91,4 @@ void scrollbar_theme_arrow(int across, int along, bool forward, ScrollbarArrow *
 /* kColorWebNativeControlScrollbarTrack, its button and corner twins, and the thumb's and the arrows' colour, which has a
    contrast of 1.8 with it. */
 uint32_t scrollbar_theme_track_color(bool dark) { return dark ? 0x2c2c2c : 0xfcfcfc; }
-uint32_t scrollbar_theme_thumb_color(bool dark, bool active)
-{
-    return active ? (dark ? 0xd1d1d1 : 0x636363) : dark ? 0x9f9f9f : 0x8b8b8b;
-}
-
-/* color_utils::GetRelativeLuminance. */
-static double st_luminance(uint32_t rgb)
-{
-    static const double WEIGHT[3] = { 0.2126, 0.7152, 0.0722 };
-    double sum = 0.0;
-
-    for (int k = 0; k < 3; k++) {
-        const double c = (rgb >> (16 - 8 * k) & 0xff) / 255.0;
-
-        sum += WEIGHT[k] * (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4));
-    }
-    return sum;
-}
-
-static double st_contrast(uint32_t a, uint32_t b)
-{
-    const double x = st_luminance(a) + 0.05, y = st_luminance(b) + 0.05;
-
-    return x > y ? x / y : y / x;
-}
-
-/* color_utils::BlendForMinContrast towards GetColorWithMaxContrast: the least 255th of white or of kGoogleGrey900, whichever
-   `ground` is further from, that `color` needs to have a contrast of `least` with it. */
-static uint32_t st_blend_for_min_contrast(uint32_t color, uint32_t ground, double least)
-{
-    const uint32_t target = st_luminance(ground) < 0.211692036 ? 0xffffff : 0x202124;
-    uint32_t best = target;
-
-    if (st_contrast(color, ground) >= least) return color;
-    for (int low = 0, high = 256; low < high;) {
-        const int alpha = (low + high) / 2;
-        uint32_t mixed = 0;
-
-        for (int k = 16; k >= 0; k -= 8)
-            mixed |= (uint32_t)floor(((target >> k & 0xff) * alpha + (color >> k & 0xff) * (255 - alpha)) / 255.0 + 0.5) << k;
-        if (st_contrast(mixed, ground) >= least) {
-            best = mixed;
-            high = alpha;
-        } else {
-            low = alpha + 1;
-        }
-    }
-    return best;
-}
-
-/* NativeThemeBase::GetContrastingColorForScrollbarPart with NativeThemeFluent's ratio, and kMinimumVisibleContrastRatio. */
-uint32_t scrollbar_theme_contrasting_color(uint32_t thumb, uint32_t track)
-{
-    return st_blend_for_min_contrast(st_blend_for_min_contrast(thumb, thumb, 1.8), track, 3.0);
-}
+uint32_t scrollbar_theme_thumb_color(bool dark) { return dark ? 0x9f9f9f : 0x8b8b8b; }

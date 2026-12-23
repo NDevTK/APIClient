@@ -113,12 +113,6 @@ static CssPx fp_icb_width(lxb_dom_element_t *el)
     return scroll_bars_window_extent_px(lxb_dom_interface_node(n->owner_document), false);
 }
 
-/* Where the initial containing block of `el`'s document begins in the window (core/layout/scroll_bars.h). */
-static CssPx fp_icb_leading(lxb_dom_element_t *el, bool vertical)
-{
-    return scroll_bars_window_leading_px(lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document), vertical);
-}
-
 /* The share of the room beside `el` that its containing block's `text-align` puts on its line-left side, or -1 for none:
    HTML §15.2's "align descendants", which Chrome 159.0.8154.112 gives the -webkit- values alone, over a block neither of
    whose margins is `auto` (fixture/flowhints.h). */
@@ -823,9 +817,8 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, CssPx *o
 
     switch (used_value_abs_containing_block(el, &anc)) {
     case USED_VALUE_ABS_CB_INITIAL:
-        /* §10.1: the initial containing block is "anchored at the canvas origin", this component's origin, but for a gutter
-           before it. */
-        *out = fp_icb_leading(el, vertical);
+        /* §10.1: the initial containing block is "anchored at the canvas origin", this component's origin. */
+        *out = css_px(0.0);
         return true;
     case USED_VALUE_ABS_CB_VIEWPORT:
         /* css-position-3 §2.1 "Containing Blocks of Positioned Boxes": a fixed box's containing block is "the
@@ -835,7 +828,7 @@ static bool fp_abs_cb_leading_ask(lxb_dom_element_t *el, bool vertical, CssPx *o
            (core/dom/element_scroll_position.h). §10.3.7 has the static position there in its own words: "the
            containing block of fixed positioned elements is the initial containing block instead of the viewport,
            and all scrollable boxes should be assumed to be scrolled to their origin". */
-        *out = fp_icb_leading(el, vertical);
+        *out = css_px(0.0);
         return true;
     case USED_VALUE_ABS_CB_PADDING_EDGE: {
         /* §10.1's fourth case: "the containing block is formed by the padding edge of the ancestor", which
@@ -1140,7 +1133,6 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
             p.x = css_px_sub(css_px_sub(fp_icb_width(el), used_value_px(el, "margin-right")),
                              used_value_border_edge_px(el, false));
         }
-        p.x = css_px_add(p.x, fp_icb_leading(el, false));
         *out = p;
         return true;
     }
@@ -1172,7 +1164,7 @@ static bool fp_border_box_origin_compute(lxb_dom_element_t *el, const lxb_dom_el
     if (fp_is_root(n)) {
         /* §9.4.1's vertical rule at the top of the containing block, with §8.3.1's root-element exception. */
         if (!used_value_offset_operands_ask(el, false) || !used_value_px_ask(el, "margin-top", &p.y)) return false;
-        p.x = css_px_add(fp_left_offset(el, fp_icb_width(el)), fp_icb_leading(el, false));
+        p.x = fp_left_offset(el, fp_icb_width(el));
         *out = p;
         return true;
     }

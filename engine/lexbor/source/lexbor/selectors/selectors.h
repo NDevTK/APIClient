@@ -264,23 +264,6 @@ struct lxb_selectors_nested {
     bool                     unknown;
 };
 
-/* What the pseudo-classes of a part of a scroll bar tell of it. */
-typedef enum {
-    LXB_SELECTORS_SCROLLBAR_HORIZONTAL     = 1 << 0,
-    LXB_SELECTORS_SCROLLBAR_VERTICAL       = 1 << 1,
-    LXB_SELECTORS_SCROLLBAR_DECREMENT      = 1 << 2,
-    LXB_SELECTORS_SCROLLBAR_INCREMENT      = 1 << 3,
-    LXB_SELECTORS_SCROLLBAR_START          = 1 << 4,
-    LXB_SELECTORS_SCROLLBAR_END            = 1 << 5,
-    LXB_SELECTORS_SCROLLBAR_SINGLE_BUTTON  = 1 << 6,
-    LXB_SELECTORS_SCROLLBAR_CORNER_PRESENT = 1 << 7,
-    LXB_SELECTORS_SCROLLBAR_ENABLED        = 1 << 8,
-    LXB_SELECTORS_SCROLLBAR_DISABLED       = 1 << 9,
-    LXB_SELECTORS_SCROLLBAR_HOVER          = 1 << 10,
-    LXB_SELECTORS_SCROLLBAR_ACTIVE         = 1 << 11
-}
-lxb_selectors_scrollbar_state_t;
-
 struct lxb_selectors {
     lxb_selectors_state_cb_f state;
     lexbor_dobject_t         *objs;
@@ -343,11 +326,6 @@ struct lxb_selectors {
        compound names P and the rest of it matches the originating element (Selectors 4 §3.6.1). Set at the
        entry of lxb_selectors_find (to _UNDEF) and of lxb_selectors_match_pseudo_element. */
     lxb_css_selector_pseudo_element_id_t pseudo_element;
-
-    /* Where that is a part of a scroll bar, the lxb_selectors_scrollbar_state_t it has: the pseudo-classes after it in its
-       compound are asked of this and of no element, as Blink's SelectorChecker::CheckScrollbarPseudoClass does. Set by the
-       caller of lxb_selectors_match_pseudo_element. */
-    uint32_t                 scrollbar_state;
 };
 
 
