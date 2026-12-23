@@ -729,7 +729,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
        document is `ctx`'s, the realm performing this navigation, same-origin by the assert above. */
     if (body)
         encoding = document_load_decode(&decoded, &decoded_len, response_headers, body, body_len,
-                                        document_encoding(ctx));
+                                        document_load_type_of(computed_type) == DOC_LOAD_XML, document_encoding(ctx));
     dom = dom_document_create();
     /* What fills the heap when this fires is usually not documents: read the realm census beside it. */
     CHECK(dom != NULL,
