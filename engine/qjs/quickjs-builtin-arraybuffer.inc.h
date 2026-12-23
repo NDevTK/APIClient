@@ -893,6 +893,7 @@ static JSValue js_ab_length_derive(JSContext *ctx, const JSArrayBuffer *abuf, co
     ops[2] = js_int32(size_log2);
     r = g_concolic.derived(ctx, op, ops, 3, held ? js_int64(example) : JS_UNDEFINED);
     DCHECK(!JS_IsUninitialized(r), "a buffer's unknown length derived no unknown");
+    g_concolic.type_fix(ctx, r, JS_LANG_TYPE_NUMBER);
     return r;
 }
 

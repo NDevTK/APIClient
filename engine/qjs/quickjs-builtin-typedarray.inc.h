@@ -111,6 +111,7 @@ static JSValue js_typed_array_get_byteLength(JSContext *ctx, JSValueConst this_v
         r = g_concolic.derived(ctx, "23.2.3.3 get %TypedArray%.prototype.byteLength", ops, 2,
                                js_int64((int64_t)p->u.array.count << typed_array_size_log2(p->class_id)));
         DCHECK(!JS_IsUninitialized(r), "a view's unknown length derived no unknown byte length");
+        g_concolic.type_fix(ctx, r, JS_LANG_TYPE_NUMBER);
         return r;
     }
     if (!ta->track_rab)
@@ -2683,6 +2684,8 @@ static JSValue js_ta_view_finish(JSContext *ctx, JSValue obj, JSTAViewPlan *pl);
    reads are two stages rather than one stage asked twice. */
 #define TACTOR_STAGES(X) \
     X(TAC_START,       "23.2.5.1 steps 1-6.a (NewTarget is not undefined; firstArgument)") \
+    X(TAC_OBJECT_TEST, "23.2.5.1 step 7 over an unknown firstArg (firstArg is an Object)") \
+    X(TAC_OBJECT_ARM,  "23.2.5.1 step 7.b over an unknown firstArg that is one (the walk, as a [[Construct]])") \
     X(TAC_PROTO_EARLY, "23.2.5.1 step 6.b.i via 23.2.5.1.1 step 1 (proto is GetPrototypeFromConstructor(newTarget))") \
     X(TAC_OFFSET,      "23.2.5.1.3 step 2 (offset is ToIndex(byteOffset))") \
     X(TAC_OFFSET_FORK, "23.2.5.1.3 steps 2-3 over an unknown offset (ToIndex's interval and the alignment fork)") \
@@ -2800,6 +2803,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         s->off_example = 0;
         s->count_pred = JS_UNINITIALIZED;
         s->count_fork = 0;
+        s->walk[0] = s->walk[1] = JS_UNDEFINED;
         s->plan.in_range = false;
         s->plan.offset_unknown = false;
         s->plan.len_unknown = false;
@@ -2808,7 +2812,12 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             s->argp[i] = js_dup(step_arg(&s->hdr, i));
         DCHECK(ta_buffer_ctor_ready(ctx, (JSValueConst *)s->argp, s->hdr.argc > 0 ? s->hdr.argc : 1),
                "the TypedArray view entry was reached with a source the consume walk owns");
-        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0])) || js_ta_first_arg_count_unknown(ctx, s->argp[0])) {
+        s->count_unknown = js_value_is_concolic(s->argp[0]);
+        if (s->count_unknown && js_ta_first_arg(s->argp[0]) == TA_FIRST_ARG_EITHER) {
+            s->hdr.stage = TAC_OBJECT_TEST;
+            STEP_JUMP(TAC_OBJECT_TEST);
+        }
+        if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(s->argp[0])) || s->count_unknown) {
             /* step 6.c: ToIndex(firstArgument) THEN AllocateTypedArray. The argument is already primitive, so
                that ToIndex invokes nothing and the plan in the tail performs it, or TAC_COUNT_FORK where it is an
                unknown. */
@@ -2818,6 +2827,45 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
         s->is_copy = is_typed_array(JS_VALUE_GET_OBJ(s->argp[0])->class_id);
         s->hdr.stage = TAC_PROTO_EARLY;
         cb_result = JS_UNDEFINED;
+        STEP_JUMP(TAC_PROTO_EARLY);
+    }
+    STEP_ARM(TAC_OBJECT_TEST);
+    {
+        const unsigned objects = JS_LANG_TYPE_OBJECT | JS_LANG_TYPE_FUNCTION;
+        bool is_object;
+
+        JS_FreeValue(ctx, cb_result);
+        cb_result = JS_UNDEFINED;
+        r = js_step_is_object(ctx, &s->hdr, s->argp[0], "23.2.5.1 step 7 (firstArg is an Object)", &is_object);
+        if (r) return r < 0 ? -1 : r;
+        g_concolic.type_facet(ctx, s->argp[0], is_object ? objects : JS_LANG_TYPE_ALL & ~objects);
+        if (!is_object) {
+            s->hdr.stage = TAC_OFFSET;
+            goto have_length;
+        }
+        /* The walk is the constructor's other entry, which this arm asks for with an argument that is an Object in every
+           world left. A value no facet can be filed for is stated to be one. */
+        if (js_ta_first_arg(s->argp[0]) != TA_FIRST_ARG_OBJECT) {
+            JSValue ex = js_concolic_held(s->argp[0]) ? js_concolic_operand(ctx, s->argp[0]) : JS_UNDEFINED, o;
+
+            if (!JS_IsObject(ex)) { JS_FreeValue(ctx, ex); ex = JS_UNDEFINED; }
+            o = g_concolic.derived(ctx, "Object", (JSValueConst *)&s->argp[0], 1, ex);
+            DCHECK(!JS_IsUninitialized(o), "an unknown first argument derived no unknown Object");
+            g_concolic.type_fix(ctx, o, objects);
+            JS_FreeValue(ctx, s->argp[0]);
+            s->argp[0] = o;
+        }
+        s->hdr.ctor_ntgt = js_dup(s->hdr.this_val);
+        s->hdr.stage = TAC_OBJECT_ARM;
+    }
+    STEP_ARM(TAC_OBJECT_ARM);
+    {
+        r = step_construct_run(ctx, &s->walk_phase, s->walk, countof(s->walk), s->hdr.func_obj, 1,
+                               (JSValueConst *)&s->argp[0], cb_result, &s->result, out_cb, out_argc);
+        if (r) return r;
+        JS_FreeValue(ctx, s->hdr.ctor_ntgt);
+        s->hdr.ctor_ntgt = JS_UNINITIALIZED;
+        return 0;
     }
     STEP_ARM(TAC_PROTO_EARLY);
     {
@@ -2904,7 +2952,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
  have_length:
     s->hdr.stage = TAC_COUNT_FORK;
     STEP_ARM(TAC_COUNT_FORK);
-    if (!s->is_copy && js_ta_first_arg_count_unknown(ctx, s->argp[0])) {
+    if (!s->is_copy && s->count_unknown) {
         /* 23.2.5.1 step 9 over unknown input: 7.1.24 ToIndex's interval forks and its failing arm throws the
            RangeError; the passing arm allocates at the integer's example (0 where it has none, or its example
            leaves the interval), and the integer becomes [[ArrayLength]] (the tail, from len_unknown). */
@@ -2959,6 +3007,7 @@ static int js_ta_ctor_step(JSContext *ctx, void *st, JSValue cb_result, JSValue 
             JS_FreeValue(ctx, ex);
             JS_FreeValue(ctx, s->argp[0]);
             s->argp[0] = js_float64(d);
+            s->count_unknown = 0;
         }
     }
     /* 23.2.5.1.3 step 5.a ToIndex(length) over unknown input: the view is built at the length's example and the
@@ -3176,6 +3225,8 @@ static void js_ta_ctor_visit(JSContext *ctx, void *st, JSStepVisit *v)
     v->val(ctx, &s->off_unknown);
     v->val(ctx, &s->off_pred);
     v->val(ctx, &s->count_pred);
+    v->val(ctx, &s->walk[0]);
+    v->val(ctx, &s->walk[1]);
     if (s->planned) v->val(ctx, &s->plan.buffer);
 }
 

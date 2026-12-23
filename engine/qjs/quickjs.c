@@ -25933,6 +25933,9 @@ typedef struct JSTACtor {
     uint8_t off_example; /* off_unknown's example is an aligned index, and `offset` holds it */
     JSValue count_pred;  /* the ToIndex bound TAC_COUNT_FORK holds across its fork (owned) */
     uint8_t count_fork;  /* which of ToIndex's two bounds TAC_COUNT_FORK asks next */
+    uint8_t count_unknown; /* the first argument is an unknown element count */
+    uint8_t walk_phase;
+    JSValue walk[2];     /* TAC_OBJECT_ARM's request, [the constructor, the first argument] (owned) */
 } JSTACtor;
 
 typedef struct JSIterZip {
@@ -77113,39 +77116,30 @@ static bool setmap_consume_ready(JSContext *ctx, JSValueConst *call_argv, int ca
    This named iter_consume_gen_backed as its gate; that predicate had already lost its last caller and is deleted.
    What decides is the side-effect-free iter_data_at_iterator probe below, and only as a HINT the acquire may
    reuse — every shape it cannot answer for is acquired on the tramp instead of refused. */
-/* Whether `v`, the %TypedArray% constructor's first argument, is an unknown whose type set the solver fixes to a
-   primitive: 23.2.5.1 step 7's "firstArg is an Object" is then false in every world, and step 9's ToIndex takes
-   it. An unknown whose set holds an Object and a primitive is not one.
-   Named residual. Not covered: that mixed set, which takes the iterable walk as an Object does. Next diff builds:
-   step 7's test as a two-completion ask over the unknown. Absence shows as: a typed array built from an unknown
-   number whose length reads as the walk's array-like length. */
-static bool js_ta_first_arg_count_unknown(JSContext *ctx, JSValueConst v)
+/* 23.2.5.1 step 7's test of the %TypedArray% constructor's first argument, "firstArg is an Object", as far as its type
+   answers it: an unknown's set may hold an Object and a primitive, and then the constructor's machine forks on it. */
+typedef enum { TA_FIRST_ARG_PRIMITIVE, TA_FIRST_ARG_OBJECT, TA_FIRST_ARG_EITHER } TAFirstArg;
+static TAFirstArg js_ta_first_arg(JSValueConst v)
 {
-    JSValue t;
-    const char *str;
-    bool r = false;
+    const unsigned objects = JS_LANG_TYPE_OBJECT | JS_LANG_TYPE_FUNCTION;
+    unsigned ty;
 
-    if (!js_value_is_concolic(v)) return false;
-    t = g_concolic.type_of(ctx, v);
-    if (JS_IsString(t) && (str = JS_ToCString(ctx, t)) != NULL) {
-        r = strcmp(str, "object") && strcmp(str, "function");
-        JS_FreeCString(ctx, str);
-    }
-    JS_FreeValue(ctx, t);
-    return r;
+    if (!js_value_is_concolic(v))
+        return js_tag_is_object_cell(JS_VALUE_GET_TAG(v)) ? TA_FIRST_ARG_OBJECT : TA_FIRST_ARG_PRIMITIVE;
+    ty = g_concolic.lang_types(v);
+    return !(ty & objects) ? TA_FIRST_ARG_PRIMITIVE : !(ty & ~objects) ? TA_FIRST_ARG_OBJECT : TA_FIRST_ARG_EITHER;
 }
 
 static bool ta_consume_ready(JSContext *ctx, JSValueConst *call_argv, int call_argc, JSValue *out_getiter)
 {
     *out_getiter = JS_UNDEFINED;
     if (call_argc < 1) return false;
-    if (js_ta_first_arg_count_unknown(ctx, call_argv[0])) return false;   /* step 9's element count */
     /* 23.2.5.1 step 6.a: only an OBJECT first argument reaches the iterable/array-like branch — a number is a
        length and takes a different algorithm entirely, as do a TypedArray source (an element-wise copy that
        invokes nothing) and an ArrayBuffer (a view over existing bytes). The BUFFER case is the constructor's other
        routed entry — ta_buffer_ctor_ready below — under the same declaration; declining it here is what picks
        between the two, and it is the spec's own step 6 branch test, not a recognizer. */
-    if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(call_argv[0]))) return false;
+    if (js_ta_first_arg(call_argv[0]) != TA_FIRST_ARG_OBJECT) return false;
     {
         JSObject *sp0 = JS_VALUE_GET_OBJ(call_argv[0]);
         if (is_typed_array(sp0->class_id)) return false;
@@ -77168,9 +77162,8 @@ static bool ta_consume_ready(JSContext *ctx, JSValueConst *call_argv, int call_a
 static bool ta_buffer_ctor_ready(JSContext *ctx, JSValueConst *call_argv, int call_argc)
 {
     JSObject *sp0;
-    if (call_argc < 1 || !js_tag_is_object_cell(JS_VALUE_GET_TAG(call_argv[0])) ||
-        js_ta_first_arg_count_unknown(ctx, call_argv[0]))
-        return true;   /* the ELEMENT-COUNT form (and `new Uint8Array()`): the body implements it itself */
+    if (call_argc < 1 || js_ta_first_arg(call_argv[0]) != TA_FIRST_ARG_OBJECT)
+        return true;   /* the ELEMENT-COUNT form (and `new Uint8Array()`), or an unknown that may be one */
     sp0 = JS_VALUE_GET_OBJ(call_argv[0]);
     /* WIDENED to the TYPED-ARRAY source (23.2.5.1 step 5, InitializeTypedArrayFromTypedArray) rather than given
        a third arm of its own. That branch performs the same 10.1.14 `prototype` read the other two do, and the
