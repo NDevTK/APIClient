@@ -8,8 +8,8 @@
 
 use crate::egress_url::{EgressUrl, widenable};
 
-/// How a request or document was reached; a request's provenance is spelled in the same words.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// How a request or document was reached, the further the greater; a request's provenance is spelled in the same words.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Reach {
     Observed,
     Derived,
