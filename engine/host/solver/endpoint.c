@@ -91,9 +91,9 @@ typedef enum { WIT_VPIECE_PATH = 0, WIT_VPIECE_ADDRESS, WIT_VPIECE_HEADER, WIT_V
 /* `example` hashes the request the sighting asked for, its param values, headers and body, and `shows` is whether it is
    the one that shows some of them: the first of the record's sightings to bring it, or a simpler one of that request. */
 /* A witness another took the place of is `gone` and holds nothing: its index in the record is never another's, since
-   the zone's store names it by that. `told` is whether the zone took it, and `queued` whether it stands in the take's
-   queue. */
-typedef struct { int asked; WitSet *set; int stated; int nacts, nset; WitVerify verify; char *acts;
+   the zone's store names it by that. `proof` is a verified one's entry in g_verified, one past its index. `told` is
+   whether the zone took it, and `queued` whether it stands in the take's queue. */
+typedef struct { int asked; WitSet *set; int stated; int nacts, nset; WitVerify verify; int proof; char *acts;
                  WitPiece vpiece; char *vheader; char *vroot; char *vcanon; char *world; int64_t work;
                  uint64_t example; int shows;
                  int queued, told, gone; } Witness;
@@ -408,18 +408,23 @@ static const Verified *verified_of(const char *key) {
 }
 static int verified_key(const char *key) { return verified_of(key) != NULL; }
 
-static const char *const wit_verify_token[] = { "no-candidate", "candidate", "verified" };
-
-/* A verified witness's proof on `e`'s record: the `attack`, `recipeDigest` and `recipe` (hex, since its fields
-   hold any octet) of the run that observed its key, as a fire-verified PoC states them. */
-static void witness_proof_json(JsonBuf *b, const Endpoint *e, const Witness *w) {
-    char *key = witness_verify_key(e->method, e->path, w->vcanon);
+/* `w` was filed under `key`: verified where a run has observed the key, whose proof it is, and else a candidate. */
+static void witness_verify_filed(Witness *w, const char *key) {
     const Verified *v = verified_of(key);
 
-    free(key);
-    DCHECK(v != NULL, "a verified witness has no observed key — endpoint_verify_observe and the filing raise a "
-                      "witness to verified only for a key it holds");
-    if (!v) return;
+    w->verify = v ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
+    w->proof = v ? (int)(v - g_verified) + 1 : 0;
+}
+
+static const char *const wit_verify_token[] = { "no-candidate", "candidate", "verified" };
+
+/* A verified witness's proof on its record: the `attack`, `recipeDigest` and `recipe` (hex, since its fields
+   hold any octet) of the run that observed its key, as a fire-verified PoC states them. */
+static void witness_proof_json(JsonBuf *b, const Witness *w) {
+    const Verified *v;
+
+    CHECK(w->proof > 0 && w->proof <= g_verified_n, "endpoint: a verified witness names no observed key");
+    v = &g_verified[w->proof - 1];
     if (v->refused) { json_buf_raw(b, ","); json_buf_key(b, "proofRefused"); json_buf_str(b, v->refused); return; }
     json_buf_raw(b, ","); json_buf_key(b, "attack"); json_buf_raw(b, v->attack);
     json_buf_raw(b, ","); json_buf_key(b, "recipeDigest"); json_buf_str(b, v->digest);
@@ -488,7 +493,7 @@ static void set_json(JsonBuf *b, int n) {
 }
 
 /* An asked witness's members, without the braces. */
-static void witness_members_json(JsonBuf *b, const Endpoint *e, const Witness *w) {
+static void witness_members_json(JsonBuf *b, const Witness *w) {
     DCHECK(w->acts != NULL, "an asked witness carries no act list — witness_now writes one");
     CHECK(w->verify >= WIT_VERIFY_NO_CANDIDATE && w->verify <= WIT_VERIFY_VERIFIED,
           "endpoint: a sighting witness states a verification outside its three states");
@@ -499,7 +504,7 @@ static void witness_members_json(JsonBuf *b, const Endpoint *e, const Witness *w
     json_buf_raw(b, ","); json_buf_key(b, "work"); json_buf_printf(b, "%lld", (long long)w->work);
     json_buf_raw(b, ","); json_buf_key(b, "acts"); json_buf_raw(b, w->acts);
     json_buf_raw(b, ","); json_buf_key(b, "set"); set_ref_json(b, w->stated);
-    if (w->verify == WIT_VERIFY_VERIFIED) witness_proof_json(b, e, w);
+    if (w->verify == WIT_VERIFY_VERIFIED) witness_proof_json(b, w);
 }
 
 /* One record's `witness` value in the surface document (endpoint.h): an array with one element per sighting it keeps,
@@ -518,7 +523,7 @@ static void witness_json(JsonBuf *b, const Endpoint *e) {
             continue;
         }
         json_buf_raw(b, "{");
-        witness_members_json(b, e, w);
+        witness_members_json(b, w);
         json_buf_raw(b, "}");
     }
     json_buf_raw(b, "]");
@@ -534,7 +539,7 @@ static void witness_row_json(JsonBuf *b, const Endpoint *e, int i) {
     json_buf_key(b, "of"); json_buf_str(b, id);
     json_buf_raw(b, ",");
     if (w->gone) { json_buf_key(b, "superseded"); json_buf_raw(b, "true"); }
-    else if (w->asked) witness_members_json(b, e, w);
+    else if (w->asked) witness_members_json(b, w);
     else { json_buf_key(b, "asked"); json_buf_raw(b, "false"); }
     json_buf_raw(b, "}");
 }
@@ -639,9 +644,9 @@ static void marked_delivery_visit(void *ud, const char *p, size_t n) {
     memcpy(m, p, n); m[n] = 0;
     /* A precondition or principal member is no source the delivery sets (sight_source_visit's rule). */
     if (!d->ok || !concolic_source_delivery(m, &kind, &prefix)) { free(m); return; }
-    if (d->own && !strcmp(d->own, m)) { free(m); return; }
+    if (d->own && (!strcmp(d->own, m) || concolic_same_component(d->own, m))) { free(m); return; }
     for (int i = 0; i < d->n; i++)
-        if (!strcmp(d->g[i].src, m)) { free(m); return; }
+        if (!strcmp(d->g[i].src, m) || concolic_same_component(d->g[i].src, m)) { free(m); return; }
     if (strcmp(kind, "address")) { d->ok = 0; free(m); return; }
     if (!d->own) { d->own = m; return; }
     if (!(val = concolic_gate_beside(d->own, m, WITNESS_VERIFY_MARKER))) { d->ok = 0; free(m); return; }
@@ -703,7 +708,7 @@ static void trigger_own_visit(void *ud, const char *src, const char *equals, int
     char prefix = 0;
 
     (void)composable;   /* of a gate beside another source; this is the substitution's own */
-    if (!t->d.own || strcmp(t->d.own, src)) return;
+    if (!t->d.own || t->pin || (strcmp(t->d.own, src) && !concolic_same_component(t->d.own, src))) return;
     concolic_source_delivery(src, &kind, &prefix);
     t->pin = reclaim_strdup(prefix && equals[0] == prefix ? equals + 1 : equals);
     CHECK(t->pin, "endpoint: OOM reading a verification's pinned source");
@@ -712,11 +717,13 @@ static void trigger_gate_visit(void *ud, const char *src, const char *equals, in
     TriggerDelivery *t = ud;
 
     for (int i = 0; i < t->d.n; i++) {
-        if (strcmp(t->d.g[i].src, src)) continue;
+        if (strcmp(t->d.g[i].src, src) && !concolic_same_component(t->d.g[i].src, src)) continue;
         t->d.ok &= composable;
+        free((char *)t->d.g[i].src);
         free((char *)t->d.g[i].val);
+        t->d.g[i].src = reclaim_strdup(src);   /* the read the value is one of, a getter's holding its delimiter */
         t->d.g[i].val = reclaim_strdup(equals);
-        CHECK(t->d.g[i].val, "endpoint: OOM reading a verification's pinned source");
+        CHECK(t->d.g[i].src && t->d.g[i].val, "endpoint: OOM reading a verification's pinned source");
     }
 }
 
@@ -771,7 +778,7 @@ static void trigger_queue(const Endpoint *e, Witness *w) {
             free(none);
         } else witness_verify_queue(key, own, t.pin && *t.pin ? t.pin : WITNESS_VERIFY_MARKER, NULL, t.d.g, t.d.n);
         witness_verify_perform(key, &(WitnessVerifyActs){ dl, f->orphan_chain, f->orphan_chain_doc, f->orphan_again, n });
-        w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
+        witness_verify_filed(w, key);
         free(key); free((char *)part[0]); free(hid); free(wid);
     }
     free(acts); free(refused); free(dl); free(t.pin);
@@ -794,7 +801,7 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
         w->vcanon = witness_canon(w);
         key = witness_verify_key(e->method, e->path, w->vcanon);
         witness_verify_queue(key, src, payload, NULL, NULL, 0);
-        w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
+        witness_verify_filed(w, key);
         free(key);
         free(payload);
     } else if (m->vroot && witness_marked_delivery(m, &d)) {
@@ -828,7 +835,7 @@ static void witness_queue(const Endpoint *e, Witness *w, const WitMarked *m) {
             witness_verify_queue_composed(key, observe, d.own, whole, head, d.g, gc, d.n);
             free(observe);
         }
-        w->verify = verified_key(key) ? WIT_VERIFY_VERIFIED : WIT_VERIFY_CANDIDATE;
+        witness_verify_filed(w, key);
         free(key);
         for (int i = 0; i < d.n; i++) free(gid[i]);
         free(gid); free(gc); free(wid); free(hid); free(f);
@@ -2667,6 +2674,7 @@ void endpoint_verify_alias(const char *key, const char *of) {
             if (g_eps[i].wit[j].vcanon && !strcmp(g_eps[i].wit[j].vcanon, vc) &&
                 g_eps[i].wit[j].verify != WIT_VERIFY_VERIFIED) {
                 g_eps[i].wit[j].verify = WIT_VERIFY_VERIFIED;
+                g_eps[i].wit[j].proof = g_verified_n + 1;   /* `key`'s, recorded below */
                 endpoint_witness_touch(i, j);
                 endpoint_touch(i);   /* whose part of an attacker rests on it (endpoint_part_proven) */
             }
@@ -2707,7 +2715,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
     char *vm, *vp, *vc, *path;
     KvBuf kvb = { 0 };
     Witness own;
-    int clean, raised = 0;
+    int clean, raised = 0, proof;
 
     if (!concolic_candidate_delivered()) return;
     witness_verify_key_split(key, &vm, &vp, &vc);
@@ -2725,6 +2733,11 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
         for (int i = 0; i < n; i++) clean &= x[i]->what == WIT_PIN && !x[i]->assumed;
         free(x);
     }
+    {
+        const Verified *held = verified_of(key);
+
+        proof = held ? (int)(held - g_verified) + 1 : g_verified_n + 1;   /* recorded below where it is not held */
+    }
     for (int i = clean ? endpoint_of_path(vm, vp, -1) : -1; i >= 0; i = endpoint_of_path(vm, vp, i)) {
         for (int j = 0; j < g_eps[i].nwit; j++) {
             Witness *w = &g_eps[i].wit[j];
@@ -2735,6 +2748,7 @@ static void endpoint_verify_observe(JSContext *ctx, const char *key, const char 
                 continue;
             if (w->verify != WIT_VERIFY_VERIFIED) { endpoint_witness_touch(i, j); endpoint_touch(i); }
             w->verify = WIT_VERIFY_VERIFIED;
+            w->proof = proof;
             raised = 1;
         }
     }

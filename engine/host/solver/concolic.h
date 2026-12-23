@@ -1137,6 +1137,9 @@ const char *concolic_source_encodes(const char *root);
 /* The declared base source a root's candidate is delivered at (concolic_set_candidate's walk), or NULL for a root
    no component declares. Borrowed from the registry. */
 const char *concolic_delivery_base(const char *root);
+/* Whether `a` and `b` name reads of one base whole, its own row or a getter's over it (`url.query` and
+   `location.search`): a value delivered at one is the other's too, so a delivery holds one of them. */
+int concolic_same_component(const char *a, const char *b);
 
 /* Comparison constraint domain: `x === 'admin'` on a concolic must FORK (not collapse to concrete false), and
    the taken arm pins/negates. An inequality is the negation of its equality (concolic_cmp_hook), so no
