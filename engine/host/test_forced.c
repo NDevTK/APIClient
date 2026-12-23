@@ -2578,6 +2578,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/typedinput.h"
 #include "fixture/closerequest.h"
 #include "fixture/personrelay.h"
+#include "fixture/personslow.h"
 #include "fixture/fixedscroll.h"
 #include "fixture/refireact.h"
 #include "fixture/persontraverse.h"
@@ -2641,6 +2642,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/gridlisting.h"
 #include "fixture/escapedname.h"
 #include "fixture/tightvalues.h"
+#include "fixture/mathcolor.h"
 #include "fixture/customprop.h"
 #include "fixture/cellalign.h"
 #include "fixture/tablepaint.h"
@@ -2808,6 +2810,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/uasheet.h"
 #include "fixture/floatcaption.h"
 #include "fixture/captionrects.h"
+#include "fixture/stoploading.h"
 #include "fixture/textwrap.h"
 #include "fixture/textjustify.h"
 #include "fixture/xlocfork.h"
@@ -3507,6 +3510,8 @@ TF_DOCS[] = {
     { "typedinput", HTML_TYPEDINPUT },
     { "closerequest", HTML_CLOSEREQUEST },
     { "personrelay", HTML_PERSONRELAY },
+    { "personslow", HTML_PERSONSLOW },
+    { "personslowrelay", HTML_PERSONSLOWRELAY },
     { "fixedscroll", HTML_FIXEDSCROLL },
     { "refireact", HTML_REFIREACT },
     { "persontraverse", HTML_PERSONTRAVERSE },
@@ -3570,6 +3575,7 @@ TF_DOCS[] = {
     { "gridlisting", HTML_GRIDLISTING },
     { "escapedname", HTML_ESCAPEDNAME },
     { "tightvalues", HTML_TIGHTVALUES },
+    { "mathcolor", HTML_MATHCOLOR },
     { "customprop", HTML_CUSTOMPROP },
     { "cellalign", HTML_CELLALIGN },
     { "tablepaint", HTML_TABLEPAINT },
@@ -3745,6 +3751,7 @@ TF_DOCS[] = {
     { "uasheet", HTML_UASHEET },
     { "floatcaption", HTML_FLOATCAPTION },
     { "captionrects", HTML_CAPTIONRECTS },
+    { "stoploading", HTML_STOPLOADING },
     { "textwrap", HTML_TEXTWRAP },
     { "textjustify", HTML_TEXTJUSTIFY },
     { "nrfork", HTML_NRFORK },
@@ -21539,7 +21546,8 @@ int main(int argc, char **argv) {
     /* The native host's engine process (engine_process.c), a return for the `--abi` arm's reason, taken before
        the attacker's site is stated: the zone states it, as it does to a WASM instance. */
 #if !defined(__EMSCRIPTEN__)
-    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH)) return engine_process_main();
+    if (arg_has(argc, argv, ENGINE_PROCESS_SWITCH) || arg_has(argc, argv, ENGINE_PROCESS_CHROME_SWITCH))
+        return engine_process_main();
 #endif
     /* The attacker's site (solver/concolic.h's concolic_set_attacker_site): the host the person verifying
        controls, stated by the party that spawned this process, for the ABI arm and a `--doc` run alike; a

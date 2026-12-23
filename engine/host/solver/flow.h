@@ -263,7 +263,7 @@ enum { FLOW_ROW_ACTS = 1, FLOW_ROW_FRESH = 2, FLOW_ROW_PAST = 4, FLOW_ROW_SEED_N
     X(int, path_pinned, 0, 1) X(int, cand_eval_owned, 0, 1) X(int, cand_at_write, 0, 1) \
     X(int, cand_markup_exec, 0, 1) X(int, cand_escaped, 0, 1) \
     X(int, path_peer_driven, 0, 1) X(int, path_peer_pinned, 0, 1) \
-    X(uint32_t, replies_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
+    X(uint32_t, replies_landed, 0, UINT32_MAX) X(uint32_t, answers_landed, 0, UINT32_MAX) X(int, timers_at_step_end, -1, INT32_MAX) \
     X(uint64_t, agents[0].work, 0, INT64_MAX) \
     X(int, route_slots_end, 0, INT32_MAX) \
     X(int, orphan_claim_at, 0, INT32_MAX) X(int, orphan_want, 0, 1) X(int, orphan_seated, 0, 1) \
@@ -329,8 +329,14 @@ typedef enum {
 /* What a path performed of the person's acts it re-executes (solver/act_replay.c): the list they are of (0 for the one
    relayed to this instance, else a resumed park's), the points it took them at, shared with every path that took the
    same ones, `n` of them this path's, and how many this run has performed. A rebuild by re-execution sets `done` to 0
-   and performs each at its point. */
-typedef struct PersonPath { struct ActTakes *takes; int n, list, done; } PersonPath;
+   and performs each at its point. `hold` is the hold of answers for the first act it has not taken
+   (act_replay_holds_answers), and `yielded` one more than the act this run gave a hold up for, 0 for none: a fact of
+   the run, which a fork carries and a path taken over does not. */
+/* Where a path held back the answers not landed on it for an act: from its reply clock and decision cursor when it
+   began, `landed` one more than the answers on it then (0 for no hold), to where it gave that up with the act not taken,
+   `until_clock` -1 where it did not. */
+typedef struct ActHold { int64_t landed, from_clock, until_clock; int from_cursor, until_cursor; } ActHold;
+typedef struct PersonPath { struct ActTakes *takes; int n, list, done, yielded; ActHold hold; } PersonPath;
 
 /* The write a sink candidate's route ends at (solve.c's Cand): its search's write by the call path the page stood on
    there (solve.h's SolveWriteSite), its search's ordinal among those of one source, class and call path, and `end`,
@@ -720,9 +726,11 @@ typedef struct Flow {
     PersonPath person;
     /* solver/act_replay.c's reading of this path's reply trail for relayed act `act_seen_for - 1` (0 for none): the
        trail head it read last, the record id it read last, and the observed replies matching the act's due input
-       it counted. A cache over the path: zero in a new flow and reset by a rebuild, whose trail is read afresh. */
+       it counted, and the park the last one it needs answered. A cache over the path: zero in a new flow and reset by
+       a rebuild, whose trail is read afresh. */
     const struct ReplyTrailRow *act_seen_row;
     uint64_t act_seen_last;
+    int64_t  act_seen_slot;
     int      act_seen_n, act_seen_for;
     /* The acts another party performs this flow has been asked about since its page code last ran, whichever arm
        it took (engine.c's engine_user_scroll and engine_listener_act), each a key naming the act (malloc'd);
@@ -973,6 +981,9 @@ typedef struct Flow {
        more while the next reply has landed and a deadline its race put first runs before the delivery. A fork
        carries it; a replay re-derives it. */
     uint32_t replies_landed;
+    /* The entries of its register that landed on this path (pending_land_due), which names the point among them where
+       the path took an act of another party (solver/act_replay.h). A fork carries it; a replay re-derives it. */
+    uint32_t answers_landed;
     /* How many timers stood in the maps of active timers when this timeline's last step ended (the timer
        component's count through engine_set_timer_active_hook), or -1 while no step of it has ended in this
        session. A fork carries the parent's reading, which the arm's own first step replaces. */

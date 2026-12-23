@@ -655,7 +655,7 @@ fn sandbox_selftest() -> ! {
         std::process::exit(1);
     }
     let pump = Pump::new();
-    let inst = EngineProcess::spawn_program_for_test(
+    let mut inst = EngineProcess::spawn_program_for_test(
         &pump,
         &me,
         &[

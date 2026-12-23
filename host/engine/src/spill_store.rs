@@ -146,6 +146,8 @@ pub struct SpillStore {
     end: u64,
     next_key: u64,
     held: u64,
+    /// Its instance ended, so the tier counts it no more.
+    ended: bool,
 }
 
 impl SpillStore {
@@ -161,6 +163,7 @@ impl SpillStore {
             end: 0,
             next_key: 1,
             held: 0,
+            ended: false,
         }
     }
 
@@ -265,6 +268,13 @@ impl SpillStore {
         *self = SpillStore::new(self.tier.clone());
     }
 
+    /// The instance ended: its blobs are gone, and it is no live instance of the tier's count.
+    pub fn end(&mut self) {
+        self.clear();
+        self.ended = true;
+        self.tier.account().stores -= 1;
+    }
+
     fn file(&mut self) -> &File {
         let dir: &Path = &self.tier.0.dir;
         self.file.get_or_insert_with(|| {
@@ -340,7 +350,9 @@ impl SpillStore {
 impl Drop for SpillStore {
     fn drop(&mut self) {
         self.tier.give(self.held);
-        self.tier.account().stores -= 1;
+        if !self.ended {
+            self.tier.account().stores -= 1;
+        }
     }
 }
 

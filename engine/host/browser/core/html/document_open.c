@@ -538,14 +538,10 @@ void document_open_start(JSContext *ctx, JSStepHdr *hdr, DocumentOpenState *s, J
         return;
     }
 
-    /* STEP 8 — "If document's node navigable is non-null and document's node navigable's ongoing navigation is
-       a navigation ID, then stop loading document's node navigable." THIS ENGINE HAS NO ENTRY FOR IT AND NO
-       WAY TO ASK THE QUESTION: core/frame/navigable.c neither exposes an ongoing navigation nor a stop, so a
-       `document.open()` that races a navigation of the same navigable leaves that navigation running and its
-       document arrives on top of the one these steps just built. It is named here rather than approximated
-       because the approximations available (treating a parked host request as the navigation, or asking
-       whether this flow is the one navigating) are both about the FLOW and the question is about the
-       NAVIGABLE. */
+    /* Named residual. Not covered: step 8, which stops loading the document's node navigable while its ongoing navigation is
+       a navigation ID. Next diff builds: a stage of this machine running core/frame/document_abort.h's stop, and the
+       ongoing navigation set to null as its document is applied. Absence shows as: a navigation begun before a
+       `document.open()` replacing the document that open built. */
     /* The load's parser still takes the document's bytes, and this flow holds no record of one: a task outside the
        load's scripts. Release takes step 5's return, so §8.4.3 step 10 sees no insertion point. It is not step 8's
        case: a document's own load leaves no ongoing navigation (the apply the history step nulls it when the

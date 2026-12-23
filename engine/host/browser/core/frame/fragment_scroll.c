@@ -13,6 +13,7 @@
 #include "core/dom/element_view.h"
 #include "core/dom/node.h"
 #include "core/frame/fragment_scroll.h"
+#include "core/frame/session_history.h"
 #include "core/frame/viewport.h"
 #include "core/html/focus.h"
 #include "core/html/html_details.h"
@@ -173,6 +174,8 @@ typedef struct {
     uint8_t phase;
     bool    started;
     bool    focuses;    /* the target is or holds a focusable area */
+    bool    keeps;      /* the scroll is to the position the history entry kept, (x, y) */
+    double  x, y;
 } FragmentScroll;
 
 static void fs_visit(JSContext *ctx, void *st, JSStepVisit *v)
@@ -204,9 +207,15 @@ static int fs_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValu
         cb_result = JS_UNDEFINED;
         s->started = true;
         STEP_CB_FOREACH(s->cb, i) s->cb[i] = JS_UNDEFINED;
-        if (ask == FS_LOADED && fragment_scroll_target(ctx) != NULL && !fs_unmoved(ctx)) return JS_STEP_DONE;
+        s->keeps = ask != FS_NAVIGATED && session_history_kept_scroll(ctx, &s->x, &s->y);
+        if (ask == FS_LOADED && s->keeps) session_history_drop_kept_scroll(ctx);
+        if (ask == FS_LOADED && !s->keeps && fragment_scroll_target(ctx) != NULL && !fs_unmoved(ctx)) return JS_STEP_DONE;
         part = fs_indicated_part(ctx, &target);
         fs_set_target(ctx, target);
+        if (s->keeps) {
+            hdr->stage = FS_SCROLL;
+            STEP_JUMP(FS_SCROLL);
+        }
         if (part == FS_PART_NONE || (part == FS_PART_TOP && ask != FS_NAVIGATED)) return JS_STEP_DONE;
         if (target != NULL) fs_reveal(target);
         hdr->stage = FS_SCROLL;
@@ -214,10 +223,10 @@ static int fs_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValu
 
     STEP_ARM(FS_SCROLL);
     /* The target is read again and not held: a request's listeners may have navigated in between. */
-    target = fragment_scroll_target(ctx);
+    target = s->keeps ? NULL : fragment_scroll_target(ctx);
     if (s->phase == 0) {
         JSValue fn = target != NULL ? element_view_scroll_into_view_function(ctx) : viewport_scroll_function(ctx);
-        JSValueConst origin[2] = { JS_NewInt32(ctx, 0), JS_NewInt32(ctx, 0) };
+        JSValueConst origin[2] = { JS_NewFloat64(ctx, s->keeps ? s->x : 0.0), JS_NewFloat64(ctx, s->keeps ? s->y : 0.0) };
 
         CHECK(!JS_IsException(fn), "OOM scrolling to a fragment");
         w = target != NULL ? node_wrap(ctx, target) : JS_GetGlobalObject(ctx);
@@ -235,7 +244,7 @@ static int fs_step(JSContext *ctx, JSStepHdr *hdr, void *state, int argc, JSValu
     w = fs_position(ctx);
     node_internal_slot_set(ctx, fs_document(ctx), SLOT_SCROLL, w);
     JS_FreeValue(ctx, w);
-    if (target == NULL || ask == FS_LOADED) return JS_STEP_DONE;
+    if (target == NULL || s->keeps || ask == FS_LOADED) return JS_STEP_DONE;
     {
         LayoutJob *job = layout_job_take();
 
@@ -299,10 +308,11 @@ int fragment_scroll_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap,
 void fragment_scroll_try(JSContext *ctx, bool loaded)
 {
     const char *url = document_url(ctx);
+    double x, y;
     JSValueConst ask = JS_NewInt32(ctx, loaded ? FS_LOADED : FS_PARSED);
     JSValue fn;
 
-    if (url == NULL || strchr(url, '#') == NULL) return;
+    if ((url == NULL || strchr(url, '#') == NULL) && !session_history_kept_scroll(ctx, &x, &y)) return;
     fn = fs_door(ctx);
     JS_EnqueueCallTask(ctx, fn, 1, &ask, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
     JS_FreeValue(ctx, fn);

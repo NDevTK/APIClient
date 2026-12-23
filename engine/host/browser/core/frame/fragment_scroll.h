@@ -27,9 +27,13 @@ lxb_dom_node_t *fragment_scroll_target(JSContext *ctx);
 #define FRAGMENT_SCROLL_CB_SLOTS (2 + 1)
 int fragment_scroll_run(JSContext *ctx, uint8_t *phase, JSValue *cb, int cb_cap, JSValue in, JSValue **out_cb, int *out_argc);
 
-/* "Try to scroll to the fragment": queues it as a task where the realm's address has a fragment. Asked when the parse has ended
+/* "Try to scroll to the fragment": queues it as a task where the realm's address has a fragment, or the position its history
+   entry kept (core/frame/session_history.h), which Chrome 159.0.8154.112 scrolls to in the fragment's place. Asked when the parse has ended
    and again when the document has loaded, which scrolls once more where nothing has scrolled since, as what loaded in between
-   may have moved the element. */
+   may have moved the element.
+   Named residual. Not covered: a kept position before the parse has ended; Chrome stands there as soon as the page is tall
+   enough, so a script at the page's end reads it. Next diff builds: the restore asked after each layout of the loading
+   document. Absence shows as: a page's last script reading a `scrollY` of 0 after Back. */
 void fragment_scroll_try(JSContext *ctx, bool loaded);
 
 /* The target element for the address a traversal within the document has given it; the traversal restores the scroll position
