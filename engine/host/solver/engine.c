@@ -18678,9 +18678,9 @@ static void engine_owners_walk(EngineOwners *w) {
         }
         if (flow_cold(f)) head = s && !s->spill_key ? (long)(JS_FlowGraphBytes(s->g, &b) + s->head_n + (size_t)s->track_n)
                                  : s ? (long)(s->g_n + s->head_n + (size_t)s->track_n) : 0;
-        /* A rebuilt member replaying below its recorded coordinate has reached that coordinate already: its path
-           counters restart at the rebuild, its birth does not. */
-        reached = flow_in_prefix(f) ? &f->resume_pc : &f->pc;
+        /* A rebuilt member that has not met its parked path again has reached it already: its counters restart at the
+           rebuild, its birth does not. The work alone does not say it has, since replies land at its last unit. */
+        reached = f->resume_armed && !f->resume_met ? &f->resume_pc : &f->pc;
         rework = reached->path_work - f->born_work;
         DCHECKF(head >= 0 && f->born < FLOW_BORN_N && rework >= 0 && dec_n >= f->born_dec &&
                 reached->replies_taken >= f->born_replies, "a member's snapshot measured %ld bytes, its birth is %d, "
