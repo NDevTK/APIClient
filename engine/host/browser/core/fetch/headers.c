@@ -26,6 +26,7 @@
 
 #include "check.h"
 #include "quickjs.h"
+#include "core/timing/thread_work.h"
 #include "quickjs-step.h"
 #include "core/agent_state.h"
 #include "core/fetch/headers.h"
@@ -786,13 +787,59 @@ char *header_value_example(JSContext *ctx, JSValueConst unknown)
    unknown the value was written from, so a read answers the unknown and never its display shape. It is a JS
    value because a flow's writes to it are the flow's own: an append is a property write the running flow's COW
    delta captures, and a step machine holds the list as a declared slot. A pair is never edited once it is
-   appended: set puts a new pair in the first one's place. */
+   appended: set puts a new pair in the first one's place.
+   PAIRS_NAMES on the array holds the names the list has: a null-prototype object from each lowercased name to the String
+   its pairs spell it as, so whether a list contains a name, and how, is one lookup however long the page made it. */
+#define PAIRS_NAMES "names"
+
 JSValue header_pairs_new(JSContext *ctx)
 {
-    JSValue pairs = JS_NewArray(ctx);
+    JSValue pairs = JS_NewArray(ctx), names = JS_NewObjectProto(ctx, JS_NULL);
 
-    CHECK(!JS_IsException(pairs), "headers: OOM allocating a header list");
+    CHECK(!JS_IsException(pairs) && !JS_IsException(names) &&
+              JS_DefinePropertyValueStr(ctx, pairs, PAIRS_NAMES, names, JS_PROP_C_W_E) >= 0,
+          "headers: OOM allocating a header list");
     return pairs;
+}
+
+static JSValue pairs_names(JSContext *ctx, JSValueConst pairs)
+{
+    JSValue names = JS_GetPropertyStr(ctx, pairs, PAIRS_NAMES);
+
+    DCHECK(JS_IsObject(names), "a header list has no index of its names — only header_pairs_new makes a list");
+    return names;
+}
+
+/* §2.2.2 "contains": the String every pair named `name` spells it as (owned), JS_UNDEFINED where the list has none. */
+static JSValue pairs_spelled(JSContext *ctx, JSValueConst pairs, const char *name)
+{
+    JSValue names = pairs_names(ctx, pairs), spelled;
+    char *lower = header_lower(name);
+
+    spelled = JS_GetPropertyStr(ctx, names, lower);
+    CHECK(!JS_IsException(spelled), "headers: OOM looking a header's name up");
+    JS_FreeValue(ctx, names);
+    free(lower);
+    return spelled;
+}
+
+/* The list has `name` from here, spelled as `spelled` (borrowed), or, given JS_UNDEFINED, has it no more. */
+static void pairs_name_state(JSContext *ctx, JSValueConst pairs, const char *name, JSValueConst spelled)
+{
+    JSValue names = pairs_names(ctx, pairs);
+    char *lower = header_lower(name);
+
+    if (JS_IsUndefined(spelled)) {
+        JSAtom at = JS_NewAtom(ctx, lower);
+
+        CHECK(at != JS_ATOM_NULL && JS_DeleteProperty(ctx, names, at, 0) >= 0, "headers: a name was not taken out");
+        JS_FreeAtom(ctx, at);
+    } else {
+        CHECK(JS_DefinePropertyValueStr(ctx, names, lower, JS_DupValue(ctx, spelled), JS_PROP_C_W_E) >= 0,
+              "headers: OOM holding a header's name");
+    }
+    JS_FreeValue(ctx, names);
+    free(lower);
 }
 
 static uint32_t pairs_len(JSContext *ctx, JSValueConst pairs)
@@ -803,7 +850,7 @@ static uint32_t pairs_len(JSContext *ctx, JSValueConst pairs)
     return (uint32_t)n;
 }
 
-/* Pair `i`: its name's bytes (JS_FreeCString) and, where `value` is asked, its value (owned). */
+/* Pair `i`, charged as read: its name's bytes (JS_FreeCString) and, where `value` is asked, its value (owned). */
 static const char *pairs_at(JSContext *ctx, JSValueConst pairs, uint32_t i, JSValue *value)
 {
     JSValue pair = JS_GetPropertyUint32(ctx, pairs, i);
@@ -816,31 +863,21 @@ static const char *pairs_at(JSContext *ctx, JSValueConst pairs, uint32_t i, JSVa
     if (value) *value = JS_GetPropertyUint32(ctx, pair, 1);
     JS_FreeValue(ctx, nv);
     JS_FreeValue(ctx, pair);
+    thread_work_charge(THREAD_WORK_HEADER_READ, 1);
     return name;
 }
 
-/* §2.2.2 "contains": the index of the first pair whose name matches `name`, or -1, with that pair's name String
-   in `*spelled` (owned) where asked. Asserts that every later match is spelled as the first. */
-static int64_t pairs_find(JSContext *ctx, JSValueConst pairs, const char *name, JSValue *spelled)
+/* The index of the first pair named `name`, which the list has. */
+static uint32_t pairs_first(JSContext *ctx, JSValueConst pairs, const char *name)
 {
-    uint32_t n = pairs_len(ctx, pairs), i;
-    int64_t at = -1;
-    char *first = NULL;
-
-    for (i = 0; i < n; i++) {
+    for (uint32_t i = 0, n = pairs_len(ctx, pairs); i < n; i++) {
         const char *nm = pairs_at(ctx, pairs, i, NULL);
+        const bool hit = header_name_match(nm, name);
 
-        if (header_name_match(nm, name)) {
-            if (at < 0) { at = i; first = header_dup(nm); }
-            DCHECKF(!strcmp(first, nm), "a header list spells one name as `%s` and `%s`; Fetch §2.2.2 append "
-                    "gives every header of a name the first one's spelling", first, nm);
-        }
         JS_FreeCString(ctx, nm);
+        if (hit) return i;
     }
-    if (spelled) *spelled = at < 0 ? JS_UNDEFINED : JS_NewString(ctx, first);
-    CHECK(!spelled || !JS_IsException(*spelled), "headers: OOM holding a header's name");
-    free(first);
-    return at;
+    CHECK_FAIL("headers: a header list names a header it has no pair of");
 }
 
 /* A new pair [name, value] at index `i` of `pairs`, past the end to append. `name` is taken; `value` borrowed. */
@@ -861,9 +898,13 @@ static void pairs_put(JSContext *ctx, JSValueConst pairs, uint32_t i, JSValue na
    borrowed. */
 static void pairs_push(JSContext *ctx, JSValueConst pairs, const char *name, JSValueConst value)
 {
-    JSValue spelled;
+    JSValue spelled = pairs_spelled(ctx, pairs, name);
 
-    if (pairs_find(ctx, pairs, name, &spelled) < 0) spelled = JS_NewString(ctx, name);
+    if (JS_IsUndefined(spelled)) {
+        spelled = JS_NewString(ctx, name);
+        CHECK(!JS_IsException(spelled), "headers: OOM holding a header's name");
+        pairs_name_state(ctx, pairs, name, spelled);
+    }
     pairs_put(ctx, pairs, pairs_len(ctx, pairs), spelled, value);
 }
 
@@ -890,29 +931,36 @@ static void pairs_delete_from(JSContext *ctx, JSValueConst pairs, const char *na
         CHECK(JS_SetLength(ctx, pairs, w) >= 0, "headers: a header list refused its new length");
 }
 
+static bool pairs_contains(JSContext *ctx, JSValueConst pairs, const char *name)
+{
+    JSValue spelled = pairs_spelled(ctx, pairs, name);
+    const bool has = !JS_IsUndefined(spelled);
+
+    JS_FreeValue(ctx, spelled);
+    return has;
+}
+
 static void pairs_delete(JSContext *ctx, JSValueConst pairs, const char *name)
 {
+    if (!pairs_contains(ctx, pairs, name)) return;
     pairs_delete_from(ctx, pairs, name, 0);
+    pairs_name_state(ctx, pairs, name, JS_UNDEFINED);
 }
 
 /* §2.2.2 set: the first header of this name takes `value` in its place and keeps its spelling, and the others
    leave; with none, append. `value` is borrowed. */
 static void pairs_set(JSContext *ctx, JSValueConst pairs, const char *name, JSValueConst value)
 {
-    JSValue spelled;
-    int64_t at = pairs_find(ctx, pairs, name, &spelled);
+    JSValue spelled = pairs_spelled(ctx, pairs, name);
+    uint32_t at;
 
-    if (at < 0) {
-        pairs_put(ctx, pairs, pairs_len(ctx, pairs), JS_NewString(ctx, name), value);
+    if (JS_IsUndefined(spelled)) {
+        pairs_push(ctx, pairs, name, value);
         return;
     }
-    pairs_put(ctx, pairs, (uint32_t)at, spelled, value);
-    pairs_delete_from(ctx, pairs, name, (uint32_t)at + 1);
-}
-
-static bool pairs_contains(JSContext *ctx, JSValueConst pairs, const char *name)
-{
-    return pairs_find(ctx, pairs, name, NULL) >= 0;
+    at = pairs_first(ctx, pairs, name);
+    pairs_put(ctx, pairs, at, spelled, value);
+    pairs_delete_from(ctx, pairs, name, at + 1);
 }
 
 /* The bytes a C reader takes for a value: a String's own, or an unknown's display shape, which is shown and
@@ -925,13 +973,20 @@ static const char *pair_value_bytes(JSContext *ctx, JSValueConst value)
     return b;
 }
 
+/* The values `out` (JS_UNINITIALIZED for none yet) and `v`, both taken, as §2.2.2's get combines them. Owned. */
+static JSValue pair_values_join(JSContext *ctx, JSValue out, JSValue v)
+{
+    if (JS_IsUninitialized(out)) return v;
+    return concolic_string_concat(ctx, concolic_string_concat(ctx, out, JS_NewString(ctx, ", ")), v);
+}
+
 /* Fetch §2.2.2 "get a header name name from a header list list" as a value: JS_UNINITIALIZED where the list
    has none, the value where it has one, and otherwise the values joined by 0x2C 0x20 through §22.1.3.5's
    concatenation, so a join holding an unknown is derived from its parts. Owned. */
 static JSValue pairs_get_value(JSContext *ctx, JSValueConst pairs, const char *name)
 {
     JSValue out = JS_UNINITIALIZED;
-    uint32_t n = pairs_len(ctx, pairs), i;
+    uint32_t n = pairs_contains(ctx, pairs, name) ? pairs_len(ctx, pairs) : 0, i;
 
     for (i = 0; i < n; i++) {
         JSValue v;
@@ -940,8 +995,7 @@ static JSValue pairs_get_value(JSContext *ctx, JSValueConst pairs, const char *n
 
         JS_FreeCString(ctx, nm);
         if (!hit) { JS_FreeValue(ctx, v); continue; }
-        if (JS_IsUninitialized(out)) { out = v; continue; }
-        out = concolic_string_concat(ctx, concolic_string_concat(ctx, out, JS_NewString(ctx, ", ")), v);
+        out = pair_values_join(ctx, out, v);
     }
     return out;
 }
@@ -949,7 +1003,7 @@ static JSValue pairs_get_value(JSContext *ctx, JSValueConst pairs, const char *n
 char *header_pairs_get(JSContext *ctx, JSValueConst pairs, const char *name)
 {
     char *out = NULL;
-    uint32_t n = pairs_len(ctx, pairs), i;
+    uint32_t n = pairs_contains(ctx, pairs, name) ? pairs_len(ctx, pairs) : 0, i;
     size_t len = 0;
 
     for (i = 0; i < n; i++) {
@@ -1373,38 +1427,46 @@ static int headers_write(JSContext *ctx, const HeadersObj *h, int magic, const c
    at-th one, its name in `*key` and its value in `*value` (owned). Each name is yielded once, lowercased and
    in byte order, with its values combined as §2.2.2's get combines them; `set-cookie` yields each of its
    values on its own. Computed per call, because the list is live under the page's callback. */
+typedef struct { char *name; uint32_t at; } PairRow;   /* a pair's lowercased name (owned) and index */
+
+static int pair_row_cmp(const void *a, const void *b)
+{
+    const PairRow *x = a, *y = b;
+    const int by = strcmp(x->name, y->name);
+
+    return by ? by : (x->at > y->at) - (x->at < y->at);   /* a name's values keep the list's order */
+}
+
 static int pairs_sort_combine(JSContext *ctx, JSValueConst pairs, int at, JSValue *key, JSValue *value)
 {
-    typedef struct { char *name; uint32_t at; } Row;   /* `at`: the first pair of the name, or the cookie's */
-    uint32_t n = pairs_len(ctx, pairs), i;
-    Row *rows = n ? lexbor_malloc(n * sizeof *rows) : NULL;
-    int nr = 0, j;
+    uint32_t n = pairs_len(ctx, pairs), i, end;
+    PairRow *rows = n ? lexbor_malloc(n * sizeof *rows) : NULL;
+    int nr = 0;
 
     CHECK(!n || rows, "headers: OOM combining a header list for iteration");
     for (i = 0; i < n; i++) {
         const char *nm = pairs_at(ctx, pairs, i, NULL);
-        char *name = header_lower(nm);   /* convert header names to a sorted-lowercase set */
-        bool seen = false;
 
+        rows[i] = (PairRow){ header_lower(nm), i };   /* convert header names to a sorted-lowercase set */
         JS_FreeCString(ctx, nm);
-        if (strcmp(name, "set-cookie"))
-            for (j = 0; j < nr && !seen; j++) seen = !strcmp(rows[j].name, name);
-        if (seen) { free(name); continue; }
-        /* After its equals, so the values of `set-cookie` keep the list's order. */
-        for (j = nr; j > 0 && strcmp(rows[j - 1].name, name) > 0; j--) rows[j] = rows[j - 1];
-        rows[j].name = name;
-        rows[j].at = i;
-        nr++;
     }
-    if (at >= 0) {
-        DCHECK(at < nr, "a Headers pair was asked for past the end of the combined list");
-        *key = JS_NewString(ctx, rows[at].name);
-        if (!strcmp(rows[at].name, "set-cookie"))
-            JS_FreeCString(ctx, pairs_at(ctx, pairs, rows[at].at, value));
-        else
-            *value = pairs_get_value(ctx, pairs, rows[at].name);
+    if (n) qsort(rows, n, sizeof *rows, pair_row_cmp);
+    for (i = 0; i < n; i = end, nr++) {   /* one entry of the iteration: the pairs [i, end) */
+        const bool alone = !strcmp(rows[i].name, "set-cookie");
+
+        for (end = i + 1; end < n && !alone && !strcmp(rows[end].name, rows[i].name); end++) { }
+        if (nr != at) continue;
+        *key = JS_NewString(ctx, rows[i].name);
+        *value = JS_UNINITIALIZED;
+        for (uint32_t j = i; j < end; j++) {
+            JSValue v;
+
+            JS_FreeCString(ctx, pairs_at(ctx, pairs, rows[j].at, &v));
+            *value = pair_values_join(ctx, *value, v);
+        }
     }
-    for (j = 0; j < nr; j++) free(rows[j].name);
+    DCHECK(at < nr, "a Headers pair was asked for past the end of the combined list");
+    for (i = 0; i < n; i++) free(rows[i].name);
     free(rows);
     return nr;
 }
