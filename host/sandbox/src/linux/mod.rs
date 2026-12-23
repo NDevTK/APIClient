@@ -87,6 +87,7 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
         args: &args,
         env: spec.env,
         fds: &fds,
+        priority: spec.priority,
     }))
 }
 
@@ -131,6 +132,7 @@ pub(crate) fn spawn_unconfined(spec: crate::Spec<'_>) -> Process {
         spec.args,
         spec.channel.0.as_raw_fd(),
         CHANNEL_FD,
+        spec.priority,
     )
 }
 
