@@ -4303,17 +4303,22 @@ static void flow_holds_index(Flow *f) {
     f->holds_n = k;
 }
 
-static void flow_holds_drop(Flow *f) {
-    for (int i = 0; i < f->holds_n; i++) {
+/* Takes `f` out of the index under its filings from the `keep`-th on; its register's come first. */
+static void flow_holds_unlink(Flow *f, int keep) {
+    for (int i = keep; i < f->holds_n; i++) {
         FlowHold *h = &f->holds[i];
 
         *h->pprev = h->next;
         if (h->next) h->next->pprev = h->pprev;
         g_holds_n--;
     }
+    f->holds_n = keep;
+}
+
+static void flow_holds_drop(Flow *f) {
+    flow_holds_unlink(f, 0);
     free(f->holds);
     f->holds = NULL;
-    f->holds_n = 0;
 }
 
 void flow_delta_attach(Flow *f, void *d) {
@@ -4346,7 +4351,8 @@ static void flow_sold_drop(JSContext *ctx, Flow *f) {
     f->sold->dom_made = NULL;
     f->sold->dom_made_n = 0;
     flow_sx_leave(f);
-    if (f->holds) flow_holds_drop(f);
+    /* Out from under the records its bytes named; what it rests on stays filed, with no allocation in a shed. */
+    if (f->holds) flow_holds_unlink(f, pending_count(f->pending));
     flow_rest_unlink(f);
     flow_sold_free(ctx, f->sold); f->sold = NULL;
     cow_delta_release(ctx, (CowDelta *)f->delta); f->delta = NULL;
@@ -4390,8 +4396,6 @@ void flow_sold_shed(JSContext *ctx, Flow *f) {
     flow_sold_drop(ctx, f);
     /* Its rebuild replays it, so a drive waits for its body as an unwritten stub's does. */
     if (f->orphan) flow_drive_waits_again(f);
-    /* What it rests on is on its register still, or refused (flow_rest_stands). */
-    if (f->owed) flow_holds_index(f);
     g_snaps_shed++;
 }
 
@@ -4652,12 +4656,13 @@ static void flow_sale_key_read(const Flow *f, __typeof__(g_sale_key) *k);
 /* Whether the event that ends `f`'s rest can reach the stub it becomes: an answer reaches the record its register keeps
    (pending_stand_ins, pending_stand_ins_take), a refusal is final, and every other event (a message, an operation, a
    join, the person's act, a moment) reaches each member. A rendezvous is given back at the sale instead, so its rebuild
-   asks again, unless a park is writing the member, which nothing runs after. */
+   asks again, unless a park is writing the member, which nothing runs after. A sale its block does not fund files
+   nothing, so its stub asks again too. */
 static bool flow_rest_stands(const Flow *f) {
     return engine_parking() || pending_count_kind(f->pending, FLOW_PENDING_HOSTREQ) == 0;
 }
 
-void flow_sale_begin(Flow *f) {
+void flow_sale_begin(Flow *f, bool funded) {
     DCHECK(f != NULL && f != g_running && !f->cold && !f->held && !f->assembling && !f->bulk_released,
            "a sale began on the running flow, a held snapshot, a sibling being assembled or a member already sold");
     DCHECK(g_sale_of == NULL, "a sale began inside another — the refusal edge is latched while a sale runs");
@@ -4669,7 +4674,7 @@ void flow_sale_begin(Flow *f) {
     flow_sale_key_read(f, &g_sale_key);
 #endif
     if (f->ix_in) flow_ix_remove(f);
-    else { flow_owed_unlink(f); f->owed = flow_rest_stands(f); }
+    else { flow_owed_unlink(f); f->owed = (f->sold || funded) && flow_rest_stands(f); }
     /* A written stub keeps its mark, so the wake of a record its stand-ins hold is the event that makes its pick
        due (flow_wake_owed_holding). */
     if (f->sold) flow_rest_link(f);
@@ -4719,7 +4724,7 @@ void flow_sale_end(Flow *f, JSValue stand_ins) {
        in a stub class, and a sale moves no pick; one keeping its host-owed mark is filed under the records whose wake makes
        its pick due. */
     if (!f->owed) flow_ix_insert(f);
-    else flow_holds_index(f);
+    else if (!engine_parking()) flow_holds_index(f);   /* nothing is answered after a park */
     /* And its bytes are here, so the pager's disk-tier picks read it, host-owed or not. */
     if (f->sold) {
         flow_sx_insert(f, SX_BYTES);
@@ -4841,7 +4846,7 @@ void flow_release(JSContext *ctx, Flow *f) {
     DCHECK(f != g_sale_of, "a member was released inside its own sale");
     /* A stub's register holds its stand-ins, or a restoring stub's its own; the drop of a pair's last naming
        withdraws the request. */
-    if (f->holds && !f->sold) flow_holds_drop(f);
+    if (f->holds) flow_holds_drop(f);
     if (f->cold) pending_free(ctx, &f->pending);
     /* A restoring stub never installed: the records it kept. */
     if (f->restore) cold_restore_release(ctx, f);

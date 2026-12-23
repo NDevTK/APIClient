@@ -2890,7 +2890,8 @@ void  flow_orphan_walk_end(JSContext *ctx, Flow *f);
    keeps what its restore reads and the bytes do not hold: its delta's frozen chain, its DOM base, its pin blob,
    its program rows and cursor, and its snapshot references. The end puts a written stub that is not host-owed, and
    every unwritten stub, in the order's index, in a stub class, under the key begin read. */
-void  flow_sale_begin(Flow *f);
+/* `funded` states whether the sale holds the block its allocations come from (engine.c's SALE_STEP). */
+void  flow_sale_begin(Flow *f, bool funded);
 void  flow_sale_end(Flow *f, JSValue stand_ins);
 /* The flow.c halves of a written stub's restore: begin takes it out of the order's index before engine.c reads
    its bulk back, and end makes it resident again, off the written list and back in the index in a resident
