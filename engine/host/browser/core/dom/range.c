@@ -2111,7 +2111,7 @@ static int js_range_rects_step(JSContext *ctx, JSStepHdr *hdr, void *st, int arg
 
     STEP_ARM(RRECT_MEASURE);
     if (s->job == NULL) {
-        s->job = layout_job_new();
+        s->job = layout_job_take();
         METRIC_ADD(range_rects_asks, 1);
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */

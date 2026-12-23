@@ -32,7 +32,7 @@ int canvas_style_ask_step(JSContext *ctx, JSStepHdr *hdr, CanvasStyleAsk *ask, l
     if (ask->job == NULL) {
         rc = style_change_event_run_for(ctx, hdr, &ask->walk, n);
         if (rc) return rc;
-        ask->job = layout_job_new();
+        ask->job = layout_job_take();
     }
     /* An entry the job's fork delivers to: its arm is recorded before the drive runs again. */
     rc = layout_job_fork(ctx, hdr, ask->job);

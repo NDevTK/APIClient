@@ -3194,7 +3194,7 @@ static void park_rec_sources(const Flow *f)
 }
 
 /* The parts of a started member's flow record a restore rebuilds and no record writes, into `k`: its acts, a
-   compile standing on a row's body and a candidate's. Its scalars, assumptions, program rows, paid parses, reply
+   compile standing on a row's body, a candidate's and a kept layout. Its scalars, assumptions, program rows, paid parses, reply
    trail and sources are the 'u', 'a', 'l', 'P', 'T' and 't' records', and its drive's values and queued jobs its
    head's. */
 static void park_cross_record(const Flow *f, ParkCrossKinds *k)
@@ -3202,6 +3202,7 @@ static void park_cross_record(const Flow *f, ParkCrossKinds *k)
     if (f->user_acts_n || f->acts_asked_n) park_cross_kind(k, "record user acts");
     if (f->in_compile) park_cross_kind(k, "record compile");
     if (f->cand_src) park_cross_kind(k, "record candidate");
+    if (f->layout) park_cross_kind(k, "record kept layout");
 }
 
 /* The reply records a member's register names (solver/reply_record.h), each written once per document before the
