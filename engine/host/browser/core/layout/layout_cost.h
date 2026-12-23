@@ -65,6 +65,8 @@ void layout_cost_read(LayoutCostNode k);
 /* The same, of an answer the open scope's was found to hold by and not computed from: which scroll bars a container has, whose
    finding computes that answer too. The path pays for both, and layout_cost_under tells the one. */
 void layout_cost_read_aside(LayoutCostNode k);
+/* The answer the open scope computes tells of the bars a container is tried with or was found to have. */
+void layout_cost_tells_of_bars(void);
 /* The open scope, a node's, is computed from `el`'s style. */
 void layout_cost_from_style(lxb_dom_element_t *el);
 /* `el`'s style, which is whole, is read. In no scope the running path pays for it. */
@@ -82,8 +84,8 @@ bool layout_cost_take(uint64_t units);
 int64_t layout_cost_computed(void);
 int64_t layout_cost_paid(void);
 
-/* The units under `k` in `c`, each node once, whatever was paid, without the styles'. For a dev build's comparison of two
-   jobs. */
-uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k);
+/* The units under `k` in `c`, each node once, whatever was paid, without the styles', and in `*bars` whether an answer among
+   them tells of a container's bars. For a dev build's comparison of two jobs. */
+uint64_t layout_cost_under(LayoutCosts *c, LayoutCostNode k, bool *bars);
 
 #endif

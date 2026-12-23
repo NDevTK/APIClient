@@ -7,6 +7,7 @@
 
 #include "check.h"
 #include "core/dom/flat_tree.h"
+#include "core/layout/layout_cost.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/scroll_bars.h"
 #include "core/layout/sizing_context.h"
@@ -315,7 +316,10 @@ static void sc_note(SizingContexts *c, uint64_t key, bool in)
 
     if (f == NULL) return;
     if (sc_own(c, f->base, key)) f->own = sc_with(c, f->own, sc_item(key, in));
-    else f->reads = sc_with(c, f->reads, sc_item(key, in));
+    else {
+        f->reads = sc_with(c, f->reads, sc_item(key, in));
+        if (sc_kind(key) != SIZING_SIZED) layout_cost_tells_of_bars();
+    }
 }
 
 static bool sc_ask(uint64_t key)
@@ -387,15 +391,6 @@ static bool sc_holds(const SizingContexts *c, uint64_t item)
         if (!scroll_bars_found(sc_of(key), sc_kind(key) == SIZING_BAR_Y, &in)) return false;
     }
     return in == ((item & 1) != 0);
-}
-
-bool sizing_reads_tell_of_bars(SizingReads reads)
-{
-    const SizingContexts *c = sc_held();
-
-    for (uint32_t i = 0; i < sc_size(c, reads); i++)
-        if (sc_kind(sc_key_of(c->item[c->set[reads - 1].at + i])) != SIZING_SIZED) return true;
-    return false;
 }
 
 bool sizing_reads_hold(SizingReads reads)

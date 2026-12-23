@@ -1185,14 +1185,16 @@ static void lj_rederive(LayoutJob *job, LayoutQuestion q, unsigned v)
 
 #if APICLIENT_DEV
 /* Whether `held`, the memo's answer of `q` under node `cost`, is what a job that holds nothing answers in the current
-   context, and in `*costs` whether it costs the same there. */
+   context, and in `*costs` whether it costs the same there. One computed from an answer that tells of scroll bars may not: a
+   container's trials each compute their own, and whose a box's place is read off (flow_placement.c) is a matter of what the
+   path asked first. */
 static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAnswer *held, LayoutCostNode cost, bool *costs)
 {
     LayoutJob *fresh;
     LayoutJobDrive d;
     LayoutAnswer a;
     unsigned v;
-    bool same;
+    bool same, bars[2];
 
     LJ_KEPT(job, {
         fresh = lj_new();
@@ -1207,7 +1209,8 @@ static bool lj_answers_as_fresh(LayoutJob *job, LayoutQuestion q, const LayoutAn
         while (!layout_job_ask(q, &a)) (void)block_flow_drive_deferred(&d);
         layout_job_drive_end(&d);
         same = layout_answer_same(q.kind, held, &a);
-        *costs = layout_cost_under(&job->costs, cost) == layout_cost_under(&fresh->costs, lj_find(fresh, q, &v)->cost);
+        *costs = layout_cost_under(&job->costs, cost, &bars[0]) ==
+                     layout_cost_under(&fresh->costs, lj_find(fresh, q, &v)->cost, &bars[1]) || bars[0] || bars[1];
         fresh->sizing.current = 0;
         g_entered = job;
         layout_job_discard(fresh);
@@ -1242,9 +1245,7 @@ static void lj_check_served(LayoutJob *job, LayoutQuestion q, const LjSlot *s)
             elsewhere ? "with reads this one answers alike" : "for an earlier step", (unsigned)job->sizing.current,
             elsewhere ? "its body found out what a context sizes by another way than core/layout/sizing_context.h"
                       : "a write of what it reads did not call layout_input_written");
-    /* An answer that tells of scroll bars is computed from the answers of the trials that found them, several of them of one
-       question; which it reads is a matter of what the path asked first. */
-    DCHECKF(costs || sizing_reads_tell_of_bars(s->reads), "%s, served, costs what it does not where nothing else was asked before: a "
+    DCHECKF(costs, "%s, served, costs what it does not where nothing else was asked before: a "
             "charge its computation makes "
             "depends on what the job held already, or is made in no account of its own (core/layout/layout_cost.h)",
             layout_question_ask(q, abuf, sizeof abuf));
