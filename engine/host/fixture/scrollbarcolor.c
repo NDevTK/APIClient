@@ -40,7 +40,7 @@ static void probes_scrollbarcolor(const char *js, Probe *tab, int *n) {
         { "b", "rgb(255%2C%200%2C%200)%20rgb(0%2C%200%2C%20255)" },
         { "s", "true%2Cfalse" },
     };
-    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32];
+    static char name[COUNTOF(R)][32], addr[COUNTOF(R)][32], msg[COUNTOF(R)][800], got[700];
     Probe rows[COUNTOF(R)];
 
     for (size_t i = 0; i < COUNTOF(R); i++) {
@@ -49,7 +49,11 @@ static void probes_scrollbarcolor(const char *js, Probe *tab, int *n) {
 
         snprintf(name[i], sizeof name[i], "scrollbarcolor-%s", R[i][0]);
         snprintf(addr[i], sizeof addr[i], "/api/sco/%s", R[i][0]);
-        fold_row(&t, &w, param_value_only_undriven(js, addr[i], "v", R[i][1]), "is not Chrome's");
+        if (!param_value_only_undriven(js, addr[i], "v", R[i][1])) {
+            param_undriven_values(js, addr[i], "v", got, sizeof got);
+            snprintf(msg[i], sizeof msg[i], "is not Chrome's: `%s`", got);
+            fold_row(&t, &w, 0, msg[i]);
+        }
         rows[i] = (Probe){ name[i], t, "/api/sco/", SESS_EXPLORE, w };
     }
     probes_append(tab, n, rows, (int)COUNTOF(rows));
