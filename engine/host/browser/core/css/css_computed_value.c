@@ -4540,25 +4540,44 @@ CssResolvedKind css_resolved_kind(const char *name)
     return CSS_RESOLVED_COMPUTED;
 }
 
+/* The lengths the longhands of one shorthand's resolved value derive from, and their crossings' names. */
+typedef struct { CssPx *len; size_t n; JsonBuf op; } CvShorthandLengths;
+
+/* `v`, a text whose form is `op` over the `n` lengths at `lens`, as the page reads it; or, where `over` collects a shorthand's,
+   the example itself, the shorthand's whole text crossing once over all of them. */
+static JSValue cv_crossing(JSContext *ctx, CvShorthandLengths *over, const CssPx *lens, size_t n, const char *op, JSValue v)
+{
+    if (over == NULL) {
+        const unsigned types = idl_member_types("CSSStyleDeclaration", "getPropertyValue");
+
+        return n == 1 ? viewport_env_derived(lens[0], op, types, v) : viewport_env_derived_joint(lens, n, op, types, v);
+    }
+    over->len = lexbor_realloc(over->len, (over->n + n) * sizeof *over->len);
+    CHECK(over->len != NULL, "cssom: OOM collecting a shorthand's lengths");
+    memcpy(over->len + over->n, lens, n * sizeof *lens);
+    over->n += n;
+    json_buf_printf(&over->op, " (%s)", op);
+    return v;
+}
+
 /* CSSOM §6.7.2's serialization of a length, and the ONE place a length crosses into a page. The string is the
    EXAMPLE; `viewport_env_derived` decides whether it crosses as itself or as the example of a concolic whose
    domain is the environment's, from the fact the length carries (css_length.h). BOTH of §9's answers come
    through here — a USED width off §10.3.3's equation and a COMPUTED `border-*-width` off §6's snap are derived
    from different facts and are the same kind of answer, and a second serializer for one of them is a second
    place for the fact to be dropped. */
-static JSValue css_resolved_px(JSContext *ctx, CssPx len)
+static JSValue css_resolved_px(JSContext *ctx, CvShorthandLengths *over, CssPx len)
 {
     char *text = css_length_serialize_px(len.px);
     JSValue v = JS_NewString(ctx, text);
 
     free(text);
-    return viewport_env_derived(len, "serialize a length as <number>px",
-                                idl_member_types("CSSStyleDeclaration", "getPropertyValue"), v);
+    return cv_crossing(ctx, over, &len, 1, "serialize a length as <number>px", v);
 }
 
 /* A computed length of any kind, with the keywords `after` following it. What the string derives from is its length
    term's facts, so a `calc(100% - 2rem)` is as much a function of the default font size as a bare `2rem`. */
-static JSValue css_resolved_length(JSContext *ctx, CssLength len, const char *after)
+static JSValue css_resolved_length(JSContext *ctx, CvShorthandLengths *over, CssLength len, const char *after)
 {
     char *text, op[96];
     size_t n, room;
@@ -4566,7 +4585,7 @@ static JSValue css_resolved_length(JSContext *ctx, CssLength len, const char *af
 
     DCHECKF(len.kind != CSS_LENGTH_KEYWORD || *after == '\0', "a keyword was serialized with `%s` after it", after);
     if (len.kind == CSS_LENGTH_KEYWORD) return JS_NewString(ctx, css_keyword_name(len.keyword));
-    if (len.kind == CSS_LENGTH_ABSOLUTE && *after == '\0') return css_resolved_px(ctx, len.px);
+    if (len.kind == CSS_LENGTH_ABSOLUTE && *after == '\0') return css_resolved_px(ctx, over, len.px);
     /* A tree keeps its percentages, so its text derives from its leaves' environment facts only. */
     DCHECK(len.tree == NULL || css_math_tree_env(len.tree) == CSS_ENV_NONE,
            "a computed calculation tree whose leaves carry an environment fact was serialized, and its text "
@@ -4589,7 +4608,7 @@ static JSValue css_resolved_length(JSContext *ctx, CssLength len, const char *af
     /* The string reads the percentage and the keywords too, so each is an operand of the crossing, by value. */
     if (len.kind == CSS_LENGTH_ABSOLUTE) snprintf(op, sizeof op, "serialize a length as <number>px%s", after);
     else snprintf(op, sizeof op, "serialize calc(%.17g%% + <number>px)%s", len.pct, after);
-    return viewport_env_derived(len.px, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), out);
+    return cv_crossing(ctx, over, &len.px, 1, op, out);
 }
 
 /* The corner whose radius is `name`, as css_computed_border_radius numbers them, or -1. */
@@ -4636,22 +4655,22 @@ char *css_computed_text(lxb_dom_element_t *el, const char *name)
 /* The computed value, for a property whose resolved value CSSOM §9 "Resolved Values" says is the computed value.
    A length is serialized from the CssLength its own entry answers rather than from text, which carries its
    environment facts across: `borderTopWidth` is a function of the device pixel ratio. */
-static JSValue css_resolved_computed(JSContext *ctx, lxb_dom_element_t *el, const char *name)
+static JSValue css_resolved_computed(JSContext *ctx, CvShorthandLengths *over, lxb_dom_element_t *el, const char *name)
 {
     char *v;
     JSValue out;
 
-    if (css_computed_models_length(name)) return css_resolved_length(ctx, css_computed_length(el, name), "");
+    if (css_computed_models_length(name)) return css_resolved_length(ctx, over, css_computed_length(el, name), "");
     if (strcmp(name, "text-indent") == 0) {
         CssTextIndent t = css_computed_text_indent(el);
 
-        return css_resolved_length(ctx, t.length, css_text_indent_keywords(t));
+        return css_resolved_length(ctx, over, t.length, css_text_indent_keywords(t));
     }
     /* css-text-3 §4.2's `tab-size` length is minted, since it is a function of whatever facts its units read. */
     if (strcmp(name, "tab-size") == 0) {
         CssTabSize t = css_computed_tab_size(el);
 
-        if (!t.is_number) return css_resolved_px(ctx, t.px);
+        if (!t.is_number) return css_resolved_px(ctx, over, t.px);
     }
     v = css_computed_text(el, name);
     /* A property no cascade layer answers at all — a custom property nobody set — is the EMPTY STRING, which
@@ -4967,7 +4986,7 @@ static bool resolved_display_generates_a_box_ask(lxb_dom_element_t *el)
    THE CASCADE IS OVER LONGHANDS, so a shorthand that fell past this would reach cssom_cascaded_value, which
    asserts against exactly that: no layer declares a shorthand, and the answer would be the property's initial
    value with nothing to say the longhands that DID set it were never looked at. */
-static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el, const char *name);
+static JSValue css_resolved_longhand_held(JSContext *ctx, CvShorthandLengths *over, lxb_dom_element_t *el, const char *name);
 
 /* css-ui-4 §3.1's `outline` as Chrome 155 resolves it: the used colour, the style and the width, space-separated,
    initial or not (`rgb(1, 2, 3) none 3px`). The width is snapped to device pixels, so the string is minted over
@@ -5078,30 +5097,32 @@ static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, con
     const char *values[CSS_SHORTHAND_MAX_LONGHANDS];
     unsigned i, held = 0, converted = 0;
     bool all = true;
-    char *value = NULL;
+    CvShorthandLengths all_over = { NULL, 0, { 0 } }, *over = &all_over;
+    char *value = NULL, *op;
     JSValue out;
 
     CHECK(n <= CSS_SHORTHAND_MAX_LONGHANDS,
           "cssom: a shorthand's longhand list outgrew the array §9's resolved value sized from it");
     if (strcmp(name, "outline") == 0) return css_resolved_outline(ctx, el);
     if (strcmp(name, "font") == 0) return css_resolved_font(ctx, el);
+    json_buf_printf(&over->op, "serialize %s over", name);
     for (i = 0; i < n && all; i++) {
+        size_t before = over->n;
+        const char *fixed;
+
         DCHECK(!css_shorthand_is_shorthand(lh[i]),
                "a shorthand's longhand list names another shorthand; §6.6.1's step maps a shorthand to longhands");
-        parts[i] = css_resolved_longhand_held(ctx, el, lh[i]);
+        fixed = css_shorthand_unsupported_value(lh[i]);
+        parts[i] = fixed != NULL ? JS_NewString(ctx, fixed) : css_resolved_longhand_held(ctx, over, el, lh[i]);
         if (JS_IsException(parts[i])) { all = false; break; }
         held = i + 1;
-        /* A RESOLVED VALUE THAT IS NOT A PLAIN STRING carries a DOMAIN — a used value derived from the viewport
-           or the device pixel ratio — and §6.7.2's consolidation is a joint function of all of them, so the
-           result would have to carry every operand's fact the way css_px_combine does. Serializing the example
-           out of it here would drop the fork instead. */
-        DCHECK(JS_IsString(parts[i]),
-               "a shorthand's longhand resolved to a value that carries a domain, and css-om §6.7.2's serialization of a "
-               "list has no way to combine several. Build the shorthand's resolved value over each part's CssPx, as "
-               "css_resolved_font does");
+        DCHECKF(JS_IsString(parts[i]), "`%s`, a longhand of `%s`, resolved past cv_crossing to a value that is no text", lh[i],
+                name);
         values[i] = JS_ToCString(ctx, parts[i]);
         if (!values[i]) { all = false; break; }
         converted = i + 1;
+        /* A part that reads no length is the crossing's by value. */
+        if (over->n == before) json_buf_printf(&over->op, " %s", values[i]);
         /* "If declaration is null, then return the empty string" — which is the answer for a longhand this
            build resolves no value for, and therefore for every shorthand one of whose longhands it does not. */
         if (*values[i] == '\0') all = false;
@@ -5114,6 +5135,11 @@ static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, con
     for (i = 0; i < held; i++) JS_FreeValue(ctx, parts[i]);
     out = value ? JS_NewString(ctx, value) : JS_NewStringLen(ctx, "", 0);
     free(value);
+    /* Which parts are written depends on which are equal, so even an empty answer is one over all of them. */
+    op = json_buf_take(&over->op);
+    out = cv_crossing(ctx, NULL, over->len, over->n, op, out);
+    free(op);
+    lexbor_free(over->len);
     return out;
 }
 
@@ -5146,7 +5172,7 @@ static JSValue css_resolved_shorthand(JSContext *ctx, lxb_dom_element_t *el, con
    own declarations. Routing this arm through `used_value_px` would also be WRONG rather than merely awkward:
    the solve rewrites an over-constrained inset, which is exactly what §9's third conjunct exists to keep off
    the page. */
-static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const char *name)
+static JSValue css_resolved_inset(JSContext *ctx, CvShorthandLengths *over, lxb_dom_element_t *el, const char *name)
 {
     /* The four physical members, each with the two facts a derivation needs from it. `vertical` is
        css-position-3 §3.1's percentage AXIS and `trailing` is §3.3's END SIDE; they are independent, which is
@@ -5173,7 +5199,7 @@ static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const c
     /* THE RELEASE ARM IS §9's OWN "OTHERWISE", STATED RATHER THAN FALLEN INTO: the assert above is dev-only,
        so a build with it compiled out has to leave this somewhere defined, and the computed value is the one
        answer that is right for every property whose scheme §9.3.1 does not name. */
-    if (side < 0) return css_resolved_computed(ctx, el, name);
+    if (side < 0) return css_resolved_computed(ctx, over, el, name);
 
     len = css_computed_length(el, phys);
     /* A DECLARED INSET — §3.1's `<length-percentage>`, in any of the three shapes a `CssLength` carries one
@@ -5222,13 +5248,13 @@ static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const c
            `55px`, `bottom` reads `-55px`, and the box stays where flow put it). WPT's cssom
            getComputedStyle-insets-relative.html uses a definite container and states neither. */
         if (pos == CSS_KEYWORD_RELATIVE)
-            return css_resolved_px(ctx, used_value_inset_resolved_px(el, len, PHYS[side].vertical));
-        return css_resolved_px(ctx, used_value_inset_length_px(el, len, PHYS[side].vertical));
+            return css_resolved_px(ctx, over, used_value_inset_resolved_px(el, len, PHYS[side].vertical));
+        return css_resolved_px(ctx, over, used_value_inset_length_px(el, len, PHYS[side].vertical));
     }
     /* §3.1's `auto` — "Represents an unconstrained inset; the exact meaning depends on the positioning
        scheme", which is the dispatch below and is why it is a dispatch rather than a value. */
     if (!css_length_is_keyword(len, CSS_KEYWORD_AUTO))
-        return css_resolved_computed(ctx, el, name);
+        return css_resolved_computed(ctx, over, el, name);
 
     pos = css_computed_keyword(el, "position");
     /* css-position-3 §3.3 "Relative Positioning"' three rules, which core/layout/used_value.h answers as a
@@ -5243,12 +5269,12 @@ static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const c
     if (pos == CSS_KEYWORD_RELATIVE) {
         CssPx lead = used_value_rel_offset_resolved_px(el, PHYS[side].vertical);
 
-        return css_resolved_px(ctx, PHYS[side].trailing ? css_px_sub(css_px(0.0), lead) : lead);
+        return css_resolved_px(ctx, over, PHYS[side].trailing ? css_px_sub(css_px(0.0), lead) : lead);
     }
     /* CSS 2.1 §10.3.7's and §10.6.4's constraint equation, which css-position-3 §5 "Old Absolute Positioning
        Layout Model" is this engine's model of and which solves for whichever of the five terms is `auto`. */
     if (pos == CSS_KEYWORD_ABSOLUTE || pos == CSS_KEYWORD_FIXED) {
-        return css_resolved_px(ctx, PHYS[side].trailing
+        return css_resolved_px(ctx, over, PHYS[side].trailing
                                         ? used_value_abs_offset_trailing_px(el, PHYS[side].vertical)
                                         : used_value_abs_offset_px(el, PHYS[side].vertical));
     }
@@ -5257,22 +5283,22 @@ static JSValue css_resolved_inset(JSContext *ctx, lxb_dom_element_t *el, const c
        stuck to, so there is no number to report and the resolved value is the keyword §9's "otherwise" arm
        hands back. That is a POSITIVE statement about the box rather than a missing value, which is why it is
        not a crash. */
-    return css_resolved_computed(ctx, el, name);
+    return css_resolved_computed(ctx, over, el, name);
 }
 
 /* `text` (consumed) as the page reads it, a function of the `n` lengths at `lens`: `op` is the text's form. */
-static JSValue css_resolved_text_over(JSContext *ctx, const CssPx *lens, size_t n, const char *op, char *text)
+static JSValue css_resolved_text_over(JSContext *ctx, CvShorthandLengths *over, const CssPx *lens, size_t n, const char *op, char *text)
 {
     JSValue v = JS_NewString(ctx, text);
 
     free(text);
-    return viewport_env_derived_joint(lens, n, op, idl_member_types("CSSStyleDeclaration", "getPropertyValue"), v);
+    return cv_crossing(ctx, over, lens, n, op, v);
 }
 
 /* css-transforms-1 §4's used transform-origin, or css-transforms-2 §9's used perspective-origin (`name`), as
    CSSOM §6.7.2 writes it: the two offsets in pixels, then the Z offset unless it is a zero no environment fact
    reaches. */
-static JSValue css_resolved_origin(JSContext *ctx, lxb_dom_element_t *el, const char *name)
+static JSValue css_resolved_origin(JSContext *ctx, CvShorthandLengths *over, lxb_dom_element_t *el, const char *name)
 {
     CssPx o[3];
     char *t[3], *text;
@@ -5291,12 +5317,12 @@ static JSValue css_resolved_origin(JSContext *ctx, lxb_dom_element_t *el, const 
     CHECK(text != NULL, "cssom: OOM serializing a used origin");
     snprintf(text, n, "%s %s%s%s", t[0], t[1], z ? " " : "", z ? t[2] : "");
     for (i = 0; i < 3; i++) free(t[i]);
-    return css_resolved_text_over(ctx, o, z ? 3 : 2, z ? "serialize <number>px <number>px <number>px"
+    return css_resolved_text_over(ctx, over, o, z ? 3 : 2, z ? "serialize <number>px <number>px <number>px"
                                                        : "serialize <number>px <number>px", text);
 }
 
 /* A track listing: `used` for css-grid-1 §7.2.6's (core/layout/grid_track_listing.h), else the computed value. */
-static JSValue css_resolved_track_listing(JSContext *ctx, lxb_dom_element_t *el, const char *name, bool used)
+static JSValue css_resolved_track_listing(JSContext *ctx, CvShorthandLengths *over, lxb_dom_element_t *el, const char *name, bool used)
 {
     CssGridTrackListing l;
     CssComputedFont slot;
@@ -5316,7 +5342,7 @@ static JSValue css_resolved_track_listing(JSContext *ctx, lxb_dom_element_t *el,
     }
     text = l.text;
     l.text = NULL;
-    out = css_resolved_text_over(ctx, l.sizes, l.n, l.form, text);
+    out = css_resolved_text_over(ctx, over, l.sizes, l.n, l.form, text);
     css_grid_track_listing_free(&l);
     return out;
 }
@@ -5332,7 +5358,7 @@ static JSValue css_resolved_value_held(JSContext *ctx, lxb_dom_element_t *el, co
     DCHECK(el != NULL && name != NULL, "a resolved value was asked for with no element or no property name");
     lh = css_shorthand_longhands(name, &nlh);
     if (lh) return css_resolved_shorthand(ctx, el, name, lh, nlh);
-    return css_resolved_longhand_held(ctx, el, name);
+    return css_resolved_longhand_held(ctx, NULL, el, name);
 }
 
 /* css-sizing-3 §3.2 "Sizing Values"' `auto` on a minimum size: "For backwards-compatibility, the resolved value
@@ -5386,7 +5412,7 @@ static CssPx css_resolved_less_bars(lxb_dom_element_t *el, CssPx used, bool vert
     return css_px_max(css_px_sub(used, bars), css_px(0.0));
 }
 
-static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el, const char *name)
+static JSValue css_resolved_longhand_held(JSContext *ctx, CvShorthandLengths *over, lxb_dom_element_t *el, const char *name)
 {
     JSValue out;
     CssPx margin;
@@ -5396,7 +5422,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
     case CSS_RESOLVED_COMPUTED:
         if ((strcmp(name, "min-width") == 0 || strcmp(name, "min-height") == 0) &&
             css_computed_length_is(el, name, CSS_KEYWORD_AUTO) && !resolved_min_size_keeps_auto(el))
-            return css_resolved_px(ctx, css_px(0.0));
+            return css_resolved_px(ctx, over, css_px(0.0));
         break;
     case CSS_RESOLVED_USED_IF_RENDERED:
         /* "If the property applies to the element and the resolved value of the display property is not none
@@ -5409,15 +5435,16 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
            crashing by section for the arms that need an intrinsic size. */
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) break;
         if (strcmp(name, "transform-origin") == 0 || strcmp(name, "perspective-origin") == 0)
-            return css_resolved_origin(ctx, el, name);
+            return css_resolved_origin(ctx, over, el, name);
         if (strcmp(name, "height") == 0)
-            return css_resolved_px(ctx, css_px_add(css_resolved_less_bars(el, used_value_px(el, name), true),
-                                                   block_flow_table_captions_height(el)));
-        if (strncmp(name, "margin-", 7) == 0 && css_resolved_margin(el, name, &margin)) return css_resolved_px(ctx, margin);
-        if (strcmp(name, "width") == 0) return css_resolved_px(ctx, css_resolved_less_bars(el, used_value_px(el, name), false));
-        return css_resolved_px(ctx, used_value_px(el, name));
+            return css_resolved_px(ctx, over, css_px_add(css_resolved_less_bars(el, used_value_px(el, name), true),
+                                                         block_flow_table_captions_height(el)));
+        if (strncmp(name, "margin-", 7) == 0 && css_resolved_margin(el, name, &margin)) return css_resolved_px(ctx, over, margin);
+        if (strcmp(name, "width") == 0)
+            return css_resolved_px(ctx, over, css_resolved_less_bars(el, used_value_px(el, name), false));
+        return css_resolved_px(ctx, over, used_value_px(el, name));
     case CSS_RESOLVED_TRACK_LISTING:
-        return css_resolved_track_listing(ctx, el, name,
+        return css_resolved_track_listing(ctx, over, el, name,
                                           strncmp(name, "grid-auto-", 10) != 0 && resolved_is_grid_container_box(el));
     case CSS_RESOLVED_USED_IF_POSITIONED:
         /* "If the property applies to a positioned element and the resolved value of the display property is
@@ -5429,7 +5456,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
            answered. The THIRD conjunct is discharged inside the entry below rather than tested here; see its
            banner for why that is a derivation and not a shortcut. */
         if (!css_property_applies(el, name) || !resolved_display_generates_a_box(el)) break;
-        return css_resolved_inset(ctx, el, name);
+        return css_resolved_inset(ctx, over, el, name);
     case CSS_RESOLVED_USED: {
         /* "The resolved value is the used value" — unconditionally, with no `Applies to:` conjunct and no
            `display` escape, which is why this arm asks neither. The DERIVATION is `css_used_color` above and
@@ -5482,7 +5509,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
            value and nothing remains to be done to it. It is minted rather than serialized plainly because a
            `line-height: 2em` is a function of the reader's own default font size exactly as a `margin: 2em`
            is, and a page reads both through this one member. */
-        if (v.kind == CSS_LINE_HEIGHT_LENGTH) return css_resolved_px(ctx, v.px);
+        if (v.kind == CSS_LINE_HEIGHT_LENGTH) return css_resolved_px(ctx, over, v.px);
         /* §5.1's `<number>`: "the preferred line height is this number multiplied by the element's used
            font-size". WHICH font size that is takes a second module to settle, and it settles it outright:
            css-fonts-4 §2.6 "Relative sizing: the font-size-adjust property" is the only rule under which a
@@ -5494,7 +5521,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
                "a computed `line-height` is none of the three shapes css-inline-3 §5.1's `Computed value:` "
                "line admits — the entry that derives it answers exactly those, so this is that enumeration "
                "and this switch having come apart");
-        return css_resolved_px(ctx, css_px_scale(css_font_size_px(el), v.number));
+        return css_resolved_px(ctx, over, css_px_scale(css_font_size_px(el), v.number));
     }
     case CSS_RESOLVED_TRANSFORM: {
         /* css-transforms-1 §3.2 "Resolved value of transform": "When the computed value is a <transform-list>,
@@ -5507,7 +5534,7 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
 
         if (!css_transform_matrix_resolved(el, &m)) break;
         text = css_transform_matrix3d_serialize(&m);
-        return css_resolved_text_over(ctx, &m.m[0][0], 16, strncmp(text, "matrix3d(", 9) == 0 ? "serialize a <matrix3d()>"
+        return css_resolved_text_over(ctx, over, &m.m[0][0], 16, strncmp(text, "matrix3d(", 9) == 0 ? "serialize a <matrix3d()>"
                                                                                               : "serialize a <matrix()>", text);
     }
     case CSS_RESOLVED_PAINT: {
@@ -5555,12 +5582,12 @@ static JSValue css_resolved_longhand_held(JSContext *ctx, lxb_dom_element_t *el,
         CssBorderSpacing bs = css_computed_border_spacing(el);
         const CssPx both[2] = { bs.horizontal, bs.vertical };
 
-        return css_resolved_text_over(ctx, both, 2, "serialize a pair of <number>px, once where the two are equal",
+        return css_resolved_text_over(ctx, over, both, 2, "serialize a pair of <number>px, once where the two are equal",
                                       cv_pair_text(bs.horizontal, bs.vertical, true));
     }
     }
     /* §9's "any other property", and the value every escape above breaks to: the COMPUTED value. */
-    return css_resolved_computed(ctx, el, name);
+    return css_resolved_computed(ctx, over, el, name);
 }
 
 /* The layout §9's used-value arms read for `name` on `el`, asked under the caller's resting drive: a box-model
