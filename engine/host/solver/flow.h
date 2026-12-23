@@ -2538,9 +2538,6 @@ void  flow_restored_census(FlowRestored *live, FlowRestored *gone);
 /* Members handed parked counters, and of those whose series reached the parked move count, the ones that agreed
    and the ones that left it. Lifetime. */
 void  flow_resume_stand(long *armed, long *met, long *left);
-/* Of the armed, the searches retired before their series reached the parked move count, their question answered by
-   another member (Flow.cand_measured, Flow.delivery_contradicted): no work is owed them, so no meeting is. Lifetime. */
-long  flow_resume_ended(void);
 /* Standing members of a resumed residue no pick has rebuilt or restored yet (`stubs`), and standing members handed
    parked counters whose stand series has not reached their move count (`unmet`). */
 void  flow_resume_standing(long *stubs, long *unmet);
