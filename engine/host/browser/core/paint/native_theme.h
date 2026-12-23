@@ -43,4 +43,9 @@ void native_theme_paint_slider(DisplayList *out, const CssPx rect[4], double pos
 void native_theme_paint_menu_list_arrow(DisplayList *out, const CssPx rect[4], double border_left, double border_right,
                                         bool rtl, const CssColor *color);
 
+/* Blink's ScrollableAreaPainter::DrawPlatformResizerImage over a box's corner (core/layout/box_resizer.h) whose left and top
+   edges are given: two slanted lines, dark with a light one below, towards the corner's bottom right, or its bottom left with
+   `on_left`. */
+void native_theme_paint_resizer(DisplayList *out, double left, double top, bool on_left);
+
 #endif /* ENGINE_HOST_BROWSER_CORE_PAINT_NATIVE_THEME_H */

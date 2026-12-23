@@ -190,7 +190,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "pointer-events", CSS_CONSUMER_HIT_TEST, NULL, true },
     { "position", CSS_CONSUMER_LAYOUT, NULL, true },
     { "quotes", CSS_CONSUMER_LAYOUT, NULL, true },
-    { "resize", CSS_CONSUMER_NONE_YET, NULL, true },
+    { "resize", CSS_CONSUMER_LAYOUT, NULL, true },
     { "right", CSS_CONSUMER_LAYOUT, NULL, true },
     { "rotate", CSS_CONSUMER_LAYOUT, NULL, true },
     { "row-gap", CSS_CONSUMER_LAYOUT, "css_computed_gap", true },

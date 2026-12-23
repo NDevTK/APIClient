@@ -2108,11 +2108,7 @@ static CssKeyword cv_keyword(lxb_dom_element_t *el, CssPropertyId id)
     if (overflow && k == CSS_KEYWORD_VISIBLE && n->ns == LXB_NS_HTML && lxb_html_tree_node_is(n, LXB_TAG_TEXTAREA))
         return CSS_KEYWORD_AUTO;
     /* Chrome 155's `resize: auto` is `both` where its textAreasAreResizable setting is on, its desktop default
-       (Resize::ApplyValue). css-ui-4 §4.1 names no `auto`.
-       Named residual. Not covered: css-ui-4 §4.1's resizing mechanism, the control a person drags to resize the
-       box; this engine has no drag act. Next diff builds: a pointer drag act in core/input whose target is the
-       resizer area, writing the box's `width`/`height` as Chrome's ResizeObserver-visible inline style. Its
-       absence shows, once a drag act exists, as a drag on a `resize: both` box's corner leaving its size. */
+       (Resize::ApplyValue). css-ui-4 §4.1 names no `auto`. */
     if (id == CSS_PROPERTY_RESIZE && k == CSS_KEYWORD_AUTO) return CSS_KEYWORD_BOTH;
     /* Chrome 159.0.8154.112 keeps the spaces typed into a `contenteditable=plaintext-only` host whatever its sheet says.
        Named residual. Not covered: a descendant that declares a collapsing value of its own, which Chrome keeps too. Next
