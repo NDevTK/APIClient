@@ -436,6 +436,9 @@ bool css_keyword_set_has(CssKeywordSet set, CssKeyword k)
     case CSS_KEYWORDS_TRANSFORM_BOX:
         return k == CSS_KEYWORD_CONTENT_BOX || k == CSS_KEYWORD_BORDER_BOX || k == CSS_KEYWORD_FILL_BOX ||
                k == CSS_KEYWORD_STROKE_BOX || k == CSS_KEYWORD_VIEW_BOX;
+    /* css-transforms-2 §10 "The backface-visibility Property": `visible | hidden`. */
+    case CSS_KEYWORDS_BACKFACE_VISIBILITY:
+        return k == CSS_KEYWORD_VISIBLE || k == CSS_KEYWORD_HIDDEN;
     /* css-transforms-2 §7 "The transform-style Property": `flat | preserve-3d`. */
     case CSS_KEYWORDS_TRANSFORM_STYLE:
         return k == CSS_KEYWORD_FLAT || k == CSS_KEYWORD_PRESERVE_3D;

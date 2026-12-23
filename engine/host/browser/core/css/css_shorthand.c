@@ -3091,8 +3091,8 @@ bool css_shorthand_complete_for(const char *longhand)
         "transform-origin",
         /* css-transforms-2 §5's three individual transforms, each declared standalone. */
         "translate", "rotate", "scale",
-        /* css-transforms-2 §7, §8 and §9, each declared standalone. */
-        "perspective", "perspective-origin", "transform-style",
+        /* css-transforms-2 §7, §8, §9 and §10, each declared standalone. */
+        "perspective", "perspective-origin", "transform-style", "backface-visibility",
         /* css-color-4 §3.3, filter-effects-1 §5, filter-effects-2 §2 and compositing-2 §3.4.1 and §3.4.2, each
            declared standalone. */
         "opacity", "filter", "backdrop-filter", "mix-blend-mode", "isolation",
