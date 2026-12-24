@@ -533,6 +533,11 @@ impl Pump {
             .map_or_else(Vec::new, Process::pids)
     }
 
+    /// When the peer was last heard (Inbox::heard).
+    pub(crate) fn heard(&mut self, id: u64) -> Instant {
+        self.entry(id).inbox.heard()
+    }
+
     /// Peer::unsent.
     pub(crate) fn unsent(&mut self, id: u64) -> usize {
         self.entry(id).out.len()

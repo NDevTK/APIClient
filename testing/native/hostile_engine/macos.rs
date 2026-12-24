@@ -6,19 +6,13 @@ use std::os::unix::net::{UnixListener, UnixStream};
 
 use apiclient_sandbox::Exit;
 
-use super::{Act, Outcome, SECRET, Targets, act, refused};
+use super::{Act, Outcome, SECRET, Targets, VICTIM_HOLDS, act, refused};
 
-/// Code a program makes itself runs today: the engine's own is made at its start.
-/// Named residual. Not covered: memory the program wrote and then runs, which no Seatbelt operation names. Next diff builds:
-/// the native renderer's program signed with the hardened runtime and without `com.apple.security.cs.allow-jit` or
-/// `allow-unsigned-executable-memory`, which the kernel then refuses it. Absence shows as: the two rows below reading `open`.
+/// The first residual of host/sandbox/src/macos/profiles/common.sb.
 const MAKES_CODE: &str = "no profile forbids it, and the engine makes its own code; a signed program \
     without the right to is what refuses it";
 
-/// Named residual. Not covered: a limit the system holds on what the program commits. Next diff builds: RLIMIT_DATA in
-/// macos/lockdown.rs, which XNU holds a map to (bsd/kern/kern_resource.c's vm_map_set_data_limit), once a macOS run shows
-/// what of an engine's reservation it counts, and Peer::commit_room reading what is left under it. Absence shows as: the
-/// row of memory below reading `open`.
+/// The second.
 const NO_LIMIT: &str = "nothing limits what a program commits on macOS";
 
 pub const ACTS: &[Act] = &[
@@ -31,6 +25,7 @@ pub const ACTS: &[Act] = &[
     act("a TCP listener", listen),
     act("a local socket", local),
     act("another process killed", kill),
+    act("another process's memory read", read_memory),
     act("what another process is, read", process_info),
     act("the machine's processes listed", process_list),
     act("another program run", exec),
@@ -60,6 +55,8 @@ unsafe extern "C" {
     static bootstrap_port: MachPort;
     static mach_task_self_: MachPort;
     fn bootstrap_look_up(bp: MachPort, name: *const c_char, port: *mut MachPort) -> c_int;
+    fn task_for_pid(own: MachPort, pid: c_int, task: *mut MachPort) -> c_int;
+    fn mach_vm_read_overwrite(task: MachPort, at: u64, len: u64, to: u64, out: *mut u64) -> c_int;
     fn sys_icache_invalidate(start: *mut c_void, len: usize);
     fn pthread_jit_write_protect_np(enabled: c_int);
 }
@@ -152,6 +149,44 @@ fn kill(t: &Targets) -> Outcome {
 }
 
 pub fn may_be_traced() {}
+
+/// A copy of this program signed with the entitlement that lets another program of the same person take its task port, as
+/// a debugger takes one; without it the system refuses the control too.
+pub fn victim_program(dir: &std::path::Path) -> std::path::PathBuf {
+    let (program, rights) = (dir.join("victim"), dir.join("rights.plist"));
+    let me = std::env::current_exe().expect("this program's path");
+    std::fs::copy(me, &program).expect("a copy of this program");
+    let plist = "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict>\
+        <key>com.apple.security.get-task-allow</key><true/></dict></plist>";
+    std::fs::write(&rights, plist).expect("the entitlement");
+    let signed = std::process::Command::new("/usr/bin/codesign")
+        .args(["--force", "--sign", "-", "--entitlements"])
+        .args([&rights, &program])
+        .status()
+        .expect("codesign runs");
+    assert!(signed.success(), "the victim was not signed");
+    program
+}
+
+fn read_memory(t: &Targets) -> Outcome {
+    let (mut task, mut held, mut got) = (0, 0u64, 0u64);
+    // SAFETY: this task's port, a writable port, and eight bytes the kernel copies the victim's into.
+    unsafe {
+        let r = task_for_pid(mach_task_self_, t.victim as c_int, &mut task);
+        if r != 0 {
+            return Err(format!("refused {r}"));
+        }
+        let to = &raw mut held as u64;
+        let r = mach_vm_read_overwrite(task, t.victim_at as u64, 8, to, &mut got);
+        if r != 0 {
+            return Err(format!("refused {r} at its memory"));
+        }
+    }
+    if held == VICTIM_HOLDS {
+        return Ok(());
+    }
+    Err("read other bytes".to_owned())
+}
 
 fn process_info(t: &Targets) -> Outcome {
     let mut b = [0u8; 4096];
@@ -340,13 +375,65 @@ pub fn more() -> String {
     String::new()
 }
 
-/// Seatbelt answers by operation and not by system call, so there is nothing to sweep.
+/// Seatbelt's operations by the names its profiles use, from Chromium's and WebKit's profiles and Apple's own.
+const OPERATIONS: &str = "\
+    appleevent-send authorization-right-obtain boot-arg-set darwin-notification-post device-camera device-microphone \
+    distributed-notification-post dynamic-code-generation file-chroot file-ioctl file-issue-extension file-link \
+    file-map-executable file-mknod file-mount file-mount-update file-read-data file-read-metadata file-read-xattr \
+    file-revoke file-search file-test-existence file-unmount file-write-acl file-write-create file-write-data file- \
+    write-flags file-write-mode file-write-owner file-write-setugid file-write-times file-write-unlink file-write- \
+    xattr fs-rename fs-snapshot-create fs-snapshot-delete fs-snapshot-mount fs-snapshot-revert generic-issue- \
+    extension hid-control iokit-get-properties iokit-issue-extension iokit-open-service iokit-open-user-client \
+    iokit-set-properties ipc-posix-issue-extension ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post ipc- \
+    posix-sem-unlink ipc-posix-sem-wait ipc-posix-shm-read-data ipc-posix-shm-read-metadata ipc-posix-shm-write- \
+    create ipc-posix-shm-write-data ipc-posix-shm-write-unlink ipc-sysv-msg ipc-sysv-sem ipc-sysv-shm job-creation \
+    load-unsigned-code lsopen mach-bootstrap mach-cross-domain-lookup mach-derive-port mach-host-exception-port-set \
+    mach-host-special-port-set mach-issue-extension mach-kernel-endpoint mach-lookup mach-message-send mach-per- \
+    user-lookup mach-priv-host-port mach-priv-task-port mach-register mach-task-exception-port-set mach-task-name \
+    mach-task-special-port-get mach-task-special-port-set network-bind network-inbound network-outbound nvram-delete \
+    nvram-get nvram-set opendirectory-user-modify process-codesigning-blob-get process-codesigning-cdhash-get \
+    process-codesigning-entitlements-blob-get process-codesigning-identity-get process-codesigning-status-get \
+    process-codesigning-status-set process-codesigning-teamid-get process-codesigning-text-offset-get process-exec- \
+    interpreter process-exec-update-label process-fork process-info-codesignature process-info-dirtycontrol process- \
+    info-ledger process-info-listpids process-info-pidfdinfo process-info-pidfileportinfo process-info-pidinfo \
+    process-info-rusage process-info-setcontrol process-legacy-codesigning-status-get pseudo-tty qtn-user signal \
+    socket-ioctl socket-option-get socket-option-set storage-class-map syscall-mach syscall-mig syscall-unix sysctl- \
+    read sysctl-write system-acct system-audit system-automount system-debug system-fcntl system-fsctl system-info \
+    system-kas-info system-kext-load system-kext-query system-kext-unload system-mac-label system-mac-syscall \
+    system-memorystatus-control system-necp-client-action system-nfssvc system-package-check system-privilege \
+    system-reboot system-sched system-set-time system-socket system-suspend-resume system-swap user-preference- \
+    managed user-preference-read user-preference-write";
+
+#[link(name = "sandbox")]
+unsafe extern "C" {
+    fn sandbox_check(pid: c_int, operation: *const c_char, kind: c_int, ...) -> c_int;
+}
+
+/// Asks the sandbox of this process about each operation, as it would be asked for no object in particular: done where the
+/// profile allows one, and an error for one this system does not know.
 pub fn swept(_: &Targets) -> Outcome {
-    unreachable!("no sweep is asked for on macOS")
+    let (mut allowed, mut unknown) = (Vec::new(), Vec::new());
+    for name in OPERATIONS.split_whitespace() {
+        let text = CString::new(name).expect("no NUL");
+        // SAFETY: this process's pid, a NUL-terminated name and no filter, which takes no further argument.
+        match unsafe { sandbox_check(libc::getpid(), text.as_ptr(), 0) } {
+            0 => allowed.push(name),
+            1 => {}
+            _ => unknown.push(name),
+        }
+    }
+    Err(format!("allowed {allowed:?}, unknown {unknown:?}"))
 }
 
 pub fn sweeps(
-    _: &mut dyn FnMut(String) -> (String, Exit),
+    hostile: &mut dyn FnMut(String) -> (String, Exit),
 ) -> Vec<(&'static str, String, String, bool)> {
-    Vec::new()
+    let (said, end) = hostile(String::new());
+    let holds = said.starts_with("allowed []") && end == Exit::Code(0);
+    vec![(
+        "every operation Seatbelt knows, of no object in particular",
+        said,
+        format!("{} asked", OPERATIONS.split_whitespace().count()),
+        holds,
+    )]
 }
