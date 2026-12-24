@@ -1932,6 +1932,9 @@ void layout_job_body_run(LayoutQuestion q, size_t at, LayoutBody body)
         job->sizing.current = job->stack[at].ctx;
         layout_cost_unwind(run.costs);
     }
+    DCHECKF(!done || job->n == at + 1, "the body of question %zu answered on a stack of %zu; it answers only once every "
+            "question it asked is answered", at, job->n);
+    done = done && job->n == at + 1;   /* one that did not is run again, over their answers */
     if (done) thread_work_charge(THREAD_WORK_LAYOUT_BOX, 1);
     layout_cost_close(cost, done);
     sizing_frame_end(&run.sizing);
