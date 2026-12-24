@@ -269,6 +269,7 @@ pub const OBSERVER: &[Built] = &[
         let new = [target, Value::int(-1), Value::number(f64::NEG_INFINITY)];
         targets.push(row(call.mem, new));
         watch(call.interpreter, call.mem, call.this, &targets);
+        rendering::cross_again(call.interpreter, call.mem);
         rendering::ask(call.interpreter, call.mem);
         Ok(Value::UNDEFINED)
     }),
@@ -395,7 +396,11 @@ fn window(view: &View<'_>) -> Rect {
 
 /// §3.2.10 "run the update intersection observations steps", of a frame.
 pub fn crossed(s: &mut Step<'_, '_>) -> Next {
+    if rendering::is_crossed(s.interpreter, s.mem) {
+        return Next::Return(Value::UNDEFINED);
+    }
     let styled = need!(boxes::ready(s));
+    rendering::has_crossed(s.interpreter, s.mem);
     let all_of = rendering::of(s.interpreter, s.mem);
     let now = tasks::now(s.interpreter, s.mem);
     let mut is_told = false;
@@ -421,6 +426,7 @@ pub fn crossed(s: &mut Step<'_, '_>) -> Next {
         let count = targets.len();
         targets.retain(|of| now - number(s.mem, *of, UPDATED) >= delay);
         if targets.len() < count {
+            rendering::cross_again(s.interpreter, s.mem);
             rendering::ask(s.interpreter, s.mem);
         }
         s.work.charge(targets.len() as u64);

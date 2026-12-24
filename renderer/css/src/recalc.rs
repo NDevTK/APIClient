@@ -409,7 +409,10 @@ impl Resolver {
             .iter()
             .filter_map(|key| rules.invalidation.above.get(key))
         {
-            if self.has_one(&above.itself, of, r) {
+            // A state that comes up from what is in the element may be the one that it lost.
+            let mut keys = above.itself.keys.iter();
+            let by_state = keys.any(|key| matches!(key, Key::State(_)));
+            if by_state || self.has_one(&above.itself, of, r) {
                 self.mark(r, true);
             }
             add(std::iter::once(&above.ways), &mut below, &mut beside);
