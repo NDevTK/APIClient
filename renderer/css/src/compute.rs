@@ -176,15 +176,13 @@ const PIXELS: [&str; 11] = [
 fn holds(longhand: u16) -> Holds {
     static ALL: OnceLock<Vec<Holds>> = OnceLock::new();
     let all = ALL.get_or_init(|| {
-        let types = crate::types::TYPES;
-        let has = |syntax: &str, range: &str| {
-            let inner = types
-                .iter()
-                .filter(|(name, _)| syntax.contains(&format!("<{name}>")));
-            syntax.contains(range) || inner.into_iter().any(|(_, syntax)| syntax.contains(range))
-        };
+        const POSITIVE: &str = "[0,";
+        let types = crate::types::TYPES.iter();
+        let types = types.filter(|(_, syntax)| syntax.contains(POSITIVE));
+        let types: Vec<String> = types.map(|(name, _)| format!("<{name}>")).collect();
         let of = |one: &crate::properties::Longhand| Holds {
-            positive: has(one.syntax, "[0,"),
+            positive: one.syntax.contains(POSITIVE)
+                || types.iter().any(|name| one.syntax.contains(name)),
             share: one.syntax.contains("alpha-value")
                 || matches!(
                     one.name,
@@ -502,7 +500,7 @@ impl Computing<'_> {
         self.to.copy(self.from, &[item])[0]
     }
 
-    /// css-values-4 §10.10 Simplification, with every length known. The parts stand behind what they are of, so from behind they are
+    /// css-values-4 §10.10.1 Simplification, with every length known. The parts stand behind what they are of, so from behind they are
     /// there when it is met.
     ///
     /// `within`: it is a part of a colour, whose percentages are shares of something known.
@@ -554,7 +552,7 @@ impl Computing<'_> {
                                 None => others.push(part),
                             }
                         }
-                        // css-values-4 §10.2.1: a unit above and below is none.
+                        // css-values-4 §10.9: a unit above and below is none.
                         while let Some(at) = others
                             .iter()
                             .position(|part| matches!(part, Part::Over(..)))

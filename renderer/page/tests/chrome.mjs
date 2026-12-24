@@ -19,7 +19,7 @@ const PRINT = `const kept = sessionStorage.getItem("printed"), lines = JSON.pars
   window.addEventListener("pagehide", () => { leaves = true; keep(); });
   window.print = (...values) => { lines.push(values.map(String).join(" ")); keep(); };
   window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 1500));`;
-const TYPES = { json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
+const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
 
 async function load(name) {
   let answered;

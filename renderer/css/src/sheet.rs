@@ -60,7 +60,7 @@ pub struct Rule {
 /// The rules that Chrome 159 has. What it does not know is left out of the row.
 #[derive(Clone, PartialEq, Debug)]
 pub enum RuleKind {
-    /// A style rule, or a nested declarations rule (css-nesting-1 §4.1), which has the list of the rule around.
+    /// A style rule, or a nested declarations rule (css-nesting-1 §5), which has the list of the rule around.
     Style(ListId),
     NestedDeclarations(ListId),
     Import(Place),
@@ -187,7 +187,7 @@ impl Reader {
     }
 }
 
-/// css-properties-values-api-1 §3.1 The @property Rule: reads what each says. One without a syntax or without `inherits` says nothing, and
+/// css-properties-values-api-1 §3 The @property Rule: reads what each says. One without a syntax or without `inherits` says nothing, and
 /// so does one whose initial value is not of its syntax or needs an element.
 fn register<U: Unit>(store: &Store, text: Text<'_, U>, sheet: &mut Sheet) {
     let Sheet {
@@ -717,7 +717,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 match self.scope(text, &prelude, context.style, work) {
                     Poll::Pending => return Poll::Pending,
                     Poll::Ready(kind) => {
-                        // §3.5.2: in a scope `&` is its root, whatever style rule is around.
+                        // css-cascade-6 §3.5.2: in a scope `&` is its root, whatever style rule is around.
                         let begun = kind.map(|kind| {
                             let context = In {
                                 style: None,
@@ -901,7 +901,7 @@ fn is_function<U: Unit>(text: Text<'_, U>, prelude: &Span) -> bool {
     true
 }
 
-/// css-page-3 §4.2 Page-Margin Boxes.
+/// css-page-3 §5 Page-Margin Boxes.
 const MARGINS: [&str; 16] = [
     "top-left-corner",
     "top-left",

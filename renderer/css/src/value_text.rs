@@ -236,7 +236,7 @@ impl Writer<'_> {
         if unit == Unit::Integer {
             text = format!("{value}");
         } else if !value.is_finite() {
-            // §10.13: a number that is none is written as a product.
+            // css-values-4 §10.13: a number that is none is written as a product.
             text.push_str(if value.is_nan() {
                 "NaN"
             } else if value > 0.0 {

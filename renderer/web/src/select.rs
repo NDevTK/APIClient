@@ -249,10 +249,27 @@ fn parse<U: Unit>(store: &Store, units: &[U], quirks: bool) -> Option<Query> {
 }
 
 /// What the elements are on this path: their states, and the answers for the unknown values that a match asked for.
-struct Answers<'a> {
-    states: States<'a>,
+pub struct Answers<'a> {
+    pub states: States<'a>,
     /// What the path has no answer to yet, with the example's, by which the match went.
     asked: RefCell<Vec<(Question, bool)>>,
+}
+
+impl<'a> Answers<'a> {
+    pub fn new(store: &'a Store, mem: &'a Mem) -> Answers<'a> {
+        Answers {
+            states: States { store, mem },
+            asked: RefCell::default(),
+        }
+    }
+
+    /// Whether the path has an answer to all that a match went by, or the question that is next.
+    pub fn settled(&self) -> Result<(), Question> {
+        let States { store, mem } = self.states;
+        let asked = self.asked.take();
+        // The path's answers to what was still open are the examples', or it is asked.
+        questions::answers(store, mem, &asked).map(|_| ())
+    }
 }
 
 impl Elements for Answers<'_> {
@@ -335,10 +352,7 @@ impl<'a> Asking<'a> {
             query,
             store,
             mem,
-            answers: Answers {
-                states: States { store, mem },
-                asked: RefCell::default(),
-            },
+            answers: Answers::new(store, mem),
             // `:scope` is the element that is asked, and in a document its root.
             scope: if mem.get(this).is_a(Kind::Document) {
                 Ref::NONE
@@ -355,9 +369,7 @@ impl<'a> Asking<'a> {
     /// What `run` finds, if the path has an answer to all that it went by. An error is the question that is next.
     fn settled<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> Result<R, Next> {
         let found = run(self);
-        let asked = self.answers.asked.take();
-        // The path's answers to what was still open are the examples', or it is asked.
-        questions::answers(self.store, self.mem, &asked).map_err(Next::Ask)?;
+        self.answers.settled().map_err(Next::Ask)?;
         Ok(found)
     }
 

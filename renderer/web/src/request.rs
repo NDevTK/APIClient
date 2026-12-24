@@ -8,6 +8,7 @@ use crate::headers::{Guard, Headers};
 use crate::member::web;
 use crate::module;
 use crate::script;
+use crate::sheets;
 use crate::tasks;
 use renderer_dom::Tree;
 use renderer_dom::node::Node;
@@ -67,6 +68,9 @@ pub enum Use {
     Image,
     /// The same of an image that delays no load event: its attribute `loading` says `lazy`.
     LazyImage,
+    /// HTML §4.6.7.21 Link type "stylesheet", and one of a link that the parser made: scripts behind that wait for it.
+    Style,
+    BlockingStyle,
     /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
     Module,
     JsonModule,
@@ -80,13 +84,15 @@ pub enum Use {
     Pauses,
 }
 
-const USES: [Use; 13] = [
+const USES: [Use; 15] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
     Use::Ordered,
     Use::Image,
     Use::LazyImage,
+    Use::Style,
+    Use::BlockingStyle,
     Use::Module,
     Use::JsonModule,
     Use::TextModule,
@@ -352,6 +358,10 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             mem.edit(r).answer = answer;
             tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
         }
+        Use::Style | Use::BlockingStyle => {
+            sheets::answered(interpreter, mem, r, answer);
+            tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+        }
         _ => {
             mem.edit(r).answer = match answer {
                 Value::NULL => Value::NULL,
@@ -396,6 +406,7 @@ impl Sent {
             destination: match of.purpose() {
                 Use::Fetch | Use::Exchange | Use::Pauses => "",
                 Use::Image | Use::LazyImage => "image",
+                Use::Style | Use::BlockingStyle => "style",
                 Use::JsonModule => "json",
                 Use::TextModule => "text",
                 Use::Navigation => "document",

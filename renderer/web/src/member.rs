@@ -7,7 +7,7 @@ use crate::style::Blocks;
 use crate::visit::Happened;
 use crate::{
     BUILT, collection, event, handler, iterable, module, named, platform, reflect, script,
-    search_params, storage, tasks, url_record,
+    search_params, sheets, storage, tasks, url_record,
 };
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -202,6 +202,7 @@ pub struct Thread {
     pub handlers: handler::Names,
     pub queries: Queries,
     pub styles: Blocks,
+    pub sheets: sheets::Read,
 }
 
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
@@ -796,6 +797,7 @@ pub fn tables() -> Tables {
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             styles: Blocks::default(),
+            sheets: sheets::Read::default(),
         })
     };
     tables

@@ -477,7 +477,7 @@ impl<'s> Pages<'s> {
             if blocks.is_none() {
                 return self.parse(world, work);
             }
-            if world.mem.get(blocks).answer != Value::HOLE {
+            if world.mem.get(blocks).answer != Value::HOLE && world.mem.get(all).blocking == 0 {
                 world.mem.edit(page).blocks = Ref::NONE;
                 Parser::script_runs(&mut world.mem, parser);
                 self.execute(world, blocks, Runs::Script);
@@ -487,7 +487,8 @@ impl<'s> Pages<'s> {
             match world.mem.get(all).deferred.get(&world.mem, deferred as u32) {
                 Some(next) => {
                     let next = request::request(next);
-                    if world.mem.get(next).answer != Value::HOLE {
+                    let is_free = world.mem.get(all).blocking == 0;
+                    if world.mem.get(next).answer != Value::HOLE && is_free {
                         world.mem.edit(page).deferred = deferred + 1.0;
                         self.execute(world, next, Runs::Task);
                         return None;
@@ -500,7 +501,7 @@ impl<'s> Pages<'s> {
             }
         }
         let of = world.mem.get(all);
-        let is_free = of.scripts == 0 && of.images == 0;
+        let is_free = of.scripts == 0 && of.images == 0 && of.sheets == 0;
         if world.mem.get(page).phase == Phase::Loads as u16 && is_free {
             let complete = Value::int(Ready::Complete as i32);
             tasks::queue(&self.interpreter, &mut world.mem, web.becomes, [complete]);
@@ -543,7 +544,11 @@ impl<'s> Pages<'s> {
         let given = [
             Value::object(of.element),
             of.answer,
-            request::value(r),
+            // One without an address is an inline one that waited for a style sheet.
+            match of.address {
+                Value::HOLE => Value::HOLE,
+                _ => request::value(r),
+            },
             Value::TRUE,
         ];
         self.begin(world, runs, web(self.store).execute, &operands(given));
@@ -554,9 +559,7 @@ impl<'s> Pages<'s> {
         let parser = Self::parser(world);
         let html = markup::html(&mut self.interpreter);
         let rest = html.parse(self.store, &mut world.mem, parser, work);
-        for image in Parser::take_images(&mut world.mem, parser) {
-            script::update_image(&mut self.interpreter, &mut world.mem, image);
-        }
+        script::loads(&mut self.interpreter, &mut world.mem, parser);
         match rest {
             renderer_html::Rest::Quantum => Some(Rest::Quantum),
             renderer_html::Rest::Full => Some(Rest::Full),
@@ -597,6 +600,14 @@ impl<'s> Pages<'s> {
         let is_nested = world.stack.size() > 0;
         match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
             Prepared::Nothing => Parser::script_ran(&mut world.mem, parser),
+            // HTML §4.12.1.1: a script of the page's own markup waits for the style sheets before it.
+            Prepared::Runs(source, of)
+                if !is_nested && of != Value::NULL && self.waits_for_style(world) =>
+            {
+                Parser::script_ran(&mut world.mem, parser);
+                world.mem.edit(page).blocks =
+                    script::waiting(&self.interpreter, &mut world.mem, node, source);
+            }
             Prepared::Runs(source, of) => {
                 let given = operands([Value::object(node), source, of, Value::boolean(!is_nested)]);
                 let execute = web(self.store).execute;
@@ -618,6 +629,11 @@ impl<'s> Pages<'s> {
             }
         }
         None
+    }
+
+    fn waits_for_style(&self, world: &World) -> bool {
+        let all = tasks::of(&self.interpreter, &world.mem);
+        world.mem.get(all).blocking != 0
     }
 
     fn script(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {

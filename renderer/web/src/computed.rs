@@ -1,0 +1,250 @@
+//! cssom-1 §7.2 Extensions to the Window Interface: getComputedStyle(), whose object says at each use what the element's style is then.
+//!
+//! Residual. Not covered: what is asked of a box, which goes by the computed value and is stated as a gap; the pseudo-elements that
+//! are named by an argument; and a charge or a question for what a member of the object finds after a change, where a machine cannot
+//! rest. The next diffs build: layout; the names in `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows
+//! as: `width` that is `auto`, `::highlight(a)` without a style, and a page that turns a class and reads a style in a loop taking far
+//! longer than its work.
+
+use crate::given::Given;
+use crate::member::{Built, steps, thread};
+use crate::select::Answers;
+use crate::sheets::{self, Styled};
+use crate::tree::is_connected;
+use crate::{platform, style, window};
+use renderer_base::Work;
+use renderer_css::block::Of;
+use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::resolved::{self, Resolved};
+use renderer_css::style::Style;
+use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::{Kind, Tree};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{Next, Step};
+use renderer_js::object::{Object, ObjectValue, Row};
+use renderer_js::store::Store;
+use renderer_js::text;
+use std::sync::Arc;
+use std::task::Poll;
+
+pub const WINDOW: &[Built] = &[steps("getComputedStyle", 1, get)];
+
+/// What a computed style is of: the element, and a pseudo-element of it, or one that there is not.
+#[derive(Clone, Copy)]
+pub struct Subject {
+    element: Ref<Node>,
+    pseudo: Option<Option<Pseudo>>,
+}
+
+/// §7.2 step 3: what the second argument names. A name without a colon is that of an older one, or none and the element is meant.
+fn pseudo(name: &str) -> Option<Option<Pseudo>> {
+    let old = ["before", "after", "first-line", "first-letter"];
+    let name = name.to_ascii_lowercase();
+    match name.strip_prefix("::") {
+        Some(name) => Some(Pseudo::named(name, false)),
+        None => {
+            let word = name.strip_prefix(':').unwrap_or(&name);
+            match old.contains(&word) {
+                true => Some(Pseudo::named(word, false)),
+                false => name.starts_with(':').then_some(None),
+            }
+        }
+    }
+}
+
+/// The state of the object: the element, the names of its attributes, and the pseudo-element's text or null.
+fn get(s: &mut Step<'_, '_>) -> Next {
+    let element = s.given(0).as_object().expect("an element");
+    if s.stage() == 0 {
+        let document = window::document(s.interpreter, s.mem);
+        if s.mem.get(element).owner() == document && is_connected(s.mem, element) {
+            let count = Changes::count(s.mem, document);
+            let styled = sheets::styled(s.interpreter, s.mem);
+            if node::styled(s.mem, document) != count {
+                node::set_styled(s.mem, document, count);
+                s.work.charge(styled.nodes.into());
+            }
+            return s.to(1);
+        }
+        return s.to(2);
+    }
+    if s.stage() == 1 {
+        let styled = sheets::styled(s.interpreter, s.mem);
+        let answers = Answers::new(s.interpreter.store, s.mem);
+        let style = styled.style(&answers, element, None, s.work);
+        // Behind a question the styles are made again, by what the path has for an answer then.
+        if let Err(question) = answers.settled() {
+            s.mem.forget_derived();
+            return Next::Ask(question);
+        }
+        return match style {
+            Poll::Ready(_) => s.to(2),
+            Poll::Pending => Next::More,
+        };
+    }
+    let given = s.given(1);
+    let given = if text::is_text(given) {
+        given
+    } else {
+        Value::NULL
+    };
+    let names = style::names_of_realm(s.interpreter, s.mem);
+    let state = List::default().extend(s.mem, [Value::object(element), names, given]);
+    let state = Row::value(Row::of(s.mem, state));
+    let r = platform::make(s.interpreter, s.mem, Home::CSSStyleDeclaration, state);
+    Next::Return(Value::object(r))
+}
+
+/// Whose style the object is, or none for that of a style attribute.
+pub fn subject(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Subject> {
+    let cells = mem.get(Row::at(platform::state(mem, r))).cells;
+    let given = cells.get(mem, 2)?;
+    let element = cells.get(mem, 0).and_then(ObjectValue::as_object);
+    Some(Subject {
+        element: element.expect("a style is an element's"),
+        pseudo: match given {
+            Value::NULL => None,
+            name => pseudo(&text::whole(store, mem, name).to_string()),
+        },
+    })
+}
+
+/// What `ask` finds in the style, or none where there is no style: of an element outside of the page's document, and of a
+/// pseudo-element that there is not.
+fn with<R>(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: Subject,
+    ask: impl FnOnce(&mut Asked<'_>) -> R,
+) -> Option<R> {
+    let Subject { element, pseudo } = of;
+    let document = window::document(interpreter, mem);
+    if mem.get(element).owner() != document || !is_connected(mem, element) || pseudo == Some(None) {
+        return None;
+    }
+    let styled = sheets::styled(interpreter, mem);
+    let answers = Answers::new(interpreter.store, mem);
+    let mut asked = Asked {
+        styled: &styled,
+        answers: &answers,
+        store: interpreter.store,
+        subject: of,
+        gap: None,
+    };
+    let answer = ask(&mut asked);
+    if let Some(gap) = asked.gap {
+        let missed = &mut thread(interpreter).missed;
+        if !missed.contains(&gap) {
+            missed.push(gap);
+        }
+    }
+    Some(answer)
+}
+
+struct Asked<'a> {
+    styled: &'a Styled,
+    answers: &'a Answers<'a>,
+    store: &'a Store,
+    subject: Subject,
+    /// What it asked for that is not built.
+    gap: Option<&'static str>,
+}
+
+impl Asked<'_> {
+    fn style_of(&self, element: Ref<Node>, pseudo: Option<Pseudo>) -> Arc<Style> {
+        loop {
+            let work = &mut Work::new(u32::MAX);
+            if let Poll::Ready(style) = self.styled.style(self.answers, element, pseudo, work) {
+                return style;
+            }
+        }
+    }
+
+    fn style(&self) -> Arc<Style> {
+        self.style_of(self.subject.element, self.subject.pseudo.flatten())
+    }
+
+    /// The styles of the elements around the subject's own box, the nearest first.
+    fn around(&self) -> impl Iterator<Item = Arc<Style>> {
+        let mem = self.answers.states.mem;
+        let parent = move |r: Ref<Node>| {
+            let parent = mem.get(r).parent().some();
+            parent.filter(|r| mem.get(*r).is_a(Kind::Element))
+        };
+        let Subject { element, pseudo } = self.subject;
+        let first = match pseudo {
+            Some(_) => Some(element),
+            None => parent(element),
+        };
+        std::iter::successors(first, move |r| parent(*r)).map(|r| self.style_of(r, None))
+    }
+
+    fn text(&mut self, name: &str) -> Vec<u16> {
+        let style = self.style();
+        let has_box = resolved::asks_for_box(name)
+            && style.makes_box()
+            && self.around().all(|style| !style.hides());
+        let resolved = Resolved {
+            store: self.store,
+            style: &style,
+            registered: &self.styled.rules().registered,
+            is_item: self.around().next().is_some_and(|style| style.blockifies),
+            has_box,
+        };
+        if has_box && resolved.needs_box(name) {
+            self.gap = Some("layout, for a computed style that says what an element's box is");
+        }
+        resolved.text(name)
+    }
+}
+
+/// The text of a property, empty where there is no style.
+pub fn text(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject, of: Of) -> Value {
+    let store = interpreter.store;
+    let name = match of {
+        Of::Property(property) => property.name().to_owned(),
+        Of::Custom(name) => store.text(name).to_string(),
+    };
+    let units = with(interpreter, mem, subject, |asked| asked.text(&name));
+    text::of_units(mem, &units.unwrap_or_default())
+}
+
+/// How many properties the style has: each longhand and some shorthands, and behind them the element's custom properties.
+pub fn count(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject) -> u32 {
+    let names = resolved::names().len();
+    let custom = |asked: &mut Asked<'_>| asked.style().custom().len();
+    with(interpreter, mem, subject, |asked| names + custom(asked)).unwrap_or(0) as u32
+}
+
+pub fn item(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    subject: Subject,
+    index: u32,
+) -> Option<Value> {
+    let (store, index) = (interpreter.store, index as usize);
+    let name = with(interpreter, mem, subject, |asked| {
+        let names = resolved::names();
+        if let Some(name) = names.get(index) {
+            return Some(store.name(name));
+        }
+        // In the order of their texts. In Chrome 159 it follows from the places of a hash table, and says nothing.
+        let mut custom = asked.style().custom();
+        custom.sort_by_cached_key(|name| store.text(*name).to_string());
+        custom.get(index - names.len()).copied()
+    });
+    Some(Value::name(name??.0))
+}
+
+/// Why no member writes it.
+pub fn refusal(store: &Store, of: Option<Of>) -> String {
+    let why = "These styles are computed, and therefore";
+    let name = match of {
+        Some(Of::Property(property)) => property.name().to_owned(),
+        Some(Of::Custom(name)) => store.text(name).to_string(),
+        None => return format!("{why} read-only."),
+    };
+    format!("{why} the '{name}' property is read-only.")
+}

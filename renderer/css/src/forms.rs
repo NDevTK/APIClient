@@ -238,7 +238,7 @@ fn gradients(items: Vec<Item>) -> Vec<Item> {
     })
 }
 
-/// css-shapes-1 §4.4: `xywh()` and `rect()` are computed to `inset()`, and what is measured from the middle has its place in shares.
+/// css-shapes-1 §3.2: `xywh()` and `rect()` are computed to `inset()`, and what is measured from the middle has its place in shares.
 fn inside(items: Vec<Item>, values: &mut Values) -> Vec<Item> {
     by_function(items, |name, arguments| {
         let is_rect = match name_of(name) {
@@ -315,7 +315,7 @@ fn plus(a: &[Item], b: &[Item], values: &mut Values) -> Vec<Item> {
     }
 }
 
-/// filter-effects-1 §5: what a function without an argument has, and a share as a number, which is no more than one where that is all.
+/// filter-effects-1 §6.2: what a function without an argument has, and a share as a number, which is no more than one where that is all.
 fn filters(items: Vec<Item>, values: &mut Values) -> Vec<Item> {
     by_function(items, |name, arguments| {
         let one = match name_of(name) {
@@ -378,7 +378,7 @@ fn marks(items: Vec<Item>) -> Vec<Item> {
     items
 }
 
-/// css-transforms-2 §5: a turn about the axis that looks at the reader is an angle alone.
+/// css-transforms-2 §5.1: a turn about the axis that looks at the reader is an angle alone.
 fn turn(items: Vec<Item>, values: &mut Values) -> Vec<Item> {
     let number = |at: usize| items.get(at).and_then(|item| values.number(*item));
     let axis = [number(0), number(1), number(2)].map(|n| n.map(|(value, _)| value));
@@ -496,7 +496,7 @@ fn settings(items: Vec<Item>, values: &Values) -> Vec<Item> {
     all.join(&Item::Comma)
 }
 
-/// css-backgrounds-3 §7.1: each shadow with its colour first, as many lengths as there can be, and `inset` last.
+/// css-backgrounds-3 §6.1: each shadow with its colour first, as many lengths as there can be, and `inset` last.
 fn shadows(items: Vec<Item>, values: &mut Values, lengths: usize) -> Vec<Item> {
     let mut to = Vec::new();
     let mut at = 0;
@@ -549,7 +549,7 @@ fn is_place(name: &str) -> bool {
     )
 }
 
-/// css-values-4 §11.2: each side as a share of what is left, and a distance from the right or from below as one from the left or above.
+/// css-values-4 §8.3: each side as a share of what is left, and a distance from the right or from below as one from the left or above.
 fn places(name: &str, items: Vec<Item>, values: &mut Values) -> Vec<Item> {
     let one_axis = name.ends_with("-x") || name.ends_with("-y");
     let mut to = Vec::new();
@@ -696,7 +696,7 @@ fn word(name: &str, own: Keyword, values: &mut Values, size: f64) -> Option<Vec<
             };
             Some(vec![values.numeric(width, Unit::Px)])
         }
-        // css-borders-4 §4.2 <corner-shape-value>.
+        // css-borders-4 §3.7 <corner-shape-value>.
         (_, "square") if name.starts_with("corner-") => corner(values, Item::Keyword(kw::INFINITY)),
         (_, "notch") if name.starts_with("corner-") => {
             corner(values, Item::Keyword(kw::MINUS_INFINITY))

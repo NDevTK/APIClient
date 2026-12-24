@@ -10,6 +10,7 @@ pub mod channel;
 pub mod character_data;
 pub mod clone;
 pub mod collection;
+pub mod computed;
 pub mod control;
 pub mod convert;
 pub mod cookie;
@@ -49,6 +50,7 @@ pub mod request;
 pub mod script;
 pub mod search_params;
 pub mod select;
+pub mod sheets;
 pub mod state;
 pub mod storage;
 pub mod style;
@@ -213,6 +215,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         ambient::WINDOW,
         channel::WINDOW,
         media::WINDOW,
+        computed::WINDOW,
         history::WINDOW,
         ambient::VIEWS,
     ]),

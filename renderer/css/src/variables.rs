@@ -1,4 +1,4 @@
-//! css-variables-1 §2 and §3: the custom properties of an element, and css-values-5 §7 Arbitrary Substitution Functions.
+//! css-variables-1 §2 and §3: the custom properties of an element, and the arbitrary substitution functions of css-values-5 §8.
 //!
 //! Residual. Not covered: `if()` and functions that a page defines, which make a value invalid. The next diff builds them on the pieces
 //! here. Absence shows as: a declaration with one of them has no effect.
@@ -102,7 +102,7 @@ enum Piece {
     Unbuilt,
 }
 
-/// css-values-5 §7.7: what an attribute's text is read as.
+/// css-values-5 §8.7: what an attribute's text is read as.
 #[derive(Debug)]
 enum Kind {
     /// A string.
@@ -199,7 +199,7 @@ impl Cut {
     }
 }
 
-/// css-variables-1 §3.3: a longer one is invalid. As many units as Chrome 159 allows.
+/// css-variables-1 §3: a value too long is invalid. As many units as Chrome 159 allows.
 const MOST: usize = 1 << 21;
 
 /// Whether two units of two tokens could be read as one token.
@@ -345,7 +345,7 @@ fn kind<U: Unit>(text: Read<'_, U>, span: Span) -> Option<Kind> {
 /// The attribute's text as a value: none where there is none, or it is not of the kind.
 fn attribute(store: &Store, kind: &Kind, text: Option<Text>, has_fallback: bool) -> Option<Text> {
     let Some(text) = text else {
-        // §7.7: a string is empty then, unless something else is said.
+        // css-values-5 §8.7: a string is empty then, unless something else is said.
         let is_raw = matches!(kind, Kind::Raw) && !has_fallback;
         return is_raw.then(|| Text::from("\"\""));
     };

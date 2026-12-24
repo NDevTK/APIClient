@@ -5,6 +5,7 @@ use crate::exception;
 use crate::member::web;
 use crate::node::name_of;
 use crate::script::{self, Prepared};
+use crate::sheets;
 use crate::window;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree, observe};
@@ -307,7 +308,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             if s.at(CONNECTED) != Value::TRUE || !is_ours {
                 return Next::Return(s.at(D));
             }
-            // The scripts that this may start: HTML §4.12.1.1 "children changed steps" and "post-connection steps".
+            // The style sheets that this loads, and the scripts that it may start: HTML §4.12.1.1 "children changed steps" and "post-connection steps".
             let scripts = Row::of(s.mem, List::default());
             if script::may_start(s.mem, parent) {
                 Row::push(s.mem, scripts, Value::object(parent));
@@ -334,6 +335,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                     Some(next) => {
                         if script::may_start(s.mem, next) {
                             Row::push(s.mem, scripts, Value::object(next));
+                        } else if sheets::may_load(s.mem, next) {
+                            sheets::load(s.interpreter, s.mem, next, false);
                         }
                         s.set(AT, Value::object(next));
                     }

@@ -89,7 +89,7 @@ impl Matching<'_> {
     ///
     /// Residual. Not covered: a value that markup with units from outside gave, which goes by its example. The next diff builds: the
     /// parser's own unknown for such a value. Absence shows as: a selector whose match on such an element never forks.
-    fn told(self, value: Value) -> Value {
+    pub(crate) fn told(self, value: Value) -> Value {
         unknown::of_text(self.mem, value)
     }
 
@@ -217,9 +217,7 @@ impl Matching<'_> {
     }
 
     fn is_in(self, name: QName, space: &Prefix) -> bool {
-        let is = |uri: Option<Name>| {
-            name.uri(self.store).as_ref() == uri.map(|uri| self.store.text(uri))
-        };
+        let is = |uri: Option<Name>| name.is_of(self.store, uri);
         match space {
             Prefix::Any | Prefix::Implied(None) => true,
             Prefix::None => is(None),
@@ -649,7 +647,7 @@ impl Select {
                     Simple::Id(id) => id,
                     _ => unreachable!("one of the two"),
                 };
-                if memo.chained {
+                if memo.chained && !self.at.link(of, memo).open {
                     self.at.link(of, memo).id == Some(id)
                 } else {
                     of.has_id(r, memo.id, id)
@@ -661,7 +659,7 @@ impl Select {
                     Simple::Class(class) => class,
                     _ => unreachable!("one of the two"),
                 };
-                if memo.chained {
+                if memo.chained && !self.at.link(of, memo).open {
                     self.at.link(of, memo).classes.contains(&class)
                 } else {
                     of.has_class(r, class)

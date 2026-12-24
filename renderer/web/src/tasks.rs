@@ -78,6 +78,9 @@ record! {
         /// How many scripts will run as soon as they can, and how many images wait: what delays the load event.
         pub scripts: u32,
         pub images: u32,
+        /// How many style sheets wait, which delays the load event, and for how many of them a script of the parser waits.
+        pub sheets: u32,
+        pub blocking: u32,
         /// HTML §8.4.3 "ignore-destructive-writes counter".
         pub keeps: u32,
         /// HTML §3.1.3 "document readiness", a `Ready`.

@@ -89,9 +89,7 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         s.enter(2);
     }
     let rest = html(s.interpreter).parse(store, s.mem, parser, s.work);
-    for image in Parser::take_images(s.mem, parser) {
-        script::update_image(s.interpreter, s.mem, image);
-    }
+    script::loads(s.interpreter, s.mem, parser);
     match rest {
         Rest::Done => Next::Return(Value::object(Parser::root(s.mem, parser))),
         // A script of a fragment is "already started", so to prepare it does nothing.
@@ -148,7 +146,7 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
     let parser = parser.expect("made in the first stage");
     let rest = html(s.interpreter).parse(store, s.mem, parser, s.work);
     // Its images are asked for by nobody: the document is not shown.
-    drop(Parser::take_images(s.mem, parser));
+    drop(Parser::take_loads(s.mem, parser));
     match rest {
         Rest::Done => Next::Return(s.at(DOCUMENT)),
         Rest::Script(_) => {

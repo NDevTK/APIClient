@@ -11,7 +11,7 @@ use renderer_css::compute::Environment;
 use renderer_css::media::Machine;
 use renderer_css::pseudo::Element;
 use renderer_css::resolved::Resolved;
-use renderer_css::resolver::Resolver;
+use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
@@ -66,9 +66,10 @@ fn elements_are_as_in_chrome() {
             .expect("an element with the id");
         for piece in [1, u32::MAX] {
             let environment = Environment::default();
-            let mut resolver = Resolver::new(&page.heap, &page.store, &rules, environment);
+            let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+            let mut maker = Maker::new(&page.store, &rules, environment);
             let style = loop {
-                let step = resolver.style(&rules, of, element, &mut Work::new(piece));
+                let step = resolver.style(&mut maker, &rules, of, element, &mut Work::new(piece));
                 if let Poll::Ready(style) = step {
                     break style;
                 }
@@ -80,7 +81,7 @@ fn elements_are_as_in_chrome() {
                     None => (None, name),
                 };
                 let style = match pseudo {
-                    Some(pseudo) => resolver.pseudo(&rules, of, element, (pseudo, 0)),
+                    Some(pseudo) => resolver.pseudo(&mut maker, &rules, of, element, (pseudo, 0)),
                     None => style.clone(),
                 };
                 let resolved = Resolved {

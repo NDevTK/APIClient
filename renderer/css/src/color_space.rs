@@ -1,4 +1,4 @@
-//! css-color-4 §10 Color Spaces and §12 Color Interpolation, and what css-color-5 makes of colours: mixes, relative colours, and those that
+//! css-color-4 §10 Predefined Color Spaces and §13 Color Interpolation, and what css-color-5 makes of colours: mixes, relative colours, and those that
 //! depend on the scheme or on another one. The conversions are those of css-color-4 §19; where Chrome 159 has other constants, by which
 //! the sixth digit of a mix differs, they are Chrome's as far as its results show them.
 
@@ -296,7 +296,7 @@ impl Color {
                 }
             }
         };
-        // §12.2: a missing component stays missing where the other space has its like.
+        // §13.4: a missing component stays missing where the other space has its like.
         for (at, part) in parts.iter_mut().enumerate() {
             let own = like(space, at);
             let same = |other: &usize| own.is_some() && like(self.space, *other) == own;
@@ -314,7 +314,7 @@ impl Color {
     }
 }
 
-/// §12.2: what the component is, among those that have their like in other spaces.
+/// §13.4: what the component is, among those that have their like in other spaces.
 fn like(space: Space, at: usize) -> Option<&'static str> {
     let all: [Option<&'static str>; 3] = match space {
         kw::HSL => [Some("hue"), Some("chroma"), Some("light")],
@@ -475,7 +475,7 @@ pub fn resolved(
             let light = |v: f32| linear("srgb", v.clamp(0.0, 1.0));
             let [r, g, b] = read(arguments, values)?.srgb().map(light);
             let light = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            // Of the two, the one with the greater ratio of css-color-5 §7 against it.
+            // Of the two, the one with the greater ratio of css-color-5 §8 against it.
             let is_light = 1.05 / (light + 0.05) < (light + 0.05) / 0.05;
             let gray = if is_light { 0 } else { 255 };
             Some(vec![Item::Color([gray, gray, gray, 255])])
@@ -513,7 +513,7 @@ fn mixed(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
     let [(first, one), (second, two)] = colors[..] else {
         return None;
     };
-    // §2.1: what is not said is what the other leaves, and less than all in sum is less alpha.
+    // §3.2: what is not said is what the other leaves, and less than all in sum is less alpha.
     let (one, two) = match (one, two) {
         (None, None) => (50.0, 50.0),
         (Some(one), None) => (one, 100.0 - one),
@@ -545,7 +545,7 @@ fn mixed(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
             let (a, b) = turns(a, b, way);
             between(a, b).rem_euclid(360.0)
         } else if alpha == 0.0 {
-            // §12.3: nothing is left to divide by.
+            // css-color-4 §13.5: nothing is left to divide by.
             between(a * from, b * to)
         } else {
             between(a * from, b * to) / alpha
@@ -560,7 +560,7 @@ fn mixed(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
     Some(write(color, values))
 }
 
-/// css-color-4 §12.4 Hue Interpolation.
+/// css-color-4 §13.6 Hue Interpolation.
 fn turns(a: f32, b: f32, way: &str) -> (f32, f32) {
     let turn = b - a;
     match way {

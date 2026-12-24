@@ -16,6 +16,7 @@ fn file(name: &str) -> PathBuf {
 fn kind_of(name: &str) -> String {
     let path = name.split('?').next().expect("a first part");
     let kind = match path.rsplit('.').next().expect("a last part") {
+        "css" => "text/css",
         "js" => "text/javascript",
         "json" => "application/json",
         "svg" => "image/svg+xml",
@@ -216,6 +217,11 @@ fn check(name: &str) {
 #[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
+}
+
+#[test]
+fn style_sheets_hold_and_block_as_in_chrome() {
+    check("styles");
 }
 
 #[test]

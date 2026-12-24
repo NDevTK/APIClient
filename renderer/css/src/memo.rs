@@ -10,7 +10,7 @@ use renderer_base::hash::Seeded;
 use renderer_content::store::{Name, Store};
 use renderer_dom::{Attributes, Node, QName, Tree, node};
 use renderer_heap::{Derived, Heap, Ref, Value};
-use renderer_js::text;
+use renderer_js::{text, unknown};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -27,6 +27,8 @@ pub(crate) struct Chain {
     pub tag: Name,
     pub id: Option<Name>,
     pub classes: Arc<[Name]>,
+    /// Its id or its class list holds units from outside: which keys it has is the path's to say.
+    pub open: bool,
     /// The keys that stand on the links around, and with them those of this one.
     pub above: Filter,
     below: Filter,
@@ -46,6 +48,8 @@ struct Link {
     classes: usize,
     /// Those of its attributes that selectors ask of what is around an element, in the order in which they stand.
     attributes: Vec<(QName, Text)>,
+    /// Those values among all these that hold units from outside: each is a question of its own.
+    outside: Vec<Value>,
 }
 
 /// That of a document and its `Rules`. It is made anew when they are, or when it held more than it is worth.
@@ -127,7 +131,15 @@ impl Memo {
     fn link(&mut self, of: Matching<'_>, around: Option<ChainId>, r: Ref<Node>) -> ChainId {
         let attributes = node::attributes(of.mem, r);
         let (mut id, mut classes, mut asked, mut own) = (None, None, Vec::new(), Vec::new());
+        let (mut outside, mut open) = (Vec::new(), false);
         for (name, value) in Attributes::all(of.mem, attributes) {
+            let is_key = name == self.id || name == QName::plain(Name::CLASS);
+            let told = of.told(value);
+            let is_outside = unknown::known(of.mem, told).is_none();
+            if is_key && is_outside {
+                outside.push(told);
+                open = true;
+            }
             if name == self.id && text::len(of.store, of.mem, value) > 0 {
                 id = Some(of.name(&text::units(of.store, of.mem, value)));
             } else if name == QName::plain(Name::CLASS) {
@@ -139,6 +151,9 @@ impl Memo {
             let local = lowered(of.store, name.local_name(of.store));
             if self.attributes.contains(&local) {
                 asked.push((name, text::whole(of.store, of.mem, value)));
+                if is_outside && !is_key {
+                    outside.push(told);
+                }
                 own.push(local);
             }
         }
@@ -150,6 +165,7 @@ impl Memo {
             id,
             classes: classes.as_ref().map_or(0, |list| list.as_ptr() as usize),
             attributes: asked,
+            outside,
         };
         let next = ChainId(self.chains.len() as u32);
         let number = *self.numbers.entry(link).or_insert(next);
@@ -160,6 +176,7 @@ impl Memo {
                 tag: lowered(of.store, name.local_name(of.store)),
                 id,
                 classes: classes.unwrap_or_default(),
+                open,
                 above,
                 below: above,
                 row: None,
@@ -169,7 +186,7 @@ impl Memo {
             for name in own {
                 below.put(Key::Attribute(name));
             }
-            link.below = below;
+            link.below = if open { Filter::ALL } else { below };
             self.chains.push(link);
         }
         number

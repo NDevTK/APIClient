@@ -147,6 +147,19 @@ impl QName {
         }
     }
 
+    /// Whether that is its namespace.
+    pub fn is_of(self, store: &Store, uri: Option<Name>) -> bool {
+        match (self.space(), uri) {
+            (Space::Other, uri) => self.uri(store).as_ref() == uri.map(|uri| store.text(uri)),
+            (Space::None, uri) => uri.is_none(),
+            (_, None) => false,
+            (space, Some(uri)) => {
+                let units = store.text(uri).units();
+                units.eq(URIS[space as usize].bytes().map(u16::from))
+            }
+        }
+    }
+
     pub fn prefix(self, store: &Store) -> Option<Text> {
         match self.space() {
             Space::XLink => Some(Text::from("xlink")),

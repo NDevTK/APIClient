@@ -8,12 +8,14 @@ use crate::member::{Act, Built, FACTORY, attribute, does, thread, web};
 use crate::module;
 use crate::platform;
 use crate::request::{self, How, Request, Use, request};
+use crate::sheets;
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
 use crate::window;
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_html::Parser;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
@@ -103,6 +105,7 @@ pub fn changed(
     is_set: bool,
 ) {
     const SRC: QName = QName::plain(Name::SRC);
+    sheets::changed(interpreter, mem, r, name);
     let is_image = mem.get(r).name() == QName::html(Name::IMG);
     if name == SRC && is_image {
         update_image(interpreter, mem, r);
@@ -268,7 +271,7 @@ fn stands_for(
 }
 
 /// Queues the task that fires `error` at an element whose attribute is no address.
-fn fail(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+pub fn fail(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     let error = Value::name(interpreter.store.name("error").0);
     let fire = web(interpreter.store).fire;
     tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
@@ -350,6 +353,35 @@ pub fn update_image(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Nod
     if let Some(new) = ask(interpreter, mem, purpose, r, src) {
         platform::keep(interpreter, mem, r, key, request::value(new));
     }
+}
+
+/// Asks for the images and the style sheets that a parser met.
+pub fn loads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parser: Ref<Parser>) {
+    for r in Parser::take_loads(mem, parser) {
+        if sheets::may_load(mem, r) {
+            // One that a script took away meanwhile loads where it goes in again.
+            if is_connected(mem, r) {
+                sheets::load(interpreter, mem, r, true);
+            }
+        } else {
+            update_image(interpreter, mem, r);
+        }
+    }
+}
+
+/// An inline script that runs once no style sheet is waited for: a request that was not sent, without an address and with the text
+/// for its answer.
+pub fn waiting(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    element: Ref<Node>,
+    source: Value,
+) -> Ref<Request> {
+    let r = Request::new(interpreter, mem, Value::HOLE, How::FETCH);
+    let new = mem.edit(r);
+    new.set_purpose(Use::Blocks);
+    (new.element, new.answer) = (element, source);
+    r
 }
 
 /// The request that an image waits for or has the answer of, if it asked.
@@ -461,7 +493,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {
     }
 }
 
-/// The task of an image that was answered: its event, behind which it no longer delays the load event.
+/// The task of an image or a style sheet that was answered: its event, behind which it no longer delays the load event.
 pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     let r = request(s.at(A));
     if s.stage() == 0 {
@@ -472,10 +504,11 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
         let fire = web(s.interpreter.store).fire;
         return s.run(fire, [element, kind], OWN, 1);
     }
-    if s.mem.get(r).purpose() == Use::Image {
-        let all = tasks::of(s.interpreter, s.mem);
-        s.mem.edit(all).images -= 1;
-    }
+    let (all, purpose) = (tasks::of(s.interpreter, s.mem), s.mem.get(r).purpose());
+    let of = s.mem.edit(all);
+    of.images -= u32::from(purpose == Use::Image);
+    of.sheets -= u32::from(matches!(purpose, Use::Style | Use::BlockingStyle));
+    of.blocking -= u32::from(purpose == Use::BlockingStyle);
     Next::Return(Value::UNDEFINED)
 }
 
@@ -597,6 +630,8 @@ pub fn abandoned(interpreter: &Interpreter<'_>, mem: &mut Mem, running: Ref<Requ
     let of = mem.edit(all);
     of.scripts -= u32::from(matches!(purpose, Some(Use::Async | Use::Ordered)));
     of.images -= u32::from(purpose == Some(Use::Image));
+    of.sheets -= u32::from(matches!(purpose, Some(Use::Style | Use::BlockingStyle)));
+    of.blocking -= u32::from(purpose == Some(Use::BlockingStyle));
     (of.script, of.keeps) = (Value::NULL, 0);
     let window = window::window(interpreter, mem);
     let window = mem.edit(window);

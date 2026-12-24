@@ -1,0 +1,391 @@
+//! The style sheets of the page's document and the styles that they give its elements: HTML §4.2.4 The link element, for `stylesheet`,
+//! and §4.2.6 The style element. A link's request is a record; which sheets hold is found in the tree at each change, and with it all
+//! that follows is derived (docs/renderer-design.md §13).
+//!
+//! Residual. Not covered: what `@import` names, sheets in shadow trees, `adoptedStyleSheets`, and alternative sheets by their title.
+//! The next diffs build: a request for each import, which its sheet waits for; a cascade with the depth of its tree; and the objects
+//! of the CSSOM. Absence shows as: a page that imports its fonts' sheet measures text without them, and a component is unstyled.
+
+use crate::member::thread;
+use crate::request::{self, How, Request, Use, request};
+use crate::select::Answers;
+use crate::state::States;
+use crate::style::tokenized;
+use crate::tree::is_connected;
+use crate::{address, ambient, body, media, platform, script, tasks, window};
+use renderer_base::hash::Seeded;
+use renderer_base::{Text, Work};
+use renderer_css::cascade::Origin;
+use renderer_css::compute::Environment;
+use renderer_css::matching::Matching;
+use renderer_css::media::Media;
+use renderer_css::pseudo::Element as Pseudo;
+use renderer_css::resolver::{Maker, Resolver};
+use renderer_css::rules::{Rules, Used};
+use renderer_css::selector::Selectors;
+use renderer_css::sheet::{Reader, Sheet};
+use renderer_css::style::Style;
+use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::{Kind, QName, Tree, attributes, flag};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_js::interpret::Interpreter;
+use renderer_js::object::{Row, tag};
+use renderer_js::store::{Name, Store};
+use renderer_js::text;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::task::Poll;
+use url::Url;
+
+/// The rules of a document, with what makes styles of them, by the sheets that they are of.
+struct Set {
+    /// The place in memory of each sheet, which its rules keep, and what its addresses are relative to.
+    sheets: Vec<(usize, Option<Url>)>,
+    environment: Environment,
+    rules: Arc<Rules>,
+    maker: Arc<Mutex<Maker>>,
+}
+
+/// What a thread read, of any document.
+#[derive(Default)]
+pub struct Read {
+    /// Sheets by their texts and whether their document is in quirks mode.
+    sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
+    /// The rows of sheets that were used last.
+    sets: Vec<Set>,
+}
+
+/// Texts and rows kept. A page that makes more has them read again.
+const SHEETS: usize = 256;
+const SETS: usize = 8;
+
+/// The styles of a world's document, as of one change of it.
+pub struct Styled {
+    document: Ref<Node>,
+    seen: u32,
+    rules: Arc<Rules>,
+    maker: Arc<Mutex<Maker>>,
+    resolver: Mutex<Resolver>,
+    /// How many nodes the document has.
+    pub nodes: u32,
+}
+
+/// What no panic of another thread left half done: a step that panicked ends its instance.
+fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn is_link(mem: &Mem, r: Ref<Node>) -> bool {
+    mem.get(r).name() == QName::html(Name::LINK)
+}
+
+/// HTML §4.6.7.21 Link type "stylesheet": whether the link names a sheet that is to be loaded.
+fn is_sheet(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
+    let of = |name| word(interpreter.store, mem, r, name);
+    let rel = of("rel").unwrap_or_default();
+    let has = |of: &str| rel.split_ascii_whitespace().any(|word| word == of);
+    has("stylesheet")
+        && !has("alternate")
+        && of("disabled").is_none()
+        && is_css(of("type"))
+        && of("href").is_some_and(|href| !href.is_empty())
+}
+
+fn is_css(kind: Option<String>) -> bool {
+    kind.is_none_or(|kind| kind.is_empty() || kind == "text/css")
+}
+
+/// The attribute's value in lower case.
+fn word(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
+    let value = attributes::get(mem, r, QName::plain(store.name(name)))?;
+    let text = text::whole(store, mem, value).to_string();
+    Some(text.trim_ascii().to_ascii_lowercase())
+}
+
+/// Whether the `media` of a link or a style element holds.
+fn applies(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    let Some(media) = attributes::get(mem, r, QName::plain(store.name("media"))) else {
+        return true;
+    };
+    let text = text::whole(store, mem, media);
+    let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
+    media.matches(&media::machine())
+}
+
+/// Whether a change of what is around the node, or of one of its attributes, may load a sheet.
+pub fn may_load(mem: &Mem, r: Ref<Node>) -> bool {
+    let node = mem.get(r);
+    node.is_a(Kind::Element) && is_link(mem, r)
+}
+
+/// The attributes whose change has a link load its sheet again.
+pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, name: QName) {
+    let names = ["rel", "href", "type", "disabled", "crossorigin"];
+    let is = |of: &&str| QName::plain(interpreter.store.name(of)) == name;
+    if may_load(mem, r) && names.iter().any(is) && is_connected(mem, r) {
+        load(interpreter, mem, r, false);
+    }
+}
+
+/// "Fetch and process the linked resource" of a link element that is connected. `by_parser`: the parser made it, so scripts that the
+/// parser meets behind it wait for its sheet.
+pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_parser: bool) {
+    if mem.get(r).owner() != window::document(interpreter, mem) {
+        return;
+    }
+    let key = thread(interpreter).request;
+    if let Some(old) = interpreter.own_name(mem, r, key) {
+        let old = request(old.value);
+        if mem.get(old).answer == Value::HOLE {
+            let (all, purpose) = (tasks::of(interpreter, mem), mem.get(old).purpose());
+            request::cancel(interpreter, mem, old);
+            let of = mem.edit(all);
+            of.sheets -= 1;
+            of.blocking -= u32::from(purpose == Use::BlockingStyle);
+        }
+        // What came for the element before holds no longer.
+        mem.edit(old).answer = Value::FALSE;
+        Changes::note(mem, r);
+    }
+    if !is_sheet(interpreter, mem, r) {
+        return;
+    }
+    let store: &Store = interpreter.store;
+    let href = attributes::get(mem, r, QName::plain(store.name("href")));
+    let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
+    let purpose = if by_parser && applies(store, mem, r) {
+        Use::BlockingStyle
+    } else {
+        Use::Style
+    };
+    let href = href.expect("it names a sheet");
+    let Some(new) = request::ask_for(interpreter, mem, purpose, r, href, how) else {
+        return script::fail(interpreter, mem, r);
+    };
+    let integrity = attributes::get(mem, r, QName::plain(interpreter.store.name("integrity")));
+    if let Some(integrity) = integrity {
+        mem.edit(new).integrity = integrity;
+    }
+    let all = tasks::of(interpreter, mem);
+    let of = mem.edit(all);
+    of.sheets += 1;
+    of.blocking += u32::from(purpose == Use::BlockingStyle);
+    platform::keep(interpreter, mem, r, key, request::value(new));
+}
+
+/// The request of a link was answered: the sheet holds from now on, and the element hears of it in a task.
+///
+/// Residual: a sheet is read as UTF-8, as a script is (`body::script_of`).
+pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
+    let sheet = match answer {
+        Value::NULL => Value::NULL,
+        reply => {
+            let reply = body::of(reply);
+            // One of another type is there for Chrome 159, and is empty.
+            let text = match body::script_of(interpreter, mem, reply) {
+                Value::NULL => Value::NULL,
+                _ if !is_text_css(interpreter, mem, r, reply) => Value::name(Name::EMPTY.0),
+                text => text,
+            };
+            match text {
+                Value::NULL => Value::NULL,
+                text => {
+                    let address = body::address(interpreter.store, mem, reply);
+                    let sheet = List::default().extend(mem, [text, address]);
+                    Row::value(Row::of(mem, sheet))
+                }
+            }
+        }
+    };
+    let of = mem.edit(r);
+    of.answer = sheet;
+    let element = of.element;
+    Changes::note(mem, element);
+}
+
+/// Whether the reply is a style sheet by its type: in quirks mode one of the document's own origin is, whatever it says.
+fn is_text_css(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+    reply: Ref<body::Response>,
+) -> bool {
+    let (store, headers) = (interpreter.store, body::headers(mem, reply));
+    let kind = crate::headers::Headers::get(store, mem, headers, "content-type");
+    let kind = kind.map_or(String::new(), |kind| {
+        text::whole(store, mem, kind).to_string()
+    });
+    let kind = kind.split(';').next().unwrap_or("").trim_ascii();
+    if kind.is_empty() || kind.eq_ignore_ascii_case("text/css") {
+        return true;
+    }
+    let document = mem.get(mem.get(r).element).owner();
+    let address = text::whole(store, mem, mem.get(r).address).to_string();
+    let origin = text::whole(store, mem, window::origin(interpreter, mem)).to_string();
+    let rest = address.strip_prefix(&*origin);
+    mem.get(document).has(flag::QUIRKS) && rest.is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// The sheets of the document in the order of the tree, and how many nodes that has.
+fn sheets(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    base: Option<&Url>,
+) -> (Vec<Used>, u32) {
+    let store: &Store = interpreter.store;
+    let quirks = mem.get(document).has(flag::QUIRKS);
+    let key = thread(interpreter).request;
+    let mut used = vec![Used {
+        origin: Origin::Browser,
+        sheet: renderer_css::browser_sheet::read(store),
+        base: None,
+    }];
+    let base = base.cloned().map(Arc::new);
+    let (style, svg) = (QName::html(Name::STYLE), QName::svg(Name::STYLE));
+    let (mut at, mut nodes) = (document, 1);
+    while let Some((next, _)) = node::after(mem, document, at) {
+        (at, nodes) = (next, nodes + 1);
+        if !mem.get(at).is_a(Kind::Element) {
+            continue;
+        }
+        let name = mem.get(at).name();
+        let (text, base) = if name == style || name == svg {
+            if !is_css(word(store, mem, at, "type")) {
+                continue;
+            }
+            match script::child_text(store, mem, at) {
+                Ok(text) => (text, base.clone()),
+                Err(_) => continue,
+            }
+        } else if name == QName::html(Name::LINK) {
+            let kept = interpreter.own_name(mem, at, key);
+            let answer = kept.map(|kept| mem.get(request(kept.value)).answer);
+            let sheet = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
+            let Some(sheet) = sheet else { continue };
+            let cells = mem.get(sheet).cells;
+            let of = |i| cells.get(mem, i).expect("a text and an address");
+            let address = text::whole(store, mem, of(1)).to_string();
+            (of(0), Url::parse(&address, None).map(Arc::new))
+        } else {
+            continue;
+        };
+        if !applies(store, mem, at) {
+            continue;
+        }
+        let text = text::whole(store, mem, text);
+        let read = &mut thread(interpreter).sheets.sheets;
+        if read.len() >= SHEETS {
+            read.clear();
+        }
+        let sheet = read
+            .entry((text, quirks))
+            .or_insert_with_key(|(text, quirks)| Arc::new(parsed(store, text, *quirks)))
+            .clone();
+        used.push(Used {
+            origin: Origin::Author,
+            sheet,
+            base,
+        });
+    }
+    (used, nodes)
+}
+
+fn parsed(store: &Store, text: &Text, quirks: bool) -> Sheet {
+    let (mut reader, work) = (Reader::new(quirks), &mut Work::new(u32::MAX));
+    let sheet = match text {
+        Text::Latin1(units) => reader.step(&units[..], store, work),
+        Text::Units(units) => reader.step(&units[..], store, work),
+    };
+    match sheet {
+        Poll::Ready(sheet) => sheet,
+        Poll::Pending => panic!("a text of 2^32 units"),
+    }
+}
+
+/// The styles of the page's document as it is now.
+pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
+    let document = window::document(interpreter, mem);
+    let seen = Changes::count(mem, document);
+    let kept = mem.derived::<Styled>();
+    if let Some(kept) = kept.filter(|kept| kept.document == document && kept.seen == seen) {
+        return kept;
+    }
+    let store: &Store = interpreter.store;
+    let base = address::base_of(store, mem, document);
+    let base = Url::parse(&base, None);
+    let (used, nodes) = sheets(interpreter, mem, document, base.as_ref());
+    let environment = Environment {
+        viewport: ambient::VIEW.map(f64::from),
+        quirks: mem.get(document).has(flag::QUIRKS),
+        base: base.map(Arc::new),
+        ..Environment::default()
+    };
+    let place = |used: &Used| {
+        let base = used.base.as_deref().cloned();
+        (Arc::as_ptr(&used.sheet) as usize, base)
+    };
+    let sheets: Vec<_> = used.iter().map(place).collect();
+    let sets = &mut thread(interpreter).sheets.sets;
+    let is = |set: &Set| set.sheets == sheets && set.environment == environment;
+    let set = match sets.iter().position(is) {
+        Some(at) => sets.remove(at),
+        None => {
+            sets.truncate(SETS - 1);
+            let rules = Arc::new(Rules::new(used, &media::machine()));
+            let maker = Maker::new(store, &rules, environment.clone());
+            Set {
+                sheets,
+                environment,
+                rules,
+                maker: Arc::new(Mutex::new(maker)),
+            }
+        }
+    };
+    let new = Arc::new(Styled {
+        document,
+        seen,
+        rules: set.rules.clone(),
+        maker: set.maker.clone(),
+        resolver: Mutex::new(Resolver::new(mem.heap(), store, &set.rules)),
+        nodes,
+    });
+    sets.insert(0, set);
+    mem.keep_derived(new.clone());
+    new
+}
+
+impl Styled {
+    pub fn rules(&self) -> &Rules {
+        &self.rules
+    }
+
+    /// The style of an element of the document, or of a pseudo-element of it. `answers`: what the path says of unknown attributes.
+    pub fn style(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+        pseudo: Option<Pseudo>,
+        work: &mut Work,
+    ) -> Poll<Arc<Style>> {
+        let States { store, mem } = answers.states;
+        let of = Matching {
+            store,
+            mem,
+            selectors: &Selectors::default(),
+            sheet: 0,
+            elements: answers,
+            scope: Ref::NONE,
+            html: node::is_html_document(mem, self.document),
+            quirks: mem.get(self.document).has(flag::QUIRKS),
+        };
+        let (mut resolver, mut maker) = (held(&self.resolver), held(&self.maker));
+        let style = resolver.style(&mut maker, &self.rules, of, element, work);
+        match pseudo {
+            Some(pseudo) if style.is_ready() => {
+                Poll::Ready(resolver.pseudo(&mut maker, &self.rules, of, element, (pseudo, 0)))
+            }
+            _ => style,
+        }
+    }
+}
