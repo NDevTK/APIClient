@@ -113,25 +113,9 @@ static int raster_clamp_int(double d, int lo, int hi)
     return (int)d;
 }
 
-/* The rows a fill accumulates at once, kept from one fill to the next: a band of at least one row of the shape and at most
-   RASTER_BAND_CELLS cells, so how much memory a fill holds is no function of how large the shape is. */
+/* The most cells a fill accumulates at once, but for a row wider than that: a fill holds a band of rows, so how much memory it
+   takes is no function of how large the shape is. */
 #define RASTER_BAND_CELLS ((size_t)64 << 10)
-static double *g_band;
-static size_t  g_band_cells;
-
-static double *raster_band_of(size_t stride)
-{
-    const size_t cells = stride > RASTER_BAND_CELLS ? stride : RASTER_BAND_CELLS;
-
-    if (cells > g_band_cells) {
-        CHECK(cells <= SIZE_MAX / sizeof(double), "a row of a fill is wider than an address can name");
-        lexbor_free(g_band);
-        g_band = lexbor_malloc(cells * sizeof(double));
-        CHECK(g_band != NULL, "out of memory allocating a fill's accumulation band");
-        g_band_cells = cells;
-    }
-    return g_band;
-}
 
 /* The rows [by0, by1) of a fill, whose columns are bx0 up to bx1: raster_fill's, over one band. */
 static size_t raster_fill_band(const RasterEdges *edges, RasterFillRule rule, int bx0, int bx1, int by0, int by1, double *acc,
@@ -299,10 +283,13 @@ size_t raster_fill(const RasterEdges *edges, RasterFillRule rule, int left, int 
     if (rows <= 0) return 0;
 
     stride = (size_t)bw + 1;   /* a row's cells, then its mass */
-    acc = raster_band_of(stride);
-    band = (int)(g_band_cells / stride < (size_t)rows ? g_band_cells / stride : (size_t)rows);
+    band = RASTER_BAND_CELLS / stride >= (size_t)rows ? rows : RASTER_BAND_CELLS / stride > 1 ? (int)(RASTER_BAND_CELLS / stride) : 1;
+    CHECK(stride <= SIZE_MAX / sizeof *acc / (size_t)band, "a row of a fill is wider than an address can name");
+    acc = lexbor_malloc((size_t)band * stride * sizeof *acc);
+    CHECK(acc != NULL, "out of memory allocating a fill's accumulation band");
     for (y = by0; by1 - y > band; y += band)
         spans += raster_fill_band(edges, rule, bx0, bx1, y, y + band, acc, stride, sink, user);
     spans += raster_fill_band(edges, rule, bx0, bx1, y, by1, acc, stride, sink, user);
+    lexbor_free(acc);
     return spans;
 }
