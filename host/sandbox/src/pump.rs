@@ -8,6 +8,7 @@
 //! `Pump::next_any`, which the person's stop request also wakes, so a stop is seen while every peer is silent.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,43 @@ pub enum PeerEvent {
     Closed,
     /// The sandbox ended and is reaped; the peer's last event.
     Ended(Exit),
+}
+
+/// The most bytes a peer may have unread in the zone: the pump stops reading one that has, so its next write waits for
+/// the zone to take them, and no peer fills the zone's memory by sending what nobody asked for.
+const INBOX_MOST: usize = 4 << 20;
+
+/// What a peer sent, or what became of it, that its owner has not taken.
+#[derive(Default)]
+pub(crate) struct Inbox {
+    events: VecDeque<PeerEvent>,
+    bytes: usize,
+}
+
+impl Inbox {
+    pub(crate) fn push(&mut self, ev: PeerEvent) {
+        if let PeerEvent::Bytes(b) = &ev {
+            self.bytes += b.len();
+        }
+        self.events.push_back(ev);
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<PeerEvent> {
+        let ev = self.events.pop_front()?;
+        if let PeerEvent::Bytes(b) = &ev {
+            self.bytes -= b.len();
+        }
+        Some(ev)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// Whether the peer is read no further until its owner takes something.
+    pub(crate) fn full(&self) -> bool {
+        self.bytes >= INBOX_MOST
+    }
 }
 
 /// What `Pump::next_any` reports.
@@ -130,6 +168,11 @@ impl Peer {
             .0
             .borrow_mut()
             .send(self.id, bytes, Default::default());
+    }
+
+    /// How many of the frames sent the channel has not taken whole.
+    pub fn unsent(&self) -> usize {
+        self.pump.0.borrow_mut().unsent(self.id)
     }
 
     /// Prepares the connected `socket` for this peer's program (socket.rs), whose frame then carries
