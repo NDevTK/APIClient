@@ -434,12 +434,29 @@ impl<'s> Interpreter<'s> {
     }
 
     /// The environment that every function of a text stands in at last: it says what the text was loaded as, and of a module
-    /// which it is.
-    pub fn root(&self, mem: &mut Mem, script: Value, module: Value) -> Ref<Environment> {
-        let r = Environment::of(mem, Ref::NONE, 2);
+    /// which it is. `shown`: what the stack of an error says instead of that, a text, or a `Row` of the call that evaluated the text, or a
+    /// hole for the same.
+    pub fn root(
+        &self,
+        mem: &mut Mem,
+        script: Value,
+        module: Value,
+        shown: Value,
+    ) -> Ref<Environment> {
+        let r = Environment::of(mem, Ref::NONE, 3);
         Environment::set(mem, r, 0, script);
         Environment::set(mem, r, 1, module);
+        Environment::set(mem, r, 2, shown);
         r
+    }
+
+    /// Where the text of a function comes from, as the stack of an error says it.
+    pub fn shown_as(&self, mem: &Mem, function: Value) -> Value {
+        let root = self.root_of(mem, function);
+        match Environment::get(mem, root, 2) {
+            Value::HOLE => Environment::get(mem, root, 0),
+            shown => shown,
+        }
     }
 
     fn root_of(&self, mem: &Mem, function: Value) -> Ref<Environment> {
@@ -651,7 +668,7 @@ pub fn link(s: &mut Step<'_, '_>) -> Next {
                 return s.to(5);
             };
             let (code, script) = (s.mem.get(of).code, s.mem.get(of).script);
-            let root = s.interpreter.root(s.mem, script, handle(of));
+            let root = s.interpreter.root(s.mem, script, handle(of), Value::HOLE);
             let function = s.interpreter.closure(s.mem, code, root, Form::Plain);
             s.call(Value::object(function), Value::UNDEFINED, &[], NOW, 4)
         }

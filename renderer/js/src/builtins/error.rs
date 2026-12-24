@@ -1,15 +1,18 @@
 //! ECMAScript §20.5 Error Objects.
 
-use crate::builtins::{Constant, ConstantOf, Native, now, steps};
+use crate::builtins::{Constant, ConstantOf, Native, Role, now, steps};
 use crate::convert::Unary;
 use crate::machine::native::{A, B, C, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue};
+use crate::object::{Class, Object, ObjectValue, Row, flag};
+use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::*;
-use crate::store::{HIDDEN, Name};
+use crate::store::{HIDDEN, Name, PLAIN};
 use crate::text;
+use crate::trace::{self, Trace};
+use crate::unknown;
 use renderer_heap::{List, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -28,6 +31,23 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "AggregateError", 2, 3, construct_aggregate)
         .constructor(AggregateErrorConstructor, AggregateErrorPrototype),
     steps(ErrorPrototype, "toString", 0, 2, to_text).is(ErrorToText),
+    // V8's, as Chrome 159 has them: <https://v8.dev/docs/stack-trace-api>.
+    steps(ErrorConstructor, "captureStackTrace", 2, 0, capture),
+    steps(Global, "get stack", 0, 3, shown)
+        .role(Role::Loose)
+        .is(StackGetter),
+    now(Global, "set stack", 1, |call| {
+        let trace = call
+            .this
+            .as_object()
+            .and_then(|r| Trace::of(call.interpreter, call.mem, r));
+        if let Some(trace) = trace {
+            call.mem.edit(trace).shown = call.argument(0);
+        }
+        Ok(Value::UNDEFINED)
+    })
+    .role(Role::Loose)
+    .is(StackSetter),
     // Error.isError ( arg ), which Chrome has.
     now(ErrorConstructor, "isError", 1, |call| {
         let v = call.of_sort(call.argument(0))?;
@@ -39,6 +59,12 @@ pub const NATIVES: &[Native] = &[
 ];
 
 pub const CONSTANTS: &[ConstantOf] = &[
+    (
+        ErrorConstructor,
+        "stackTraceLimit",
+        Constant::Number(10.0),
+        PLAIN,
+    ),
     (ErrorPrototype, "message", Constant::Text(""), HIDDEN),
     (ErrorPrototype, "name", Constant::Text("Error"), HIDDEN),
     (EvalErrorPrototype, "message", Constant::Text(""), HIDDEN),
@@ -107,6 +133,7 @@ pub const CONSTANTS: &[ConstantOf] = &[
 fn fill(s: &mut Step<'_, '_>, message: usize, options: usize, done: i32) -> Next {
     const MADE: usize = OWN;
     const NOW: usize = OWN + 1;
+    const TRACED: i32 = 20;
     match s.stage() {
         0 => {
             let from = match s.at(NEW_TARGET) {
@@ -123,6 +150,17 @@ fn fill(s: &mut Step<'_, '_>, message: usize, options: usize, done: i32) -> Next
             let shape = s.interpreter.roots[0];
             let (r, _) = Object::make(s.mem, Class::Error, shape, above, 3);
             s.set(MADE, Value::object(r));
+            // The text of `stack` has the message that is given here, whatever becomes of the property.
+            s.interpreter
+                .give_trace(s.mem, r, Value::name(Name::EMPTY.0));
+            let trace = Trace::of(s.interpreter, s.mem, r).expect("just given");
+            s.enter(TRACED);
+            Next::Trace {
+                of: trace,
+                below: Value::UNDEFINED,
+            }
+        }
+        TRACED => {
             if s.at(message) == Value::UNDEFINED {
                 return s.to(3);
             }
@@ -130,6 +168,8 @@ fn fill(s: &mut Step<'_, '_>, message: usize, options: usize, done: i32) -> Next
         }
         2 => {
             let (r, v) = (s.object(MADE), s.at(message));
+            let trace = Trace::of(s.interpreter, s.mem, r).expect("given before");
+            s.mem.edit(trace).message = v;
             let key = Key::Name(Name::MESSAGE);
             s.interpreter.define_own(s.mem, r, key, v, HIDDEN);
             s.to(3)
@@ -148,6 +188,131 @@ fn fill(s: &mut Step<'_, '_>, message: usize, options: usize, done: i32) -> Next
             s.to(done)
         }
     }
+}
+
+/// `Error.captureStackTrace ( object, constructor )`: gives any object a `stack`, of the calls below the function's.
+fn capture(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() == 1 {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let r = s
+        .at(A)
+        .as_object()
+        .filter(|r| !s.mem.get(*r).is(Class::Proxy));
+    let Some(r) = r else {
+        return s.type_error("invalid_argument");
+    };
+    let key = Key::Name(Name::STACK);
+    if s.mem.get(r).has(flag::FIXED) && s.interpreter.own(s.mem, r, key).is_none() {
+        return s.type_error("Cannot define property stack, object is not extensible");
+    }
+    s.interpreter.give_trace(s.mem, r, Value::HOLE);
+    let of = Trace::of(s.interpreter, s.mem, r).expect("just given");
+    // The call of this function is none of them.
+    let below = match operate::is_callable(s.mem, s.at(B)) {
+        true => s.at(B),
+        false => s.at(CALLEE),
+    };
+    s.enter(1);
+    Next::Trace { of, below }
+}
+
+/// What `stack` is: what `Error.prepareStackTrace` makes of the calls, or else a line for each below what the error says, which is found
+/// out once.
+fn shown(s: &mut Step<'_, '_>) -> Next {
+    const NAME: usize = OWN;
+    const MESSAGE: usize = OWN + 1;
+    const NOW: usize = OWN + 2;
+    let this = s.at(THIS);
+    let trace = this
+        .as_object()
+        .and_then(|r| Trace::of(s.interpreter, s.mem, r));
+    let Some(trace) = trace else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    let error = Value::object(s.interpreter.intrinsic(s.mem, ErrorConstructor));
+    match s.stage() {
+        0 => match s.mem.get(trace).shown {
+            Value::HOLE => {
+                let prepare = s.interpreter.store.name("prepareStackTrace");
+                s.get_name(error, prepare, NOW, 1)
+            }
+            shown => Next::Return(shown),
+        },
+        1 if operate::is_callable(s.mem, s.at(NOW)) => {
+            let above = s.interpreter.intrinsic(s.mem, CallSitePrototype);
+            let calls = s.mem.get(trace).calls;
+            s.work.charge(u64::from(calls.len()));
+            let mut sites = List::default();
+            for i in 0..s.mem.get(trace).count() {
+                let call = trace::Call::at(s.mem, calls, i).expect("a call of the trace");
+                let call = List::default().extend(s.mem, call.cells());
+                let call = Row::value(Row::of(s.mem, call));
+                let site = s
+                    .interpreter
+                    .object_of(s.mem, Class::CallSite, above, &[call]);
+                sites = sites.push(s.mem, Value::object(site));
+            }
+            let sites = s.array(sites);
+            // Whoever asks for it meanwhile gets nothing.
+            s.mem.edit(trace).shown = Value::UNDEFINED;
+            s.call(s.at(NOW), error, &[this, sites], NOW, 2)
+        }
+        1 => {
+            s.catch_at(7);
+            s.get_name(this, Name::NAME, NAME, 3)
+        }
+        2 => {
+            let made = s.at(NOW);
+            s.mem.edit(trace).shown = made;
+            Next::Return(made)
+        }
+        3 if s.at(NAME) == Value::UNDEFINED => s.give(NAME, Value::name(Name::ERROR.0), 4),
+        3 => s.convert(Unary::Text, NAME, 4),
+        4 => match s.mem.get(trace).message {
+            Value::HOLE => s.get_name(this, Name::MESSAGE, MESSAGE, 5),
+            message => s.give(MESSAGE, message, 6),
+        },
+        5 if s.at(MESSAGE) == Value::UNDEFINED => s.give(MESSAGE, Value::name(Name::EMPTY.0), 6),
+        5 => s.convert(Unary::Text, MESSAGE, 6),
+        6 => {
+            let (name, message) = (s.at(NAME), s.at(MESSAGE));
+            let of = if message == Value::name(Name::EMPTY.0) || is_empty(s, name) {
+                need!(s.join(name, message))
+            } else {
+                let between = text::of_str(s.mem, ": ");
+                let of = need!(s.join(name, between));
+                need!(s.join(of, message))
+            };
+            s.catch_no_more();
+            s.give(NAME, of, 8)
+        }
+        // What the page's own code threw.
+        7 => {
+            let thrown = s.caught();
+            let of = format!("<error: {}>", s.show(thrown));
+            let of = text::of_str(s.mem, &of);
+            s.give(NAME, of, 8)
+        }
+        _ => {
+            let calls = s.mem.get(trace).calls;
+            let mut lines = String::new();
+            for i in 0..s.mem.get(trace).count() {
+                let call = trace::Call::at(s.mem, calls, i).expect("a call of the trace");
+                let line = s.interpreter.line_in_trace(s.mem, call);
+                lines += &format!("\n    at {line}");
+            }
+            s.work.charge(1 + lines.len() as u64);
+            let lines = text::of_str(s.mem, &lines);
+            let made = need!(s.join(s.frame[NAME], lines));
+            s.mem.edit(trace).shown = made;
+            Next::Return(made)
+        }
+    }
+}
+
+fn is_empty(s: &Step<'_, '_>, v: Value) -> bool {
+    unknown::known(s.mem, v).is_some_and(|v| text::len(s.interpreter.store, s.mem, v) == 0)
 }
 
 fn construct(s: &mut Step<'_, '_>) -> Next {

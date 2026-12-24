@@ -1,0 +1,68 @@
+# Google Chrome for Testing 159.0.8154.112
+undefined 0
+select SyntaxError: Failed to execute 'querySelector' on 'Document': '!' is not a valid selector.
+    at stack.js:7:34
+    at attempt (stack.js:3:38)
+    at stack.js:7:1 stack true
+element InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('') is not a valid name.
+    at stack.js:7:89
+    at attempt (stack.js:3:38)
+    at stack.js:7:55 stack true
+append HierarchyRequestError: Failed to execute 'appendChild' on 'Node': The new child element contains the parent.
+    at stack.js:7:135
+    at attempt (stack.js:3:38)
+    at stack.js:7:109 stack true
+RangeError: copied
+    at stack.js:8:30 stack,message
+handler Error: here
+    at outer (stack.js:4:27)
+    at p.onclick (stack.js:9:42)
+    at stack.js:9:57
+object Error: here
+    at outer (stack.js:4:27)
+    at Object.handleEvent (stack.js:10:59)
+    at stack.js:10:77
+object Error: here
+    at outer (stack.js:4:27)
+    at Object.handleEvent (stack.js:10:59)
+    at stack.js:11:75
+named Error: here
+    at outer (stack.js:4:27)
+    at HTMLParagraphElement.named (stack.js:11:59)
+    at stack.js:11:75
+inline Error: here
+    at outer (stack.js:4:27)
+    at <anonymous>:1:15
+    at stack.js:12:178
+inline Error: here
+    at outer (stack.js:4:27)
+    at inside (<anonymous>:2:28)
+    at <anonymous>:3:15
+    at stack.js:12:178
+constructed Error: here
+    at outer (stack.js:4:27)
+    at new Own (stack.js:13:77)
+    at stack.js:14:57
+connected Error: here
+    at outer (stack.js:4:27)
+    at Own.connectedCallback (stack.js:13:128)
+    at stack.js:14:50
+job Error: here
+    at outer (stack.js:4:27)
+    at job (stack.js:15:52)
+microtask Error: here
+    at outer (stack.js:4:27)
+    at micro (stack.js:16:52)
+frame Error: here
+    at outer (stack.js:4:27)
+    at frame (stack.js:17:55)
+timer Error: here
+    at outer (stack.js:4:27)
+    at timer (stack.js:18:44)
+text Error: here
+    at outer (stack.js:4:27)
+    at <anonymous>:1:13
+error TypeError: Cannot read properties of null (reading 'x')
+    at stack.js:20:25 20 25
+error Error: thrown
+    at stack.js:20:61 20 55

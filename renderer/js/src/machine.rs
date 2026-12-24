@@ -22,6 +22,7 @@ use crate::realm::Intrinsic;
 use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Laying, PIECE};
+use crate::trace::Trace;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_base::{Text, Work};
 use renderer_content::code::{Compare, Reg};
@@ -98,6 +99,15 @@ pub enum Next {
     },
     /// Asks what the path has not settled. The step runs again once it has, and finds it settled.
     Ask(Question),
+    /// Gives a trace the calls that stand here, and the machine goes on at its stage: see `Interpreter::trace`.
+    Trace {
+        of: Ref<Trace>,
+        below: Value,
+    },
+    /// Puts the page's own call that the machine works for into the cell, a `Row` as `trace::Call` has it, or undefined.
+    Caller {
+        into: usize,
+    },
     /// Rests, so that the host does what the native function of this name does with the value. `answer` says what it returns.
     Host {
         call: Name,
@@ -307,7 +317,7 @@ machines! {
     /// ECMAScript §22.2.3.3 RegExpInitialize ( obj, pattern, flags ).
     RegexpInitialize = builtins::regexp::initialize, 1;
     /// Runs a text: ECMAScript §19.2.1.1 PerformEval ( x, strictCaller, direct ) of an indirect one.
-    Evaluate = builtins::function_::evaluate, 1;
+    Evaluate = builtins::function_::evaluate, 2;
     /// Runs one job of the path: the first cell is its kind and the others are its own.
     Job = builtins::promise::job, 2;
     /// Settles a promise with a value, or a reason where the third cell is true.

@@ -178,6 +178,8 @@ classes! {
     DataView = 4,
     /// ECMAScript §26.1.5 and §26.2.4: what it holds weakly.
     WeakRef = 1,
+    /// A `Row` of a call as `trace::Call` has it.
+    CallSite = 1,
     FinalizationRegistry = 2,
     /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
     AsyncFromSync = 2,

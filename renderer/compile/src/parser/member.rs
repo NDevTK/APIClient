@@ -738,6 +738,7 @@ impl<U: Unit> Parser<U> {
             from: at,
             to: at,
             this_names: Vec::new(),
+            given_to: 0,
         });
         function
     }

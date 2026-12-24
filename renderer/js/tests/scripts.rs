@@ -93,6 +93,13 @@ fn check(source: &str, expected: &[&str]) {
     assert_eq!(lines(&two), expected, "the second of two worlds in turn");
 }
 
+/// V8's stack trace API, which an address would stand in: the script has none, as one that `setTimeout` is given as a text.
+#[test]
+fn the_stack_of_an_error() {
+    let expected: Vec<&str> = include_str!("texts/stack.txt").lines().collect();
+    check(include_str!("texts/stack.js"), &expected);
+}
+
 #[test]
 fn errors_are_thrown_and_caught_at_any_depth() {
     check(

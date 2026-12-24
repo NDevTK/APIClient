@@ -1,0 +1,381 @@
+constructor,toString,maximize,minimize,language,script,region,variants,baseName,calendar,caseFirst,collation,firstDayOfWeek,hourCycle,numeric,numberingSystem,getCalendars,getCollations,getHourCycles,getNumberingSystems,getTimeZones,getTextInfo,getWeekInfo 1 Locale length,name,prototype
+constructor Locale1 false true true
+toString toString0 false true true
+maximize maximize0 false true true
+minimize minimize0 false true true
+language get get language0 false true undefined
+script get get script0 false true undefined
+region get get region0 false true undefined
+variants get get variants0 false true undefined
+baseName get get baseName0 false true undefined
+calendar get get calendar0 false true undefined
+caseFirst get get caseFirst0 false true undefined
+collation get get collation0 false true undefined
+firstDayOfWeek get get firstDayOfWeek0 false true undefined
+hourCycle get get hourCycle0 false true undefined
+numeric get get numeric0 false true undefined
+numberingSystem get get numberingSystem0 false true undefined
+getCalendars getCalendars0 false true true
+getCollations getCollations0 false true true
+getHourCycles getHourCycles0 false true true
+getNumberingSystems getNumberingSystems0 false true true
+getTimeZones getTimeZones0 false true true
+getTextInfo getTextInfo0 false true true
+getWeekInfo getWeekInfo0 false true true
+TypeError: Constructor Intl.Locale requires 'new'
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+TypeError: First argument to Intl.Locale constructor can't be empty or missing
+RangeError: First argument to Intl.Locale constructor can't be empty or missing
+RangeError: Incorrect locale information provided
+RangeError: Incorrect locale information provided
+string de
+string de-AT-u-ca-buddhist
+string de
+{"language":"fr"}
+["fr-Latn-GB-oxendict-u-co-search-kn","fr-Latn-GB-oxendict","fr","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+{"language":"x"}
+RangeError: Incorrect locale information provided
+{"language":5}
+RangeError: Incorrect locale information provided
+{"language":null}
+RangeError: Incorrect locale information provided
+{"script":"latn"}
+["en-Latn-GB-oxendict-u-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+{"script":"lat"}
+RangeError: Incorrect locale information provided
+{"region":"us"}
+["en-Latn-US-oxendict-u-co-search-kn","en-Latn-US-oxendict","en","Latn","US","oxendict",null,"search",null,null,true,null,null]
+{"region":"419"}
+["en-Latn-419-oxendict-u-co-search-kn","en-Latn-419-oxendict","en","Latn","419","oxendict",null,"search",null,null,true,null,null]
+{"region":"usa"}
+RangeError: Incorrect locale information provided
+{"variants":"fonipa"}
+["en-Latn-GB-fonipa-u-co-search-kn","en-Latn-GB-fonipa","en","Latn","GB","fonipa",null,"search",null,null,true,null,null]
+{"variants":"fonipa-1996"}
+["en-Latn-GB-1996-fonipa-u-co-search-kn","en-Latn-GB-1996-fonipa","en","Latn","GB","1996-fonipa",null,"search",null,null,true,null,null]
+{"variants":""}
+RangeError: Incorrect locale information provided
+{"variants":"fonipa-fonipa"}
+RangeError: Incorrect locale information provided
+{"calendar":"buddhist"}
+["en-Latn-GB-oxendict-u-ca-buddhist-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict","buddhist","search",null,null,true,null,null]
+{"calendar":"islamicc"}
+["en-Latn-GB-oxendict-u-ca-islamic-civil-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict","islamic-civil","search",null,null,true,null,null]
+{"calendar":"x"}
+RangeError: Incorrect locale information provided
+{"calendar":"abc-def"}
+["en-Latn-GB-oxendict-u-ca-abc-def-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict","abc-def","search",null,null,true,null,null]
+{"collation":"phonebk"}
+["en-Latn-GB-oxendict-u-co-phonebk-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"phonebk",null,null,true,null,null]
+{"collation":"a"}
+RangeError: Incorrect locale information provided
+{"hourCycle":"h12"}
+["en-Latn-GB-oxendict-u-co-search-hc-h12-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search","h12",null,true,null,null]
+{"hourCycle":"h13"}
+RangeError: Value h13 out of range for locale options property hourCycle
+{"caseFirst":"upper"}
+["en-Latn-GB-oxendict-u-co-search-kf-upper-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,"upper",true,null,null]
+{"caseFirst":true}
+RangeError: Value true out of range for locale options property caseFirst
+{"caseFirst":"x"}
+RangeError: Value x out of range for locale options property caseFirst
+{"numeric":true}
+["en-Latn-GB-oxendict-u-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+{"numeric":false}
+["en-Latn-GB-oxendict-u-co-search-kn-false","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,false,null,null]
+{"numeric":"x"}
+["en-Latn-GB-oxendict-u-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+{}
+["en-Latn-GB-oxendict-u-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+{"numberingSystem":"arab"}
+["en-Latn-GB-oxendict-u-co-search-kn-nu-arab","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,"arab",null]
+{"numberingSystem":"x"}
+RangeError: Incorrect locale information provided
+{"firstDayOfWeek":"mon"}
+["en-Latn-GB-oxendict-u-co-search-fw-mon-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,"mon"]
+{"firstDayOfWeek":1}
+["en-Latn-GB-oxendict-u-co-search-fw-mon-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,"mon"]
+{"firstDayOfWeek":0}
+["en-Latn-GB-oxendict-u-co-search-fw-sun-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,"sun"]
+{"firstDayOfWeek":7}
+["en-Latn-GB-oxendict-u-co-search-fw-sun-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,"sun"]
+{"firstDayOfWeek":8}
+RangeError: Incorrect locale information provided
+{"firstDayOfWeek":"x"}
+RangeError: Incorrect locale information provided
+{"firstDayOfWeek":"Mon"}
+["en-Latn-GB-oxendict-u-co-search-fw-mon-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,"mon"]
+null
+TypeError: Intl.Locale called on null or undefined
+undefined
+["en-Latn-GB-oxendict-u-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+5
+["en-Latn-GB-oxendict-u-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+"a"
+["en-Latn-GB-oxendict-u-co-search-kn","en-Latn-GB-oxendict","en","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+{"calendar":"gregorian"}
+RangeError: Incorrect locale information provided
+{"language":"iw"}
+["he-Latn-GB-oxendict-u-co-search-kn","he-Latn-GB-oxendict","he","Latn","GB","oxendict",null,"search",null,null,true,null,null]
+{"language":"sh","script":"Cyrl"}
+["sr-Cyrl-GB-oxendict-u-co-search-kn","sr-Cyrl-GB-oxendict","sr","Cyrl","GB","oxendict",null,"search",null,null,true,null,null]
+{"region":"SU"}
+["en-Latn-RU-oxendict-u-co-search-kn","en-Latn-RU-oxendict","en","Latn","RU","oxendict",null,"search",null,null,true,null,null]
+language,script,region,variants,calendar,collation,firstDayOfWeek,hourCycle,caseFirst,numeric,numberingSystem
+TypeError: Method Intl.Locale.prototype.language called on incompatible receiver [object Intl.Locale]
+TypeError: Method Intl.Locale.prototype.toString called on incompatible receiver #<Object>
+TypeError: Method Intl.Locale.prototype.maximize called on incompatible receiver en
+string en
+string [object Intl.Locale]
+boolean true
+string {}
+["de"]
+string 1,5
+string ١٫٥
+["af","af","af","af",null,null,null,null,null,null,null,false,null,null,"af-Latn-ZA","af",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["am","am","am","am",null,null,null,null,null,null,null,false,null,null,"am-Ethi-ET","am",["gregory","ethiopic"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["ar","ar","ar","ar",null,null,null,null,null,null,null,false,null,null,"ar-Arab-EG","ar",["gregory","coptic","islamic","islamic-civil","islamic-tbla"],["compat","emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[5,6]}]
+["ar-EG","ar-EG","ar-EG","ar",null,"EG",null,null,null,null,null,false,null,null,"ar-Arab-EG","ar",["gregory","coptic","islamic","islamic-civil","islamic-tbla"],["compat","emoji","eor"],["h12"],["arab"],["Africa/Cairo"],{"direction":"rtl"},{"firstDay":6,"weekend":[5,6]}]
+["ar-SA","ar-SA","ar-SA","ar",null,"SA",null,null,null,null,null,false,null,null,"ar-Arab-SA","ar-SA",["gregory","islamic-umalqura","islamic","islamic-rgsa"],["compat","emoji","eor"],["h12"],["arab"],["Asia/Riyadh"],{"direction":"rtl"},{"firstDay":7,"weekend":[5,6]}]
+["ar-AE","ar-AE","ar-AE","ar",null,"AE",null,null,null,null,null,false,null,null,"ar-Arab-AE","ar-AE",["gregory","islamic-umalqura","islamic","islamic-civil","islamic-tbla"],["compat","emoji","eor"],["h12"],["latn"],["Asia/Dubai"],{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["ar-MA","ar-MA","ar-MA","ar",null,"MA",null,null,null,null,null,false,null,null,"ar-Arab-MA","ar-MA",["gregory","islamic","islamic-civil","islamic-tbla"],["compat","emoji","eor"],["h23"],["latn"],["Africa/Casablanca"],{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["as","as","as","as",null,null,null,null,null,null,null,false,null,null,"as-Beng-IN","as",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["az","az","az","az",null,null,null,null,null,null,null,false,null,null,"az-Latn-AZ","az",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["az-Cyrl","az-Cyrl","az-Cyrl","az","Cyrl",null,null,null,null,null,null,false,null,null,"az-Cyrl-AZ","az-Cyrl",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["be","be","be","be",null,null,null,null,null,null,null,false,null,null,"be-Cyrl-BY","be",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["bg","bg","bg","bg",null,null,null,null,null,null,null,false,null,null,"bg-Cyrl-BG","bg",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["bn","bn","bn","bn",null,null,null,null,null,null,null,false,null,null,"bn-Beng-BD","bn",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor","trad"],["h12"],["beng"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["bs","bs","bs","bs",null,null,null,null,null,null,null,false,null,null,"bs-Latn-BA","bs",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ca","ca","ca","ca",null,null,null,null,null,null,null,false,null,null,"ca-Latn-ES","ca",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["chr","chr","chr","chr",null,null,null,null,null,null,null,false,null,null,"chr-Cher-US","chr",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["cs","cs","cs","cs",null,null,null,null,null,null,null,false,null,null,"cs-Latn-CZ","cs",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["cy","cy","cy","cy",null,null,null,null,null,null,null,false,null,null,"cy-Latn-GB","cy",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["da","da","da","da",null,null,null,null,null,null,null,false,null,null,"da-Latn-DK","da",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["de","de","de","de",null,null,null,null,null,null,null,false,null,null,"de-Latn-DE","de",["gregory"],["emoji","eor","phonebk"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["de-AT","de-AT","de-AT","de",null,"AT",null,null,null,null,null,false,null,null,"de-Latn-AT","de-AT",["gregory"],["emoji","eor","phonebk"],["h23"],["latn"],["Europe/Vienna"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["de-CH","de-CH","de-CH","de",null,"CH",null,null,null,null,null,false,null,null,"de-Latn-CH","de-CH",["gregory"],["emoji","eor","phonebk"],["h23"],["latn"],["Europe/Zurich"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["dz","dz","dz","dz",null,null,null,null,null,null,null,false,null,null,"dz-Tibt-BT","dz",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["el","el","el","el",null,null,null,null,null,null,null,false,null,null,"el-Grek-GR","el",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en","en","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-US","en-US","en-US","en",null,"US",null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-GB","en-GB","en-GB","en",null,"GB",null,null,null,null,null,false,null,null,"en-Latn-GB","en-GB",["gregory"],["emoji","eor"],["h23"],["latn"],["Europe/London"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-AU","en-AU","en-AU","en",null,"AU",null,null,null,null,null,false,null,null,"en-Latn-AU","en-AU",["gregory"],["emoji","eor"],["h12"],["latn"],["Antarctica/Macquarie","Australia/Adelaide","Australia/Brisbane","Australia/Broken_Hill","Australia/Darwin","Australia/Eucla","Australia/Hobart","Australia/Lindeman","Australia/Lord_Howe","Australia/Melbourne","Australia/Perth","Australia/Sydney"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-IN","en-IN","en-IN","en",null,"IN",null,null,null,null,null,false,null,null,"en-Latn-IN","en-IN",["gregory","indian"],["emoji","eor"],["h12"],["latn"],["Asia/Calcutta"],{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["en-CA","en-CA","en-CA","en",null,"CA",null,null,null,null,null,false,null,null,"en-Latn-CA","en-CA",["gregory"],["emoji","eor"],["h12"],["latn"],["America/Blanc-Sablon","America/Cambridge_Bay","America/Coral_Harbour","America/Creston","America/Dawson","America/Dawson_Creek","America/Edmonton","America/Fort_Nelson","America/Glace_Bay","America/Goose_Bay","America/Halifax","America/Inuvik","America/Iqaluit","America/Moncton","America/Rankin_Inlet","America/Regina","America/Resolute","America/St_Johns","America/Swift_Current","America/Toronto","America/Vancouver","America/Whitehorse","America/Winnipeg"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-150","en-150","en-150","en",null,"150",null,null,null,null,null,false,null,null,"en-Latn-150","en-150",["gregory"],["emoji","eor"],["h23"],["latn"],[],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-001","en-001","en-001","en",null,"001",null,null,null,null,null,false,null,null,"en-Latn-001","en-001",["gregory"],["emoji","eor"],["h12"],["latn"],["CST6CDT","EST5EDT","Etc/GMT","Etc/GMT+1","Etc/GMT+10","Etc/GMT+11","Etc/GMT+12","Etc/GMT+2","Etc/GMT+3","Etc/GMT+4","Etc/GMT+5","Etc/GMT+6","Etc/GMT+7","Etc/GMT+8","Etc/GMT+9","Etc/GMT-1","Etc/GMT-10","Etc/GMT-11","Etc/GMT-12","Etc/GMT-13","Etc/GMT-14","Etc/GMT-2","Etc/GMT-3","Etc/GMT-4","Etc/GMT-5","Etc/GMT-6","Etc/GMT-7","Etc/GMT-8","Etc/GMT-9","Etc/UTC","Factory","MST7MDT","PST8PDT","SystemV/AST4","SystemV/AST4ADT","SystemV/CST6","SystemV/CST6CDT","SystemV/EST5","SystemV/EST5EDT","SystemV/HST10","SystemV/MST7","SystemV/MST7MDT","SystemV/PST8","SystemV/PST8PDT","SystemV/YST9","SystemV/YST9YDT"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-IL","en-IL","en-IL","en",null,"IL",null,null,null,null,null,false,null,null,"en-Latn-IL","en-IL",["gregory","hebrew","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],["Asia/Jerusalem"],{"direction":"ltr"},{"firstDay":7,"weekend":[5,6]}]
+["es","es","es","es",null,null,null,null,null,null,null,false,null,null,"es-Latn-ES","es",["gregory"],["emoji","eor","trad"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["es-419","es-419","es-419","es",null,"419",null,null,null,null,null,false,null,null,"es-Latn-419","es-419",["gregory"],["emoji","eor","trad"],["h12"],["latn"],[],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["es-MX","es-MX","es-MX","es",null,"MX",null,null,null,null,null,false,null,null,"es-Latn-MX","es-MX",["gregory"],["emoji","eor","trad"],["h12"],["latn"],["America/Bahia_Banderas","America/Cancun","America/Chihuahua","America/Ciudad_Juarez","America/Hermosillo","America/Matamoros","America/Mazatlan","America/Merida","America/Mexico_City","America/Monterrey","America/Ojinaga","America/Tijuana"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["es-AR","es-AR","es-AR","es",null,"AR",null,null,null,null,null,false,null,null,"es-Latn-AR","es-AR",["gregory"],["emoji","eor","trad"],["h12"],["latn"],["America/Argentina/La_Rioja","America/Argentina/Rio_Gallegos","America/Argentina/Salta","America/Argentina/San_Juan","America/Argentina/San_Luis","America/Argentina/Tucuman","America/Argentina/Ushuaia","America/Buenos_Aires","America/Catamarca","America/Cordoba","America/Jujuy","America/Mendoza"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["es-BR","es-BR","es-BR","es",null,"BR",null,null,null,null,null,false,null,null,"es-Latn-BR","es-BR",["gregory"],["emoji","eor","trad"],["h23"],["latn"],["America/Araguaina","America/Bahia","America/Belem","America/Boa_Vista","America/Campo_Grande","America/Cuiaba","America/Eirunepe","America/Fortaleza","America/Maceio","America/Manaus","America/Noronha","America/Porto_Velho","America/Recife","America/Rio_Branco","America/Santarem","America/Sao_Paulo"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["et","et","et","et",null,null,null,null,null,null,null,false,null,null,"et-Latn-EE","et",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["eu","eu","eu","eu",null,null,null,null,null,null,null,false,null,null,"eu-Latn-ES","eu",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["fa","fa","fa","fa",null,null,null,null,null,null,null,false,null,null,"fa-Arab-IR","fa",["persian","gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["arabext"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[5]}]
+["fa-AF","fa-AF","fa-AF","fa",null,"AF",null,null,null,null,null,false,null,null,"fa-Arab-AF","fa-AF",["persian","gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["arabext"],["Asia/Kabul"],{"direction":"rtl"},{"firstDay":6,"weekend":[4,5]}]
+["ff","ff","ff","ff",null,null,null,null,null,null,null,false,null,null,"ff-Latn-SN","ff",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ff-Adlm","ff-Adlm","ff-Adlm","ff","Adlm",null,null,null,null,null,null,false,null,null,"ff-Adlm-GN","ff-Adlm",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["fi","fi","fi","fi",null,null,null,null,null,null,null,false,null,null,"fi-Latn-FI","fi",["gregory"],["emoji","eor","trad"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["fil","fil","fil","fil",null,null,null,null,null,null,null,false,null,null,"fil-Latn-PH","fil",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["fo","fo","fo","fo",null,null,null,null,null,null,null,false,null,null,"fo-Latn-FO","fo",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["fr","fr","fr","fr",null,null,null,null,null,null,null,false,null,null,"fr-Latn-FR","fr",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["fr-CA","fr-CA","fr-CA","fr",null,"CA",null,null,null,null,null,false,null,null,"fr-Latn-CA","fr-CA",["gregory"],["emoji","eor"],["h23"],["latn"],["America/Blanc-Sablon","America/Cambridge_Bay","America/Coral_Harbour","America/Creston","America/Dawson","America/Dawson_Creek","America/Edmonton","America/Fort_Nelson","America/Glace_Bay","America/Goose_Bay","America/Halifax","America/Inuvik","America/Iqaluit","America/Moncton","America/Rankin_Inlet","America/Regina","America/Resolute","America/St_Johns","America/Swift_Current","America/Toronto","America/Vancouver","America/Whitehorse","America/Winnipeg"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["fr-CH","fr-CH","fr-CH","fr",null,"CH",null,null,null,null,null,false,null,null,"fr-Latn-CH","fr-CH",["gregory"],["emoji","eor"],["h23"],["latn"],["Europe/Zurich"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ga","ga","ga","ga",null,null,null,null,null,null,null,false,null,null,"ga-Latn-IE","ga",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["gl","gl","gl","gl",null,null,null,null,null,null,null,false,null,null,"gl-Latn-ES","gl",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["gsw","gsw","gsw","gsw",null,null,null,null,null,null,null,false,null,null,"gsw-Latn-CH","gsw",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["gu","gu","gu","gu",null,null,null,null,null,null,null,false,null,null,"gu-Gujr-IN","gu",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["he","he","he","he",null,null,null,null,null,null,null,false,null,null,"he-Hebr-IL","he",["gregory","hebrew","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[5,6]}]
+["hi","hi","hi","hi",null,null,null,null,null,null,null,false,null,null,"hi-Deva-IN","hi",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["hi-Latn","hi-Latn","hi-Latn","hi","Latn",null,null,null,null,null,null,false,null,null,"hi-Latn-IN","hi-Latn",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["hr","hr","hr","hr",null,null,null,null,null,null,null,false,null,null,"hr-Latn-HR","hr",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["hu","hu","hu","hu",null,null,null,null,null,null,null,false,null,null,"hu-Latn-HU","hu",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["hy","hy","hy","hy",null,null,null,null,null,null,null,false,null,null,"hy-Armn-AM","hy",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["id","id","id","id",null,null,null,null,null,null,null,false,null,null,"id-Latn-ID","id",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["ig","ig","ig","ig",null,null,null,null,null,null,null,false,null,null,"ig-Latn-NG","ig",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["is","is","is","is",null,null,null,null,null,null,null,false,null,null,"is-Latn-IS","is",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["it","it","it","it",null,null,null,null,null,null,null,false,null,null,"it-Latn-IT","it",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["iw","he","he","he",null,null,null,null,null,null,null,false,null,null,"he-Hebr-IL","he",["gregory","hebrew","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[5,6]}]
+["ja","ja","ja","ja",null,null,null,null,null,null,null,false,null,null,"ja-Jpan-JP","ja",["gregory","japanese"],["emoji","eor","unihan"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["jv","jv","jv","jv",null,null,null,null,null,null,null,false,null,null,"jv-Latn-ID","jv",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["ka","ka","ka","ka",null,null,null,null,null,null,null,false,null,null,"ka-Geor-GE","ka",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["kk","kk","kk","kk",null,null,null,null,null,null,null,false,null,null,"kk-Cyrl-KZ","kk",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["km","km","km","km",null,null,null,null,null,null,null,false,null,null,"km-Khmr-KH","km",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["kn","kn","kn","kn",null,null,null,null,null,null,null,false,null,null,"kn-Knda-IN","kn",["gregory","indian"],["emoji","eor","trad"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["ko","ko","ko","ko",null,null,null,null,null,null,null,false,null,null,"ko-Kore-KR","ko",["gregory","dangi"],["emoji","eor","searchjl","unihan"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["kok","kok","kok","kok",null,null,null,null,null,null,null,false,null,null,"kok-Deva-IN","kok",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["ks","ks","ks","ks",null,null,null,null,null,null,null,false,null,null,"ks-Arab-IN","ks",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[7]}]
+["ks-Deva","ks-Deva","ks-Deva","ks","Deva",null,null,null,null,null,null,false,null,null,"ks-Deva-IN","ks-Deva",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["ku","ku","ku","ku",null,null,null,null,null,null,null,false,null,null,"ku-Latn-TR","ku",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ky","ky","ky","ky",null,null,null,null,null,null,null,false,null,null,"ky-Cyrl-KG","ky",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["lb","lb","lb","lb",null,null,null,null,null,null,null,false,null,null,"lb-Latn-LU","lb",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ln","ln","ln","ln",null,null,null,null,null,null,null,false,null,null,"ln-Latn-CD","ln",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["lo","lo","lo","lo",null,null,null,null,null,null,null,false,null,null,"lo-Laoo-LA","lo",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["lt","lt","lt","lt",null,null,null,null,null,null,null,false,null,null,"lt-Latn-LT","lt",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["lv","lv","lv","lv",null,null,null,null,null,null,null,false,null,null,"lv-Latn-LV","lv",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["mk","mk","mk","mk",null,null,null,null,null,null,null,false,null,null,"mk-Cyrl-MK","mk",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ml","ml","ml","ml",null,null,null,null,null,null,null,false,null,null,"ml-Mlym-IN","ml",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["mn","mn","mn","mn",null,null,null,null,null,null,null,false,null,null,"mn-Cyrl-MN","mn",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["mni","mni","mni","mni",null,null,null,null,null,null,null,false,null,null,"mni-Beng-IN","mni",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["mr","mr","mr","mr",null,null,null,null,null,null,null,false,null,null,"mr-Deva-IN","mr",["gregory","indian"],["emoji","eor"],["h12"],["deva"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["ms","ms","ms","ms",null,null,null,null,null,null,null,false,null,null,"ms-Latn-MY","ms",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ms-Arab","ms-Arab","ms-Arab","ms","Arab",null,null,null,null,null,null,false,null,null,"ms-Arab-MY","ms-Arab",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["my","my","my","my",null,null,null,null,null,null,null,false,null,null,"my-Mymr-MM","my",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["nb","nb","nb","nb",null,null,null,null,null,null,null,false,null,null,"nb-Latn-NO","nb",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ne","ne","ne","ne",null,null,null,null,null,null,null,false,null,null,"ne-Deva-NP","ne",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["nl","nl","nl","nl",null,null,null,null,null,null,null,false,null,null,"nl-Latn-NL","nl",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["nl-BE","nl-BE","nl-BE","nl",null,"BE",null,null,null,null,null,false,null,null,"nl-Latn-BE","nl-BE",["gregory"],["emoji","eor"],["h23"],["latn"],["Europe/Brussels"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["nn","nn","nn","nn",null,null,null,null,null,null,null,false,null,null,"nn-Latn-NO","nn",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["no","no","no","no",null,null,null,null,null,null,null,false,null,null,"no-Latn-NO","no",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["or","or","or","or",null,null,null,null,null,null,null,false,null,null,"or-Orya-IN","or",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["pa","pa","pa","pa",null,null,null,null,null,null,null,false,null,null,"pa-Guru-IN","pa",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["pa-Arab","pa-Arab","pa-Arab","pa","Arab",null,null,null,null,null,null,false,null,null,"pa-Arab-PK","pa-PK",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["arabext"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[6,7]}]
+["pa-PK","pa-PK","pa-PK","pa",null,"PK",null,null,null,null,null,false,null,null,"pa-Arab-PK","pa-PK",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["arabext"],["Asia/Karachi"],{"direction":"rtl"},{"firstDay":7,"weekend":[6,7]}]
+["pl","pl","pl","pl",null,null,null,null,null,null,null,false,null,null,"pl-Latn-PL","pl",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ps","ps","ps","ps",null,null,null,null,null,null,null,false,null,null,"ps-Arab-AF","ps",["persian","gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[4,5]}]
+["pt","pt","pt","pt",null,null,null,null,null,null,null,false,null,null,"pt-Latn-BR","pt",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["pt-BR","pt-BR","pt-BR","pt",null,"BR",null,null,null,null,null,false,null,null,"pt-Latn-BR","pt",["gregory"],["emoji","eor"],["h23"],["latn"],["America/Araguaina","America/Bahia","America/Belem","America/Boa_Vista","America/Campo_Grande","America/Cuiaba","America/Eirunepe","America/Fortaleza","America/Maceio","America/Manaus","America/Noronha","America/Porto_Velho","America/Recife","America/Rio_Branco","America/Santarem","America/Sao_Paulo"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["pt-PT","pt-PT","pt-PT","pt",null,"PT",null,null,null,null,null,false,null,null,"pt-Latn-PT","pt-PT",["gregory"],["emoji","eor"],["h23"],["latn"],["Atlantic/Azores","Atlantic/Madeira","Europe/Lisbon"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["rm","rm","rm","rm",null,null,null,null,null,null,null,false,null,null,"rm-Latn-CH","rm",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ro","ro","ro","ro",null,null,null,null,null,null,null,false,null,null,"ro-Latn-RO","ro",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ru","ru","ru","ru",null,null,null,null,null,null,null,false,null,null,"ru-Cyrl-RU","ru",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sat","sat","sat","sat",null,null,null,null,null,null,null,false,null,null,"sat-Olck-IN","sat",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["sd","sd","sd","sd",null,null,null,null,null,null,null,false,null,null,"sd-Arab-PK","sd",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[6,7]}]
+["se","se","se","se",null,null,null,null,null,null,null,false,null,null,"se-Latn-NO","se",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["si","si","si","si",null,null,null,null,null,null,null,false,null,null,"si-Sinh-LK","si",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sk","sk","sk","sk",null,null,null,null,null,null,null,false,null,null,"sk-Latn-SK","sk",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sl","sl","sl","sl",null,null,null,null,null,null,null,false,null,null,"sl-Latn-SI","sl",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["so","so","so","so",null,null,null,null,null,null,null,false,null,null,"so-Latn-SO","so",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sq","sq","sq","sq",null,null,null,null,null,null,null,false,null,null,"sq-Latn-AL","sq",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sr","sr","sr","sr",null,null,null,null,null,null,null,false,null,null,"sr-Cyrl-RS","sr",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sr-Latn","sr-Latn","sr-Latn","sr","Latn",null,null,null,null,null,null,false,null,null,"sr-Latn-RS","sr-Latn",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sr-ME","sr-ME","sr-ME","sr",null,"ME",null,null,null,null,null,false,null,null,"sr-Latn-ME","sr-ME",["gregory"],["emoji","eor"],["h23"],["latn"],["Europe/Podgorica"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sv","sv","sv","sv",null,null,null,null,null,null,null,false,null,null,"sv-Latn-SE","sv",["gregory"],["emoji","eor","trad"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["sw","sw","sw","sw",null,null,null,null,null,null,null,false,null,null,"sw-Latn-TZ","sw",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ta","ta","ta","ta",null,null,null,null,null,null,null,false,null,null,"ta-Taml-IN","ta",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["te","te","te","te",null,null,null,null,null,null,null,false,null,null,"te-Telu-IN","te",["gregory","indian"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[7]}]
+["tg","tg","tg","tg",null,null,null,null,null,null,null,false,null,null,"tg-Cyrl-TJ","tg",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["th","th","th","th",null,null,null,null,null,null,null,false,null,null,"th-Thai-TH","th",["buddhist","gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["ti","ti","ti","ti",null,null,null,null,null,null,null,false,null,null,"ti-Ethi-ET","ti",["gregory","ethiopic"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["tk","tk","tk","tk",null,null,null,null,null,null,null,false,null,null,"tk-Latn-TM","tk",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["to","to","to","to",null,null,null,null,null,null,null,false,null,null,"to-Latn-TO","to",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["tr","tr","tr","tr",null,null,null,null,null,null,null,false,null,null,"tr-Latn-TR","tr",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["tt","tt","tt","tt",null,null,null,null,null,null,null,false,null,null,"tt-Cyrl-RU","tt",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ug","ug","ug","ug",null,null,null,null,null,null,null,false,null,null,"ug-Arab-CN","ug",["gregory","chinese"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["uk","uk","uk","uk",null,null,null,null,null,null,null,false,null,null,"uk-Cyrl-UA","uk",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["und","und","und","und",null,null,null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["und-US","und-US","und-US","und",null,"US",null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["und-Latn","und-Latn","und-Latn","und","Latn",null,null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["und-Arab","und-Arab","und-Arab","und","Arab",null,null,null,null,null,null,false,null,null,"ar-Arab-EG","ar",["gregory","coptic","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[5,6]}]
+["und-CN","und-CN","und-CN","und",null,"CN",null,null,null,null,null,false,null,null,"zh-Hans-CN","zh",["gregory","chinese"],["emoji","eor"],["h23"],["latn"],["Asia/Shanghai","Asia/Urumqi"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["und-Cyrl-RS","und-Cyrl-RS","und-Cyrl-RS","und","Cyrl","RS",null,null,null,null,null,false,null,null,"sr-Cyrl-RS","sr",["gregory"],["emoji","eor"],["h23"],["latn"],["Europe/Belgrade"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ur","ur","ur","ur",null,null,null,null,null,null,null,false,null,null,"ur-Arab-PK","ur",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[6,7]}]
+["ur-IN","ur-IN","ur-IN","ur",null,"IN",null,null,null,null,null,false,null,null,"ur-Arab-IN","ur-IN",["gregory","indian"],["emoji","eor"],["h12"],["arabext"],["Asia/Calcutta"],{"direction":"rtl"},{"firstDay":7,"weekend":[7]}]
+["uz","uz","uz","uz",null,null,null,null,null,null,null,false,null,null,"uz-Latn-UZ","uz",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["uz-Arab","uz-Arab","uz-Arab","uz","Arab",null,null,null,null,null,null,false,null,null,"uz-Arab-AF","uz-AF",["persian","gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["arabext"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[4,5]}]
+["vi","vi","vi","vi",null,null,null,null,null,null,null,false,null,null,"vi-Latn-VN","vi",["gregory"],["emoji","eor","trad"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["wo","wo","wo","wo",null,null,null,null,null,null,null,false,null,null,"wo-Latn-SN","wo",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["xh","xh","xh","xh",null,null,null,null,null,null,null,false,null,null,"xh-Latn-ZA","xh",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["yi","yi","yi","yi",null,null,null,null,null,null,null,false,null,null,"yi-Hebr-UA","yi",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["yo","yo","yo","yo",null,null,null,null,null,null,null,false,null,null,"yo-Latn-NG","yo",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["yrl","yrl","yrl","yrl",null,null,null,null,null,null,null,false,null,null,"yrl-Latn-BR","yrl",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["yue","yue","yue","yue",null,null,null,null,null,null,null,false,null,null,"yue-Hant-HK","yue",["gregory","chinese"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["yue-Hans","yue-Hans","yue-Hans","yue","Hans",null,null,null,null,null,null,false,null,null,"yue-Hans-CN","yue-CN",["gregory","chinese"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["zgh","zgh","zgh","zgh",null,null,null,null,null,null,null,false,null,null,"zgh-Tfng-MA","zgh",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["zh","zh","zh","zh",null,null,null,null,null,null,null,false,null,null,"zh-Hans-CN","zh",["gregory","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["zh-CN","zh-CN","zh-CN","zh",null,"CN",null,null,null,null,null,false,null,null,"zh-Hans-CN","zh",["gregory","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h23"],["latn"],["Asia/Shanghai","Asia/Urumqi"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["zh-TW","zh-TW","zh-TW","zh",null,"TW",null,null,null,null,null,false,null,null,"zh-Hant-TW","zh-TW",["gregory","roc","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h12"],["latn"],["Asia/Taipei"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["zh-HK","zh-HK","zh-HK","zh",null,"HK",null,null,null,null,null,false,null,null,"zh-Hant-HK","zh-HK",["gregory","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h12"],["latn"],["Asia/Hong_Kong"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["zh-Hant","zh-Hant","zh-Hant","zh","Hant",null,null,null,null,null,null,false,null,null,"zh-Hant-TW","zh-TW",["gregory","roc","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["zh-Hans","zh-Hans","zh-Hans","zh","Hans",null,null,null,null,null,null,false,null,null,"zh-Hans-CN","zh",["gregory","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["zh-Hant-HK","zh-Hant-HK","zh-Hant-HK","zh","Hant","HK",null,null,null,null,null,false,null,null,"zh-Hant-HK","zh-HK",["gregory","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h12"],["latn"],["Asia/Hong_Kong"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["zh-Latn","zh-Latn","zh-Latn","zh","Latn",null,null,null,null,null,null,false,null,null,"zh-Latn-CN","zh-Latn",["gregory","chinese"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["zu","zu","zu","zu",null,null,null,null,null,null,null,false,null,null,"zu-Latn-ZA","zu",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["tlh","tlh","tlh","tlh",null,null,null,null,null,null,null,false,null,null,"tlh","tlh",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["aa","aa","aa","aa",null,null,null,null,null,null,null,false,null,null,"aa-Latn-ET","aa",["gregory","ethiopic"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["ab","ab","ab","ab",null,null,null,null,null,null,null,false,null,null,"ab-Cyrl-GE","ab",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["xx","xx","xx","xx",null,null,null,null,null,null,null,false,null,null,"xx","xx",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["xx-US","xx-US","xx-US","xx",null,"US",null,null,null,null,null,false,null,null,"xx-US","xx-US",["gregory"],["emoji","eor"],["h12"],["latn"],["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["und-ZZ","und-ZZ","und-ZZ","und",null,"ZZ",null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],[],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-ZZ","en-ZZ","en-ZZ","en",null,"ZZ",null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h23"],["latn"],[],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-AA","en-AA","en-AA","en",null,"AA",null,null,null,null,null,false,null,null,"en-Latn-AA","en-AA",["gregory"],["emoji","eor"],["h23"],["latn"],[],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-Shaw","en-Shaw","en-Shaw","en","Shaw",null,null,null,null,null,null,false,null,null,"en-Shaw-GB","en-Shaw",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-Arab","en-Arab","en-Arab","en","Arab",null,null,null,null,null,null,false,null,null,"en-Arab-US","en-Arab",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[6,7]}]
+["en-Zzzz","en-Zzzz","en-Zzzz","en","Zzzz",null,null,null,null,null,null,false,null,null,"en-Latn-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["sr-RU","sr-RU","sr-RU","sr",null,"RU",null,null,null,null,null,false,null,null,"sr-Cyrl-RU","sr-RU",["gregory"],["emoji","eor"],["h23"],["latn"],["Asia/Anadyr","Asia/Barnaul","Asia/Chita","Asia/Irkutsk","Asia/Kamchatka","Asia/Khandyga","Asia/Krasnoyarsk","Asia/Magadan","Asia/Novokuznetsk","Asia/Novosibirsk","Asia/Omsk","Asia/Sakhalin","Asia/Srednekolymsk","Asia/Tomsk","Asia/Ust-Nera","Asia/Vladivostok","Asia/Yakutsk","Asia/Yekaterinburg","Europe/Astrakhan","Europe/Kaliningrad","Europe/Kirov","Europe/Moscow","Europe/Samara","Europe/Saratov","Europe/Ulyanovsk","Europe/Volgograd"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["cmn","zh","zh","zh",null,null,null,null,null,null,null,false,null,null,"zh-Hans-CN","zh",["gregory","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["hak","hak","hak","hak",null,null,null,null,null,null,null,false,null,null,"hak-Hans-CN","hak",["gregory","chinese"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["nan","nan","nan","nan",null,null,null,null,null,null,null,false,null,null,"nan-Hans-CN","nan",["gregory","chinese"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["art-lojban","jbo","jbo","jbo",null,null,null,null,null,null,null,false,null,null,"jbo-Latn-001","jbo",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+i-klingon RangeError: Incorrect locale information provided
+zh-min-nan RangeError: Incorrect locale information provided
+sgn-BE-FR RangeError: Incorrect locale information provided
+["en-u-ca-islamic-co-emoji-hc-h11-nu-deva-fw-wed-rg-gbzzzz-sd-gbsct","en-u-ca-islamic-co-emoji-fw-wed-hc-h11-nu-deva-rg-gbzzzz-sd-gbsct","en","en",null,null,null,"islamic","emoji","h11",null,false,"deva","wed","en-Latn-US-u-ca-islamic-co-emoji-fw-wed-hc-h11-nu-deva-rg-gbzzzz-sd-gbsct","en-u-ca-islamic-co-emoji-fw-wed-hc-h11-nu-deva-rg-gbzzzz-sd-gbsct",["islamic"],["emoji"],["h11"],["deva"],null,{"direction":"ltr"},{"firstDay":3,"weekend":[6,7]}]
+["ar-u-nu-latn","ar-u-nu-latn","ar","ar",null,null,null,null,null,null,null,false,"latn",null,"ar-Arab-EG-u-nu-latn","ar-u-nu-latn",["gregory","coptic","islamic","islamic-civil","islamic-tbla"],["compat","emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[5,6]}]
+["de-u-co-phonebk","de-u-co-phonebk","de","de",null,null,null,null,"phonebk",null,null,false,null,null,"de-Latn-DE-u-co-phonebk","de-u-co-phonebk",["gregory"],["phonebk"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["th-u-ca-gregory-nu-thai","th-u-ca-gregory-nu-thai","th","th",null,null,null,"gregory",null,null,null,false,"thai",null,"th-Thai-TH-u-ca-gregory-nu-thai","th-u-ca-gregory-nu-thai",["gregory"],["emoji","eor"],["h23"],["thai"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-rg-dezzzz","en-u-rg-dezzzz","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-u-rg-dezzzz","en-u-rg-dezzzz",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ja-JP-u-ca-japanese","ja-JP-u-ca-japanese","ja-JP","ja",null,"JP",null,"japanese",null,null,null,false,null,null,"ja-Jpan-JP-u-ca-japanese","ja-u-ca-japanese",["japanese"],["emoji","eor","unihan"],["h23"],["latn"],["Asia/Tokyo"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-t-de-u-ca-buddhist","en-t-de-u-ca-buddhist","en","en",null,null,null,"buddhist",null,null,null,false,null,null,"en-Latn-US-t-de-u-ca-buddhist","en-t-de-u-ca-buddhist",["buddhist"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-x-u-ca-islamic","en-x-u-ca-islamic","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-x-u-ca-islamic","en-x-u-ca-islamic",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-a-bbb-u-co-standard-x-1","en-a-bbb-u-co-standard-x-1","en","en",null,null,null,null,"standard",null,null,false,null,null,"en-Latn-US-a-bbb-u-co-standard-x-1","en-a-bbb-u-co-standard-x-1",["gregory"],["standard"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["de-1996-fonipa","de-1996-fonipa","de-1996-fonipa","de",null,null,"1996-fonipa",null,null,null,null,false,null,null,"de-Latn-DE-1996-fonipa","de-1996-fonipa",["gregory"],["emoji","eor","phonebk"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["kab-u-fw-sat","kab-u-fw-sat","kab","kab",null,null,null,null,null,null,null,false,null,"sat","kab-Latn-DZ-u-fw-sat","kab-u-fw-sat",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":6,"weekend":[5,6]}]
+["en-u-co-search","en-u-co-search","en","en",null,null,null,null,"search",null,null,false,null,null,"en-Latn-US-u-co-search","en-u-co-search",["gregory"],["search"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-rg-deby","en-u-rg-deby","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-u-rg-deby","en-u-rg-deby",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-u-sd-deby","en-u-sd-deby","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-u-sd-deby","en-u-sd-deby",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-US-u-rg-ilzzzz","en-US-u-rg-ilzzzz","en-US","en",null,"US",null,null,null,null,null,false,null,null,"en-Latn-US-u-rg-ilzzzz","en-u-rg-ilzzzz",["gregory","hebrew","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"],{"direction":"ltr"},{"firstDay":7,"weekend":[5,6]}]
+["en-u-rg-zzzzzz","en-u-rg-zzzzzz","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-u-rg-zzzzzz","en-u-rg-zzzzzz",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["en-u-ca-foo","en-u-ca-foo","en","en",null,null,null,"foo",null,null,null,false,null,null,"en-Latn-US-u-ca-foo","en-u-ca-foo",["foo"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+en-u-nu-foo RangeError: Internal error. Icu error.
+["en-u-hc-foo","en-u-hc-foo","en","en",null,null,null,null,null,"foo",null,false,null,null,"en-Latn-US-u-hc-foo","en-u-hc-foo",["gregory"],["emoji","eor"],["foo"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-co-foo","en-u-co-foo","en","en",null,null,null,null,"foo",null,null,false,null,null,"en-Latn-US-u-co-foo","en-u-co-foo",["gregory"],["foo"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-ca","en-u-ca","en","en",null,null,null,"true",null,null,null,false,null,null,"en-Latn-US-u-ca","en-u-ca",["yes"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-kn-true","en-u-kn","en","en",null,null,null,null,null,null,null,true,null,null,"en-Latn-US-u-kn","en-u-kn",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-kn-false","en-u-kn-false","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-u-kn-false","en-u-kn-false",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-kn-foo","en-u-kn-foo","en","en",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-u-kn-foo","en-u-kn-foo",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-kf-false","en-u-kf-false","en","en",null,null,null,null,null,null,"false",false,null,null,"en-Latn-US-u-kf-false","en-u-kf-false",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-kf","en-u-kf","en","en",null,null,null,null,null,null,"",false,null,null,"en-Latn-US-u-kf","en-u-kf",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-kf-foo","en-u-kf-foo","en","en",null,null,null,null,null,null,"foo",false,null,null,"en-Latn-US-u-kf-foo","en-u-kf-foo",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-fw-foo","en-u-fw-foo","en","en",null,null,null,null,null,null,null,false,null,"foo","en-Latn-US-u-fw-foo","en-u-fw-foo",["gregory"],["emoji","eor"],["h12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-u-hc-c12","en-u-hc-c12","en","en",null,null,null,null,null,"c12",null,false,null,null,"en-Latn-US-u-hc-c12","en-u-hc-c12",["gregory"],["emoji","eor"],["c12"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["und-u-rg-jpzzzz","und-u-rg-jpzzzz","und","und",null,null,null,null,null,null,null,false,null,null,"en-Latn-US-u-rg-jpzzzz","en-u-rg-jpzzzz",["gregory","japanese"],["emoji","eor"],["h23"],["latn"],null,{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-Zzzz-US","en-Zzzz-US","en-Zzzz-US","en","Zzzz","US",null,null,null,null,null,false,null,null,"en-Zzzz-US","en",["gregory"],["emoji","eor"],["h12"],["latn"],["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["en-Hebr-ZZ","en-Hebr-ZZ","en-Hebr-ZZ","en","Hebr","ZZ",null,null,null,null,null,false,null,null,"en-Hebr-ZZ","en-Hebr",["gregory"],["emoji","eor"],["h23"],["latn"],[],{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["und-Hebr","und-Hebr","und-Hebr","und","Hebr",null,null,null,null,null,null,false,null,null,"he-Hebr-IL","he",["gregory","hebrew","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[5,6]}]
+["und-Thaa","und-Thaa","und-Thaa","und","Thaa",null,null,null,null,null,null,false,null,null,"dv-Thaa-MV","dv",["gregory","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":5,"weekend":[6,7]}]
+["und-Nkoo","und-Nkoo","und-Nkoo","und","Nkoo",null,null,null,null,null,null,false,null,null,"man-Nkoo-GN","man-Nkoo",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["und-Rohg","und-Rohg","und-Rohg","und","Rohg",null,null,null,null,null,null,false,null,null,"rhg-Rohg-MM","rhg",["gregory"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":7,"weekend":[6,7]}]
+["und-Syrc","und-Syrc","und-Syrc","und","Syrc",null,null,null,null,null,null,false,null,null,"syr-Syrc-IQ","syr",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h12"],["latn"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[5,6]}]
+["und-Mand","und-Mand","und-Mand","und","Mand",null,null,null,null,null,null,false,null,null,"myz-Mand-IR","myz",["persian","gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],null,{"direction":"rtl"},{"firstDay":6,"weekend":[5]}]
+["zh-Hans-SG","zh-Hans-SG","zh-Hans-SG","zh","Hans","SG",null,null,null,null,null,false,null,null,"zh-Hans-SG","zh-SG",["gregory","chinese"],["emoji","eor","pinyin","stroke","zhuyin"],["h12"],["latn"],["Asia/Singapore"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["yue-CN","yue-CN","yue-CN","yue",null,"CN",null,null,null,null,null,false,null,null,"yue-Hans-CN","yue-CN",["gregory","chinese"],["emoji","eor"],["h23"],["latn"],["Asia/Shanghai","Asia/Urumqi"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["ko-KP","ko-KP","ko-KP","ko",null,"KP",null,null,null,null,null,false,null,null,"ko-Kore-KP","ko-KP",["gregory"],["emoji","eor","searchjl","unihan"],["h12"],["latn"],["Asia/Pyongyang"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["de-LI","de-LI","de-LI","de",null,"LI",null,null,null,null,null,false,null,null,"de-Latn-LI","de-LI",["gregory"],["emoji","eor","phonebk"],["h23"],["latn"],["Europe/Vaduz"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["de-LU","de-LU","de-LU","de",null,"LU",null,null,null,null,null,false,null,null,"de-Latn-LU","de-LU",["gregory"],["emoji","eor","phonebk"],["h23"],["latn"],["Europe/Luxembourg"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["fr-MA","fr-MA","fr-MA","fr",null,"MA",null,null,null,null,null,false,null,null,"fr-Latn-MA","fr-MA",["gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],["Africa/Casablanca"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+["es-US","es-US","es-US","es",null,"US",null,null,null,null,null,false,null,null,"es-Latn-US","es-US",["gregory"],["emoji","eor","trad"],["h12"],["latn"],["America/Adak","America/Anchorage","America/Boise","America/Chicago","America/Denver","America/Detroit","America/Indiana/Knox","America/Indiana/Marengo","America/Indiana/Petersburg","America/Indiana/Tell_City","America/Indiana/Vevay","America/Indiana/Vincennes","America/Indiana/Winamac","America/Indianapolis","America/Juneau","America/Kentucky/Monticello","America/Los_Angeles","America/Louisville","America/Menominee","America/Metlakatla","America/New_York","America/Nome","America/North_Dakota/Beulah","America/North_Dakota/Center","America/North_Dakota/New_Salem","America/Phoenix","America/Sitka","America/Yakutat","Pacific/Honolulu"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["es-PH","es-PH","es-PH","es",null,"PH",null,null,null,null,null,false,null,null,"es-Latn-PH","es-PH",["gregory"],["emoji","eor","trad"],["h12"],["latn"],["Asia/Manila"],{"direction":"ltr"},{"firstDay":7,"weekend":[6,7]}]
+["ar-SO","ar-SO","ar-SO","ar",null,"SO",null,null,null,null,null,false,null,null,"ar-Arab-SO","ar-SO",["gregory"],["compat","emoji","eor"],["h12"],["arab"],["Africa/Mogadishu"],{"direction":"rtl"},{"firstDay":1,"weekend":[6,7]}]
+["xx-AF","xx-AF","xx-AF","xx",null,"AF",null,null,null,null,null,false,null,null,"xx-AF","xx-AF",["persian","gregory","islamic","islamic-civil","islamic-tbla"],["emoji","eor"],["h23"],["latn"],["Asia/Kabul"],{"direction":"ltr"},{"firstDay":6,"weekend":[4,5]}]
+["en-BE","en-BE","en-BE","en",null,"BE",null,null,null,null,null,false,null,null,"en-Latn-BE","en-BE",["gregory"],["emoji","eor"],["h23"],["latn"],["Europe/Brussels"],{"direction":"ltr"},{"firstDay":1,"weekend":[6,7]}]
+en-u-ca-gregorian-hc-h23 RangeError: Incorrect locale information provided
+["en-u-co",null,"true",null,null,null,null,["gregory"],["yes"],["h12"],["latn"],{"firstDay":7,"weekend":[6,7]}]
+["en-u-hc",null,null,"true",null,null,null,["gregory"],["emoji","eor"],["yes"],["latn"],{"firstDay":7,"weekend":[6,7]}]
+["en-u-nu",null,null,null,null,"true",null,["gregory"],["emoji","eor"],"RangeError: Internal error. Icu error.",["yes"],{"firstDay":7,"weekend":[6,7]}]
+["en-u-fw",null,null,null,null,null,"true",["gregory"],["emoji","eor"],["h12"],["latn"],{"firstDay":7,"weekend":[6,7]}]
+["en-u-ca","true",null,null,null,null,null,["yes"],["emoji","eor"],["h12"],["latn"],{"firstDay":7,"weekend":[6,7]}]
+["en-u-foo",null,null,null,null,null,null,["gregory"],["emoji","eor"],["h12"],["latn"],{"firstDay":7,"weekend":[6,7]}]
+{"calendar":""} RangeError: Incorrect locale information provided
+{"calendar":"true"} en-u-ca
+{"collation":"true"} en-u-co
+{"numberingSystem":"yes"} en-u-nu
+{"firstDayOfWeek":true} en-u-fw
+{"firstDayOfWeek":"false"} en-u-fw-false
+{"firstDayOfWeek":"7"} en-u-fw-sun
+{"firstDayOfWeek":1.5} RangeError: Incorrect locale information provided
+{"firstDayOfWeek":""} RangeError: Incorrect locale information provided
+TypeError: First argument to Intl.Locale constructor can't be empty or missing sr-Latn de-Latn und-Armn-AM und-Cyrl-AM

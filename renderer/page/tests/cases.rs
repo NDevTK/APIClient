@@ -459,6 +459,11 @@ fn a_click_on_a_control_acts_as_in_chrome() {
 }
 
 #[test]
+fn an_error_says_its_calls_as_in_chrome() {
+    check("stack");
+}
+
+#[test]
 fn a_click_follows_a_link_as_in_chrome() {
     check("click");
 }

@@ -13,6 +13,7 @@ use crate::realm::Intrinsic;
 use crate::spot;
 use crate::store::{HIDDEN, Name, ShapeId};
 use crate::text;
+use crate::trace;
 use crate::unknown::{self, as_unknown};
 use renderer_base::Work;
 use renderer_content::code::{Code, Op, cell};
@@ -449,7 +450,20 @@ impl<'s> Interpreter<'s> {
             with,
         };
         match native.run {
-            Run::Now(run) => run(&mut call).map(Some),
+            Run::Now(run) => {
+                let made = run(&mut call);
+                if let Err(Stop::Throw(thrown)) = made {
+                    let constructs = new_target != Value::UNDEFINED;
+                    let call = trace::Call {
+                        callee: Value::object(callee),
+                        this,
+                        op: None,
+                        constructs,
+                    };
+                    self.made_in(mem, thrown, call);
+                }
+                made.map(Some)
+            }
             Run::Quick(run, ..) => Ok(run(&mut call)),
             Run::Steps(..) => Ok(None),
         }
@@ -582,6 +596,8 @@ impl<'s> Interpreter<'s> {
                 | Next::Ask(_)
                 | Next::Pattern(_)
                 | Next::Host { .. }
+                | Next::Trace { .. }
+                | Next::Caller { .. }
                 | Next::Throw(_)
                 | Next::Invoke(_)
                 | Next::Tail(_)

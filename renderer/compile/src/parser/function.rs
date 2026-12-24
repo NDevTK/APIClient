@@ -50,6 +50,7 @@ impl<U: Unit> Parser<U> {
             from,
             to: from,
             this_names: Vec::new(),
+            given_to: 0,
         });
         self.tree.scopes[scope as usize].function = function;
         let arrow = kind == FunctionKind::Arrow;

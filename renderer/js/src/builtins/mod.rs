@@ -20,6 +20,7 @@ use std::any::Any;
 pub mod array;
 pub mod base64;
 pub mod buffer;
+mod call_site;
 pub mod date;
 pub mod error;
 pub mod function_;
@@ -280,6 +281,7 @@ impl Tables {
             object::NATIVES,
             function_::NATIVES,
             error::NATIVES,
+            call_site::NATIVES,
             symbol::NATIVES,
             helper::NATIVES,
             iterator::NATIVES,

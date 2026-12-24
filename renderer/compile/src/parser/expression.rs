@@ -24,10 +24,12 @@ pub enum Infix {
 /// What arguments are given to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arguments {
-    Call,
-    New,
-    /// The first of a `SuperCall`'s names.
-    Super(At),
+    /// The place that the call is said to stand at.
+    Call(u32),
+    /// The same of the word `new`.
+    New(u32),
+    /// The first of a `SuperCall`'s names, and the place of `super`.
+    Super(At, u32),
 }
 
 /// Parentheses that are read: an expression in them, the parameters of an arrow function, or the arguments of a call of
@@ -640,7 +642,7 @@ impl<U: Unit> Parser<U> {
 
     pub(super) fn new_arguments(&mut self, at: u32) -> Step {
         if self.is(mark("(")) {
-            let (start, arguments) = (self.start(), Arguments::New);
+            let (start, arguments) = (self.start(), Arguments::New(at));
             self.goals.push(Goal::Argument { start, arguments });
             return self.advance();
         }
@@ -664,7 +666,7 @@ impl<U: Unit> Parser<U> {
             let names = self.own(Name::THIS, at);
             self.own(Name::CALLEE, at);
             self.own(Name::NEW_TARGET, at);
-            let (start, arguments) = (self.start(), Arguments::Super(names));
+            let (start, arguments) = (self.start(), Arguments::Super(names, at));
             self.goals.push(Goal::Argument { start, arguments });
             return self.advance();
         }
@@ -766,7 +768,19 @@ impl<U: Unit> Parser<U> {
                 self.advance()
             }
             Token::Mark(t) if t == mark("(") && calls => {
-                let (start, arguments) = (self.start(), Arguments::Call);
+                // As V8 says it: the name that is called, or the parenthesis behind any other callee.
+                let callee = *self.done.last().expect("what is called");
+                let is_named = match self.tree.node(callee) {
+                    Node::Identifier { .. } => true,
+                    Node::Member { name, .. } => !super::is_reserved(name),
+                    _ => false,
+                };
+                let at = if is_named {
+                    self.tree.places[callee as usize]
+                } else {
+                    self.at()
+                };
+                let (start, arguments) = (self.start(), Arguments::Call(at));
                 self.plan(&[Goal::Argument { start, arguments }, again]);
                 self.advance()
             }
@@ -840,10 +854,9 @@ impl<U: Unit> Parser<U> {
     }
 
     pub(super) fn argument(&mut self, work: &mut Work, start: u32, to: Arguments) -> Step {
-        let at = self.at();
         if self.is(mark(")")) {
             let arguments = self.list(start, work);
-            self.apply(to, arguments, at);
+            self.apply(to, arguments);
             return self.advance();
         }
         let arguments = to;
@@ -862,12 +875,11 @@ impl<U: Unit> Parser<U> {
         self.advance()
     }
 
-    fn apply(&mut self, to: Arguments, arguments: List, at: u32) {
-        if let Arguments::Super(names) = to {
+    fn apply(&mut self, to: Arguments, arguments: List) {
+        if let Arguments::Super(names, at) = to {
             return self.push(Node::SuperCall { names, arguments }, at);
         }
         let callee = self.pop();
-        let at = self.tree.places[callee as usize];
         let eval = matches!(
             self.tree.node(self.tree.bare(callee)),
             Node::Identifier {
@@ -875,9 +887,12 @@ impl<U: Unit> Parser<U> {
                 ..
             }
         );
-        if to == Arguments::New {
-            self.push(Node::New { callee, arguments }, at);
-        } else if eval {
+        let at = match to {
+            Arguments::New(at) => return self.push(Node::New { callee, arguments }, at),
+            Arguments::Call(at) => at,
+            Arguments::Super(..) => unreachable!("returned above"),
+        };
+        if eval {
             let strict = self.context.strict;
             // What a text may ask of the function around it without a declaration.
             for name in [

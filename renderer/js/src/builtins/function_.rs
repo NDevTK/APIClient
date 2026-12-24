@@ -7,12 +7,13 @@ use crate::environment;
 use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue, Row, function};
+use crate::object::{Class, Environment, Object, ObjectValue, Row, function};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
 use crate::store::{CONFIGURABLE, Name};
 use crate::text;
+use crate::trace;
 use renderer_compile::compiler;
 use renderer_content::code::Form;
 use renderer_content::source::{Around, Entry};
@@ -101,9 +102,15 @@ impl Step<'_, '_> {
 
     /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none. `script`:
     /// where it was loaded from, which its `import()`s are looked for from.
-    pub fn script_read(&mut self, from: usize, script: Value) -> Result<Ref<Object>, Value> {
+    /// `shown`: what the stack of an error says instead, or a hole for the same.
+    pub fn script_read(
+        &mut self,
+        from: usize,
+        script: Value,
+        shown: Value,
+    ) -> Result<Ref<Object>, Value> {
         let (code, form) = (self.code_read(from)?, Form::Plain);
-        let root = self.interpreter.root(self.mem, script, Value::HOLE);
+        let root = self.interpreter.root(self.mem, script, Value::HOLE, shown);
         Ok(self.interpreter.closure(self.mem, code, root, form))
     }
 
@@ -134,28 +141,44 @@ impl Step<'_, '_> {
         let (code, form) = (self.code_read(from)? + 1, Form::Normal);
         let root = self
             .interpreter
-            .root(self.mem, Value::UNDEFINED, Value::HOLE);
+            .root(self.mem, Value::UNDEFINED, Value::HOLE, Value::HOLE);
         Ok(self.interpreter.closure(self.mem, code, root, form))
     }
 }
 
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     use crate::machine::{A, OWN};
+    const BY: usize = OWN + 1;
     match s.stage() {
         0 => read(s, s.frame[A], Entry::Eval(Around::default()), OWN, 1),
+        1 => {
+            s.enter(2);
+            Next::Caller { into: BY }
+        }
         _ => {
             let Some(code) = s.at(OWN).as_int() else {
                 let why = s.show(s.at(OWN));
                 return s.error(Intrinsic::SyntaxErrorPrototype, &why);
             };
-            // Residual: what an evaluated text imports is looked for from the document, and not from the script that evaluates
-            // it. The diff that captures the calls of an error's stack knows that script.
-            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let root = root_by(s, BY);
             let function = s.interpreter.closure(s.mem, code as u32, root, Form::Plain);
             let global = Value::object(s.mem.get(s.interpreter.realm).global);
             tail(Value::object(function), global, Args::NONE)
         }
     }
+}
+
+/// What a text stands in that the page's own call in the cell, as `Next::Caller` puts it, has evaluated: its `import()`s are looked for
+/// from where that call's text was loaded.
+fn root_by(s: &mut Step<'_, '_>, by: usize) -> Ref<Environment> {
+    let by = s.at(by);
+    let mut script = Value::UNDEFINED;
+    if by != Value::UNDEFINED {
+        let calls = s.mem.get(Row::at(by)).cells;
+        let caller = trace::Call::at(s.mem, calls, 0).expect("a call");
+        script = s.interpreter.loaded_as(s.mem, caller.callee);
+    }
+    s.interpreter.root(s.mem, script, Value::HOLE, by)
 }
 
 /// §20.2.1.1.1 CreateDynamicFunction ( constructor, newTarget, kind, parameterArgs, bodyArg ).
@@ -230,10 +253,14 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
                 from => s.get_name(from, Name::PROTOTYPE, NOW, -5),
             }
         }
+        -5 => {
+            s.enter(-6);
+            Next::Caller { into: TEXT }
+        }
         _ => {
             // The function is the only one of the text's top level.
             let code = s.at(END).as_int().expect("the number of its code") as u32 + 1;
-            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let root = root_by(s, TEXT);
             let r = s.interpreter.closure(s.mem, code, root, form);
             if let Some(above) = s.at(NOW).as_object() {
                 s.mem.edit(r).prototype = above;

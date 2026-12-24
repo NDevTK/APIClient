@@ -160,9 +160,59 @@ pub struct Source {
     /// Of a text with a direct `eval`: its bindings by their scopes and names.
     named: OnceLock<HashMap<(u32, Name), u32>>,
     exported: OnceLock<HashMap<Name, usize>>,
+    /// Where each line begins, once someone asks for one.
+    lines: OnceLock<Vec<u32>>,
+    said: OnceLock<Option<String>>,
 }
 
 impl Source {
+    /// The line and the column of a unit, each from 1 on: ECMAScript §12.3 Line Terminators.
+    pub fn position(&self, at: u32) -> (u32, u32) {
+        let lines = self.lines.get_or_init(|| {
+            let mut begin = vec![0];
+            let mut before = 0;
+            for (i, unit) in (0..).zip(self.text.units()) {
+                if before == 0x0D && unit == 0x0A {
+                    begin.pop();
+                }
+                if matches!(unit, 0x0A | 0x0D | 0x2028 | 0x2029) {
+                    begin.push(i + 1);
+                }
+                before = unit;
+            }
+            begin
+        });
+        let line = lines.partition_point(|begin| *begin <= at);
+        (line as u32, at - lines[line - 1] + 1)
+    }
+
+    /// What the text says that it is called: ECMA-426 §11 Extracting source map URLs has the comment's form, and Chrome reads
+    /// `//# sourceURL=` so.
+    pub fn said(&self) -> Option<&str> {
+        let said = self.said.get_or_init(|| {
+            let mark = "sourceURL=".encode_utf16().collect::<Vec<u16>>();
+            let units: Vec<u16> = self.text.units().collect();
+            let is_begun = |at: usize| {
+                let begin = at.checked_sub(4).map(|begin| &units[begin..at]);
+                begin.is_some_and(|begin| {
+                    begin == [0x2F, 0x2F, 0x23, 0x20] || begin == [0x2F, 0x2F, 0x40, 0x20]
+                })
+            };
+            let mut found = units
+                .windows(mark.len())
+                .enumerate()
+                .rev()
+                .filter(|(_, window)| *window == mark);
+            let (at, _) = found.find(|(at, _)| is_begun(*at))?;
+            let rest = units[at + mark.len()..].iter().copied();
+            let line = rest.take_while(|unit| !matches!(unit, 0x0A | 0x0D | 0x2028 | 0x2029));
+            let line = String::from_utf16_lossy(&line.collect::<Vec<u16>>());
+            let line = line.trim();
+            (!line.is_empty() && !line.contains([' ', '\t', '"', '\''])).then(|| line.to_owned())
+        });
+        said.as_deref()
+    }
+
     pub fn new(text: Arc<Text>, entry: Entry, tree: Tree, plan: Plan, first_code: u32) -> Source {
         Source {
             text,
@@ -173,6 +223,8 @@ impl Source {
             bound: OnceLock::new(),
             named: OnceLock::new(),
             exported: OnceLock::new(),
+            lines: OnceLock::new(),
+            said: OnceLock::new(),
         }
     }
 
