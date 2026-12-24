@@ -323,6 +323,13 @@ pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
     text::whole(interpreter.store, mem, text).to_string()
 }
 
+/// The document's address as the stack of an error says it.
+pub fn shown(s: &mut Step<'_, '_>) -> Value {
+    let address = visited(s.interpreter, s.mem, "location.href");
+    let whole = address.split('#').next().expect("one part at least");
+    text::of_str(s.mem, whole)
+}
+
 /// The same as the value that it is.
 pub fn visited_value(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == name);

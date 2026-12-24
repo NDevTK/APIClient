@@ -308,7 +308,7 @@ impl State {
             store,
             script: &source.tree,
             is_valued: source.entry == Entry::Valued,
-            stands: ask::site_of(&source.entry),
+            stands: source.entry.site(),
             plan: &source.plan,
             first_code: source.first_code,
             state: self,

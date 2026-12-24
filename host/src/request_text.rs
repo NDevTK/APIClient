@@ -4,6 +4,7 @@
 //! are the page's and its servers' bytes, so every format quotes them.
 
 use apiclient_net_stack::base::base64::base64_encode;
+use apiclient_net_stack::base::json::json_writer::quoted;
 use std::fmt::Write as _;
 
 use apiclient_view::body::{
@@ -84,11 +85,6 @@ pub struct RequestText {
     origin: String,
     /// What each input was to be called and its source's spelling, beside `inputs`.
     asked: Vec<(String, String)>,
-}
-
-/// `s` in a JSON string's quotes.
-fn quoted(s: &str) -> String {
-    serde_json::Value::from(s).to_string()
 }
 
 /// `s` as it stands between a JSON string's quotes.

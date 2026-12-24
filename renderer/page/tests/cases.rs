@@ -458,6 +458,22 @@ fn a_click_on_a_control_acts_as_in_chrome() {
     check("acts");
 }
 
+/// HTML §8.1.8.1 "getting the current value of the event handler": the names that the function of an attribute's text finds.
+#[test]
+fn an_inline_handler_stands_in_its_element_as_in_chrome() {
+    check("handlers");
+}
+
+#[test]
+fn document_all_is_undefined_as_in_chrome() {
+    check("all");
+}
+
+#[test]
+fn an_error_says_its_calls_as_in_chrome() {
+    check("stack");
+}
+
 #[test]
 fn a_click_follows_a_link_as_in_chrome() {
     check("click");

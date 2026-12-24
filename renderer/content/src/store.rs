@@ -76,6 +76,8 @@ symbols! {
     // ECMAScript §10.2 ECMAScript Function Objects: [[HomeObject]], and the initializers of a class's fields.
     own HOME_OBJECT = "home object",
     own FIELDS = "fields",
+    // The calls that an error was made in: `Trace`.
+    own TRACE = "trace",
 }
 
 macro_rules! known {
@@ -237,6 +239,7 @@ known! {
     STATUS = "status",
     REASON = "reason",
     STACK = "stack",
+    STACK_TRACE_LIMIT = "stackTraceLimit",
     // HTML §13.2.6 Tree construction asks for these: elements, then attributes.
     SPAN = "span",
     A = "a",

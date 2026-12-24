@@ -110,6 +110,10 @@ record! {
         pub handled_late: Ref<crate::object::Row>,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
+        /// What was thrown last, the page's own function that ran then, and its instruction: see `Interpreter::thrown_place`.
+        pub thrown: Value,
+        pub thrown_in: Value,
+        pub thrown_at: Value,
     }
 }
 

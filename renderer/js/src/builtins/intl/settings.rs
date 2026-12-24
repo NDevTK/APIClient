@@ -15,6 +15,7 @@ use crate::store::Name;
 use crate::text;
 use renderer_heap::Value;
 use renderer_locale::calendar::HOUR_CYCLES;
+use renderer_locale::info::DAYS;
 use renderer_locale::resolve;
 use renderer_locale::tag::{self, Tag};
 use renderer_locale::zone::Zone;
@@ -29,6 +30,8 @@ pub enum Service {
     Collator,
     ListFormat,
     RelativeTimeFormat,
+    Locale,
+    Segmenter,
     /// ECMA-402 §20.4 Properties of the Date Prototype Object: toLocaleString, toLocaleDateString and toLocaleTimeString.
     Date,
     Day,
@@ -36,13 +39,15 @@ pub enum Service {
 }
 
 impl Service {
-    const ALL: [Service; 9] = [
+    const ALL: [Service; 11] = [
         Service::NumberFormat,
         Service::PluralRules,
         Service::DateTimeFormat,
         Service::Collator,
         Service::ListFormat,
         Service::RelativeTimeFormat,
+        Service::Locale,
+        Service::Segmenter,
         Service::Date,
         Service::Day,
         Service::Time,
@@ -63,6 +68,8 @@ impl Service {
             Service::Collator => "Intl.Collator",
             Service::ListFormat => "Intl.ListFormat",
             Service::RelativeTimeFormat => "Intl.RelativeTimeFormat",
+            Service::Locale => "Intl.Locale",
+            Service::Segmenter => "Intl.Segmenter",
             _ => "Intl.DateTimeFormat",
         }
     }
@@ -74,6 +81,8 @@ impl Service {
             Service::Collator => COLLATOR,
             Service::ListFormat => LIST,
             Service::RelativeTimeFormat => RELATIVE,
+            Service::Locale => LOCALE,
+            Service::Segmenter => SEGMENTER,
             _ => DATE,
         }
     }
@@ -88,6 +97,10 @@ enum Want {
     Count(f64, f64),
     /// A `type` of UTS #35.
     Type,
+    /// The number of a day of the week, or a `type`: ECMA-402 §15.5.15 WeekdayToString ( fw ).
+    Day,
+    /// A part of a tag that this holds for.
+    Part(fn(&str) -> bool),
     Currency,
     Unit,
     /// ECMA-402 §9.2.14 GetBooleanOrStringNumberFormatOption ( options, property, stringValues, fallback ).
@@ -266,11 +279,34 @@ const LIST: &[Read] = &[
     read("style", STYLE),
 ];
 
+const SEGMENTER: &[Read] = &[
+    MATCHER,
+    read("granularity", Want::Word(&["grapheme", "word", "sentence"])),
+];
+
 const RELATIVE: &[Read] = &[
     MATCHER,
     read("numberingSystem", Want::Type),
     read("style", STYLE),
     read("numeric", Want::Word(&["always", "auto"])),
+];
+
+/// ECMA-402 §15.1.2 UpdateLanguageId ( tag, options ), then §15.1.1 Intl.Locale ( tag [ , options ] ).
+const LOCALE: &[Read] = &[
+    read("language", Want::Part(tag::is_language)),
+    read("script", Want::Part(tag::is_script)),
+    read("region", Want::Part(tag::is_region)),
+    read(
+        "variants",
+        Want::Part(|given| given.split('-').all(tag::is_variant)),
+    ),
+    read("calendar", Want::Type),
+    read("collation", Want::Type),
+    read("firstDayOfWeek", Want::Day),
+    read("hourCycle", Want::Word(&HOUR_CYCLES)),
+    read("caseFirst", Want::Word(&["upper", "lower", "false"])),
+    read("numeric", Want::Truth),
+    read("numberingSystem", Want::Type),
 ];
 
 /// Names with values, in an order: what was read, and what an object of `Intl` has in its slots. Its text is what the heap keeps.
@@ -431,6 +467,9 @@ pub fn locales(s: &mut Step<'_, '_>) -> Next {
             if text::is_text(given) {
                 return s.give(NOW, given, ONE);
             }
+            if let Some(own) = super::tag_of(s.mem, given) {
+                return s.give(NOW, own, ONE);
+            }
             if given == Value::NULL {
                 return s.type_error("Cannot convert undefined or null to object");
             }
@@ -458,6 +497,9 @@ pub fn locales(s: &mut Step<'_, '_>) -> Next {
         }
         4 => {
             let v = need!(s.assume(s.at(NOW), Assumed::Looked));
+            if let Some(own) = super::tag_of(s.mem, v) {
+                return s.give(NOW, own, ONE + 1);
+            }
             if !text::is_text(v) && v.as_object().is_none() {
                 return s.type_error("Language ID should be string or object.");
             }
@@ -513,7 +555,9 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
         }
         1 if s.at(B) == Value::UNDEFINED => s.to(9),
         // ECMA-402 §9.2.11 GetOptionsObject ( options ).
-        1 if service == Service::ListFormat && s.at(B).as_object().is_none() => {
+        1 if matches!(service, Service::ListFormat | Service::Segmenter)
+            && s.at(B).as_object().is_none() =>
+        {
             s.type_error("invalid_argument")
         }
         1 => {
@@ -617,6 +661,8 @@ pub fn settled(
         Service::Collator => super::collator::settled(tags, person, read),
         Service::ListFormat => super::list::settled(tags, person, read),
         Service::RelativeTimeFormat => super::relative::settled(tags, person, read),
+        Service::Segmenter => super::segmenter::settled(tags, person, read),
+        Service::Locale => super::locale::settled(tags[0], read),
         _ => super::date::settled(tags, person, read, service),
     }
 }
@@ -665,7 +711,21 @@ fn chosen(read: &Read, given: &str, service: Service) -> Result<Option<Setting>,
             };
             word(&tag::canonical_type(key, given))
         }
+        Want::Type if service == Service::Locale => Err(super::locale::refused()),
         Want::Type => Err(Refused::Range(format!("Invalid {name} : {given}"))),
+        Want::Day => {
+            let given = match given {
+                "0" | "7" => "sun",
+                "1" | "2" | "3" | "4" | "5" | "6" => DAYS[usize::from(given.as_bytes()[0] - b'1')],
+                _ => given,
+            };
+            match tag::is_type(given) {
+                true => word(given),
+                false => Err(super::locale::refused()),
+            }
+        }
+        Want::Part(is_it) if is_it(given) => word(given),
+        Want::Part(_) => Err(super::locale::refused()),
         Want::Currency if given.len() == 3 && given.bytes().all(|b| b.is_ascii_alphabetic()) => {
             word(&given.to_ascii_uppercase())
         }
@@ -698,7 +758,10 @@ fn is_unit(given: &str) -> bool {
 }
 
 fn out_of_range(given: &str, service: Service, name: &str) -> Refused {
-    let service = service.name();
+    let service = match service {
+        Service::Locale => "locale",
+        _ => service.name(),
+    };
     Refused::Range(format!(
         "Value {given} out of range for {service} options property {name}"
     ))

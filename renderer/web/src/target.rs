@@ -764,8 +764,8 @@ fn finish(mem: &mut Mem, object: Ref<Object>, clears: bool) {
 
 /// HTML §8.1.4.6 "report an exception", the one in `A`: an event at the window, and what no listener of it cancels is counted.
 ///
-/// Residual: `filename`, `lineno` and `colno` are those of nothing, since an error does not say where it was made. The diff that
-/// gives errors their `stack` fills them.
+/// Residual: the SyntaxError of a script that is none has no place here. The diff that hands the parser's on fills it; until then its
+/// `filename`, `lineno` and `colno` are those of nothing.
 pub fn report(s: &mut Step<'_, '_>) -> Next {
     /// What the message says of the value; then what the dispatch gave.
     const GOT: usize = OWN;
@@ -804,7 +804,17 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
             s.set(TEXT, known);
             let message = format!("Uncaught {}", s.show(known));
             let message = text::of_str(s.mem, &message);
-            let given = [("message", message), ("error", s.at(A))];
+            let place = s.interpreter.thrown_place(s.mem, s.at(A));
+            let place = place.unwrap_or_default();
+            let address = text::of_str(s.mem, &place.address.unwrap_or_default());
+            let number = |of: u32| Value::number(f64::from(of));
+            let given = [
+                ("message", message),
+                ("filename", address),
+                ("lineno", number(place.line)),
+                ("colno", number(place.column)),
+                ("error", s.at(A)),
+            ];
             let flags = event_flag::CANCELABLE;
             let (home, interpreter) = (Home::ErrorEvent, &mut *s.interpreter);
             let of = event::create(interpreter, s.mem, home, "error", flags, &given);

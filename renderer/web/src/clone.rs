@@ -14,6 +14,7 @@ use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, PLAIN};
+use renderer_js::trace::Trace;
 
 /// What is still to be copied into an object that was made, its first cell.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -244,6 +245,12 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             let message = s.interpreter.own_name(s.mem, r, Name::MESSAGE);
             let above = intrinsic(s, Intrinsic::ErrorPrototype);
             let new = s.interpreter.object_of(s.mem, class, above, &[]);
+            // The clone shares what the error's `stack` is found from.
+            if let Some(trace) = Trace::of(s.interpreter, s.mem, r) {
+                s.interpreter.give_trace(s.mem, new, Value::HOLE);
+                let trace = Value::handle::<{ tag::STATE }, _>(trace);
+                s.interpreter.set_field(s.mem, new, Name::TRACE, trace);
+            }
             if let Some(message) = message
                 && message.attributes & renderer_js::store::ACCESSOR == 0
             {

@@ -40,10 +40,8 @@ fn check(source: &str, expected: &[&str]) {
     let store = Store::new();
     let (mut world, _) = begin(&store, source);
     let mut interpreter = Interpreter::new(&store);
-    assert!(matches!(
-        finish(&mut interpreter, &mut world, 1000),
-        Rest::Done(_)
-    ));
+    let rest = finish(&mut interpreter, &mut world, 1000);
+    assert!(matches!(rest, Rest::Done(_)), "{rest:?}");
     assert_eq!(lines(&interpreter), expected, "in one go");
 
     let (mut world, _) = begin(&store, source);
@@ -91,6 +89,51 @@ fn check(source: &str, expected: &[&str]) {
     ));
     assert_eq!(lines(&one), expected, "the first of two worlds in turn");
     assert_eq!(lines(&two), expected, "the second of two worlds in turn");
+}
+
+/// V8's stack trace API, which an address would stand in: the script has none, as one that `setTimeout` is given as a text.
+#[test]
+fn the_stack_of_an_error() {
+    let expected: Vec<&str> = include_str!("texts/stack.txt").lines().collect();
+    check(include_str!("texts/stack.js"), &expected);
+}
+
+#[test]
+fn of_two_shortest_texts_of_a_number_the_even_one_is_taken() {
+    check(
+        "print(-3.05255889892578125, 883.61694335937500 / 1, 88.363616943359375 * 10, 719.54180908203125, 1845.61309814453125);
+         print(2 ** -24, 1e23, 5e-324, 2 ** 60, 1.7976931348623157e308, (3.05255889892578125).toExponential());",
+        &[
+            "-3.0525588989257812 883.616943359375 883.6361694335938 719.5418090820312 1845.6130981445312",
+            "5.960464477539063e-8 1e+23 5e-324 1152921504606847000 1.7976931348623157e+308 3.0525588989257812e+0",
+        ],
+    );
+}
+
+#[test]
+fn an_order_that_the_table_has_not_is_refused_by_name() {
+    let store = Store::new();
+    let source = "new Intl.Collator('ko-u-co-searchjl'); new Intl.Collator('ja-u-co-unihan')";
+    let (mut world, _) = begin(&store, source);
+    let rest = finish(&mut Interpreter::new(&store), &mut world, 1000);
+    assert!(
+        matches!(&rest, Rest::Gap(gap) if gap.contains("by their radicals")),
+        "{rest:?}"
+    );
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
+fn a_text_is_segmented_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/segmenter.txt").lines().collect();
+    check(include_str!("texts/segmenter.js"), &expected);
+}
+
+/// Made by Chrome 159, which printed the lines of `texts/locale.txt`.
+#[test]
+fn a_locale_says_what_chrome_says_of_it() {
+    let expected: Vec<&str> = include_str!("texts/locale.txt").lines().collect();
+    check(include_str!("texts/locale.js"), &expected);
 }
 
 #[test]

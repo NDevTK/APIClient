@@ -107,6 +107,8 @@ pub mod flag {
     pub const SPECIAL_INDEX: u8 = 8;
     /// The bits from here on are the class's own.
     pub const CLASS: u8 = 16;
+    /// Of a `Platform`: ECMAScript §B.3.6 The [[IsHTMLDDA]] Internal Slot. It can be called, as `Exotic::calls` says.
+    pub const UNDETECTABLE: u8 = CLASS;
 }
 
 macro_rules! classes {
@@ -167,6 +169,10 @@ classes! {
     /// ECMA-402 §10.4, §11.4, §13.4, §16.4, §17.4 and §18.4: the service, the text of its settings, and the function that its `format`
     /// or its `compare` gives.
     Intl = 3,
+    /// ECMA-402 §19.5.3 Properties of Segments Instances and §19.6.3 Properties of Segment Iterator Instances: what is segmented and how, the
+    /// text, and where the iterator is in it.
+    Segments = 2,
+    SegmentIterator = 3,
     /// ECMAScript §27.1.3 iterator helpers and the wrapper of Iterator.from: the iterator, its `next`, and the helper's own.
     IteratorHelper = 8,
     WrappedIterator = 2,
@@ -178,6 +184,8 @@ classes! {
     DataView = 4,
     /// ECMAScript §26.1.5 and §26.2.4: what it holds weakly.
     WeakRef = 1,
+    /// A `Row` of a call as `trace::Call` has it.
+    CallSite = 1,
     FinalizationRegistry = 2,
     /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
     AsyncFromSync = 2,
@@ -309,11 +317,17 @@ impl Object {
         self.flags &= !flag;
     }
 
+    /// Whether it has ECMAScript §B.3.6's [[IsHTMLDDA]].
+    pub fn is_undetectable(&self) -> bool {
+        self.has(flag::UNDETECTABLE) && self.is(Class::Platform)
+    }
+
     /// ECMAScript §7.2.3 IsCallable ( argument ).
     pub fn is_callable(&self) -> bool {
         match self.class() {
             Class::Function | Class::Native | Class::Bound => true,
             Class::Proxy => self.own_cell(2) != Value::int(0),
+            Class::Platform => self.has(flag::UNDETECTABLE),
             _ => false,
         }
     }

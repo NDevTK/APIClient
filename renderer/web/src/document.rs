@@ -229,10 +229,8 @@ pub const MEMBERS: &[Built] = &[
 ];
 
 /// HTML §3.1.5 DOM tree accessors, the collections.
-///
-/// Residual: `all`, an object that is undefined for `typeof` (HTML §2.6.4.1 [[IsHTMLDDA]]). The language's part of it comes first;
-/// until then a page finds none, as one that asks for old browsers wants it.
 pub const COLLECTIONS: &[Built] = &[
+    does("all", collection::all),
     does("images", |call| {
         of_document(call, "images", [Name::IMG; 2], None)
     }),

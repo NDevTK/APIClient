@@ -20,6 +20,7 @@ use apiclient_net::{
     CredentialState, Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
     request_priority_to_string,
 };
+use apiclient_net_stack::json_object;
 use apiclient_view::endpoint::Outcome as ObservedOutcome;
 use apiclient_zone::chrome_request::{
     CacheMode, Composed, Composition, PreflightComposition, compose, compose_preflight,
@@ -1577,10 +1578,10 @@ impl ZoneFetch {
         let privacy_mode = privacy_mode(x.act.credentialed);
         eprintln!(
             "[host] @SEND {}",
-            serde_json::json!({"method": sent.method, "url": sent.url, "hop": x.hop,
+            json_object!("method": &sent.method, "url": &sent.url, "hop": x.hop,
                                "privacy_mode": format!("{privacy_mode:?}"),
                                "priority": request_priority_to_string(sent.priority),
-                               "incremental": sent.priority_incremental, "headers": listed})
+                               "incremental": sent.priority_incremental, "headers": listed)
         );
         // Fetch §4.6 HTTP-network-or-cache fetch uses a proxy-authentication entry whatever the request's
         // credentials mode, so the page's own act carries the person's proxy credentials; the tool's act only

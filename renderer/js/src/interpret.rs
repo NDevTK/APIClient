@@ -238,7 +238,7 @@ impl<'s> Interpreter<'s> {
         script: Value,
     ) {
         self.stand(mem, path);
-        let root = self.root(mem, script, Value::HOLE);
+        let root = self.root(mem, script, Value::HOLE, Value::HOLE);
         let function = self.closure(mem, code, root, renderer_content::code::Form::Plain);
         let global = Value::object(mem.get(self.realm).global);
         let code = self.store.code(code);
@@ -430,6 +430,7 @@ impl<'s> Interpreter<'s> {
         let above = self.intrinsic(mem, of);
         let (r, _) = Object::make(mem, Class::Error, self.roots[0], above, 3);
         let message = Value::name(self.store.name(text).0);
+        self.give_trace(mem, r, message);
         self.define_own(mem, r, Key::Name(Name::MESSAGE), message, HIDDEN);
         Value::object(r)
     }
@@ -530,6 +531,7 @@ impl<'s> Interpreter<'s> {
                 Leave::Invoke(call) => invoke = Some(call),
                 Leave::Suspend(op) => suspended = Some(op),
                 Leave::Throw(value) => {
+                    self.thrown_at(mem, stack, value);
                     if !self.unwind(mem, stack, value) {
                         return Rest::Thrown(value);
                     }
@@ -635,6 +637,18 @@ impl<'s> Interpreter<'s> {
                 },
                 Next::Host { call, value, threw } => {
                     return Leave::Rest(Rest::Host { call, value, threw });
+                }
+                Next::Trace { of, below } => {
+                    self.trace(mem, stack, of, below);
+                    work.charge(1);
+                }
+                Next::Caller { into } => {
+                    let call = self.caller(mem, stack);
+                    let call = call.map_or(Value::UNDEFINED, |call| {
+                        let cells = List::default().extend(mem, call.cells());
+                        Row::value(Row::of(mem, cells))
+                    });
+                    stack.frame()[into] = call;
                 }
                 Next::Source { source, example } => {
                     return Leave::Rest(Rest::Source { source, example });

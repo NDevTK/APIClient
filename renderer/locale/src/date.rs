@@ -58,7 +58,7 @@ impl HourCycle {
 
     /// The one of a locale, by its region or that which its language likely has: UTS #35 Part 4 §4.4 "Time Data".
     pub fn of_locale(language: &str, region: &str) -> HourCycle {
-        let of = ALL.text(&format!("hours/{language}_{region}"));
+        let of = ALL.text(&format!("hours/{language}-{region}"));
         let of = of.or_else(|| ALL.text(&format!("hours/{region}")));
         let of = of.unwrap_or_else(|| ALL.say("hours/001"));
         of.chars()

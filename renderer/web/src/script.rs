@@ -401,6 +401,22 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::UNDEFINED)
 }
 
+/// What the stack of an error says that an inline script's text was loaded as: the document's address where its parser made the script, and
+/// nothing where another did. A hole for a script from outside, whose own address is said.
+///
+/// Residual: lines are counted from the text's beginning, and an address that a path has as unknown is said as the visit has it. The diff
+/// that has the parser tell the line of each script adds that; until then an error of a document's second script says a line too low.
+fn shown(s: &mut Step<'_, '_>) -> Value {
+    if !matches!(s.at(C), Value::HOLE | Value::NULL) {
+        return Value::HOLE;
+    }
+    let r: Ref<Node> = s.object(A).cast();
+    if !s.mem.get(r).has(node_flag::NOT_ASYNC) {
+        return Value::UNDEFINED;
+    }
+    window::shown(s)
+}
+
 /// "Execute the script element" in `A`: `B` is its text, or null where it could not be had, and `C` the request of a script from
 /// outside, null for an import map, or a hole. `D`: no script waits below, so the jobs run while this one is still the current script.
 pub fn execute(s: &mut Step<'_, '_>) -> Next {
@@ -463,21 +479,25 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.work.charge(PIECE as u64);
             s.give(GOT, Value::object(at), ROOT)
         }
-        READ => match s.script_read(
-            GOT,
-            if is_outside {
-                address
-            } else {
-                Value::UNDEFINED
-            },
-        ) {
-            Ok(script) => {
-                s.catch_at(THREW);
-                let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
-                s.call(Value::object(script), Value::object(global), &[], GOT, RAN)
+        READ => {
+            let shown = shown(s);
+            match s.script_read(
+                GOT,
+                if is_outside {
+                    address
+                } else {
+                    Value::UNDEFINED
+                },
+                shown,
+            ) {
+                Ok(script) => {
+                    s.catch_at(THREW);
+                    let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+                    s.call(Value::object(script), Value::object(global), &[], GOT, RAN)
+                }
+                Err(error) => s.run(web(s.interpreter.store).report, [error], GOT, RAN),
             }
-            Err(error) => s.run(web(s.interpreter.store).report, [error], GOT, RAN),
-        },
+        }
         THREW => {
             let thrown = s.caught();
             s.run(web(s.interpreter.store).report, [thrown], GOT, RAN)

@@ -715,7 +715,7 @@ fn exponential(v: f64, count: usize) -> String {
 
 /// The same with as many digits as tell the number from every other.
 fn shortest_exponential(v: f64) -> String {
-    let text = format!("{v:e}");
+    let text = number::shortest(v);
     if text.contains("e-") {
         text
     } else {

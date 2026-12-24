@@ -50,6 +50,7 @@ impl<U: Unit> Parser<U> {
             from,
             to: from,
             this_names: Vec::new(),
+            given_to: 0,
         });
         self.tree.scopes[scope as usize].function = function;
         let arrow = kind == FunctionKind::Arrow;
@@ -164,7 +165,7 @@ impl<U: Unit> Parser<U> {
 
     pub(super) fn parameter(&mut self, start: u32) -> Step {
         if self.is(mark(")")) {
-            let early = matches!(self.entry, Entry::Function { parameters_end }
+            let early = matches!(self.entry, Entry::Function { parameters_end, .. }
                 if self.context.function == 1 && parameters_end != self.at());
             if early {
                 return self.error("Arg string terminates parameters early");

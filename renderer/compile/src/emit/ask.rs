@@ -4,7 +4,7 @@
 
 use super::Emitter;
 use renderer_content::code::{Op, Reg};
-use renderer_content::source::{Entry, Own, Site, Source};
+use renderer_content::source::{Own, Site, Source};
 use renderer_content::store::Name;
 use renderer_content::tree::{At, Declared, Meaning, Node, ScopeKind};
 use renderer_heap::Value;
@@ -427,13 +427,5 @@ impl<'a> Emitter<'a> {
             at = site.outer(self.store);
         }
         None
-    }
-}
-
-/// Where the text of a direct `eval` stands.
-pub(super) fn site_of(entry: &Entry) -> Option<Site> {
-    match entry {
-        Entry::Eval(around) => around.site,
-        _ => None,
     }
 }

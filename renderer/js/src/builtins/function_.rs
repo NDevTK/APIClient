@@ -7,15 +7,16 @@ use crate::environment;
 use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, Object, ObjectValue, Row, function};
+use crate::object::{Class, Environment, Object, ObjectValue, Row, function};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
 use crate::store::{CONFIGURABLE, Name};
 use crate::text;
+use crate::trace;
 use renderer_compile::compiler;
 use renderer_content::code::Form;
-use renderer_content::source::{Around, Entry};
+use renderer_content::source::{Around, Entry, Site};
 use renderer_heap::{List, Ref, Value};
 use std::sync::Arc;
 
@@ -71,12 +72,14 @@ pub fn read(s: &mut Step<'_, '_>, given: Value, entry: Entry, into: usize, then:
 
 impl Step<'_, '_> {
     /// Has the store read the text of a function of this name and these parameters, as a host writes one: HTML §8.1.8.1 "getting
-    /// the current value of the event handler". `read_code` has it at the stage `then`.
+    /// the current value of the event handler". It stands in the innermost of the scopes that were read as `code`, as
+    /// `read_scopes` has them, or else in the global one. `read_code` has it at the stage `then`.
     pub fn read_function(
         &mut self,
         name: &str,
         parameters: &str,
         body: Value,
+        scopes: Option<u32>,
         into: usize,
         then: i32,
     ) -> Next {
@@ -86,7 +89,26 @@ impl Step<'_, '_> {
         let whole = need!(self.join(head, body));
         let end = text::of_str(self.mem, "\n})");
         let whole = need!(self.join(whole, end));
-        read(self, whole, Entry::Function { parameters_end }, into, then)
+        let site = scopes.map(|code| {
+            let source = self.interpreter.store.source_number(code);
+            let scopes = &self.interpreter.store.source(source).tree.scopes;
+            Site {
+                source,
+                scope: scopes.len() as u32 - 1,
+            }
+        });
+        let entry = Entry::Function {
+            parameters_end,
+            site,
+        };
+        read(self, whole, entry, into, then)
+    }
+
+    /// Has the store read so many scopes, one in the other, each of an object: `code_read` has the code that they are of, which is
+    /// never run.
+    pub fn read_scopes(&mut self, count: usize, into: usize, then: i32) -> Next {
+        let text = text::of_str(self.mem, &("with (0) ".repeat(count) + ";"));
+        read(self, text, Entry::Script, into, then)
     }
 
     /// Has the store read the text of a classic script: `script_read` has it at the stage `then`.
@@ -101,9 +123,15 @@ impl Step<'_, '_> {
 
     /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none. `script`:
     /// where it was loaded from, which its `import()`s are looked for from.
-    pub fn script_read(&mut self, from: usize, script: Value) -> Result<Ref<Object>, Value> {
+    /// `shown`: what the stack of an error says instead, or a hole for the same.
+    pub fn script_read(
+        &mut self,
+        from: usize,
+        script: Value,
+        shown: Value,
+    ) -> Result<Ref<Object>, Value> {
         let (code, form) = (self.code_read(from)?, Form::Plain);
-        let root = self.interpreter.root(self.mem, script, Value::HOLE);
+        let root = self.interpreter.root(self.mem, script, Value::HOLE, shown);
         Ok(self.interpreter.closure(self.mem, code, root, form))
     }
 
@@ -128,34 +156,60 @@ impl Step<'_, '_> {
         }
     }
 
-    /// The function that was read, or the SyntaxError of a text that is none.
-    pub fn read_code(&mut self, from: usize) -> Result<Ref<Object>, Value> {
+    /// The function that was read, in the scopes of these objects, the outermost first, or the SyntaxError of a text that is none.
+    /// `shown`: the address that the stack of an error says.
+    pub fn read_code(
+        &mut self,
+        from: usize,
+        objects: &[Value],
+        shown: Value,
+    ) -> Result<Ref<Object>, Value> {
         // The function is the only one of the text's top level.
         let (code, form) = (self.code_read(from)? + 1, Form::Normal);
-        let root = self
+        let mut around = self
             .interpreter
-            .root(self.mem, Value::UNDEFINED, Value::HOLE);
-        Ok(self.interpreter.closure(self.mem, code, root, form))
+            .root(self.mem, Value::UNDEFINED, Value::HOLE, shown);
+        for object in objects {
+            around = Environment::of(self.mem, around, 1);
+            Environment::set(self.mem, around, 0, *object);
+        }
+        Ok(self.interpreter.closure(self.mem, code, around, form))
     }
 }
 
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     use crate::machine::{A, OWN};
+    const BY: usize = OWN + 1;
     match s.stage() {
         0 => read(s, s.frame[A], Entry::Eval(Around::default()), OWN, 1),
+        1 => {
+            s.enter(2);
+            Next::Caller { into: BY }
+        }
         _ => {
             let Some(code) = s.at(OWN).as_int() else {
                 let why = s.show(s.at(OWN));
                 return s.error(Intrinsic::SyntaxErrorPrototype, &why);
             };
-            // Residual: what an evaluated text imports is looked for from the document, and not from the script that evaluates
-            // it. The diff that captures the calls of an error's stack knows that script.
-            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let root = root_by(s, BY);
             let function = s.interpreter.closure(s.mem, code as u32, root, Form::Plain);
             let global = Value::object(s.mem.get(s.interpreter.realm).global);
             tail(Value::object(function), global, Args::NONE)
         }
     }
+}
+
+/// What a text stands in that the page's own call in the cell, as `Next::Caller` puts it, has evaluated: its `import()`s are looked for
+/// from where that call's text was loaded.
+fn root_by(s: &mut Step<'_, '_>, by: usize) -> Ref<Environment> {
+    let by = s.at(by);
+    let mut script = Value::UNDEFINED;
+    if by != Value::UNDEFINED {
+        let calls = s.mem.get(Row::at(by)).cells;
+        let caller = trace::Call::at(s.mem, calls, 0).expect("a call");
+        script = s.interpreter.loaded_as(s.mem, caller.callee);
+    }
+    s.interpreter.root(s.mem, script, Value::HOLE, by)
 }
 
 /// §20.2.1.1.1 CreateDynamicFunction ( constructor, newTarget, kind, parameterArgs, bodyArg ).
@@ -215,7 +269,10 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             read(
                 s,
                 s.frame[TEXT],
-                Entry::Function { parameters_end },
+                Entry::Function {
+                    parameters_end,
+                    site: None,
+                },
                 END,
                 -4,
             )
@@ -230,10 +287,14 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
                 from => s.get_name(from, Name::PROTOTYPE, NOW, -5),
             }
         }
+        -5 => {
+            s.enter(-6);
+            Next::Caller { into: TEXT }
+        }
         _ => {
             // The function is the only one of the text's top level.
             let code = s.at(END).as_int().expect("the number of its code") as u32 + 1;
-            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let root = root_by(s, TEXT);
             let r = s.interpreter.closure(s.mem, code, root, form);
             if let Some(above) = s.at(NOW).as_object() {
                 s.mem.edit(r).prototype = above;

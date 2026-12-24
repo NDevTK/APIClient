@@ -33,6 +33,7 @@ pub mod show;
 pub mod spot;
 pub mod store;
 pub mod text;
+pub mod trace;
 pub mod unknown;
 
 use renderer_base::{Text, Work};
@@ -63,6 +64,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<matching::Matching>(),
     Kind::of::<measure::Measure>(),
     Kind::of::<spot::Spot>(),
+    Kind::of::<trace::Trace>(),
     Kind::of::<object::Row>(),
     Kind::of::<object::Elements>(),
     Kind::of::<object::Accessor>(),

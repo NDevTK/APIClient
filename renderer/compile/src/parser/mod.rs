@@ -169,6 +169,7 @@ impl<U: Unit> Parser<U> {
             from: 0,
             to: number(source.len()),
             this_names: Vec::new(),
+            given_to: 0,
         });
         let mut names = Names::new(module, around.site.is_some());
         names.open(&mut tree, scope);
@@ -541,7 +542,16 @@ impl<U: Unit> Parser<U> {
     /// `name_value` where the target is an identifier.
     fn name_by(&mut self, value: At, target: At) {
         if let Node::Identifier { name, .. } = self.tree.node(target) {
-            self.name_value(value, name);
+            return self.name_value(value, name);
+        }
+        let of = match self.tree.node(self.tree.bare(value)) {
+            Node::Class(class) => self
+                .tree
+                .node(self.tree.classes[class as usize].constructor),
+            of => of,
+        };
+        if let Node::Function(function) = of {
+            self.tree.functions[function as usize].given_to = target;
         }
     }
 
