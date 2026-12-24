@@ -4,14 +4,20 @@
 //! or a box that is painted as if it made a context, with what is positioned in it left to the real one. A context among them is walked
 //! when its turn comes, so a page is walked once, and no walk is deeper in this machine's own stack than another.
 
-use crate::style::{is_decorated, is_out, stacks};
+use crate::fragment::{Away, Fragment, FragmentId, Line, Parts, Piece, Point, Shows};
+use crate::place::{Laid, Within};
+use crate::stacking::{is_decorated, is_out, stacks};
+use crate::store::BoxId;
+use crate::style::{BoxStyle, Overflow, Position};
+use crate::tree::{Content, Inline, Item, Shown, ShownId};
+use crate::unit::LayoutUnit;
+use renderer_base::Work;
 use renderer_base::hash::Seeded;
-use renderer_layout::fragment::{Away, Fragment, FragmentId, Parts, Point, Shows};
-use renderer_layout::place::{Laid, Within};
-use renderer_layout::store::BoxId;
-use renderer_layout::style::{BoxStyle, Overflow, Position};
-use renderer_layout::tree::{Content, Inline, Item, Shown, ShownId};
+use renderer_css::transform::{self, Flat};
+use renderer_dom::Tree;
 use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
 
 /// A box at its place on the page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -36,6 +42,13 @@ pub struct Space {
     pub group: Option<u32>,
 }
 
+/// What a stacking context's own transform does to the space around it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Transform {
+    pub parent: Option<u32>,
+    pub map: Flat,
+}
+
 /// css-text-decor-3 §2.1: a box whose `text-decoration` is drawn along the texts in it, and the decoration around it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Decoration {
@@ -47,6 +60,8 @@ pub struct Decoration {
 /// What the walks over a page's contexts find that stands apart from the boxes.
 #[derive(Default, Debug)]
 pub struct Found {
+    /// Those of the contexts that were entered.
+    pub transforms: Vec<Transform>,
     pub clips: Vec<Clip>,
     pub decorations: Vec<Decoration>,
     /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
@@ -413,5 +428,200 @@ impl Found {
             true => Vec::new(),
             false => all,
         }
+    }
+}
+
+/// Who a page's boxes are shown to, in the order in which they are painted.
+pub trait Eye {
+    /// A stacking context begins, in the space of its own transform. The unit as it is to be gone through, or none where nothing of it is
+    /// seen.
+    fn enter(&mut self, laid: Laid<'_>, found: &Found, unit: Unit) -> Option<Unit>;
+
+    /// A box, before the lines in it.
+    fn block(&mut self, laid: Laid<'_>, found: &Found, unit: Unit);
+
+    /// A piece of a line that is no box of its own.
+    fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work);
+}
+
+#[derive(Clone, Copy)]
+pub struct PieceOf<'a> {
+    pub own: &'a Lines,
+    /// All lines of the box, and the one that it is in.
+    pub lines: &'a [Line],
+    pub line: usize,
+    pub piece: &'a Piece,
+}
+
+/// What is next, one box or one piece of a line at a time.
+enum Task {
+    Walk(Box<Walk>),
+    /// The blocks of a group from the one to before the other.
+    Blocks(Rc<Context>, u32, Range<usize>),
+    Floats(Rc<Context>, u32, usize),
+    /// Of a group the box with lines, the line and the piece.
+    Lines(Rc<Context>, u32, [usize; 3]),
+    Positioned(Rc<Context>, Range<usize>),
+}
+
+/// Goes through a page's boxes in the order in which they are painted, and rests between any two.
+pub struct Order {
+    pub found: Found,
+    /// The next one last.
+    tasks: Vec<Task>,
+}
+
+impl Order {
+    pub fn new(laid: Laid<'_>) -> Order {
+        let mut found = Found::default();
+        let mut tasks = Vec::new();
+        if let Some(of) = laid.boxes.root {
+            let shown = laid.boxes.first_shown;
+            let document = laid.mem.get(laid.boxes.shown(shown).of).owner();
+            let root = laid.layouter.get(laid.run.fragment());
+            let within = laid.outside(document);
+            let root = Unit {
+                of,
+                fragment: laid.run.fragment(),
+                shown,
+                at: laid.run.corner(laid.contents, root),
+                clip: None,
+                decoration: None,
+                space: Space::default(),
+                within,
+            };
+            let origin = |away: &Away| laid.window(away, document);
+            found.hold(laid, shown, &laid.run.away, origin, (None, within));
+            tasks.push(Task::Walk(Box::new(Walk::new(root))));
+        }
+        Order { found, tasks }
+    }
+
+    /// Goes on by one step. Whether there is another.
+    pub fn step(&mut self, laid: Laid<'_>, eye: &mut impl Eye, work: &mut Work) -> bool {
+        if let Some(task) = self.tasks.pop() {
+            work.charge(1);
+            self.go(laid, task, eye, work);
+        }
+        !self.tasks.is_empty()
+    }
+
+    fn go(&mut self, laid: Laid<'_>, task: Task, eye: &mut impl Eye, work: &mut Work) {
+        match task {
+            Task::Walk(mut walk) => match walk.step(laid, &mut self.found) {
+                None => self.tasks.push(Task::Walk(walk)),
+                Some(context) => self.begin(context.into()),
+            },
+            Task::Blocks(context, group, mut range) => {
+                let Some(block) = range.next() else {
+                    return;
+                };
+                let unit = context.groups[group as usize].blocks[block];
+                self.tasks.push(Task::Blocks(context, group, range));
+                eye.block(laid, &self.found, unit);
+            }
+            Task::Floats(context, group, float) => {
+                let floats = &context.groups[group as usize].floats;
+                if let Some(of) = floats.get(float).copied() {
+                    self.tasks
+                        .push(Task::Floats(context.clone(), group, float + 1));
+                    self.group(context, of);
+                }
+            }
+            Task::Positioned(context, mut range) => {
+                let Some(next) = range.next() else {
+                    return;
+                };
+                let (_, of) = context.positioned[next];
+                self.tasks.push(Task::Positioned(context.clone(), range));
+                match of {
+                    Positioned::Group(group) => self.group(context, group),
+                    Positioned::Context(unit) => {
+                        let Some(unit) = self.enter(laid, unit, eye) else {
+                            return;
+                        };
+                        self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
+                    }
+                }
+            }
+            Task::Lines(context, group, [lines, line, piece]) => {
+                let own = match context.groups[group as usize].contents.get(lines) {
+                    None => return,
+                    Some(Contents::Lines(own)) => own,
+                    Some(Contents::Item(item)) => {
+                        let item = *item;
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        self.tasks.push(next);
+                        return self.group(context, item);
+                    }
+                };
+                let Parts::Lines(all) = &own.unit.fragment(laid).parts else {
+                    unreachable!("a box with a text has lines");
+                };
+                let next = match all.get(line) {
+                    None => [lines + 1, 0, 0],
+                    Some(of) if piece >= of.pieces.len() => [lines, line + 1, 0],
+                    Some(_) => [lines, line, piece + 1],
+                };
+                self.tasks.push(Task::Lines(context.clone(), group, next));
+                let Some(of) = all.get(line).and_then(|line| line.pieces.get(piece)) else {
+                    return;
+                };
+                if let Shows::Box(_) | Shows::Away = of.shows {
+                    let atomic = own.atomics.iter().find(|(item, _)| *item == of.item);
+                    match atomic.expect("a box in a line was walked over").1 {
+                        Atomic::Group(group) => self.group(context, group),
+                        Atomic::Elsewhere => {}
+                    }
+                    return;
+                }
+                let of = PieceOf {
+                    own,
+                    lines: all,
+                    line,
+                    piece: of,
+                };
+                eye.piece(laid, &self.found, of, work);
+            }
+        }
+    }
+
+    /// Appendix E.2: the context's own box, what is below it, its blocks, floats and lines, and what is above.
+    fn begin(&mut self, context: Rc<Context>) {
+        let below = context.positioned.partition_point(|(level, _)| *level < 0);
+        let (blocks, all) = (context.groups[0].blocks.len(), context.positioned.len());
+        self.tasks.extend([
+            Task::Positioned(context.clone(), below..all),
+            Task::Lines(context.clone(), 0, [0; 3]),
+            Task::Floats(context.clone(), 0, 0),
+            Task::Blocks(context.clone(), 0, 1..blocks),
+            Task::Positioned(context.clone(), 0..below),
+            Task::Blocks(context, 0, 0..1),
+        ]);
+    }
+
+    fn group(&mut self, context: Rc<Context>, group: u32) {
+        let blocks = context.groups[group as usize].blocks.len();
+        self.tasks.extend([
+            Task::Lines(context.clone(), group, [0; 3]),
+            Task::Floats(context.clone(), group, 0),
+            Task::Blocks(context, group, 0..blocks),
+        ]);
+    }
+
+    /// css-transforms-2 §3: a context stands in the space of its own transform.
+    fn enter(&mut self, laid: Laid<'_>, unit: Unit, eye: &mut impl Eye) -> Option<Unit> {
+        let shown = unit.shown(laid).style.as_deref();
+        let style = shown.expect("a box that makes a context has a style");
+        let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
+        let own = transform::of(style, size);
+        let own = own.map(|own| own.flat().at(unit.at.map(LayoutUnit::pixels)));
+        let mut space = unit.space;
+        if let Some(map) = own {
+            let parent = space.transform;
+            self.found.transforms.push(Transform { parent, map });
+            space.transform = Some(self.found.transforms.len() as u32 - 1);
+        }
+        eye.enter(laid, &self.found, Unit { space, ..unit })
     }
 }

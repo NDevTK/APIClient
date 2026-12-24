@@ -8,6 +8,7 @@
 use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
+use crate::state::States;
 use crate::tree::is_connected;
 use crate::{image, platform, rendering, window};
 use renderer_base::Work;
@@ -25,6 +26,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::Question;
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
+use renderer_layout::hit::Hit;
 use renderer_layout::lines::{Faces, There};
 pub use renderer_layout::place::Rect;
 use renderer_layout::place::{Laid, Own};
@@ -649,6 +651,31 @@ impl<'a> View<'a> {
     /// "Getting the bounding box".
     pub fn rect(&self, r: Ref<Node>) -> Rect {
         around(&self.rects(r))
+    }
+
+    /// The elements that a point of the window lies in, the one on top first: cssom-view-1 §5 "hit test".
+    ///
+    /// Residual: it is found in one go. The diff that gives a pass over the boxes a machine rests in it; until then one step looks at all the
+    /// boxes of a page.
+    pub fn at_point(&self, point: [f64; 2], work: &mut Work) -> Vec<Ref<Node>> {
+        let at = self.window().at;
+        let point = [0, 1].map(|axis: usize| point[axis] + at[axis].pixels());
+        let states = States {
+            store: self.store,
+            mem: self.laid.mem,
+        };
+        let takes = |r: Ref<Node>, style: &Style| {
+            word(style, "visibility") == "visible"
+                && word(style, "pointer-events") != "none"
+                && !states.is_inert(r)
+        };
+        let mut all = Work::new(u32::MAX);
+        let found = Hit::new(self.laid, point).step(self.laid, &takes, &mut all);
+        work.charge(all.charged());
+        match found {
+            Poll::Ready(found) => found,
+            Poll::Pending => unreachable!("a page has fewer boxes than 2^32"),
+        }
     }
 
     /// The window over the document.

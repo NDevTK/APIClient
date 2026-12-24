@@ -647,6 +647,10 @@ fn what_nobody_can_click_is_said() {
         ("p.innerHTML = '<b hidden>b</b>'", "b"),
         ("p.innerHTML = '<b style=visibility:hidden>b</b>'", "b"),
         ("p.innerHTML = '<b inert>b</b>'", "b"),
+        (
+            "p.innerHTML = '<b>b</b><div style=position:fixed;inset:0></div>'",
+            "b",
+        ),
         ("p.innerHTML = '<a href=x tabindex=-1></a>'", "a"),
     ] {
         let script = format!("var text = name; {script}; p.firstChild.onclick = () => eval(text)");

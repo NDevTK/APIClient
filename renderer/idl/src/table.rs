@@ -7651,6 +7651,8 @@ Interface {
         Member { name: "setHTMLUnsafe", flags: flag::REACTIONS, what: Operation(&[Signature { takes: &[(T::TrustedHTMLOrDOMString as _, Required), (T::SetHTMLUnsafeOptions as _, Default(Literal::Empty))], gives: T::Undefined as _ }]) },
         Member { name: "getHTML", flags: 0, what: Operation(&[Signature { takes: &[(T::GetHTMLOptions as _, Default(Literal::Empty))], gives: T::DOMString as _ }]) },
         Member { name: "innerHTML", flags: flag::REACTIONS, what: Attribute(&[(T::TrustedHTMLOrNullIsEmptyString as _, Required)], Yes, None) },
+        Member { name: "elementFromPoint", flags: 0, what: Operation(&[Signature { takes: &[(T::Double as _, Required), (T::Double as _, Required)], gives: T::ElementOrNull as _ }]) },
+        Member { name: "elementsFromPoint", flags: 0, what: Operation(&[Signature { takes: &[(T::Double as _, Required), (T::Double as _, Required)], gives: T::SequenceOfElement as _ }]) },
         Member { name: "styleSheets", flags: flag::SAME_OBJECT, what: Attribute(&[(T::StyleSheetList as _, Required)], Never, None) },
         Member { name: "adoptedStyleSheets", flags: 0, what: Attribute(&[(T::ObservableOfCSSStyleSheet as _, Required)], Yes, None) },
         Member { name: "customElementRegistry", flags: 0, what: Attribute(&[(T::CustomElementRegistryOrNull as _, Required)], Never, None) },

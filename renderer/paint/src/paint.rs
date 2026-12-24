@@ -8,25 +8,23 @@ use crate::border;
 use crate::corners::Rounded;
 use crate::decoration;
 use crate::glyphs;
-use crate::order::{Atomic, Clip, Contents, Context, Found, Lines, Positioned, Space, Unit, Walk};
-use crate::style::{color, is, is_visible, opacity, unpainted};
+use crate::style::{color, unpainted};
 use raster::list::{self, Item, List, Paint, Shape};
 use raster::matrix::Matrix;
 use raster::path::{Rect, Rule};
 use renderer_base::Work;
 use renderer_css::style::Style;
-use renderer_css::transform;
-use renderer_dom::{Node, Tree};
+use renderer_dom::Node;
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
-use renderer_layout::fragment::{Away, Line, Parts, Piece, Point, Shows};
+use renderer_layout::fragment::{Line, Point, Shows};
 use renderer_layout::lines::Faces;
-use renderer_layout::place::{Laid, Within};
+use renderer_layout::order::{Clip, Eye, Found, Order, PieceOf, Space, Unit};
+use renderer_layout::place::Laid;
+use renderer_layout::stacking::{is, is_visible, opacity};
 use renderer_layout::tree::{Content, Item as OfText};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::BTreeSet;
-use std::ops::Range;
-use std::rc::Rc;
 use std::task::Poll;
 
 /// The space and the clip that an item is painted in.
@@ -49,27 +47,25 @@ pub struct Painted {
     pub gaps: BTreeSet<&'static str>,
 }
 
-/// What is to be painted next, one box or one piece of a line at a time.
-enum Task {
-    Walk(Box<Walk>),
-    /// The blocks of a group from the one to before the other.
-    Blocks(Rc<Context>, u32, Range<usize>),
-    Floats(Rc<Context>, u32, usize),
-    /// Of a group the box with lines, the line and the piece.
-    Lines(Rc<Context>, u32, [usize; 3]),
-    Positioned(Rc<Context>, Range<usize>),
+pub struct Painter {
+    order: Order,
+    drawing: Drawing,
 }
 
-pub struct Painter {
+#[derive(Default)]
+struct Drawing {
     painted: Painted,
-    found: Found,
-    /// The next one last.
-    tasks: Vec<Task>,
     /// Whether the page's own background was painted, and whose it was.
     canvas: Option<Option<Ref<Node>>>,
     /// What each group of the list has.
     held: Vec<Held>,
     has_text: bool,
+}
+
+/// What draws with the page's faces.
+struct Hand<'a> {
+    drawing: &'a mut Drawing,
+    faces: &'a mut FaceTable,
 }
 
 /// What a group has, and where it began.
@@ -103,59 +99,34 @@ fn background(style: &Style) -> Option<[u8; 4]> {
 
 impl Painter {
     pub fn new(page: Page<'_>) -> Painter {
-        let boxes = page.laid.boxes;
-        let mut root = boxes.root.map(|of| Unit {
-            of,
-            fragment: page.laid.run.fragment(),
-            shown: boxes.first_shown,
-            at: page.laid.run.corner(
-                page.laid.contents,
-                page.laid.layouter.get(page.laid.run.fragment()),
-            ),
-            clip: None,
-            decoration: None,
-            space: Space::default(),
-            within: Within::default(),
-        });
-        let mut found = Found::default();
-        if let Some(root) = &mut root {
-            let laid = page.laid;
-            let document = laid.mem.get(root.shown(laid).of).owner();
-            let origin = |away: &Away| laid.window(away, document);
-            root.within = laid.outside(document);
-            let place = (None, root.within);
-            found.hold(laid, root.shown, &laid.run.away, origin, place);
-        }
         Painter {
-            painted: Painted::default(),
-            found,
-            tasks: root
-                .map(|root| Task::Walk(Box::new(Walk::new(root))))
-                .into_iter()
-                .collect(),
-            canvas: None,
-            held: Vec::new(),
-            has_text: false,
+            order: Order::new(page.laid),
+            drawing: Drawing::default(),
         }
     }
 
-    /// Goes on. Ready with the picture's list once all is painted.
+    /// Goes on. Ready with the page's list once all is painted.
     pub fn step(
         &mut self,
         page: Page<'_>,
         faces: &mut FaceTable,
         work: &mut Work,
     ) -> Poll<Painted> {
-        if self.canvas.is_none() {
-            self.canvas = Some(self.paint_canvas(page));
+        let Painter { order, drawing } = self;
+        if drawing.canvas.is_none() {
+            drawing.canvas = Some(drawing.paint_canvas(page));
         }
-        while let Some(task) = self.tasks.pop() {
+        loop {
             if work.is_done() {
-                self.tasks.push(task);
                 return Poll::Pending;
             }
-            work.charge(1);
-            self.go(page.laid, task, faces, work);
+            let hand = &mut Hand {
+                drawing: &mut *drawing,
+                faces: &mut *faces,
+            };
+            if !order.step(page.laid, hand, work) {
+                break;
+            }
         }
         let clip = |clip: &Clip| {
             let (own, size) = (clip.of.style(page.laid), clip.of.fragment(page.laid).size);
@@ -171,99 +142,45 @@ impl Painter {
                 shape: outer.inside(own.border.map(LayoutUnit::float)).shape(),
             }
         };
-        self.fold();
-        self.painted.list.clips = self.found.clips.iter().map(clip).collect();
-        Poll::Ready(std::mem::take(&mut self.painted))
+        drawing.fold();
+        let painted = &mut drawing.painted;
+        painted.list.clips = order.found.clips.iter().map(clip).collect();
+        let transforms = order.found.transforms.iter().map(|of| {
+            let [x, y, shift] = of.map.0.map(|column| column.map(|side| side as f32));
+            if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
+                painted.gaps.insert("a transform with a perspective");
+            }
+            let matrix = Matrix {
+                a: x[0],
+                b: x[1],
+                c: y[0],
+                d: y[1],
+                e: shift[0],
+                f: shift[1],
+            };
+            let parent = of.parent;
+            list::Transform { parent, matrix }
+        });
+        painted.list.transforms = transforms.collect();
+        Poll::Ready(std::mem::take(&mut drawing.painted))
+    }
+}
+
+impl Eye for Hand<'_> {
+    fn enter(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) -> Option<Unit> {
+        self.drawing.enter(laid, unit)
     }
 
-    fn go(&mut self, laid: Laid<'_>, task: Task, faces: &mut FaceTable, work: &mut Work) {
-        match task {
-            Task::Walk(mut walk) => match walk.step(laid, &mut self.found) {
-                None => self.tasks.push(Task::Walk(walk)),
-                Some(context) => self.begin(context.into()),
-            },
-            Task::Blocks(context, group, mut range) => {
-                let Some(block) = range.next() else {
-                    return;
-                };
-                let unit = context.groups[group as usize].blocks[block];
-                self.tasks.push(Task::Blocks(context, group, range));
-                self.paint_block(laid, unit);
-            }
-            Task::Floats(context, group, float) => {
-                let floats = &context.groups[group as usize].floats;
-                if let Some(of) = floats.get(float).copied() {
-                    self.tasks
-                        .push(Task::Floats(context.clone(), group, float + 1));
-                    self.group(context, of);
-                }
-            }
-            Task::Positioned(context, mut range) => {
-                let Some(next) = range.next() else {
-                    return;
-                };
-                let (_, of) = context.positioned[next];
-                self.tasks.push(Task::Positioned(context.clone(), range));
-                match of {
-                    Positioned::Group(group) => self.group(context, group),
-                    Positioned::Context(unit) => {
-                        let Some(unit) = self.enter(laid, unit) else {
-                            return;
-                        };
-                        self.tasks.push(Task::Walk(Box::new(Walk::new(unit))));
-                    }
-                }
-            }
-            Task::Lines(context, group, [lines, line, piece]) => {
-                let own = match context.groups[group as usize].contents.get(lines) {
-                    None => return,
-                    Some(Contents::Lines(own)) => own,
-                    Some(Contents::Item(item)) => {
-                        let item = *item;
-                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
-                        self.tasks.push(next);
-                        return self.group(context, item);
-                    }
-                };
-                let Parts::Lines(all) = &own.unit.fragment(laid).parts else {
-                    unreachable!("a box with a text has lines");
-                };
-                let next = match all.get(line) {
-                    None => [lines + 1, 0, 0],
-                    Some(of) if piece >= of.pieces.len() => [lines, line + 1, 0],
-                    Some(_) => [lines, line, piece + 1],
-                };
-                self.tasks.push(Task::Lines(context.clone(), group, next));
-                let Some(of) = all.get(line).and_then(|line| line.pieces.get(piece)) else {
-                    return;
-                };
-                if let Shows::Box(_) | Shows::Away = of.shows {
-                    let atomic = own.atomics.iter().find(|(item, _)| *item == of.item);
-                    match atomic.expect("a box in a line was walked over").1 {
-                        Atomic::Group(group) => self.group(context, group),
-                        Atomic::Elsewhere => {}
-                    }
-                    return;
-                }
-                self.paint_piece(laid, own, all, line, of, faces, work);
-            }
-        }
+    fn block(&mut self, laid: Laid<'_>, _: &Found, unit: Unit) {
+        self.drawing.paint_block(laid, unit);
     }
 
-    /// Appendix E.2: the context's own box, what is below it, its blocks, floats and lines, and what is above.
-    fn begin(&mut self, context: Rc<Context>) {
-        let below = context.positioned.partition_point(|(level, _)| *level < 0);
-        let (blocks, all) = (context.groups[0].blocks.len(), context.positioned.len());
-        self.tasks.extend([
-            Task::Positioned(context.clone(), below..all),
-            Task::Lines(context.clone(), 0, [0; 3]),
-            Task::Floats(context.clone(), 0, 0),
-            Task::Blocks(context.clone(), 0, 1..blocks),
-            Task::Positioned(context.clone(), 0..below),
-            Task::Blocks(context, 0, 0..1),
-        ]);
+    fn piece(&mut self, laid: Laid<'_>, found: &Found, of: PieceOf<'_>, work: &mut Work) {
+        self.drawing.paint_piece(laid, found, of, self.faces, work);
     }
+}
 
+impl Drawing {
     /// The space that a stacking context is painted in: css-transforms-2 §3, and css-color-4 §12 Transparency. None for one that shows
     /// nothing.
     fn enter(&mut self, laid: Laid<'_>, unit: Unit) -> Option<Unit> {
@@ -275,32 +192,13 @@ impl Painter {
             return None;
         }
         let mut space = unit.space;
-        let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
-        let list = &mut self.painted.list;
-        if let Some(own) = transform::of(style, size) {
-            let own = own.flat().at(unit.at.map(LayoutUnit::pixels));
-            let [x, y, shift] = own.0.map(|column| column.map(|side| side as f32));
-            if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
-                self.painted.gaps.insert("a transform with a perspective");
-            }
-            let matrix = Matrix {
-                a: x[0],
-                b: x[1],
-                c: y[0],
-                d: y[1],
-                e: shift[0],
-                f: shift[1],
-            };
-            let parent = space.transform;
-            list.transforms.push(list::Transform { parent, matrix });
-            space.transform = Some(list.transforms.len() as u32 - 1);
-        }
         let opacity = opacity(style) as f32;
         if opacity <= 0.0 {
             return None;
         }
         if opacity < 1.0 {
             let parent = space.group;
+            let list = &mut self.painted.list;
             list.groups.push(list::Group {
                 parent,
                 opacity,
@@ -312,15 +210,6 @@ impl Painter {
             self.holds(parent, Has::More);
         }
         Some(Unit { space, ..unit })
-    }
-
-    fn group(&mut self, context: Rc<Context>, group: u32) {
-        let blocks = context.groups[group as usize].blocks.len();
-        self.tasks.extend([
-            Task::Lines(context.clone(), group, [0; 3]),
-            Task::Floats(context.clone(), group, 0),
-            Task::Blocks(context, group, 0..blocks),
-        ]);
     }
 
     fn put(&mut self, place: In, shape: Shape, color: [u8; 4]) {
@@ -437,20 +326,20 @@ impl Painter {
         }
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a piece is of a line, of a box, of a page"
-    )]
     fn paint_piece(
         &mut self,
         laid: Laid<'_>,
-        own: &Lines,
-        lines: &[Line],
-        line: usize,
-        piece: &Piece,
+        found: &Found,
+        of: PieceOf<'_>,
         faces: &mut FaceTable,
         work: &mut Work,
     ) {
+        let PieceOf {
+            own,
+            lines,
+            line,
+            piece,
+        } = of;
         let unit = own.unit;
         let place_in = (unit.space, unit.clip);
         let kids = &unit.shown(laid).kids;
@@ -476,7 +365,7 @@ impl Painter {
                 let mut decoration = decoration.unwrap_or(unit.decoration);
                 let (mut under, mut over) = (Vec::new(), Vec::new());
                 while let Some(of) = decoration {
-                    let of = self.found.decorations[of as usize];
+                    let of = found.decorations[of as usize];
                     let own = laid.boxes.shown(of.shown).style.as_deref();
                     let own = own.expect("a box with a decoration has a style");
                     let along = decoration::Along {

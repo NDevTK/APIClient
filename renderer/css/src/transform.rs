@@ -270,6 +270,22 @@ impl Flat {
             .after(&Flat::shift([-x, -y]))
     }
 
+    /// The map back, or none where the plane is seen from its side.
+    pub fn inverse(&self) -> Option<Flat> {
+        let m = |row: usize, column: usize| self.0[column % 3][row % 3];
+        // Of the cofactors, whose signs come with the turn of the rows and the columns.
+        let minor = |row: usize, column: usize| {
+            m(row + 1, column + 1) * m(row + 2, column + 2)
+                - m(row + 1, column + 2) * m(row + 2, column + 1)
+        };
+        let whole: f64 = (0..3).map(|column| m(0, column) * minor(0, column)).sum();
+        let is_plane = whole != 0.0 && whole.is_finite();
+        is_plane.then(|| {
+            let of = |row: usize, column: usize| minor(column, row) / whole;
+            Flat([0, 1, 2].map(|column: usize| [0, 1, 2].map(|row: usize| of(row, column))))
+        })
+    }
+
     pub fn point(&self, [x, y]: [f64; 2]) -> [f64; 2] {
         let of = |row: usize| self.0[0][row] * x + self.0[1][row] * y + self.0[2][row];
         let by = of(2);

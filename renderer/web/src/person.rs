@@ -155,6 +155,8 @@ pub fn click(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN + 1;
     /// Whether the click is off.
     const IS_OFF: usize = OWN + 2;
+    /// Where the pointer is in the window.
+    const POINT: usize = OWN + 3;
     const SHOWN: i32 = 1;
     const KEYS: i32 = 2;
     const TAB: i32 = 3;
@@ -169,18 +171,22 @@ pub fn click(s: &mut Step<'_, '_>) -> Next {
     let dispatch = web(store).dispatch;
     let nobody = |s: &mut Step<'_, '_>, r| {
         s.set(AT, Value::object(r));
+        s.set(POINT, Value::int(0));
+        s.set(POINT + 1, Value::int(0));
         tell(s, None, GOT, POINTER)
     };
     match s.stage() {
         0 => match need!(view::struck(s, r)) {
-            Struck::On(at) | Struck::Off(at) => {
+            Struck::On(at, _) | Struck::Off(at) => {
                 s.run(web(store).show, [Value::object(at)], GOT, SHOWN)
             }
             Struck::Nowhere => s.to(KEYS),
         },
         SHOWN => match need!(view::struck(s, r)) {
-            Struck::On(at) => {
+            Struck::On(at, point) => {
                 s.set(AT, Value::object(at));
+                s.set(POINT, Value::number(point[0]));
+                s.set(POINT + 1, Value::number(point[1]));
                 tell(s, Some(By::Pointer), GOT, POINTER)
             }
             Struck::Off(_) | Struck::Nowhere => s.to(KEYS),
@@ -227,7 +233,11 @@ pub fn click(s: &mut Step<'_, '_>) -> Next {
                 ("pointerType", mouse),
                 ("isPrimary", Value::TRUE),
             ];
-            let mut given = vec![("detail", Value::int(1))];
+            let mut given = vec![
+                ("detail", Value::int(1)),
+                ("clientX", s.at(POINT)),
+                ("clientY", s.at(POINT + 1)),
+            ];
             if *home == Home::PointerEvent {
                 given.extend(of_pointer);
             }

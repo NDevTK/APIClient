@@ -173,3 +173,9 @@ interface DeprecatedStorageQuota {
   undefined queryUsageAndQuota(StorageUsageCallback success, optional StorageQuotaCallback failure);
   undefined requestQuota(unsigned long long bytes, optional StorageQuotaCallback success, optional StorageQuotaCallback failure);
 };
+
+// cssom-view-1 §5: Chrome 159 has them on a shadow root too, which sees what is in it.
+partial interface ShadowRoot {
+  Element? elementFromPoint(double x, double y);
+  sequence<Element> elementsFromPoint(double x, double y);
+};
