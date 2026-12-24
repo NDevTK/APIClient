@@ -34,17 +34,20 @@ typedef struct JournalEntry {
 } JournalEntry;
 
 typedef struct JournalRow JournalRow;
-/* `foreign`: another build's run recorded the entries, so a replay finds one by what it says and not by where the
-   recording stood (engine.c's refusal_answer). */
+/* `foreign`: another build's run recorded the path, or one on another baseline, so a replay finds an entry by what it
+   says and not by where the recording stood (engine.c's refusal_answer), and may leave the path (flow_resume_leave).
+   `left`: the path, or one it was forked from, did, so it may be one another member stands on. */
 typedef struct Journal {
     JournalRow *newest[JOURNAL_KINDS];
-    bool foreign;
+    bool foreign, left;
 } Journal;
 
 void journal_push(Journal *j, JournalKind k, JournalEntry e);
 /* `dst` names `src`'s entries of kind `k` in place of its own; of every kind. */
 void journal_share_kind(Journal *dst, const Journal *src, JournalKind k);
 void journal_share(Journal *dst, const Journal *src);
+/* Leaves out the entries of kind `k` whose name is past `last`, which a path that left its recording never meets. */
+void journal_cut(Journal *j, JournalKind k, uint64_t last);
 /* Gives every entry back and leaves an empty journal. */
 void journal_release(Journal *j);
 

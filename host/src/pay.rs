@@ -25,6 +25,7 @@ use crate::fetch::{
 };
 use crate::navigation_controller::Source;
 use crate::poc_page::ATTACKER_SITE;
+use crate::random_key::PageSecret;
 use crate::registry::{InstanceId, Registry};
 use crate::requests::Owed;
 
@@ -75,6 +76,8 @@ pub struct SeedDocument {
     pub outside: bool,
     /// The run of a chain across pages it is loaded for (apiclient_zone::state_chain).
     pub chain: Option<Proposal>,
+    /// What every random value of the page is drawn from, one for each load.
+    pub secret: PageSecret,
 }
 
 /// The root document's name, `d1`, the first of the session's document names: the solving instance's.
@@ -224,6 +227,7 @@ pub fn loaded_document(
         record: doc_record,
         outside: false,
         chain: None,
+        secret: PageSecret::draw(),
     })
 }
 

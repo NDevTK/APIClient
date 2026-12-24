@@ -2965,6 +2965,45 @@ static void flow_resume_reach(Flow *f) {
     flow_resume_meet(f, f->pc.framed_work);
 }
 
+void flow_resume_leave(void) {
+    Flow *f = g_running;
+    FlowPathCounters at;
+    int in, sx[SX_N];
+
+    DCHECK(f != NULL, "a replay left its recorded path with no flow running");
+    if (!f->resume_armed || engine_path_coord(f) >= f->resume_pc.path_work) return;
+    if (!f->journal.foreign)
+        DFAILF("a rebuilt member left its recorded path at path work %lld, below its parked coordinate %lld: an input of "
+               "its path was answered otherwise than in the recording (engine_provide's residual names the inputs a path "
+               "keeps no record of). Build: that input answered from the recipe at the replay's park",
+               (long long)engine_path_coord(f), (long long)f->resume_pc.path_work);
+    at = f->pc;
+    at.forced_at = f->resume_pc.forced_at;
+    at.pinned_at = f->resume_pc.pinned_at;
+    at.driven_at = f->resume_pc.driven_at;
+    /* The coordinate is read by the member's keys, which are taken off the order while it changes. */
+    if ((in = f->ix_in) != 0) flow_ix_remove(f);
+    for (int k = 0; k < SX_N; k++)
+        if ((sx[k] = f->sx_in[k]) != 0) flow_sx_remove(f, k);
+    f->resume_pc = at;
+    if (!f->resume_met) {
+        f->resume_met = 1;
+        g_resume_left++;
+        if (f->resume_moot) { f->resume_moot = 0; g_resume_moot--; }
+    }
+    f->journal.left = true;
+    /* What the recording was answered past here answers nothing this path asks. */
+    f->trail = reply_trail_cut(f->trail, f->park_slots);
+    journal_cut(&f->journal, JOURNAL_REFUSAL, (uint64_t)f->park_slots);
+    /* Its birth lay on the recorded path too. */
+    if (f->born_work > at.path_work) f->born_work = at.path_work;
+    if (f->born_replies > at.replies_taken) f->born_replies = at.replies_taken;
+    if (in) flow_ix_insert(f);
+    for (int k = 0; k < SX_N; k++)
+        if (sx[k]) flow_sx_insert(f, k);
+    frontier_rank_changed();
+}
+
 void flow_stand_at(Flow *f, int kind, uint64_t key, int64_t coord, int64_t path, uint32_t births) {
     DCHECK(f != NULL && f->family != NULL && f->at != NULL &&
                kind >= FLOW_SITE_CODE && kind <= FLOW_SITE_COMPILE,

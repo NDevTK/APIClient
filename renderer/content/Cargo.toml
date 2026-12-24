@@ -1,0 +1,13 @@
+# What a content names (docs/renderer-design.md section 1): names and compiled code, written once and read by every world.
+[package]
+name = "renderer-content"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true
+renderer-heap.workspace = true

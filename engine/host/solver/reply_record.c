@@ -391,6 +391,24 @@ ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, 
     return row;
 }
 
+ReplyTrailRow *reply_trail_cut(ReplyTrailRow *head, int64_t last) {
+    const ReplyTrailRow **row;
+    ReplyTrailRow *cut = NULL;
+    long n = 0, past = 0;
+
+    for (const ReplyTrailRow *r = head; r; r = r->up, n++) past += r->slot > last;
+    if (!past) return head;
+    row = reclaim_malloc((size_t)n * sizeof *row);
+    CHECK(row != NULL, "engine: OOM cutting a reply trail");
+    n = 0;
+    for (const ReplyTrailRow *r = head; r; r = r->up) row[n++] = r;
+    while (n-- > 0)
+        if (row[n]->slot <= last) cut = reply_trail_push(cut, row[n]->slot, row[n]->id, row[n]->clock, row[n]->due);
+    free(row);
+    reply_trail_release(head);
+    return cut;
+}
+
 ReplyTrailRow *reply_trail_share(ReplyTrailRow *head) {
     if (head) head->refs++;
     return head;

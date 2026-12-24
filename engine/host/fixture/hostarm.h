@@ -5,7 +5,7 @@
    present is priced (solver/flow.c's FLOW_PRICED_WORK) and throws from a microtask. The example's world runs a second
    program, so it stands at that program's entry, and throws from a timer its animation frame callback (HTML §8.1.7.3
    update the rendering step 14) queues, so its throw follows the rendering task's paint (step 22). The paint is host
-   work with no page frame standing; it serves no code site, so the example's world keeps the thread through it and
+   work with no page frame standing, and the whole of it less than the price; it serves no code site, so the example's world keeps the thread through it and
    throws first. One of test_forced.c's exploring documents (TF_DOCS); it ends with TF_CANVAS_INK, which test_forced.c
    defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_HOSTARM_H
@@ -18,7 +18,7 @@ static const char HTML_HOSTARM[] =
     "<!doctype html><html><body>"
     "<script>"
     "document.body.insertAdjacentHTML('beforeend',"
-    " '<div><p>haRow <b>one</b> two <i>three</i> four</p><p>five six seven eight</p></div>'.repeat(3000));"
+    " '<div><p>haRow <b>one</b> two <i>three</i> four</p><p>five six seven eight</p></div>'.repeat(1000));"
     "var haW = location.hash !== '#ha' ? 'haOWN' : localStorage.getItem('haTok') !== null ? 'haLS' : 'haOBS';"
     "fetch('/api/haarm?w=' + haW);"
     "if (haW === 'haOWN') setTimeout(function () { throw new Error('haBOOMhaOWN'); }, 0);"

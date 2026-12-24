@@ -32,6 +32,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/crypto/random_source.h"
 #include "core/encoding/encoding.h"
 #include "core/file/blob.h"
 #include "core/html/form_data.h"
@@ -535,11 +536,8 @@ static char *fd_escape_field(int enc, const char *s, size_t n, size_t *out_n)
  * THE PARTS ARE PREPARED BEFORE THE BOUNDARY IS CHOSEN, because §4.10.22.8's escape changes the bytes the
  * boundary must not occur in: a name is scanned in the form it is WRITTEN in, never in the form it arrived in.
  *
- * THE BOUNDARY MUST NOT OCCUR IN ANY PART, or the receiver splits the body in the wrong place. It is chosen by
- * SCANNING the parts rather than by drawing a random number: this engine is deterministic on purpose — a
- * time-travel resume must produce the byte-identical body — and a random boundary would make the same flow
- * serialise differently on every run. A counter that stops at the first candidate no part contains is both
- * deterministic AND correct, which a random string only ever is with high probability. */
+ * The boundary is drawn as Chromium draws it (fd_boundary) and drawn again while a part holds it, or the receiver would
+ * split the body in the wrong place. */
 typedef struct {
     char       *name;     size_t nlen;    /* §4.10.22.8-escaped */
     char       *fname;    size_t fnlen;   /* §4.10.22.8-escaped, NULL when the entry is not a File */
@@ -555,6 +553,22 @@ static void fd_parts_free(FdPart *p, int n)
     free(p);
 }
 
+/* Chromium's FormDataEncoder::GenerateUniqueBoundaryString: `----WebKitFormBoundary` and 16 characters, each six random
+   bits as a letter or a digit ("A" and "B" stand at the last two values too). */
+static void fd_boundary(char out[FORM_DATA_BOUNDARY_MAX])
+{
+    static const char HEAD[] = "----WebKitFormBoundary";
+    static const char SIX_BITS[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789AB";
+    uint8_t b[16];
+    size_t n = sizeof HEAD - 1;
+
+    _Static_assert(sizeof HEAD + sizeof b <= FORM_DATA_BOUNDARY_MAX, "a boundary outgrew FORM_DATA_BOUNDARY_MAX");
+    random_source_draw(CONCOLIC_ENV_CALL_FORM_BOUNDARY, b, sizeof b);
+    memcpy(out, HEAD, n);
+    for (size_t i = 0; i < sizeof b; i++) out[n++] = SIX_BITS[b[i] & 63];
+    out[n] = 0;
+}
+
 char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, int enc, char *boundary, size_t *out_n)
 {
     FormDataObj *d = JS_GetOpaque(fd, g_fd_class);
@@ -563,7 +577,6 @@ char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, int enc, ch
     char *out;
     FdPart *parts;
     int i;
-    unsigned attempt;
 
     DCHECK(d != NULL, "the multipart serializer was handed something that is not a FormData");
     l = d->list;
@@ -605,10 +618,11 @@ char *form_data_serialize_multipart(JSContext *ctx, JSValueConst fd, int enc, ch
         }
     }
 
-    for (attempt = 0; ; attempt++) {
+    for (;;) {
         size_t blen;
         int clash = 0;
-        snprintf(boundary, FORM_DATA_BOUNDARY_MAX, "----APIClientFormBoundary%u", attempt);
+
+        fd_boundary(boundary);
         blen = strlen(boundary);
         for (i = 0; i < l->n; i++) {
             if (memmem(parts[i].name, parts[i].nlen, boundary, blen) ||
