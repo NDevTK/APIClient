@@ -43,7 +43,7 @@ impl Renderer {
             .chain(args.iter().copied())
             .collect();
         let child = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role: Role::Renderer,
             program,
             args: &args,
             env: &[],

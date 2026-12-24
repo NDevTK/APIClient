@@ -172,7 +172,7 @@ pub(super) fn filter(role: Role) -> Filter {
         Role::Network => network_filter(),
         // The chrome process is an engine instance over the chrome's own document, so it makes the engine's
         // calls and no other.
-        Role::Engine | Role::Chrome => engine_filter(),
+        Role::Engine | Role::Chrome | Role::Renderer => engine_filter(),
     }
 }
 

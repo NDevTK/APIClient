@@ -101,7 +101,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
 }
 
 fn main() {
-    let mut locked = lockdown(Role::Engine, &[]);
+    let mut locked = lockdown(Role::Renderer, &[]);
     assert!(CHANNEL.set(locked.channel()).is_ok(), "it is set once");
     std::panic::set_hook(Box::new(crashed));
     let (to, from) = channel();
