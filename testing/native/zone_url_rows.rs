@@ -1,4 +1,4 @@
-//! The row driver for testing/url_rows.mjs over the zone's URL parser (rust-url), in the protocol
+//! The row driver for testing/url_rows.mjs over the zone's URL parser (url/), in the protocol
 //! the engine's `--url-rows` (engine/host/test_forced.c) answers: a line is `<input hex>\t<base hex or ->`, and the answer is
 //! `failure`, or `<href hex>\t<search hex>\t<hash hex>`, search and hash as URL §6.1's getters return them.
 
@@ -34,14 +34,13 @@ fn main() {
             .split_once('\t')
             .expect("zone_url_rows: a row is <input>\\t<base>");
         let input = unhex(input);
-        // URL §4.4 URL parsing: the basic URL parser with a base, which rust-url spells as a join onto the base.
         let parsed = match base {
-            "-" => Url::parse(&input),
-            b => Url::parse(&unhex(b)).and_then(|base| base.join(&input)),
+            "-" => Url::parse(&input, None),
+            b => Url::parse(&unhex(b), None).and_then(|base| Url::parse(&input, Some(&base))),
         };
         let answer = match parsed {
-            Err(_) => String::from("failure"),
-            Ok(u) => format!(
+            None => String::from("failure"),
+            Some(u) => format!(
                 "{}\t{}\t{}",
                 hex(u.as_str()),
                 hex(&getter('?', u.query())),

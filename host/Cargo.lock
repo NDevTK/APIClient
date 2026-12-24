@@ -161,7 +161,7 @@ name = "apiclient-images"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -221,6 +221,7 @@ dependencies = [
  "public_suffix",
  "rand_core",
  "serde_json",
+ "url",
  "windows-sys 0.61.2",
  "yoke",
 ]
@@ -1065,15 +1066,6 @@ name = "foreign-types-shared"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
-
-[[package]]
-name = "form_urlencoded"
-version = "1.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
-dependencies = [
- "percent-encoding",
-]
 
 [[package]]
 name = "futures"
@@ -2273,10 +2265,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "renderer-unicode"
-version = "0.0.0"
-
-[[package]]
 name = "rfc6979"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2751,6 +2739,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "unicode"
+version = "0.0.0"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2774,14 +2766,9 @@ dependencies = [
 
 [[package]]
 name = "url"
-version = "2.5.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff67a8a4397373c3ef660812acab3268222035010ab8680ec4215f38ba3d0eed"
+version = "0.0.0"
 dependencies = [
- "form_urlencoded",
- "idna",
- "percent-encoding",
- "serde",
+ "unicode",
 ]
 
 [[package]]

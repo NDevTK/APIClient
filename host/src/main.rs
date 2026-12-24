@@ -111,8 +111,8 @@ pub fn secure_context(url: &str) -> bool {
 
 fn site_of(url: &str) -> String {
     fetch::site_of_url(
-        &Url::parse(url)
-            .unwrap_or_else(|e| panic!("a seated document's URL {url:?} is not a URL: {e}")),
+        &Url::parse(url, None)
+            .unwrap_or_else(|| panic!("a seated document's URL {url:?} is not a URL")),
     )
 }
 

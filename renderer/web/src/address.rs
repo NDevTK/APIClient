@@ -12,7 +12,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, Step};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_url::Url;
+use url::Url;
 
 /// The place of the page's whole address among the sources of a window.
 const HREF: usize = 1;
@@ -31,7 +31,7 @@ fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
 /// one. The diff that keeps it with the number of the document's changes ends that; until then a page whose base element stands
 /// behind a million nodes takes a long step for each.
 fn base(store: &Store, mem: &Mem, document: Ref<Node>) -> (Option<Url>, bool) {
-    let own = Url::parse(&of_document(store, mem, document), None);
+    let own = Url::parse(&of_document(store, mem, document).to_string(), None);
     if !node::has_bases(mem, document) {
         return (own, false);
     }
@@ -43,11 +43,11 @@ fn base(store: &Store, mem: &Mem, document: Ref<Node>) -> (Option<Url>, bool) {
             let href = attributes::get(mem, at, QName::plain(store.name("href")));
             let Some(href) = href else { continue };
             // "Set the frozen base URL". Of a base that is no address Chrome 159 makes about:blank, the standard the document's own.
-            let found = Url::parse(&text::whole(store, mem, href), own.as_ref());
+            let found = Url::parse(&text::whole(store, mem, href).to_string(), own.as_ref());
             return match found {
                 Some(url) if matches!(url.scheme(), "data" | "javascript") => (own, false),
                 Some(url) => (Some(url), true),
-                None => (Url::parse(&Text::from("about:blank"), None), true),
+                None => (Url::parse("about:blank", None), true),
             };
         }
     }
@@ -85,11 +85,11 @@ fn resolve_with(
     given: Value,
 ) -> Resolved {
     let store: &Store = interpreter.store;
-    let text = text::whole(store, mem, given);
+    let text = text::whole(store, mem, given).to_string();
     let Some(url) = Url::parse(&text, base) else {
         return Resolved::Bad;
     };
-    let (url, text) = (url.href(), text.to_string());
+    let url = url.as_str();
     if url == text {
         return Resolved::Is(given);
     }
@@ -104,7 +104,7 @@ fn resolve_with(
             .missed
             .push("an address that an unknown changes the form of");
     }
-    Resolved::Is(Value::name(store.name(&url).0))
+    Resolved::Is(Value::name(store.name(url).0))
 }
 
 /// HTML §4.2.3 The base element.
@@ -115,7 +115,7 @@ fn of_base(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (this, name) = (call.this_node(), QName::plain(call.store().name("href")));
     let given = attributes::get(call.mem, this, name).unwrap_or(Value::name(Name::EMPTY.0));
     let own = of_document(call.interpreter.store, call.mem, call.mem.get(this).owner());
-    let own = Url::parse(&own, None);
+    let own = Url::parse(&own.to_string(), None);
     let found = resolve_with(call.interpreter, call.mem, own.as_ref(), given);
     Ok(match found {
         Resolved::Is(url) => url,
@@ -142,6 +142,6 @@ pub fn base_uri(s: &mut Step<'_, '_>) -> Next {
     if !is_given && document == window::document(s.interpreter, s.mem) {
         return window::read::<HREF>(s);
     }
-    let base = base.map_or("about:blank".to_owned(), |base| base.href());
-    Next::Return(Value::name(store.name(&base).0))
+    let base = base.as_ref().map_or("about:blank", Url::as_str);
+    Next::Return(Value::name(store.name(base).0))
 }

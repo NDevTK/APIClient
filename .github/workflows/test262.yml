@@ -32,7 +32,7 @@ jobs:
         shell: bash
         run: |
           bash testing/ci/once_a_day.sh test262-renderer.md renderer/base renderer/compile renderer/content renderer/heap \
-            renderer/js renderer/regexp renderer/unicode "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
+            renderer/js renderer/regexp unicode "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
       - name: Revision
         if: steps.ask.outputs.run == 'true'
         shell: bash

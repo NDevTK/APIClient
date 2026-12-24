@@ -904,7 +904,10 @@ impl Zone {
     /// The gating signals of `f` whose value the table does not permit at its URL's origin, in registry order:
     /// what a grant at that origin adds before `f` may leave by a widening, each with the index of the value `f`
     /// holds in its value space.
-    pub fn unpermitted(&self, f: &Facts<'_>) -> Result<Vec<(Signal, usize)>, url::ParseError> {
+    pub fn unpermitted(
+        &self,
+        f: &Facts<'_>,
+    ) -> Result<Vec<(Signal, usize)>, crate::egress_url::NoAddress> {
         let url = EgressUrl::read(f.url)?;
         let v = self.signal_vector(f, &url);
         let missing = Zone::unpermitted_in(self.row_of(&url.origin), &v);
@@ -938,7 +941,7 @@ impl Zone {
     /// The firing decision for one request: who answers it, and whether it is admitted. The address is the
     /// untrusted engine's statement, so one this zone's URL parser refuses is refused here, with the parser's
     /// error, and the caller answers the request with a network error: the request does not leave.
-    pub fn decide(&self, f: &Facts<'_>) -> Result<Decision, url::ParseError> {
+    pub fn decide(&self, f: &Facts<'_>) -> Result<Decision, crate::egress_url::NoAddress> {
         let url = EgressUrl::read(f.url)?;
         let vector = self.signal_vector(f, &url);
         let answerer = self.answerer(&vector);
@@ -1002,7 +1005,7 @@ impl Zone {
         target_origin: &str,
         marks: Marks,
         doc: DocRecord,
-    ) -> Result<Decision, url::ParseError> {
+    ) -> Result<Decision, crate::egress_url::NoAddress> {
         // It carries no address, so its URL is the receiving document's origin; an opaque origin, which no widening
         // can name, is asked as about:blank's.
         let url = if target_origin.contains("://") {

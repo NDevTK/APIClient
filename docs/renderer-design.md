@@ -492,7 +492,7 @@ step that ends its reason, and is not carried over as it is:
 | `session.rs`, one file of 9,000 lines: step an instance, then pull its lines, requests and notices | the engine answers calls | one handler for each kind of message, in the file of its family |
 | `notice.rs`, `pay.rs`, `requests.rs`, `xhr_send.rs`, `environment.rs`, the zone's `pending.rs`, `operation.rs`: text forms read line by line | text was what a C ABI could carry | typed messages, checked where they are read |
 | the zone's `*_row.rs`, `shape.rs`, `result_delta.rs`: JSON of records and labels with unknowns in braces, parsed back | the result was a document printed to a stream | records as types: a text and its unknowns are runs, never a spelling |
-| Three parsers of addresses: the `url` library in the zone, the port of Chrome's in the network stack, `renderer/url` | each part brought its own | one crate, `url/` at the top, beside `cookies/` and `messages/`. An address is judged as it is sent: two parsers that differ are a way past the egress decision |
+| Two parsers of addresses: `url/`, which the zone, the host and the renderer read them with, and the port of Chrome's in the network stack | each part brought its own | `url/` alone. An address is judged as it is sent: two parsers that differ are a way past the egress decision, and until then testing/native/url_parsers_agree.rs holds them together |
 | `serde_json`, `sfv`, `base64`, `sha2` in the host | convenience | gone with the text forms, or our own where a header or a proof needs one |
 
 What was designed for the browser and not for that engine stays: the sandbox, the network stack, the egress decision, the registry,

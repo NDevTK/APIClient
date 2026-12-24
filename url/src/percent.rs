@@ -62,7 +62,7 @@ pub fn encode_all(text: &str, set: EncodeSet, out: &mut String) {
 }
 
 /// The byte that the two digits behind a `%` are, if they are digits.
-fn byte_of(digits: &[u8]) -> Option<u8> {
+pub(crate) fn byte_of(digits: &[u8]) -> Option<u8> {
     let digit = |at: usize| char::from(*digits.get(at)?).to_digit(16);
     Some((digit(0)? << 4 | digit(1)?) as u8)
 }

@@ -1,5 +1,5 @@
 //! What the person's typed address-bar text names, as the zone reads it before acting: the text is input the
-//! chrome process relayed, so it is parsed here with rust-url (URL §4.4 the basic URL parser). Chrome's
+//! chrome process relayed, so it is parsed here (URL §4.4 the basic URL parser). Chrome's
 //! omnibox classifies typed text as an address or a search; this host keeps the address half of that
 //! classification and has no search provider, so text that names no address is refused.
 //!
@@ -9,7 +9,8 @@
 //! host with an optional port and path when its host has a dot, is `localhost`, or is an IP literal, and it is
 //! loaded over https, except loopback, which is loaded over http as Chrome's HTTPS-Upgrades exempt it.
 
-use url::{Host, Url};
+use std::net::IpAddr;
+use url::Url;
 
 /// The zone's reading of one typed text.
 #[derive(Debug, PartialEq, Eq)]
@@ -26,20 +27,16 @@ fn network(u: &Url) -> bool {
 /// Whether `text` names an address before any scheme is given to it: its host has a dot, is `localhost`, or
 /// is an IP literal.
 fn host_like(u: &Url) -> bool {
-    match u.host() {
-        Some(Host::Domain(d)) => d == "localhost" || (d.contains('.') && !d.ends_with('.')),
-        Some(Host::Ipv4(_) | Host::Ipv6(_)) => true,
-        None => false,
-    }
+    let d = u.host_str().unwrap_or("");
+    d == "localhost" || ip(u).is_some() || d.contains('.') && !d.ends_with('.')
 }
 
 fn loopback(u: &Url) -> bool {
-    match u.host() {
-        Some(Host::Domain(d)) => d == "localhost",
-        Some(Host::Ipv4(a)) => a.is_loopback(),
-        Some(Host::Ipv6(a)) => a.is_loopback(),
-        None => false,
-    }
+    u.host_str() == Some("localhost") || ip(u).is_some_and(|a| a.is_loopback())
+}
+
+fn ip(u: &Url) -> Option<IpAddr> {
+    u.host().and_then(|h| h.ip())
 }
 
 pub fn classify(text: &str) -> Typed {
@@ -54,7 +51,7 @@ pub fn classify(text: &str) -> Typed {
     }
     // A scheme is the text's own only when it is followed by `//` or the URL it makes has no host to read
     // the text's start as instead (`localhost:8080` parses with the scheme `localhost`).
-    if let Ok(u) = Url::parse(t) {
+    if let Some(u) = Url::parse(t, None) {
         let schemed = t[u.scheme().len()..].starts_with("://") || !t.contains('.');
         if network(&u) {
             return Typed::Navigate(u);
@@ -66,11 +63,10 @@ pub fn classify(text: &str) -> Typed {
             ));
         }
     }
-    match Url::parse(&format!("https://{t}")) {
-        Ok(mut u) if host_like(&u) => {
+    match Url::parse(&format!("https://{t}"), None) {
+        Some(mut u) if host_like(&u) => {
             if loopback(&u) {
-                u.set_scheme("http")
-                    .expect("http and https are both special schemes");
+                u.set_protocol("http");
             }
             Typed::Navigate(u)
         }

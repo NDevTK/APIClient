@@ -1,15 +1,14 @@
 //! Answers rows of addresses for ../wpt.mjs. A row's fields stand between tabs, each a text as the numbers of its units in
 //! hexadecimal, four digits each, or `-` for none: `url <input> <base>`, `set <member> <href> <value>`, `form <text>`.
 
-use renderer_base::Text;
-use renderer_url::{Url, form};
 use std::io::{BufRead as _, stdin};
+use url::{Url, form};
 
-fn text(field: &str) -> Option<Text> {
+fn text(field: &str) -> Option<String> {
     let units = field.as_bytes().chunks(4);
     let unit = |digits: &[u8]| u16::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok();
     let units: Option<Vec<u16>> = units.map(unit).collect();
-    units.map(|units| Text::from_units(&units))
+    units.map(|units| String::from_utf16_lossy(&units))
 }
 
 fn hex(text: &str) -> String {
@@ -32,22 +31,22 @@ fn members(url: &Url) -> String {
         Some(part) => format!("{mark}{part}"),
     };
     let all = [
-        url.href(),
-        url.origin(),
+        url.to_string(),
+        url.origin().to_string(),
         format!("{}:", url.scheme()),
         url.username().to_owned(),
         url.password().to_owned(),
         both,
         host,
         port,
-        url.path(),
+        url.path().to_owned(),
         marked('?', url.query()),
         marked('#', url.fragment()),
     ];
     all.map(|part| hex(&part)).join("\t")
 }
 
-fn set(url: &mut Url, member: &str, value: &Text) {
+fn set(url: &mut Url, member: &str, value: &str) {
     match member {
         "href" => {
             if let Some(new) = Url::parse(value, None) {
@@ -84,7 +83,7 @@ fn answer(row: &str) -> Option<String> {
             Some(members(&url))
         }
         ["form", input] => {
-            let input = text(input).expect("an input").to_string();
+            let input = text(input).expect("an input");
             let mut out = String::new();
             for (name, value) in form::parsed(&input) {
                 form::write(&name, &value, &mut out);

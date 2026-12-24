@@ -28,8 +28,7 @@ fn escaped(s: &str) -> String {
 
 /// The error document's bytes for a navigation of `address` that failed, `why` the zone's reason.
 pub fn document(address: &str, why: &str) -> Vec<u8> {
-    let host = url::Url::parse(address)
-        .ok()
+    let host = url::Url::parse(address, None)
         .and_then(|u| u.host_str().map(str::to_owned))
         .unwrap_or_else(|| address.to_owned());
     format!(

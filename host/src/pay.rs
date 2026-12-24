@@ -45,7 +45,7 @@ pub fn identity(p: &PendingLine) -> RequestIdentity<'_> {
 
 /// The zone's record of a document a person named at `url`: observed, neither driven nor pinned.
 pub fn observed_record(name: &str, url: &str) -> Result<DocumentRecord, String> {
-    let u = Url::parse(url).map_err(|e| format!("{url:?}: {e}"))?;
+    let u = Url::parse(url, None).ok_or_else(|| format!("{url:?} is no address"))?;
     Ok(DocumentRecord {
         name: name.to_owned(),
         url: u.to_string(),
@@ -129,8 +129,8 @@ const ATTACKER_PAGE: &str = "attacker page";
 /// The request the attacker's page makes for `address`, opening it (`document`) or framing it (`iframe`), without a
 /// referrer: cross-site, so no `SameSite=Strict` cookie goes with it. The tool's act.
 pub fn outside_request(address: &str, destination: &str) -> FetchRequest {
-    let page =
-        Url::parse(&format!("https://{ATTACKER_SITE}/")).expect("the attacker's page is a URL");
+    let page = Url::parse(&format!("https://{ATTACKER_SITE}/"), None)
+        .expect("the attacker's page is a URL");
     FetchRequest {
         destination: destination.to_owned(),
         client: Some(DocumentRecord {
@@ -237,7 +237,7 @@ pub fn loaded_document(
 /// record of the document is the source then.
 pub fn referrer_of(stated: &str, doc: &DocumentRecord) -> String {
     if stated == "no-referrer"
-        || Url::parse(stated).is_ok_and(|u| crate::fetch::origin_of_url(&u) == doc.origin)
+        || Url::parse(stated, None).is_some_and(|u| crate::fetch::origin_of_url(&u) == doc.origin)
     {
         stated.to_owned()
     } else {

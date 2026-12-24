@@ -23,7 +23,7 @@ use renderer_js::machine::{A, B, Machine, Next, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
-use renderer_url::Url;
+use url::Url;
 
 /// The members of a RequestInit by their places in what one is converted to.
 #[derive(Clone, Copy)]
@@ -77,7 +77,7 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
                     &format!("Failed to parse URL from {said}"),
                 ));
             };
-            let url = Url::parse(&text::whole(store, call.mem, address), None);
+            let url = Url::parse(&text::whole(store, call.mem, address).to_string(), None);
             let url = url.expect("an address that was resolved");
             if !url.username().is_empty() || !url.password().is_empty() {
                 let why = "Request cannot be constructed from a URL that includes credentials: ";

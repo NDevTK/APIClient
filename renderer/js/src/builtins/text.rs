@@ -19,8 +19,8 @@ use crate::realm::Intrinsic::{
 use crate::store::{HIDDEN, Name, Store};
 use crate::text;
 use renderer_heap::{Mem, Value};
-use renderer_unicode::normal::{Form, normalized};
-use renderer_unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
+use unicode::normal::{Form, normalized};
+use unicode::texts::{Beside, FINAL_SIGMA, SIGMA, beside, lowercase, uppercase};
 
 const THIS_TEXT: To = To::ThisText;
 

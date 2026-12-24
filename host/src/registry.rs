@@ -626,12 +626,12 @@ mod tests {
     fn keys_and_askers() {
         let mut r = Registry::new();
         let g = r.new_group(Role::Person);
-        let a = Url::parse("https://www.a.test/x").unwrap();
+        let a = Url::parse("https://www.a.test/x", None).unwrap();
         let k = r.agent_cluster_key(g, &a, false);
         assert_eq!(k, AgentClusterKey::Site("https://a.test".to_owned()));
         // The group's first key for an origin is kept, whatever a later response requests.
         assert_eq!(r.agent_cluster_key(g, &a, true), k);
-        let b = Url::parse("https://b.a.test/").unwrap();
+        let b = Url::parse("https://b.a.test/", None).unwrap();
         assert_eq!(
             r.agent_cluster_key(g, &b, true),
             AgentClusterKey::Origin("https://b.a.test".to_owned())
@@ -681,7 +681,7 @@ mod tests {
     fn openers() {
         let mut r = Registry::new();
         let g = r.new_group(Role::Person);
-        let a = Url::parse("https://a.test/").unwrap();
+        let a = Url::parse("https://a.test/", None).unwrap();
         let k = r.agent_cluster_key(g, &a, true);
         r.add_instance(InstanceId(1), g, k, origin_of_url(&a));
         let seat = |r: &mut Registry, id, name: &str, navigable| {
@@ -741,7 +741,7 @@ mod tests {
             r.opener_of(InstanceId(1), "x.1-0123456789abcdef"),
             Err("blocked-asker:opener-unprovisioned")
         );
-        let b = Url::parse("https://b.test/").unwrap();
+        let b = Url::parse("https://b.test/", None).unwrap();
         let kb = r.agent_cluster_key(g, &b, true);
         r.add_instance(InstanceId(2), g, kb, origin_of_url(&b));
         assert_eq!(
@@ -762,7 +762,7 @@ mod tests {
             (2, "https://b.test/"),
             (3, "https://c.test/"),
         ] {
-            let u = Url::parse(url).unwrap();
+            let u = Url::parse(url, None).unwrap();
             let k = r.agent_cluster_key(g, &u, true);
             r.add_instance(InstanceId(id), g, k, origin_of_url(&u));
         }

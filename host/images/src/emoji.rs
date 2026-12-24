@@ -4,7 +4,7 @@
 
 use std::sync::OnceLock;
 
-use renderer_unicode::{Property, property};
+use unicode::{Property, property};
 
 /// How a token is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

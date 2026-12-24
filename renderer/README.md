@@ -8,7 +8,6 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
     cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out;
                                                                   # with --rests also at every rest, on forks
-    node renderer/url/wpt.mjs <wpt> <rows> <chrome>               # the web platform tests' addresses, as Chrome has them
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
     node renderer/html/tests/chrome.mjs <chrome> <out.dat> ...    # Chrome's trees of files and random markup, for `--example trees`
@@ -19,14 +18,18 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/page/tests/chrome.mjs <chrome> [<page>]...      # what Chrome prints for the pages `cargo test -p renderer-page` loads
     cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
-`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. One crate comes from outside this
-directory: `cookies`, the rules of a cookie that is set, which the zone's store and `document.cookie` must have alike.
+`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. Three crates come from
+outside this directory, because the zone and the host read the same with them: `cookies`, the rules of a cookie that is set; `url`,
+the URL Standard's addresses, percent-encoding and forms; and `unicode`, the Unicode Character Database's properties, case
+mappings, normalization forms and UTS #46. Each has its own workspace, so its tests run there:
+
+    cargo test --manifest-path url/Cargo.toml && cargo test --manifest-path unicode/Cargo.toml
+    cargo build --manifest-path url/Cargo.toml --example rows
+    node url/wpt.mjs <wpt> <the rows example> <chrome>            # the web platform tests' addresses and random ones, as Chrome has them
 
 | Crate | Holds | Uses |
 |---|---|---|
 | `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
-| `unicode` | Unicode's properties, as ECMAScript names them, its case mappings, the normalization forms, and UTS #46's ASCII form of a domain | nothing |
-| `url` | the URL Standard: addresses, their parser and serializer, percent-encoding, and `application/x-www-form-urlencoded` | `base`, `unicode` |
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace, and `Derived`, a map of what was derived of a world's records | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |

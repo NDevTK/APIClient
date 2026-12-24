@@ -22,6 +22,13 @@ pub fn write(name: &str, value: &str, out: &mut String) {
     put(value, out);
 }
 
+/// A name or a value as it is serialized.
+pub fn encoded(text: &str) -> String {
+    let mut out = String::new();
+    put(text, &mut out);
+    out
+}
+
 fn put(text: &str, out: &mut String) {
     for (i, part) in text.split(' ').enumerate() {
         if i > 0 {

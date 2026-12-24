@@ -5,7 +5,7 @@
 //
 // Every set of code points is Chrome 159.0.8154.112's own, compared by asking it `\p{…}` of every code point.
 //
-// Usage: node renderer/unicode/generate.mjs <directory>
+// Usage: node unicode/generate.mjs <directory>
 //   The directory holds the files of INPUTS, fetched from https://www.unicode.org/Public/17.0.0/<path>; one whose
 //   bytes are not the pinned ones is refused.
 "use strict";

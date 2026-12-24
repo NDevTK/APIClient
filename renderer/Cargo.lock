@@ -18,7 +18,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -82,7 +82,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -103,7 +103,7 @@ name = "renderer-regexp"
 version = "0.0.0"
 dependencies = [
  "renderer-base",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -131,18 +131,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "renderer-unicode"
-version = "0.0.0"
-
-[[package]]
-name = "renderer-url"
-version = "0.0.0"
-dependencies = [
- "renderer-base",
- "renderer-unicode",
-]
-
-[[package]]
 name = "renderer-web"
 version = "0.0.0"
 dependencies = [
@@ -156,5 +144,16 @@ dependencies = [
  "renderer-html",
  "renderer-idl",
  "renderer-js",
- "renderer-url",
+ "url",
+]
+
+[[package]]
+name = "unicode"
+version = "0.0.0"
+
+[[package]]
+name = "url"
+version = "0.0.0"
+dependencies = [
+ "unicode",
 ]

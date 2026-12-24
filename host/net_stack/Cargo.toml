@@ -74,6 +74,12 @@ windows-sys = { workspace = true, features = [
 [dev-dependencies]
 # Gate G3's Wycheproof and ACVP files are JSON (src/vectors.rs).
 serde_json.workspace = true
+url.workspace = true
+
+# That the zone judges an address as this stack sends it.
+[[test]]
+name = "url_parsers_agree"
+path = "../../testing/native/url_parsers_agree.rs"
 
 # testing/wire_hello.mjs's driver: writes the stack's ClientHellos to a capture endpoint.
 [[example]]

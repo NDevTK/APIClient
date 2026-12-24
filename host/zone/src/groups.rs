@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use crate::egress_url::origin_serialization;
 use apiclient_view::endpoint::{GroupKey, GroupParam, GroupRow, Operation, Part, RequestKind};
 use apiclient_view::identity::Identity;
 use apiclient_view::surface::{ApiRow, Provenance, RecordClass, Root};
@@ -103,13 +104,13 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
     let start = match &a.resolved {
         Some(r) => {
             spans.next();
-            Url::parse(r).ok()
+            Url::parse(r, None)
         }
         None => {
-            let base = Url::parse(&a.partition).ok();
+            let base = Url::parse(&a.partition, None);
             let first = a.address_spans.first();
             let example = first.and_then(|s| examples(a, &s.text).next());
-            let url = example.and_then(|e| Url::options().base_url(base.as_ref()).parse(e).ok());
+            let url = example.and_then(|e| Url::parse(e, base.as_ref()));
             if url.is_some() {
                 spans.next();
             }
@@ -125,7 +126,7 @@ fn address(a: &ApiRow) -> (String, Vec<Piece>) {
         pieces.push(Piece::Text(
             path.strip_prefix('/').unwrap_or(path).to_owned(),
         ));
-        u.origin().ascii_serialization()
+        origin_serialization(&u)
     });
     pieces.extend(spans.map(|s| match s.root {
         Root::Literal => Piece::Text(s.text.clone()),

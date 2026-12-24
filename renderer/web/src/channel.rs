@@ -10,7 +10,6 @@ use crate::platform;
 use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
-use renderer_base::Text;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
@@ -19,7 +18,7 @@ use renderer_js::machine::{A, B, C, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
-use renderer_url::Url;
+use url::Url;
 
 record! {
     /// What a MessagePort keeps.
@@ -254,11 +253,14 @@ fn goes(s: &mut Step<'_, '_>, target: Value) -> Result<bool, Next> {
     if target == "*" || target == "/" {
         return Ok(true);
     }
-    let Some(url) = Url::parse(&Text::from(&target[..]), None) else {
+    let Some(url) = Url::parse(&target, None) else {
         let why = format!("Invalid target origin '{target}' in a call to 'postMessage'.");
         return Err(exception::next(s, "SyntaxError", &why));
     };
-    let (own, origin) = (window::origin(s.interpreter, s.mem), url.origin());
+    let (own, origin) = (
+        window::origin(s.interpreter, s.mem),
+        url.origin().to_string(),
+    );
     Ok(origin != "null" && s.show(own) == origin)
 }
 

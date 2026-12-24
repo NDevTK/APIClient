@@ -337,7 +337,7 @@ fn parse_document_fetch(args: &str) -> Result<DocumentFetch<'_>, String> {
             ));
         }
     };
-    if f[5] != "no-referrer" && Url::parse(f[5]).is_err() {
+    if f[5] != "no-referrer" && Url::parse(f[5], None).is_none() {
         return Err(format!("the referrer `{}`", f[5]));
     }
     if f[9].is_empty() {
@@ -697,12 +697,10 @@ pub fn answered(
     // HTML §7.4.5 determines the Document's origin over the response URL. A response of another origin never
     // reaches the asking instance, which is origin-keyed (navigable.c's child_in_this_agent): it learns the
     // destination's origin and the token of the response the zone holds for the peer that builds it.
-    let dest = origin_of_url(&Url::parse(&response.url).unwrap_or_else(|e| {
-        panic!(
-            "the zone's response URL {:?} is not a URL: {e}",
-            response.url
-        )
-    }));
+    let dest = origin_of_url(
+        &Url::parse(&response.url, None)
+            .unwrap_or_else(|| panic!("the zone's response URL {:?} is not a URL", response.url)),
+    );
     let in_agent = reg.origin(at).is_some_and(|o| *o == dest);
     if in_agent {
         // Permissions Policy §9.1 over the response, recorded under the name of the Document it creates here.
@@ -772,11 +770,12 @@ fn answer_xhr_send(
     let doc = &seated.record;
     let reach = reach_word(doc.record.reach);
     // XHR §3.5.1 The open() method parsed the URL against the relevant settings object's API base URL.
-    let url = match Url::parse(&doc.url).and_then(|base| base.join(&x.url)) {
-        Ok(u) => u.to_string(),
-        Err(e) => {
+    let base = Url::parse(&doc.url, None);
+    let url = match base.and_then(|base| Url::parse(&x.url, Some(&base))) {
+        Some(u) => u.to_string(),
+        None => {
             return Err(EngineFailure(format!(
-                "an xhr.send record's URL {:?} does not parse: {e}",
+                "an xhr.send record's URL {:?} does not parse",
                 x.url
             )));
         }
@@ -927,7 +926,7 @@ mod tests {
         use crate::permissions_policy::{DeclaredPolicy, InheritedPolicy};
         use crate::registry::Navigable;
         use apiclient_zone::egress_policy::Role;
-        let u = Url::parse("https://a.test/").unwrap();
+        let u = Url::parse("https://a.test/", None).unwrap();
         let mut r = Registry::new();
         let g = r.new_group(Role::Solving);
         let k = r.agent_cluster_key(g, &u, true);

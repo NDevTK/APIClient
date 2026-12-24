@@ -1,9 +1,9 @@
 //! URL §4.4 URL parsing: the basic URL parser, a code point at a time, so that it rests wherever the work is done.
 
-use crate::host::Host;
+use crate::host::{Host, Kind};
 use crate::percent::{self, C0_CONTROL, EncodeSet, FRAGMENT, PATH, SPECIAL_QUERY, USERINFO};
-use crate::{Path, Url, default_port, is_special};
-use renderer_base::{Text, Work};
+use crate::record::{Path, Record};
+use crate::{default_port, is_special};
 
 /// The states, each named as in the standard.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -45,35 +45,39 @@ enum Turn {
 /// renderer the encodings of the Encoding Standard hands one over here; until then a link of a page in another encoding asks
 /// for another query than Chrome does.
 #[derive(Clone, Debug)]
-pub struct Parser<'a> {
+pub(crate) struct Parser<'a> {
     input: String,
     /// The pointer, as a place in the bytes of `input`.
     at: usize,
-    base: Option<&'a Url>,
-    url: Url,
+    base: Option<&'a Record>,
+    url: Record,
     state: State,
     state_override: Option<State>,
     /// Where the part begins that the standard's buffer holds: the scheme, the authority, the host or the port.
     from: usize,
     /// The buffer of the path state, whose code points were encoded.
     segment: String,
-    inside_brackets: bool,
+    /// Behind the last `]` of the authority, before which no `:` begins a port.
+    closes: usize,
+    /// Whether a `\` is a slash in the path though the scheme is not special: see `beside`.
+    has_backslashes: bool,
+    /// Whether the scheme stands in the text, which was no value of a setter.
+    has_scheme: bool,
 }
 
-/// What removing its unpaired surrogates and what the parser does not look at leaves of a text.
-fn cleaned(text: &Text, trims: bool) -> String {
-    let characters = char::decode_utf16(text.units());
-    let input: String = characters
-        .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-        .collect();
-    let trimmed = match trims {
-        true => input.trim_matches(|c| c <= ' '),
-        false => &input,
-    };
-    if trimmed.len() == input.len() && !input.contains(is_dropped) {
-        return input;
+/// What removing what the parser does not look at leaves of a text.
+fn cleaned(text: &str, trims: bool) -> String {
+    if !trims {
+        return text.chars().filter(|c| !is_dropped(*c)).collect();
     }
-    trimmed.chars().filter(|c| !is_dropped(*c)).collect()
+    // In a data address Chrome 159 keeps what the standard drops, if none but such stands before it.
+    let begin = text.trim_start_matches(is_dropped).get(..5);
+    let is_data = begin.is_some_and(|begin| begin.eq_ignore_ascii_case("data:"));
+    let text = text.trim_matches(|c| c <= ' ');
+    match is_data {
+        true => text.to_owned(),
+        false => text.chars().filter(|c| !is_dropped(*c)).collect(),
+    }
 }
 
 /// An ASCII tab or newline.
@@ -112,19 +116,19 @@ fn dots(segment: &str) -> usize {
 }
 
 impl<'a> Parser<'a> {
-    pub fn new(text: &Text, base: Option<&'a Url>) -> Parser<'a> {
-        Parser::with(cleaned(text, true), base, Url::default(), None)
+    pub fn new(text: &str, base: Option<&'a Record>) -> Parser<'a> {
+        Parser::with(cleaned(text, true), base, Record::default(), None)
     }
 
     /// With a url and a state override.
-    pub(crate) fn over(text: &Text, url: Url, state: State) -> Parser<'static> {
+    pub(crate) fn over(text: &str, url: Record, state: State) -> Parser<'static> {
         Parser::with(cleaned(text, false), None, url, Some(state))
     }
 
     fn with(
         input: String,
-        base: Option<&Url>,
-        url: Url,
+        base: Option<&Record>,
+        url: Record,
         state_override: Option<State>,
     ) -> Parser<'_> {
         Parser {
@@ -136,17 +140,17 @@ impl<'a> Parser<'a> {
             state_override,
             from: 0,
             segment: String::new(),
-            inside_brackets: false,
+            closes: 0,
+            has_backslashes: false,
+            has_scheme: false,
         }
     }
 
-    /// Goes on until the work is done or the address is parsed: then whether it is one.
-    pub fn run(&mut self, work: &mut Work) -> Option<bool> {
-        while !work.is_done() {
-            let before = self.at;
+    /// Goes on for so many turns or until the address is parsed: then whether it is one. A turn reads a bounded piece of the text.
+    pub fn run(&mut self, turns: u32) -> Option<bool> {
+        for _ in 0..turns {
             let is_end = self.at == self.input.len();
             let turn = self.turn();
-            work.charge(1 + (self.at.abs_diff(before) / 16) as u64);
             match turn {
                 Turn::Failure => return Some(false),
                 Turn::Return => return Some(true),
@@ -158,8 +162,17 @@ impl<'a> Parser<'a> {
         None
     }
 
+    /// `run` to the end.
+    pub fn ends(&mut self) -> bool {
+        loop {
+            if let Some(is_one) = self.run(u32::MAX) {
+                return is_one;
+            }
+        }
+    }
+
     /// The address as far as it was parsed.
-    pub fn url(self) -> Url {
+    pub fn url(self) -> Record {
         self.url
     }
 
@@ -172,7 +185,7 @@ impl<'a> Parser<'a> {
         let c = self.remaining().chars().next();
         let behind = self.at + c.map_or(1, char::len_utf8);
         let special = is_special(&self.url.scheme);
-        let is_slash = c == Some('/') || special && c == Some('\\');
+        let is_slash = c == Some('/') || self.takes_backslashes() && c == Some('\\');
         let ends = is_slash || matches!(c, None | Some('?' | '#'));
         let overridden = self.state_override.is_some();
         // The pointer stays, so that the next state reads the same.
@@ -218,7 +231,11 @@ impl<'a> Parser<'a> {
                     self.url.fragment = Some(String::new());
                     self.state = State::Fragment;
                 } else if base.scheme != "file" {
-                    stay!(State::Relative);
+                    self.state = State::Relative;
+                    if !is_special(&base.scheme) {
+                        self.beside(base);
+                    }
+                    return Turn::On;
                 } else {
                     stay!(State::File);
                 }
@@ -240,11 +257,10 @@ impl<'a> Parser<'a> {
                 let base = self.base.expect("a relative address has a base");
                 debug_assert!(base.scheme != "file", "that is the file state's");
                 self.url.scheme.clone_from(&base.scheme);
-                let special = is_special(&base.scheme);
-                if c == Some('/') || special && c == Some('\\') {
+                if c == Some('/') || self.takes_backslashes() && c == Some('\\') {
                     self.state = State::RelativeSlash;
                 } else {
-                    self.url = Url {
+                    self.url = Record {
                         fragment: None,
                         ..base.clone()
                     };
@@ -258,7 +274,7 @@ impl<'a> Parser<'a> {
                     self.begin(State::Authority, behind);
                 } else {
                     let base = self.base.expect("a relative address has a base");
-                    self.url = Url {
+                    self.url = Record {
                         path: Path::List(Vec::new()),
                         query: None,
                         fragment: None,
@@ -349,7 +365,7 @@ impl<'a> Parser<'a> {
                 if host.is_empty() {
                     self.url.host = Some(Host::Empty);
                 } else {
-                    let Some(host) = Host::parse(host, false) else {
+                    let Some(host) = Host::parse(host, Kind::Domain) else {
                         return Turn::Failure;
                     };
                     let is_local = host == Host::Domain("localhost".to_owned());
@@ -378,6 +394,8 @@ impl<'a> Parser<'a> {
                 }
             }
             State::Path => {
+                // Of a scheme that is not special Chrome 159 takes a `\` for a slash behind a dot or two.
+                let is_slash = is_slash || c == Some('\\') && dots(&self.segment) > 0;
                 let ends = is_slash || c.is_none() || !overridden && matches!(c, Some('?' | '#'));
                 if !ends {
                     return self.encode(PATH);
@@ -407,6 +425,27 @@ impl<'a> Parser<'a> {
         Turn::On
     }
 
+    fn takes_backslashes(&self) -> bool {
+        self.has_backslashes || is_special(&self.url.scheme)
+    }
+
+    /// The no scheme state with a base whose scheme is not special. Chrome 159 takes a `\` for a slash here, where the standard has
+    /// none, but where two slashes begin the text and are not both `/`: they stand in a path of the scheme's alone.
+    fn beside(&mut self, base: &Record) {
+        let is_slash = |c: &u8| matches!(c, b'/' | b'\\');
+        let begins = self.remaining().as_bytes();
+        if begins.starts_with(b"//") {
+            return;
+        }
+        if begins.iter().take_while(|c| is_slash(c)).count() < 2 {
+            self.has_backslashes = true;
+            return;
+        }
+        self.at += usize::from(begins[0] == b'/');
+        self.url.scheme.clone_from(&base.scheme);
+        self.state = State::Path;
+    }
+
     /// The buffer holds what stands from here on.
     fn begin(&mut self, state: State, from: usize) {
         (self.state, self.from) = (state, from);
@@ -430,6 +469,7 @@ impl<'a> Parser<'a> {
 
     /// The scheme state behind the `:`.
     fn behind_scheme(&mut self) -> Turn {
+        self.has_scheme = true;
         let special = is_special(&self.url.scheme);
         self.state = if self.url.scheme == "file" {
             State::File
@@ -504,13 +544,19 @@ impl<'a> Parser<'a> {
             self.state = State::FileHost;
             return Turn::On;
         }
-        let port = c == Some(':') && !self.inside_brackets;
+        if self.at == self.from {
+            let rest = self.remaining();
+            let to = rest
+                .find(|c| matches!(c, '/' | '?' | '#') || self.takes_backslashes() && c == '\\');
+            let last = rest[..to.unwrap_or(rest.len())].rfind(']');
+            self.closes = match last {
+                Some(at) => self.at + at + 1,
+                None if c == Some('[') => usize::MAX,
+                None => 0,
+            };
+        }
+        let port = c == Some(':') && self.at >= self.closes;
         if !port && !ends {
-            match c {
-                Some('[') => self.inside_brackets = true,
-                Some(']') => self.inside_brackets = false,
-                _ => {}
-            }
             self.at = behind;
             return Turn::On;
         }
@@ -522,7 +568,12 @@ impl<'a> Parser<'a> {
         {
             return Turn::Failure;
         }
-        let Some(host) = Host::parse(host, !special) else {
+        let kind = match special {
+            true => Kind::Domain,
+            false if self.has_scheme => Kind::OpaqueOfUnits,
+            false => Kind::Opaque,
+        };
+        let Some(host) = Host::parse(host, kind) else {
             return Turn::Failure;
         };
         self.url.host = Some(host);
@@ -583,7 +634,6 @@ impl<'a> Parser<'a> {
         /// So many that a turn is short.
         const MANY: usize = 1 << 12;
         let overridden = self.state_override.is_some();
-        let special = is_special(&self.url.scheme);
         let out = match self.state {
             State::Path => &mut self.segment,
             State::OpaquePath => self.url.opaque_path(),
@@ -591,16 +641,14 @@ impl<'a> Parser<'a> {
             _ => self.url.fragment.as_mut().expect("begun before"),
         };
         let stops = |c: char| match self.state {
-            State::Path => {
-                c == '/' || special && c == '\\' || !overridden && matches!(c, '?' | '#')
-            }
+            State::Path => matches!(c, '/' | '\\') || !overridden && matches!(c, '?' | '#'),
             State::OpaquePath => matches!(c, '?' | '#'),
             State::Query => !overridden && c == '#',
             _ => false,
         };
         let mut end = self.at;
         for c in self.input[self.at..].chars().take(MANY) {
-            if stops(c) {
+            if stops(c) && end > self.at {
                 break;
             }
             percent::encode(c, set, out);

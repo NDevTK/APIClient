@@ -3,7 +3,7 @@
 use crate::flags::Flags;
 use crate::set::Set;
 use renderer_base::Text;
-use renderer_unicode::Case;
+use unicode::Case;
 
 /// An instruction. Going on means the next one, unless it says where. `back` reads the text backwards, inside a look behind.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

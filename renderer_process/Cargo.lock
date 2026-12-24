@@ -143,7 +143,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -205,7 +205,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -226,7 +226,7 @@ name = "renderer-regexp"
 version = "0.0.0"
 dependencies = [
  "renderer-base",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -252,18 +252,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "renderer-unicode"
-version = "0.0.0"
-
-[[package]]
-name = "renderer-url"
-version = "0.0.0"
-dependencies = [
- "renderer-base",
- "renderer-unicode",
-]
-
-[[package]]
 name = "renderer-web"
 version = "0.0.0"
 dependencies = [
@@ -276,7 +264,7 @@ dependencies = [
  "renderer-html",
  "renderer-idl",
  "renderer-js",
- "renderer-url",
+ "url",
 ]
 
 [[package]]
@@ -350,10 +338,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "unicode"
+version = "0.0.0"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "url"
+version = "0.0.0"
+dependencies = [
+ "unicode",
+]
 
 [[package]]
 name = "version_check"
