@@ -8,7 +8,7 @@ use crate::object::{Object, tag};
 use crate::store::{Name, Store};
 use crate::text::{self, PIECE};
 use crate::unknown::Unknown;
-use renderer_base::math::power_of_two;
+use math::power_of_two;
 use renderer_content::code::{Compare, Math};
 use renderer_heap::{Mem, Ref, Value};
 use std::cmp::Ordering;
@@ -179,7 +179,7 @@ pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Res
         Math::Mul => Value::number(a * b),
         Math::Div => Value::number(a / b),
         Math::Mod => Value::number(a % b),
-        Math::Exp => Value::number(renderer_base::math::pow(a, b)),
+        Math::Exp => Value::number(math::pow(a, b)),
         Math::And => Value::int(x & y),
         Math::Or => Value::int(x | y),
         Math::Xor => Value::int(x ^ y),
@@ -370,7 +370,7 @@ pub fn type_of(mem: &Mem, v: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::int32;
-    use renderer_base::math::power_of_two;
+    use math::power_of_two;
 
     #[test]
     fn to_int32_is_modulo_two_to_the_32() {

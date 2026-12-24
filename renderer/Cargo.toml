@@ -1,7 +1,7 @@
 # The renderer: page engine, JavaScript engine and solver on one heap made for many worlds (docs/renderer-design.md).
 # A workspace of its own beside host/, because it runs untrusted pages inside the sandbox and links nothing of the
-# trusted zone. What it shares with that lies beside this directory and is taken by path: `cookies`, `unicode` and `url`. README.md says
-# what lies where.
+# trusted zone. What it shares with that lies beside this directory and is taken by path: `cookies`, `math`, `unicode` and `url`. README.md
+# says what lies where.
 [workspace]
 members = ["base", "compile", "content", "css", "dom", "heap", "html", "idl", "js", "page", "regexp", "solver", "string_domain", "web"]
 resolver = "3"
@@ -25,6 +25,7 @@ renderer-js = { path = "js" }
 renderer-page = { path = "page" }
 renderer-regexp = { path = "regexp" }
 renderer-string-domain = { path = "string_domain" }
+math = { path = "../math" }
 unicode = { path = "../unicode" }
 url = { path = "../url" }
 renderer-web = { path = "web" }

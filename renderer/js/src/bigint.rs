@@ -8,7 +8,7 @@ use crate::object::tag;
 use crate::operate::{self, Fault, Kind};
 use crate::store::Store;
 use crate::text;
-use renderer_base::math::power_of_two;
+use math::power_of_two;
 use renderer_content::code::Math;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use std::cmp::Ordering;

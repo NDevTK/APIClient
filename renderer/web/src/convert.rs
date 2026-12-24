@@ -3,7 +3,7 @@
 
 use crate::member::{self, web};
 use crate::platform;
-use renderer_base::math::power_of_two;
+use math::power_of_two;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
 use renderer_js::builtins::buffer::buffer_of;

@@ -18,30 +18,32 @@ the design and holds its marks; this page says what lies where.
     node renderer/page/tests/chrome.mjs <chrome> [<page>]...      # what Chrome prints for the pages `cargo test -p renderer-page` loads
     cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
-`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. Three crates come from
+`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. Four crates come from
 outside this directory, because the zone and the host read the same with them: `cookies`, the rules of a cookie that is set; `url`,
-the URL Standard's addresses, percent-encoding and forms; and `unicode`, the Unicode Character Database's properties, case
-mappings, normalization forms and UTS #46. Each has its own workspace, so its tests run there:
+the URL Standard's addresses, percent-encoding and forms; `unicode`, the Unicode Character Database's properties, case
+mappings, normalization forms and UTS #46; and `math`, the functions of ECMAScript's Math object that give approximations, the same on
+every system. Each has its own workspace, so its tests run there:
 
-    cargo test --manifest-path url/Cargo.toml && cargo test --manifest-path unicode/Cargo.toml
+    cargo test --manifest-path url/Cargo.toml && cargo test --manifest-path unicode/Cargo.toml && cargo test --manifest-path math/Cargo.toml
+    node math/tests/chrome.mjs <chrome> <file> <count> <seed>     # results of Chrome's Math, which `CASES=<file> cargo test` compares
     cargo build --manifest-path url/Cargo.toml --example rows
     node url/wpt.mjs <wpt> <the rows example> <chrome>            # the web platform tests' addresses and random ones, as Chrome has them
 
 | Crate | Holds | Uses |
 |---|---|---|
-| `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
+| `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | `math` |
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace, and `Derived`, a map of what was derived of a world's records | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
-| `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `regexp`, `unicode` |
+| `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `math`, `regexp`, `unicode` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `solver` | which worlds run next, the texts that lead them where a page's questions ask, and attacks that a page itself runs | `base`, `content`, `heap`, `html`, `js`, `page`, `regexp`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
 | `idl` | the web's interfaces as the Web IDL files declare them, but for what Chrome lacks: written by `idl.mjs` | nothing |
 | `dom` | nodes, which are objects of script, their attributes, changes to trees, and what a document remembers of them | `base`, `content`, `heap`, `idl`, `js` |
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
-| `css` | style sheets: the tokenizer, the parser, the rules of a sheet and their selectors, the index of rules, and matching; the table of properties, their values and calculations, and declaration blocks; the cascade and computed styles, with the browser's own sheet; each a machine that rests | `base`, `content`, `dom`, `heap`, `js`, `url` |
-| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `css`, `dom`, `heap`, `html`, `idl`, `js`, `url` |
+| `css` | style sheets: the tokenizer, the parser, the rules of a sheet and their selectors, the index of rules, and matching; the table of properties, their values and calculations, and declaration blocks; the cascade and computed styles, with the browser's own sheet; each a machine that rests | `base`, `content`, `dom`, `heap`, `js`, `math`, `url` |
+| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `css`, `dom`, `heap`, `html`, `idl`, `js`, `math`, `url` |
 | `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js`, `web` |
 
 A crate of its own for each part that can be tested alone.

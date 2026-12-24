@@ -15,7 +15,7 @@ use crate::operate::{self, Kind};
 use crate::realm::Intrinsic::*;
 use crate::store::{HIDDEN, Name};
 use crate::text;
-use renderer_base::{decode, math};
+use renderer_base::decode;
 use renderer_heap::{Mem, Value};
 
 const fn of_number(name: &'static str, run: Now) -> Native {

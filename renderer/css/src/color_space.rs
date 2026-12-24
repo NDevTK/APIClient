@@ -8,7 +8,6 @@ use crate::keywords::{Keyword, kw};
 use crate::numeric::Unit;
 use crate::value::{Item, Values};
 use crate::value_text::behind;
-use renderer_base::math;
 
 /// A function that names a space, or `color()` with the space's name.
 type Space = Keyword;

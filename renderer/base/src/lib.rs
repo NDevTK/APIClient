@@ -5,7 +5,6 @@ pub mod check;
 pub mod decode;
 pub mod hash;
 pub mod json;
-pub mod math;
 pub mod number;
 pub mod shelf;
 pub mod text;

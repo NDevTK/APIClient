@@ -7,8 +7,15 @@ name = "cookies"
 version = "0.0.0"
 
 [[package]]
+name = "math"
+version = "0.0.0"
+
+[[package]]
 name = "renderer-base"
 version = "0.0.0"
+dependencies = [
+ "math",
+]
 
 [[package]]
 name = "renderer-compile"
@@ -34,6 +41,7 @@ dependencies = [
 name = "renderer-css"
 version = "0.0.0"
 dependencies = [
+ "math",
  "renderer-base",
  "renderer-content",
  "renderer-dom",
@@ -78,6 +86,7 @@ version = "0.0.0"
 name = "renderer-js"
 version = "0.0.0"
 dependencies = [
+ "math",
  "renderer-base",
  "renderer-compile",
  "renderer-content",
@@ -136,6 +145,7 @@ name = "renderer-web"
 version = "0.0.0"
 dependencies = [
  "cookies",
+ "math",
  "renderer-base",
  "renderer-compile",
  "renderer-content",

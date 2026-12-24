@@ -3,7 +3,7 @@
 
 use crate::bigint;
 use crate::object::{Class, Object, ObjectValue, tag};
-use renderer_base::math::power_of_two;
+use math::power_of_two;
 use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
@@ -385,7 +385,7 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::{double_to_half, half_to_double};
-    use renderer_base::math::power_of_two;
+    use math::power_of_two;
 
     #[test]
     fn halves_come_back_and_the_even_one_is_taken() {

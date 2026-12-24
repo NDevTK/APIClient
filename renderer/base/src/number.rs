@@ -1,7 +1,7 @@
 //! Text to number and back, in one place for every language that writes one. A numeral is taken digit by digit and keeps
 //! what decides its value and no more, so who reads one of a megabyte may rest at any digit.
 
-use crate::math::power_of_two;
+use math::power_of_two;
 
 /// The digits of a decimal numeral that can decide its double, 767 for the longest halfway case, and one more that says
 /// whether anything stood behind them.
