@@ -159,6 +159,7 @@ pub struct Web {
     pub javascript: Machine,
     pub activate: Machine,
     pub restore: Machine,
+    pub reset: Machine,
     pub exchange: Machine,
     pub extract: Machine,
     pub parse_document: Machine,
@@ -637,6 +638,7 @@ pub fn tables() -> Tables {
     let serialize = machine(&mut tables, "serialize", 6, |s| {
         crate::markup::serialize(s, false)
     });
+    let reset = machine(&mut tables, "reset", 1, crate::forms::reset);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
@@ -758,6 +760,7 @@ pub fn tables() -> Tables {
         javascript,
         activate,
         restore,
+        reset,
         exchange,
         extract,
         parse_document,

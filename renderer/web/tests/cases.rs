@@ -95,15 +95,15 @@ fn check(name: &str) {
     for quantum in [1 << 20, 100] {
         let found = run(&source, &parts, quantum).join("\n");
         let found: Vec<&str> = found.split('\n').collect();
-        for (i, line) in expected.iter().enumerate() {
+        let wrong = expected.iter().enumerate().filter_map(|(i, line)| {
             let found = found.get(i).map_or("nothing", |line| line);
-            assert_eq!(
-                found,
-                *line,
-                "line {} of {name}, {quantum} units a turn",
-                i + 1
-            );
-        }
+            (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
+        });
+        let wrong: String = wrong.take(12).collect();
+        assert!(
+            wrong.is_empty(),
+            "lines of {name}, {quantum} units a turn\n{wrong}"
+        );
         assert_eq!(found.len(), expected.len(), "lines of {name}");
     }
 }
@@ -265,6 +265,11 @@ fn events_of_a_mouse_are_those_of_chrome() {
 #[test]
 fn a_text_becomes_a_document_as_in_chrome() {
     check("parser");
+}
+
+#[test]
+fn controls_have_the_values_of_chrome() {
+    check("controls");
 }
 
 #[test]

@@ -21,7 +21,7 @@ const STATE: u32 = 1;
 pub fn interface_of(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Home> {
     let object = mem.get(r);
     Some(match object.class() {
-        Class::Element => element_interface(store, object.name()),
+        Class::Element | Class::NamedElement => element_interface(store, object.name()),
         Class::TextNode => Home::Text,
         Class::CDataSection => Home::CDATASection,
         Class::Comment => Home::Comment,

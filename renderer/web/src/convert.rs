@@ -61,6 +61,18 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                     let is_whole = |of: &TypeId| {
                         matches!(TYPES[usize::from(*of)], Type::Buffer("ArrayBuffer"))
                     };
+                    let interface = |of: &TypeId| match TYPES[usize::from(*of)] {
+                        Type::Is(home) => Some(home.interface().name),
+                        _ => None,
+                    };
+                    let interfaces: Option<Vec<&str>> = members.iter().map(interface).collect();
+                    if let Some(mut names) = interfaces {
+                        names.sort_unstable();
+                        let names = names.join(" or ");
+                        return Now::Wrong(format!(
+                            "The provided value is not of type '({names})'."
+                        ));
+                    }
                     let what = if members.iter().any(is_whole) {
                         "type 'ArrayBuffer'"
                     } else if members.len() > 2 && members.iter().all(is_view) {

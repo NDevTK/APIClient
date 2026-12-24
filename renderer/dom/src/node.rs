@@ -3,6 +3,7 @@
 //! have is in the `Extra` that then stands in the place of the attributes.
 
 use crate::attributes::Attributes;
+use crate::control::Control;
 use crate::interface::element_interface;
 use crate::iterators;
 use crate::name::QName;
@@ -32,7 +33,9 @@ record! {
         shadow: Ref<Node>,
         /// The markup of the start tag that made the element, where an unknown lies in it: `text::runs` says which units of
         /// which unknown it is.
-        origin: Value,
+                origin: Value,
+        /// HTML §4.10: what a control has beside its attributes.
+        control: Ref<Control>,
     }
 }
 
@@ -207,6 +210,7 @@ pub trait Tree {
 const KINDS: [u8; Class::COUNT] = {
     let mut kinds = [0; Class::COUNT];
     kinds[Class::Element as usize] = Kind::Element as u8;
+    kinds[Class::NamedElement as usize] = Kind::Element as u8;
     kinds[Class::Attr as usize] = Kind::Attribute as u8;
     kinds[Class::TextNode as usize] = Kind::Text as u8;
     kinds[Class::CDataSection as usize] = Kind::CDataSection as u8;
@@ -249,7 +253,9 @@ impl Tree for Node {
     #[inline(always)]
     fn name(&self) -> QName {
         let cell = match self.class() {
-            Class::Element | Class::DocumentFragment | Class::ShadowRoot => cell::NAME,
+            Class::Element | Class::NamedElement | Class::DocumentFragment | Class::ShadowRoot => {
+                cell::NAME
+            }
             Class::ProcessingInstruction => cell::TARGET,
             Class::DocumentType => cell::DOCTYPE,
             _ => return QName::plain(Name::EMPTY),
@@ -345,12 +351,12 @@ pub fn element(
     attributes: Ref<Attributes>,
     flags: u8,
 ) -> Ref<Node> {
-    let (r, new) = make(
-        mem,
-        Class::Element,
-        element_interface(store, name),
-        document,
-    );
+    let interface = element_interface(store, name);
+    let class = match interface {
+        Home::HTMLFormElement | Home::HTMLSelectElement => Class::NamedElement,
+        _ => Class::Element,
+    };
+    let (r, new) = make(mem, class, interface, document);
     new.raise(flags);
     new.set_own_cell(cell::NAME, name.value());
     if !attributes.is_none() {
@@ -624,6 +630,32 @@ pub fn set_contents(mem: &mut Mem, r: Ref<Node>, contents: Ref<Node>) {
             .set_own_cell(cell::HOST, Value::object(r));
     }
     extra_mut(mem, r).contents = contents;
+}
+
+/// What the element has as a control, or none as long as its attributes say all.
+pub fn control(mem: &Mem, r: Ref<Node>) -> Option<&Control> {
+    let control = extra(mem, r)?.control.some();
+    control.map(|control| mem.get(control))
+}
+
+/// The same to be written: a change that selectors may see is noted by who makes it (`Changes::note`).
+pub fn control_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Control {
+    let held = extra(mem, r).and_then(|extra| extra.control.some());
+    let control = held.unwrap_or_else(|| {
+        let control = Control::new(mem);
+        extra_mut(mem, r).control = control;
+        control
+    });
+    mem.edit(control)
+}
+
+/// Gives a clone what the element has as a control.
+pub fn copy_control(mem: &mut Mem, from: Ref<Node>, to: Ref<Node>) {
+    let held = extra(mem, from).and_then(|extra| extra.control.some());
+    if let Some(held) = held {
+        let copy = Control::copy(mem, held);
+        extra_mut(mem, to).control = copy;
+    }
 }
 
 /// DOM §4.9 "shadow root", none for an element that is no host.

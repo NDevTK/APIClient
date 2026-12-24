@@ -46,7 +46,7 @@ impl Interpreter<'_> {
 fn computed(s: &mut Step<'_, '_>, r: Ref<Object>) -> u32 {
     let object = s.mem.get(r);
     match object.class() {
-        Class::Platform => {
+        Class::Platform | Class::NamedElement => {
             let indices = s.interpreter.store.tables.exotic.indices;
             indices(s.interpreter, s.mem, r)
         }
@@ -115,7 +115,7 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
         // The names it gives them.
         6 => {
             let names = s.interpreter.store.tables.exotic.names;
-            let is_platform = s.mem.get(r).is(Class::Platform);
+            let is_platform = s.mem.get(r).class().is_exotic();
             let names = is_platform.then(|| names(s.interpreter, s.mem, r));
             let map = match names.flatten() {
                 Some(Names::Of(map)) => map,

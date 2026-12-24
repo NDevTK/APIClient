@@ -109,6 +109,8 @@ enum Of {
     Map,
     Storage,
     Style,
+    /// A select or its options, whose indices script writes.
+    Options,
 }
 
 fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Of> {
@@ -116,6 +118,7 @@ fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Of> {
         Home::DOMStringMap => Some(Of::Map),
         Home::Storage => Some(Of::Storage),
         Home::CSSStyleDeclaration => Some(Of::Style),
+        Home::HTMLSelectElement | Home::HTMLOptionsCollection => Some(Of::Options),
         _ => None,
     }
 }
@@ -144,6 +147,7 @@ pub fn own(
         Of::Storage => storage::own(interpreter, mem, r, key),
         Of::Style => style::own(interpreter, mem, r, key),
         Of::Map => own_of_map(interpreter.store, mem, r, key),
+        Of::Options => None,
     }
 }
 
@@ -168,6 +172,7 @@ pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option
     match of(interpreter, mem, r)? {
         Of::Storage => return Some(storage::names(mem, r)),
         Of::Style => return Some(style::names(mem, r)),
+        Of::Options => return None,
         Of::Map => {}
     }
     let store: &Store = interpreter.store;
@@ -190,7 +195,7 @@ pub fn reads(
 ) -> Option<Value> {
     match of(interpreter, mem, r)? {
         Of::Storage => storage::reads(interpreter, mem, r, key),
-        Of::Map | Of::Style => None,
+        Of::Map | Of::Style | Of::Options => None,
     }
 }
 
@@ -204,7 +209,8 @@ pub fn writes(
     match of(interpreter, mem, r)? {
         Of::Storage => return storage::writes(interpreter, mem, r, key),
         Of::Style => return style::writes(interpreter, mem, r, key),
-        Of::Map => {}
+        Of::Options if matches!(key, Key::Name(_)) => return None,
+        Of::Map | Of::Options => {}
     }
     let name = match key {
         Key::Index(index) => interpreter.store.name(&index.to_string()),
@@ -219,6 +225,7 @@ pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>,
     match of(interpreter, mem, r) {
         Some(Of::Storage) => return storage::deletes(interpreter, mem, r, key),
         Some(Of::Style) => return style::deletes(interpreter.store, key),
+        Some(Of::Options) => return false,
         Some(Of::Map) => {}
         None => return false,
     }
@@ -268,6 +275,11 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
     let of = of(s.interpreter, s.mem, r).expect("an object with a named setter");
     let interface = match of {
         Of::Style => return style::writes_name(s),
+        Of::Options => {
+            let index = store.text(name).to_string().parse().expect("an index");
+            let value = s.at(C);
+            return crate::forms::write_index(s, r, index, value);
+        }
         Of::Map => "DOMStringMap",
         Of::Storage => "Storage",
     };
@@ -285,7 +297,7 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
     let done = match of {
         Of::Storage => storage::set(s.interpreter, s.mem, r, name, value),
         Of::Map => set(s.interpreter, s.mem, r, name, value),
-        Of::Style => unreachable!("it has a machine of its own"),
+        Of::Style | Of::Options => unreachable!("it has a machine of its own"),
     };
     match done {
         Ok(()) => Next::Return(Value::UNDEFINED),

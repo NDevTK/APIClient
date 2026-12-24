@@ -10,6 +10,7 @@ pub mod channel;
 pub mod character_data;
 pub mod clone;
 pub mod collection;
+pub mod control;
 pub mod convert;
 pub mod cookie;
 pub mod crypto;
@@ -21,6 +22,7 @@ pub mod event;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
+pub mod forms;
 pub mod given;
 pub mod handler;
 pub mod headers;
@@ -33,6 +35,7 @@ pub mod media;
 pub mod member;
 pub mod mime;
 pub mod module;
+pub mod moment;
 pub mod mouse;
 pub mod named;
 pub mod node;
@@ -141,13 +144,26 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Headers, &[headers::MEMBERS]),
     (Home::History, &[history::HISTORY]),
     (Home::HTMLBaseElement, &[address::BASE]),
+    (Home::HTMLButtonElement, &[forms::BUTTON]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
+    (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),
     (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT]),
+    (Home::HTMLFieldSetElement, &[forms::FIELD_SET]),
+    (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
+    (Home::HTMLFormElement, &[forms::FORM]),
     (Home::HTMLImageElement, &[script::IMAGE]),
+    (Home::HTMLInputElement, &[forms::INPUT]),
+    (Home::HTMLLabelElement, &[forms::LABEL]),
+    (Home::HTMLLegendElement, &[forms::LEGEND]),
+    (Home::HTMLOptionElement, &[forms::OPTION]),
+    (Home::HTMLOptionsCollection, &[forms::OPTIONS]),
+    (Home::HTMLOutputElement, &[forms::OUTPUT]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
+    (Home::HTMLSelectElement, &[forms::SELECT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
-        (Home::HTMLTitleElement, &[&[script::TEXT]]),
+        (Home::HTMLTextAreaElement, &[forms::TEXT_AREA]),
+    (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
     (Home::Location, &[history::LOCATION]),
@@ -173,6 +189,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
         (Home::PointerEvent, &[event::NEW_ONE, mouse::POINTER]),
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
+    (Home::RadioNodeList, &[forms::RADIOS]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Screen, &[ambient::SCREEN]),
