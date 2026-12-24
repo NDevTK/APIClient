@@ -494,14 +494,6 @@ CssTextIndent css_computed_text_indent(lxb_dom_element_t *el);
 /* The keywords of a text-indent as they follow its length in a serialization. */
 const char *css_text_indent_keywords(CssTextIndent t);
 
-/* css-sizing-4 §5.1 "Overriding Contained Intrinsic Sizes: the contain-intrinsic-* properties"'s computed value of `el` in
-   one physical axis: the length `size`, or none, and whether `auto` stands before it. */
-typedef struct {
-    CssPx size;   /* !none only */
-    bool  none, remembers;
-} CssContainIntrinsic;
-CssContainIntrinsic css_computed_contain_intrinsic(lxb_dom_element_t *el, bool vertical);
-
 /* THE THREE TERMS CSS 2.2 §10.8 "Line height calculations: the 'line-height' and 'vertical-align' properties"
  * AND §10.8.1 "Leading and half-leading" ARE ARITHMETIC OVER, each for ONE element.
  *

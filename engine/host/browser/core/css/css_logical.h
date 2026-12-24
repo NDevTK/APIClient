@@ -72,7 +72,6 @@ typedef enum {
     CSS_LOGICAL_GROUP_SCROLL_MARGIN,    /* css-scroll-snap-1 §5.1 */
     CSS_LOGICAL_GROUP_SCROLL_PADDING,   /* css-scroll-snap-1 §4.2 */
     CSS_LOGICAL_GROUP_OVERSCROLL,       /* css-overscroll-1 §4.3 and §4.4 */
-    CSS_LOGICAL_GROUP_CONTAIN_INTRINSIC, /* css-sizing-4 §5.1 */
     CSS_LOGICAL_GROUP_BORDER_RADIUS,    /* css-logical-1 §4.6 */
 } CssLogicalGroup;
 
