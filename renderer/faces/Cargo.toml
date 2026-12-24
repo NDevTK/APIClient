@@ -1,0 +1,14 @@
+# The faces that texts are laid out with: asked of who runs the renderer, held once for all pages in it.
+[package]
+name = "renderer-faces"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fonts = { path = "../../fonts" }
+renderer-base.workspace = true
+renderer-layout.workspace = true

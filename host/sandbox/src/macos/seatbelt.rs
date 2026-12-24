@@ -40,7 +40,7 @@ const RENDERER: &str = include_str!("profiles/renderer.sb");
 fn profile(role: Role) -> String {
     match role {
         Role::Network => [COMMON, NETWORK].concat(),
-        Role::Renderer => [COMMON, RENDERER].concat(),
+        Role::Renderer | Role::Fonts => [COMMON, RENDERER].concat(),
     }
 }
 

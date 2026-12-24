@@ -11,6 +11,7 @@ mod bitmap_font;
 mod confirmation;
 mod egress_list;
 mod fetch;
+mod font_service;
 mod gap_list;
 mod grant_store;
 mod navigation_controller;
@@ -41,7 +42,6 @@ mod wire_body;
 
 use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "linux")]
 use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
@@ -80,7 +80,6 @@ fn main() {
         return;
     }
     apiclient_sandbox::enter_reaper_if_requested();
-    #[cfg(target_os = "linux")]
     if std::env::args().nth(1).as_deref() == Some(font_process::SWITCH) {
         font_process::main(&std::env::args().collect::<Vec<_>>());
     }
@@ -214,7 +213,6 @@ fn sandbox_selftest() -> ! {
     if !network_selftest(&net_process()) {
         std::process::exit(1);
     }
-    #[cfg(target_os = "linux")]
     match FontTable::of_the_machine(None) {
         Ok(f) if f.made.refused.is_empty() => println!(
             "sandbox selftest: the fonts role started, sealed and read {} fonts of the machine's",
@@ -343,7 +341,8 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     let net = net.unwrap_or_else(|r| refused(&r));
     // The person's egress grants, which the zone states before any request is judged.
     let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
-    let mut session = Session::new(pump, net, zone, store);
+    let fonts = font_service::FontService::start(profile.font_list(), pump.waker());
+    let mut session = Session::new(pump, net, zone, store, fonts);
     session.stand_on(singleton);
     if let Some((link, confirm)) = link {
         let width = panel_width::PanelWidth::at(&profile.panel_width());

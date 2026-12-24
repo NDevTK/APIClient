@@ -66,7 +66,7 @@ pub(crate) fn stream_pair() -> (UnixStream, UnixStream) {
 fn kept(role: Role) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
-        Role::Renderer => &[CHANNEL_FD],
+        Role::Renderer | Role::Fonts => &[CHANNEL_FD],
     }
 }
 

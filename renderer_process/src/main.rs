@@ -2,6 +2,7 @@
 //! thread reads the channel; this one runs the documents and says what comes of them. It ends where the channel does.
 
 mod document;
+mod faces;
 mod records;
 mod requests;
 mod visit;
@@ -9,6 +10,7 @@ mod visit;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
+use renderer_faces::FaceTable;
 use renderer_solver::Came;
 use requests::Requests;
 use std::collections::{HashMap, VecDeque};
@@ -62,6 +64,8 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
     // Those that do not rest, the next first.
     let mut running: VecDeque<Number> = VecDeque::new();
     let mut requests = Requests::default();
+    // One for all documents: which font the machine has is the same for each path of each.
+    let mut faces = FaceTable::default();
     loop {
         let next = if running.is_empty() {
             Some(from.recv().expect("the listener ends the process"))
@@ -98,6 +102,15 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                 running.push_back(document);
             }
             Some(message) => {
+                let Some(message) = faces::hear(&mut faces, message) else {
+                    // A document that asked has nothing else to do, or goes on by itself.
+                    for (document, of) in &mut documents {
+                        if of.goes_on() {
+                            running.push_back(*document);
+                        }
+                    }
+                    continue;
+                };
                 if let Some((document, number, came)) = requests.hear(message) {
                     let of = documents.get_mut(&document).expect("it was committed");
                     let was = of.runs;
@@ -128,6 +141,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                     }
                 }
                 did.for_each(say_did);
+                faces::asks(&mut faces).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
                 let (records, sightings) = of.records();
                 let records = records.iter().map(|of| {

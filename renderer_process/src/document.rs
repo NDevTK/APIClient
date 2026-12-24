@@ -136,6 +136,12 @@ impl<'s> Document<'s> {
         all.into_iter().map(did).collect()
     }
 
+    /// Something came that it may wait for. Whether its next turn is due now and was not before.
+    pub fn goes_on(&mut self) -> bool {
+        let was = std::mem::replace(&mut self.runs, self.work > 0);
+        self.runs && !was
+    }
+
     /// Says what came of one of them.
     pub fn came(&mut self, number: u32, came: Came) {
         self.solver().came(number, came);

@@ -50,9 +50,7 @@ pub enum Role {
     /// The network stack: the sockets the zone connects and hands it (socket.rs) and the CA files it is given;
     /// no socket, connection or name lookup of its own.
     Network,
-    /// The reader of the machine's font files: no file of its own to open and no network, but the files the zone hands it
-    /// open, one at a time (socket.rs's FileInbox).
-    #[cfg(target_os = "linux")]
+    /// The reader of the machine's font files, whose bytes it asks the zone for: under the renderer's policy.
     Fonts,
 }
 
@@ -79,15 +77,6 @@ impl Channel {
     pub fn shut_down(&self) {
         // The peer may have ended it first (ENOTCONN).
         let _ = self.0.shutdown(std::net::Shutdown::Both);
-    }
-
-    /// Bounds each read and write from here on: one the peer leaves waiting past `within` fails (WouldBlock).
-    #[cfg(unix)]
-    pub fn answers_within(&self, within: Duration) {
-        self.0
-            .set_read_timeout(Some(within))
-            .and_then(|()| self.0.set_write_timeout(Some(within)))
-            .expect("a stream takes a timeout above zero");
     }
 }
 
@@ -210,7 +199,6 @@ fn role_name(role: Role) -> &'static str {
     match role {
         Role::Renderer => "renderer",
         Role::Network => "network",
-        #[cfg(target_os = "linux")]
         Role::Fonts => "fonts",
     }
 }

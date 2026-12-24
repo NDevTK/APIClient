@@ -1,6 +1,7 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
 use crate::requests::{Asked, Asking};
+use apiclient_messages::fonts::File;
 use apiclient_messages::records::Long;
 use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong};
 use std::collections::{HashMap, HashSet};
@@ -18,6 +19,9 @@ pub enum Broken {
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
     /// or more than a request may have.
     Request(Request),
+    /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
+    /// has asked for.
+    Font(u32),
     /// It ended its stream inside of a message.
     Cut,
 }
@@ -55,6 +59,18 @@ pub struct Conversation {
     /// The number of the last request, and those that have no answer yet.
     last: Request,
     open: HashSet<Request>,
+    /// The number of its last question about fonts, those that have no answer yet, and the files it was given and has not asked for.
+    last_ask: u32,
+    asks: HashSet<u32>,
+    files: HashMap<File, Asks>,
+}
+
+/// What a renderer did with a font file that it knows.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Asks {
+    Nothing,
+    Asked,
+    Has,
 }
 
 impl Conversation {
@@ -69,6 +85,19 @@ impl Conversation {
             }
             ToRenderer::Ended { request, .. } => {
                 assert!(self.open.remove(request), "{request:?} has its answer");
+                return;
+            }
+            ToRenderer::Face { ask, font } => {
+                assert!(self.asks.remove(ask), "the question {ask} has its answer");
+                if let Some(font) = font {
+                    self.files.entry(font.file).or_insert(Asks::Nothing);
+                }
+                return;
+            }
+            ToRenderer::FontBytes { file, last, .. } => {
+                let to = if *last { Asks::Has } else { Asks::Asked };
+                let was = self.files.insert(*file, to);
+                assert_eq!(was, Some(Asks::Asked), "{file:?} was not asked for");
                 return;
             }
             ToRenderer::Commit { document, .. } => (document, None, State::Opening),
@@ -143,6 +172,20 @@ impl Conversation {
                     return Err(Broken::Request(request));
                 }
                 ToHost::Crashed { .. } => return Ok(Some(Heard::Said(message))),
+                ToHost::AskFace { ask, .. } => {
+                    if ask <= self.last_ask {
+                        return Err(Broken::Font(ask));
+                    }
+                    self.last_ask = ask;
+                    self.asks.insert(ask);
+                    return Ok(Some(Heard::Said(message)));
+                }
+                ToHost::AskFont { file } => {
+                    let was = self.files.get_mut(&file);
+                    let was = was.filter(|was| **was == Asks::Nothing);
+                    *was.ok_or(Broken::Font(file.0))? = Asks::Asked;
+                    return Ok(Some(Heard::Said(message)));
+                }
                 ToHost::Part { document, .. } => {
                     self.judge(document, &message)?;
                     return self.part(document, Vec::new(), &message);
@@ -383,6 +426,45 @@ mod tests {
         let half = frame(&ask(1, 1, 0, Some(2)));
         assert_eq!(conversation.hear(&half), (Vec::new(), Ok(())));
         assert_eq!(conversation.closed(), Err(Broken::Cut));
+    }
+
+    /// A question has a number of its own, and a file is asked for once, by who was given it.
+    #[test]
+    fn fonts_are_asked_for_in_their_order() {
+        use apiclient_messages::fonts::{Font, Look, Question, Slant};
+        let ask = |ask| ToHost::AskFace {
+            ask,
+            question: Question::Character {
+                character: 0x4E00,
+                language: Str::new("").unwrap(),
+            },
+        };
+        let file = |file| ToHost::AskFont { file: File(file) };
+        let font = Font {
+            file: File(4),
+            instance: 0,
+            look: Look {
+                weight: 400,
+                width: 5,
+                slant: Slant::Upright,
+            },
+        };
+        let hear = |conversation: &mut Conversation, message| conversation.hear(&frame(&message)).1;
+        let mut conversation = conversation();
+        assert_eq!(hear(&mut conversation, ask(2)), Ok(()));
+        assert_eq!(hear(&mut conversation, file(4)), Err(Broken::Font(4)));
+        conversation.say(&ToRenderer::Face {
+            ask: 2,
+            font: Some(font),
+        });
+        assert_eq!(hear(&mut conversation, file(4)), Ok(()));
+        assert_eq!(hear(&mut conversation, file(4)), Err(Broken::Font(4)));
+        conversation.say(&ToRenderer::FontBytes {
+            file: File(4),
+            bytes: Bytes::new([]).unwrap(),
+            last: true,
+        });
+        assert_eq!(hear(&mut conversation, ask(2)), Err(Broken::Font(2)));
     }
 
     fn ended(request: u32) -> ToRenderer {

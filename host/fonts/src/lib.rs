@@ -1,82 +1,65 @@
-//! The fonts of the machine a visit runs on, asked by what runs its pages. A visit has one table, and it is named by the hash
-//! of its fonts and their settings, which a recipe and a park state (environment.rs's `font-table`).
+//! The fonts of the machine, asked by the renderers that run its pages. The host has one table of them.
 //!
 //! The machine's font files are strangers' bytes, and the settings are its own files. So the zone finds the files, reads the settings
-//! (settings.rs) and answers the questions (matching.rs), and what is in a file is told it by the font process (font_process.rs),
-//! which is sandboxed and is handed one open file at a time. No font library of the machine's is asked: on Linux the choice is a
-//! port of fontconfig's (settings.rs, rules.rs, matching.rs) with Chrome's questions over it, and holds on a machine with none.
-//!
-//! Named residual. Not covered: Windows and macOS, whose instances use the engine's own fonts. Next diff builds: DirectWrite's
-//! system collection and CoreText's behind the same table. Absence shows as: Segoe UI drawn in DejaVu Sans on Windows.
+//! (settings.rs) and answers the questions (matching.rs), and what is in a file is told it by the font process (font_process.rs), which
+//! is sandboxed and asks for ranges of one file at a time. A page's text is laid out and drawn by the renderer, in its own sandbox, from
+//! the font's bytes. No font library of the machine's is asked: on Linux the choice is a port of fontconfig's (settings.rs, rules.rs,
+//! matching.rs) with Chrome's questions over it, and holds on a machine with none; Windows and macOS have their directories
+//! (directories.rs), and a font is chosen by CSS and by the families that Chrome names there (families.rs).
+
+mod coverage;
+mod face;
+mod folding;
+mod font_file;
+mod font_list;
+pub mod font_process;
+mod font_table;
+pub mod languages;
+pub mod scanner;
+mod sfnt;
+mod style;
 
 #[cfg(target_os = "linux")]
-mod coverage;
-#[cfg(target_os = "linux")]
-mod face;
-#[cfg(target_os = "linux")]
-mod font_list;
-#[cfg(target_os = "linux")]
-pub mod font_process;
-#[cfg(target_os = "linux")]
-mod font_table;
-#[cfg(target_os = "linux")]
-pub mod languages;
-#[cfg(target_os = "linux")]
 mod matching;
-#[cfg(all(test, target_os = "linux"))]
-#[path = "../../../testing/native/font_oracle.rs"]
-mod oracle;
 #[cfg(target_os = "linux")]
 mod pattern;
 #[cfg(target_os = "linux")]
-mod question;
-#[cfg(target_os = "linux")]
 mod rules;
 #[cfg(target_os = "linux")]
-pub mod scanner;
-#[cfg(target_os = "linux")]
 pub mod settings;
-#[cfg(target_os = "linux")]
-mod sfnt;
 #[cfg(target_os = "linux")]
 mod text;
 #[cfg(target_os = "linux")]
 mod xml;
 
-#[cfg(target_os = "linux")]
-pub use font_table::FontTable;
-/// What a table was made of.
-#[cfg(target_os = "linux")]
-pub use font_table::Made;
+// The choice of the other two systems is tested on every one.
+#[cfg(any(test, not(target_os = "linux")))]
+mod families;
+#[cfg(any(test, target_os = "macos"))]
+mod macos;
+#[cfg(any(test, windows))]
+mod windows;
 
-/// Why a visit has no table where the machine has no font to have one of.
+#[cfg(not(target_os = "linux"))]
+#[path = "directories.rs"]
+pub mod settings;
+#[cfg(not(target_os = "linux"))]
+use families as matching;
+#[cfg(target_os = "macos")]
+use macos::SYSTEM;
+#[cfg(windows)]
+use windows::SYSTEM;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../../testing/native/font_oracle.rs"]
+mod oracle;
+
+pub use font_file::FontFile;
+pub use font_table::{FontTable, Made};
+
+/// Why there is no table where the machine has no font to have one of.
 pub const NO_FONTS: &str = "the machine has no fonts";
 
-/// Why the zone gives an engine instance no answer: what it sent is no question or key an engine of this codebase sends, or the
-/// file it asks for is another than the one it was named.
+/// Why a question has no answer at all: no renderer of ours asks this.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Refused(pub &'static str);
-
-/// The table of an OS whose fonts are not listed yet, which no machine has.
-#[cfg(not(target_os = "linux"))]
-#[derive(Debug)]
-pub enum FontTable {}
-
-#[cfg(not(target_os = "linux"))]
-impl FontTable {
-    pub fn of_the_machine(_kept: Option<&std::path::Path>) -> Result<FontTable, String> {
-        Err("this OS's fonts are not listed yet".to_owned())
-    }
-
-    pub fn name(&self) -> &str {
-        match *self {}
-    }
-
-    pub fn ask(&self, _question: &[u8]) -> Result<Vec<u8>, Refused> {
-        match *self {}
-    }
-
-    pub fn file(&self, _key: &[u8]) -> Result<Vec<u8>, Refused> {
-        match *self {}
-    }
-}
