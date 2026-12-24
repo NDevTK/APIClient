@@ -189,6 +189,7 @@ dependencies = [
 name = "renderer-solver"
 version = "0.0.0"
 dependencies = [
+ "fonts",
  "renderer-base",
  "renderer-compile",
  "renderer-content",
@@ -197,6 +198,7 @@ dependencies = [
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+ "renderer-layout",
  "renderer-page",
  "renderer-regexp",
  "renderer-string-domain",

@@ -1,6 +1,6 @@
 //! How a path comes to be, as somebody makes it again in a browser: what the attacker's page and server do, in their order.
 //!
-//! Residual: the person does nothing but click. Typing, a key, a drop and a scroll come with the diffs that make them; until then the result
+//! Residual: the person does nothing but click, by the keys where it has to be. Typing, another key, a drop and a scroll come with the diffs that make them; until then the result
 //! says of a page that listens for one that it was not done.
 
 /// Where an attacker's server answers. The name is of those that RFC 6761 §6.2 keeps for tests, so that no request of an attack that
@@ -23,4 +23,12 @@ pub enum Step {
     Post { data: String, from: String },
     /// The person clicks the element that this selector names.
     Click { on: String },
+    /// No pointer comes to that element: the person goes to it with Tab and presses the key, which clicks it.
+    Press { on: String, key: Key },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Key {
+    Enter,
+    Space,
 }

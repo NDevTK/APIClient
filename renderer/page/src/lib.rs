@@ -20,6 +20,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::member::Faces;
 use renderer_web::member::{thread, web};
+pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Use};
@@ -169,6 +170,8 @@ pub enum Rest {
     Left,
     /// The page called `alert` with this text, as the program of an attack does.
     Fired(Value),
+    /// How the person does what [`Pages::click`] asked for, or none where nobody can click that element: it is clicked all the same.
+    Acts(Option<By>),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
     /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`]. It never comes again
@@ -408,7 +411,7 @@ impl<'s> Pages<'s> {
         all.into_iter().map(of).collect()
     }
 
-    /// The person clicks the element there. Whether one stands there.
+    /// The person clicks the element there, as [`Rest::Acts`] says once it is laid out. Whether one stands there.
     pub fn click(&mut self, world: &mut World, place: &[u32]) -> bool {
         self.interpreter.stand(&world.mem, Self::path(world));
         let document = window::document(&self.interpreter, &world.mem);
@@ -1009,6 +1012,9 @@ impl<'s> Pages<'s> {
                     return None;
                 }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if let Some(by) = By::told(self.store, call, value) {
+                    return Some(Rest::Acts(by));
+                }
                 if let Some(text) = history::asked(&world.mem, value) {
                     let member = call;
                     return self.asks_writes.then_some(Rest::Goes { member, text });

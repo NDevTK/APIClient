@@ -520,7 +520,7 @@ impl Session {
                 eprintln!(
                     "[host] @FOUND {}",
                     serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "sink": row.sink, "source": row.source,
-                                       "poc": row.poc, "attack": row.attack, "notAsked": !row.not_asked.is_empty()})
+                                       "poc": row.poc, "attack": row.attack, "acts": row.acts, "notAsked": !row.not_asked.is_empty()})
                 );
                 self.store.proven(*row);
             }

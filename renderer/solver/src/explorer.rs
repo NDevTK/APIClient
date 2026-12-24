@@ -282,6 +282,8 @@ pub struct Explorer<'s> {
     pub(crate) has_posted: bool,
     /// Whether the person clicked.
     pub(crate) has_clicked: bool,
+    /// The elements that do something where they are clicked and that nobody can click.
+    pub(crate) unreached: BTreeSet<String>,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
     pub ended: Vec<End>,
@@ -365,6 +367,7 @@ impl<'s> Explorer<'s> {
             had_later: false,
             has_posted: false,
             has_clicked: false,
+            unreached: BTreeSet::new(),
             outside: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
@@ -422,7 +425,10 @@ impl<'s> Explorer<'s> {
         });
         let mut events: Vec<String> = events.collect();
         events.sort_unstable();
-        sinks.chain(events).collect()
+        let unreached = self.unreached.iter().map(|on| {
+            format!("a click does something at {on}, and neither a pointer nor the keys come to it")
+        });
+        sinks.chain(events).chain(unreached).collect()
     }
 
     /// Takes the next in turn on by as much work. What still waits.
@@ -724,6 +730,7 @@ impl<'s> Explorer<'s> {
                 | Rest::Goes { .. }
                 | Rest::Leaves(_)
                 | Rest::Fired(_)
+                | Rest::Acts(_)
                 | Rest::Missed(_) => {}
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
@@ -957,6 +964,11 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Missed(what) => here.way.missed = Some(what),
+                Rest::Acts(by) => {
+                    if !self.acts_by(&mut here, by) {
+                        return self.loses(here);
+                    }
+                }
                 Rest::Done => {
                     if is_visit {
                         self.visit_rests();

@@ -12,7 +12,7 @@ use renderer_js::store::Name;
 use renderer_js::text;
 use renderer_layout::lines::{Metrics, There};
 use renderer_layout::style::TextStyle;
-use renderer_page::{Answer, Faces, Leaves, Pages, Rest, Visit};
+use renderer_page::{Answer, By, Faces, Leaves, Pages, Rest, Visit};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -524,4 +524,86 @@ fn a_page_without_a_font_ends_where_it_asks_for_a_size() {
     let is_gap = |rest: &Rest| matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what.starts_with("a font"));
     assert!(is_gap(&rest), "{rest:?}");
     assert_eq!(printed, ["0"]);
+}
+
+/// What the page hears as the person clicks all that takes a click, with the pointer or by its key: as Chrome 159 has it, with the input of
+/// its DevTools.
+#[test]
+fn a_click_is_done_with_the_pointer_or_by_the_keys() {
+    let markup = "<!doctype html><style>.k { pointer-events: none }</style><a id=a href='' class=k></a><button id=b class=k>b</button>
+        <input id=c type=checkbox class=k><input id=n type=submit class=k disabled><b id=d tabindex=0 class=k>d</b><b id=e>e</b>
+        <div style='height: 9999px'></div><div id=f><i id=g>g</i></div><div id=h></div>
+        <script>for (const kind of ['pointerdown', 'mousedown', 'keydown', 'keypress', 'pointerup', 'mouseup', 'keyup', 'click', 'focus', 'blur', 'input', 'change'])
+            addEventListener(kind, e => { if (kind === 'click' && e.target === a) e.preventDefault();
+                print(kind + '@' + (e.target.id || e.target.nodeName) + (e.key ? ':' + [e.key, e.code, e.keyCode, e.charCode, e.which] : '') +
+                    (kind === 'click' ? ':' + [e.detail, e.pointerId, e.pointerType, e.isTrusted] : '')) }, true);
+            for (const of of [d, e, f, h]) of.onclick = print.bind(null, 'own')</script>";
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(Ahem::read()));
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut clicks: Option<std::vec::IntoIter<_>> = None;
+    let mut said = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(50)) {
+            Rest::Quantum
+            | Rest::Script(interpret::Rest::Quantum)
+            | Rest::Waits { .. }
+            | Rest::Missed(_) => {}
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Acts(by) => pages.interpreter.printed.push(format!("{by:?}")),
+            Rest::Done => {
+                let printed = std::mem::take(&mut pages.interpreter.printed);
+                said.push(printed.join(" "));
+                let clicks =
+                    clicks.get_or_insert_with(|| pages.takes_clicks(&mut world).into_iter());
+                let Some((place, selector)) = clicks.next() else {
+                    break;
+                };
+                assert!(pages.click(&mut world, &place), "it stands there");
+                pages.interpreter.printed.push(selector);
+            }
+            rest => panic!("{rest:?}"),
+        }
+        world.collect_all();
+    }
+    let [enter, space, mouse] = [By::Enter, By::Space, By::Pointer].map(Some);
+    let tab = |from: &str, to: &str, blurs: &str| {
+        format!("keydown@{from}:Tab,Tab,9,0,9 {blurs}focus@{to} keyup@{to}:Tab,Tab,9,0,9")
+    };
+    let pointer = |at: &str| {
+        let [down, up] = ["down", "up"].map(|of| format!("pointer{of}@{at} mouse{of}@{at}"));
+        format!("{down} {up} click@{at}:1,1,mouse,true")
+    };
+    let expected = [
+        String::new(),
+        format!(
+            "#a {enter:?} {} keydown@a:Enter,Enter,13,0,13 click@a:0,-1,,true keyup@a:Enter,Enter,13,0,13",
+            tab("BODY", "a", "")
+        ),
+        format!(
+            "#b {enter:?} {} keydown@b:Enter,Enter,13,0,13 keypress@b:Enter,Enter,13,13,13 click@b:0,-1,,true keyup@b:Enter,Enter,13,0,13",
+            tab("a", "b", "blur@a ")
+        ),
+        format!(
+            "#c {space:?} {} keydown@c: ,Space,32,0,32 keypress@c: ,Space,32,32,32 keyup@c: ,Space,32,0,32 click@c:0,-1,,true input@c change@c",
+            tab("b", "c", "blur@b ")
+        ),
+        format!("#d None {} own [object PointerEvent]", pointer("d")),
+        format!("#e {mouse:?} {} own [object PointerEvent]", pointer("e")),
+        format!("#f {mouse:?} {} own [object PointerEvent]", pointer("f")),
+        format!("#h None {} own [object PointerEvent]", pointer("h")),
+    ];
+    assert_eq!(said, expected);
 }

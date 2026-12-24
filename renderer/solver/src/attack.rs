@@ -4,7 +4,7 @@
 //! of the source is sought that brings it there with every answer the path took. Then the page runs with that text, and only
 //! the program itself says that it ran.
 
-use crate::act;
+use crate::act::{self, Act};
 use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
@@ -309,10 +309,11 @@ impl Explorer<'_> {
 
     /// A text comes to where one may bring a program. An attack on it is sought by itself; the page goes on as it would.
     fn reach(&mut self, here: &Here, sink: Sink, text: Value, takes: &Takes<'_>) {
-        // Where another text is not the visit's, no attack is a finding.
+        // Where another text is not the visit's, or something is done that nobody can do, no attack is a finding.
         //
         // Residual: what such a path would run is not said. The diff that states what a sink's attack rested on seeks it too.
-        if here.attack().is_some() || here.way.others().next().is_some() {
+        let is_done = here.way.acts.iter().all(Act::is_done);
+        if here.attack().is_some() || here.way.others().next().is_some() || !is_done {
             return;
         }
         let (steps, held) = steps(self.store, &self.world.mem, text);

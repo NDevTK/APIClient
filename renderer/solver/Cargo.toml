@@ -19,6 +19,8 @@ renderer-string-domain = { workspace = true }
 url = { workspace = true }
 
 [dev-dependencies]
+fonts = { path = "../../fonts" }
+renderer-layout = { workspace = true }
 renderer-dom = { workspace = true }
 
 [lints]

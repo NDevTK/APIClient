@@ -9,7 +9,7 @@
 
 use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    Class, Content, Finding, Need, Record, Run, SourceOf, Step, What,
+    Class, Content, Finding, Key, Need, Record, Run, SourceOf, Step, What,
 };
 use apiclient_view::body::Span;
 use apiclient_view::endpoint::{Operation, RequestKind};
@@ -63,7 +63,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
                 referrer,
             } => {
                 let mut open = serde_json::json!({"step": "open", "address": **address});
-                for (member, text) in [("name", name), ("from", referrer)] {
+                for (member, text) in [("name", name), ("referrer", referrer)] {
                     if let Some(text) = text {
                         open[member] = text.to_string().into();
                     }
@@ -78,11 +78,21 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
                 let data: serde_json::Value =
                     serde_json::from_str(data).unwrap_or_else(|_| data.to_string().into());
                 serde_json::json!({
-                    "step": "post", "data": data, "origin": **from, "after": acts.len()
+                    "step": "post", "route": "opener", "data": data, "origin": **from, "after": acts.len()
                 })
             }
             Step::Click { on } => {
                 acts.push(serde_json::json!({"kind": "click", "target": **on, "type": "click"}));
+                continue;
+            }
+            Step::Press { on, key } => {
+                let key = match key {
+                    Key::Enter => "Enter",
+                    Key::Space => "Space",
+                };
+                acts.push(serde_json::json!({
+                    "kind": "press", "target": **on, "type": "click", "key": key
+                }));
                 continue;
             }
         });

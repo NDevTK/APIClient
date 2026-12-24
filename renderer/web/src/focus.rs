@@ -156,6 +156,11 @@ impl States<'_> {
         if is_able { Able::Shown } else { Able::Scrolls }
     }
 
+    /// Whether Tab stops at the element where it can have the focus: §6.6.3 "sequential focus navigation".
+    pub fn is_a_stop(self, r: Ref<Node>) -> bool {
+        self.tab_index(r).is_none_or(|index| index >= 0)
+    }
+
     /// The first image that uses the map that the area is in.
     fn image_of(self, area: Ref<Node>) -> Option<Ref<Node>> {
         let map = self.ancestors(area).find(|r| self.is_one(*r, &["map"]))?;
@@ -226,7 +231,7 @@ impl States<'_> {
     }
 
     /// §6.3 "inert", as far as attributes say it.
-    fn is_inert(self, r: Ref<Node>) -> bool {
+    pub fn is_inert(self, r: Ref<Node>) -> bool {
         let above = |r: &Ref<Node>| shadow::flat_parent(self.store, self.mem, *r);
         let mut path = std::iter::successors(Some(r), above);
         path.any(|r| self.mem.get(r).is_a(Kind::Element) && self.has(r, "inert"))

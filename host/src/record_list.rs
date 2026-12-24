@@ -24,9 +24,9 @@ use crate::record_row::{self, Record};
 use crate::send_form::{SendForm, SendView};
 use crate::text_filter::Words;
 
-/// A row's place in the list: its heading, whether it rests on a claim about the server, its sort value (its address where
+/// A row's place in the list: its heading, whether it rests on a claim about the server and whether it waits for the person, its sort value (its address where
 /// that sorts, and the order the product learned it in), and the row.
-type Place = (Heading, bool, (String, u64), RowKey);
+type Place = (Heading, [bool; 2], (String, u64), RowKey);
 
 /// What a section's rows come to, so a state is drawn from the rows in view and no others.
 #[derive(Debug, Default)]
@@ -237,7 +237,7 @@ impl RecordList {
             String::new()
         };
         let h = self.heading_of(key, r);
-        (h, r.not_asked, (by, r.learned), key.clone())
+        (h, [r.not_asked, r.waits], (by, r.learned), key.clone())
     }
 
     /// Whether the person's filter and the attacker's one let `r` stand in the list.

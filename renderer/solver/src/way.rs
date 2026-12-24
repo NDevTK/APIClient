@@ -77,7 +77,7 @@ pub(crate) struct Way {
 
 impl Way {
     /// The path behind its next question, which it answered so. `likely` is the answer that its own operations give for its
-    /// texts: any other was given to it, and here is the only place where an answer is added, so that none is without that.
+    /// texts: any other was given to it, and nowhere else an answer is added, so that none is without that.
     #[must_use]
     pub fn with(&self, yes: bool, likely: Option<bool>, learned: Option<Learned>) -> Way {
         let given = likely != Some(yes);
@@ -201,6 +201,11 @@ impl Way {
     /// The path as a visit of the page, if it is one.
     pub fn unforced(&self) -> Option<Unforced<'_>> {
         (self.given == 0).then_some(Unforced(self))
+    }
+
+    /// What follows is done by nobody: the path is no visit from here on.
+    pub fn force(&mut self) {
+        self.given += 1;
     }
 
     /// Whether somebody outside does something to the page on it.

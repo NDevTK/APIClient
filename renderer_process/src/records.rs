@@ -5,7 +5,7 @@
 
 use crate::document::gap;
 use apiclient_messages::records::{
-    At, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Long, Need, PartOf, Place,
+    At, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Key, Long, Need, PartOf, Place,
     Record, Run, Runs, Sighting, SourceOf, Step, Text, TextsOf, What,
 };
 use apiclient_messages::{
@@ -223,6 +223,13 @@ pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
                 from: text(from)?,
             },
             renderer_solver::Step::Click { on } => Step::Click { on: text(on)? },
+            renderer_solver::Step::Press { on, key } => Step::Press {
+                on: text(on)?,
+                key: match key {
+                    renderer_solver::Key::Enter => Key::Enter,
+                    renderer_solver::Key::Space => Key::Space,
+                },
+            },
         })
     };
     let finding = Finding {

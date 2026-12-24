@@ -87,7 +87,7 @@ function unperformable(f) {
   for (const s of f.attack) if (!['open', 'post', 'serve', 'file'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
   for (const s of f.attack) if (s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
   for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
-  for (const a of personActs(f)) if (!['click', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
+  for (const a of personActs(f)) if (!['click', 'press', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
   return null;
 }
 
@@ -243,6 +243,24 @@ class Devtools {
       await this.send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 }, session);
   }
 
+  // Goes with Tab until `selector` has the focus and presses `key` there, or says why not.
+  async press(session, selector, key) {
+    const type = async (key, code, text) => {
+      const of = { key, code: key === ' ' ? 'Space' : key, windowsVirtualKeyCode: code, text };
+      await this.send('Input.dispatchKeyEvent', { type: text ? 'keyDown' : 'rawKeyDown', ...of }, session);
+      await this.send('Input.dispatchKeyEvent', { type: 'keyUp', ...of, text: undefined }, session);
+    };
+    for (let tabs = 0; tabs < 500; tabs++) {
+      await type('Tab', 9);
+      const { root } = await this.send('DOM.getDocument', {}, session);
+      const { nodeId } = await this.send('DOM.querySelector', { nodeId: root.nodeId, selector: `:is(${selector}):focus` }, session);
+      if (!nodeId) continue;
+      await (key === 'Space' ? type(' ', 32, ' ') : type('Enter', 13, '\r'));
+      return {};
+    }
+    return { why: `Tab does not come to ${selector}` };
+  }
+
   // Turns the wheel until the middle of `selector`'s first box stands in the window, and answers it, or says why not.
   async reach(session, selector) {
     const { root } = await this.send('DOM.getDocument', {}, session);
@@ -344,10 +362,10 @@ async function perform(o, attacker, serverPort, row, id) {
           await posted(n + 1);
           continue;
         }
-        const at = await devtools.reach(v, a.kind === 'activation' ? 'html' : a.target);
+        const at = a.kind === 'press' ? await devtools.press(v, a.target, a.key) : await devtools.reach(v, a.kind === 'activation' ? 'html' : a.target);
         if (at.why) { acts.push(at.why); break; }
-        if (a.kind !== 'scroll') await devtools.mouse(v, at.x, at.y);
-        acts.push(`${a.kind} at ${Math.round(at.x)},${Math.round(at.y)}`);
+        if (a.kind === 'click' || a.kind === 'activation') await devtools.mouse(v, at.x, at.y);
+        acts.push(a.kind === 'press' ? `Tab and ${a.key}` : `${a.kind} at ${Math.round(at.x)},${Math.round(at.y)}`);
         attacker.acted();
         await posted(n + 1);
         await sleep(400);

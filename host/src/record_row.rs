@@ -28,6 +28,8 @@ pub struct Record {
     /// A finding whose attack holds only where the server sends this page at another path, which follows every one that
     /// states no such claim.
     pub not_asked: bool,
+    /// A finding whose attack waits for an act of the person, which follows those that one does not hold up.
+    pub waits: bool,
     /// Whether an attacker chooses a part of it.
     pub attacker: bool,
     /// What the text filter reads, in lower case: the row's own words and the engine's.
@@ -167,6 +169,7 @@ pub fn observed(o: &ObservedRow) -> Record {
         said,
         learned: 0,
         not_asked: false,
+        waits: false,
         attacker: false,
         text,
         members: Vec::new(),
@@ -212,6 +215,7 @@ pub fn api(a: &ApiRow) -> Record {
         said,
         learned: 0,
         not_asked: false,
+        waits: false,
         attacker: attacker_part(a).is_some(),
         text,
         members: Vec::new(),
@@ -255,6 +259,7 @@ pub fn finding(f: &FindingRow) -> Record {
         said,
         learned: 0,
         not_asked: !f.not_asked.is_empty(),
+        waits: f.acts.is_some(),
         attacker: true,
         text,
         members: Vec::new(),
@@ -381,6 +386,7 @@ pub fn endpoint(g: &GroupRow, feed: &Feed) -> Record {
         said,
         learned: 0,
         not_asked: false,
+        waits: false,
         attacker: rows.iter().any(|r| r.attacker),
         text: words.join("\n"),
         members: sent
