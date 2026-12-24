@@ -1,5 +1,7 @@
 //! Samples from one colour space to another: skcms_Transform for RGBA8 that is not premultiplied, a lane of pixels at a time.
 
+use std::sync::{Arc, OnceLock};
+
 use super::curve::{Curve, Kind, Transfer, around, exp2f, log2f};
 use super::icc::{Grid, Lut, Profile, Space};
 use super::matrix::Matrix;
@@ -23,11 +25,15 @@ pub struct Conversion {
     /// Each channel's value for each byte, with the steps that take a channel alone done.
     first: [Vec<f32>; 4],
     steps: Vec<Step>,
-    last: [Encoder; 3],
+    curves: [Transfer; 3],
+    /// `curves` as many pixels take them, made where they do.
+    last: OnceLock<[Arc<Encoder>; 3]>,
 }
 
+/// The pixels from which on an encoder is made: fewer take the curve itself, which is some fifty times cheaper than one.
+const MANY: usize = 2048;
+
 /// A curve from a light to a byte, which is one of 256: found by where each of them begins.
-#[derive(Clone)]
 struct Encoder {
     curve: Transfer,
     /// The least light of each byte from 1 on; the last is none's.
@@ -44,6 +50,24 @@ const PARTS: usize = 4096;
 const UNSURE: f32 = 1.0 / 16384.0;
 
 impl Encoder {
+    /// Those of three curves. sRGB's, which nearly every image takes, is made once.
+    fn of(curves: &[Transfer; 3]) -> [Arc<Encoder>; 3] {
+        static SRGB: OnceLock<(Transfer, Arc<Encoder>)> = OnceLock::new();
+        let srgb = SRGB.get_or_init(|| {
+            let curve = Transfer::SRGB.inverse().expect("sRGB's curve rises");
+            (curve, Arc::new(Encoder::new(&curve)))
+        });
+        let mut made = vec![srgb.clone()];
+        curves.map(|curve| {
+            if let Some((_, e)) = made.iter().find(|(c, _)| *c == curve) {
+                return e.clone();
+            }
+            let e = Arc::new(Encoder::new(&curve));
+            made.push((curve, e.clone()));
+            e
+        })
+    }
+
     fn new(curve: &Transfer) -> Encoder {
         let byte = |light: f32| usize::from(encoded(curve, light));
         let from = std::array::from_fn(|b| {
@@ -91,9 +115,12 @@ impl Encoder {
 }
 
 fn encoded(curve: &Transfer, light: f32) -> u8 {
-    let mut v = [light; LANE];
+    all_encoded(curve, [light; LANE])[0]
+}
+
+fn all_encoded(curve: &Transfer, mut v: Lane) -> [u8; LANE] {
     stated(curve, &mut v);
-    (v[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    v.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8)
 }
 
 /// What a profile's samples are converted to: its linear colours from XYZ, and its curves from linear.
@@ -218,22 +245,11 @@ impl Conversion {
                 first.extend(v);
             }
         }
-        let [r, g, b] = to.curves;
-        let red = Encoder::new(&r);
-        let green = if g == r {
-            red.clone()
-        } else {
-            Encoder::new(&g)
-        };
-        let blue = if b == r {
-            red.clone()
-        } else {
-            Encoder::new(&b)
-        };
         Some(Conversion {
             first,
             steps: mixed,
-            last: [red, green, blue],
+            curves: to.curves,
+            last: OnceLock::new(),
         })
     }
 
@@ -243,6 +259,11 @@ impl Conversion {
             .steps
             .iter()
             .any(|s| matches!(s, Step::Grid(g) if g.points.len() == 4));
+        let last = if rgba.len() / 4 < MANY {
+            self.last.get()
+        } else {
+            Some(self.last.get_or_init(|| Encoder::of(&self.curves)))
+        };
         for lane in rgba.as_chunks_mut::<4>().0.chunks_mut(LANE) {
             let mut v = [[0.0; LANE]; 4];
             for (c, (v, first)) in v.iter_mut().zip(&self.first).enumerate() {
@@ -253,9 +274,16 @@ impl Conversion {
             for step in &self.steps {
                 step.run(&mut v);
             }
-            for (c, (v, last)) in v.iter().zip(&self.last).enumerate() {
-                for (v, p) in v.iter().zip(lane.iter_mut()) {
-                    p[c] = last.encode(*v);
+            for (c, v) in v.iter().take(3).enumerate() {
+                if let Some(last) = last {
+                    for (v, p) in v.iter().zip(lane.iter_mut()) {
+                        p[c] = last[c].encode(*v);
+                    }
+                } else {
+                    let bytes = all_encoded(&self.curves[c], *v);
+                    for (b, p) in bytes.iter().zip(lane.iter_mut()) {
+                        p[c] = *b;
+                    }
                 }
             }
             if opaque {
