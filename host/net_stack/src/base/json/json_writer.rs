@@ -36,11 +36,19 @@ fn write_string(s: &str, out: &mut String) {
 /// JSONWriter::Write. A Value is made by this codebase or by the reader, which bounds its depth.
 pub fn write(value: &Value) -> String {
     let mut out = String::new();
-    write_value(value, &mut out);
+    write_value(value, None, &mut out);
     out
 }
 
-fn write_value(value: &Value, out: &mut String) {
+/// JSONWriter::WriteWithOptions with OPTIONS_PRETTY_PRINT: a member of an object on a line of its own, for a person to read.
+pub fn write_pretty(value: &Value) -> String {
+    let mut out = String::new();
+    write_value(value, Some(0), &mut out);
+    out + "\n"
+}
+
+/// `depth` is that of the value where lines are written, and none in the compact form.
+fn write_value(value: &Value, depth: Option<usize>, out: &mut String) {
     match value {
         Value::None => out.push_str("null"),
         Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
@@ -51,29 +59,37 @@ fn write_value(value: &Value, out: &mut String) {
         }
         Value::String(s) => write_string(s, out),
         Value::List(all) => {
+            let space = if depth.is_some() { " " } else { "" };
             out.push('[');
             for (k, one) in all.iter().enumerate() {
-                if k > 0 {
-                    out.push(',');
-                }
-                write_value(one, out);
+                out.push_str(if k > 0 { "," } else { "" });
+                out.push_str(space);
+                write_value(one, depth, out);
             }
+            out.push_str(space);
             out.push(']');
         }
-        Value::Dict(all) => write_dict(all, out),
+        Value::Dict(all) => write_dict(all, depth, out),
     }
 }
 
-fn write_dict(all: &DictValue, out: &mut String) {
+fn write_dict(all: &DictValue, depth: Option<usize>, out: &mut String) {
+    let line = |depth: Option<usize>, out: &mut String| {
+        if let Some(depth) = depth {
+            out.push('\n');
+            out.extend(std::iter::repeat_n("   ", depth));
+        }
+    };
+    let inside = depth.map(|depth| depth + 1);
     out.push('{');
     for (k, (name, one)) in all.iter().enumerate() {
-        if k > 0 {
-            out.push(',');
-        }
+        out.push_str(if k > 0 { "," } else { "" });
+        line(inside, out);
         write_string(name, out);
-        out.push(':');
-        write_value(one, out);
+        out.push_str(if depth.is_some() { ": " } else { ":" });
+        write_value(one, inside, out);
     }
+    line(depth, out);
     out.push('}');
 }
 
@@ -140,6 +156,16 @@ impl<T: Into<Value>> From<Vec<T>> for Value {
     }
 }
 
+impl<const N: usize> From<[(&str, Value); N]> for Value {
+    fn from(of: [(&str, Value); N]) -> Value {
+        let mut all = DictValue::new();
+        for (name, value) in of {
+            all.set(name, value);
+        }
+        Value::Dict(all)
+    }
+}
+
 /// The text of a JSON object with these members, in the order of their names.
 #[macro_export]
 macro_rules! json_object {
@@ -180,5 +206,8 @@ mod tests {
             Value::Int(-1),
         ]);
         assert_eq!(write(&whole), "[1.5,-0,-1]");
+        let nested = Value::from([("b", whole), ("a", Value::from([("c", Value::None)]))]);
+        let text = "{\n   \"a\": {\n      \"c\": null\n   },\n   \"b\": [ 1.5, -0, -1 ]\n}\n";
+        assert_eq!(write_pretty(&nested), text);
     }
 }

@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use apiclient_view::attack::Step;
 use apiclient_view::body::NodeValue;
 use apiclient_view::endpoint::{
     GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, RequestKind,
@@ -13,6 +14,7 @@ use apiclient_view::surface::{
 };
 
 use crate::panel_state::{RowRef, RowTone, RowView, Section};
+use crate::poc_steps;
 use crate::record_detail;
 use crate::request_text::RequestText;
 
@@ -231,7 +233,7 @@ pub fn finding(f: &FindingRow) -> Record {
         Some(r) => format!("{} {}", r.method, r.url),
         None => format!("through {}", f.sink),
     });
-    said.push(if record_detail::proof_address(f).is_some() {
+    said.push(if poc_steps::opened_address(&f.attack).is_some() {
         "one link proves it".to_owned()
     } else {
         "proven in several steps".to_owned()
@@ -249,7 +251,6 @@ pub fn finding(f: &FindingRow) -> Record {
         &f.sink,
         &f.source,
         &f.poc,
-        &f.fires_on,
         &f.partition,
         "proven",
     ]);
@@ -259,7 +260,7 @@ pub fn finding(f: &FindingRow) -> Record {
         said,
         learned: 0,
         not_asked: !f.not_asked.is_empty(),
-        waits: f.acts.is_some(),
+        waits: f.attack.iter().any(|step| matches!(step, Step::Act(_))),
         attacker: true,
         text,
         members: Vec::new(),

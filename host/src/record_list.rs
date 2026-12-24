@@ -19,6 +19,7 @@ use crate::panel_state::{
     Sort, Tab,
 };
 use crate::person_send::Speaker;
+use crate::poc_steps;
 use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines};
 use crate::record_row::{self, Record};
 use crate::send_form::{SendForm, SendView};
@@ -556,7 +557,7 @@ impl RecordList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if record_detail::proof_address(f).is_some()),
+            open: matches!(row, Some(Row::Finding(f)) if poc_steps::opened_address(&f.attack).is_some()),
             said: self.said.clone(),
         })
     }
@@ -587,7 +588,7 @@ impl RecordList {
             .as_ref()
             .filter(|_| std::mem::take(&mut self.open))?;
         match feed.get(key)? {
-            Row::Finding(f) => record_detail::proof_address(f),
+            Row::Finding(f) => poc_steps::opened_address(&f.attack).map(str::to_owned),
             _ => None,
         }
     }
@@ -975,16 +976,14 @@ mod tests {
             .to_owned(),
             source: "location.hash".to_owned(),
             poc: "x".to_owned(),
-            fires_on: "f".to_owned(),
             request,
-            acts: None,
             input_class: vec![],
             not_asked: if not_asked {
                 vec![RequestPart::Path]
             } else {
                 vec![]
             },
-            attack: "[]".to_owned(),
+            attack: Vec::new(),
         }))
     }
 

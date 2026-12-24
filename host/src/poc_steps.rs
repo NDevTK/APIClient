@@ -1,438 +1,511 @@
-//! A PoC written out as the steps a person performs to reproduce it: the attacker's acts with their exact bytes
-//! and the person's acts, one ordered list.
-//! The person stands in for the victim, so each act the engine states for a page user is an instruction to them:
-//! a click, a scroll, typing, a drop or a key names what to do and where. The attack's serve steps come first,
-//! since the attacker's server holds its answer before the victim is opened, then its open step, then the acts,
-//! each of the attack's posts after the number of other acts its `after` states. The texts are the engine's
-//! statements: one that does not parse, or an act kind this file does not name, is shown as the engine wrote it.
+//! An attack as sentences: who does what, with the exact bytes, in the order in which it is done. The panel shows them, and the page that
+//! a person hosts (poc_page.rs) says them beside what plays them. The person stands in for the victim, so what a user of the page does is
+//! an instruction to them.
 
-use serde_json::{Map, Value};
-
-use Actor::Attacker;
-
-use crate::poc_page::ATTACKER_SITE;
+use apiclient_net_stack::base::json::json_writer::quoted;
+use apiclient_view::attack::{Act, Data, Frame, Gesture, Place, Step};
 
 /// Who performs a step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Actor {
-    /// The person reproducing the PoC, acting as the victim.
+    /// The person who repeats the attack, as the victim.
     Person,
     /// The attacker's page or server.
     Attacker,
 }
 
-/// One step of a PoC as the person reads it.
+/// One step of an attack as a person reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Step {
+pub struct Said {
     pub actor: Actor,
     pub text: String,
 }
 
-/// A JSON value's text: a string as its own text, anything else as compact JSON.
-pub fn text(v: &Value) -> String {
-    match v {
-        Value::String(s) => s.clone(),
-        v => v.to_string(),
+fn person(text: String) -> Said {
+    let actor = Actor::Person;
+    Said { actor, text }
+}
+
+fn attacker(text: String) -> Said {
+    let actor = Actor::Attacker;
+    Said { actor, text }
+}
+
+/// A message's data as a script writes it.
+pub fn literal(data: &Data) -> String {
+    let list = |all: Vec<String>| all.join(",");
+    match data {
+        Data::Undefined => "undefined".to_owned(),
+        Data::Null => "null".to_owned(),
+        Data::Bool(is) => is.to_string(),
+        Data::Number(number) => number_text(number.get()),
+        Data::BigInt(digits) => format!("{digits}n"),
+        Data::Date(at) => format!("new Date({})", number_text(at.get())),
+        Data::Text(text) => quoted(text),
+        Data::Bytes(kind, bytes) => {
+            let bytes = list(bytes.iter().map(u8::to_string).collect());
+            match kind.as_str() {
+                "Uint8Array" => format!("new Uint8Array([{bytes}])"),
+                "ArrayBuffer" => format!("new Uint8Array([{bytes}]).buffer"),
+                kind => format!("new {kind}(new Uint8Array([{bytes}]).buffer)"),
+            }
+        }
+        Data::List(all) => format!("[{}]", list(all.iter().map(literal).collect())),
+        Data::Object(all) => {
+            let all = all.iter();
+            let all = all.map(|(key, of)| format!("{}:{}", quoted(key), literal(of)));
+            format!("{{{}}}", list(all.collect()))
+        }
     }
 }
 
-fn get(o: &Map<String, Value>, name: &str) -> Option<String> {
-    o.get(name).map(text)
-}
-
-/// The element a listener act's `target` locator names (listener_act.c's `#id` or element path, `document` or
-/// `window` for the page itself).
-fn target(t: &str) -> String {
-    match t {
-        "document" | "window" => "the page".to_owned(),
-        t => format!("the element {t}"),
+/// A number as a script writes it.
+fn number_text(number: f64) -> String {
+    match number {
+        n if n.is_nan() => "NaN".to_owned(),
+        n if n.is_infinite() && n > 0.0 => "Infinity".to_owned(),
+        n if n.is_infinite() => "-Infinity".to_owned(),
+        n if n == 0.0 && n.is_sign_negative() => "-0".to_owned(),
+        n if n != 0.0 && !(1e-6..1e21).contains(&n.abs()) => format!("{n:e}"),
+        n => n.to_string(),
     }
 }
 
-/// What a person does to cause a `type` event at `at` (listener_act.c's ACT_TYPES), per UI Events' and HTML's
-/// definitions of each type's trigger; None for a type that list does not hold.
-fn cause(kind: &str, ty: &str, at: &str) -> Option<String> {
-    Some(match (kind, ty) {
-        ("click", _) => format!("Click {at}"),
-        ("drop", _) => format!("Drop a file onto {at}"),
-        ("input", "change") => format!("Type into {at}, then move the focus out of it"),
-        ("input", _) => format!("Type into {at}"),
-        (_, "dblclick") => format!("Double-click {at}"),
-        (_, "auxclick") => format!("Middle-click {at}"),
-        (_, "contextmenu") => format!("Right-click {at}"),
-        (_, "mousedown" | "pointerdown") => format!("Press the mouse button on {at}"),
-        (_, "mouseup" | "pointerup") => format!("Release the mouse button over {at}"),
-        (_, "mouseover" | "mouseenter" | "pointerover") => format!("Move the pointer onto {at}"),
-        (_, "mouseout" | "mouseleave" | "pointerout") => {
-            format!("Move the pointer onto {at}, then off it")
-        }
-        (_, "focus" | "focusin") => format!("Focus {at}: click it or Tab to it"),
-        (_, "blur" | "focusout") => format!("Focus {at}, then move the focus elsewhere"),
-        (_, "input" | "change") => format!("Change the value of {at}"),
-        (_, "keydown" | "keypress") => format!("Press a key in {at}"),
-        (_, "keyup") => format!("Press and release a key in {at}"),
-        (_, "submit") => format!("Submit the form {at}"),
-        _ => return None,
-    })
-}
-
-/// Where an act or a post goes when the opened page frames its document: the frames' locators, outermost first.
-fn in_frame(step: &Value) -> String {
-    match step.get("frames").and_then(Value::as_array) {
-        Some(f) if !f.is_empty() => {
-            let path: Vec<String> = f.iter().map(text).collect();
-            format!(" in the frame {}", path.join(" > "))
-        }
-        _ => String::new(),
+/// ` in the frame a > b`, or nothing for the page itself.
+fn in_frame(elements: &[String]) -> String {
+    match elements {
+        [] => String::new(),
+        way => format!(" in the frame {}", way.join(" > ")),
     }
 }
 
-/// Field `name` of what the window relayed of an act of the person's.
-fn detail<'a>(o: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
-    o.get("detail")?.get(name)
-}
-
-/// The step an act of the `acts` array states, or None for a message act, which is the attacker's post.
-fn act_step(act: &Value) -> Option<Step> {
-    let raw = || Step {
-        actor: Actor::Person,
-        text: format!("Perform the act {act}"),
-    };
-    let Value::Object(o) = act else {
-        return Some(raw());
-    };
-    let kind = get(o, "kind").unwrap_or_default();
-    let at = target(&get(o, "target").unwrap_or_default()) + &in_frame(act);
-    let person = |text: String| {
-        Some(Step {
-            actor: Actor::Person,
-            text,
-        })
-    };
-    match kind.as_str() {
-        "message" => None,
-        "scroll" => person(format!("Scroll {at}")),
-        "press" => person(format!(
-            "Tab to {at} and press {}",
-            get(o, "key").unwrap_or_default()
-        )),
-        "close-request" => person("Press Escape: a close request".to_owned()),
-        "activation" => {
-            let frames: Vec<String> = match o.get("frames") {
-                Some(Value::Array(f)) => f.iter().map(text).collect(),
-                _ => Vec::new(),
-            };
-            person(if frames.is_empty() {
-                "Click anywhere in the page".to_owned()
-            } else {
-                format!("Click inside the frame {}", frames.join(" > "))
-            })
-        }
-        // A page of the site that uses what the one before it stored.
-        "open" if o.contains_key("address") => {
-            let page = get(o, "address").unwrap_or_default();
-            if get(o, "window").as_deref() == Some("same") {
-                Some(Step {
-                    actor: Attacker,
-                    text: format!("The attacker's page sends the window it opened to {page}"),
-                })
-            } else {
-                person(format!(
-                    "Click the attacker's page: its click opens {page} in a new window"
-                ))
-            }
-        }
-        // The attacker's page opens the address only with transient activation.
-        "open" => person("Click the attacker's page: its click opens the address again".to_owned()),
-        // person_gesture.c: what the person did in the visit the solver ran again.
-        "keys" => person(format!(
-            "Type {} into {at}",
-            get(o, "text").unwrap_or_default()
-        )),
-        "wheel" => person(format!("Scroll {at} with the wheel")),
-        "traverse" => person(
-            if detail(o, "delta").and_then(Value::as_i64) < Some(0) {
-                "Go back"
-            } else {
-                "Go forward"
-            }
-            .to_owned(),
-        ),
-        "fragment" => person(format!(
-            "Go to {} from the address field",
-            detail(o, "url").map(text).unwrap_or_default()
-        )),
-        "command" => person(format!(
-            "Use the {} command",
-            detail(o, "command").map(text).unwrap_or_default()
-        )),
-        "resize" => person("Resize the window".to_owned()),
-        "navigate" | "leave" | "quit" => person("Leave the page".to_owned()),
-        "unload-prompt" => person(
-            if detail(o, "confirmed") == Some(&Value::Bool(true)) {
-                "Choose Leave when the page asks"
-            } else {
-                "Choose Stay when the page asks"
-            }
-            .to_owned(),
-        ),
-        _ => match cause(&kind, &get(o, "type").unwrap_or_default(), &at) {
-            Some(t) => person(t),
-            None => Some(raw()),
+fn act(act: &Act) -> String {
+    let on = act.on.as_deref();
+    let on = on.map_or("the page".to_owned(), |of| format!("the element {of}"));
+    let at = on + &in_frame(&act.frames);
+    match &act.gesture {
+        Gesture::Click if act.on.is_none() => match act.frames.as_slice() {
+            [] => "Click anywhere in the page".to_owned(),
+            way => format!("Click inside the frame {}", way.join(" > ")),
         },
-    }
-}
-
-/// A message act of a world that has no attack: the post it stands for, whose bytes no fire composed.
-fn unsolved_post(act: &Value) -> Step {
-    Step {
-        actor: Attacker,
-        text: format!(
-            "The attacker's page posts a message to the page{}",
-            in_frame(act)
-        ),
-    }
-}
-
-/// An attack step: a serve, an open, what a person types or hands over, or a post.
-fn attack_step(step: &Value) -> Step {
-    let g = |name: &str| step.get(name).map(text);
-    let text = match g("step").as_deref() {
-        Some("serve") => format!(
-            "The attacker's server answers {} {} with {}",
-            g("method").unwrap_or_default(),
-            g("url").unwrap_or_default(),
-            g("body").unwrap_or_default()
-        ),
-        Some("file") => {
-            return Step {
-                actor: Actor::Person,
-                text: format!("The file holds {}", g("text").unwrap_or_default()),
-            };
+        Gesture::Click => format!("Click {at}"),
+        Gesture::KeyClick(key) => format!("Tab to {at} and press {}", key.name()),
+        Gesture::DoubleClick => format!("Double-click {at}"),
+        Gesture::MiddleClick => format!("Middle-click {at}"),
+        Gesture::RightClick => format!("Right-click {at}"),
+        Gesture::Press => format!("Press the mouse button on {at}"),
+        Gesture::Release => format!("Release the mouse button over {at}"),
+        Gesture::PointOnto => format!("Move the pointer onto {at}"),
+        Gesture::PointOff => format!("Move the pointer onto {at}, then off it"),
+        Gesture::Focus => format!("Focus {at}: click it or Tab to it"),
+        Gesture::Blur => format!("Focus {at}, then move the focus elsewhere"),
+        Gesture::Type(None) => format!("Type into {at}"),
+        Gesture::Type(Some(text)) => format!("Type {text} into {at}"),
+        Gesture::Enter => format!("Type into {at}, then move the focus out of it"),
+        Gesture::Key => format!("Press a key in {at}"),
+        Gesture::KeyUp => format!("Press and release a key in {at}"),
+        Gesture::Submit => {
+            let form = act.on.as_deref().unwrap_or("in the page");
+            format!("Submit the form {form}{}", in_frame(&act.frames))
         }
-        Some("open") => {
-            // attack.h's `notAsked`: no run asked the server for the page at this address.
-            let asked = g("notAsked").map_or("", |_| ", if the server sends this page there");
-            let address = g("address").unwrap_or_default() + asked;
-            let page = g("referrer").map_or_else(String::new, |r| format!(" {r}"));
-            let (actor, text) = match g("name") {
-                Some(n) => (
-                    Attacker,
-                    format!("The attacker's page{page} opens {address} in a window named {n}"),
+        Gesture::Drop(None) => format!("Drop a file onto {at}"),
+        Gesture::Drop(Some(holds)) => format!("Drop a file onto {at} that holds {holds}"),
+        Gesture::Scroll => format!("Scroll {at}"),
+        Gesture::Wheel => format!("Scroll {at} with the wheel"),
+        Gesture::Escape => "Press Escape: a close request".to_owned(),
+        Gesture::Back => "Go back".to_owned(),
+        Gesture::Forward => "Go forward".to_owned(),
+        Gesture::Fragment(url) => format!("Go to {url} from the address field"),
+        Gesture::Command(command) => format!("Use the {command} command"),
+        Gesture::Resize => "Resize the window".to_owned(),
+        Gesture::Leave => "Leave the page".to_owned(),
+        Gesture::Answer { leaves: true } => "Choose Leave when the page asks".to_owned(),
+        Gesture::Answer { leaves: false } => "Choose Stay when the page asks".to_owned(),
+    }
+}
+
+/// The steps as a person reads them.
+pub fn said(attack: &[Step]) -> Vec<Said> {
+    // A page that does more than to open the target is not replaced by a link that anyone follows.
+    let is_page = attack
+        .iter()
+        .filter(|step| matches!(step, Step::Open { .. }))
+        .count()
+        > 1
+        || attack.iter().any(|step| matches!(step, Step::Post { .. }));
+    let mut opened: Vec<&str> = Vec::new();
+    let all = attack.iter().map(|step| match step {
+        Step::Serve {
+            method,
+            address,
+            body,
+        } => attacker(format!(
+            "The attacker's server answers {method} {address} with {body}"
+        )),
+        Step::Open {
+            address,
+            place,
+            from,
+        } => {
+            let is_again = opened.contains(&address.as_str());
+            let is_first = opened.is_empty();
+            opened.push(address);
+            let page = from
+                .as_ref()
+                .map_or(String::new(), |from| format!(" {from}"));
+            match place {
+                Place::Same => attacker(format!(
+                    "The attacker's page sends the window it opened to {address}"
+                )),
+                Place::Frame => attacker(format!(
+                    "The attacker's page{page} opens {address} in a frame"
+                )),
+                Place::Window(Some(name)) => attacker(format!(
+                    "The attacker's page{page} opens {address} in a window named {name}"
+                )),
+                // It opens a window once for each act of the person's.
+                Place::Window(None) if is_again => person(
+                    "Click the attacker's page: its click opens the address again".to_owned(),
                 ),
-                None if page.is_empty() => (Actor::Person, format!("Open {address}")),
-                None => (
-                    Actor::Person,
-                    format!("Follow a link to {address} on the attacker's page{page}"),
-                ),
-            };
-            return Step { actor, text };
+                Place::Window(None) if !is_first => person(format!(
+                    "Click the attacker's page: its click opens {address} in a new window"
+                )),
+                Place::Window(None) if from.is_some() => person(format!(
+                    "Follow a link to {address} on the attacker's page{page}"
+                )),
+                Place::Window(None) if is_page => {
+                    attacker(format!("The attacker's page opens {address}"))
+                }
+                Place::Window(None) => person(format!("Open {address}")),
+            }
         }
-        Some("post") => {
-            let registers = match g("originOwned").as_deref() {
-                Some("registered-domain") => ", a domain the attacker registers",
-                _ => "",
-            };
-            let origin = g("origin").filter(|o| o.strip_prefix("https://") != Some(ATTACKER_SITE));
-            format!(
-                "The attacker's page posts {} to it{}{}",
-                g("data").unwrap_or_default(),
-                in_frame(step),
-                origin.map_or_else(String::new, |o| format!(", from {o}{registers}"))
-            )
+        Step::Post { data, to, from } => {
+            let to = to
+                .as_ref()
+                .map_or(String::new(), |to: &Frame| in_frame(&to.elements));
+            let from = from.as_ref().map_or(String::new(), |from| {
+                let registers = match from.is_registered {
+                    true => ", a domain the attacker registers",
+                    false => "",
+                };
+                format!(", from {}{registers}", from.origin)
+            });
+            let data = literal(data);
+            attacker(format!("The attacker's page posts {data} to it{to}{from}"))
         }
-        _ => format!("Perform the attack step {step}"),
-    };
-    Step {
-        actor: Attacker,
-        text,
-    }
-}
-
-/// One step as the engine states it.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Part {
-    /// An attack step.
-    Attack(Value),
-    /// An act: a person's, the attacker's open, or the post of a world that has no attack.
-    Act(Value),
-}
-
-/// The steps of a PoC in the order they are performed, from its `acts` (None where the engine states none) and its
-/// `attack` (None for a witness no fire verified); None where a text does not parse as the array its grammar states.
-/// Its sentences (`steps`) and its page (poc_page.rs) are two renderings of this list.
-pub fn parts(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Part>> {
-    let array = |s: &str| match serde_json::from_str::<Value>(s) {
-        Ok(Value::Array(a)) => Some(a),
-        _ => None,
-    };
-    let acts = match acts {
-        Some(a) => array(a)?,
-        None => Vec::new(),
-    };
-    let Some(attack) = attack else {
-        return Some(acts.into_iter().map(Part::Act).collect());
-    };
-    let (posts, before): (Vec<Value>, Vec<Value>) = array(attack)?
-        .into_iter()
-        .partition(|s| s.get("step").and_then(Value::as_str) == Some("post"));
-    let mut out: Vec<Part> = before.into_iter().map(Part::Attack).collect();
-    let mut posts = posts.into_iter().peekable();
-    let mut done = 0u64;
-    for act in acts {
-        // A message act is one of the attack's posts.
-        if act_step(&act).is_none() {
-            continue;
-        }
-        while let Some(p) = posts.next_if(|p| p.get("after").and_then(Value::as_u64) <= Some(done))
-        {
-            out.push(Part::Attack(p));
-        }
-        out.push(Part::Act(act));
-        done += 1;
-    }
-    out.extend(posts.map(Part::Attack));
-    Some(out)
-}
-
-/// `part` as the person reads it.
-pub fn step_of(part: &Part) -> Step {
-    match part {
-        Part::Attack(s) => attack_step(s),
-        Part::Act(a) => act_step(a).unwrap_or_else(|| unsolved_post(a)),
-    }
-}
-
-/// The steps of a PoC (`parts`) as sentences. A page whose messages reach the target, or that opens it again, is the one
-/// that opened it, which its open step does not say.
-pub fn steps(acts: Option<&str>, attack: Option<&str>) -> Option<Vec<Step>> {
-    let parts = parts(acts, attack)?;
-    let word = |p: &Part, name: &str| match p {
-        Part::Attack(s) | Part::Act(s) => s.get(name).map(text).unwrap_or_default(),
-    };
-    let routes: Vec<String> = parts.iter().map(|p| word(p, "route")).collect();
-    let again = |p: &Part| matches!(p, Part::Act(_)) && word(p, "kind") == "open";
-    let opener = routes.iter().any(|r| !r.is_empty()) || parts.iter().any(again);
-    let framed = routes.iter().any(|r| r == "frame");
-    let said = parts.iter().map(|p| {
-        let step = step_of(p);
-        match (step.actor, step.text.strip_prefix("Open ")) {
-            (Actor::Person, Some(address)) if opener && word(p, "step") == "open" => Step {
-                actor: Attacker,
-                text: format!(
-                    "The attacker's page opens {address}{}",
-                    if framed { " in a frame" } else { "" }
-                ),
-            },
-            _ => step,
-        }
+        Step::Act(of) => person(act(of)),
     });
-    Some(said.collect())
+    all.collect()
+}
+
+/// The address of an attack whose one step is to open it, under no name and from no page of the attacker's.
+pub fn opened_address(attack: &[Step]) -> Option<&str> {
+    match attack {
+        [
+            Step::Open {
+                address,
+                place: Place::Window(None),
+                from: None,
+            },
+        ] => Some(address),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
+    use apiclient_view::attack::{Key, Real, Sender};
 
-    fn texts(s: &[Step]) -> Vec<(Actor, &str)> {
-        s.iter().map(|x| (x.actor, x.text.as_str())).collect()
+    pub fn open(address: &str, place: Place) -> Step {
+        Step::Open {
+            address: address.to_owned(),
+            place,
+            from: None,
+        }
     }
 
-    /// The person's acts read as instructions, and the attack's posts stand after the acts their `after` counts.
-    #[test]
-    fn acts_and_attack_interleave() {
-        let acts = r##"[{"kind":"click","target":"#go","type":"click","handler":"go"},
-            {"kind":"message","target":"window","type":"message","route":"opener"},
-            {"kind":"scroll","target":"document","type":"scroll"},
-            {"kind":"press","target":"#a","type":"click","key":"Enter"},
-            {"kind":"input","target":"#q","type":"change"}]"##;
-        let attack = r##"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
-            {"step":"open","address":"https://v.test/#p"},
-            {"step":"post","route":"opener","origin":"https://a.test","originOwned":"attacker-site",
-             "data":{"k":1},"frames":["#f"],"after":1}]"##;
-        let s = steps(Some(acts), Some(attack)).unwrap();
-        assert_eq!(
-            texts(&s),
-            [
-                (
-                    Attacker,
-                    "The attacker's server answers GET https://a.test/x with b"
-                ),
-                (Attacker, "The attacker's page opens https://v.test/#p"),
-                (Actor::Person, "Click the element #go"),
-                (
-                    Attacker,
-                    "The attacker's page posts {\"k\":1} to it in the frame #f, from https://a.test"
-                ),
-                (Actor::Person, "Scroll the page"),
-                (Actor::Person, "Tab to the element #a and press Enter"),
-                (
-                    Actor::Person,
-                    "Type into the element #q, then move the focus out of it"
-                ),
-            ]
-        );
+    pub fn does(gesture: Gesture, on: &str, frames: &[&str]) -> Step {
+        Step::Act(Act {
+            gesture,
+            on: (!on.is_empty()).then(|| on.to_owned()),
+            frames: frames.iter().map(|of| (*of).to_owned()).collect(),
+        })
     }
 
-    /// A witness no fire verified states its acts alone, a message act as the post it stands for; a text outside
-    /// the grammar is no list, and an act kind this file does not name is shown as the engine wrote it.
+    fn texts(steps: &[Step]) -> Vec<(Actor, String)> {
+        said(steps)
+            .into_iter()
+            .map(|of| (of.actor, of.text))
+            .collect()
+    }
+
     #[test]
-    fn unverified_and_unknown() {
-        let s = steps(
-            Some(r##"[{"kind":"message","route":"frame"},{"kind":"wave","target":"#h"}]"##),
-            None,
-        )
-        .unwrap();
-        assert_eq!(
-            texts(&s),
-            [
-                (Attacker, "The attacker's page posts a message to the page"),
-                (
-                    Actor::Person,
-                    "Perform the act {\"kind\":\"wave\",\"target\":\"#h\"}"
-                ),
-            ]
-        );
-        assert_eq!(steps(Some("not json"), None), None);
-        let did = |act: &str| steps(Some(&format!("[{act}]")), None).unwrap().remove(0);
-        assert_eq!(
-            did(r##"{"kind":"keys","target":"#q","text":"ab<Enter>","by":"person"}"##).text,
-            "Type ab<Enter> into the element #q"
-        );
-        assert_eq!(
-            did(r#"{"kind":"traverse","target":"window","detail":{"delta":-1},"by":"person"}"#),
-            Step {
-                actor: Actor::Person,
-                text: "Go back".to_owned()
-            }
-        );
-        let onward = |window: &str| {
-            let act = format!(
-                r#"[{{"kind":"open","target":"address","address":"https://v.test/b","window":"{window}"}}]"#
-            );
-            steps(Some(&act), None).unwrap().remove(0)
+    fn an_address_alone_is_a_link() {
+        let link = open("https://v.test/#x", Place::Window(None));
+        let (person, attacker) = (Actor::Person, Actor::Attacker);
+        let one = std::slice::from_ref(&link);
+        assert_eq!(texts(one), [(person, "Open https://v.test/#x".to_owned())]);
+        assert_eq!(opened_address(one), Some("https://v.test/#x"));
+        let named = open("https://v.test/", Place::Window(Some("n".to_owned())));
+        let from = Step::Open {
+            address: "https://v.test/".to_owned(),
+            place: Place::Window(None),
+            from: Some("https://attacker.test/?x".to_owned()),
         };
-        assert_eq!(onward("new").actor, Actor::Person);
-        assert!(
-            onward("new")
-                .text
-                .ends_with("opens https://v.test/b in a new window")
-        );
-        assert_eq!(onward("same").actor, Attacker);
-        assert_eq!(steps(None, Some("{}")), None);
-        let named = steps(None, Some(r#"[{"step":"open","address":"u","name":"n"}]"#)).unwrap();
+        for (step, actor, stated) in [
+            (
+                named,
+                attacker,
+                "The attacker's page opens https://v.test/ in a window named n",
+            ),
+            (
+                from,
+                person,
+                "Follow a link to https://v.test/ on the attacker's page https://attacker.test/?x",
+            ),
+            (
+                open("https://v.test/", Place::Frame),
+                attacker,
+                "The attacker's page opens https://v.test/ in a frame",
+            ),
+        ] {
+            assert_eq!(opened_address(std::slice::from_ref(&step)), None);
+            assert_eq!(texts(&[step]), [(actor, stated.to_owned())]);
+        }
+        assert_eq!(opened_address(&[link.clone(), link]), None);
+        assert_eq!(opened_address(&[]), None);
+    }
+
+    /// The steps stand in the order that they are done in, whoever does them.
+    #[test]
+    fn the_attackers_and_the_persons_in_one_list() {
+        let posts = |to, from| Step::Post {
+            data: Data::Object(vec![("k".to_owned(), Data::Number(Real::of(1.0)))]),
+            to,
+            from,
+        };
+        let frame = Frame {
+            windows: vec![0, 2],
+            elements: vec!["#a".to_owned(), "#b".to_owned()],
+        };
+        let sender = Sender {
+            origin: "https://v.test.a.example".to_owned(),
+            is_registered: true,
+        };
+        let steps = [
+            Step::Serve {
+                method: "GET".to_owned(),
+                address: "https://attacker.test/x".to_owned(),
+                body: "b".to_owned(),
+            },
+            open("https://v.test/p", Place::Window(None)),
+            posts(None, None),
+            does(Gesture::Click, "#go", &[]),
+            posts(Some(frame), Some(sender)),
+            open("https://v.test/p", Place::Window(None)),
+            open("https://v.test/q", Place::Window(None)),
+            open("https://v.test/r", Place::Same),
+        ];
+        let (person, attacker) = (Actor::Person, Actor::Attacker);
+        let stated = [
+            (
+                attacker,
+                "The attacker's server answers GET https://attacker.test/x with b",
+            ),
+            (attacker, "The attacker's page opens https://v.test/p"),
+            (attacker, "The attacker's page posts {\"k\":1} to it"),
+            (person, "Click the element #go"),
+            (
+                attacker,
+                "The attacker's page posts {\"k\":1} to it in the frame #a > #b, from https://v.test.a.example, a domain the attacker registers",
+            ),
+            (
+                person,
+                "Click the attacker's page: its click opens the address again",
+            ),
+            (
+                person,
+                "Click the attacker's page: its click opens https://v.test/q in a new window",
+            ),
+            (
+                attacker,
+                "The attacker's page sends the window it opened to https://v.test/r",
+            ),
+        ];
         assert_eq!(
-            texts(&named),
-            [(Attacker, "The attacker's page opens u in a window named n")]
+            texts(&steps),
+            stated.map(|(actor, text)| (actor, text.to_owned()))
         );
-        let claimed =
-            r#"[{"step":"open","address":"https://v.test/x","notAsked":[{"what":"path"}]}]"#;
+    }
+
+    #[test]
+    fn each_gesture_is_an_instruction() {
+        let text = |text: &str| text.to_owned();
+        for (gesture, on, frames, stated) in [
+            (Gesture::Click, "", &[][..], "Click anywhere in the page"),
+            (Gesture::Click, "", &["#f"][..], "Click inside the frame #f"),
+            (
+                Gesture::Click,
+                "#a",
+                &["#f"],
+                "Click the element #a in the frame #f",
+            ),
+            (
+                Gesture::DoubleClick,
+                "#a",
+                &[],
+                "Double-click the element #a",
+            ),
+            (
+                Gesture::MiddleClick,
+                "#a",
+                &[],
+                "Middle-click the element #a",
+            ),
+            (Gesture::RightClick, "", &[], "Right-click the page"),
+            (
+                Gesture::Press,
+                "#a",
+                &[],
+                "Press the mouse button on the element #a",
+            ),
+            (
+                Gesture::Release,
+                "#a",
+                &[],
+                "Release the mouse button over the element #a",
+            ),
+            (
+                Gesture::PointOnto,
+                "#a",
+                &[],
+                "Move the pointer onto the element #a",
+            ),
+            (
+                Gesture::PointOff,
+                "#a",
+                &[],
+                "Move the pointer onto the element #a, then off it",
+            ),
+            (
+                Gesture::Focus,
+                "#a",
+                &[],
+                "Focus the element #a: click it or Tab to it",
+            ),
+            (
+                Gesture::Blur,
+                "#a",
+                &[],
+                "Focus the element #a, then move the focus elsewhere",
+            ),
+            (Gesture::Type(None), "#a", &[], "Type into the element #a"),
+            (
+                Gesture::Type(Some(text("hi"))),
+                "#a",
+                &[],
+                "Type hi into the element #a",
+            ),
+            (
+                Gesture::Enter,
+                "#a",
+                &[],
+                "Type into the element #a, then move the focus out of it",
+            ),
+            (Gesture::Key, "", &[], "Press a key in the page"),
+            (
+                Gesture::KeyClick(Key::Enter),
+                "#a",
+                &[],
+                "Tab to the element #a and press Enter",
+            ),
+            (
+                Gesture::KeyUp,
+                "#a",
+                &[],
+                "Press and release a key in the element #a",
+            ),
+            (Gesture::Submit, "#a", &[], "Submit the form #a"),
+            (
+                Gesture::Drop(None),
+                "#a",
+                &[],
+                "Drop a file onto the element #a",
+            ),
+            (
+                Gesture::Drop(Some(text("x"))),
+                "",
+                &[],
+                "Drop a file onto the page that holds x",
+            ),
+            (Gesture::Scroll, "", &[], "Scroll the page"),
+            (
+                Gesture::Wheel,
+                "#a",
+                &[],
+                "Scroll the element #a with the wheel",
+            ),
+            (Gesture::Escape, "", &[], "Press Escape: a close request"),
+            (Gesture::Back, "", &[], "Go back"),
+            (Gesture::Forward, "", &[], "Go forward"),
+            (
+                Gesture::Fragment(text("#x")),
+                "",
+                &[],
+                "Go to #x from the address field",
+            ),
+            (
+                Gesture::Command(text("copy")),
+                "",
+                &[],
+                "Use the copy command",
+            ),
+            (Gesture::Resize, "", &[], "Resize the window"),
+            (Gesture::Leave, "", &[], "Leave the page"),
+            (
+                Gesture::Answer { leaves: true },
+                "",
+                &[],
+                "Choose Leave when the page asks",
+            ),
+            (
+                Gesture::Answer { leaves: false },
+                "",
+                &[],
+                "Choose Stay when the page asks",
+            ),
+        ] {
+            let steps = [does(gesture, on, frames)];
+            assert_eq!(texts(&steps), [(Actor::Person, stated.to_owned())]);
+        }
+    }
+
+    #[test]
+    fn data_is_written_as_a_script_does() {
+        let bytes = |kind: &str| Data::Bytes(kind.to_owned(), vec![1, 255]);
+        let all = Data::List(vec![
+            Data::Undefined,
+            Data::Null,
+            Data::Bool(true),
+            Data::Number(Real::of(-0.0)),
+            Data::Number(Real::of(1.5)),
+            Data::Number(Real::of(f64::NAN)),
+            Data::BigInt("12".to_owned()),
+            Data::Date(Real::of(0.0)),
+            Data::Text("a\"\n".to_owned()),
+            bytes("Uint8Array"),
+            bytes("ArrayBuffer"),
+            bytes("Int16Array"),
+            Data::Object(vec![
+                ("b".to_owned(), Data::Null),
+                ("a".to_owned(), Data::Null),
+            ]),
+        ]);
         assert_eq!(
-            texts(&steps(None, Some(claimed)).unwrap()),
-            [(
-                Actor::Person,
-                "Open https://v.test/x, if the server sends this page there"
-            )]
+            literal(&all),
+            "[undefined,null,true,-0,1.5,NaN,12n,new Date(0),\"a\\\"\\n\",new Uint8Array([1,255]),new Uint8Array([1,255]).buffer,\
+             new Int16Array(new Uint8Array([1,255]).buffer),{\"b\":null,\"a\":null}]"
         );
     }
 }

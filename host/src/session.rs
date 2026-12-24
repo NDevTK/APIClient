@@ -11,8 +11,11 @@ use apiclient_messages::visit::{
 };
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
+use apiclient_net_stack::base::values::{DictValue, Value};
+use apiclient_net_stack::json_object;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
+use apiclient_view::attack::{Gesture, Place, Step};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_window::{Display, Key, Rect};
@@ -34,6 +37,8 @@ use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
 use crate::person_send::Speaker;
+use crate::poc_page;
+use crate::poc_steps;
 use crate::process_singleton::ProcessSingleton;
 use crate::screen::{Act, Page, Shown};
 use crate::solving::{self, Solving};
@@ -124,6 +129,77 @@ impl View {
             screen: size(display.monitor),
         }
     }
+}
+
+/// An attack as a test reads it off the host's output: each of the attacker's steps with its bytes, and a person's with its sentence.
+fn stated(attack: &[Step]) -> Value {
+    let mut acts = 0u32;
+    let all = attack.iter().zip(poc_steps::said(attack));
+    let all = all.map(|(step, said)| match step {
+        Step::Serve {
+            method,
+            address,
+            body,
+        } => Value::from([
+            ("step", "serve".into()),
+            ("method", method.into()),
+            ("url", address.into()),
+            ("body", body.into()),
+        ]),
+        Step::Open {
+            address,
+            place,
+            from,
+        } => {
+            let mut open = DictValue::new();
+            open.set("step", "open".into());
+            open.set("address", address.into());
+            let placed = match place {
+                Place::Window(None) => None,
+                Place::Window(Some(name)) => Some(("name", &name[..])),
+                Place::Frame => Some(("in", "frame")),
+                Place::Same => Some(("in", "same")),
+            };
+            if let Some((key, of)) = placed {
+                open.set(key, of.into());
+            }
+            if let Some(from) = from {
+                open.set("referrer", from.into());
+            }
+            Value::Dict(open)
+        }
+        Step::Post { data, to, from } => {
+            let windows = to.as_ref().map_or(Vec::new(), |to| to.windows.clone());
+            let mut post = DictValue::new();
+            post.set("step", "post".into());
+            post.set("data", poc_page::tagged(data));
+            post.set("windows", windows.into());
+            post.set("after", acts.into());
+            if let Some(from) = from {
+                post.set("origin", (&from.origin).into());
+            }
+            Value::Dict(post)
+        }
+        Step::Act(act) => {
+            acts += 1;
+            // testing/poc_chrome.mjs does these three.
+            let (kind, key) = match act.gesture {
+                Gesture::Click => ("click", None),
+                Gesture::KeyClick(key) => ("press", Some(key.name())),
+                Gesture::Scroll => ("scroll", None),
+                _ => ("another", None),
+            };
+            Value::from([
+                ("step", "act".into()),
+                ("kind", kind.into()),
+                ("key", key.into()),
+                ("target", act.on.as_deref().into()),
+                ("frames", act.frames.clone().into()),
+                ("says", said.text.into()),
+            ])
+        }
+    });
+    Value::List(all.collect())
 }
 
 impl Session {
@@ -521,8 +597,8 @@ impl Session {
             solving::Said::Found(row) => {
                 eprintln!(
                     "[host] @FOUND {}",
-                    serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "sink": row.sink, "source": row.source,
-                                       "poc": row.poc, "attack": row.attack, "acts": row.acts, "notAsked": !row.not_asked.is_empty()})
+                    json_object!("url": &document.url, "identity": row.identity.to_string(), "sink": &row.sink, "source": &row.source,
+                                 "poc": &row.poc, "attack": stated(&row.attack), "notAsked": !row.not_asked.is_empty())
                 );
                 self.store.proven(*row);
             }

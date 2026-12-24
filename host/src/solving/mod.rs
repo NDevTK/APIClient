@@ -1,6 +1,7 @@
 //! The pages of the person's visits: each in a renderer of its own (host/renderer), which is given a page's bytes and work, runs
 //! the path that the visit takes beside all others, and says what it found.
 
+mod posted;
 mod requests;
 mod rows;
 

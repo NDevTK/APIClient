@@ -13,7 +13,7 @@ export function solverResult() {
   return {
     /* One record of the host, by its name. */
     take(name, body) {
-      if (name === '@FOUND') found.push({ ...body, attack: JSON.parse(body.attack), acts: JSON.parse(body.acts) });
+      if (name === '@FOUND') found.push(body);
       else if (name === '@RECORD') records.set(body.identity, body);
       else if (name === '@GAP') gaps.add(body.what);
       else if (name === '@THREW') threw.add(body.what);
