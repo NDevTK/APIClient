@@ -80,20 +80,21 @@ function unperformable(f) {
   if (!/^https?:/.test(open.address)) return `the record opens ${open.address.slice(0, 40)}, which is no page of the victim's`;
   const posts = f.attack.filter((s) => s.step === 'post');
   for (const p of posts) {
-    if (p.route !== 'opener') return `a message posted by the route \`${p.route}\``;
     if (p.origin && !(new URL(p.origin).hostname + '/').endsWith(ATTACKER_SITE + '/')) return `a message from ${p.origin}, which the attacker does not serve here`;
     if (p.origin !== posts[0].origin) return 'messages from two origins';
   }
-  for (const s of f.attack) if (!['open', 'post', 'serve', 'file'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
+  for (const s of f.attack) if (!['open', 'post', 'serve', 'file', 'act'].includes(s.step)) return `a step no attacker's page takes (\`${s.step}\`)`;
   for (const s of f.attack) if (s.step === 'file') return `bytes a person hands the page (\`${s.step}\`)`;
   for (const a of personActs(f)) if (a.frames?.length) return `an act in the frame ${a.frames.join(' > ')}`;
   for (const a of personActs(f)) if (!['click', 'press', 'activation', 'scroll', 'open'].includes(a.kind)) return `an act of kind \`${a.kind}\``;
   return null;
 }
 
-// The person's acts on the victim. `acts` lists the attacker's messages among them, which `attack` states in full
-// as post steps, each with how many of the person's acts come before it (`after`).
-const personActs = (f) => (f.acts ?? []).filter((a) => a.kind !== 'message');
+// The person's acts on the victim, among the steps in their order. A post states how many of them come before it (`after`).
+const personActs = (f) => f.attack.filter((s) => s.step === 'act');
+
+// How the page that the host writes reads the value of a message, whose spelling the finding has too.
+const DECODE = /^function decode\(v\) \{$.*?^\}$/ms.exec(readFileSync(new URL('../host/src/poc_page.html', import.meta.url), 'utf8'))[0];
 
 // The attacker's document: a button whose click opens the victim, then the messages in order.
 function attackerPage(plan) {
@@ -101,6 +102,7 @@ function attackerPage(plan) {
   return `<!doctype html><meta charset=utf-8><meta name=referrer content=${plan.referrer ? 'unsafe-url' : 'no-referrer'}><title>attacker</title>
 <button id=go style="position:fixed;left:0;top:0;width:200px;height:200px">go</button><script>
 const plan = ${JSON.stringify(plan).replace(/</g, '\\u003c')};
+${DECODE}
 const tell = (what) => fetch('/__tell/' + plan.id, { method: 'POST', body: JSON.stringify(what) });
 let opens = 0, w = null;
 document.getElementById('go').onclick = async () => {
@@ -118,7 +120,7 @@ document.getElementById('go').onclick = async () => {
   await new Promise((r) => setTimeout(r, ${LISTENERS_WAIT}));
   for (const p of plan.posts) {
     await fetch('/__acts/' + p.after);
-    p.windows.reduce((at, i) => at[i], w).postMessage(p.data, '*');
+    p.windows.reduce((at, i) => at[i], w).postMessage(decode(p.data), '*');
     await new Promise((r) => setTimeout(r, 300));
     await tell({ posted: p.after });
   }

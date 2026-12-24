@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use crate::attack::Step;
 use crate::body::{Composed, Span};
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
 use crate::identity::Identity;
@@ -59,7 +60,7 @@ pub fn colour(s: &Segment) -> Shade {
     }
 }
 
-/// CLAUDE.md's four record classes.
+/// The four classes of a record (docs/spec/tool-output.md).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum RecordClass {
     /// A request no attacker source roots, or one that can change or reach nothing.
@@ -72,7 +73,7 @@ pub enum RecordClass {
     SinkFinding,
 }
 
-/// Which sources an address's bytes entered through (endpoint.h's `addressRoot`).
+/// Which sources an address's bytes entered through.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum AddressRoot {
     /// The run held no concolic address: its class is `concrete`.
@@ -103,7 +104,7 @@ pub enum UrlAuthority {
     Unknown,
 }
 
-/// An attacker's part in a request (endpoint.h's `attackerPart`).
+/// An attacker's part in a request.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum PartKind {
     /// A piece of the request is the attacker's (`ApiRow::attacker`).
@@ -123,7 +124,7 @@ pub struct AttackerPart {
     pub victim_act: Option<bool>,
 }
 
-/// The weakest constraint a record's sightings needed of one attacker source (concolic.h's ConcolicInputClass),
+/// The weakest constraint a record's sightings needed of one attacker source,
 /// ordered weakest first.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum InputClass {
@@ -198,7 +199,7 @@ pub struct Domain {
     pub options: Vec<(String, String)>,
 }
 
-/// One param of a request's address (endpoint.h's param keys).
+/// One param of a request's address.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Param {
     pub name: String,
@@ -223,7 +224,7 @@ pub struct Body {
     pub content: BodyContent,
 }
 
-/// A request the engine learned (endpoint.h's record keys): a PlainApi or SecurityApi record, since a request
+/// A request the engine learned: a PlainApi or SecurityApi record, since a request
 /// whose origin an attacker source chooses is the request class's finding and never an endpoint record. A field
 /// the engine states no value for is None, which a panel shows as unknown.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -253,7 +254,7 @@ pub struct ApiRow {
     /// Each Fetch credentials mode a sighting's producer stated; None for one whose producer stated none.
     pub credentials: Vec<Option<String>>,
     /// Each outcome of Fetch §4.1 Main fetch's same-origin test some sighting's address read: `same-origin`,
-    /// `cross-origin` or `unknown` (endpoint.h's `destinations`).
+    /// `cross-origin` or `unknown`.
     pub destinations: Vec<String>,
     pub url_authority: UrlAuthority,
     pub part: AttackerPart,
@@ -294,7 +295,7 @@ pub struct SentHere {
     pub headers: Vec<(String, String)>,
 }
 
-/// The request a request finding's fire observed leaving for the attacker's host (solve.h's `requestLeft`), with the
+/// The request a request finding's fire observed leaving for the attacker's host, with the
 /// egress signals the zone computes from it.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LeftRequest {
@@ -311,8 +312,8 @@ pub struct LeftRequest {
     pub url_authority: UrlAuthority,
 }
 
-/// A fire-verified finding (solve.h's solve_json_array keys): a SinkFinding, or a RequestFinding for the
-/// request class, whose sink is a request an attacker source sends to an origin it chooses.
+/// An attack that ran its program on the page: a SinkFinding, or a RequestFinding, whose sink is a request that an attacker's source sends
+/// to an origin it chooses.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct FindingRow {
     pub partition: String,
@@ -323,20 +324,15 @@ pub struct FindingRow {
     pub source: String,
     /// The payload that fired.
     pub poc: String,
-    /// What firing means for the sink's class.
-    pub fires_on: String,
     /// The request that left, exactly for a RequestFinding.
     pub request: Option<LeftRequest>,
-    /// The person's acts the fire was verified under, as JSON text; None for a bare delivery.
-    pub acts: Option<String>,
     /// The minimal input class per attacker source, sorted by source bytewise.
     pub input_class: Vec<SourceInput>,
-    /// What differs between the request for the address the attack opens and the one that fetched this page
-    ///: that the server answers it with this page is claimed and was not observed.
+    /// What differs between the request for the address the attack opens and the one that fetched this page: that the server answers it
+    /// with this page is claimed and was not observed.
     /// Empty where the attack opens what this visit fetched.
     pub not_asked: Vec<RequestPart>,
-    /// The attack, and the recipe it fired from in hex with its SHA-256.
-    pub attack: String,
+    pub attack: Vec<Step>,
 }
 
 /// A request solving worlds asked that the zone's egress decision refused (Egress), once per identity (its act

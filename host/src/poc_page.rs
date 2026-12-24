@@ -1,28 +1,22 @@
 //! A PoC as one HTML page the attacker hosts: the ordered list of its steps as a JSON block, which a person reads, edits or
-//! hands to a tool, and one fixed script that plays it (poc_page.html). The list is poc_steps.rs's, so the page and the
-//! sentences the panel shows are two renderings of one order. An act of the attacker's is run by the script under a button;
-//! an act of the person's is a line that says what to do, with a button they press once it is done, since a page of
+//! hands to a tool, and one fixed script that plays it (poc_page.html). An act of the attacker's is run by the script under a button;
+//! an act of the person's is a line that says what to do (poc_steps.rs), with a button they press once it is done, since a page of
 //! another origin sees none of it. The page runs no code on the target's origin and performs no act of the victim's.
 //!
 //! The block: `target`, the origin its messages are posted to; `host`, where the page has to stand (`origin`, or the
-//! `address` whose own bytes are the payload); `look`, what tells that it worked; and `steps` (AttackPage::step).
+//! `address` whose own bytes are the payload); and `steps` (`AttackPage::step`).
 
-use serde_json::{Value, json};
+use apiclient_net_stack::base::base64::base64_encode;
+use apiclient_net_stack::base::json::json_writer::write_pretty;
+use apiclient_net_stack::base::values::{DictValue, Value};
+use apiclient_view::attack::{Data, Place, Step};
 
-use crate::poc_steps::{self, Actor, Part};
-
-/// The attacker's site the engine composes addresses and senders of where the person configured none
-/// (qjs_set_attacker_site): RFC 2606's name, which no victim lists.
-pub const ATTACKER_SITE: &str = "attacker.test";
+use crate::poc_steps::{self, literal};
 
 /// What the page is generated from.
 pub struct AttackPage<'a> {
-    /// The acts and the attack, as `poc_steps::steps` reads them.
-    pub acts: Option<&'a str>,
-    pub attack: Option<&'a str>,
-    /// The address of the page the steps are performed in, opened where the attack has no open step.
-    pub page: &'a str,
-    /// The origin of the page the steps are performed in, serialized: the target of its messages.
+    pub attack: &'a [Step],
+    /// The origin of the page that is attacked, serialized: the target of its messages.
     pub origin: &'a str,
     /// What no run asked the server of the address the steps open.
     pub not_asked: Option<String>,
@@ -56,7 +50,7 @@ fn html(s: &str) -> String {
 /// §4.12.1.3 Restrictions for contents of script elements), and a mark a reader of the source would not see is spelled.
 /// Every such character stands in a string of the JSON, where an escape is the same character.
 fn block(v: &Value) -> String {
-    let text = serde_json::to_string_pretty(v).expect("a Value serializes");
+    let text = write_pretty(v);
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -73,200 +67,181 @@ fn block(v: &Value) -> String {
     out
 }
 
-/// A message's data as the block holds it, which the script's `decode` reads. It is structured data (HTML §2.7.1
-/// Serializable objects), which JSON does not hold whole. A value outside JSON is an object whose key `$` names what it is:
-/// `{"$":"undefined"}`; `{"$":"number","value":"NaN"}`, or `Infinity`, `-Infinity`, `-0`; `{"$":"bigint","value":"1"}`;
-/// `{"$":"date","value":<milliseconds>}`; `{"$":"bytes","type":"Uint8Array","value":<base64>}`, of any view's name or
-/// `ArrayBuffer`; and `{"$":"object","value":[[key, value],…]}` for an object that has a key `$` of its own.
-/// Named residual. Not covered: the engine states a message as JSON (solver/message_compose.c refuses any other value), so
-/// the last form alone is written, and the order of an object's keys, which `Value` sorts. Next diff builds: the engine's
-/// statement of such a value in this form. Absence shows as: a page that checks a message for a Date stated as a refused
-/// composition, or one that reads its first key answering otherwise here.
-fn tagged(v: &Value) -> Value {
-    match v {
-        Value::Array(a) => a.iter().map(tagged).collect(),
-        Value::Object(o) if o.contains_key("$") => {
-            let of: Vec<Value> = o.iter().map(|(k, v)| json!([k, tagged(v)])).collect();
-            json!({"$": "object", "value": of})
+/// A message's data as the block holds it, which the script's `decode` reads. JSON does not hold all of it: a value outside JSON is an
+/// object whose key `$` names what it is, with its `value`, and an object that has a key `$` of its own is one of those.
+pub fn tagged(data: &Data) -> Value {
+    let named = |name: &str, value: Value| Value::from([("$", name.into()), ("value", value)]);
+    match data {
+        Data::Undefined => Value::from([("$", "undefined".into())]),
+        Data::Null => Value::None,
+        Data::Bool(is) => (*is).into(),
+        Data::Number(number) => match number.get() {
+            n if n.is_finite() && !(n == 0.0 && n.is_sign_negative()) => Value::Double(n),
+            _ => named("number", literal(data).into()),
+        },
+        Data::BigInt(digits) => named("bigint", digits.into()),
+        Data::Date(at) => named("date", tagged(&Data::Number(*at))),
+        Data::Text(text) => text.into(),
+        Data::Bytes(kind, bytes) => Value::from([
+            ("$", "bytes".into()),
+            ("type", kind.into()),
+            ("value", base64_encode(bytes).into()),
+        ]),
+        Data::List(all) => Value::List(all.iter().map(tagged).collect()),
+        // A page may read the keys in their order, which a DictValue does not keep.
+        Data::Object(all) => {
+            let all = all.iter();
+            let all = all.map(|(key, of)| Value::List(vec![key.into(), tagged(of)]));
+            named("object", Value::List(all.collect()))
         }
-        Value::Object(o) => o.iter().map(|(k, v)| (k.clone(), tagged(v))).collect(),
-        v => v.clone(),
-    }
-}
-
-fn text<'a>(step: &'a Value, name: &str) -> Option<&'a str> {
-    step.get(name).and_then(Value::as_str)
-}
-
-fn of(part: &Part) -> &Value {
-    match part {
-        Part::Attack(s) | Part::Act(s) => s,
     }
 }
 
 impl AttackPage<'_> {
-    /// Where its messages go: the origin of the target's document, or any where that serializes to `null`, which names
-    /// none.
+    /// Where its messages go: the origin of the target's document, or any where that serializes to `null`, which names none.
     fn message_target(&self) -> &str {
-        if self.origin.contains("://") {
-            self.origin
-        } else {
-            "*"
+        match self.origin.contains("://") {
+            true => self.origin,
+            false => "*",
         }
     }
 
-    /// `part` as a step of the block: `by` (`attacker`, `person` or `server`) and `says`, its sentence. An attacker's holds
-    /// `open`, an address, with the window's `name` or `in`, `frame`, where it opens in this page's frame, or `post`, the
-    /// message, with the path to the frame that takes it (`windows`) and that frame's origin (`to`) where the page opened
-    /// does not; a server's its answer. It is for a target opened at `address`, in a frame where one of its messages reaches it
-    /// only framed. What this page or its server does is said as the end of a sentence about them; an act of the
-    /// person's is the panel's own sentence.
-    fn step(&self, part: &Part, address: &str, framed: bool) -> Value {
-        let mut out = serde_json::Map::new();
-        let mut put = |name: &str, v: Value| {
-            out.insert(name.to_owned(), v);
-        };
-        let (by, says) = match (part, text(of(part), "step"), text(of(part), "kind")) {
-            (Part::Attack(s), Some("serve"), _) => {
-                for name in ["method", "url", "body"] {
-                    put(name, s.get(name).cloned().unwrap_or_default());
-                }
-                put("status", 200.into());
-                // A request of the target's page reads the answer only past Fetch's CORS check.
-                put("headers", json!({"Access-Control-Allow-Origin": "*"}));
-                let at = text(s, "url").unwrap_or_default();
-                ("server", format!("has to give this answer at {at}:"))
-            }
-            (Part::Attack(s), Some("open"), _) => {
-                put("open", address.into());
-                let place = if let Some(name) = text(s, "name") {
-                    put("name", name.into());
-                    format!(" in a window named {name}")
-                } else if framed {
-                    put("in", "frame".into());
-                    " in the frame below".to_owned()
-                } else {
-                    " in a new window".to_owned()
-                };
-                ("attacker", format!("opens {address}{place}."))
-            }
-            (Part::Act(s), _, Some("open")) if text(s, "address").is_some() => {
-                let page = text(s, "address").unwrap_or_default();
-                put("open", page.into());
-                if text(s, "window") == Some("same") {
-                    put("in", "same".into());
-                    ("attacker", format!("sends that window on to {page}."))
-                } else {
-                    ("attacker", format!("opens {page} in a new window."))
-                }
-            }
-            (Part::Act(_), _, Some("open")) => {
-                put("open", address.into());
+    /// The page, with a step of the block for each of the attack: `by` (`attacker`, `person` or `server`) and `says`, the end of a
+    /// sentence about them. An attacker's holds `open`, an address, with the window's `name` or `in`, `frame` or `same`, or `post`, the
+    /// message, with the path to the frame that takes it (`windows`) and that frame's origin (`to`); a server's its answer.
+    pub fn page(&self) -> String {
+        let mut opened: Vec<&str> = Vec::new();
+        let said = poc_steps::said(self.attack);
+        let steps = self.attack.iter().zip(said).map(|(step, said)| match step {
+            Step::Serve {
+                method,
+                address,
+                body,
+            } => Value::from([
+                ("by", "server".into()),
                 (
-                    "attacker",
-                    format!("opens {address} again in a new window."),
+                    "says",
+                    format!("has to give this answer at {address}:").into(),
+                ),
+                ("method", method.into()),
+                ("url", address.into()),
+                ("status", Value::Int(200)),
+                // A request of the target's page reads the answer only past Fetch's CORS check.
+                (
+                    "headers",
+                    Value::from([("Access-Control-Allow-Origin", "*".into())]),
+                ),
+                ("body", body.into()),
+            ]),
+            Step::Open { address, place, .. } => {
+                let again = if opened.contains(&address.as_str()) {
+                    " again"
+                } else {
+                    ""
+                };
+                opened.push(address);
+                let mut step = DictValue::new();
+                step.set("by", "attacker".into());
+                step.set("open", address.into());
+                let says = match place {
+                    Place::Window(None) => format!("opens {address}{again} in a new window."),
+                    Place::Window(Some(name)) => {
+                        step.set("name", name.into());
+                        format!("opens {address}{again} in a window named {name}.")
+                    }
+                    Place::Frame => {
+                        step.set("in", "frame".into());
+                        format!("opens {address}{again} in the frame below.")
+                    }
+                    Place::Same => {
+                        step.set("in", "same".into());
+                        format!("sends that window on to {address}.")
+                    }
+                };
+                step.set("says", says.into());
+                Value::Dict(step)
+            }
+            Step::Post { data, to, .. } => {
+                let whom = to.as_ref().map_or("it", |_| "a frame of it");
+                let says = format!("posts {} to {whom}.", literal(data));
+                let mut step = DictValue::new();
+                step.set("by", "attacker".into());
+                step.set("says", says.into());
+                step.set("post", tagged(data));
+                if let Some(to) = to {
+                    // Its origin is not the page's, and no record names it.
+                    step.set("windows", to.windows.clone().into());
+                    step.set("to", "*".into());
+                }
+                Value::Dict(step)
+            }
+            Step::Act(_) => Value::from([
+                ("by", "person".into()),
+                ("says", format!("{}.", said.text).into()),
+            ]),
+        });
+        let mut held = DictValue::new();
+        held.set("steps", Value::List(steps.collect()));
+        held.set("target", self.message_target().into());
+        let from = self.attack.iter().find_map(|step| match step {
+            Step::Open { from, .. } => from.as_deref(),
+            _ => None,
+        });
+        let sender = self.attack.iter().find_map(|step| match step {
+            Step::Post { from, .. } => from.as_ref(),
+            _ => None,
+        });
+        let place = match (from, sender) {
+            (Some(address), _) => {
+                held.set("host", Value::from([("address", address.into())]));
+                format!(
+                    "Host this page on the origin of {address}. Its own address is what the target reads."
                 )
             }
-            (Part::Attack(s), Some("post"), _) | (Part::Act(s), _, Some("message")) => {
-                let data = s.get("data").unwrap_or(&Value::Null);
-                put("post", tagged(data));
-                // A frame of the page opened receives it: its origin is not the page's, and no record names it.
-                let path = s.get("windows").filter(|w| w.is_array());
-                if let Some(path) = path {
-                    put("windows", path.clone());
-                    put("to", "*".into());
-                }
-                let to = path.map_or("it", |_| "a frame of it");
-                let data = poc_steps::text(data);
-                ("attacker", format!("posts {data} to {to}."))
+            (None, Some(sender)) => {
+                held.set("host", Value::from([("origin", (&sender.origin).into())]));
+                format!(
+                    "Host this page on {}. The target reads who sent the message.",
+                    sender.origin
+                )
             }
-            _ => {
-                let said = poc_steps::step_of(part);
-                let by = match said.actor {
-                    Actor::Person => "person",
-                    Actor::Attacker => "attacker",
-                };
-                (by, format!("{}.", said.text))
-            }
+            (None, None) => String::new(),
         };
-        put("by", by.into());
-        put("says", says.into());
-        out.into()
-    }
-
-    /// The page, or None where a text does not parse as the grammar states it.
-    pub fn page(&self) -> Option<String> {
-        let mut parts = poc_steps::parts(self.acts, self.attack)?;
-        let opens = |p: &Part| match p {
-            Part::Attack(s) => text(s, "step") == Some("open"),
-            Part::Act(_) => false,
-        };
-        if !parts.iter().any(opens) {
-            // A path no fire verified states its acts alone: they are performed in its page.
-            let step = json!({"step": "open", "address": self.page});
-            parts.insert(0, Part::Attack(step));
-        }
-        let open = of(parts.iter().find(|p| opens(p)).expect("a page is opened"));
-        let address = text(open, "address").unwrap_or(self.page);
-        let framed = parts.iter().any(|p| text(of(p), "route") == Some("frame"));
-        // An origin of the attacker's own site, bare, is one the engine chose for a page that names none.
-        let sender = parts.iter().find_map(|p| {
-            text(of(p), "origin").filter(|o| o.strip_prefix("https://") != Some(ATTACKER_SITE))
-        });
-        let referrer = text(open, "referrer");
-        let mut top = Vec::new();
-        top.push(format!(
+        let mut top = vec![format!(
             "The solver ran these steps in its browser and {}.",
             match self.look {
                 Look::Request(_) => "the page made the request",
-                _ => "they worked there",
+                Look::Alert => "they worked there",
             }
-        ));
+        )];
         if let Some(what) = &self.not_asked {
             top.push(format!("Not asked: {what}."));
-        }
-        let mut block_of = json!({
-            "target": self.message_target(),
-            "steps": parts.iter().map(|p| self.step(p, address, framed)).collect::<Vec<_>>(),
-        });
-        let mut place = String::new();
-        if let Some(r) = referrer {
-            block_of["host"] = json!({"address": r});
-            place = format!(
-                "Host this page on the origin of {r}. Its own address is what the target reads."
-            );
-        } else if let Some(o) = sender {
-            block_of["host"] = json!({"origin": o});
-            place = format!("Host this page on {o}. The target reads who sent the message.");
         }
         let look = match &self.look {
             Look::Request(said) => said,
             Look::Alert => "When it works, the target's page shows an alert.",
         };
-        let paragraphs = |lines: &[String]| -> String {
-            lines
-                .iter()
-                .map(|l| format!("<p class=\"note\">{}</p>\n", html(l)))
-                .collect()
+        let notes = top
+            .iter()
+            .map(|line| format!("<p class=\"note\">{}</p>\n", html(line)));
+        let notes: String = notes.collect();
+        let place = match place.is_empty() {
+            true => place,
+            false => format!("<p class=\"note\" id=\"place\">{}</p>\n", html(&place)),
         };
-        if !place.is_empty() {
-            place = format!("<p class=\"note\" id=\"place\">{}</p>\n", html(&place));
-        }
         // A run that states no referrer had none, which the page's own navigation repeats only under this policy.
-        let policy = match referrer {
+        let policy = match from {
             Some(_) => "unsafe-url",
             None => "no-referrer",
         };
-        let policy = format!("<meta name=\"referrer\" content=\"{}\">\n", html(policy));
-        Some(format!(
-            "<!doctype html>\n<meta charset=\"utf-8\">\n{policy}<title>Steps for {origin}</title>\n<h1>Steps for \
-             {origin}</h1>\n{}{place}<ol id=\"list\"></ol>\n<p id=\"look\">{}</p>\n<iframe id=\"frame\" hidden></iframe>\n\
+        format!(
+            "<!doctype html>\n<meta charset=\"utf-8\">\n<meta name=\"referrer\" content=\"{policy}\">\n<title>Steps for {origin}</title>\n\
+             <h1>Steps for {origin}</h1>\n{notes}{place}<ol id=\"list\"></ol>\n<p id=\"look\">{}</p>\n<iframe id=\"frame\" hidden></iframe>\n\
              <script type=\"application/json\" id=\"poc\">\n{}\n</script>\n{PLAYER}",
-            paragraphs(&top),
             html(look),
-            block(&block_of),
+            block(&Value::Dict(held)),
             origin = html(self.origin),
-        ))
+        )
     }
 }
 
@@ -276,78 +251,150 @@ const PLAYER: &str = include_str!("poc_page.html");
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::poc_steps::tests::{does, open};
+    use apiclient_net_stack::base::json::json_reader::{self, JSON_PARSE_RFC};
+    use apiclient_net_stack::base::json::json_writer::{quoted, write};
+    use apiclient_view::attack::{Frame, Gesture, Real, Sender};
 
-    fn proof<'a>(acts: Option<&'a str>, attack: Option<&'a str>) -> AttackPage<'a> {
+    fn proof(attack: &[Step]) -> AttackPage<'_> {
         AttackPage {
-            acts,
             attack,
-            page: "https://v.test/p",
             origin: "https://v.test",
             not_asked: None,
             look: Look::Alert,
         }
     }
 
-    /// The JSON block of `page`, which ends where HTML §13.2.5.15 script data end tag open state ends it.
-    fn steps(page: &str) -> Value {
+    fn serve(text: &str) -> Step {
+        Step::Serve {
+            method: "GET".to_owned(),
+            address: text.to_owned(),
+            body: text.to_owned(),
+        }
+    }
+
+    /// What the JSON block of `page` holds at `way`, a key or a place after the other, as a text. The block ends where HTML §13.2.5.15
+    /// script data end tag open state ends it.
+    fn held(page: &str, way: &str) -> Option<String> {
         let (_, rest) = page.split_once("id=\"poc\">").unwrap();
         let (json, after) = rest.split_once("</script").unwrap();
         assert!(
             after.ends_with(PLAYER),
             "the fixed player is the last of it"
         );
-        serde_json::from_str(json).unwrap()
+        let all = json_reader::read(json.as_bytes(), JSON_PARSE_RFC, 20);
+        let mut at = &all.expect("the block is JSON");
+        for name in way.split(' ') {
+            at = match at {
+                Value::Dict(all) => all.find(name)?,
+                Value::List(all) => all.get(name.parse::<usize>().ok()?)?,
+                _ => return None,
+            };
+        }
+        Some(write(at))
     }
 
-    /// The block's steps stand in the sentences' order and say them: a post after the act its `after` counts.
     #[test]
-    fn one_order_for_the_sentences_and_the_steps() {
-        let acts = r##"[{"kind":"click","target":"#go","type":"click"}]"##;
-        let attack = r#"[{"step":"serve","method":"GET","url":"https://attacker.test/x","body":"b"},
-            {"step":"open","address":"https://v.test/p?a=1&b=2","name":"n"},
-            {"step":"post","route":"opener","origin":"https://attacker.test","originOwned":"attacker-site",
-             "data":{"k":[1,null,"x"],"__proto__":2,"in":{"$":"y"}},"after":1}]"#;
-        let page = proof(Some(acts), Some(attack)).page().unwrap();
-        let poc = steps(&page);
-        let said = poc_steps::steps(Some(acts), Some(attack)).unwrap();
-        let held = poc["steps"].as_array().unwrap();
-        assert_eq!(held.len(), said.len());
-        assert_eq!(held[2]["says"], format!("{}.", said[2].text));
-        assert_eq!(
-            held[3]["says"],
-            r#"posts {"__proto__":2,"in":{"$":"y"},"k":[1,null,"x"]} to it."#
-        );
-        let by: Vec<&str> = held.iter().map(|s| s["by"].as_str().unwrap()).collect();
-        assert_eq!(by, ["server", "attacker", "person", "attacker"]);
-        assert_eq!(held[1]["open"], "https://v.test/p?a=1&b=2");
-        assert_eq!(held[1]["name"], "n");
-        assert_eq!(
-            held[3]["post"],
-            json!({"k": [1, null, "x"], "__proto__": 2, "in": {"$": "object", "value": [["$", "y"]]}})
-        );
-        assert_eq!(poc["target"], "https://v.test");
-        assert!(poc.get("host").is_none() && !page.contains("Host this page"));
+    fn the_block_has_the_steps_in_their_order() {
+        let attack = [
+            serve("https://attacker.test/x"),
+            open(
+                "https://v.test/p?a=1&b=2",
+                Place::Window(Some("n".to_owned())),
+            ),
+            does(Gesture::Click, "#go", &[]),
+            Step::Post {
+                data: Data::List(vec![Data::Undefined, Data::Text("x".to_owned())]),
+                to: None,
+                from: None,
+            },
+        ];
+        let page = proof(&attack).page();
+        for (way, is) in [
+            ("steps 0 by", r#""server""#),
+            ("steps 1 by", r#""attacker""#),
+            ("steps 2 by", r#""person""#),
+            ("steps 3 by", r#""attacker""#),
+            ("steps 0 body", r#""https://attacker.test/x""#),
+            ("steps 1 open", r#""https://v.test/p?a=1&b=2""#),
+            ("steps 1 name", r#""n""#),
+            ("steps 2 says", r#""Click the element #go.""#),
+            ("steps 3 says", r#""posts [undefined,\"x\"] to it.""#),
+            ("steps 3 post", r#"[{"$":"undefined"},"x"]"#),
+            ("target", r#""https://v.test""#),
+        ] {
+            assert_eq!(held(&page, way).as_deref(), Some(is), "{way}");
+        }
+        assert!(held(&page, "host").is_none() && !page.contains("Host this page"));
+    }
+
+    /// Each value of a message has the form that the script's `decode` takes.
+    #[test]
+    fn data_outside_of_json_is_named() {
+        for (data, stated) in [
+            (Data::Number(Real::of(1.0)), "1"),
+            (
+                Data::Number(Real::of(-0.0)),
+                r#"{"$":"number","value":"-0"}"#,
+            ),
+            (
+                Data::Number(Real::of(f64::NEG_INFINITY)),
+                r#"{"$":"number","value":"-Infinity"}"#,
+            ),
+            (
+                Data::BigInt("12".to_owned()),
+                r#"{"$":"bigint","value":"12"}"#,
+            ),
+            (Data::Date(Real::of(5.0)), r#"{"$":"date","value":5}"#),
+            (
+                Data::Bytes("Uint8Array".to_owned(), vec![1, 2]),
+                r#"{"$":"bytes","type":"Uint8Array","value":"AQI="}"#,
+            ),
+            (
+                Data::Object(vec![
+                    ("b".to_owned(), Data::Bool(true)),
+                    ("$".to_owned(), Data::Null),
+                ]),
+                r#"{"$":"object","value":[["b",true],["$",null]]}"#,
+            ),
+        ] {
+            assert_eq!(write(&tagged(&data)), stated);
+        }
     }
 
     /// Bytes of the page's are data in every place they stand.
     #[test]
     fn page_text_closes_nothing() {
         let evil = "</script><script>alert(1)</script>--><!--\"'`\\\u{2028}\u{202e}\n*/${x}]]>&lt;<img src=x onerror=alert(1)>";
-        let attack = json!([
-            {"step": "serve", "method": evil, "url": evil, "body": evil},
-            {"step": "open", "address": evil, "name": evil, "referrer": evil},
-            {"step": "post", "route": evil, "origin": evil, "originOwned": evil, "data": {evil: [evil]}, "after": 0},
-        ])
-        .to_string();
-        let acts =
-            json!([{"kind": "click", "target": evil, "type": evil}, {"kind": evil}]).to_string();
-        let mut p = proof(Some(&acts), Some(&attack));
-        p.origin = evil;
-        p.page = evil;
-        p.not_asked = Some(evil.to_owned());
-        p.look = Look::Request(evil.to_owned());
-        let page = p.page().unwrap();
-        assert_eq!(steps(&page)["steps"][1]["open"], evil);
+        let text = || evil.to_owned();
+        let attack = [
+            serve(evil),
+            Step::Open {
+                address: text(),
+                place: Place::Window(Some(text())),
+                from: Some(text()),
+            },
+            Step::Post {
+                data: Data::Object(vec![(text(), Data::Text(text()))]),
+                to: Some(Frame {
+                    windows: vec![0],
+                    elements: vec![text()],
+                }),
+                from: Some(Sender {
+                    origin: text(),
+                    is_registered: true,
+                }),
+            },
+            does(Gesture::Type(Some(text())), evil, &[evil]),
+        ];
+        let page = AttackPage {
+            origin: evil,
+            not_asked: Some(text()),
+            look: Look::Request(text()),
+            ..proof(&attack)
+        };
+        let page = page.page();
+        assert_eq!(held(&page, "steps 1 open"), Some(quoted(evil)));
         let body = page.strip_suffix(PLAYER).unwrap();
         assert_eq!(body.matches("<script").count(), 1);
         assert_eq!(body.matches("</script").count(), 1);
@@ -356,39 +403,61 @@ mod tests {
         assert!(!shown.contains('\u{202e}') && !shown.contains('\u{2028}'));
     }
 
-    /// What no run asked is said after what ran; and a payload in the attacker's own address, a sender the page checks and a target reached framed are arranged.
+    /// What no run asked is said after what ran; and a payload in the attacker's own address, a sender the page checks and a target reached
+    /// framed are arranged.
     #[test]
     fn what_the_attacker_must_arrange() {
-        let mut p = proof(
-            Some(
-                r#"[{"kind":"message","route":"frame","target":"window","type":"message","origin":"https://v.test.a.example","data":"d"}]"#,
-            ),
-            None,
-        );
-        p.not_asked = Some("whether it is sent".to_owned());
-        let page = p.page().unwrap();
+        let attack = [
+            open("https://v.test/p", Place::Frame),
+            Step::Post {
+                data: Data::Text("d".to_owned()),
+                to: Some(Frame {
+                    windows: vec![1],
+                    elements: vec!["#f".to_owned()],
+                }),
+                from: Some(Sender {
+                    origin: "https://v.test.a.example".to_owned(),
+                    is_registered: false,
+                }),
+            },
+            open("https://v.test/q", Place::Same),
+        ];
+        let page = AttackPage {
+            not_asked: Some("whether it is sent".to_owned()),
+            ..proof(&attack)
+        };
+        let page = page.page();
         let first = page.split_once("</h1>\n").unwrap().1;
         assert!(first.starts_with(
-            "<p class=\"note\">The solver ran these steps in its browser and they worked there.</p>\n<p class=\"note\">Not asked: whether it is sent.\
-             </p>\n<p class=\"note\" id=\"place\">Host this page on https://v.test.a.example."
+            "<p class=\"note\">The solver ran these steps in its browser and they worked there.</p>\n\
+             <p class=\"note\">Not asked: whether it is sent.</p>\n\
+             <p class=\"note\" id=\"place\">Host this page on https://v.test.a.example."
         ));
-        let poc = steps(&page);
-        assert_eq!(poc["host"]["origin"], "https://v.test.a.example");
-        assert_eq!(poc["steps"][0]["open"], "https://v.test/p");
-        assert_eq!(poc["steps"][0]["in"], "frame");
-        assert_eq!(poc["steps"][1]["post"], "d");
-        let named = r#"[{"step":"open","address":"https://v.test/p","referrer":"https://attacker.test/?x"}]"#;
-        let again =
-            r#"[{"kind":"open","target":"address","type":"open","activation":"attacker-page"}]"#;
-        let p = proof(Some(again), Some(named));
-        let page = p.page().unwrap();
-        let poc = steps(&page);
+        for (way, is) in [
+            ("host origin", r#""https://v.test.a.example""#),
+            ("steps 0 in", r#""frame""#),
+            ("steps 1 post", r#""d""#),
+            ("steps 1 windows", "[1]"),
+            ("steps 1 to", r#""*""#),
+            ("steps 2 in", r#""same""#),
+        ] {
+            assert_eq!(held(&page, way).as_deref(), Some(is), "{way}");
+        }
+        let from = Step::Open {
+            address: "https://v.test/p".to_owned(),
+            place: Place::Window(None),
+            from: Some("https://attacker.test/?x".to_owned()),
+        };
+        let attack = [from, open("https://v.test/p", Place::Window(None))];
+        let page = proof(&attack).page();
         assert!(page.contains("<meta name=\"referrer\" content=\"unsafe-url\">"));
-        assert_eq!(poc["host"]["address"], "https://attacker.test/?x");
         assert_eq!(
-            poc["steps"][1]["says"],
-            "opens https://v.test/p again in a new window."
+            held(&page, "host address"),
+            Some(quoted("https://attacker.test/?x"))
         );
-        assert_eq!(proof(Some("not json"), None).page(), None);
+        assert_eq!(
+            held(&page, "steps 1 says"),
+            Some(quoted("opens https://v.test/p again in a new window."))
+        );
     }
 }

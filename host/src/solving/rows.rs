@@ -11,6 +11,7 @@ use apiclient_messages::Credentials;
 use apiclient_messages::records::{
     Class, Content, Finding, Key, Need, Record, Run, SourceOf, Step, What,
 };
+use apiclient_view::attack;
 use apiclient_view::body::Span;
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
@@ -50,59 +51,69 @@ pub fn gap(what: &str) -> Construct {
     }
 }
 
+/// Whose site an attacker's page is of where nothing asks for another: renderer/solver/src/step.rs.
+const ATTACKER: &str = "attacker.test";
+
+fn act(gesture: attack::Gesture, on: &str) -> attack::Step {
+    attack::Step::Act(attack::Act {
+        gesture,
+        on: Some(on.to_owned()),
+        frames: Vec::new(),
+    })
+}
+
+/// A step of an attack, from the solver's words to what shows it.
+fn step(of: &Step) -> attack::Step {
+    match of {
+        Step::Open {
+            address,
+            name,
+            referrer,
+        } => attack::Step::Open {
+            address: address.to_string(),
+            place: attack::Place::Window(name.as_ref().map(|name| name.to_string())),
+            from: referrer.as_ref().map(|from| from.to_string()),
+        },
+        Step::Serve { address, body } => attack::Step::Serve {
+            method: "GET".to_owned(),
+            address: address.to_string(),
+            body: body.to_string(),
+        },
+        Step::Post { data, from } => {
+            let host = from.strip_prefix("https://").unwrap_or(from);
+            attack::Step::Post {
+                // What no reader takes is told as its text.
+                data: super::posted::read(data)
+                    .unwrap_or_else(|| attack::Data::Text(data.to_string())),
+                to: None,
+                from: (host != ATTACKER).then(|| attack::Sender {
+                    origin: from.to_string(),
+                    is_registered: !host.ends_with(&format!(".{ATTACKER}")),
+                }),
+            }
+        }
+        Step::Click { on } => act(attack::Gesture::Click, on),
+        Step::Press { on, key } => {
+            let key = match key {
+                Key::Enter => attack::Key::Enter,
+                Key::Space => attack::Key::Space,
+            };
+            act(attack::Gesture::KeyClick(key), on)
+        }
+    }
+}
+
 pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
     let sink = &*finding.sink;
     let names: Vec<&str> = finding.sources.iter().map(|name| &**name).collect();
-    // The person's acts stand apart, and each post says how many of them come before it.
-    let (mut attack, mut acts) = (Vec::new(), Vec::new());
-    for step in finding.steps.iter() {
-        attack.push(match step {
-            Step::Open {
-                address,
-                name,
-                referrer,
-            } => {
-                let mut open = serde_json::json!({"step": "open", "address": **address});
-                for (member, text) in [("name", name), ("referrer", referrer)] {
-                    if let Some(text) = text {
-                        open[member] = text.to_string().into();
-                    }
-                }
-                open
-            }
-            Step::Serve { address, body } => serde_json::json!({
-                "step": "serve", "method": "GET", "url": **address, "body": **body
-            }),
-            Step::Post { data, from } => {
-                // What no reader takes is told as its text.
-                let data: serde_json::Value =
-                    serde_json::from_str(data).unwrap_or_else(|_| data.to_string().into());
-                serde_json::json!({
-                    "step": "post", "route": "opener", "data": data, "origin": **from, "after": acts.len()
-                })
-            }
-            Step::Click { on } => {
-                acts.push(serde_json::json!({"kind": "click", "target": **on, "type": "click"}));
-                continue;
-            }
-            Step::Press { on, key } => {
-                let key = match key {
-                    Key::Enter => "Enter",
-                    Key::Space => "Space",
-                };
-                acts.push(serde_json::json!({
-                    "kind": "press", "target": **on, "type": "click", "key": key
-                }));
-                continue;
-            }
-        });
-    }
+    let attack = finding.steps.iter().map(step);
+    let attack: Vec<attack::Step> = attack.collect();
     let path = page.address.split(['?', '#']).next().unwrap_or_default();
     let mut fields = vec![path.as_bytes(), sink.as_bytes()];
     fields.extend(names.iter().map(|name| name.as_bytes()));
     // What of the attack a person looks for in the page's address or its window's name.
     let opened = finding.steps.iter().find_map(|step| match step {
-        Step::Open { address, name, .. } => Some(name.as_ref().map_or(&**address, |name| &**name)),
+        Step::Open { address, name, .. } => Some(name.as_ref().unwrap_or(address).to_string()),
         _ => None,
     });
     FindingRow {
@@ -111,10 +122,8 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         class: RecordClass::SinkFinding,
         sink: sink.to_owned(),
         source: names.join(" and "),
-        poc: opened.expect("an attack opens the page").to_owned(),
-        fires_on: if acts.is_empty() { "load" } else { "click" }.to_owned(),
+        poc: opened.expect("an attack opens the page"),
         request: None,
-        acts: (!acts.is_empty()).then(|| serde_json::Value::from(acts).to_string()),
         input_class: names
             .iter()
             .map(|name| SourceInput {
@@ -127,7 +136,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         } else {
             Vec::new()
         },
-        attack: serde_json::Value::from(attack).to_string(),
+        attack,
     }
 }
 

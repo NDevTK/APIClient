@@ -36,8 +36,9 @@ function verdicts(dir) {
         rows.set(id, `not solved: ${terminal.file ?? ''} ${(terminal.message ?? terminal.kind).slice(0, 160)}`);
         continue;
       }
+      const acts = (s) => s.attack.filter((step) => step.step === 'act');
       const act = ({ kind, key, target }) => (kind === 'press' ? `Tab and ${key} at ${target}` : `${kind} ${target}`);
-      const texts = [...new Set(found.map((s) => `${s.sink} <- ${s.source.slice(0, 46)}${s.acts ? ` then ${s.acts.map(act).join(', ')}` : ''}`))].sort().join('; ');
+      const texts = [...new Set(found.map((s) => `${s.sink} <- ${s.source.slice(0, 46)}${acts(s).length ? ` then ${acts(s).map(act).join(', ')}` : ''}`))].sort().join('; ');
       const asked = found.some((s) => !s.notAsked);
       rows.set(id, texts ? `proven${asked ? '' : ' (server not asked)'} ${texts}` : gone.length ? `died ${gone[0].slice(0, 160)}` : 'none');
     }

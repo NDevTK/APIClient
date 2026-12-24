@@ -18,6 +18,7 @@ use crate::poc_steps::{self, Actor};
 use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::send_form::LineAct;
+use apiclient_view::attack::{Gesture, Step};
 
 /// The columns of a label, and of the gap between it and its value.
 pub const LABEL_COLUMNS: usize = 16;
@@ -248,26 +249,14 @@ pub fn class_name(c: RecordClass) -> &'static str {
     }
 }
 
-/// A PoC's or a witness's steps (poc_steps.rs) from its `acts` and its `attack`, one numbered line each naming
-/// who performs it; texts outside their grammar are shown as the engine wrote them.
-fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
-    match poc_steps::steps(acts, attack) {
-        Some(steps) => {
-            if steps.is_empty() {
-                l.field("steps", "none: the page reaches it on its own");
-            }
-            for (k, s) in steps.iter().enumerate() {
-                let who = match s.actor {
-                    Actor::Person => "you",
-                    Actor::Attacker => "attacker",
-                };
-                l.field(&format!("{} {who}", k + 1), &s.text);
-            }
-        }
-        None => {
-            l.opt("acts", &acts.map(str::to_owned));
-            l.opt("attack", &attack.map(str::to_owned));
-        }
+/// The steps of an attack, one numbered line each naming who performs it.
+fn steps(l: &mut Lines, attack: &[Step]) {
+    for (k, step) in poc_steps::said(attack).iter().enumerate() {
+        let who = match step.actor {
+            Actor::Person => "you",
+            Actor::Attacker => "attacker",
+        };
+        l.field(&format!("{} {who}", k + 1), &step.text);
     }
 }
 
@@ -803,9 +792,14 @@ pub fn guesses(row: &Row, columns: usize) -> Vec<DetailLine> {
 
 /// That a finding waits for the person, where it does.
 fn after(f: &FindingRow) -> &'static str {
-    match f.acts {
-        Some(_) => " after a click",
+    let act = f.attack.iter().find_map(|step| match step {
+        Step::Act(act) => Some(&act.gesture),
+        _ => None,
+    });
+    match act {
         None => "",
+        Some(Gesture::Click | Gesture::KeyClick(_)) => " after a click",
+        Some(_) => " after what the person does",
     }
 }
 
@@ -831,12 +825,11 @@ fn finding(l: &mut Lines, f: &FindingRow) {
     );
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");
-    steps(l, f.acts.as_deref(), Some(&f.attack));
+    steps(l, &f.attack);
     l.heading("From the attacker to the sink");
     let words = |s: &str| plain_words::source(s, &f.partition);
     l.toned("input", &words(&f.source), Tone::Attacker);
     l.field("sink", &f.sink);
-    l.field("  runs on", &f.fires_on);
     // What the page checks of an attacker's input, whose value the steps hold.
     let checked = f.input_class.iter().filter(|i| i.class != InputClass::Any);
     for said in checked.map(|i| words(&i.source)).collect::<BTreeSet<_>>() {
@@ -875,31 +868,11 @@ pub const COPY_FORMS: [(CopyForm, &str); 5] = [
     (CopyForm::Page, "PoC page"),
 ];
 
-/// The address of an attack whose one step is to open it, under no name and from no page of the
-/// attacker's.
-fn opened_address(attack: &str) -> Option<String> {
-    let steps: serde_json::Value = serde_json::from_str(attack).ok()?;
-    let [step] = steps.as_array()?.as_slice() else {
-        return None;
-    };
-    let bare = step.get("name").is_none() && step.get("referrer").is_none();
-    (step.get("step")?.as_str()? == "open" && bare)
-        .then(|| step.get("address")?.as_str().map(str::to_owned))
-        .flatten()
-}
-
-/// The address whose opening is all of the proof `f`: no act follows it.
-pub fn proof_address(f: &FindingRow) -> Option<String> {
-    f.acts.is_none().then(|| opened_address(&f.attack))?
-}
-
 /// The attacker's page that performs the steps of finding `row` (poc_page.rs), as they fired. None for a record that is none.
 fn attack_page(row: &Row) -> Option<String> {
     match row {
-        Row::Finding(f) => AttackPage {
-            acts: f.acts.as_deref(),
-            attack: Some(&f.attack),
-            page: &f.partition,
+        Row::Finding(f) => Some(AttackPage {
+            attack: &f.attack,
             origin: &f.partition,
             not_asked: plain_words::not_asked(&f.not_asked),
             look: match &f.request {
@@ -910,7 +883,7 @@ fn attack_page(row: &Row) -> Option<String> {
                 None => Look::Alert,
             },
         }
-        .page(),
+        .page()),
         _ => None,
     }
 }
@@ -924,7 +897,9 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
         Row::Api(a) => RequestText::new(a),
         Row::Observed(o) => RequestText::observed(&o.key.method, o.requests.first()?),
         // The address the attacker's one act opens; a proof with other acts is no address.
-        Row::Finding(f) if form == CopyForm::Address => return proof_address(f),
+        Row::Finding(f) if form == CopyForm::Address => {
+            return poc_steps::opened_address(&f.attack).map(str::to_owned);
+        }
         _ => return None,
     };
     match form {
@@ -1158,45 +1133,25 @@ mod tests {
         }
     }
 
-    /// A proof is an address to open where opening it is all the attacker does.
     #[test]
-    fn an_opened_address() {
-        let open = r##"{"step":"open","address":"https://v.test/#x"}"##;
-        assert_eq!(
-            opened_address(&format!("[{open}]")).as_deref(),
-            Some("https://v.test/#x")
-        );
-        for other in [
-            format!("[{open},{open}]"),
-            r#"[{"step":"open","address":"https://v.test/","name":"n"}]"#.to_owned(),
-            r#"[{"step":"post","address":"https://v.test/"}]"#.to_owned(),
-            "[]".to_owned(),
-            "torn".to_owned(),
-        ] {
-            assert_eq!(opened_address(&other), None, "{other}");
-        }
-    }
-
-    /// A PoC's steps are numbered with who performs each, and texts outside their grammar stand as written.
-    #[test]
-    fn poc_steps_are_numbered() {
+    fn the_steps_of_an_attack_are_numbered() {
+        use crate::poc_steps::tests::{does, open};
+        use apiclient_view::attack::{Gesture, Place};
         let mut l = Lines::new(COLUMNS);
-        steps(
-            &mut l,
-            Some(r##"[{"kind":"click","target":"#go","type":"click"}]"##),
-            Some(r#"[{"step":"open","address":"https://v.test/#x"}]"#),
-        );
-        steps(&mut l, Some("not json"), None);
-        let v: Vec<(&str, &str)> =
+        let steps_of = [
+            open("https://v.test/#x", Place::Window(None)),
+            does(Gesture::Click, "#go", &[]),
+        ];
+        steps(&mut l, &steps_of);
+        let lines: Vec<(&str, &str)> =
             l.0.iter()
-                .map(|x| (x.label.as_str(), x.value.as_str()))
+                .map(|line| (line.label.as_str(), line.value.as_str()))
                 .collect();
         assert_eq!(
-            v,
+            lines,
             [
                 ("1 you", "Open https://v.test/#x"),
                 ("2 you", "Click the element #go"),
-                ("acts", "not json"),
             ]
         );
     }
