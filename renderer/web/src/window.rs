@@ -39,8 +39,9 @@ record! {
         pub watch: Ref<Watch>,
         /// Performance Timeline's "list of registered performance observer objects", and whether their task is queued.
         pub timeline: List<Value>,
-        pub timeline_is_queued: u32,
-        gap: u32,
+                pub timeline_is_queued: u32,
+        /// 1 once its document is no longer looked at: HTML §6.2 "visibility state".
+        pub is_hidden: u32,
         /// HTML §7.4.1 "session history entries".
         pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
@@ -160,12 +161,38 @@ pub fn open(
     }
     held = held.cut(mem, SOURCES.len() as u32 * 2);
     let address = held.get(mem, 1).expect("a text for each source");
+    let (tasks, past) = (tasks::new(interpreter, mem), history::new(mem, address));
+    make(interpreter, mem, document, held, tasks, past);
+    document
+}
+
+/// The same with what the window `old` of another realm has that is not of its document.
+pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>) -> Ref<Node> {
+    let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
+    let of = mem.get(old);
+    let (held, past, cookies, areas, tasks) = (of.held, of.past, of.cookies, of.areas, of.tasks);
+    let tasks = tasks::renew(interpreter, mem, tasks);
+    let areas = areas.map(|kept| kept.as_object().map_or(kept, |r| platform::state(mem, r)));
+    let new = make(interpreter, mem, document, held, tasks, past);
+    let new = mem.edit(new);
+    (new.cookies, new.areas) = (cookies, areas);
+    document
+}
+
+fn make(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    held: List,
+    tasks: Ref<Loop>,
+    past: Ref<Past>,
+) -> Ref<Window> {
+    let address = held.get(mem, 1).expect("a text for each source");
     node::set_address(mem, document, address);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let names = platform::names_of_window(interpreter, mem, document);
     let prototype = Realm::home(mem, interpreter.realm, prototype_home(Home::Window));
     mem.edit(prototype).prototype = names;
-    let (tasks, past) = (tasks::new(mem), history::new(mem, address));
     let (state, new) = mem.make::<Window>(0);
     (new.tasks, new.past) = (tasks, past);
     (new.document, new.held, new.location) = (document, held, Value::object(location));
@@ -179,7 +206,7 @@ pub fn open(
         Home::Window,
         Value::handle::<{ tag::STATE }, _>(state),
     );
-    document
+    state
 }
 
 /// What the visit has for one of `SOURCES`, whatever the path read there.

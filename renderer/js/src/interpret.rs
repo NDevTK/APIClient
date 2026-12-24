@@ -184,6 +184,15 @@ impl<'s> Interpreter<'s> {
         path
     }
 
+    /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
+    pub fn renew(&mut self, mem: &mut Mem) {
+        let realm = self.make_realm(mem);
+        let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
+        let path = mem.edit(self.path);
+        (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
+        (path.modules, path.imports) = (Ref::NONE, Ref::NONE);
+    }
+
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
     pub fn stand(&mut self, mem: &Mem, path: Ref<Path>) {
         (self.path, self.realm) = (path, mem.get(path).realm);

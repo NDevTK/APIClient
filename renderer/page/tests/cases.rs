@@ -214,6 +214,11 @@ fn an_import_map_says_what_a_specifier_names() {
 }
 
 #[test]
+fn a_javascript_address_runs_as_in_chrome() {
+    check("javascript");
+}
+
+#[test]
 fn modules_run_in_the_order_of_chrome() {
     check("modules");
 }

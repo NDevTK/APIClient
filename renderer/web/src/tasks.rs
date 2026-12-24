@@ -9,7 +9,7 @@ use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
 use crate::platform;
-use crate::request::Request;
+use crate::request::{self, Request};
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -45,7 +45,9 @@ record! {
         nesting: u16,
         /// The number of the last callback for a frame.
         frame: u32,
-        order: f64,
+                order: f64,
+        /// When the window's time began, in milliseconds since 1970.
+        start: f64,
         /// `Task`s as a heap: none is before the one at half its place.
         waiting: List<Value>,
         /// The timers by their numbers, from 1 on.
@@ -158,17 +160,44 @@ pub fn times(interpreter: &Interpreter<'_>, mem: &Mem) -> Times {
 
 /// The step of the load is now.
 fn came(s: &mut Step<'_, '_>, step: u32) {
-    let now = Value::number(time(s.interpreter, s.mem) - s.interpreter.start);
+    let now = Value::number(now(s.interpreter, s.mem));
     let times = s.mem.get(of(s.interpreter, s.mem)).times;
     times.set(s.mem, step, now);
 }
 
-/// The loop of a new window.
-pub fn new(mem: &mut Mem) -> Ref<Loop> {
+/// The loop of a new window, whose time begins now.
+pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     let times = List::default().extend(mem, [Value::HOLE; STEPS.len()]);
+    let start = time(interpreter, mem);
     let (r, new) = mem.make::<Loop>(0);
-    (new.script, new.times) = (Value::NULL, times);
+    (new.script, new.times, new.start) = (Value::NULL, times, start);
     r
+}
+
+/// The loop of a window that takes the place of another: nothing that waited in `old` comes any more, and the numbers of its
+/// requests stay theirs.
+pub fn renew(interpreter: &Interpreter<'_>, mem: &mut Mem, old: Ref<Loop>) -> Ref<Loop> {
+    let requests = mem.get(old).requests;
+    for i in 0..requests.len() {
+        let r = request::request(requests.get(mem, i).expect("inside the list"));
+        if mem.get(r).answer == Value::HOLE {
+            mem.edit(r).answer = Value::FALSE;
+        }
+    }
+    let r = new(interpreter, mem);
+    let of = mem.edit(r);
+    (of.requests, of.told) = (requests, requests.len());
+    r
+}
+
+/// Milliseconds since the window's time began.
+pub fn now(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    time(interpreter, mem) - origin(interpreter, mem)
+}
+
+/// High Resolution Time §4 "time origin", in milliseconds since 1970.
+pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    mem.get(of(interpreter, mem)).start
 }
 
 fn task(v: Value) -> Ref<Task> {
@@ -338,7 +367,7 @@ pub const TIMERS: &[Built] = &[
         if is_first {
             let machine = web(call.interpreter.store).frame;
             let new = make(call.mem, machine, []);
-            let shown = time(call.interpreter, call.mem) - call.interpreter.start;
+            let shown = now(call.interpreter, call.mem);
             let delay = ((shown / FRAME).floor() + 1.0) * FRAME - shown;
             wait(call.interpreter, call.mem, new, delay);
         }
@@ -534,7 +563,7 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
             let all = Row::value(Row::of(s.mem, frames));
             s.set(ALL, all);
             s.set_number(DONE, 0.0);
-            let now = time(s.interpreter, s.mem) - s.interpreter.start;
+            let now = now(s.interpreter, s.mem);
             s.set_number(NOW, now);
             s.to(TURN)
         }

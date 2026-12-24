@@ -4,7 +4,7 @@
 
 use renderer_base::{Numbered, Work};
 use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Place, Reg, Site, cell};
-use renderer_content::source::{Plan, Source};
+use renderer_content::source::{Entry, Plan, Source};
 use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
     At, Declared, Function, FunctionKind, List, Logical, Meaning, Node, Scope, ScopeKind, Tree,
@@ -284,6 +284,7 @@ impl State {
         Emitter {
             store,
             script: &source.tree,
+            is_valued: source.entry == Entry::Valued,
             plan: &source.plan,
             first_code: source.first_code,
             state: self,
@@ -300,6 +301,8 @@ impl State {
 struct Emitter<'a> {
     store: &'a Store,
     script: &'a Tree,
+    /// Whether the value of the script is asked for.
+    is_valued: bool,
     plan: &'a Plan,
     first_code: u32,
     state: &'a mut State,
@@ -392,7 +395,9 @@ impl Emitter<'_> {
             }
         }
         self.undefined = self.take();
-        if function.kind == FunctionKind::Eval {
+        if function.kind == FunctionKind::Eval
+            || self.is_valued && function.kind == FunctionKind::Script
+        {
             self.completion = self.take();
         }
         let mut tasks = Vec::new();

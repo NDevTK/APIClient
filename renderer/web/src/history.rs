@@ -10,6 +10,7 @@ use crate::clone;
 use crate::event;
 use crate::exception;
 use crate::given::Given;
+use crate::javascript;
 use crate::member::{Act, Built, attribute, does, steps, web};
 use crate::platform;
 use crate::request::{self, How, Request, Use};
@@ -248,6 +249,19 @@ pub fn traverse(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// Gives the active entry's state to the scripts of a new document: §7.4.6.2 "restore the history object state".
+pub fn restore(s: &mut Step<'_, '_>) -> Next {
+    let r = past(s.interpreter, s.mem);
+    if s.stage() == 0 {
+        let kept = s.mem.get(r).part(s.mem, STATE);
+        let clone = web(s.interpreter.store).clone;
+        return s.run(clone, [kept, Value::int(0), Value::HOLE], OWN, 1);
+    }
+    let state = s.at(OWN);
+    s.mem.edit(r).state = state;
+    Next::Return(Value::UNDEFINED)
+}
+
 /// "Update document for history step application" behind the change: `popstate` now, and `hashchange` in a task if the fragment is
 /// another. `outside`: that of `target`, for a task.
 fn tell(s: &mut Step<'_, '_>, state: Value, before: Value, outside: i32) -> Next {
@@ -381,11 +395,11 @@ fn change(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
 fn leave(s: &mut Step<'_, '_>, to: Value, replaces: bool) -> Next {
     let store: &Store = s.interpreter.store;
     let from = now(s);
+    if javascript::queue(s.interpreter, s.mem, to) {
+        return Next::Return(Value::UNDEFINED);
+    }
     let url =
         Url::parse(&text::whole(store, s.mem, to).to_string(), None).expect("it was resolved");
-    if url.scheme() == "javascript" {
-        return Next::Gap("a navigation to a javascript: address");
-    }
     let is_here = url.fragment().is_some() && url.without_fragment() == from.without_fragment();
     if !is_here {
         // Fetch §2.2.5 has the modes: "navigate", with credentials, and a redirect that who navigates follows itself.

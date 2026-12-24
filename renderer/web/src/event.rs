@@ -167,7 +167,7 @@ fn make(
     kind: Value,
     fields: Value,
 ) -> Ref<Object> {
-    let time = interpreter.now(mem) - interpreter.start;
+    let time = interpreter.now(mem) - crate::tasks::origin(interpreter, mem);
     let fields = Row::at(fields);
     let mut flags = 0;
     let of = dictionary(home.interface()).expect("an event's constructor takes a dictionary");

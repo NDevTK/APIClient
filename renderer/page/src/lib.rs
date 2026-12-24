@@ -6,7 +6,7 @@
 
 pub mod source;
 
-use renderer_base::Work;
+use renderer_base::{Text, Work};
 use renderer_dom::Node;
 use renderer_heap::{Heap, Kind, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
@@ -21,7 +21,7 @@ use renderer_web::request::{self, Request};
 pub use renderer_web::request::{Filter, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
 use renderer_web::tasks::{self, Ready};
-use renderer_web::{body, markup, window};
+use renderer_web::{body, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -58,6 +58,8 @@ enum Runs {
     Jobs,
     /// A script that the parser met, whose jobs are its own work.
     Script,
+    /// A task of `javascript::evaluate`, which gives the text of the next document or undefined.
+    Address,
 }
 
 /// HTML §13.2.7 The end, its steps.
@@ -179,6 +181,31 @@ impl<'s> Pages<'s> {
     pub fn open(&mut self, world: &mut World, sources: &[(&str, &str)]) {
         let path = self.interpreter.path(&mut world.mem);
         let document = renderer_web::open(&mut self.interpreter, &mut world.mem, sources);
+        self.load(world, path, document);
+    }
+
+    /// The document that a javascript: address came to takes the place of the page's.
+    fn renew(&mut self, world: &mut World, text: Value) {
+        let path = Self::path(world);
+        let document = javascript::renew(&mut self.interpreter, &mut world.mem);
+        self.load(world, path, document);
+        // Half of a pair is no character of the bytes that the text goes by.
+        let whole = text::whole(self.store, &world.mem, text);
+        let sent = Text::from(&whole.to_string()[..]);
+        let text = if sent == whole {
+            text
+        } else {
+            Value::name(self.store.intern(sent).0)
+        };
+        let parser = Self::parser(world);
+        Parser::feed(&mut world.mem, parser, text);
+        Parser::close(&mut world.mem, parser);
+        let restore = web(self.store).restore;
+        self.begin(world, Runs::Jobs, restore, &operands([]));
+    }
+
+    /// Begins to load a document.
+    fn load(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
         let parser = Parser::new(
             &mut world.mem,
             Start {
@@ -400,7 +427,13 @@ impl<'s> Pages<'s> {
         }
         let next = tasks::next(&self.interpreter, &mut world.mem);
         let (machine, given) = next.expect("a task is due");
-        self.begin(world, Runs::Task, machine, &given);
+        let is_address = machine == web(self.store).javascript;
+        let runs = if is_address {
+            Runs::Address
+        } else {
+            Runs::Task
+        };
+        self.begin(world, runs, machine, &given);
         None
     }
 
@@ -493,11 +526,17 @@ impl<'s> Pages<'s> {
             .run(&mut world.mem, &mut world.stack, path, work);
         let page = world.anchor::<Page>();
         match rest {
+            interpret::Rest::Done(text)
+                if world.mem.get(page).runs == Runs::Address as u16 && text != Value::UNDEFINED =>
+            {
+                self.renew(world, text);
+                None
+            }
             interpret::Rest::Done(_) => {
                 // HTML §8.1.7.3: the jobs run behind each task.
                 let runs = world.mem.get(page).runs;
                 let checkpoint = web(self.store).checkpoint;
-                if runs == Runs::Task as u16 {
+                if runs == Runs::Task as u16 || runs == Runs::Address as u16 {
                     self.begin(world, Runs::Jobs, checkpoint, &operands([]));
                 } else if runs == Runs::Script as u16 {
                     let parser = Self::parser(world);

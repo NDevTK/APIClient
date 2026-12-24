@@ -124,11 +124,17 @@ pub const SCREEN: &[Built] = &[
     pixels::<24>("pixelDepth"),
 ];
 
+fn is_hidden(call: &Call<'_, '_>) -> bool {
+    let window = crate::window::window(call.interpreter, call.mem);
+    call.mem.get(window).is_hidden != 0
+}
+
 /// What a document says of the person before it: HTML §6.2 Page visibility and §6.6.6 hasFocus(), of a page that is looked at.
 pub const DOCUMENT: &[Built] = &[
-    does("hidden", |_| Ok(Value::FALSE)),
+    does("hidden", |call| Ok(Value::boolean(is_hidden(call)))),
     does("visibilityState", |call| {
-        Ok(Value::name(call.store().name("visible").0))
+        let state = if is_hidden(call) { "hidden" } else { "visible" };
+        Ok(Value::name(call.store().name(state).0))
     }),
     does("hasFocus", |_| Ok(Value::TRUE)),
     crate::member::steps("referrer", 1, |s| {

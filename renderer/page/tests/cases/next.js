@@ -1,0 +1,4 @@
+print(typeof variable, typeof oldArray, document.title, document.compatMode, document.characterSet, document.charset, document.inputEncoding, document.readyState, document.doctype);
+print(location.href.replace(/^.*\//, ""), document.URL === location.href, name, sessionStorage.getItem("kept"), history.length, history.state.list instanceof Array, JSON.stringify(history.state));
+print(escape(document.querySelector ? document.body.firstChild.textContent : ""), document.referrer ? "a referrer" : "no referrer", document.visibilityState, performance.now() < 1000, performance.timeOrigin > 0);
+document.addEventListener("DOMContentLoaded", function () { print("the next DOMContentLoaded", document.body.lastChild.textContent.trim()); }); addEventListener("load", function () { print("the next load"); location.href = "javascript:print('again', document.title)"; });

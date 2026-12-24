@@ -13,7 +13,11 @@ import { fileURLToPath } from "node:url";
 const [chrome, ...names] = process.argv.slice(2);
 const cases = fileURLToPath(new URL("cases/", import.meta.url));
 const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
-const PRINT = `const lines = []; window.print = (...values) => { lines.push(values.map(String).join(" ")); };
+// What a document printed goes to the one that takes its place, which has the script print.js for it.
+const PRINT = `const kept = sessionStorage.getItem("printed"), lines = JSON.parse(kept || "[]"); sessionStorage.removeItem("printed");
+  let leaves = false; const keep = () => { if (leaves) { sessionStorage.setItem("printed", JSON.stringify(lines)); } };
+  window.addEventListener("pagehide", () => { leaves = true; keep(); });
+  window.print = (...values) => { lines.push(values.map(String).join(" ")); keep(); };
   window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 1500));`;
 const TYPES = { json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
 
@@ -35,6 +39,7 @@ async function load(name) {
         response.end(JSON.stringify({ method: request.method, url: request.url, headers, body: Buffer.concat(parts).toString() }));
       }, parseInt(search.slice(1)) || 0));
     }
+    if (pathname === "/print.js") { response.setHeader("content-type", TYPES.js); return response.end(`{${PRINT}}`); }
     const file = join(cases, pathname.slice(1));
     setTimeout(() => {
       if (pathname === "/favicon.ico" || !existsSync(file)) { response.statusCode = 404; return response.end(); }

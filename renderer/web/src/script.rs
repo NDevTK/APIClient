@@ -84,7 +84,7 @@ pub fn is_javascript(kind: &str) -> bool {
 }
 
 /// DOM §4.11 "child text content", or the fault of one that is longer than a text can be.
-fn child_text(store: &Store, mem: &mut Mem, r: Ref<Node>) -> Result<Value, Fault> {
+pub fn child_text(store: &Store, mem: &mut Mem, r: Ref<Node>) -> Result<Value, Fault> {
     let texts: Vec<Value> = node::children(mem, r)
         .filter(|child| matches!(mem.get(*child).kind(), Kind::Text | Kind::CDataSection))
         .map(|child| mem.get(child).data())
@@ -604,6 +604,16 @@ pub fn abandoned(interpreter: &Interpreter<'_>, mem: &mut Mem, running: Ref<Requ
     (window.reports, window.event) = (0, Value::UNDEFINED);
 }
 
+/// The `text` of a script element, and of a title element: HTML §4.2.2.
+pub const TEXT: Built = Built {
+    name: "text",
+    does: Act::Now(|call| {
+        let (this, store) = (call.this_node(), call.interpreter.store);
+        child_text(store, call.mem, this).map_err(|fault| call.fault(fault))
+    }),
+    sets: Some(Act::Steps(0, crate::node::set_text_content)),
+};
+
 /// The members of a script element that do not reflect.
 pub const SCRIPT: &[Built] = &[
     attribute(
@@ -624,14 +634,7 @@ pub const SCRIPT: &[Built] = &[
             Ok(Value::UNDEFINED)
         },
     ),
-    Built {
-        name: "text",
-        does: Act::Now(|call| {
-            let (this, store) = (call.this_node(), call.interpreter.store);
-            child_text(store, call.mem, this).map_err(|fault| call.fault(fault))
-        }),
-        sets: Some(Act::Steps(0, crate::node::set_text_content)),
-    },
+    TEXT,
     does("supports", |call| {
         let kind = call.text_of(0).map(|kind| kind.to_string());
         let known = ["classic", "importmap", "module", "speculationrules"];

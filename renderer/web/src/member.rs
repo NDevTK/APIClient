@@ -152,6 +152,8 @@ pub struct Web {
     pub arrived: Machine,
     pub run_module: Machine,
     pub import_map: Machine,
+    pub javascript: Machine,
+    pub restore: Machine,
     pub rejects: u32,
     /// `history::traverse`.
     pub traverse: Machine,
@@ -613,6 +615,8 @@ pub fn tables() -> Tables {
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
+    let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
+    let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
     let traverse = machine(&mut tables, "traverse", 2, crate::history::traverse);
@@ -712,6 +716,8 @@ pub fn tables() -> Tables {
         arrived,
         run_module,
         import_map,
+        javascript,
+        restore,
         rejects,
         traverse,
         forward,

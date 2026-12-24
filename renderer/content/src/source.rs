@@ -23,6 +23,8 @@ pub struct Around {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Entry {
     Script,
+    /// A script that is run for what it comes to: ECMAScript §16.1.6 ScriptEvaluation ( scriptRecord ).
+    Valued,
     Module,
     /// An indirect `eval`, and with what stands around it a direct one.
     Eval(Around),

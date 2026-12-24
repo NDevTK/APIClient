@@ -146,7 +146,9 @@ impl<U: Unit> Parser<U> {
         };
         let strict = module || around.strict;
         let (kind, scope) = match entry {
-            Entry::Script | Entry::Function { .. } => (FunctionKind::Script, ScopeKind::Script),
+            Entry::Script | Entry::Valued | Entry::Function { .. } => {
+                (FunctionKind::Script, ScopeKind::Script)
+            }
             Entry::Module => (FunctionKind::Module, ScopeKind::Module),
             Entry::Eval(_) => (FunctionKind::Eval, ScopeKind::Eval),
         };

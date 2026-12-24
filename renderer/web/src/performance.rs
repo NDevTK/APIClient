@@ -20,9 +20,9 @@ use renderer_js::realm::Intrinsic;
 use renderer_js::store::Name;
 use renderer_js::text;
 
-/// Milliseconds since the page's time began.
+/// Milliseconds since the window's time began, by the clock that a script reads.
 fn now(interpreter: &Interpreter<'_>, mem: &mut Mem) -> f64 {
-    interpreter.now(mem) - interpreter.start
+    interpreter.now(mem) - tasks::origin(interpreter, mem)
 }
 
 pub const PERFORMANCE: &[Built] = &[
@@ -30,7 +30,7 @@ pub const PERFORMANCE: &[Built] = &[
         Ok(Value::number(now(call.interpreter, call.mem)))
     }),
     does("timeOrigin", |call| {
-        Ok(Value::number(call.interpreter.start))
+        Ok(Value::number(tasks::origin(call.interpreter, call.mem)))
     }),
     does("timing", |call| {
         platform::same(call, "timing", Home::PerformanceTiming)
@@ -380,6 +380,8 @@ pub const TIMING: &[Built] = times![
 fn time(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     let place = Times::of(name).expect("a name of the interface");
     let time = tasks::times(call.interpreter, call.mem).at(place);
-    let time = time.map_or(0.0, |time| (time + call.interpreter.start).floor());
+    let time = time.map_or(0.0, |time| {
+        (time + tasks::origin(call.interpreter, call.mem)).floor()
+    });
     Ok(Value::number(time))
 }

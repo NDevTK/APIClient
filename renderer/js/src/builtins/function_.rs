@@ -90,6 +90,11 @@ impl Step<'_, '_> {
         read(self, text, Entry::Script, into, then)
     }
 
+    /// The same of a script that is run for its value, which the call of its function returns.
+    pub fn read_valued(&mut self, text: Value, into: usize, then: i32) -> Next {
+        read(self, text, Entry::Valued, into, then)
+    }
+
     /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none. `script`:
     /// where it was loaded from, which its `import()`s are looked for from.
     pub fn script_read(&mut self, from: usize, script: Value) -> Result<Ref<Object>, Value> {

@@ -24,6 +24,7 @@ pub mod handler;
 pub mod headers;
 pub mod history;
 pub mod import_map;
+pub mod javascript;
 pub mod markup;
 pub mod media;
 pub mod member;
@@ -133,6 +134,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLImageElement, &[script::IMAGE]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
+        (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
     (Home::Location, &[history::LOCATION]),
