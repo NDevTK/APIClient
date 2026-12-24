@@ -8,7 +8,8 @@ use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Place, R
 use renderer_content::source::{Plan, Source};
 use renderer_content::store::Name;
 use renderer_content::tree::{
-    At, Declared, FunctionKind, List, Logical, Meaning, Node, PropertyKind, Tree, Unary,
+    At, Declared, FunctionKind, List, Logical, Meaning, Node, PropertyKind, Scope, ScopeKind, Tree,
+    Unary,
 };
 use renderer_heap::{FRAME, Value};
 use std::ops::{Deref, DerefMut};
@@ -58,17 +59,59 @@ enum Task {
         at: Label,
         value: Reg,
     },
+    /// Evaluates a callee, and the `this` it is called with into the cell behind it.
+    Callee(At, Reg),
+    /// Leaves for where the statement goes, through each `finally` in between. A `return` has its value in the cell.
+    Leave(Exit, Reg),
+    /// The block and the `catch` of a `try` statement.
+    Guarded {
+        body: At,
+        handler: At,
+    },
+    /// A `finally`'s block, and then what each way into it goes on with.
+    Finally(At),
+    EndChain,
 }
 
-/// What a `break` or a `continue` names: a loop, a `switch` or a labelled statement.
-struct Loop {
-    jump: u32,
-    leave: Label,
-    /// The label of a loop's next turn.
-    next: Label,
+/// How a statement leaves what it stands in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exit {
+    Return,
+    /// To the end of what has this number, or to its next turn.
+    Break(u32),
+    Continue(u32),
+}
+
+/// What an exit has to pass or reaches.
+struct Around {
     /// Environments open where its body begins.
     environments: u32,
+    kind: AroundKind,
 }
+
+enum AroundKind {
+    /// A loop, a `switch` or a labelled statement.
+    Jump {
+        jump: u32,
+        leave: Label,
+        /// The label of a loop's next turn.
+        next: Label,
+    },
+    /// A `try` with a `finally`: ECMAScript §14.15.3 Runtime Semantics: Evaluation keeps the completion of its block,
+    /// here as two cells: how it ended, as a number, and with which value.
+    Finally {
+        enter: Label,
+        how: Reg,
+        what: Reg,
+        exits: Vec<Exit>,
+        known: Numbered<(u32, u32), i32>,
+    },
+}
+
+/// The numbers a `finally` tells its ways in by; those of its exits follow.
+const NORMAL: i32 = 0;
+const THROWN: i32 = 1;
+const FIRST_EXIT: i32 = 2;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Home {
@@ -84,6 +127,8 @@ pub struct State {
     /// The cell each binding lives in that is in no environment, and the one each parameter's gets its value in.
     cells: Numbered<u32, Reg>,
     parameters: Numbered<u32, Reg>,
+    /// The bindings of the parameters by their names, once a body's variables ask.
+    parameter_names: Numbered<Name, u32>,
     ops: Vec<Op>,
     places: Vec<Place>,
     /// Where the node stands that is compiled now.
@@ -98,7 +143,9 @@ pub struct State {
     handlers: Vec<Handler>,
     /// Each with the place of the node it is a part of.
     tasks: Vec<(Task, u32)>,
-    loops: Vec<Loop>,
+    around: Vec<Around>,
+    /// Where each optional chain that is open goes on when it ends early.
+    chains: Vec<Label>,
     /// The first free cell, and the most there ever were in use.
     free: usize,
     most: usize,
@@ -162,7 +209,7 @@ impl DerefMut for Emitter<'_> {
 
 // What the compiler does not have yet, where more than one place finds it.
 const ASKED: &str = "a name in a `with` or beside a sloppy direct eval is not compiled yet";
-const CHAINS: &str = "optional chains and `super` are not compiled yet";
+const SUPER: &str = "`super` is not compiled yet";
 const CLASSES: &str = "classes are not compiled yet";
 const PATTERNS: &str = "patterns are not compiled yet: the iteration protocol's instructions";
 const SPREAD: &str = "spread elements, properties and arguments are not compiled yet";
@@ -177,11 +224,6 @@ impl Emitter<'_> {
                 "async functions and generators are not compiled yet: a call that rests in the middle",
             );
         }
-        if !function.simple {
-            return Err(
-                "parameters that are no names are not compiled yet: defaults, patterns and a rest",
-            );
-        }
         if matches!(
             function.kind,
             FunctionKind::Fields
@@ -194,12 +236,28 @@ impl Emitter<'_> {
         if function.parameters.count > 255 {
             return Err("a function with more than 255 parameters");
         }
+        let mut filled = Vec::new();
         for i in 0..function.parameters.count {
-            let name = self.items(function.parameters)[i as usize];
-            let binding = self.binding(name).expect("a parameter is bound");
+            let parameter = self.items(function.parameters)[i as usize];
             let at = self.take();
-            // The last of several with one name has it.
-            self.parameters.insert(binding, at);
+            let target = match self.node(parameter) {
+                Node::Default { target, .. } => target,
+                Node::Rest(_) => return Err("a rest parameter is not compiled yet"),
+                _ => parameter,
+            };
+            let Some(binding) = self.binding(target) else {
+                return Err(PATTERNS);
+            };
+            let early = self.script.bindings[binding as usize].early;
+            if function.simple {
+                // The last of several with one name has it.
+                self.parameters.insert(binding, at);
+            } else {
+                if self.plan.homes[binding as usize].is_none() && !early {
+                    self.cells.insert(binding, at);
+                }
+                filled.push((parameter, target, at));
+            }
         }
         for &binding in &self.script.scopes[function.scope as usize].bindings {
             let cell = match self.script.bindings[binding as usize].declared {
@@ -227,12 +285,34 @@ impl Emitter<'_> {
         };
         self.scope = function.scope;
         self.begun = true;
-        self.plan(&[
-            Task::OpenScope(function.scope),
-            body,
-            Task::Emit(Op::Return { a: self.undefined }),
-        ]);
+        let mut tasks = vec![Task::OpenScope(function.scope)];
+        for (parameter, target, value) in filled {
+            self.fill_parameter(parameter, target, value, &mut tasks);
+        }
+        if function.body_scope != function.scope {
+            tasks.push(Task::OpenScope(function.body_scope));
+        }
+        tasks.extend([body, Task::Emit(Op::Return { a: self.undefined })]);
+        self.plan(&tasks);
         Ok(())
+    }
+
+    /// ECMAScript §10.2.11 FunctionDeclarationInstantiation ( func, argList ), step 26, of one parameter: its default if
+    /// it is given undefined, then its binding, unless that is the cell itself.
+    fn fill_parameter(&mut self, parameter: At, target: At, value: Reg, tasks: &mut Vec<Task>) {
+        if let Node::Default { value: other, .. } = self.node(parameter) {
+            let given = self.label();
+            tasks.extend([
+                Task::Jump(Op::JumpNotStrictEqual {
+                    a: value,
+                    b: self.undefined,
+                    at: given,
+                }),
+                Task::Value(other, value),
+                Task::Place(given),
+            ]);
+        }
+        tasks.push(Task::Initialize { target, value });
     }
 
     fn step(&mut self, work: &mut Work) -> Result<Option<Code>, &'static str> {
@@ -306,6 +386,13 @@ impl Emitter<'_> {
             this_room: u8::try_from(function.this_names.len()).expect("a room of 24 names"),
             arrow: function.kind == FunctionKind::Arrow,
         }
+    }
+
+    /// Emits a jump whose `at` is a label.
+    fn jump(&mut self, op: Op) {
+        let at = self.ops.len();
+        self.jumps.push(at);
+        self.emit(op);
     }
 
     fn emit(&mut self, op: Op) {
@@ -413,6 +500,11 @@ impl Emitter<'_> {
     /// A cell for the value of `at` while `then` is evaluated: the binding's own if that cannot be written meanwhile, or
     /// a new one the first task fills.
     fn operand(&mut self, at: At, then: &[At], tasks: &mut Vec<Task>) -> Reg {
+        if let Node::Optional(object) = self.node(at) {
+            let a = self.take();
+            tasks.extend([Task::Value(object, a), self.or_end(a)]);
+            return a;
+        }
         let written = then.iter().any(|at| self.plan.writes[*at as usize]);
         if let (Some(cell), false) = (self.cell_of(at), written) {
             return cell;
@@ -420,6 +512,67 @@ impl Emitter<'_> {
         let cell = self.take();
         tasks.push(Task::Value(at, cell));
         cell
+    }
+
+    /// Ends the innermost chain if the cell holds undefined or null.
+    fn or_end(&self, a: Reg) -> Task {
+        let at = *self.chains.last().expect("an optional object is a chain's");
+        Task::Jump(Op::JumpNullish { a, at })
+    }
+
+    /// ECMAScript §13.3.9 Optional Chains: what makes the chain's value, and undefined instead in the cells from `to` up
+    /// to `last` if it ends early.
+    fn chain(&mut self, value: Task, to: Reg, last: Reg) {
+        let (early, end) = (self.label(), self.label());
+        self.chains.push(early);
+        let mut tasks = vec![value, Task::Jump(Op::Jump { at: end }), Task::Place(early)];
+        tasks.extend((to..=last).map(|to| Task::Value(0, to)));
+        tasks.extend([Task::Place(end), Task::EndChain]);
+        self.plan(&tasks);
+    }
+
+    /// The callee into the cell `from` and the `this` of its call into the one behind.
+    fn callee(&mut self, callee: At, from: Reg) {
+        let this = from + 1;
+        let free = self.free;
+        let mut tasks = Vec::new();
+        // An optional object ends the chain once it lies in its cell.
+        let mut object_into = |emitter: &mut Self, object: At| match emitter.node(object) {
+            Node::Optional(object) => {
+                tasks.extend([Task::Value(object, this), emitter.or_end(this)]);
+            }
+            _ => tasks.push(Task::Value(object, this)),
+        };
+        match self.enter_node(callee) {
+            Node::Optional(callee) => tasks.extend([Task::Callee(callee, from), self.or_end(from)]),
+            Node::Chain(end) => return self.chain(Task::Callee(end, from), from, this),
+            Node::Member { object, .. } | Node::Index { object, .. }
+                if matches!(self.node(object), Node::Super { .. }) =>
+            {
+                return self.fail(SUPER);
+            }
+            Node::Member { object, name } => {
+                object_into(self, object);
+                let site = self.site(name);
+                tasks.push(Task::Emit(Op::GetProperty {
+                    to: from,
+                    object: this,
+                    site,
+                }));
+            }
+            Node::Index { object, key } => {
+                object_into(self, object);
+                let key = self.operand(key, &[], &mut tasks);
+                tasks.push(Task::Emit(Op::GetItem {
+                    to: from,
+                    object: this,
+                    key,
+                }));
+            }
+            _ => tasks.extend([Task::Value(callee, from), Task::Value(0, this)]),
+        }
+        tasks.push(Task::Free(free));
+        self.plan(&tasks);
     }
 
     /// Whether evaluating the node writes its cell once and last, so that the cell may be one the node reads.
@@ -469,11 +622,7 @@ impl Emitter<'_> {
                 }
             }
             Task::Emit(op) => self.emit(op),
-            Task::Jump(op) => {
-                let at = self.ops.len();
-                self.jumps.push(at);
-                self.emit(op);
-            }
+            Task::Jump(op) => self.jump(op),
             Task::Place(label) => self.labels[label as usize] = self.ops.len() as u32,
             Task::Free(to) => self.free = to,
             Task::OpenScope(scope) => self.open(scope),
@@ -495,7 +644,14 @@ impl Emitter<'_> {
             } => self.store_to(target, object, key, value),
             Task::Initialize { target, value } => self.initialize(target, value),
             Task::EndLoop => {
-                self.loops.pop();
+                self.around.pop();
+            }
+            Task::Callee(callee, from) => self.callee(callee, from),
+            Task::Leave(exit, value) => self.leave(exit, value),
+            Task::Guarded { body, handler } => self.guarded(body, handler),
+            Task::Finally(finalizer) => self.finally(finalizer),
+            Task::EndChain => {
+                self.chains.pop();
             }
             Task::Handle {
                 from,
@@ -524,15 +680,19 @@ impl Emitter<'_> {
             self.environments += 1;
             self.emit(Op::PushEnvironment { cells: size });
         }
+        let simple = script.functions[of.function as usize].simple;
         for &i in &of.bindings {
             let binding = &script.bindings[i as usize];
             let value = match binding.declared {
                 Declared::Parameter => self.parameters.get(&i).copied().unwrap_or(self.undefined),
+                Declared::Var if of.kind == ScopeKind::Body => self.same_parameter(of, i),
                 Declared::This => cell::THIS,
                 Declared::Itself => cell::FUNCTION,
                 _ => self.undefined,
             };
-            let lexical = binding.declared.is_late();
+            // The parameters of a list with an expression get their values one after the other.
+            let late = binding.declared.is_late();
+            let lexical = late || (binding.declared == Declared::Parameter && !simple);
             if !lexical
                 && !matches!(
                     binding.declared,
@@ -561,6 +721,8 @@ impl Emitter<'_> {
                     self.cells.insert(i, to);
                     if lexical && binding.early {
                         self.emit_constant(to, Value::HOLE);
+                    } else if value != self.undefined {
+                        self.emit(Op::Move { to, from: value });
                     }
                 }
             }
@@ -576,6 +738,33 @@ impl Emitter<'_> {
                     Task::Initialize { target, value },
                 ]);
             }
+        }
+    }
+
+    /// A cell with the value the parameter of a body's variable has, if there is one of its name: ECMAScript §10.2.11
+    /// FunctionDeclarationInstantiation ( func, argList ), step 28.
+    fn same_parameter(&mut self, body: &Scope, variable: u32) -> Reg {
+        let script = self.script;
+        let name = script.bindings[variable as usize].name;
+        let outer = body.outer.expect("a body has parameters");
+        if self.parameter_names.is_empty() {
+            for binding in &script.scopes[outer as usize].bindings {
+                let name = script.bindings[*binding as usize].name;
+                self.parameter_names.insert(name, *binding);
+            }
+        }
+        let Some(&parameter) = self.parameter_names.get(&name) else {
+            return self.undefined;
+        };
+        match self.home_of(parameter) {
+            Some(Home::Cell(cell)) => cell,
+            Some(Home::Environment(index)) => {
+                let to = self.take();
+                let up = self.up(outer);
+                self.emit(Op::GetCell { to, up, index });
+                to
+            }
+            None => self.undefined,
         }
     }
 
@@ -648,82 +837,32 @@ impl Emitter<'_> {
                 self.plan(&[Task::OpenScope(scope), Task::Statement(init)]);
             }
             Node::Return(value) => {
+                let undefined = self.undefined;
                 if value == 0 {
-                    self.emit(Op::Return { a: self.undefined });
+                    self.leave(Exit::Return, undefined);
                 } else if let Some(a) = self.cell_of(value) {
-                    self.emit(Op::Return { a });
+                    self.leave(Exit::Return, a);
                 } else {
                     let a = self.take();
-                    self.plan(&[Task::Value(value, a), Task::Emit(Op::Return { a })]);
+                    self.plan(&[Task::Value(value, a), Task::Leave(Exit::Return, a)]);
                 }
             }
             Node::Throw(value) => {
                 let a = self.take();
                 self.plan(&[Task::Value(value, a), Task::Emit(Op::Throw { a })]);
             }
-            node @ (Node::Break(jump) | Node::Continue(jump)) => {
-                let inner = self.loops.iter().rfind(|l| l.jump == jump);
-                let inner = inner.expect("a jump names what it stands in");
-                let at = if matches!(node, Node::Break(_)) {
-                    inner.leave
-                } else {
-                    inner.next
-                };
-                for _ in inner.environments..self.environments {
-                    self.emit(Op::PopEnvironment);
-                }
-                self.plan(&[Task::Jump(Op::Jump { at })]);
-            }
+            Node::Break(jump) => self.leave(Exit::Break(jump), 0),
+            Node::Continue(jump) => self.leave(Exit::Continue(jump), 0),
+            Node::Try {
+                body,
+                handler,
+                finalizer: 0,
+            } => self.plan(&[Task::Guarded { body, handler }]),
             Node::Try {
                 body,
                 handler,
                 finalizer,
-            } => {
-                let (
-                    Node::Catch {
-                        scope,
-                        target,
-                        body: caught,
-                    },
-                    0,
-                ) = (self.node(handler), finalizer)
-                else {
-                    return self.fail("`finally` is not compiled yet: its block runs with a completion to go on with");
-                };
-                let [from, to, at, end] = [(); 4].map(|()| self.label());
-                let (saved, value) = (self.take(), self.take());
-                let bind = if target == 0 {
-                    Task::Free(self.free)
-                } else {
-                    Task::Initialize { target, value }
-                };
-                self.plan(&[
-                    Task::Emit(Op::Move {
-                        to: saved,
-                        from: cell::ENVIRONMENT,
-                    }),
-                    Task::Place(from),
-                    Task::Statement(body),
-                    Task::Place(to),
-                    Task::Handle {
-                        from,
-                        to,
-                        at,
-                        value,
-                    },
-                    Task::Jump(Op::Jump { at: end }),
-                    Task::Place(at),
-                    Task::Emit(Op::Move {
-                        to: cell::ENVIRONMENT,
-                        from: saved,
-                    }),
-                    Task::OpenScope(scope),
-                    bind,
-                    Task::Statement(caught),
-                    Task::CloseScope(scope),
-                    Task::Place(end),
-                ]);
-            }
+            } => self.try_finally(body, handler, finalizer),
             Node::Labelled { body, jump } => {
                 let leave = self.enter(jump);
                 self.plan(&[Task::Statement(body), Task::Place(leave), Task::EndLoop]);
@@ -761,15 +900,209 @@ impl Emitter<'_> {
         }
     }
 
+    /// ECMAScript §14.15 The try Statement with a `catch`.
+    fn guarded(&mut self, body: At, handler: At) {
+        let Node::Catch {
+            scope,
+            target,
+            body: caught,
+        } = self.node(handler)
+        else {
+            return self.plan(&[Task::Statement(body)]);
+        };
+        let [from, to, at, end] = [(); 4].map(|()| self.label());
+        let (saved, value) = (self.take(), self.take());
+        let bind = if target == 0 {
+            Task::Free(self.free)
+        } else {
+            Task::Initialize { target, value }
+        };
+        self.plan(&[
+            Task::Emit(Op::Move {
+                to: saved,
+                from: cell::ENVIRONMENT,
+            }),
+            Task::Place(from),
+            Task::Statement(body),
+            Task::Place(to),
+            Task::Handle {
+                from,
+                to,
+                at,
+                value,
+            },
+            Task::Jump(Op::Jump { at: end }),
+            Task::Place(at),
+            Task::Emit(Op::Move {
+                to: cell::ENVIRONMENT,
+                from: saved,
+            }),
+            Task::OpenScope(scope),
+            bind,
+            Task::Statement(caught),
+            Task::CloseScope(scope),
+            Task::Place(end),
+        ]);
+    }
+
+    /// The `finally` stands once in the code. Each way into it leaves a number, by which it goes on behind it.
+    fn try_finally(&mut self, body: At, handler: At, finalizer: At) {
+        let [from, to, at, enter] = [(); 4].map(|()| self.label());
+        let (saved, how, what) = (self.take(), self.take(), self.take());
+        let environments = self.environments;
+        self.around.push(Around {
+            environments,
+            kind: AroundKind::Finally {
+                enter,
+                how,
+                what,
+                exits: Vec::new(),
+                known: Numbered::default(),
+            },
+        });
+        self.plan(&[
+            Task::Emit(Op::Move {
+                to: saved,
+                from: cell::ENVIRONMENT,
+            }),
+            Task::Place(from),
+            Task::Guarded { body, handler },
+            Task::Place(to),
+            Task::Handle {
+                from,
+                to,
+                at,
+                value: what,
+            },
+            Task::Emit(Op::Int {
+                to: how,
+                value: NORMAL,
+            }),
+            Task::Jump(Op::Jump { at: enter }),
+            Task::Place(at),
+            Task::Emit(Op::Move {
+                to: cell::ENVIRONMENT,
+                from: saved,
+            }),
+            Task::Emit(Op::Int {
+                to: how,
+                value: THROWN,
+            }),
+            Task::Finally(finalizer),
+        ]);
+    }
+
+    fn finally(&mut self, finalizer: At) {
+        let Some(AroundKind::Finally {
+            enter,
+            how,
+            what,
+            exits,
+            ..
+        }) = self.around.pop().map(|around| around.kind)
+        else {
+            unreachable!("the innermost thing around is the statement itself");
+        };
+        let number = self.take();
+        let mut tasks = vec![Task::Place(enter), Task::Statement(finalizer)];
+        let mut way = |emitter: &mut Self, value: i32, then: Task| {
+            let next = emitter.label();
+            tasks.extend([
+                Task::Emit(Op::Int { to: number, value }),
+                Task::Jump(Op::JumpNotStrictEqual {
+                    a: how,
+                    b: number,
+                    at: next,
+                }),
+                then,
+                Task::Place(next),
+            ]);
+        };
+        way(self, THROWN, Task::Emit(Op::Throw { a: what }));
+        for (value, exit) in (FIRST_EXIT..).zip(exits) {
+            way(self, value, Task::Leave(exit, what));
+        }
+        self.plan(&tasks);
+    }
+
+    /// Goes where an exit leads, or into the first `finally` on the way, which goes on with it.
+    fn leave(&mut self, exit: Exit, value: Reg) {
+        let mut found = None;
+        for (i, around) in self.around.iter().enumerate().rev() {
+            match around.kind {
+                AroundKind::Finally { .. } => {
+                    found = Some(i);
+                    break;
+                }
+                AroundKind::Jump { jump, leave, next } => {
+                    let at = match exit {
+                        Exit::Break(to) if to == jump => leave,
+                        Exit::Continue(to) if to == jump => next,
+                        _ => continue,
+                    };
+                    let environments = around.environments;
+                    return self.jump_out(environments, at);
+                }
+            }
+        }
+        let Some(i) = found else {
+            debug_assert!(exit == Exit::Return, "a jump names what it stands in");
+            return self.emit(Op::Return { a: value });
+        };
+        let environments = self.around[i].environments;
+        let AroundKind::Finally {
+            enter,
+            how,
+            what,
+            exits,
+            known,
+        } = &mut self.around[i].kind
+        else {
+            unreachable!("just found");
+        };
+        let key = match exit {
+            Exit::Return => (0, 0),
+            Exit::Break(jump) => (1, jump),
+            Exit::Continue(jump) => (2, jump),
+        };
+        let next = FIRST_EXIT + i32::try_from(exits.len()).expect("2^31 exits");
+        let number = *known.entry(key).or_insert(next);
+        if number == next {
+            exits.push(exit);
+        }
+        let (enter, how, what) = (*enter, *how, *what);
+        if exit == Exit::Return && what != value {
+            self.emit(Op::Move {
+                to: what,
+                from: value,
+            });
+        }
+        self.emit(Op::Int {
+            to: how,
+            value: number,
+        });
+        self.jump_out(environments, enter);
+    }
+
+    /// Leaves the environments opened since there were so many, and goes on at the label.
+    fn jump_out(&mut self, environments: u32, at: Label) {
+        for _ in environments..self.environments {
+            self.emit(Op::PopEnvironment);
+        }
+        self.jump(Op::Jump { at });
+    }
+
     /// Lets a `break` that names `jump` leave what is compiled next.
     fn enter(&mut self, jump: u32) -> Label {
         let leave = self.label();
         let environments = self.environments;
-        self.loops.push(Loop {
-            jump,
-            leave,
-            next: leave,
+        self.around.push(Around {
             environments,
+            kind: AroundKind::Jump {
+                jump,
+                leave,
+                next: leave,
+            },
         });
         leave
     }
@@ -855,11 +1188,9 @@ impl Emitter<'_> {
         });
         tasks.extend([Task::Place(leave), Task::EndLoop]);
         let environments = self.environments + u32::from(copied);
-        self.loops.push(Loop {
-            jump,
-            leave,
-            next,
+        self.around.push(Around {
             environments,
+            kind: AroundKind::Jump { jump, leave, next },
         });
         tasks
     }
@@ -1083,8 +1414,8 @@ impl Emitter<'_> {
                 to,
                 function: self.first_code + function,
             }),
-            Node::Member { object, .. } | Node::Index { object, .. } if self.is_special(object) => {
-                return self.fail(CHAINS);
+            Node::Member { object, .. } | Node::Index { object, .. } if self.is_super(object) => {
+                return self.fail(SUPER);
             }
             Node::Member { object, name } => {
                 let object = self.operand(object, &[], &mut tasks);
@@ -1144,14 +1475,7 @@ impl Emitter<'_> {
             Node::Logical { logical, a, b } => {
                 let (right, end) = (self.label(), self.label());
                 tasks.push(Task::Value(a, to));
-                match logical {
-                    Logical::And => tasks.push(Task::Jump(Op::JumpFalse { a: to, at: end })),
-                    Logical::Or => tasks.push(Task::Jump(Op::JumpTrue { a: to, at: end })),
-                    Logical::Nullish => tasks.extend([
-                        Task::Jump(Op::JumpNullish { a: to, at: right }),
-                        Task::Jump(Op::Jump { at: end }),
-                    ]),
-                }
+                tasks.extend(settle(logical, to, right, end));
                 tasks.extend([Task::Place(right), Task::Value(b, to), Task::Place(end)]);
             }
             Node::Conditional { test, then, other } => {
@@ -1222,37 +1546,8 @@ impl Emitter<'_> {
             }
             Node::Call { callee, arguments } => {
                 let from = self.take();
-                let this = self.take();
-                match self.node(callee) {
-                    Node::Member { object, .. } | Node::Index { object, .. }
-                        if self.is_special(object) =>
-                    {
-                        return self.fail(CHAINS);
-                    }
-                    Node::Member { object, name } => {
-                        let site = self.site(name);
-                        tasks.extend([
-                            Task::Value(object, this),
-                            Task::Emit(Op::GetProperty {
-                                to: from,
-                                object: this,
-                                site,
-                            }),
-                        ]);
-                    }
-                    Node::Index { object, key } => {
-                        tasks.push(Task::Value(object, this));
-                        let key = self.operand(key, &[], &mut tasks);
-                        tasks.push(Task::Emit(Op::GetItem {
-                            to: from,
-                            object: this,
-                            key,
-                        }));
-                        // The arguments follow `this`, over the key's cell, which has been read by then.
-                        self.free = this as usize + 1;
-                    }
-                    _ => tasks.extend([Task::Value(callee, from), Task::Value(0, this)]),
-                }
+                self.take();
+                tasks.push(Task::Callee(callee, from));
                 let count = self.arguments(arguments, &mut tasks);
                 tasks.push(Task::Emit(Op::Call { to, from, count }));
             }
@@ -1327,15 +1622,35 @@ impl Emitter<'_> {
             Node::Template(_) | Node::Tagged { .. } => {
                 return self.fail("templates are not compiled yet: ToString and the call of a tag");
             }
-            Node::Chain(_) | Node::Optional(_) | Node::Super { .. } | Node::SuperCall { .. } => {
-                return self.fail(CHAINS);
-            }
+            Node::Chain(end) => return self.chain(Task::Value(end, to), to, to),
+            Node::Super { .. } | Node::SuperCall { .. } => return self.fail(SUPER),
             Node::PrivateMember { .. } | Node::PrivateName { .. } => return self.fail(CLASSES),
             Node::In { .. } | Node::InstanceOf { .. } => {
                 return self.fail("`in` and `instanceof` are not compiled yet: their instructions");
             }
-            Node::LogicalAssign { .. } => {
-                return self.fail("`&&=`, `||=` and `??=` are not compiled yet");
+            Node::LogicalAssign {
+                logical,
+                target,
+                value,
+            } => {
+                let (object, key) = self.place(target, &[value], &mut tasks);
+                let a = self.take();
+                let load = self.load(target, object, key, a);
+                let (assigns, end) = (self.label(), self.label());
+                tasks.push(load);
+                tasks.extend(settle(logical, a, assigns, end));
+                tasks.extend([
+                    Task::Place(assigns),
+                    Task::Value(value, a),
+                    Task::Store {
+                        target,
+                        object,
+                        key,
+                        value: a,
+                    },
+                    Task::Place(end),
+                    Task::Emit(Op::Move { to, from: a }),
+                ]);
             }
             Node::ImportMeta | Node::ImportCall { .. } => {
                 return self.fail("import() and import.meta are not compiled yet: modules");
@@ -1346,9 +1661,9 @@ impl Emitter<'_> {
         self.plan(&tasks);
     }
 
-    /// Whether an object is one of a chain or `super`, whose members are read in another way.
-    fn is_special(&self, object: At) -> bool {
-        matches!(self.node(object), Node::Optional(_) | Node::Super { .. })
+    /// Whether an object is `super`, whose members are read in another way.
+    fn is_super(&self, object: At) -> bool {
+        matches!(self.node(object), Node::Super { .. })
     }
 
     fn int(&self, at: At) -> Option<i32> {
@@ -1447,6 +1762,18 @@ impl Emitter<'_> {
         }
         tasks.push(Task::Free(free));
         self.plan(&tasks);
+    }
+}
+
+/// Goes to `end` if the left side of a logical operator settles it, and to `right` or behind the tasks otherwise.
+fn settle(logical: Logical, a: Reg, right: Label, end: Label) -> Vec<Task> {
+    match logical {
+        Logical::And => vec![Task::Jump(Op::JumpFalse { a, at: end })],
+        Logical::Or => vec![Task::Jump(Op::JumpTrue { a, at: end })],
+        Logical::Nullish => vec![
+            Task::Jump(Op::JumpNullish { a, at: right }),
+            Task::Jump(Op::Jump { at: end }),
+        ],
     }
 }
 

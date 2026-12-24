@@ -398,3 +398,118 @@ fn a_jump_leaves_what_it_names() {
         ],
     );
 }
+
+#[test]
+fn a_finally_runs_on_every_way_out() {
+    check(
+        r#"
+            function way(k) {
+              let log = 0;
+              let inner = function (d) { log = log * 10 + d; };
+              let end = function () {
+                outer: for (let i = 0; i < 3; i++) {
+                  let keep = function () { return i; };
+                  try {
+                    try {
+                      inner(1);
+                      if (k === 0) return "r" ;
+                      if (k === 1) throw "t";
+                      if (k === 2) break outer;
+                      if (k === 3) continue;
+                      if (k === 4) { try { return "kept"; } finally { inner(5); } }
+                      if (k === 5) null.x;
+                    } catch (e) { inner(2); if (k === 5) throw "again"; if (k === 1) return keep(); }
+                    finally { inner(3); if (k === 6) return "over"; }
+                  } finally { inner(4); if (i === 1) break; }
+                }
+                return "end";
+              };
+              try { print(end()); } catch (e) { print(e); }
+              print(log);
+            }
+            for (let k = 0; k < 8; k++) way(k);
+            let f = function () { try { throw 1; } finally { return 2; } }; print(f());
+            let g = function () { let x = 1; try { return x; } finally { x = 2; } }; print(g());
+            let h = function () { lab: try { return 1; } finally { break lab; } return 3; }; print(h());
+            "#,
+        &[
+            "r", "134", "0", "1234", "end", "134", "end", "134134", "kept", "1534", "again",
+            "1234", "over", "134", "end", "134134", "2", "1", "3",
+        ],
+    );
+}
+
+#[test]
+fn a_logical_assignment_writes_only_what_is_missing() {
+    check(
+        r#"
+            let o = { a: 0, b: 1, c: null };
+            let runs = 0;
+            let one = function (v) { runs = runs + 1; return v; };
+            print(o.a ||= one(5)); print(o.b ||= one(6)); print(o.b &&= one(8)); print(o.c ??= one(9)); print(o.a ??= one(10));
+            print(o.a); print(o.b); print(o.c); print(runs);
+            let v; v ??= 3; v &&= v + 1; print(v);
+            const k = 1; k ||= 2; print(k); try { k &&= 2; } catch (e) { print("constant"); }
+            let p = ["x"]; let i = 0; p[(i = i + 1) - 1] &&= "y"; print(p[0]); print(i);
+            "#,
+        &[
+            "5", "1", "8", "9", "5", "5", "8", "9", "3", "4", "1", "constant", "y", "1",
+        ],
+    );
+}
+
+#[test]
+fn a_parameter_has_its_default_when_it_is_undefined() {
+    check(
+        r#"
+            function f(a, b = a + 1, c = function () { return a + b; }) { a = 10; return c() * 100 + b; }
+            print(f(1)); print(f(1, 5)); print(f(1, undefined)); print(f(1, 2, function () { return 9; })); print(f.length);
+            let g = (a = 1, b) => { return b; }; print(g(1, 2)); print(g.length);
+            print(((x = 3) => x)()); print(((x = 3) => x)(null));
+            function early(a = b, b = 1) { return a; } try { early(); } catch (e) { print("early"); } print(early(4));
+            function own(x, y = function () { return x; }) { var x; let was = x; x = 2; return was * 100 + y() * 10 + x; } print(own(7));
+            function hold(a = 1) { { function inner() { return a; } } return inner(); } print(hold()); print(hold(6));
+            "#,
+        &[
+            "1202", "1505", "1202", "902", "1", "2", "0", "3", "null", "early", "4", "772", "1",
+            "6",
+        ],
+    );
+}
+
+#[test]
+fn an_optional_chain_ends_where_nothing_is() {
+    check(
+        r#"
+            let o = { a: { b: 7, f: function (x) { return x + this.b; } }, none: null };
+            let calls = 0;
+            let count = function () { calls = calls + 1; return "b"; };
+            print(o?.a?.b); print(o.none?.a.b.c); print(o.none?.[count()]); print(calls);
+            print(o.a?.[count()]); print(calls);
+            print(o.a?.f(1)); print(o.a.f?.(2)); print((o.a?.f)(3)); print(o.none?.f(count())); print(o.a.g?.(count())); print(calls);
+            print(o.a?.f(o.none?.b ?? 4)); print(typeof o.none?.x);
+            if (o.none?.b) print("no"); else print("else");
+            try { (o.none?.f)(1); } catch (e) { print("threw"); }
+            let x = { x: 5 }; x = x?.x; print(x);
+            "#,
+        &[
+            "7",
+            "undefined",
+            "undefined",
+            "0",
+            "7",
+            "1",
+            "8",
+            "9",
+            "10",
+            "undefined",
+            "undefined",
+            "1",
+            "11",
+            "undefined",
+            "else",
+            "threw",
+            "5",
+        ],
+    );
+}

@@ -187,7 +187,7 @@ fn test262(root: &Path, units: u32, show: usize) -> bool {
 fn need(tree: &Tree, node: Node) -> Option<&'static str> {
     Some(match node {
         Node::ArrayPattern(_) | Node::ObjectPattern(_) => "patterns",
-        Node::Default { .. } | Node::Rest(_) => "default and rest",
+        Node::Rest(_) => "rest",
         Node::Spread(_) => "spread",
         Node::ForOf { .. } => "for-of",
         Node::ForIn { .. } => "for-in",
@@ -196,11 +196,9 @@ fn need(tree: &Tree, node: Node) -> Option<&'static str> {
         Node::PrivateMember { .. } | Node::PrivateName { .. } => "classes",
         Node::Template(_) => "templates",
         Node::Tagged { .. } => "tagged templates",
-        Node::Try { finalizer, .. } if finalizer != 0 => "finally",
         Node::Regexp(_) => "regular expressions",
         Node::Yield(_) | Node::YieldAll(_) => "generators",
         Node::Await(_) | Node::ForAwait { .. } => "async",
-        Node::Chain(_) => "optional chains",
         Node::In { .. } | Node::InstanceOf { .. } => "in and instanceof",
         Node::Unary {
             unary: renderer_content::tree::Unary::Delete,
@@ -214,7 +212,6 @@ fn need(tree: &Tree, node: Node) -> Option<&'static str> {
             }
             "accessors and other keys"
         }
-        Node::LogicalAssign { .. } => "logical assignment",
         Node::BigInt(_) => "BigInt",
         Node::Eval(_) => "direct eval",
         Node::With { .. } => "with",
