@@ -25,7 +25,7 @@ pub struct Marks {
 }
 
 impl Marks {
-    fn of(way: &Way) -> Marks {
+    pub(crate) fn of(way: &Way) -> Marks {
         Marks {
             forced: way.given() > 0,
             pinned: way.sources.iter().any(|of| of.held != of.visit),
@@ -33,7 +33,7 @@ impl Marks {
     }
 
     /// Whether each of these is one of the other's: what was allowed to that path is allowed to this one.
-    fn are_of(self, other: Marks) -> bool {
+    pub(crate) fn are_of(self, other: Marks) -> bool {
         self.forced <= other.forced && self.pinned <= other.pinned
     }
 }
@@ -209,6 +209,10 @@ impl Explorer<'_> {
         }
         let marks = Marks::of(&here.way);
         let entry = self.network.entry(&mut here.way, marks, sent, asks);
+        if asks && !here.is_made_again() {
+            self.assumes(here);
+            self.record(here, asked, entry);
+        }
         if let Some(entry) = entry {
             let at = self.time();
             here.way.requests.open.push(Open {

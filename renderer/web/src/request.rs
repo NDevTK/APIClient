@@ -330,6 +330,28 @@ impl Sent {
     }
 }
 
+/// The same as the texts of the page.
+pub struct Parts {
+    pub method: Value,
+    pub address: Value,
+    /// Names and values.
+    pub headers: Vec<(Value, Value)>,
+    /// The bytes, as units.
+    pub body: Option<Value>,
+}
+
+impl Parts {
+    pub fn of(mem: &Mem, r: Ref<Request>) -> Parts {
+        let of = mem.get(r);
+        Parts {
+            method: of.method,
+            address: of.address,
+            headers: Headers::pairs(mem, of.headers).collect(),
+            body: Some(of.body).filter(|body| *body != Value::NULL),
+        }
+    }
+}
+
 /// The value of an image's size as `answer` takes it.
 pub fn size(mem: &mut Mem, width: u32, height: u32) -> Value {
     let size = [width, height].map(|v| Value::number(f64::from(v)));

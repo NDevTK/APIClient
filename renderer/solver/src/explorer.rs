@@ -9,6 +9,8 @@ use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Said, Step, said};
 use crate::network::{Given, Network, Then};
 use crate::plan::Plan;
+use crate::record::{Record, Sighting};
+use crate::recorder::Recorder;
 use crate::stand::{Replay, Stand};
 use crate::trail::Trail;
 use crate::way::{Mark, Read, Source, Way};
@@ -175,6 +177,11 @@ pub struct Explorer<'s> {
     pub(crate) sites: Sites,
     assumed: u64,
     pub(crate) network: Network,
+    /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
+    pub records: Vec<Record>,
+    /// Other values that a record's sources held on a path that made it too.
+    pub sightings: Vec<Sighting>,
+    pub(crate) recorder: Recorder,
 }
 
 impl<'s> Explorer<'s> {
@@ -224,6 +231,9 @@ impl<'s> Explorer<'s> {
             sites: Sites::default(),
             assumed: 0,
             network: Network::default(),
+            records: Vec::new(),
+            sightings: Vec::new(),
+            recorder: Recorder::default(),
         }
     }
 
@@ -769,7 +779,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// Takes over what the path assumed since it was last asked.
-    fn assumes(&mut self, here: &mut Here) {
+    pub(crate) fn assumes(&mut self, here: &mut Here) {
         let path = Pages::path(&self.world);
         here.way.assumed = self.world.mem.get(path).assumed;
         self.assumed |= here.way.assumed;

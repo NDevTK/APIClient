@@ -18,7 +18,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::member::{thread, web};
 use renderer_web::request::{self, Request};
-pub use renderer_web::request::{Filter, Reply, Sent, Use};
+pub use renderer_web::request::{Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
 use renderer_web::tasks::{self, Ready};
 use renderer_web::{body, history, javascript, markup, window};
@@ -242,6 +242,11 @@ impl<'s> Pages<'s> {
     /// What the page asks for, as who sends it reads it.
     pub fn sent(&self, world: &World, asked: Asked) -> Sent {
         Sent::of(&self.interpreter, &world.mem, asked.request)
+    }
+
+    /// The texts of what the page asks for, which say where their units came from.
+    pub fn parts(&self, world: &World, asked: Asked) -> Parts {
+        Parts::of(&world.mem, asked.request)
     }
 
     /// Answers the request of this number. One that nobody waits for any more is left as it is.

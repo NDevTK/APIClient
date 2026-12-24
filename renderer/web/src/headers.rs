@@ -125,13 +125,17 @@ impl Headers {
 
     /// The headers as they are sent: names and values.
     pub fn all(store: &Store, mem: &Mem, r: Ref<Headers>) -> Vec<(String, String)> {
+        let text = |v| text::whole(store, mem, v).to_string();
+        let pairs = Headers::pairs(mem, r);
+        pairs
+            .map(|(name, value)| (text(name), text(value)))
+            .collect()
+    }
+
+    pub fn pairs(mem: &Mem, r: Ref<Headers>) -> impl Iterator<Item = (Value, Value)> {
         let list = mem.get(r).list;
-        let at = |i| {
-            let v = list.get(mem, i).expect("a name and its value");
-            text::whole(store, mem, v).to_string()
-        };
-        let pairs = (0..list.len()).step_by(2);
-        pairs.map(|i| (at(i), at(i + 1))).collect()
+        let at = move |i| list.get(mem, i).expect("a name and its value");
+        (0..list.len()).step_by(2).map(move |i| (at(i), at(i + 1)))
     }
 
     /// The values of a name, where they stand.
