@@ -557,6 +557,7 @@ pub fn own(
         return None;
     }
     let (found, attributes) = match key {
+        Key::Open(_) => return None,
         Key::Index(index) => (item(store, mem, r, index), ENUMERABLE | CONFIGURABLE),
         // [LegacyUnenumerableNamedProperties], and "named property visibility": what a prototype has comes first.
         Key::Name(name)

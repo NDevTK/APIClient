@@ -12,10 +12,10 @@ use crate::operate;
 use crate::pattern;
 use crate::property::{Got, Key};
 use crate::realm::Intrinsic;
-use crate::spot::{self, Spot};
+use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, Store};
 use crate::text;
-use crate::unknown::{self, Made, Question, example, known};
+use crate::unknown::{self, Made, Question, as_unknown, example, known};
 use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Value};
 
@@ -333,16 +333,74 @@ pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// `object[key]` where the key is an unknown text, as pages look up a route or an action: whether the object, or one above it, has
-/// such a property is asked of the path, and only then which one it is. The object, the key, a `Row` of the names so far, the
-/// object that is looked at, and its own names.
-pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
+/// Which of the texts `names` an unknown text is on this path, or none of them. Some of those may be unknown themselves.
+pub(crate) fn among(step: &mut Step<'_, '_>, v: Value, names: &[Value]) -> Early<Option<Value>> {
     let store = step.interpreter.store;
-    let (from, key) = (step.at(A), step.at(B));
+    let (open, names): (Vec<Value>, Vec<Value>) =
+        names.iter().partition(|name| as_unknown(**name).is_some());
+    for name in open {
+        if name == v || step.ask_whether(Question::Compare(Compare::StrictEqual, v, name))? {
+            return Ok(Some(name));
+        }
+    }
+    let names = &names[..];
+    // Half of what is left at a time, whatever the text at hand is: a path that another text leads here is asked the same.
+    let mut left = names;
+    let mut asked = left;
+    while !asked.is_empty() {
+        let question = match asked {
+            [name] => Question::Compare(Compare::StrictEqual, v, *name),
+            names => {
+                let spelled = names.iter().map(|name| text::whole(store, step.mem, *name));
+                let spelled: Vec<String> = spelled.map(|name| pattern::literal(&name)).collect();
+                let pattern = format!("^(?:{})$", spelled.join("|"));
+                step.work.charge(pattern.len() as u64);
+                Question::Match(pattern::ready(store, &pattern, ""), v, 0)
+            }
+        };
+        left = if step.ask_whether(question)? {
+            asked
+        } else {
+            &left[asked.len()..]
+        };
+        if let Some(known) = known(step.mem, v) {
+            return Ok(Some(known));
+        }
+        asked = &left[..left.len().div_ceil(2)];
+    }
+    Ok(None)
+}
+
+/// `object[key]` where the key is an unknown text, as pages look up a route or an action: whether the object, or one above it, has
+/// such a property is asked of the path, and only then which one it is. The object and the key, and then the cells of `named`.
+pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
+    let from = step.at(A);
+    match need!(named(step, false)) {
+        Some(name) => Next::Become(Machine::GetValue, operands([from, name])),
+        None => Next::Return(Value::UNDEFINED),
+    }
+}
+
+/// Which property of an object, or of one above it, an unknown text names on this path: its name, or a hole for none.
+pub(crate) fn name_in(step: &mut Step<'_, '_>) -> Next {
+    let name = need!(named(step, false));
+    Next::Return(name.unwrap_or(Value::HOLE))
+}
+
+/// The same of the object's own properties.
+pub(crate) fn own_name_in(step: &mut Step<'_, '_>) -> Next {
+    let name = need!(named(step, true));
+    Next::Return(name.unwrap_or(Value::HOLE))
+}
+
+/// The name of the property. The cells hold the object, the key, a `Row` of the names so far, the object that is looked at, and its
+/// own names.
+fn named(step: &mut Step<'_, '_>, own_only: bool) -> Early<Option<Value>> {
+    let key = step.at(B);
     if step.stage() == 0 {
         let names = Row::of(step.mem, List::default());
         step.set(C, Row::value(names));
-        step.set(D, from);
+        step.set(D, step.at(A));
         step.enter(1);
     }
     if step.stage() == 1 {
@@ -354,16 +412,16 @@ pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
                 Row::push(step.mem, names, name);
             }
             let above = step.mem.get(step.object(D)).prototype;
-            step.set(D, above.some().map_or(Value::HOLE, Value::object));
+            let above = above.some().filter(|_| !own_only);
+            step.set(D, above.map_or(Value::HOLE, Value::object));
             step.set(E, Value::HOLE);
         }
         if step.at(D) != Value::HOLE {
             if step.mem.get(step.object(D)).is(Class::Proxy) {
-                Assumed::Property.mark(step.mem, step.interpreter.path);
-                return Next::Return(step.interpreter.item_by_example(step.mem, from, key));
+                return step.assume(key, Assumed::Property).map(Some);
             }
             let which = Value::int(i32::from(TEXTS));
-            return step.run(Machine::Keys, [step.at(D), which], E, 1);
+            return Err(step.run(Machine::Keys, [step.at(D), which], E, 1));
         }
         step.enter(2);
     }
@@ -371,31 +429,7 @@ pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
     let names: Vec<Value> = (0..names.len())
         .map(|i| names.get(step.mem, i).expect("a name"))
         .collect();
-    // Half of what is left at a time, whatever the text at hand is: a path that another text leads here is asked the same.
-    let mut left = &names[..];
-    let mut asked = left;
-    while !asked.is_empty() {
-        let question = match asked {
-            [name] => Question::Compare(Compare::StrictEqual, key, *name),
-            names => {
-                let spelled = names.iter().map(|name| text::whole(store, step.mem, *name));
-                let spelled: Vec<String> = spelled.map(|name| pattern::literal(&name)).collect();
-                let pattern = format!("^(?:{})$", spelled.join("|"));
-                step.work.charge(pattern.len() as u64);
-                Question::Match(pattern::ready(store, &pattern, ""), key, 0)
-            }
-        };
-        match unknown::fixed(store, step.mem, question) {
-            None => return Next::Ask(question),
-            Some(true) => left = asked,
-            Some(false) => left = &left[asked.len()..],
-        }
-        if known(step.mem, key).is_some() {
-            return Next::Become(Machine::GetValue, operands([from, key]));
-        }
-        asked = &left[..left.len().div_ceil(2)];
-    }
-    Next::Return(Value::UNDEFINED)
+    among(step, key, &names)
 }
 
 /// A property of a value in a JSON text that has none there: whether the value is of the sort that has it is asked of the path, and
@@ -416,12 +450,19 @@ pub(crate) fn of_spot(step: &mut Step<'_, '_>) -> Next {
     if !is_it {
         return Next::Return(Value::UNDEFINED);
     }
-    let v = match example.filter(|_| nothing.is_none()) {
-        Some(example) => match step.interpreter.get_of(step.mem, example, key) {
-            Got::Value(v) => v,
-            _ => Value::HOLE,
-        },
-        None => Value::HOLE,
+    if example.is_none() || nothing.is_some() {
+        if matches!(sort, Sort::List | Sort::Members) {
+            let made = spot::container(step.interpreter, step.mem, from, sort);
+            return Next::Become(Machine::GetValue, operands([made, step.at(B)]));
+        }
+        let above = spot::of(step.mem, from).expect("only asked of a value in JSON");
+        let at = Spot::member(step.mem, above, key.kept());
+        return Next::Return(spot::held(step.mem, at, Value::HOLE));
+    }
+    let example = example.expect("not none");
+    let v = match step.interpreter.get_of(step.mem, example, key) {
+        Got::Value(v) => v,
+        _ => Value::HOLE,
     };
     let above = spot::of(step.mem, from).expect("only asked of a value in JSON");
     let at = Spot::member(step.mem, above, key.kept());
@@ -445,9 +486,10 @@ pub fn spells(store: &Store) -> u32 {
 pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
     let store = step.interpreter.store;
     let of = step.at(A);
-    let Some(text) = example(step.mem, of).filter(|v| text::is_text(*v)) else {
+    let text = example(step.mem, of);
+    if text.is_some_and(|v| !text::is_text(v)) {
         return Next::Gap("decodeURIComponent of an unknown that is no text");
-    };
+    }
     if known(step.mem, of).is_none() {
         let spells = Question::Match(spells(store), of, 0);
         if unknown::fixed(store, step.mem, spells).is_none() {
@@ -457,7 +499,7 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
             return malformed(step);
         }
     }
-    let decoded = text::decode(store, step.mem, text, false);
+    let decoded = text.and_then(|text| text::decode(store, step.mem, text, false));
     if known(step.mem, of).is_some() {
         return match decoded {
             Some(v) => Next::Return(v),
@@ -468,13 +510,16 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
     let decoded = decoded.unwrap_or(Value::HOLE);
     let v = unknown::derived(step.mem, &[of], decoded);
     unknown::made(store, step.mem, v, Made::Decoded(of));
+    unknown::always(step.mem, v, Sort::Text);
     Next::Return(v)
 }
 
 /// The units of a text from one place to another: of an unknown's, an unknown that
 /// knows them as they lie in the text at hand.
 pub(crate) fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
-    let whole = unknown::example(mem, of).expect("a text that was matched");
+    let Some(whole) = unknown::example(mem, of) else {
+        return unknown::without_example(mem, of, Sort::Text);
+    };
     let v = text::cut(store, mem, whole, from, to - from);
     if unknown::known(mem, of).is_some() {
         return v;

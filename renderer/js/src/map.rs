@@ -3,13 +3,15 @@
 //! the value, and what the owner keeps beside them. An index of places finds one by the hash of its key.
 
 use crate::store::{Name, Store};
+use crate::unknown::as_unknown;
 use renderer_base::NumberHasher;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use std::hash::{Hash, Hasher};
 
 record! {
     pub struct Map = 28 {
-        gap: u16,
+        /// Whether an unknown was ever among the keys, which another key may be.
+        unknown: u16,
         /// Entries that stand; the list has those of deleted ones too, as holes.
         count: u32,
         entries: List,
@@ -65,6 +67,10 @@ impl Map {
     /// Entries that stand.
     pub fn count(&self) -> u32 {
         self.count
+    }
+
+    pub fn has_unknown_key(&self) -> bool {
+        self.unknown != 0
     }
 
     /// Entries and the holes of deleted ones: positions are below it.
@@ -140,9 +146,11 @@ impl Map {
         for v in [key, value, beside] {
             entries = entries.push(mem, v);
         }
+        let is_unknown = as_unknown(key).is_some();
         let map = mem.edit(r);
         map.entries = entries;
         map.count += 1;
+        map.unknown |= u16::from(is_unknown);
         let index = map.index;
         if index.is_empty() && position < SHORT {
             return position;
@@ -221,6 +229,7 @@ impl Map {
     /// Takes every entry out.
     pub fn clear(mem: &mut Mem, r: Ref<Map>) {
         let map = mem.edit(r);
+        map.unknown = 0;
         (map.count, map.entries, map.index) = (0, List::default(), List::default());
     }
 

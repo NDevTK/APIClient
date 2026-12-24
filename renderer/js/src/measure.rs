@@ -8,6 +8,7 @@ use crate::object::tag;
 use crate::operate;
 use crate::origin::{self, ALL, Bound, Cutting, Places, Split, Step};
 use crate::pattern;
+use crate::spot::Sort;
 use crate::store::Store;
 use crate::text;
 use crate::unknown::{self, Holds, Made, Question, Unknown, as_unknown, example, known};
@@ -56,6 +57,7 @@ pub fn measure(mem: &mut Mem, v: Value, of: Value, sought: Option<Value>) {
     if sought.is_some_and(|v| !text::is_text(v)) {
         return;
     }
+    unknown::always(mem, v, Sort::Number);
     let (measure, new) = mem.make::<Measure>(0);
     new.of = of;
     new.sought = sought.unwrap_or(Value::HOLE);
@@ -72,6 +74,7 @@ pub fn added(mem: &mut Mem, v: Value, a: Value, by: i32) {
     let Some(plus) = from.plus.checked_add(by) else {
         return;
     };
+    unknown::always(mem, v, Sort::Number);
     let (measure, new) = mem.make::<Measure>(0);
     (new.plus, new.of, new.root) = (plus, from.of, from.root);
     new.sought = from.sought.unwrap_or(Value::HOLE);

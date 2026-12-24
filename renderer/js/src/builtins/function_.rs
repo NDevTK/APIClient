@@ -269,6 +269,7 @@ pub fn list_of(s: &mut Step<'_, '_>) -> Next {
             let Some(r) = from.as_object() else {
                 return s.type_error("CreateListFromArrayLike called on non-object");
             };
+            need!(s.ask_end(r));
             if s.mem.get(r).is(Class::Array) {
                 let of = s.mem.get(crate::property::array_elements(s.mem.get(r)));
                 let list = of.list;
@@ -376,7 +377,7 @@ fn call(s: &mut Step<'_, '_>) -> Next {
 
 /// §20.2.3.5 Function.prototype.toString ( ).
 fn to_text(call: &mut super::Call<'_, '_>) -> Result<Value, super::Stop> {
-    let this = call.known(call.this)?;
+    let this = call.of_sort(call.this)?;
     if !operate::is_callable(call.mem, this) {
         return Err(
             call.type_error("Function.prototype.toString requires that 'this' be a Function")

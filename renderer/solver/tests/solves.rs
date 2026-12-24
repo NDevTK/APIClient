@@ -543,7 +543,7 @@ fn a_text_that_moves_its_own_place_is_not_the_last() {
 #[test]
 fn a_key_from_outside_is_solved() {
     let source = "var h = unknown('h', ''), routes = { home: () => 'home', edit: () => 'edit', 'a-b': () => 'both' };
-        var route = routes[h.slice(1)], sent = {};
+        var route = routes[h.slice(1)], sent = { __proto__: null };
         print(route ? route() : 'none'); sent[h] = 1; print(Object.keys(sent).length, h in sent);";
     let (free, _, _) = solve(source);
     let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
@@ -977,6 +977,88 @@ fn a_value_of_computed_json_is_asked() {
     ends.sort_by_key(|end| end.printed.clone());
     let printed: Vec<_> = ends.iter().map(|end| end.printed.join(" ")).collect();
     assert_eq!(printed, ["", "five false", "some unknown() false"]);
+}
+
+/// A key of a map that is unknown is each of the keys there, or one of its own that is there from then on.
+#[test]
+fn an_unknown_key_of_a_map_is_solved() {
+    leads(
+        "var h = unknown('h', ''), m = new Map([['a', 1], ['b', 2], [3, 'three']]);
+        var had = m.has(h); m.set(h, 'new');
+        print(had, m.size, m.get(h), m.get('a'), m.get('c'), [...m.keys()].length);",
+        &[
+            ("", "false 4 new 1 undefined 4"),
+            ("a", "true 3 new new undefined 3"),
+            ("b", "true 3 new 1 undefined 3"),
+            ("c", "false 4 new 1 new 4"),
+        ],
+    );
+    leads(
+        "var n = unknown('h', '').length, s = new Set([2, 4, 'a']);
+        print(s.has(n), s.add(n).size, s.has(n), s.delete(4), s.size);",
+        &[
+            (r#""#, r#"false 4 true true 3"#),
+            (r#"aa"#, r#"true 3 true true 2"#),
+            (r#"aaaa"#, r#"true 3 true true 2"#),
+            (r#"aaaaa"#, r#"false 4 true true 3"#),
+        ],
+    );
+}
+
+/// A name that is unknown is that of each property, or of none.
+#[test]
+fn an_unknown_name_is_solved() {
+    leads(
+        "var h = unknown('h', ''), o = { __proto__: { up: 1 }, a: 1, b: 2 };
+        print(Object.hasOwn(o, h), o.hasOwnProperty(h), delete o[h], Object.keys(o).join());",
+        &[
+            ("", "false false true a,b"),
+            ("a", "true true true b"),
+            ("b", "true true true a"),
+        ],
+    );
+    leads(
+        "var h = unknown('h', ''), o = { __proto__: { __proto__: null, up: 1 }, a: 1 };
+        print(h in o);",
+        &[
+            (r#""#, r#"false"#),
+            (r#"a"#, r#"true"#),
+            (r#"up"#, r#"true"#),
+        ],
+    );
+}
+
+/// A property under an unknown name is each of those there, or one of its own that every later name is asked about.
+#[test]
+fn a_property_under_an_unknown_name_is_solved() {
+    leads(
+        "var h = unknown('h', ''), o = { __proto__: null, a: 1 };
+        o[h] = 2; o.b = 3;
+        print(o.a, o[h], o.b, 'c' in o, h in o, Object.keys(o).length, delete o.d, JSON.stringify({ ...o, [h]: 4 }));",
+        &[(r#""#, r#"1 2 3 false true 3 true {"a":1,"":4,"b":3}"#), (r#"""#, r#"1 2 3 false true 3 true {"a":1,"\"":4,"b":3}"#), (r#"a"#, r#"2 2 3 false true 2 true {"a":4,"b":3}"#), (r#"b"#, r#"1 3 3 false true 2 true {"a":1,"b":4}"#), (r#"c"#, r#"1 2 3 true true 3 true {"a":1,"c":4,"b":3}"#), (r#"d"#, r#"1 2 3 false true 3 true {"a":1,"b":3,"d":4}"#), (r#"toJSON"#, r#"1 2 3 false true 3 true {"a":1,"toJSON":4,"b":3}"#)],
+    );
+}
+
+/// What asks only for the sort of a value does the same for each text.
+#[test]
+fn the_sort_of_an_unknown_is_known() {
+    check(
+        "var h = unknown('h', 'x'), n = h.length, b = h === 'y';
+        print(typeof n, typeof (n + 1), typeof (h + n), typeof b, h instanceof Object, Array.isArray(h), Number.isInteger(h),
+            Object(h) instanceof String, Object.is(h, undefined), new WeakSet().has(h), Object.keys({ ...b }).length);",
+        &[("x", "number number string boolean false false false true false false 0")],
+        0,
+    );
+}
+
+/// A member that the text at hand lacks is in another.
+#[test]
+fn the_members_of_json_are_sought() {
+    leads(
+        "try { var o = JSON.parse(unknown('h', '{}')); } catch { o = {}; }
+        print(o !== null && typeof o === 'object' && 'a' in o);",
+        &[("", "false"), ("{\"a\":null}", "true"), ("{}", "false")],
+    );
 }
 
 /// One whose scheme and host are from outside too: what is asked of its host is sought in the text.

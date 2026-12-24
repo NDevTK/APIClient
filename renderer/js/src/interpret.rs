@@ -343,6 +343,9 @@ impl<'s> Interpreter<'s> {
             if depth == 1 {
                 first = (at, object.shape());
             }
+            if let Some(question) = self.asks_name(mem, at, Key::Name(name)) {
+                return Got::Ask(question);
+            }
             if let Some(property) = self.own(mem, at, Key::Name(name)) {
                 if let (Place::Cell(cell), true) = (property.place, remembers)
                     && !property.is_accessor()
@@ -444,6 +447,9 @@ impl<'s> Interpreter<'s> {
     /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the
     /// store a reader of pieces makes a machine of it; until then a key of a million units takes one step.
     pub fn key(&self, mem: &Mem, v: Value) -> Key {
+        let Some(v) = unknown::known(mem, v) else {
+            return Key::Open(v);
+        };
         if let Some(name) = v.as_name() {
             return Key::of(self.store, Name(name));
         }
@@ -1228,9 +1234,11 @@ impl<'s> Interpreter<'s> {
                         }
                         if object.is(Class::Array) && code.sites[site as usize].name == Name::LENGTH
                         {
-                            let length = mem.get(array_elements(object)).length;
-                            at!(to) = Value::number(f64::from(length));
-                            continue;
+                            let elements = mem.get(array_elements(object));
+                            if elements.spot.is_none() {
+                                at!(to) = Value::number(f64::from(elements.length));
+                                continue;
+                            }
                         }
                     }
                     let name = code.sites[site as usize].name;

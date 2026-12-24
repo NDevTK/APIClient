@@ -238,7 +238,7 @@ impl<'s> Interpreter<'s> {
                 let above = match self.get(mem, from, Key::Name(Name::PROTOTYPE)) {
                     Got::Value(v) => v.as_object(),
                     Got::Absent => None,
-                    Got::Getter(_) | Got::Proxy(_) => {
+                    Got::Getter(_) | Got::Proxy(_) | Got::Ask(_) => {
                         let row = call.arguments.row(mem);
                         let given = [call.callee, call.new_target, row];
                         return Leave::Call(Machine::ConstructWith, operands(given));

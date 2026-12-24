@@ -107,6 +107,7 @@ fn begin(s: &mut Step<'_, '_>, name: &str, then: i32) -> Next {
         0 => {
             let r = need!(s.to_object(s.frame[THIS], name));
             s.set(O, Value::object(r));
+            need!(s.ask_end(r));
             if s.mem.get(r).is(Class::Array) {
                 let length = s.mem.get(array_elements(s.mem.get(r))).length;
                 return s.give(LENGTH, Value::number(f64::from(length)), then);
@@ -130,6 +131,7 @@ impl Step<'_, '_> {
         let r = of.as_object().expect("an object with elements");
         match self.interpreter.get(self.mem, r, key) {
             Got::Value(v) => self.give(into, v, then),
+            Got::Ask(question) => Next::Ask(question),
             // An element that a typed array lost on the way is undefined to its own methods.
             Got::Absent if typed_array::is_method(self) => self.give(into, Value::UNDEFINED, then),
             Got::Absent => self.give(into, Value::HOLE, then),
@@ -224,7 +226,7 @@ pub fn is_array(s: &mut Step<'_, '_>) -> Next {
         let is_list = unknown::fixed(s.interpreter.store, s.mem, is_list).ok_or(Next::Ask(is_list));
         return s.return_boolean(need!(is_list));
     }
-    need!(s.take_examples(&[A], Assumed::IsArray));
+    need!(s.take_sort(A, false, Assumed::IsArray));
     let Some(r) = s.at(A).as_object() else {
         return Next::Return(Value::FALSE);
     };
@@ -335,7 +337,8 @@ fn from(s: &mut Step<'_, '_>) -> Next {
             }
             s.set(AT, Value::int(0));
             s.set(DIRECT, Value::FALSE);
-            need!(s.take_examples(&[A], Assumed::Iterated));
+            need!(s.take_for(A, Sort::List));
+            need!(s.take_sort(A, true, Assumed::Iterated));
             let items = s.at(A);
             s.get_name(items, Name::ITERATOR, NOW, 1)
         }
@@ -1139,8 +1142,11 @@ fn plain_array(call: &super::Call<'_, '_>) -> Option<Ref<Object>> {
         return None;
     }
     let of = call.mem.get(array_elements(object));
-    let plain =
-        of.sparse.is_none() && of.lost == 0 && of.fixed_length == 0 && of.list.len() == of.length;
+    let plain = of.sparse.is_none()
+        && of.spot.is_none()
+        && of.lost == 0
+        && of.fixed_length == 0
+        && of.list.len() == of.length;
     // A setter above for an index that is new is met by nobody who does not look.
     plain.then_some(r)
 }

@@ -51,6 +51,7 @@ fn element_of(mem: &Mem, r: Ref<Object>) -> Ref<Node> {
 fn units(store: &Store, key: Key) -> Option<Vec<u16>> {
     match key {
         Key::Index(index) => Some(index.to_string().encode_utf16().collect()),
+        Key::Open(_) => None,
         Key::Name(name) if name.is_symbol() => None,
         Key::Name(name) => Some(store.text(name).units().collect()),
     }
@@ -140,6 +141,7 @@ pub fn own(
     if let Some(document) = platform::is_names_of(mem, r) {
         let name = match key {
             Key::Index(index) => interpreter.store.name(&index.to_string()),
+            Key::Open(_) => return None,
             Key::Name(name) if name.is_symbol() => return None,
             Key::Name(name) => name,
         };
@@ -228,6 +230,7 @@ pub fn writes(
     }
     let name = match key {
         Key::Index(index) => interpreter.store.name(&index.to_string()),
+        Key::Open(_) => return None,
         Key::Name(name) if name.is_symbol() => return None,
         Key::Name(name) => name,
     };

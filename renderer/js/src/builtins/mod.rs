@@ -12,6 +12,7 @@ use crate::operate::{self, Fault};
 use crate::property::{Got, Key, Property};
 use crate::realm::{INTRINSICS, Intrinsic};
 use crate::store::{CONFIGURABLE, Name, ShapeId, Store};
+use crate::unknown;
 use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
 use std::any::Any;
@@ -502,6 +503,14 @@ impl Call<'_, '_> {
         }
     }
 
+    /// The value, or one of an unknown's sort, for what does the same with every primitive value of the sort.
+    pub fn of_sort(&mut self, v: Value) -> Result<Value, Stop> {
+        match unknown::known(self.mem, v).or_else(|| unknown::of_sort(self.mem, v)) {
+            Some(v) => Ok(v),
+            None => self.known(v),
+        }
+    }
+
     /// The value, or an unknown's example, which the path then assumed.
     pub fn known(&mut self, v: Value) -> Result<Value, Stop> {
         self.known_as(v, Assumed::Looked)
@@ -520,7 +529,8 @@ impl Call<'_, '_> {
 
     /// `this` as an object of the class: ECMAScript §10.1.15 RequireInternalSlot ( O, internalSlot ).
     pub fn this_of(&mut self, class: Class, method: &str) -> Result<Ref<Object>, Stop> {
-        let this = self.known(self.this)?;
+        // No unknown is an object of the engine's own.
+        let this = unknown::known(self.mem, self.this).unwrap_or(self.this);
         if let Some(r) = this.as_object().filter(|r| self.mem.get(*r).is(class)) {
             return Ok(r);
         }
