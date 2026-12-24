@@ -37,7 +37,7 @@ impl Heap {
         })
     }
 
-    /// Bytes of blocks and table nodes held, a thread's spare units included.
+    /// Bytes of blocks and table nodes held, those a thread keeps spare included.
     pub fn held(&self) -> usize {
         self.arena.used() * crate::arena::UNIT
     }
@@ -119,6 +119,11 @@ impl World {
             kept: 0,
             whole: WHOLE,
         }
+    }
+
+    /// Bytes of blocks and table nodes the heap holds for every world.
+    pub fn held(&self) -> usize {
+        self.mem.held()
     }
 
     /// The record that names what the host holds of this world: no other handle outlives a step.

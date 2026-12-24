@@ -56,6 +56,7 @@ pub mod tag {
     pub const OBJECT: u64 = 1;
     pub const MORE: u64 = 2;
     pub const ENVIRONMENT: u64 = 3;
+    pub const UNKNOWN: u64 = 4;
 }
 
 /// What an object is beyond its properties.

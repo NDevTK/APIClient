@@ -7,8 +7,10 @@ pub mod compiler;
 pub mod interpret;
 pub mod lexer;
 pub mod object;
+pub mod operate;
 pub mod parser;
 pub mod store;
+pub mod unknown;
 
 use renderer_base::Work;
 use renderer_heap::{Heap, Kind, World};
@@ -21,6 +23,8 @@ pub fn heap() -> Arc<Heap> {
         Kind::of::<object::More>(),
         Kind::of::<object::Environment>(),
         Kind::of::<object::Realm>(),
+        Kind::of::<unknown::Unknown>(),
+        Kind::of::<unknown::Path>(),
     ])
 }
 
@@ -32,8 +36,8 @@ pub fn finish(
 ) -> interpret::Rest {
     loop {
         let mut work = Work::new(quantum);
-        let realm = world.anchor();
-        match interpreter.run(&mut world.mem, &mut world.stack, realm, &mut work) {
+        let path = world.anchor();
+        match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
             interpret::Rest::Quantum => {}
             interpret::Rest::Full => world.collect(),
             end => return end,

@@ -213,6 +213,10 @@ impl Units {
         }
     }
 
+    pub fn spare(&self) -> usize {
+        self.free.len()
+    }
+
     pub fn give_all(&mut self, arena: &Arena) {
         arena.give(&mut self.free, 0);
     }

@@ -1,4 +1,5 @@
-# The checks of renderer/ (its README.md) on Linux and Windows: tests, clippy and fmt. Started by hand, like the others:
+# The checks of renderer/ (its README.md) on Linux and Windows: tests, clippy, fmt and the recursion census.
+# Started by hand, like the others:
 #   gh api repos/<owner>/<repo>/actions/workflows/renderer.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
 # The verdict is the jobs' own; no file is written.
 name: renderer
@@ -47,3 +48,7 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
+      # objdump and c++filt read the programs, so on Linux alone.
+      - name: No recursion a page can grow
+        if: runner.os == 'Linux'
+        run: node ../engine/recgate.mjs --renderer

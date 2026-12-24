@@ -3,7 +3,9 @@
 
 use crate::code::{Code, Compare, Math, Op, Reg, cell};
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
+use crate::operate::{self, Kind};
 use crate::store::{ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE};
+use crate::unknown::{self, Path, Question, as_unknown, ask};
 use renderer_base::Work;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 use std::cmp::Ordering;
@@ -19,6 +21,13 @@ pub enum Rest {
     Done(Value),
     /// Nothing caught what was thrown.
     Thrown(Value),
+    /// The instruction asks what the path has not settled: it runs again once `Path::answer` said how the path goes on.
+    /// `likely` is the answer the values' examples give.
+    Fork {
+        code: u32,
+        at: u32,
+        likely: Option<bool>,
+    },
 }
 
 /// What a property site met last: a thread's own, so that a path cannot tell whether it stood.
@@ -67,46 +76,25 @@ pub struct Interpreter<'s> {
 
 /// A native function: the arguments, and `this` before them, lie in the cells of the caller's frame.
 type Native = fn(&mut Interpreter<'_>, &mut Mem, &[Value]) -> Value;
-const NATIVES: &[(Name, Native)] = &[(Name::PRINT, |interpreter, mem, arguments| {
-    let texts: Vec<_> = arguments[1..]
-        .iter()
-        .map(|v| interpreter.show(mem, *v))
-        .collect();
-    interpreter.printed.push(texts.join(" "));
-    Value::UNDEFINED
-})];
-
-fn ints(v: f64) -> i32 {
-    // ECMAScript §7.1.6 ToInt32: modulo 2^32.
-    if v.is_finite() && v.abs() < 2f64.powi(63) {
-        v as i64 as i32
-    } else if v.is_finite() {
-        let m = v.trunc() % 2f64.powi(32);
-        (if m < 0.0 { m + 2f64.powi(32) } else { m }) as u32 as i32
-    } else {
-        0
-    }
-}
-
-fn arithmetic(math: Math, a: f64, b: f64) -> Value {
-    let (x, y) = (ints(a), ints(b));
-    match math {
-        Math::Add => Value::number(a + b),
-        Math::Sub => Value::number(a - b),
-        Math::Mul => Value::number(a * b),
-        Math::Div => Value::number(a / b),
-        Math::Mod => Value::number(a % b),
-        Math::Exp => panic!(
-            "ECMAScript §6.1.6.1.3 Number::exponentiate is not built: port fdlibm's pow, as Chromium runs it"
-        ),
-        Math::And => Value::int(x & y),
-        Math::Or => Value::int(x | y),
-        Math::Xor => Value::int(x ^ y),
-        Math::Shl => Value::int(x.wrapping_shl(y as u32)),
-        Math::Sar => Value::int(x.wrapping_shr(y as u32)),
-        Math::Shr => Value::number(f64::from((x as u32).wrapping_shr(y as u32))),
-    }
-}
+const NATIVES: &[(Name, Native)] = &[
+    (Name::PRINT, |interpreter, mem, arguments| {
+        let texts: Vec<_> = arguments[1..]
+            .iter()
+            .map(|v| interpreter.show(mem, *v))
+            .collect();
+        interpreter.printed.push(texts.join(" "));
+        Value::UNDEFINED
+    }),
+    // `unknown(source, example)`: what a page would read from outside, for a script that has no page.
+    (Name::UNKNOWN, |_, mem, arguments| {
+        let source = arguments
+            .get(1)
+            .and_then(|v| v.as_name())
+            .expect("a source is named by a text");
+        let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
+        unknown::from_outside(mem, Name(source), example)
+    }),
+];
 
 impl<'s> Interpreter<'s> {
     pub fn new(store: &'s Store) -> Interpreter<'s> {
@@ -129,8 +117,9 @@ impl<'s> Interpreter<'s> {
         }
     }
 
-    /// ECMAScript §9.3.1 InitializeHostDefinedRealm ( ), with the few intrinsics that are built.
-    pub fn realm(&self, mem: &mut Mem) -> Ref<Realm> {
+    /// A path that has run nothing, in a new realm: ECMAScript §9.3.1 InitializeHostDefinedRealm ( ), with the few
+    /// intrinsics that are built.
+    pub fn path(&self, mem: &mut Mem) -> Ref<Path> {
         let ordinary = self.roots[0];
         let (object_prototype, _) = Object::make(mem, Class::Ordinary, ordinary, Ref::NONE, 8);
         let under =
@@ -168,11 +157,14 @@ impl<'s> Interpreter<'s> {
         realm.error_prototype = error_prototype;
         realm.type_error_prototype = type_error_prototype;
         realm.reference_error_prototype = reference_error_prototype;
-        r
+        let (path, new) = mem.make::<Path>(0);
+        new.realm = r;
+        path
     }
 
     /// Puts the frame of the script `code` on an empty stack, where `run` finds it.
-    pub fn enter(&self, mem: &mut Mem, stack: &mut Stack, realm: Ref<Realm>, code: u32) {
+    pub fn enter(&self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>, code: u32) {
+        let realm = mem.get(path).realm;
         let function = self.closure(mem, realm, code, Ref::NONE);
         stack.push(
             mem,
@@ -343,137 +335,41 @@ impl<'s> Interpreter<'s> {
         self.error(mem, prototype, text)
     }
 
-    /// ECMAScript §7.1.17 ToString ( argument ) of what is built, for `print` and messages.
+    /// What `print` and a message write for a value: ECMAScript §20.5.3.4 Error.prototype.toString for an error, and
+    /// otherwise as `text`.
     fn show(&self, mem: &Mem, v: Value) -> String {
-        if let Some(v) = v.as_int() {
-            return v.to_string();
+        if let Some(r) = as_unknown(v) {
+            let source = mem.get(r).source().map_or("", |name| self.store.text(name));
+            let example = unknown::example(mem, v).map_or(String::new(), |v| self.text(v));
+            return format!("unknown({source}) {example}").trim_end().to_owned();
         }
-        if let Some(v) = v.as_double() {
-            return number_text(v);
-        }
-        if let Some(name) = v.as_name() {
-            return self.store.text(Name(name)).to_owned();
-        }
-        if let Some(r) = v.as_object() {
-            if mem.get(r).is(Class::Error) {
-                let part = |name| {
-                    let mut at = Some(r);
-                    while let Some(r) = at {
-                        if let Some(cell) = self.own(mem, r, name) {
-                            return self.show(mem, Object::cell(mem, r, cell));
-                        }
-                        at = mem.get(r).prototype.some();
-                    }
-                    String::new()
-                };
-                return format!("{}: {}", part(Name::NAME), part(Name::MESSAGE));
-            }
-            return "[object Object]".to_owned();
-        }
-        match v {
-            Value::UNDEFINED => "undefined",
-            Value::NULL => "null",
-            Value::TRUE => "true",
-            Value::FALSE => "false",
-            _ => panic!("{v:?} is no value of script"),
-        }
-        .to_owned()
-    }
-
-    fn truthy(&self, v: Value) -> bool {
-        match v {
-            Value::TRUE => true,
-            Value::FALSE | Value::UNDEFINED | Value::NULL => false,
-            v => {
-                if let Some(v) = v.as_number() {
-                    return v != 0.0 && !v.is_nan();
-                }
-                v.as_name() != Some(Name::EMPTY.0)
-            }
-        }
-    }
-
-    /// ECMAScript §7.1.4 ToNumber ( argument ) of a value that is no object.
-    fn number(&self, v: Value) -> f64 {
-        if let Some(v) = v.as_number() {
-            return v;
-        }
-        match v {
-            Value::UNDEFINED => f64::NAN,
-            Value::NULL | Value::FALSE => 0.0,
-            Value::TRUE => 1.0,
-            _ => panic!(
-                "ECMAScript §7.1.4 ToNumber of {v:?} is not built: StringToNumber, and ToPrimitive as a step machine"
-            ),
-        }
-    }
-
-    /// The operator on values that are not both int32s.
-    #[inline(never)]
-    fn math(&self, math: Math, a: Value, b: Value) -> Value {
-        if math == Math::Add && (a.as_name().is_some() || b.as_name().is_some()) {
-            panic!(
-                "ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator on texts is not built: a text record of the heap"
-            );
-        }
-        arithmetic(math, self.number(a), self.number(b))
-    }
-
-    /// ECMAScript §7.2.15 IsStrictlyEqual ( x, y ).
-    fn strict_equal(&self, a: Value, b: Value) -> bool {
-        match (a.as_number(), b.as_number()) {
-            (Some(a), Some(b)) => a == b,
-            _ => a == b,
-        }
-    }
-
-    #[inline(never)]
-    fn compare(&self, compare: Compare, a: Value, b: Value) -> bool {
-        let order = |a: Value, b: Value| {
-            if a.as_name().is_some() && b.as_name().is_some() {
-                panic!(
-                    "ECMAScript §7.2.13 IsLessThan of two texts is not built: compare their code units"
-                );
-            }
-            self.number(a).partial_cmp(&self.number(b))
+        let Some(r) = v.as_object().filter(|r| mem.get(*r).is(Class::Error)) else {
+            return self.text(v);
         };
-        match compare {
-            Compare::Less => order(a, b) == Some(Ordering::Less),
-            Compare::Greater => order(a, b) == Some(Ordering::Greater),
-            Compare::LessEqual => matches!(order(a, b), Some(Ordering::Less | Ordering::Equal)),
-            Compare::GreaterEqual => {
-                matches!(order(a, b), Some(Ordering::Greater | Ordering::Equal))
+        let part = |name| {
+            let mut at = Some(r);
+            while let Some(r) = at {
+                if let Some(cell) = self.own(mem, r, name) {
+                    return self.text(Object::cell(mem, r, cell));
+                }
+                at = mem.get(r).prototype.some();
             }
-            Compare::StrictEqual => self.strict_equal(a, b),
-            Compare::StrictNotEqual => !self.strict_equal(a, b),
-            Compare::Equal | Compare::NotEqual => {
-                let nullish = |v| v == Value::UNDEFINED || v == Value::NULL;
-                let equal = if nullish(a) || nullish(b) {
-                    nullish(a) && nullish(b)
-                } else if a.as_boolean().is_some() || b.as_boolean().is_some() {
-                    self.number(a) == self.number(b)
-                } else {
-                    self.strict_equal(a, b)
-                };
-                equal == (compare == Compare::Equal)
-            }
-        }
+            String::new()
+        };
+        format!("{}: {}", part(Name::NAME), part(Name::MESSAGE))
     }
 
-    fn type_of(&self, mem: &Mem, v: Value) -> Name {
-        if v.as_number().is_some() {
-            return Name::NUMBER;
-        }
-        if v.as_name().is_some() {
-            return Name::STRING;
-        }
-        match v {
-            Value::UNDEFINED => Name::UNDEFINED,
-            Value::TRUE | Value::FALSE => Name::BOOLEAN,
-            v => match v.as_object() {
-                Some(r) if mem.get(r).is_callable() => Name::FUNCTION,
-                _ => Name::OBJECT,
-            },
+    /// ECMAScript §7.1.17 ToString ( argument ) of a primitive. An object's own conversion runs the page's code, which only
+    /// a step machine can, so an object has one text here whatever it is.
+    fn text(&self, v: Value) -> String {
+        match operate::kind(v) {
+            Kind::Undefined => "undefined".to_owned(),
+            Kind::Null => "null".to_owned(),
+            Kind::Boolean(v) => v.to_string(),
+            Kind::Number(v) => number_text(v),
+            Kind::Text(name) => self.store.text(name).to_owned(),
+            Kind::Object(_) => "[object Object]".to_owned(),
+            Kind::Unknown(_) => "[unknown]".to_owned(),
         }
     }
 
@@ -482,9 +378,10 @@ impl<'s> Interpreter<'s> {
         &mut self,
         mem: &mut Mem,
         stack: &mut Stack,
-        realm: Ref<Realm>,
+        path: Ref<Path>,
         work: &mut Work,
     ) -> Rest {
+        let realm = mem.get(path).realm;
         self.seen.resize(self.store.site_count(), UNSEEN);
         let store = self.store;
         // Counted here and charged at the rest, so that the count stays in a register of the machine.
@@ -497,11 +394,9 @@ impl<'s> Interpreter<'s> {
             .expect("a frame says where it goes on") as usize;
 
         macro_rules! rest {
-            ($why:expr) => {{
-                frame[cell::PC as usize] = Value::int(pc as i32);
-                work.charge((begun - left) as u64);
-                return $why;
-            }};
+            ($why:expr) => {
+                break Ok($why)
+            };
         }
         // Goes on in the frame that runs now, at the place it says.
         macro_rules! resume {
@@ -551,6 +446,25 @@ impl<'s> Interpreter<'s> {
                 frame[$reg as usize]
             };
         }
+        // The answer to a question, or a rest at this instruction for the driver to give one.
+        macro_rules! answer {
+            ($question:expr) => {{
+                let question = $question;
+                match ask(mem, path, question) {
+                    Some(yes) => yes,
+                    None => break Err(question),
+                }
+            }};
+        }
+        macro_rules! equal {
+            ($a:expr, $b:expr) => {{
+                let (a, b) = ($a, $b);
+                match (as_unknown(a), as_unknown(b)) {
+                    (None, None) => operate::strictly_equal(a, b),
+                    _ => answer!(Question::Compare(Compare::StrictEqual, a, b)),
+                }
+            }};
+        }
         // After an instruction that made records.
         macro_rules! made {
             () => {
@@ -560,7 +474,8 @@ impl<'s> Interpreter<'s> {
             };
         }
 
-        loop {
+        // Why it rests, or the question it rests at.
+        let why = loop {
             if left <= 0 {
                 rest!(Rest::Quantum);
             }
@@ -578,7 +493,7 @@ impl<'s> Interpreter<'s> {
                         Some(v) => Value::int(v),
                         None => match (a.as_number(), b.as_number()) {
                             (Some(a), Some(b)) => Value::number(a + b),
-                            _ => self.math(Math::Add, a, b),
+                            _ => apply(mem, Math::Add, a, b),
                         },
                     };
                 }
@@ -588,7 +503,7 @@ impl<'s> Interpreter<'s> {
                         Some(v) => Value::int(v),
                         None => match (a.as_number(), b.as_number()) {
                             (Some(a), Some(b)) => Value::number(a - b),
-                            _ => self.math(Math::Sub, a, b),
+                            _ => apply(mem, Math::Sub, a, b),
                         },
                     };
                 }
@@ -596,7 +511,7 @@ impl<'s> Interpreter<'s> {
                     let (a, b) = (at!(a), at!(b));
                     at!(to) = match (a.as_number(), b.as_number()) {
                         (Some(a), Some(b)) => Value::number(a * b),
-                        _ => self.math(Math::Mul, a, b),
+                        _ => apply(mem, Math::Mul, a, b),
                     };
                 }
                 Op::Math { math, to, a, b } => {
@@ -605,21 +520,21 @@ impl<'s> Interpreter<'s> {
                         (Some((a, b)), Math::And) => Value::int(a & b),
                         (Some((a, b)), Math::Or) => Value::int(a | b),
                         (Some((a, b)), Math::Xor) => Value::int(a ^ b),
-                        _ => self.math(math, a, b),
+                        _ => apply(mem, math, a, b),
                     };
                 }
                 Op::AddInt { to, a, value } => {
                     let a = at!(a);
                     at!(to) = match a.as_int().and_then(|a| a.checked_add(value)) {
                         Some(v) => Value::int(v),
-                        None => self.math(Math::Add, a, Value::int(value)),
+                        None => apply(mem, Math::Add, a, Value::int(value)),
                     };
                 }
                 Op::SubInt { to, a, value } => {
                     let a = at!(a);
                     at!(to) = match a.as_int().and_then(|a| a.checked_sub(value)) {
                         Some(v) => Value::int(v),
-                        None => self.math(Math::Sub, a, Value::int(value)),
+                        None => apply(mem, Math::Sub, a, Value::int(value)),
                     };
                 }
                 Op::MathInt { math, to, a, value } => {
@@ -630,45 +545,53 @@ impl<'s> Interpreter<'s> {
                         (Some(a), Math::Shr) if a >= 0 => Value::int(a.wrapping_shr(value as u32)),
                         (Some(a), Math::Sar) => Value::int(a.wrapping_shr(value as u32)),
                         (Some(a), Math::Shl) => Value::int(a.wrapping_shl(value as u32)),
-                        _ => self.math(math, a, Value::int(value)),
+                        _ => apply(mem, math, a, Value::int(value)),
                     };
                 }
                 Op::Compare { compare, to, a, b } => {
-                    at!(to) = Value::boolean(self.compare(compare, at!(a), at!(b)));
+                    at!(to) = unknown::operate(mem, [at!(a), at!(b)], |_, [a, b]| {
+                        Value::boolean(operate::compare(compare, a, b))
+                    });
                 }
-                Op::Not { to, a } => at!(to) = Value::boolean(!self.truthy(at!(a))),
-                Op::Negate { to, a } => at!(to) = Value::number(-self.number(at!(a))),
+                Op::Not { to, a } => {
+                    at!(to) = unknown::operate(mem, [at!(a)], |_, [a]| {
+                        Value::boolean(!operate::truthy(a))
+                    });
+                }
+                Op::Negate { to, a } => {
+                    // §13.5.5 Unary - Operator: 0 becomes -0, which a product keeps and a difference from 0 loses.
+                    at!(to) = apply(mem, Math::Mul, at!(a), Value::int(-1));
+                }
                 Op::ToNumber { to, a } => {
                     let a = at!(a);
-                    at!(to) = if a.as_number().is_some() {
-                        a
-                    } else {
-                        Value::number(self.number(a))
+                    at!(to) = match a.as_number() {
+                        Some(_) => a,
+                        None => unknown::operate(mem, [a], |_, [a]| operate::numeric(a)),
                     };
                 }
-                Op::BitNot { to, a } => at!(to) = Value::int(!ints(self.number(at!(a)))),
-                Op::TypeOf { to, a } => at!(to) = Value::name(self.type_of(mem, at!(a)).0),
+                Op::BitNot { to, a } => at!(to) = apply(mem, Math::Xor, at!(a), Value::int(-1)),
+                Op::TypeOf { to, a } => {
+                    at!(to) = unknown::operate(mem, [at!(a)], |mem, [a]| operate::type_of(mem, a));
+                }
 
                 Op::Jump { at } => pc = at as usize,
                 Op::JumpTrue { a, at } => {
                     let a = at!(a);
-                    jump!(
-                        a == Value::TRUE || (a != Value::FALSE && self.truthy(a)),
-                        at
-                    );
+                    let truthy =
+                        a == Value::TRUE || a != Value::FALSE && answer!(Question::Truth(a));
+                    jump!(truthy, at);
                 }
                 Op::JumpFalse { a, at } => {
                     let a = at!(a);
-                    jump!(
-                        a == Value::FALSE || (a != Value::TRUE && !self.truthy(a)),
-                        at
-                    );
+                    let truthy =
+                        a == Value::TRUE || a != Value::FALSE && answer!(Question::Truth(a));
+                    jump!(!truthy, at);
                 }
                 Op::JumpLess { a, b, at } => {
                     let (a, b) = (at!(a), at!(b));
                     let less = match Value::ints(a, b) {
                         Some((a, b)) => a < b,
-                        None => self.compare(Compare::Less, a, b),
+                        None => answer!(Question::Compare(Compare::Less, a, b)),
                     };
                     jump!(less, at);
                 }
@@ -676,22 +599,33 @@ impl<'s> Interpreter<'s> {
                     let (a, b) = (at!(a), at!(b));
                     let less = match Value::ints(a, b) {
                         Some((a, b)) => a < b,
-                        None => self.compare(Compare::Less, a, b),
+                        None => answer!(Question::Compare(Compare::Less, a, b)),
                     };
                     jump!(!less, at);
                 }
-                Op::JumpStrictEqual { a, b, at } => jump!(self.strict_equal(at!(a), at!(b)), at),
+                Op::JumpStrictEqual { a, b, at } => {
+                    let equal = equal!(at!(a), at!(b));
+                    jump!(equal, at);
+                }
                 Op::JumpNotStrictEqual { a, b, at } => {
-                    jump!(!self.strict_equal(at!(a), at!(b)), at)
+                    let equal = equal!(at!(a), at!(b));
+                    jump!(!equal, at);
                 }
                 Op::JumpNullish { a, at } => {
-                    jump!(at!(a) == Value::UNDEFINED || at!(a) == Value::NULL, at)
+                    let a = at!(a);
+                    let nullish = match as_unknown(a) {
+                        None => a == Value::UNDEFINED || a == Value::NULL,
+                        Some(_) => answer!(Question::Nullish(a)),
+                    };
+                    jump!(nullish, at);
                 }
                 Op::JumpIf { compare, a, b, at } => {
-                    jump!(self.compare(compare, at!(a), at!(b)), at)
+                    let yes = answer!(Question::Compare(compare, at!(a), at!(b)));
+                    jump!(yes, at);
                 }
                 Op::JumpUnless { compare, a, b, at } => {
-                    jump!(!self.compare(compare, at!(a), at!(b)), at)
+                    let yes = answer!(Question::Compare(compare, at!(a), at!(b)));
+                    jump!(!yes, at);
                 }
 
                 Op::Initialized { a, name } => {
@@ -829,6 +763,10 @@ impl<'s> Interpreter<'s> {
                         at!(to) = self
                             .get(mem, realm, r, name, slot as u32)
                             .unwrap_or(Value::UNDEFINED);
+                        made!();
+                    } else if as_unknown(from).is_some() {
+                        let name = code.sites[site as usize].name;
+                        at!(to) = self.get_of_unknown(mem, realm, from, name, slot as u32);
                         made!();
                     } else {
                         let name = store.text(code.sites[site as usize].name);
@@ -1070,7 +1008,41 @@ impl<'s> Interpreter<'s> {
                 }
                 Op::Throw { a } => throw!(at!(a)),
             }
-        }
+        };
+        let why = why.unwrap_or_else(|question| {
+            // The instruction runs again, and is charged then.
+            pc -= 1;
+            left += 1;
+            Rest::Fork {
+                code: running(mem, frame),
+                at: pc as u32,
+                likely: question.likely(mem),
+            }
+        });
+        frame[cell::PC as usize] = Value::int(pc as i32);
+        work.charge((begun - left) as u64);
+        why
+    }
+
+    /// A property of an unknown: another unknown, whose example is the example's property. The page's own run would throw
+    /// where the example is undefined or null, which is a question of its own.
+    ///
+    /// Residual: that question is not asked, so no world shows the throw. The diff that builds the solver's domains asks
+    /// it here as `Question::Nullish`; until then a `catch` behind such a read is never seen to run.
+    fn get_of_unknown(
+        &mut self,
+        mem: &mut Mem,
+        realm: Ref<Realm>,
+        from: Value,
+        name: Name,
+        site: u32,
+    ) -> Value {
+        let object = unknown::example(mem, from).and_then(|v| v.as_object());
+        let found = object.and_then(|r| self.get(mem, realm, r, name, site));
+        let example = found
+            .filter(|v| as_unknown(*v).is_none())
+            .unwrap_or(Value::HOLE);
+        unknown::operate(mem, [from], |_, _| example)
     }
 
     #[cold]
@@ -1085,6 +1057,12 @@ impl<'s> Interpreter<'s> {
             &format!("Cannot access '{name}' before initialization"),
         )
     }
+}
+
+/// The operator on values that are not both the numbers its fast form takes.
+#[inline(never)]
+fn apply(mem: &mut Mem, math: Math, a: Value, b: Value) -> Value {
+    unknown::operate(mem, [a, b], |_, [a, b]| operate::math(math, a, b))
 }
 
 /// The number of the running function's code.

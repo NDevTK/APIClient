@@ -368,6 +368,11 @@ impl Mem {
         (head as u8, head >> 8)
     }
 
+    /// Bytes of units in use, without the spare ones of this thread.
+    pub(crate) fn held(&self) -> usize {
+        self.heap.held() - self.units.spare() * UNIT
+    }
+
     /// Lets go of the table and everything the last trace knew, for a root that takes it over.
     pub(crate) fn hand_over(&mut self) -> Table {
         self.forget();

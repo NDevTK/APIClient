@@ -545,7 +545,7 @@ impl Compiler<'_> {
                 for _ in inner.environments..self.environments {
                     self.ops.push(Op::PopEnvironment);
                 }
-                self.reach(Task::Jump(Op::Jump { at }));
+                self.plan(&[Task::Jump(Op::Jump { at })]);
             }
             Node::Try {
                 body,
