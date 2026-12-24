@@ -1,9 +1,10 @@
 //! Runs each script given and writes the processor time it took: this engine's half of js/bench/compare.mjs.
 
+use renderer_compile::compiler;
 use renderer_heap::World;
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
-use renderer_js::{compiler, finish, heap};
+use renderer_js::{finish, heap};
 
 /// Milliseconds of processor time of this process, from the kernel's own count.
 fn processor() -> f64 {

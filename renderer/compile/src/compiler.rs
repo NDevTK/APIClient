@@ -2,11 +2,13 @@
 //! goals. Every binding has a cell of the frame, unless a function inside its scope uses it: then it has one of an
 //! environment, which the scope's entry makes.
 
-use crate::code::{Code, Compare, Handler, Literal, Math, Op, Reg, Site, cell};
 use crate::lexer::SyntaxError;
 use crate::parser::{At, Declared, List, Logical, Node, Parser, Script, UNBOUND, Unary};
-use crate::store::{Name, Store};
+use renderer_base::Text;
+use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Reg, Site, cell};
+use renderer_content::store::{Name, Store};
 use renderer_heap::{FRAME, Value};
+use std::sync::Arc;
 
 /// A place in the code whose number is known once it is reached.
 type Label = u32;
@@ -100,7 +102,11 @@ struct Compiler<'a> {
 
 /// Compiles a script and puts its functions into the store. Returns the number of its top level.
 pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
-    let script = Parser::new(store, source)?.parse()?;
+    let source = Arc::new(Text::from(source));
+    let script = match &*source {
+        Text::Latin1(_) => Parser::<u8>::new(store, source)?.parse()?,
+        Text::Units(_) => Parser::<u16>::new(store, source)?.parse()?,
+    };
     let first_code = store.code_numbers(script.functions.len() as u32);
     let mut sizes = vec![0; script.scopes.len()];
     let mut homes = vec![None; script.bindings.len()];
@@ -110,10 +116,10 @@ pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
         if binding.captured || (binding.scope == 0 && binding.declared != Declared::This) {
             let size: &mut u8 = &mut sizes[binding.scope as usize];
             if *size as usize == ENVIRONMENT {
-                return Err(SyntaxError {
-                    at: binding.ready,
-                    reason: "a scope with more bindings used by inner functions than one environment holds: split it",
-                });
+                return Err(SyntaxError::new(
+                    binding.ready,
+                    "a scope with more bindings used by inner functions than one environment holds: split it",
+                ));
             }
             homes[i] = Some(Home::Environment(*size));
             *size += 1;
@@ -146,7 +152,7 @@ pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
         };
         let code = compiler
             .run()
-            .map_err(|reason| SyntaxError { at: 0, reason })?;
+            .map_err(|reason| SyntaxError::new(0, reason))?;
         store.put_code(first_code + function, code);
     }
     Ok(first_code)

@@ -19,13 +19,14 @@
 #include <unistd.h>
 
 #include "check.h"
+#include "core/fonts/font_platform.h"
 #include "engine_process.h"
 #include "qjs_abi.h"
 #include "solver/engine.h"
 
 /* Where the zone places the channel (host/sandbox's CHANNEL_FD). */
 #define CHANNEL_FD 3
-#define ACEP_VERSION 26
+#define ACEP_VERSION 27
 /* A payload's leading fields: the magic, the version and the kind byte. */
 #define ACEP_HEAD 7
 /* A frame's length prefix and its payload's leading fields. */
@@ -52,8 +53,9 @@ enum {
     K_PERSON_FRAGMENT, K_WATCH_PROOF,
     K_PERSON_GATHERED_WAITING, K_PARK_ROOM, K_PERSON_COMMAND, K_SEAT_HISTORY_ENTRY, K_SET_SEEN, K_PAINT_AHEAD,
     K_SET_READERS,
+    K_FONT_ANSWER, K_FONT_FILE,
     K_READY = 0x81, K_ANSWER_I32, K_ANSWER_BYTES, K_ANSWER_UNIT, K_OUTPUT, K_SPILL_WRITE, K_SPILL_READ,
-    K_SPILL_DROP, K_PICTURE,
+    K_SPILL_DROP, K_PICTURE, K_FONT_ASK, K_FONT_READ,
 };
 
 static void put_u64(uint8_t *p, uint64_t v)
@@ -225,6 +227,34 @@ static void acep_spill_drop(uint64_t key, size_t len)
 }
 
 static const EngineSpillStore ACEP_SPILL = { acep_spill_write, acep_spill_read, acep_spill_drop };
+
+/* The machine's fonts (core/fonts/font_platform.h), the zone's as the disk tier is: `n` bytes sent as a request of `kind`, and the
+   `len` bytes of its answer, of `answer`, read into `to`. */
+static void font_request(uint8_t kind, const uint8_t *b, size_t n, uint8_t answer, uint8_t *to, size_t len)
+{
+    uint8_t h[FRAME_HEAD + 8], a[FRAME_HEAD], l[8];
+    struct iovec v[2] = { { h, sizeof h }, { (void *)b, n } };
+
+    put_head(h, ACEP_HEAD + 8 + n, kind);
+    put_u64(h + FRAME_HEAD, n);
+    write_all(v, 2);
+    CHECK(storage_head(a, answer) == ACEP_HEAD + 8 + len, "the zone answered for the machine's fonts at another length");
+    read_exact(l, 8, 0);
+    CHECK(get_u64(l) == len, "the zone's answer for the machine's fonts is not the length its frame is");
+    read_exact(to, len, 0);
+}
+
+static void acep_font_ask(const uint8_t *question, size_t n, uint8_t reply[FONT_REPLY_BYTES])
+{
+    font_request(K_FONT_ASK, question, n, K_FONT_ANSWER, reply, FONT_REPLY_BYTES);
+}
+
+static void acep_font_read(const uint8_t key[FONT_KEY_BYTES], uint8_t *to, size_t len)
+{
+    font_request(K_FONT_READ, key, FONT_KEY_BYTES, K_FONT_FILE, to, len);
+}
+
+static const FontPlatformStore ACEP_FONTS = { acep_font_ask, acep_font_read };
 
 /* One answer: the kind's fixed fields, then `bn` bytes, after every byte this process wrote to its streams. */
 static void answer(uint8_t kind, const uint8_t *fields, size_t fn, const char *bytes, size_t bn)
@@ -550,6 +580,7 @@ int engine_process_main(void)
     take_room(&c);
     call_end(&c);
     engine_set_spill_store(&ACEP_SPILL);
+    font_platform_set_store(&ACEP_FONTS);
     output_install();
     answer(K_READY, NULL, 0, NULL, 0);
     while (call_read(&c, &kind)) {

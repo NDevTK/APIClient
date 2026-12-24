@@ -1,0 +1,7 @@
+<!doctype html><body><script>
+var open = indexedDB.open('drafts', 1);
+open.onupgradeneeded = function () { open.result.createObjectStore('item', { keyPath: 'id' }); };
+open.onsuccess = function () {
+  open.result.transaction('item', 'readwrite').objectStore('item').put({ id: 'last', body: decodeURIComponent(location.hash.slice(1)) });
+};
+</script>

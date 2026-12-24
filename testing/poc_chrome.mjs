@@ -231,21 +231,29 @@ class Devtools {
   }
 
   // Watches the network log of the pages `session`'s opens, from their first request. The answer finds a request by
-  // `method` that carries the witness, other than the navigation to `opened` itself.
+  // `method` that carries the witness. A navigation to `opened` itself is the attacker's own, or a reload of it, unless the
+  // page asked for that address: Chrome says who asked for a navigation, and why, before it sends one.
   async watchRequests(session) {
     await this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true });
     const ready = async (id) => {
       await this.send('Network.enable', {}, id);
+      await this.send('Page.enable', {}, id).catch(() => {});   // a worker has none
       await this.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, id);
       await this.send('Runtime.runIfWaitingForDebugger', {}, id);
     };
     this.onEvent = (e) => { if (e.method === 'Target.attachedToTarget') ready(e.params.sessionId).catch(() => {}); };
     return (method, opened) => {
       const plain = (u) => { try { return decodeURIComponent(u); } catch { return u; } };
+      const own = (e) => e.params.type === 'Document' && !e.params.redirectResponse &&
+        new URL(e.params.request.url).href.split('#')[0] === new URL(opened).href.split('#')[0] &&
+        plain(e.params.request.urlFragment ?? '') === plain(new URL(opened).hash);
+      // The opening's own reason is `other`.
+      const asked = (e) => /^(scriptInitiated|anchorClick|formSubmissionGet|formSubmissionPost)$/.test(
+        this.events.slice(0, this.events.indexOf(e)).findLast((a) => a.method === 'Page.frameRequestedNavigation' &&
+          a.sessionId === e.sessionId && a.params.url.split('#')[0] === e.params.request.url.split('#')[0])?.params.reason);
       const hit = this.events.find((e) => e.method === 'Network.requestWillBeSent' && e.params.request.method === method &&
         (plain(e.params.request.url + (e.params.request.urlFragment ?? '')) + (e.params.request.postData ?? '')).includes(WITNESS) &&
-        !(e.params.type === 'Document' && !e.params.redirectResponse && new URL(e.params.request.url).href.split('#')[0] === new URL(opened).href.split('#')[0] &&
-          plain(e.params.request.urlFragment ?? '') === plain(new URL(opened).hash)));
+        !(own(e) && !asked(e)));
       return hit && { url: hit.params.request.url };
     };
   }

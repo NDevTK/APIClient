@@ -3,10 +3,10 @@
 //! says what it came from; a question whose answer the path has not fixed is asked of the driver, which runs a world for
 //! each answer.
 
-use crate::code::Compare;
 use crate::object::{Realm, tag};
 use crate::operate;
 use crate::store::Name;
+use renderer_content::code::Compare;
 use renderer_heap::{Mem, Ref, Value, record};
 
 record! {

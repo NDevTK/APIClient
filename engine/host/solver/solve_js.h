@@ -88,16 +88,11 @@ typedef void (*SolveJsEmit)(void *user, const char *breakout);
    the others left in place — and leaving them in place changes nothing, because an alphanumeric run is an
    IdentifierName in source and an ordinary character everywhere else. solve_html.c must rename them only
    because its `locate` walks a tree and returns the FIRST match. */
-/* `d` IS THE OTHER HALF OF THE SOLVE, and for nearly every state it does not CHOOSE between spellings — a
-   §12.9.4 SingleStringCharacters hole is left by exactly one code point. (Two states do have two, and the
-   pair is not a choice this constraint makes either: where §12 hands the boundary question to the SYNTACTIC
-   grammar — `if (a)` and `f()` end in the same `)` and take opposite answers — BOTH spellings are emitted as
-   two candidates of one search and firing picks, which is §@S's own rule. The constraint still gates each.)
-   So for a single-spelling state the constraint does not pick an escape, it DECIDES WHETHER THE ONE ESCAPE
-   EXISTS AT ALL: the special-query percent-encode set
-   (URL §1.3 "Percent-encoded bytes") holds U+0027 APOSTROPHE, so `';W//` is unsatisfiable through
-   `location.search` and emitting it spends a whole document re-run to arrive as `%27`. Zero is then the
-   honest answer and the search is parked, exactly as it is for §13.2.5.5 PLAINTEXT. */
+/* `d` states which bytes the source delivers and which quotes the page escapes; a spelling holding a byte that does not arrive
+   is not emitted, so zero is an answer: `'` through `location.search` arrives as `%27`, and the search is parked.
+   A hole has up to three spellings, read off its place in the program (solve_js.c's construct): the witness in the expression
+   or statement the hole stands in; the witness as a statement of the program, every open bracket closed before it and opened
+   again after; and, where the page's program is none anyway, the brackets closed and the rest of the line in a comment. */
 int solve_js_breakouts(const char *output, const SolveDelivered *d, SolveJsEmit emit, void *user);
 
 /* IS THE HOLE AT `at` AN EXECUTABLE POSITION? — §@S's CONTEXT-ESCAPED fitness rung, which is the SAME scan

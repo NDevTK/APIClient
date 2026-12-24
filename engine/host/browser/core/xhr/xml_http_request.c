@@ -2755,7 +2755,7 @@ static void js_xhr_send_visit(JSContext *ctx, void *st, JSStepVisit *v)
    component's own. */
 static bool xhr_body_is_interface_arm(JSValueConst v)
 {
-    if (!JS_IsObject(v)) return false;
+    if (!JS_IsObject(v) || JS_IsConcolic(v)) return false;
     if (blob_is(v)) return true;                                       /* Blob (and File, which is one) */
     if (JS_IsArrayBuffer(v) || JS_GetTypedArrayType(v) >= 0 || JS_IsDataView(v)) return true;  /* BufferSource */
     if (form_data_is(v)) return true;
@@ -2876,7 +2876,8 @@ static int js_xhr_send_step_1(JSContext *ctx, JSStepHdr *hdr, void *st, int argc
             d->request_body_is_shape = (body_state_content(&b, &bbytes, &blen) == BODY_SHAPE);
             d->request_body_class = (uint8_t)fetch_body_class_of(&b, false);
             xhr_set(ctx, hdr->this_val, d, &d->request_body,
-                    JS_IsArrayBuffer(s->body) || JS_GetTypedArrayType(s->body) >= 0 || JS_IsDataView(s->body)
+                    !JS_IsConcolic(s->body) &&
+                            (JS_IsArrayBuffer(s->body) || JS_GetTypedArrayType(s->body) >= 0 || JS_IsDataView(s->body))
                         ? JS_NewArrayBufferOfSource(ctx, s->body)
                         : JS_NewArrayBufferCopy(ctx, (const uint8_t *)(bbytes ? bbytes : ""), blen));
             CHECK(!JS_IsException(d->request_body), "XMLHttpRequest: OOM holding a request body's bytes");

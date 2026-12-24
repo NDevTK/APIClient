@@ -1,0 +1,7 @@
+<!doctype html><body><script>
+var q = new URLSearchParams(location.hash.slice(1)), own = { home: { show() {} } };
+if (q.has('k')) window[q.get('k')](q.get('v'));
+if (q.has('a')) window[q.get('a')][q.get('b')](q.get('v'));
+if (q.has('o')) own[q.get('o')][q.get('b')](q.get('v'));
+if (q.has('t')) own[q.get('t')][q.get('b')](q.get('v'))();
+</script>

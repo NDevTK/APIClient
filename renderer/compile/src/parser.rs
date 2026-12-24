@@ -3,10 +3,13 @@
 //! goals. It also finds which binding each identifier names (§9.1.2.1 GetIdentifierReference, answered before the code
 //! runs), and which bindings a function inside their scope uses.
 
-use crate::code::{Compare, Math};
-use crate::lexer::{Lexer, SyntaxError, Token, mark};
-use crate::store::{Name, Store};
+use crate::lexer::{Lexer, SyntaxError, Token, Unit, mark};
+use renderer_base::{Text, Work};
+use renderer_content::code::{Compare, Math};
+use renderer_content::store::{Name, Store};
 use std::collections::{HashMap, HashSet};
+use std::ops::Deref;
+use std::sync::Arc;
 
 /// The number of a node. Node 0 is `Node::Nothing`.
 pub type At = u32;
@@ -391,8 +394,34 @@ struct Words {
     unbuilt: [Name; 17],
 }
 
-pub struct Parser<'a> {
-    lexer: Lexer<'a>,
+/// The lexer of a parser that does not rest yet: a token is read whole.
+struct Whole<'a, U> {
+    store: &'a Store,
+    lexer: Lexer<U>,
+}
+
+impl<U: Unit> Whole<'_, U> {
+    fn read(&mut self) -> Step {
+        while !self.lexer.read(self.store, &mut Work::new(u32::MAX))? {}
+        Ok(())
+    }
+
+    fn advance(&mut self) -> Step {
+        self.lexer.advance();
+        self.read()
+    }
+}
+
+impl<U> Deref for Whole<'_, U> {
+    type Target = Lexer<U>;
+
+    fn deref(&self) -> &Lexer<U> {
+        &self.lexer
+    }
+}
+
+pub struct Parser<'a, U> {
+    lexer: Whole<'a, U>,
     words: Words,
     script: Script,
     goals: Vec<Goal>,
@@ -404,8 +433,8 @@ pub struct Parser<'a> {
 
 type Step = Result<(), SyntaxError>;
 
-impl<'a> Parser<'a> {
-    pub fn new(store: &'a Store, source: &'a str) -> Result<Parser<'a>, SyntaxError> {
+impl<'a, U: Unit> Parser<'a, U> {
+    pub fn new(store: &'a Store, source: Arc<Text>) -> Result<Parser<'a, U>, SyntaxError> {
         let w = |text| store.name(text);
         let words = Words {
             function: w("function"),
@@ -474,7 +503,10 @@ impl<'a> Parser<'a> {
             globals: Vec::new(),
         };
         let mut parser = Parser {
-            lexer: Lexer::new(store, source)?,
+            lexer: Whole {
+                store,
+                lexer: Lexer::new(source, false),
+            },
             words,
             script,
             goals: vec![Goal::Statements {
@@ -486,6 +518,7 @@ impl<'a> Parser<'a> {
             scope: 0,
             met: Vec::new(),
         };
+        parser.lexer.read()?;
         parser.declare(Name::THIS, Declared::This, 0);
         Ok(parser)
     }
@@ -507,10 +540,7 @@ impl<'a> Parser<'a> {
     }
 
     fn error<T>(&self, reason: &'static str) -> Result<T, SyntaxError> {
-        Err(SyntaxError {
-            at: self.lexer.start,
-            reason,
-        })
+        Err(SyntaxError::new(self.lexer.start, reason))
     }
 
     fn is(&self, text: &str) -> bool {
@@ -674,10 +704,10 @@ impl<'a> Parser<'a> {
                 .insert((binding.scope, binding.name), i as u32)
                 .is_some();
             if twice || (binding.scope == 0 && script.globals.contains(&binding.name)) {
-                return Err(SyntaxError {
-                    at: binding.ready,
-                    reason: "Identifier has already been declared",
-                });
+                return Err(SyntaxError::new(
+                    binding.ready,
+                    "Identifier has already been declared",
+                ));
             }
         }
         for &(at, scope, position) in &self.met {

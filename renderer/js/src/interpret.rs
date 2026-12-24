@@ -1,12 +1,12 @@
 //! The interpreter. It keeps nothing between two instructions but the frame: a rest writes where the function goes on
 //! into it, and any world of the instance can be run from there, by any thread.
 
-use crate::code::{Code, Compare, Math, Op, Reg, cell};
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
 use crate::operate::{self, Kind};
 use crate::store::{ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE};
 use crate::unknown::{self, Path, Question, as_unknown, ask};
 use renderer_base::Work;
+use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 use std::cmp::Ordering;
 
@@ -339,7 +339,10 @@ impl<'s> Interpreter<'s> {
     /// otherwise as `text`.
     fn show(&self, mem: &Mem, v: Value) -> String {
         if let Some(r) = as_unknown(v) {
-            let source = mem.get(r).source().map_or("", |name| self.store.text(name));
+            let source = mem
+                .get(r)
+                .source()
+                .map_or(String::new(), |name| self.store.text(name).to_string());
             let example = unknown::example(mem, v).map_or(String::new(), |v| self.text(v));
             return format!("unknown({source}) {example}").trim_end().to_owned();
         }
@@ -367,7 +370,7 @@ impl<'s> Interpreter<'s> {
             Kind::Null => "null".to_owned(),
             Kind::Boolean(v) => v.to_string(),
             Kind::Number(v) => number_text(v),
-            Kind::Text(name) => self.store.text(name).to_owned(),
+            Kind::Text(name) => self.store.text(name).to_string(),
             Kind::Object(_) => "[object Object]".to_owned(),
             Kind::Unknown(_) => "[unknown]".to_owned(),
         }

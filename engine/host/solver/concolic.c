@@ -1250,7 +1250,7 @@ static char *regexp_value_name(JSContext *ctx, JSValueConst v)
    taking an arm its example contradicts with no fork, on a key naming an `ob@` or `ar@` operand. */
 static void derived_operand_name(JSContext *ctx, JSValueConst v, char **ident, char **shape)
 {
-    char *vn = JS_IsRegExp(v) ? regexp_value_name(ctx, v) : NULL;
+    char *vn = !concolic_is(v) && JS_IsRegExp(v) ? regexp_value_name(ctx, v) : NULL;
 
     if (vn) {
         const char *f[1] = { vn };
@@ -10361,6 +10361,18 @@ JSValue concolic_split(JSContext *ctx, JSValueConst s, char sep)
     r = concolic_string_method(ctx, s, "split", 1, (JSValueConst *)&sv, ex);
     JS_FreeValue(ctx, sv);
     return r;
+}
+
+JSValue concolic_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example)
+{
+    const bool whole = to == UINT32_MAX;
+    JSValue args[2] = { JS_NewUint32(ctx, from), JS_NewUint32(ctx, to) };
+
+    DCHECK(concolic_is(s) && from <= to, "a slice was minted over an operand that is not unknown, or ends before it starts");
+    DCHECK(JS_IsString(example) == (concolic_example_present(s) != 0), "a slice's example and its operand's do not stand "
+                                                                       "together");
+    if (JS_IsString(example) && concolic_example_state(s) == CONCOLIC_EX_DETERMINED) return example;
+    return concolic_string_method(ctx, s, "slice", whole ? 1 : 2, (JSValueConst *)args, example);
 }
 
 JSValue concolic_strict_equal(JSContext *ctx, JSValueConst a, JSValueConst b) {

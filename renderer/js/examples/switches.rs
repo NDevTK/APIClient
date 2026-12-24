@@ -2,10 +2,11 @@
 //! instructions at a time, and the time for an instruction is compared with that of one world run in one go.
 
 use renderer_base::Work;
+use renderer_compile::compiler;
 use renderer_heap::World;
+use renderer_js::heap;
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
-use renderer_js::{compiler, heap};
 use std::collections::VecDeque;
 
 fn processor() -> f64 {

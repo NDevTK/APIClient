@@ -99,6 +99,20 @@ pub(crate) fn read_receiving(
     buf: &mut [u8],
     inbox: &mut Inbox,
 ) -> std::io::Result<usize> {
+    let (n, truncated) = read_attached(chan, buf, inbox)?;
+    assert!(
+        !truncated,
+        "the zone's channel delivered more descriptors at once than one frame carries"
+    );
+    Ok(n)
+}
+
+/// One read into `buf` with the descriptors beside it into `inbox`, and whether there were more than a read takes.
+pub(crate) fn read_attached(
+    chan: &UnixStream,
+    buf: &mut [u8],
+    inbox: &mut Inbox,
+) -> std::io::Result<(usize, bool)> {
     // SAFETY: CMSG_SPACE is a pure size computation.
     let space =
         unsafe { libc::CMSG_SPACE((MAX_FDS * std::mem::size_of::<RawFd>()) as u32) } as usize;
@@ -144,11 +158,13 @@ pub(crate) fn read_receiving(
             c = libc::CMSG_NXTHDR(&msg, c);
         }
     }
-    assert!(
-        msg.msg_flags & libc::MSG_CTRUNC == 0,
-        "the zone's channel delivered more descriptors at once than one frame carries"
-    );
-    Ok(n)
+    Ok((n, msg.msg_flags & libc::MSG_CTRUNC != 0))
+}
+
+/// The oldest descriptor that arrived.
+#[cfg(target_os = "linux")]
+pub(crate) fn take_any(inbox: &mut Inbox) -> Option<OwnedFd> {
+    inbox.0.pop_front()
 }
 
 /// The socket a frame named, non-blocking (O_NONBLOCK through fcntl(2), which the network role's policy allows,

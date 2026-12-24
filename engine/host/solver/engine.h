@@ -1081,7 +1081,8 @@ void engine_perform_route_owed(struct Flow *f, char *const *log, const int64_t *
 void engine_join_route_owed(struct Flow *f, const Journal *route);
 /* Writes where the page's own run stands (flow.h's flow_page_run) as one JSON object at the end of `b`: how many paths are
    of it; what the furthest is doing (waiting for an answer, compiling, running, or rebuilding, which runs its path again up
-   to where it stood) and whether the cold tier holds it; its work, the requests it made and the person's acts it took
+   to where it stood), or was when it was stored, and whether the cold tier holds it, as the session's close leaves every path;
+   its work, the requests it made and the person's acts it took
    again, out of those it was given; the request or operation it waits for; what its class was served, an open step's work
    left out; where none stands, why the last one left; and the uncaught errors the page's own run reported. */
 void engine_page_run_json(JsonBuf *b);

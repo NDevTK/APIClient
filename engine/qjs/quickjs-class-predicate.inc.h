@@ -14,7 +14,7 @@ bool JS_IsFunction(JSContext *ctx, JSValueConst val)
     }
 }
 
-bool JS_IsAsyncFunction(JSValueConst val)
+bool (JS_IsAsyncFunction)(JSValueConst val)
 {
     return JS_CLASS_ASYNC_FUNCTION == JS_GetClassID(val);
 }
@@ -51,42 +51,42 @@ bool JS_SetConstructorBit(JSContext *ctx, JSValueConst func_obj, bool val)
     return true;
 }
 
-bool JS_IsRegExp(JSValueConst val)
+bool (JS_IsRegExp)(JSValueConst val)
 {
     return JS_CLASS_REGEXP == JS_GetClassID(val);
 }
 
-bool JS_IsMap(JSValueConst val)
+bool (JS_IsMap)(JSValueConst val)
 {
     return JS_CLASS_MAP == JS_GetClassID(val);
 }
 
-bool JS_IsSet(JSValueConst val)
+bool (JS_IsSet)(JSValueConst val)
 {
     return JS_CLASS_SET == JS_GetClassID(val);
 }
 
-bool JS_IsWeakRef(JSValueConst val)
+bool (JS_IsWeakRef)(JSValueConst val)
 {
     return JS_CLASS_WEAK_REF == JS_GetClassID(val);
 }
 
-bool JS_IsWeakSet(JSValueConst val)
+bool (JS_IsWeakSet)(JSValueConst val)
 {
     return JS_CLASS_WEAKSET == JS_GetClassID(val);
 }
 
-bool JS_IsWeakMap(JSValueConst val)
+bool (JS_IsWeakMap)(JSValueConst val)
 {
     return JS_CLASS_WEAKMAP == JS_GetClassID(val);
 }
 
-bool JS_IsDataView(JSValueConst val)
+bool (JS_IsDataView)(JSValueConst val)
 {
     return JS_CLASS_DATAVIEW == JS_GetClassID(val);
 }
 
-bool JS_IsError(JSValueConst val)
+bool (JS_IsError)(JSValueConst val)
 {
     return JS_CLASS_ERROR == JS_GetClassID(val);
 }

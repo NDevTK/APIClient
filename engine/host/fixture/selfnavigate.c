@@ -11,3 +11,14 @@ static void probes_selfnavigate(const char *js, Probe *tab, int *n) {
 }
 
 TF_ROWS(probes_selfnavigate);
+
+static void probes_pathrequest(const char *js, Probe *tab, int *n) {
+    static const char *const ATTACK[] = { "\"address\":\"https://x.test/apiclientverify\"", "\"notAsked\":[{\"what\":\"path\"}]", NULL };
+    const Probe rows[] = {
+        { "path-request", rr_has(js, "/api/navpath", ATTACK), "/api/navpath", SESS_EXPLORE,
+          "NOT REACHED, or a request shaped by the path alone states no attack through it, or not that the server was not asked" },
+    };
+    probes_append(tab, n, rows, (int)COUNTOF(rows));
+}
+
+TF_ROWS(probes_pathrequest);

@@ -7,6 +7,25 @@ name = "renderer-base"
 version = "0.0.0"
 
 [[package]]
+name = "renderer-compile"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-heap",
+ "renderer-regexp",
+ "renderer-unicode",
+]
+
+[[package]]
+name = "renderer-content"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-heap",
+]
+
+[[package]]
 name = "renderer-heap"
 version = "0.0.0"
 
@@ -15,6 +34,8 @@ name = "renderer-js"
 version = "0.0.0"
 dependencies = [
  "renderer-base",
+ "renderer-compile",
+ "renderer-content",
  "renderer-heap",
 ]
 

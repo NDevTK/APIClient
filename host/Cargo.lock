@@ -110,9 +110,20 @@ name = "apiclient-engine"
 version = "0.0.0"
 dependencies = [
  "apiclient-check",
+ "apiclient-fonts",
  "apiclient-sandbox",
  "sha2 0.10.9",
  "wasmtime",
+]
+
+[[package]]
+name = "apiclient-fonts"
+version = "0.0.0"
+dependencies = [
+ "apiclient-check",
+ "apiclient-sandbox",
+ "libc",
+ "sha2 0.10.9",
 ]
 
 [[package]]
@@ -122,6 +133,7 @@ dependencies = [
  "apiclient-check",
  "apiclient-compositor",
  "apiclient-engine",
+ "apiclient-fonts",
  "apiclient-net",
  "apiclient-sandbox",
  "apiclient-view",
