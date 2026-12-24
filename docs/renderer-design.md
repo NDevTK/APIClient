@@ -50,11 +50,11 @@ Four things are not records of a world, and each has its one place:
 - **The solver's own work on a path**, such as probing an example or printing a value. It runs in a fork that is thrown away,
   so it takes no handle and leaves no trace.
 
-A node of the DOM is one record: its type and its name in one number, its parent, its neighbours and its document, then what its
-type has. It is the object script holds, and its handle is its identity. What follows from its type is not stored, its prototype
-among it; what few nodes have lies in a second record, one word for each feature, and only the DOM's crate declares a word. A node
-that moves into a document of another realm keeps its prototype (measured in Chrome 159), so that move writes it there. Attributes
-are one record of names and values. A long text of a node or an attribute is a cut of the page's decoded text. From a text of script
+A node of the DOM is one object of script, of a class for its type, and its handle is its identity. Its first cells are its parent,
+its neighbours and its document, then what its type has, and they stay where they are whatever properties a script gives it: a walk
+over a tree asks no shape. It gets its prototype from its document's realm when it is made, and one that moves into a document of
+another realm keeps it (measured in Chrome 159). What few elements have lies in a second record, one word for each feature, and only
+the DOM's crate declares a word. Attributes are one record of names and values. A long text of a node or an attribute is a cut of the page's decoded text. From a text of script
 it is one only if it is at least a quarter of it, so a node keeps no more than four times its own length alive. An element, a text
 or a value made of an unknown says which of its units made it.
 
@@ -92,6 +92,9 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
 - One driver runs all of them, charges work and yields at the quantum. Built-ins, parsers, layout and the interpreter have no
   driver of their own.
 - The journal is one list per path from the start (`docs/spec/time-travel-resume.md`); no log of a kind of input exists.
+- A member of a web interface is its algorithm and nothing else. What it takes and gives, and how an attribute reflects, stands in
+  tables written from the Web IDL files (`renderer/idl`), and one machine does Web IDL's part for all: the check of `this`, the
+  conversions, which rest wherever the page's code runs, and the messages. A member without an algorithm is absent.
 - An unknown is a value like any other: a handle to a record of its source, its domain and its example. An operation that reads
   the kind of a value has to handle the unknown, because the match does not compile without it.
 

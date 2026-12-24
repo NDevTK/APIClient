@@ -4,12 +4,11 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_js::store::Store;
 use renderer_page::{Pages, Rest};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
-    let store = Store::new();
+    let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
     pages.open(&mut world, &[("location.hash", "#b"), ("window.name", "w")]);

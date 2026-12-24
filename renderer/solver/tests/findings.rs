@@ -6,7 +6,6 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_js::store::Store;
 use renderer_page::{Pages, Rest};
 use renderer_solver::{Explorer, Finding, Waits};
 
@@ -22,7 +21,7 @@ fn findings(markup: &str) -> Vec<Finding> {
 
 /// The findings, and how many attacks were made.
 fn explore(markup: &str) -> (Vec<Finding>, i32) {
-    let store = Store::new();
+    let store = renderer_page::store();
     let mut explorer = Explorer::new(&store, markup, VISIT);
     let mut turns = 0;
     while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
@@ -45,7 +44,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
         .iter()
         .map(|(name, text)| (*name, &text[..]))
         .collect();
-    let store = Store::new();
+    let store = renderer_page::store();
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let mut pages = Pages::new(&store);
     pages.open(&mut world, &sources);

@@ -37,8 +37,10 @@ dependencies = [
 name = "renderer-dom"
 version = "0.0.0"
 dependencies = [
+ "renderer-base",
  "renderer-content",
  "renderer-heap",
+ "renderer-idl",
  "renderer-js",
 ]
 
@@ -57,6 +59,10 @@ dependencies = [
  "renderer-heap",
  "renderer-js",
 ]
+
+[[package]]
+name = "renderer-idl"
+version = "0.0.0"
 
 [[package]]
 name = "renderer-js"
@@ -79,6 +85,7 @@ dependencies = [
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+ "renderer-web",
 ]
 
 [[package]]
@@ -116,3 +123,16 @@ dependencies = [
 [[package]]
 name = "renderer-unicode"
 version = "0.0.0"
+
+[[package]]
+name = "renderer-web"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-idl",
+ "renderer-js",
+]

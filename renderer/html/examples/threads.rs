@@ -8,8 +8,8 @@
 
 use renderer_base::Work;
 use renderer_compile::compiler;
-use renderer_dom::Node;
-use renderer_heap::{Heap, Root, Value, World};
+use renderer_dom::node;
+use renderer_heap::{Heap, Ref, Root, Value, World};
 use renderer_html::{Decoder, Html, Parser, Rest as Parsed, Start};
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
@@ -86,7 +86,7 @@ fn first(store: &Store, heap: &Arc<Heap>, file: &str, is_page: bool) -> World {
     let bytes = std::fs::read(file).unwrap_or_else(|error| panic!("{file}: {error}"));
     let mut world = World::new(heap);
     if is_page {
-        let document = Node::document(&mut world.mem);
+        let document = node::document(&mut world.mem, renderer_dom::Home::HTMLDocument, Ref::NONE);
         let start = Start {
             document,
             scripting: true,

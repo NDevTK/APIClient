@@ -42,9 +42,13 @@ impl Interpreter<'_> {
 }
 
 /// The keys the class itself gives an object: the units of a text, the elements of a typed array.
-fn computed(s: &Step<'_, '_>, r: Ref<Object>) -> u32 {
+fn computed(s: &mut Step<'_, '_>, r: Ref<Object>) -> u32 {
     let object = s.mem.get(r);
     match object.class() {
+        Class::Platform => {
+            let indices = s.interpreter.store.tables.exotic.indices;
+            indices(s.interpreter, s.mem, r)
+        }
         Class::Text => text::len(s.interpreter.store, s.mem, object.own_cell(0)),
         Class::TypedArray => crate::builtins::typed_array::length(s.mem, r).unwrap_or(0) as u32,
         _ => 0,

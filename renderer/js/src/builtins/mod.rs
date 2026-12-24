@@ -7,12 +7,13 @@ use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{Machine, Next, Operands, Step};
 use crate::object::{Class, Object, ObjectValue, function};
 use crate::operate::{self, Fault};
-use crate::property::{Got, Key};
+use crate::property::{Got, Key, Property};
 use crate::realm::{INTRINSICS, Intrinsic};
-use crate::store::{CONFIGURABLE, Name};
+use crate::store::{CONFIGURABLE, Name, ShapeId};
 use crate::unknown::as_unknown;
 use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
+use std::any::Any;
 
 pub mod array;
 pub mod date;
@@ -204,6 +205,14 @@ pub struct Made {
     pub above: Option<Home>,
 }
 
+/// What an object of `Class::Platform` has beside its properties: Web IDL §3.9 Legacy platform objects.
+#[derive(Clone, Copy)]
+pub struct Exotic {
+    pub own: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Property>,
+    /// How many array indices it has.
+    pub indices: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>) -> u32,
+}
+
 /// What a realm is made of. ECMAScript's part is there by itself, and each crate with interfaces of its own adds to it.
 pub struct Tables {
     pub homes: Vec<Made>,
@@ -211,6 +220,11 @@ pub struct Tables {
     pub constants: Vec<(Home, &'static str, Constant, u8)>,
     /// The class of the global object, and its prototype, which stands behind it.
     pub global: (Class, Home),
+    /// The names of an object's property %Symbol.unscopables%.
+    pub unscopables: Vec<(Home, Vec<&'static str>)>,
+    pub exotic: Exotic,
+    /// What the crate that added to the tables keeps beside them.
+    pub more: Box<dyn Any + Send + Sync>,
 }
 
 impl Tables {
@@ -258,6 +272,12 @@ impl Tables {
             natives: natives.concat(),
             constants: constants.concat().iter().map(constant).collect(),
             global: (Class::Ordinary, Intrinsic::ObjectPrototype as Home),
+            unscopables: vec![(Intrinsic::ArrayPrototype as Home, UNSCOPABLES.to_vec())],
+            exotic: Exotic {
+                own: |_, _, _, _| None,
+                indices: |_, _, _| 0,
+            },
+            more: Box::new(()),
         }
     }
 
@@ -268,7 +288,8 @@ impl Tables {
 
     /// The number of the function that is nobody's property of this name.
     pub fn number_of(&self, name: &str) -> u32 {
-        let is_it = |native: &Native| native.role == Role::Loose && native.name == name;
+        let is_loose = |role| matches!(role, Role::Loose | Role::Abstract(None));
+        let is_it = |native: &Native| is_loose(native.role) && native.name == name;
         let at = self.natives.iter().position(is_it);
         at.unwrap_or_else(|| panic!("no loose function is called {name}")) as u32
     }
@@ -320,7 +341,7 @@ impl Default for Tables {
 }
 
 /// ECMAScript §23.1.3.41 Array.prototype [ %Symbol.unscopables% ].
-pub const UNSCOPABLES: &[&str] = &[
+const UNSCOPABLES: &[&str] = &[
     "at",
     "copyWithin",
     "entries",
@@ -478,7 +499,7 @@ impl Interpreter<'_> {
         own: &[Value],
     ) -> Ref<Object> {
         debug_assert_eq!(own.len(), class.own() as usize, "each cell of the class");
-        let shape = self.store.root(class.own());
+        let shape = ShapeId::root(class.own());
         let (r, object) = Object::make(mem, class, shape, above, own.len() + 1);
         object.fill(own);
         r

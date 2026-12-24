@@ -10,7 +10,7 @@ use crate::operate::Fault;
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
 use crate::realm::Intrinsic;
-use crate::store::{HIDDEN, Name};
+use crate::store::{HIDDEN, Name, ShapeId};
 use crate::text;
 use crate::unknown::{self, as_unknown};
 use renderer_base::Work;
@@ -306,7 +306,13 @@ impl<'s> Interpreter<'s> {
     fn arguments(&mut self, mem: &mut Mem, code: &Code, callee: Value, given: &[Value]) -> Value {
         let list = List::default().extend(mem, given.iter().copied());
         let above = mem.get(self.realm).object_prototype;
-        let (r, _) = Object::make(mem, Class::Arguments, self.store.root(2), above, 4);
+        let (r, _) = Object::make(
+            mem,
+            Class::Arguments,
+            ShapeId::root(Class::Arguments.own()),
+            above,
+            4,
+        );
         let length = Value::int(given.len() as i32);
         self.define_own(mem, r, Key::Name(Name::LENGTH), length, HIDDEN);
         if code.strict {

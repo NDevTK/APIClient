@@ -2,8 +2,8 @@
 //! html/bench/compare.mjs.
 
 use renderer_base::Work;
-use renderer_dom::Node;
-use renderer_heap::{Heap, Value, World};
+use renderer_dom::node;
+use renderer_heap::{Heap, Ref, Value, World};
 use renderer_html::{Decoder, Html, Parser, Rest, Start};
 use renderer_js::store::Store;
 use std::sync::Arc;
@@ -19,7 +19,7 @@ fn processor() -> f64 {
 /// Parses `bytes` once. Returns the world that holds the document as its anchor, and what the parse was charged.
 fn parse(html: &mut Html<'_>, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> (World, u64) {
     let mut world = World::new(heap);
-    let document = Node::document(&mut world.mem);
+    let document = node::document(&mut world.mem, renderer_dom::Home::HTMLDocument, Ref::NONE);
     let start = Start {
         document,
         scripting: true,
@@ -66,7 +66,7 @@ fn main() {
         let (mut nodes, mut at) = (0, Some(root));
         while let Some(node) = at {
             nodes += 1;
-            at = Node::after(&world.mem, root, node).map(|(node, _)| node);
+            at = node::after(&world.mem, root, node).map(|(node, _)| node);
         }
         drop(world);
         // The kernel counts by the tick, so many parses are measured at once.

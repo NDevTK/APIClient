@@ -9,7 +9,7 @@ pub mod source;
 
 use renderer_base::{Text, Work};
 use renderer_compile::compiler;
-use renderer_dom::{Kind as NodeKind, Node};
+use renderer_dom::{Kind as NodeKind, Node, Tree as _};
 use renderer_heap::{Heap, Kind, Ref, Value, World, record};
 use renderer_html::{Html, Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
@@ -22,8 +22,7 @@ use std::sync::Arc;
 record! {
     /// What the world's anchor names, and nothing beside it is held outside of the world.
     pub struct Page = 20 {
-        /// 1 while the script runs that makes the page's own objects, before the parser begins.
-        begins: u8,
+        gap: u8,
         /// 1 while the parser reads what the script on top of the stack writes.
         parses: u8,
         /// How many scripts threw what nothing caught.
@@ -36,6 +35,11 @@ record! {
     }
 }
 
+/// A store of what pages name, with the interfaces of the web.
+pub fn store() -> Store {
+    Store::with(renderer_web::tables())
+}
+
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[Kind::of::<Page>()];
 
@@ -45,6 +49,7 @@ pub fn heap(ceiling: usize) -> Arc<Heap> {
         renderer_js::KINDS,
         renderer_dom::KINDS,
         renderer_html::KINDS,
+        renderer_web::KINDS,
         KINDS,
     ];
     Heap::new(&kinds.concat(), ceiling)
@@ -91,13 +96,9 @@ impl<'s> Pages<'s> {
     }
 
     /// Opens a page in an empty world. `sources`: what `window.name` and the parts of `location` hold, by these names.
-    ///
-    /// Residual: they are read once, before the first script, since the engine has no getters yet. The diff that binds the
-    /// Location interface reads each where a script does; until then a driver that asks for sources sees a read of each on every
-    /// page.
     pub fn open(&mut self, world: &mut World, sources: &[(&str, &str)]) {
         let path = self.interpreter.path(&mut world.mem);
-        let document = Node::document(&mut world.mem);
+        let document = renderer_web::open(&self.interpreter, &mut world.mem, sources);
         let parser = Parser::new(
             &mut world.mem,
             Start {
@@ -108,21 +109,8 @@ impl<'s> Pages<'s> {
             },
         );
         let (page, new) = world.mem.make::<Page>(0);
-        (new.begins, new.path, new.document, new.parser) = (1, path, document, parser);
+        (new.path, new.document, new.parser) = (path, document, parser);
         world.set_anchor(page);
-        // HTML §7.2.2.1 Accessing related windows: of a page that is in no other, every name is its own window.
-        //
-        // Residual: they are values that a page can replace. The diff that binds the Window interface makes them getters.
-        let mut own = "var window = this, self = this, frames = this, parent = this, top = this,
-            document = { write: write }, location = {}, name;"
-            .to_owned();
-        for (source, text) in sources {
-            let place = source.strip_prefix("window.").unwrap_or(source);
-            own += &format!("{place} = unknown({source:?}, {text:?});");
-        }
-        let code = compiler::compile(self.store, &own).expect("the page's own script is read");
-        self.interpreter
-            .enter(&mut world.mem, &mut world.stack, path, code);
     }
 
     /// Where the parser would stand behind this text, if the script on top of the stack wrote it. Only for a fork that nothing
@@ -214,7 +202,7 @@ impl<'s> Pages<'s> {
         let mut source: Vec<u16> = Vec::new();
         let mut child = mem.get(node).first();
         while !child.is_none() {
-            if mem.get(child).is(NodeKind::Text) {
+            if mem.get(child).is_a(NodeKind::Text) {
                 source.extend(text::whole(self.store, mem, mem.get(child).data()).units());
             }
             child = mem.get(child).next();
@@ -250,10 +238,7 @@ impl<'s> Pages<'s> {
                 if self.interpreter.enter_job(mem, stack, path) {
                     return None;
                 }
-                let page = world.mem.edit(page);
-                if std::mem::take(&mut page.begins) == 0 {
-                    Self::script_ran(world);
-                }
+                Self::script_ran(world);
                 None
             }
             interpret::Rest::Host {
@@ -275,11 +260,7 @@ impl<'s> Pages<'s> {
                 ..
             } => {
                 let written = example(&world.mem, value).filter(|v| text::is_text(*v));
-                let Some(text) = written else {
-                    // Residual: a number or an object is written as its text once ToString is a machine that a native calls.
-                    machine::answer(&mut world.stack, Value::UNDEFINED);
-                    return None;
-                };
+                let text = written.expect("document.write() gives its arguments as one text");
                 let page = world.anchor::<Page>();
                 world.mem.edit(page).written = text;
                 let parser = Self::parser(world);

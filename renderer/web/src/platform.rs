@@ -1,0 +1,116 @@
+//! Web IDL §2.12 Objects implementing interfaces: which interface an object of the web is of, and the ones that are no nodes.
+
+use renderer_content::store::{Symbol, SymbolSort};
+use renderer_dom::node::{self, prototype_home};
+use renderer_dom::{Kind, Tree, element_interface};
+use renderer_heap::{Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::object::{Class, Object, ObjectValue};
+use renderer_js::property::{Got, Key};
+use renderer_js::realm::Realm;
+use renderer_js::store::{HIDDEN, Name, Store};
+
+/// The own cells of `Class::Platform`.
+const HOME: u32 = 0;
+const STATE: u32 = 1;
+
+/// The interface that an object of the web was made as, or none for any other object.
+pub fn interface_of(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Home> {
+    let object = mem.get(r);
+    Some(match object.class() {
+        Class::Element => element_interface(store, object.name()),
+        Class::TextNode => Home::Text,
+        Class::CDataSection => Home::CDATASection,
+        Class::Comment => Home::Comment,
+        Class::ProcessingInstruction => Home::ProcessingInstruction,
+        Class::DocumentType => Home::DocumentType,
+        Class::Document => node::document_interface(mem, r),
+        Class::DocumentFragment => Home::DocumentFragment,
+        Class::ShadowRoot => Home::ShadowRoot,
+        Class::Attr => Home::Attr,
+        Class::Platform => {
+            // The global object has none until `open` makes it a Window.
+            Home::number(object.own_cell(HOME).as_int()? as usize)
+        }
+        _ => return None,
+    })
+}
+
+/// Web IDL §2.12 "implements" the interface.
+#[inline]
+pub fn implements(store: &Store, mem: &Mem, r: Ref<Object>, home: Home) -> bool {
+    let object = mem.get(r);
+    match home {
+        // Most of what is asked is asked of these.
+        Home::Node => object.is_node(),
+        Home::Element => object.is_node() && object.is_a(Kind::Element),
+        _ => interface_of(store, mem, r).is_some_and(|of| of.is(home)),
+    }
+}
+
+/// A new object of the interface in the interpreter's realm.
+pub fn make(interpreter: &Interpreter<'_>, mem: &mut Mem, home: Home, state: Value) -> Ref<Object> {
+    let above = Realm::home(mem, interpreter.realm, prototype_home(home));
+    interpreter.object_of(
+        mem,
+        Class::Platform,
+        above,
+        &[Value::int(home as i32), state],
+    )
+}
+
+/// What an object that is no node keeps for its interface.
+pub fn state(mem: &Mem, r: Ref<Object>) -> Value {
+    let object = mem.get(r);
+    debug_assert!(object.is(Class::Platform), "asked of an object of the web");
+    object.own_cell(STATE)
+}
+
+/// Makes an object that a table made one of the web's.
+pub fn set(mem: &mut Mem, r: Ref<Object>, home: Home, state: Value) {
+    let object = mem.edit(r);
+    object.set_own_cell(HOME, Value::int(home as i32));
+    object.set_own_cell(STATE, state);
+}
+
+/// A key that no script can spell, for what an object of the web keeps as a property.
+pub fn own_name(store: &Store, name: &str) -> Name {
+    let description = Some(store.name(name));
+    let sort = SymbolSort::Private(None);
+    store.symbol_of(Symbol { description, sort })
+}
+
+/// Has an object keep a value under such a key, which it does not have, whether or not a script made it take no more.
+pub fn keep(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    name: Name,
+    value: Value,
+) {
+    interpreter.add_name(mem, r, name, value, HIDDEN);
+}
+
+/// Web IDL §3.7.1 "internally create a new object implementing the interface" for a constructor: `r` gets the prototype that its
+/// new.target says.
+pub fn made(call: &mut Call<'_, '_>, r: Ref<Object>) -> Result<Value, Stop> {
+    if call.new_target != Value::object(call.callee)
+        && let Some(target) = call.new_target.as_object()
+    {
+        match call
+            .interpreter
+            .get(call.mem, target, Key::Name(Name::PROTOTYPE))
+        {
+            Got::Value(v) => {
+                if let Some(prototype) = v.as_object() {
+                    call.mem.edit(r).prototype = prototype;
+                }
+            }
+            Got::Absent => {}
+            _ => return Err(Stop::Gap("a new.target whose `prototype` runs code")),
+        }
+    }
+    Ok(Value::object(r))
+}

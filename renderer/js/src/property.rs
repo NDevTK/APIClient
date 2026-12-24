@@ -282,6 +282,12 @@ impl Interpreter<'_> {
                     _ => {}
                 }
             }
+            Class::Platform => {
+                let own = self.store.tables.exotic.own;
+                if let Some(found) = own(self, mem, r, key) {
+                    return Some(found);
+                }
+            }
             Class::TypedArray => {
                 if let Some(index) = typed_array::index(self.store, key) {
                     let value = typed_array::element(self.store, mem, r, index)?;

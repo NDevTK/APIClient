@@ -6,7 +6,9 @@ use crate::kinds::{self, FORMATTING, IMPLIED, IMPLIED_THOROUGHLY, SCOPE, TABLE_S
 use crate::state::{Mode, Step, flag};
 use crate::unit::{LF, REPLACEMENT, Unit, is_space};
 use renderer_content::store::Name;
-use renderer_dom::{Attributes, Changes, Kind, Node, QName, Space, flag as node_flag};
+use renderer_dom::{
+    Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node,
+};
 use renderer_heap::{List, Ref, Value};
 use renderer_js::text::{self, PIECE};
 
@@ -365,7 +367,7 @@ impl Step<'_> {
     /// HTML §13.2.6.1 "insert a character" and "flush pending text": a row of characters is whole when it comes here.
     fn insert_text(&mut self, data: Value) {
         let Place { parent, before } = self.place(self.current);
-        if self.mem.get(parent).is(Kind::Document) {
+        if self.mem.get(parent).is_a(Kind::Document) {
             return;
         }
         let previous = match before.some() {
@@ -375,19 +377,19 @@ impl Step<'_> {
         self.walked += NODE;
         if let Some(previous) = previous.some() {
             let node = self.mem.get(previous);
-            if node.is(Kind::Text) {
+            if node.is_a(Kind::Text) {
                 let data = text::join(self.store, self.mem, node.data(), data);
-                return Node::set_data(self.mem, previous, data);
+                return node::set_data(self.mem, previous, data);
             }
         }
         let document = self.mem.get(parent).owner();
-        let text = Node::text(self.mem, document, data);
+        let text = node::text(self.mem, document, data);
         self.link(text, Place { parent, before });
     }
 
     fn link(&mut self, node: Ref<Node>, place: Place) {
         self.mem.lives(PLACES);
-        Node::link(self.mem, place.parent, node, place.before);
+        node::link(self.mem, place.parent, node, place.before);
         if !self.began.is_before(place.parent) {
             Changes::note(self.mem, place.parent);
         }
@@ -396,7 +398,7 @@ impl Step<'_> {
     // The stack of open elements.
 
     pub fn node(&self, at: u32) -> Ref<Node> {
-        Node::of_value(self.open.get(self.mem, at).expect("inside the stack"))
+        node::of_value(self.open.get(self.mem, at).expect("inside the stack"))
     }
 
     pub fn name(&self, at: u32) -> QName {
@@ -418,7 +420,7 @@ impl Step<'_> {
     }
 
     pub fn push(&mut self, node: Ref<Node>, name: QName) {
-        self.open = self.open.push(self.mem, Node::value(node));
+        self.open = self.open.push(self.mem, node::value(node));
         (self.current, self.current_name) = (node, name);
         self.entered(name);
     }
@@ -437,7 +439,7 @@ impl Step<'_> {
         self.paragraphs -= u32::from(name == QName::html(Name::P));
         if kinds::has(name, FORMATTING) {
             self.settled = false;
-            self.mem.edit(node).set(node_flag::OPEN, false);
+            self.mem.edit(node).set_flag(node_flag::OPEN, false);
         }
     }
 
@@ -464,7 +466,7 @@ impl Step<'_> {
 
     /// Where on the stack `node` is.
     pub fn find_open(&mut self, node: Ref<Node>) -> Option<u32> {
-        let value = Node::value(node);
+        let value = node::value(node);
         let at = (0..self.open.len())
             .rev()
             .find(|i| self.open.get(self.mem, *i) == Some(value));
@@ -618,7 +620,7 @@ impl Step<'_> {
             parent = self.mem.get(parent).parent().some().unwrap_or(parent);
         }
         if self.mem.get(parent).name() == TEMPLATE {
-            let contents = Node::contents(self.mem, parent);
+            let contents = node::contents(self.mem, parent);
             parent = contents.some().unwrap_or(parent);
             before = Ref::NONE;
         }
@@ -661,34 +663,28 @@ impl Step<'_> {
         } else {
             0
         };
-        let node = Node::element(self.mem, document, name, attributes, flags);
+        let node = node::element(self.store, self.mem, document, name, attributes, flags);
         let count = Attributes::len(self.mem, attributes);
         self.mem.lives(ATTRIBUTE_PLACES * count as usize);
         self.walked += NODE + u64::from(count) * 2;
         if name == TEMPLATE {
             // HTML §4.12.3 "appropriate template contents owner document": one document for all of a document's templates.
-            let inert = Node::contents(self.mem, document);
-            let inert = inert.some().unwrap_or_else(|| {
-                let inert = Node::document(self.mem);
-                Node::set_contents(self.mem, document, inert);
-                Node::set_contents(self.mem, inert, inert);
-                inert
-            });
-            let contents = Node::fragment(self.mem, inert, QName::plain(Name::EMPTY));
-            Node::set_contents(self.mem, node, contents);
+            let inert = node::inert_document(self.mem, document);
+            let contents = node::fragment(self.mem, inert, QName::plain(Name::EMPTY));
+            node::set_contents(self.mem, node, contents);
         }
         node
     }
 
     /// HTML §13.2.6.1 "insert an element at the adjusted insertion location".
     pub fn insert_at(&mut self, node: Ref<Node>, place: Place) {
-        let is_second = self.mem.get(place.parent).is(Kind::Document) && {
+        let is_second = self.mem.get(place.parent).is_a(Kind::Document) && {
             let mut child = self.mem.get(place.parent).first();
             loop {
                 let Some(node) = child.some() else {
                     break false;
                 };
-                if self.mem.get(node).is(Kind::Element) {
+                if self.mem.get(node).is_a(Kind::Element) {
                     break true;
                 }
                 child = self.mem.get(node).next();
@@ -705,10 +701,10 @@ impl Step<'_> {
         let origin = self.origin;
         let node = self.insert_with(name, attributes);
         if origin != Value::HOLE {
-            Node::set_origin(self.mem, node, origin);
+            node::set_origin(self.mem, node, origin);
         }
         if kinds::is_annotation(name) && self.takes_html() {
-            self.mem.edit(node).set(node_flag::HTML_INSIDE, true);
+            self.mem.edit(node).set_flag(node_flag::HTML_INSIDE, true);
         }
         node
     }
@@ -767,8 +763,8 @@ impl Step<'_> {
         };
         let document = self.mem.get(place.parent).owner();
         let node = match token {
-            Token::Comment(data) => Node::comment(self.mem, document, data),
-            Token::Instruction(target, data) => Node::instruction(self.mem, document, target, data),
+            Token::Comment(data) => node::comment(self.mem, document, data),
+            Token::Instruction(target, data) => node::instruction(self.mem, document, target, data),
             _ => unreachable!("{token:?} has no data"),
         };
         self.walked += NODE;

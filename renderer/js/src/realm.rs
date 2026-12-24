@@ -4,7 +4,7 @@ use crate::builtins::{self, Constant, Home, Native, Role};
 use crate::interpret::Interpreter;
 use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
 use crate::property::{Key, Place};
-use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, WRITABLE};
+use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{List, Mem, Ref, Value, record};
 
@@ -239,7 +239,7 @@ impl Interpreter<'_> {
             });
             let shape = match class {
                 Class::Native => self.roots[4],
-                _ => self.store.root(class.own()),
+                _ => ShapeId::root(class.own()),
             };
             let (r, new) = Object::make(
                 mem,
@@ -314,14 +314,16 @@ impl Interpreter<'_> {
             let (home, name) = (made(mem, home), key_of(self.store, name));
             self.define_own(mem, home, Key::of(self.store, name), value, attributes);
         }
-        // §23.1.3.41 Array.prototype [ %Symbol.unscopables% ].
-        let (unscopables, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
-        for name in builtins::UNSCOPABLES {
-            let key = Key::Name(self.store.name(name));
-            self.define_own(mem, unscopables, key, Value::TRUE, crate::store::PLAIN);
+        for (home, names) in &tables.unscopables {
+            let (unscopables, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
+            for name in names {
+                let key = Key::Name(self.store.name(name));
+                self.define_own(mem, unscopables, key, Value::TRUE, crate::store::PLAIN);
+            }
+            let (key, value) = (Key::Name(Name::UNSCOPABLES), Value::object(unscopables));
+            let home = made(mem, *home);
+            self.define_own(mem, home, key, value, CONFIGURABLE);
         }
-        let (key, value) = (Key::Name(Name::UNSCOPABLES), Value::object(unscopables));
-        self.define_own(mem, array, key, value, CONFIGURABLE);
         realm
     }
 

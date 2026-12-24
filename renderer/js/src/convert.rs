@@ -10,7 +10,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Place, Put, Refusal};
 use crate::realm::Intrinsic;
-use crate::store::{CONFIGURABLE, ENUMERABLE, Name, Store, WRITABLE};
+use crate::store::{CONFIGURABLE, ENUMERABLE, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Made, as_unknown};
 use renderer_content::code::{Compare, Math};
@@ -969,7 +969,7 @@ impl Interpreter<'_> {
         } else {
             Class::Primitive
         };
-        let shape = self.store.root(class.own());
+        let shape = ShapeId::root(class.own());
         let (r, object) = Object::make(mem, class, shape, above, 4);
         object.set_own_cell(0, v);
         Some(r)

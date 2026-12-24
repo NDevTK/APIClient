@@ -138,8 +138,8 @@ pub struct Interpreter<'s> {
 
 impl<'s> Interpreter<'s> {
     pub fn new(store: &'s Store) -> Interpreter<'s> {
-        let ordinary = store.root(0);
-        let own = store.root(Class::Function.own());
+        let ordinary = ShapeId::root(0);
+        let own = ShapeId::root(Class::Function.own());
         let named = store.grown(own, Name::LENGTH, CONFIGURABLE);
         let named = store.grown(named, Name::NAME, CONFIGURABLE);
         Interpreter {
@@ -148,7 +148,7 @@ impl<'s> Interpreter<'s> {
             roots: [
                 ordinary,
                 store.grown(named, Name::PROTOTYPE, WRITABLE),
-                store.root(Class::Array.own()),
+                ShapeId::root(Class::Array.own()),
                 store.grown(ordinary, Name::CONSTRUCTOR, HIDDEN),
                 named,
                 store.grown(named, Name::PROTOTYPE, 0),

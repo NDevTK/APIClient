@@ -3,7 +3,7 @@
 
 use crate::harness::show;
 use renderer_base::{Text, Work};
-use renderer_dom::{Attributes, Changes, Kind, Node, QName};
+use renderer_dom::{Attributes, Changes, Kind, Node, QName, Tree as _, node};
 use renderer_heap::{Mem, Ref, Value, World};
 use renderer_html::{Html, Parser, Rest, Start};
 use renderer_js::store::Store;
@@ -19,7 +19,7 @@ struct Page<'s> {
 impl<'s> Page<'s> {
     fn new(store: &'s Store) -> Page<'s> {
         let mut world = World::new(&renderer_html::heap(1 << 32));
-        let document = Node::document(&mut world.mem);
+        let document = node::document(&mut world.mem, renderer_dom::Home::HTMLDocument, Ref::NONE);
         let start = Start {
             document,
             scripting: true,
@@ -146,26 +146,26 @@ fn an_element_of_an_unknown_text_says_which_units_made_it() {
         runs.iter().map(|run| (run.from, run.len)).collect()
     };
     let known = mem.get(page.body()).first();
-    assert_eq!(Node::origin(mem, known), Value::HOLE);
+    assert_eq!(node::origin(mem, known), Value::HOLE);
     let image = mem.get(known).next();
-    let origin = Node::origin(mem, image);
+    let origin = node::origin(mem, image);
     assert_eq!(
         text::whole(&store, mem, origin).to_string(),
         "<img src=x title=\"a&amp;b\">"
     );
     assert_eq!(units(origin), [(0, 26)]);
     let title = QName::plain(store.name("title"));
-    let title = Attributes::find(mem, mem.get(image).attributes(), title).expect("a title");
+    let title = Attributes::find(mem, node::attributes(mem, image), title).expect("a title");
     assert_eq!(text::whole(&store, mem, title).to_string(), "a&b");
     assert_eq!(units(title), [(17, 1), (23, 1)]);
     let tail = mem.get(image).next();
     assert_eq!(units(mem.get(tail).data()), [(26, 5)]);
     let bold = mem.get(tail).next();
     assert_eq!(
-        text::whole(&store, mem, Node::origin(mem, bold)).to_string(),
+        text::whole(&store, mem, node::origin(mem, bold)).to_string(),
         "<b>"
     );
-    assert_eq!(units(Node::origin(mem, bold)), [(31, 2)]);
+    assert_eq!(units(node::origin(mem, bold)), [(31, 2)]);
 }
 
 #[test]
@@ -207,7 +207,7 @@ fn a_piece_of_a_text_of_script_keeps_no_long_text() {
         .get(page.world.mem.get(body).last())
         .previous();
     assert_eq!(page.world.mem.get(comment).kind(), Kind::Comment);
-    Node::remove(&mut page.world.mem, comment);
+    node::remove(&mut page.world.mem, comment);
     page.world.set_anchor(body);
     page.world.collect_all();
     let held = page.world.held();
@@ -226,14 +226,14 @@ fn a_document_says_what_changed() {
     let seen = Changes::count(mem, document);
     assert_eq!(Changes::since(mem, document, seen), Some(vec![]));
     let first = mem.get(body).first();
-    Node::remove(mem, first);
+    node::remove(mem, first);
     let text = body_text(mem, document);
-    Node::append(mem, first, text);
+    node::append(mem, first, text);
     let since = Changes::since(mem, document, seen);
     assert_eq!(since, Some(vec![first, body]));
     for _ in 0..40 {
         let text = body_text(mem, document);
-        Node::append(mem, body, text);
+        node::append(mem, body, text);
     }
     assert_eq!(Changes::since(mem, document, seen), None);
     assert_eq!(page.shown().lines().count(), 42);
@@ -241,7 +241,7 @@ fn a_document_says_what_changed() {
 
 fn body_text(mem: &mut Mem, document: Ref<Node>) -> Ref<Node> {
     let data = text::short(mem, &[0x78]);
-    Node::text(mem, document, data)
+    node::text(mem, document, data)
 }
 
 #[test]

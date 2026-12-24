@@ -1,0 +1,84 @@
+//! Runs each script of `cases/` in a document with nothing in it, and expects what Chrome printed: `chrome.mjs` asked it.
+
+use renderer_base::Work;
+use renderer_compile::compiler;
+use renderer_heap::{Heap, World};
+use renderer_js::interpret::{Interpreter, Rest};
+use renderer_js::store::Store;
+use std::path::Path;
+
+/// What the script prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
+fn run(source: &str, quantum: u32) -> Vec<String> {
+    let store = Store::with(renderer_web::tables());
+    let kinds = [renderer_js::KINDS, renderer_dom::KINDS, renderer_web::KINDS].concat();
+    let mut world = World::new(&Heap::new(&kinds, 1 << 32));
+    let mut interpreter = Interpreter::new(&store);
+    let path = interpreter.path(&mut world.mem);
+    world.set_anchor(path);
+    renderer_web::open(&interpreter, &mut world.mem, &[]);
+    let code = compiler::compile(&store, source).expect("a script that is read");
+    interpreter.enter(&mut world.mem, &mut world.stack, path, code);
+    loop {
+        let mut work = Work::new(quantum);
+        match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
+            Rest::Quantum => {
+                let other = world.fork();
+                drop(world.switch(other));
+            }
+            Rest::Full => world.collect(),
+            Rest::Missing(code) => {
+                renderer_js::make(&store, code, u32::MAX).expect("a function that is read");
+            }
+            Rest::Done(_) => return std::mem::take(&mut interpreter.printed),
+            Rest::Thrown(error) => {
+                interpreter
+                    .printed
+                    .push(interpreter.show(&world.mem, error));
+                return std::mem::take(&mut interpreter.printed);
+            }
+            rest => panic!("rests for {rest:?} behind {:?}", interpreter.printed.last()),
+        }
+    }
+}
+
+fn check(name: &str) {
+    let of = |end: &str| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/cases/{name}.{end}"));
+        std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    };
+    let expected = of("txt");
+    let expected: Vec<&str> = expected.lines().skip(1).collect();
+    for quantum in [1 << 20, 100] {
+        let found = run(&of("js"), quantum);
+        for (i, line) in expected.iter().enumerate() {
+            let found = found.get(i).map_or("nothing", |line| line);
+            assert_eq!(
+                found,
+                *line,
+                "line {} of {name}, {quantum} units a turn",
+                i + 1
+            );
+        }
+        assert_eq!(found.len(), expected.len(), "lines of {name}");
+    }
+}
+
+#[test]
+fn trees_change_as_in_chrome() {
+    check("tree");
+}
+
+#[test]
+fn attributes_and_collections_are_those_of_chrome() {
+    check("attributes");
+}
+
+#[test]
+fn members_convert_and_refuse_as_in_chrome() {
+    check("idl");
+}
+
+#[test]
+fn every_attribute_that_reflects_does_as_in_chrome() {
+    check("reflect");
+}

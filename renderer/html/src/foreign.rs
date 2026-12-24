@@ -5,7 +5,7 @@ use crate::names::lower;
 use crate::state::{Step, flag};
 use crate::tree::{Next, Token};
 use renderer_content::store::Name;
-use renderer_dom::{QName, Space, flag as node_flag};
+use renderer_dom::{QName, Space, Tree as _, flag as node_flag};
 
 /// The HTML start tags that end foreign content.
 fn breaks_out(tag: Name) -> bool {

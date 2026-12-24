@@ -2,7 +2,7 @@
 
 use renderer_base::{Text, Work};
 use renderer_content::store::Name;
-use renderer_dom::{Attributes, Kind, Node, QName, Space};
+use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree as _, node};
 use renderer_heap::{Heap, Mem, Ref, Root, Value, World};
 use renderer_html::{Html, Parser, Rest, Start};
 use renderer_js::store::Store;
@@ -84,7 +84,7 @@ impl<'s> Trees<'s> {
     pub fn tree(&mut self, case: &Case, scripting: bool, way: Way) -> String {
         let heap: std::sync::Arc<Heap> = renderer_html::heap(1 << 32);
         let mut world = World::new(&heap);
-        let document = Node::document(&mut world.mem);
+        let document = node::document(&mut world.mem, renderer_dom::Home::HTMLDocument, Ref::NONE);
         // What goes into a template belongs to a document that runs no scripts.
         let scripting = scripting && case.context.as_deref() != Some("template");
         let start = Start {
@@ -102,7 +102,8 @@ impl<'s> Trees<'s> {
                     _ => (Space::Html, context.as_str()),
                 };
                 let name = QName::new(space, self.store.name(name));
-                let context = Node::element(&mut world.mem, document, name, Ref::NONE, 0);
+                let context =
+                    node::element(self.store, &mut world.mem, document, name, Ref::NONE, 0);
                 self.html.fragment(&mut world.mem, context, start)
             }
         };
@@ -209,25 +210,26 @@ pub fn show(store: &Store, mem: &Mem, root: Ref<Node>) -> String {
                     _ => "",
                 };
                 line(depth, format!("<{space}{name}>"));
-                let mut attributes: Vec<(String, String)> = Attributes::all(mem, node.attributes())
-                    .map(|(name, value)| {
-                        let space = match name.space() {
-                            Space::XLink => "xlink ",
-                            Space::Xml => "xml ",
-                            Space::Xmlns => "xmlns ",
-                            _ => "",
-                        };
-                        let name = format!("{space}{}", store.text(name.local()));
-                        (name, string(store, mem, value))
-                    })
-                    .collect();
+                let mut attributes: Vec<(String, String)> =
+                    Attributes::all(mem, node::attributes(mem, r))
+                        .map(|(name, value)| {
+                            let space = match name.space() {
+                                Space::XLink => "xlink ",
+                                Space::Xml => "xml ",
+                                Space::Xmlns => "xmlns ",
+                                _ => "",
+                            };
+                            let name = format!("{space}{}", store.text(name.local()));
+                            (name, string(store, mem, value))
+                        })
+                        .collect();
                 attributes.sort_by(|a, b| a.0.encode_utf16().cmp(b.0.encode_utf16()));
                 for (name, value) in attributes {
                     line(depth + 1, format!("{name}=\"{value}\""));
                 }
                 children(r, depth + 1, &mut left);
                 if node.name() == QName::html(Name::TEMPLATE) {
-                    children(Node::contents(mem, r), depth + 2, &mut left);
+                    children(node::contents(mem, r), depth + 2, &mut left);
                     left.push((Ref::NONE, depth + 1));
                 }
             }
@@ -240,6 +242,7 @@ pub fn show(store: &Store, mem: &Mem, root: Ref<Node>) -> String {
                 depth,
                 format!("<?{name} {}?>", string(store, mem, node.data())),
             ),
+            Kind::Attribute | Kind::CDataSection => unreachable!("a parser of HTML makes none"),
             Kind::Doctype => {
                 let (public, system) = node.identifiers();
                 let (public, system) = (string(store, mem, public), string(store, mem, system));

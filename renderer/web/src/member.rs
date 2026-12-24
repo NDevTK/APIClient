@@ -1,0 +1,586 @@
+//! Web IDL §3.7 Interfaces: the members of the interfaces as functions of script. The Web IDL files say what each takes; the
+//! modules of this crate give its algorithm (`Built`), and a member without one does not exist for a page.
+
+use crate::convert::{self, Now};
+use crate::{BUILT, collection, platform, reflect};
+use renderer_dom::node::{constructor_home, prototype_home};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::{
+    Argument, Arguments, Given, Home, INTERFACES, Member, Reflect, Set, What, flag,
+};
+use renderer_js::builtins::{self, Call, Constant, Exotic, Made, Native, Role, Run, Stop, Tables};
+use renderer_js::machine::{Machine, Next, Step, operands};
+use renderer_js::object::{Class, Object, ObjectValue, Row, function};
+use renderer_js::property::Key;
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, PLAIN, Store};
+
+/// The algorithm of a member, given `this` and its arguments converted.
+#[derive(Clone, Copy)]
+pub enum Act {
+    Now(fn(&mut Call<'_, '_>) -> Result<Value, Stop>),
+    /// A machine with so many cells of its own, whose operands are the function, `this`, a `Row` of the arguments and new.target.
+    Steps(u8, fn(&mut Step<'_, '_>) -> Next),
+}
+
+/// The algorithms of a member: of an operation or a constructor the first, of an attribute what reads and what writes it.
+#[derive(Clone, Copy)]
+pub struct Built {
+    pub name: &'static str,
+    pub does: Act,
+    pub sets: Option<Act>,
+}
+
+type Simple = fn(&mut Call<'_, '_>) -> Result<Value, Stop>;
+
+/// An attribute that is only read, or an operation.
+pub const fn does(name: &'static str, run: Simple) -> Built {
+    Built {
+        name,
+        does: Act::Now(run),
+        sets: None,
+    }
+}
+
+pub const fn attribute(name: &'static str, get: Simple, set: Simple) -> Built {
+    Built {
+        name,
+        does: Act::Now(get),
+        sets: Some(Act::Now(set)),
+    }
+}
+
+pub const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Next) -> Built {
+    Built {
+        name,
+        does: Act::Steps(own, run),
+        sets: None,
+    }
+}
+
+/// The interface's constructor among its `Built`.
+pub const NEW: &str = "constructor";
+
+/// What a function of script does for a member.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    Get,
+    Set,
+    Call,
+    New,
+}
+
+#[derive(Clone, Copy)]
+enum Does {
+    Built(Act),
+    /// The machine of this number does.
+    Machine(u32),
+    Reflects(&'static Reflect),
+    /// [PutForwards], [Replaceable] and [LegacyLenientSetter].
+    Sets(Set),
+    /// An interface that a script cannot construct.
+    Refuses,
+}
+
+/// One function: whose it is, what it takes, and what it does.
+struct Bound {
+    home: Home,
+    name: &'static str,
+    side: Side,
+    flags: u16,
+    does: Does,
+    /// The arguments of each overload.
+    takes: Vec<Arguments>,
+}
+
+/// What this crate keeps beside js's tables.
+pub struct Web {
+    bound: Vec<Bound>,
+    /// The machines of `convert` and of `tree`.
+    pub convert: Machine,
+    pub insert: Machine,
+    arguments: Machine,
+}
+
+pub fn web(store: &Store) -> &Web {
+    let web = store.tables.more.downcast_ref();
+    web.expect("a store that this crate's tables were given to")
+}
+
+/// The number a conversion keeps for its messages: of the function, and of the argument.
+pub fn context(number: u16, argument: u32) -> i32 {
+    i32::from(number) << 8 | argument.min(255) as i32
+}
+
+impl Web {
+    pub fn number_of(&self, store: &Store, mem: &Mem, callee: Ref<Object>) -> u16 {
+        let number = mem.get(callee).own_cell(function::CODE).as_int();
+        store
+            .tables
+            .native(number.expect("a built-in's number") as u32)
+            .data
+    }
+
+    /// `context` of a function's member, for a message that is about no argument.
+    pub fn context_of(&self, store: &Store, mem: &Mem, callee: Ref<Object>) -> i32 {
+        context(self.number_of(store, mem, callee), 0)
+    }
+
+    /// What the function takes that is given so many arguments.
+    ///
+    /// Residual: of overloads the one that takes the most that was given, by their count alone. Web IDL §3.6 Overload resolution
+    /// algorithm tells them apart by their types too; the first interface with two overloads of one length needs it.
+    pub fn takes(&self, number: u16, given: u32) -> Arguments {
+        let all = &self.bound[usize::from(number)].takes;
+        let fits = |takes: &&Arguments| needs(takes) <= given;
+        all.iter()
+            .rev()
+            .find(fits)
+            .or(all.first())
+            .copied()
+            .unwrap_or(&[])
+    }
+
+    /// The message of a TypeError about an argument, or about the member where that is what it says.
+    pub fn message(&self, context: i32, why: &str) -> String {
+        let bound = &self.bound[(context >> 8) as usize];
+        let (name, of) = (bound.name, bound.home.interface().name);
+        let which = match bound.side {
+            Side::Set => format!("Failed to set the '{name}' property on '{of}'"),
+            Side::Get => format!("Failed to read the '{name}' property from '{of}'"),
+            Side::Call => format!("Failed to execute '{name}' on '{of}'"),
+            Side::New => format!("Failed to construct '{of}'"),
+        };
+        if why.starts_with(|c: char| c.is_ascii_lowercase()) {
+            match bound.side {
+                Side::Set => format!("{which}: The provided value {why}"),
+                _ => format!("{which}: parameter {} {why}", (context & 0xFF) + 1),
+            }
+        } else {
+            format!("{which}: {why}")
+        }
+    }
+}
+
+/// How many arguments have to be given: Web IDL §3.7.7 Operations, the length of the function.
+fn needs(takes: Arguments) -> u32 {
+    takes
+        .iter()
+        .take_while(|argument| argument.1 == Given::Required)
+        .count() as u32
+}
+
+/// The type of argument `at` of `given`, and how it is asked for; none behind the last.
+pub fn taken(takes: Arguments, at: u32, given: u32) -> Option<Argument> {
+    match takes.get(at as usize) {
+        Some((_, Given::Rest)) if at >= given => None,
+        Some(argument) => Some(*argument),
+        None => {
+            let last = takes
+                .last()
+                .filter(|last| last.1 == Given::Rest && at < given);
+            last.copied()
+        }
+    }
+}
+
+/// Every function of a member begins here: it checks `this`, converts what it was given, and does what the member does.
+fn enter(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let store = call.interpreter.store;
+    let web = web(store);
+    let number = call.data();
+    let bound = &web.bound[usize::from(number)];
+    if bound.side == Side::New {
+        let of = bound.home.interface().name;
+        if matches!(bound.does, Does::Refuses) {
+            return Err(
+                call.type_error(&format!("Failed to construct '{of}': Illegal constructor"))
+            );
+        }
+        if !call.constructs() {
+            let why = "Please use the 'new' operator, this DOM object constructor cannot be called as a function.";
+            return Err(call.type_error(&format!("Failed to construct '{of}': {why}")));
+        }
+    } else if bound.flags & flag::STATIC == 0 {
+        // Web IDL §3.7.6 Attributes and §3.7.7 Operations: no `this` is the global object.
+        if call.this == Value::UNDEFINED || call.this == Value::NULL {
+            call.this = Value::object(call.interpreter.intrinsic(call.mem, Intrinsic::Global));
+        }
+        let is_one = |r: Ref<Object>| platform::implements(store, call.mem, r, bound.home);
+        if !call.this.as_object().is_some_and(is_one) {
+            if bound.flags & flag::LENIENT_THIS != 0 {
+                return Ok(Value::UNDEFINED);
+            }
+            return Err(call.type_error("Illegal invocation"));
+        }
+    }
+    let count = call.arguments.len() as u32;
+    let takes = web.takes(number, count);
+    if count < needs(takes) {
+        let why = format!(
+            "{} argument{} required, but only {count} present.",
+            needs(takes),
+            if needs(takes) == 1 { "" } else { "s" },
+        );
+        return Err(call.type_error(&web.message(context(number, 0), &why)));
+    }
+    let mut converted = Vec::new();
+    while let Some((to, how)) = taken(takes, converted.len() as u32, count) {
+        let v = call.argument(converted.len());
+        if v == Value::UNDEFINED && how != Given::Required && how != Given::Rest {
+            converted.push(convert::default(store, call.mem, to, how));
+            continue;
+        }
+        match convert::now(call.interpreter, call.mem, to, v) {
+            Now::Is(v) => converted.push(v),
+            Now::Wrong(why) => {
+                // Web IDL §3.7.6 Attributes: a text that is no value of an enumeration changes nothing.
+                if bound.side == Side::Set && convert::is_enumeration(to) {
+                    return Ok(Value::UNDEFINED);
+                }
+                let text = web.message(context(number, converted.len() as u32), &why);
+                return Err(call.type_error(&text));
+            }
+            Now::Gap(gap) => return Err(Stop::Gap(gap)),
+            // Nothing of the page has run, so the machine begins anew.
+            Now::Runs => {
+                let given = List::default().extend(call.mem, call.arguments.iter().copied());
+                let given = Row::value(Row::of(call.mem, given));
+                let callee = Value::object(call.callee);
+                let given = operands([callee, call.this, given, call.new_target]);
+                return Err(Stop::Run(web.arguments, given));
+            }
+        }
+    }
+    does_with(call, bound, &converted)
+}
+
+fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<Value, Stop> {
+    let mut call = Call {
+        interpreter: call.interpreter,
+        mem: call.mem,
+        this: call.this,
+        arguments: given,
+        new_target: call.new_target,
+        callee: call.callee,
+        with: call.with,
+    };
+    let gives = match bound.does {
+        Does::Built(Act::Now(run)) => run(&mut call),
+        Does::Built(Act::Steps(..)) => unreachable!("a machine has a number"),
+        Does::Machine(number) => {
+            let row = List::default().extend(call.mem, given.iter().copied());
+            let row = Row::value(Row::of(call.mem, row));
+            let callee = Value::object(call.callee);
+            let given = operands([callee, call.this, row, call.new_target]);
+            Err(Stop::Run(Machine::native(number), given))
+        }
+        Does::Reflects(how) if bound.side == Side::Get => reflect::get(&mut call, how),
+        Does::Reflects(how) => reflect::set(&mut call, how),
+        Does::Sets(Set::Nothing) => Ok(Value::UNDEFINED),
+        Does::Sets(Set::Replaces) => {
+            let this = call.this.as_object().expect("checked before");
+            let (name, value) = (call.store().name(bound.name), call.argument(0));
+            let interpreter = &mut *call.interpreter;
+            interpreter.define_own(call.mem, this, Key::Name(name), value, PLAIN);
+            Ok(Value::UNDEFINED)
+        }
+        // Residual: [PutForwards] writes an attribute of the attribute's own value, which takes a machine. The first member that
+        // has it, Element.classList, builds that; until then its algorithm is absent, and this is not reached.
+        Does::Sets(_) => Err(Stop::Gap("Web IDL: [PutForwards]")),
+        Does::Refuses => unreachable!("refused before its arguments were looked at"),
+    };
+    let store = call.interpreter.store;
+    gives.map(|v| convert::given_back(store, call.mem, v))
+}
+
+/// `enter` behind the conversions, as the last step of the machine that made them.
+pub fn perform(
+    s: &mut Step<'_, '_>,
+    number: u16,
+    callee: Ref<Object>,
+    this: Value,
+    given: &[Value],
+    new_target: Value,
+) -> Next {
+    let bound = &web(s.interpreter.store).bound[usize::from(number)];
+    let mut call = Call {
+        interpreter: s.interpreter,
+        mem: s.mem,
+        this,
+        arguments: &[],
+        new_target,
+        callee,
+        with: Value::HOLE,
+    };
+    match does_with(&mut call, bound, given) {
+        Ok(v) => Next::Return(v),
+        Err(stop) => next(stop),
+    }
+}
+
+/// Why a function of one step gave no value, as what a machine does next.
+pub fn next(stop: Stop) -> Next {
+    match stop {
+        Stop::Throw(v) => Next::Throw(v),
+        Stop::Gap(gap) => Next::Gap(gap),
+        Stop::Run(machine, given) => Next::Become(machine, given),
+        Stop::Invoke(call) => Next::Tail(call),
+    }
+}
+
+/// js's tables with the interfaces behind them.
+pub fn tables() -> Tables {
+    let mut tables = Tables::new();
+    let machine = |tables: &mut Tables, name, own, run| {
+        let number = tables.natives.len() as u32;
+        let machine = Native::of(0, name, 0, Run::Steps(own, run)).role(Role::Loose);
+        tables.natives.push(machine);
+        Machine::native(number)
+    };
+    let mut bound = Vec::new();
+    let convert = machine(&mut tables, "convert", 5, convert::convert);
+    let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
+    let insert = machine(&mut tables, "insert", 3, crate::tree::insert);
+    for interface in &INTERFACES {
+        let above = interface.parent.map(prototype_home);
+        let above = match interface.name {
+            "DOMException" => Intrinsic::ErrorPrototype as builtins::Home,
+            _ => above.unwrap_or(Intrinsic::ObjectPrototype as builtins::Home),
+        };
+        tables.homes.push(Made {
+            class: Class::Ordinary,
+            above: Some(above),
+        });
+        let above = interface.parent.map(constructor_home);
+        tables.homes.push(Made {
+            class: Class::Native,
+            above: Some(above.unwrap_or(Intrinsic::FunctionPrototype as builtins::Home)),
+        });
+    }
+    for home in Home::all() {
+        constructor(&mut tables, &mut bound, home);
+    }
+    for home in Home::all() {
+        members(&mut tables, &mut bound, home);
+    }
+    tables.global = (Class::Platform, prototype_home(Home::Window));
+    tables.exotic = Exotic {
+        own: collection::own,
+        indices: collection::indices,
+    };
+    // A machine of a member has a number of its own beside that of the function that begins it.
+    for of in &mut bound {
+        if let Does::Built(Act::Steps(own, run)) = of.does {
+            let number = tables.natives.len() as u32;
+            let machine = Native::of(0, of.name, 0, Run::Steps(own, run)).role(Role::Loose);
+            tables.natives.push(machine);
+            of.does = Does::Machine(number);
+        }
+    }
+    tables.more = Box::new(Web {
+        bound,
+        convert,
+        insert,
+        arguments,
+    });
+    tables
+}
+
+/// The algorithms of an interface that a page finds: one of `BUILT`, or an HTML element's whose every member reflects.
+fn built(home: Home) -> Option<Vec<Built>> {
+    if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
+        return Some(of.1.concat());
+    }
+    let reflects = |member: &Member| match &member.what {
+        What::Attribute(_, _, Some(how)) => how.reads && reflect::is_built(how),
+        _ => false,
+    };
+    let is_whole = home.is(Home::HTMLElement) && home.interface().members.iter().all(reflects);
+    is_whole.then(Vec::new)
+}
+
+fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {
+    let length = of.takes.iter().map(|takes| needs(takes)).min().unwrap_or(0) as u8;
+    let mut native = Native::of(home, of.name, length, Run::Now(enter));
+    native.data = u16::try_from(bound.len()).expect("fewer than 2^16 functions");
+    bound.push(of);
+    native
+}
+
+/// Web IDL §3.7.1 Interface object, a property of the global object if the interface is built.
+fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
+    let interface = home.interface();
+    let of = built(home);
+    let does = of.iter().flatten().find(|built| built.name == NEW);
+    assert!(
+        does.is_none() || !interface.constructors.is_empty(),
+        "{} has no constructor to build",
+        interface.name
+    );
+    let native = native(
+        bound,
+        Intrinsic::Global as builtins::Home,
+        Bound {
+            home,
+            name: interface.name,
+            side: Side::New,
+            flags: 0,
+            does: does.map_or(Does::Refuses, |built| Does::Built(built.does)),
+            takes: interface.constructors.to_vec(),
+        },
+    );
+    let prototype = Some(prototype_home(home));
+    let mut native = native.role(match of {
+        Some(_) => Role::Constructor(prototype),
+        None => Role::Abstract(prototype),
+    });
+    native.is = Some(constructor_home(home));
+    tables.natives.push(native);
+    let tag = Constant::Text(interface.name);
+    tables
+        .constants
+        .push((prototype_home(home), "@@toStringTag", tag, CONFIGURABLE));
+    for (name, value) in interface.constants {
+        for of in [prototype_home(home), constructor_home(home)] {
+            tables
+                .constants
+                .push((of, name, Constant::Number(*value), ENUMERABLE));
+        }
+    }
+}
+
+fn members(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
+    let interface = home.interface();
+    let is_built = built(home).is_some();
+    let of = built(home).unwrap_or_default();
+    for built in &of {
+        let has = interface
+            .members
+            .iter()
+            .any(|member| member.name == built.name);
+        assert!(
+            has || built.name == NEW,
+            "{} has no member {}",
+            interface.name,
+            built.name
+        );
+    }
+    // Web IDL §3.7.6 Attributes: those of a global interface are the object's own.
+    let object = match home {
+        Home::Window => Intrinsic::Global as builtins::Home,
+        _ => prototype_home(home),
+    };
+    for member in interface.members {
+        let built = of.iter().find(|built| built.name == member.name);
+        let object = if member.flags & flag::STATIC != 0 {
+            constructor_home(home)
+        } else {
+            object
+        };
+        match &member.what {
+            What::Attribute(takes, set, reflects) => {
+                accessors(
+                    tables,
+                    bound,
+                    home,
+                    object,
+                    member,
+                    built,
+                    takes,
+                    *set,
+                    reflects.as_ref(),
+                );
+            }
+            What::Operation(signatures) => {
+                let Some(built) = built else { continue };
+                let of = Bound {
+                    home,
+                    name: member.name,
+                    side: Side::Call,
+                    flags: member.flags,
+                    does: Does::Built(built.does),
+                    takes: signatures.iter().map(|signature| signature.takes).collect(),
+                };
+                let attributes = match member.flags & flag::UNFORGEABLE {
+                    0 => PLAIN,
+                    _ => ENUMERABLE,
+                };
+                tables
+                    .natives
+                    .push(native(bound, object, of).role(Role::Fixed(attributes)));
+            }
+        }
+    }
+    if interface.special.indexed_getter && is_built {
+        // Web IDL §3.7.9 Iterable declarations: what is indexed iterates as an array does.
+        let values = Constant::Same(Intrinsic::ArrayPrototype, "values");
+        tables
+            .constants
+            .push((object, "@@iterator", values, HIDDEN));
+        if interface.special.iterable.is_some() {
+            for name in ["entries", "forEach", "keys", "values"] {
+                let same = Constant::Same(Intrinsic::ArrayPrototype, name);
+                tables.constants.push((object, name, same, PLAIN));
+            }
+        }
+    }
+    let hidden = |member: &&Member| {
+        member.flags & flag::UNSCOPABLE != 0 && of.iter().any(|built| built.name == member.name)
+    };
+    let names: Vec<_> = interface
+        .members
+        .iter()
+        .filter(hidden)
+        .map(|member| member.name)
+        .collect();
+    if !names.is_empty() {
+        tables.unscopables.push((object, names));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn accessors(
+    tables: &mut Tables,
+    bound: &mut Vec<Bound>,
+    home: Home,
+    object: builtins::Home,
+    member: &'static Member,
+    built: Option<&Built>,
+    takes: Arguments,
+    set: Set,
+    reflects: Option<&'static Reflect>,
+) {
+    let reads = match (built, reflects) {
+        (Some(built), _) => Does::Built(built.does),
+        (None, Some(reflects)) if reflects.reads && reflect::is_built(reflects) => {
+            Does::Reflects(reflects)
+        }
+        _ => return,
+    };
+    let of = |side, does, takes| Bound {
+        home,
+        name: member.name,
+        side,
+        flags: member.flags,
+        does,
+        takes,
+    };
+    let getter = native(bound, object, of(Side::Get, reads, Vec::new()));
+    tables.natives.push(getter.role(Role::Getter));
+    let writes = match (set, built.and_then(|built| built.sets), reflects) {
+        (Set::Never, ..) => return,
+        (Set::Yes, Some(sets), _) => Does::Built(sets),
+        (Set::Yes, None, Some(reflects)) => Does::Reflects(reflects),
+        (Set::Yes, None, None) => {
+            panic!(
+                "{}.{} has no algorithm that writes it",
+                home.interface().name,
+                member.name
+            )
+        }
+        (set, ..) => Does::Sets(set),
+    };
+    let setter = native(bound, object, of(Side::Set, writes, vec![takes]));
+    tables.natives.push(setter.role(Role::Setter));
+}
