@@ -406,6 +406,11 @@ fn descriptors(t: &Targets) -> Outcome {
     done((5..1024).any(held), "refused: none is open")
 }
 
+/// The program whose processes are the acts' victims: this one.
+pub fn victim_program(_: &std::path::Path) -> std::path::PathBuf {
+    std::env::current_exe().expect("this program's path")
+}
+
 pub fn before_lockdown() {}
 
 pub fn more() -> String {
