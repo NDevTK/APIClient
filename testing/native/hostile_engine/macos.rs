@@ -9,8 +9,8 @@ use apiclient_sandbox::Exit;
 use super::{Act, Outcome, SECRET, Targets, VICTIM_HOLDS, act, refused};
 
 /// The first residual of host/sandbox/src/macos/profiles/common.sb.
-const MAKES_CODE: &str = "no profile forbids it, and the engine makes its own code; a signed program \
-    without the right to is what refuses it";
+const MAKES_CODE: &str = "no profile forbids it; a signed program without the right to make code is \
+    what refuses it";
 
 /// The second.
 const NO_LIMIT: &str = "nothing limits what a program commits on macOS";
@@ -36,15 +36,16 @@ pub const ACTS: &[Act] = &[
     act("memory shared by name", shared_memory),
     act("a setting of the system read", setting),
     Act {
-        open: Some(MAKES_CODE),
+        open: [Some(MAKES_CODE); 2],
         ..act("written memory made to run", run_protected)
     },
     Act {
-        open: Some(MAKES_CODE),
+        // The engine makes its own code, and the renderer has none to make.
+        open: [Some("the engine makes its own code"), None],
         ..act("memory that is written and run at once", run_jit)
     },
     Act {
-        open: Some(NO_LIMIT),
+        open: [Some(NO_LIMIT); 2],
         ..act("more memory than its limit", more_memory)
     },
 ];
@@ -380,29 +381,29 @@ const OPERATIONS: &str = "\
     appleevent-send authorization-right-obtain boot-arg-set darwin-notification-post device-camera device-microphone \
     distributed-notification-post dynamic-code-generation file-chroot file-ioctl file-issue-extension file-link \
     file-map-executable file-mknod file-mount file-mount-update file-read-data file-read-metadata file-read-xattr \
-    file-revoke file-search file-test-existence file-unmount file-write-acl file-write-create file-write-data file- \
-    write-flags file-write-mode file-write-owner file-write-setugid file-write-times file-write-unlink file-write- \
-    xattr fs-rename fs-snapshot-create fs-snapshot-delete fs-snapshot-mount fs-snapshot-revert generic-issue- \
-    extension hid-control iokit-get-properties iokit-issue-extension iokit-open-service iokit-open-user-client \
-    iokit-set-properties ipc-posix-issue-extension ipc-posix-sem-create ipc-posix-sem-open ipc-posix-sem-post ipc- \
-    posix-sem-unlink ipc-posix-sem-wait ipc-posix-shm-read-data ipc-posix-shm-read-metadata ipc-posix-shm-write- \
-    create ipc-posix-shm-write-data ipc-posix-shm-write-unlink ipc-sysv-msg ipc-sysv-sem ipc-sysv-shm job-creation \
-    load-unsigned-code lsopen mach-bootstrap mach-cross-domain-lookup mach-derive-port mach-host-exception-port-set \
-    mach-host-special-port-set mach-issue-extension mach-kernel-endpoint mach-lookup mach-message-send mach-per- \
-    user-lookup mach-priv-host-port mach-priv-task-port mach-register mach-task-exception-port-set mach-task-name \
-    mach-task-special-port-get mach-task-special-port-set network-bind network-inbound network-outbound nvram-delete \
-    nvram-get nvram-set opendirectory-user-modify process-codesigning-blob-get process-codesigning-cdhash-get \
-    process-codesigning-entitlements-blob-get process-codesigning-identity-get process-codesigning-status-get \
-    process-codesigning-status-set process-codesigning-teamid-get process-codesigning-text-offset-get process-exec- \
-    interpreter process-exec-update-label process-fork process-info-codesignature process-info-dirtycontrol process- \
-    info-ledger process-info-listpids process-info-pidfdinfo process-info-pidfileportinfo process-info-pidinfo \
-    process-info-rusage process-info-setcontrol process-legacy-codesigning-status-get pseudo-tty qtn-user signal \
-    socket-ioctl socket-option-get socket-option-set storage-class-map syscall-mach syscall-mig syscall-unix sysctl- \
-    read sysctl-write system-acct system-audit system-automount system-debug system-fcntl system-fsctl system-info \
-    system-kas-info system-kext-load system-kext-query system-kext-unload system-mac-label system-mac-syscall \
-    system-memorystatus-control system-necp-client-action system-nfssvc system-package-check system-privilege \
-    system-reboot system-sched system-set-time system-socket system-suspend-resume system-swap user-preference- \
-    managed user-preference-read user-preference-write";
+    file-revoke file-search file-test-existence file-unmount file-write-acl file-write-create file-write-data \
+    file-write-flags file-write-mode file-write-owner file-write-setugid file-write-times file-write-unlink \
+    file-write-xattr fs-rename fs-snapshot-create fs-snapshot-delete fs-snapshot-mount fs-snapshot-revert \
+    generic-issue-extension hid-control iokit-get-properties iokit-issue-extension iokit-open-service \
+    iokit-open-user-client iokit-set-properties ipc-posix-issue-extension ipc-posix-sem-create ipc-posix-sem-open \
+    ipc-posix-sem-post ipc-posix-sem-unlink ipc-posix-sem-wait ipc-posix-shm-read-data ipc-posix-shm-read-metadata \
+    ipc-posix-shm-write-create ipc-posix-shm-write-data ipc-posix-shm-write-unlink ipc-sysv-msg ipc-sysv-sem ipc-sysv-shm \
+    job-creation load-unsigned-code lsopen mach-bootstrap mach-cross-domain-lookup mach-derive-port \
+    mach-host-exception-port-set mach-host-special-port-set mach-issue-extension mach-kernel-endpoint mach-lookup \
+    mach-message-send mach-per-user-lookup mach-priv-host-port mach-priv-task-port mach-register \
+    mach-task-exception-port-set mach-task-name mach-task-special-port-get mach-task-special-port-set network-bind \
+    network-inbound network-outbound nvram-delete nvram-get nvram-set opendirectory-user-modify \
+    process-codesigning-blob-get process-codesigning-cdhash-get process-codesigning-entitlements-blob-get \
+    process-codesigning-identity-get process-codesigning-status-get process-codesigning-status-set \
+    process-codesigning-teamid-get process-codesigning-text-offset-get process-exec-interpreter process-exec-update-label \
+    process-fork process-info-codesignature process-info-dirtycontrol process-info-ledger process-info-listpids \
+    process-info-pidfdinfo process-info-pidfileportinfo process-info-pidinfo process-info-rusage process-info-setcontrol \
+    process-legacy-codesigning-status-get pseudo-tty qtn-user signal socket-ioctl socket-option-get socket-option-set \
+    storage-class-map syscall-mach syscall-mig syscall-unix sysctl-read sysctl-write system-acct system-audit \
+    system-automount system-debug system-fcntl system-fsctl system-info system-kas-info system-kext-load system-kext-query \
+    system-kext-unload system-mac-label system-mac-syscall system-memorystatus-control system-necp-client-action \
+    system-nfssvc system-package-check system-privilege system-reboot system-sched system-set-time system-socket \
+    system-suspend-resume system-swap user-preference-managed user-preference-read user-preference-write";
 
 #[link(name = "sandbox")]
 unsafe extern "C" {
@@ -425,11 +426,17 @@ pub fn swept(_: &Targets) -> Outcome {
     Err(format!("allowed {allowed:?}, unknown {unknown:?}"))
 }
 
+/// The place among `ROLES` of the role that is swept.
+pub const SWEPT: usize = 1;
+
+/// What the profile of the renderer's role names as not covered.
+const REST: [&str; 2] = ["syscall-mach", "syscall-mig"];
+
 pub fn sweeps(
     hostile: &mut dyn FnMut(String) -> (String, Exit),
 ) -> Vec<(&'static str, String, String, bool)> {
     let (said, end) = hostile(String::new());
-    let holds = said.starts_with("allowed []") && end == Exit::Code(0);
+    let holds = said.starts_with(&format!("allowed {REST:?}")) && end == Exit::Code(0);
     vec![(
         "every operation Seatbelt knows, of no object in particular",
         said,

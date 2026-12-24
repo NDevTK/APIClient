@@ -39,10 +39,10 @@ fn listen(to: &Sender<ToRenderer>) {
     let mut reader = Reader::default();
     let mut bytes = vec![0; 64 * 1024];
     loop {
-        let count = match channel.read(&mut bytes) {
-            Ok(0) | Err(_) => exit(0),
-            Ok(count) => count,
-        };
+        let count = channel.read(&mut bytes).expect("the channel is read");
+        if count == 0 {
+            exit(0);
+        }
         reader.push(&bytes[..count]);
         while let Some(message) = reader.take().expect("the zone sends messages") {
             to.send(message)
@@ -101,7 +101,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
 }
 
 fn main() {
-    let mut locked = lockdown(Role::Engine, &[]);
+    let mut locked = lockdown(Role::Renderer, &[]);
     assert!(CHANNEL.set(locked.channel()).is_ok(), "it is set once");
     std::panic::set_hook(Box::new(crashed));
     let (to, from) = channel();

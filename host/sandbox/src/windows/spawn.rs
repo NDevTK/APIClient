@@ -350,8 +350,8 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     };
     let code = spec.code.map(|c| {
         assert!(
-            spec.role != Role::Network,
-            "the network role maps no code of its spawner's"
+            matches!(spec.role, Role::Engine | Role::Chrome),
+            "only an engine maps code of its spawner's"
         );
         inherited(
             c.0.handle(),
