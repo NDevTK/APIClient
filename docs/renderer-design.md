@@ -501,67 +501,83 @@ the history, the record store's rules, the compositor and the window.
 ## 15. Boxes, layout and the picture
 
 Four parts, each with one input and one output: boxes from the tree and its styles, fragments from boxes, a display list from
-fragments, tiles from a display list. All of it is derived (section 1). What a path can ask of it, a size, a place, the element at a
-point, is charged by the question.
+fragments, tiles from a display list. All of it is derived (section 1). What a path can ask of it, a size, a place, the element at
+a point, is charged by the question.
 
-- **A box is a content**: the name of its style, the names of its children, and what it shows itself, a text, a picture's name and
-  size, a control's value. It names no element. So a change makes the boxes from the changed one up to the root anew and no other,
-  worlds that made the same change share them, and no dirty bit exists that code could forget to set. A long row of children is a tree
-  of short rows, each with the count of its boxes, or a change in a list of ten thousand would copy all of it.
-- **A fragment is found by its box and the space it was laid out in**: the sizes on offer, whether they are definite, writing mode, the
-  baseline and float state that reach it, as Chrome's `ConstraintSpace` has it. It is written once, with its children's fragments and
-  their offsets, so nothing is laid out in place and two layouts of one box, for its content size and for good, are two entries.
+- **A box is a content**: the values of its style, the names of its children, and what it shows itself, a text, a picture's name
+  and size, a control's value. It names no element and not how its style was found: groups of values are compared by value, so a
+  sheet that changes nothing makes no new box. A change makes the boxes from the changed one up to the root anew and no other,
+  worlds that made the same change share them, and no dirty bit exists that code could forget to set.
+- **It has two names**: one of what layout reads, the groups of its style that it asks, the text and its children's layout names,
+  and one of what painting reads. A fragment is found by the first, a display list by the box and its fragment. So a colour on
+  `body` or the background of a hover lays nothing out.
+- **A long row of children is a tree of short rows.** A row is cut behind a child whose digest ends in so many zeros, with a
+  longest row, so the same children give the same tree whatever history made them, and an insertion makes a few rows new. Cuts by
+  position would make them all new. In block layout a row has a fragment of its own, found by the margins and floats that reach
+  it.
+- **A fragment stands under its box's layout name with the parts of the space that this layout read**, each with its answer, as a
+  style does with what it asked: the sizes on offer and whether they are definite, percentages, writing mode, the baseline and
+  floats that reach it (Chrome's `ConstraintSpace`). A block that read no height is found again at any height. It is written once,
+  with its children's fragments and their offsets, so nothing is laid out in place, and a layout for the content size and one for
+  good are two entries.
+- **Containers.** A box is named by its children, their styles may ask a container's size, and that comes from layout. So boxes
+  are made with the sizes of the last layout, none at first. Where layout comes to a container of another size it rests before
+  going in, the styles and boxes below are made with the new one, and layout begins again from the root, where all that did not
+  change is found. That is one new start for each depth of containers, and it ends, because a queried size does not come from what
+  is in the container. A scroll bar is the one way it could: one that came in a layout stays until that layout is done.
 - **Lengths** are whole numbers of 1/64 of a pixel, as in Chrome, since `getBoundingClientRect` shows them. Rounding is Chrome's,
   measured at each algorithm.
-- **Layout is a step machine** like a parser: a box deeper in is a frame of the world's stack, and it rests where a style asks for the
-  size of a container (section 13) or a picture's or a font's bytes are not there. No layout runs page code.
+- **Layout is a step machine** like a parser: a box deeper in is a frame of the world's stack, and it rests where a style asks for
+  the size of a container (section 13) or a picture's or a font's bytes are not there. No layout runs page code.
 - **Text.** The items of an inline formatting context are one text with its styles and directions. A run is shaped once for its
-  text, face, size, features and language, and found by those. Breaking lines cuts runs and shapes again only where the font says that
-  a cut is unsafe.
+  text, face, size, features and language, and found by those. Breaking lines cuts runs and shapes again only where the font says
+  that a cut is unsafe.
 - **Scrolling** is a record of the world and changes no box. Sticky and anchored boxes take their shift where the list is made.
-- **An unknown** in what a box shows is laid out by its example. Its box says that one is in it and a fragment that one went into it;
-  which one, the elements below say, since a content names no record. A number read from such a fragment is an unknown with that
-  example, so a page that compares a width has both arms. A size that no unknown went into is a number.
-- **Where an element is**: a derived row from an element to its box's place among its parent's, followed upwards. Element-from-point
-  goes down
-  the fragments in the reverse of the painting order.
+- **An unknown** in what a box shows, or in its style, is laid out by its example. The box says that one is in it and a fragment
+  that one went into it; which one, the elements below say, since a content names no record. A number read from such a fragment is
+  an unknown with that example, so a page that compares a width has both arms. A size that no unknown went into is a number.
+- **Where an element is**: a derived row from an element to its box's place in its short row, and from the first element of a row
+  to that row's place in the one above, so an insertion leaves the rows behind it as they were. A text has a second such answer,
+  from an offset in its node to the place in the collapsed text of its formatting context, for `Range` and the caret.
+  Element-from-point goes down the fragments in the reverse of the painting order.
 
 **The display list** is made in the order of CSS 2 Appendix E and css-position-4 §Painting Order: rectangles, rounded rectangles,
-paths, runs of glyphs, pictures and
-shadows, each with a place in four trees, of transforms, clips, effects and scroll areas, as Blink's paint property trees.
-Scrolling, a transform's or an
-opacity's animation changes a tree and no item. The list of a fragment is found by the fragment, so an unchanged part is not
-painted again, and it names no record, so another thread reads it while the page runs on.
+paths, runs of glyphs, pictures and shadows, each with a place in four trees, of transforms, clips, effects and scroll areas, as
+Blink's paint property trees. Scrolling, a transform's or an opacity's animation changes a tree and no item. The list of a
+fragment is found by the fragment, so an unchanged part is not painted again, and it names no record, so another thread reads it
+while the page runs on.
 
-**The rasterizer**, `raster/` at the top of the repository, a workspace of its own without dependencies, takes such a list and draws
-a tile. It reads no file
-format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it inside the trusted zone.
+**The rasterizer**, `raster/` at the top of the repository, a workspace of its own without dependencies, takes such a list and
+draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it
+inside the trusted zone.
 
 - A pixel's coverage is the exact area of what the fill rule keeps in it. A row is cut where edges begin, end and cross, and the
-  trapezoids between them are summed, since a sum of signed areas is wrong where contours overlap inside a pixel. Colours are blended in
-  sRGB with eight bits, premultiplied, with the rounding, the gradients' precision and the dither of Chrome's software raster,
-  measured. A picture of Chrome's says that it was drawn in software: with a graphics processor its edges differ.
-- Its arithmetic gives the same bytes on every machine: only `+ - * /` and the square root of `f32` and `f64`, and its own sine and power
-  in place of the C library's. Coverage is computed from the shape's own coordinates and not from where a tile begins, so a list
-  drawn whole and in tiles, with any number of threads, is the same bytes. A picture test therefore holds one row for all systems.
+  trapezoids between them are summed, since a sum of signed areas is wrong where contours overlap inside a pixel. Colours are
+  blended in sRGB with eight bits, premultiplied, with the rounding, the gradients' precision and the dither of Chrome's software
+  raster, measured. A picture of Chrome's says that it was drawn in software: with a graphics processor its edges differ.
+- Its arithmetic gives the same bytes on every machine: only `+ - * /` and the square root of `f32` and `f64`, and its own sine
+  and power in place of the C library's. Coverage is computed from the shape's own coordinates and not from where a tile begins,
+  so a list drawn whole and in tiles, with any number of threads, is the same bytes. A picture test therefore holds one row for
+  all systems.
 - A glyph's coverage is kept by its face, size, glyph and quarter of a pixel, without the colour: what a text's brightness changes
   in it is a table applied when it is blended. A tile that was drawn is kept by its list's name.
-- Canvas 2D draws with it too. A canvas a path can read back is the world's: its pixels lie in records by tile, and a draw is charged.
+- Canvas 2D draws with it too. A canvas a path can read back is the world's: its pixels lie in records by tile, and a draw is
+  charged.
 
-**Fonts** are read by one crate of ours, `fonts/` beside it, which runs in a sandbox only: names and coverage for the choice of a face,
-metrics, outlines (`glyf`, `CFF`, `CFF2`) with their variations, colour glyphs, and shaping with `GSUB`, `GPOS` and `kern`. It
-takes what reads a font's bytes from `host/fonts` and `host/images`. What reads the machine's settings and picks among its fonts stays
-in the host. Its answers are an input every world shares. What Chrome does with hints and with positions between pixels is measured
-on each system before any of it is built; outlines without hints come first.
+**Fonts** are read by one crate of ours, `fonts/` beside it, which runs in a sandbox only: names and coverage for the choice of a
+face, metrics, outlines (`glyf`, `CFF`, `CFF2`) with their variations, colour glyphs, and shaping with `GSUB`, `GPOS` and `kern`.
+It takes what reads a font's bytes from `host/fonts` and `host/images`. What reads the machine's settings and picks among its
+fonts stays in the host. Its answers are an input every world shares. What Chrome does with hints and with positions between
+pixels is measured on each system before any of it is built; outlines without hints come first.
 
-**A picture early.** Each step below ends with pictures of the saved pages beside Chrome's, from the first on, however little is on
-them:
+**A picture early.** Each step below ends with pictures of the saved pages beside Chrome's, from the first on, however little is
+on them:
 
 1. The rasterizer with rectangles, paths, clips, gradients, pictures and glyph outlines, tested on lists written by hand against
    pictures Chrome made of the same shapes. It needs nothing else of the renderer.
 2. Boxes, block layout and lines of text in one face; backgrounds, borders and text painted.
-3. Floats, positioning, flex, then grid and tables, in the order in which the saved pages have elements in a wrong place because of
-each.
+3. Floats, positioning, flex, then grid and tables, in the order in which the saved pages have elements in a wrong place because
+   of each.
 4. `Frame` over the messages, and with it the person's page.
 
 | Question | Passes when |

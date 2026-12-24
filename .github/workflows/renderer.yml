@@ -1,5 +1,5 @@
-# The checks of renderer/ (its README.md) on Linux and Windows: tests, clippy, fmt, the recursion census,
-# and the heap crate under Miri, which finds undefined behaviour and data races.
+# The checks of renderer/ (its README.md) and of the workspaces beside it on Linux and Windows: tests, clippy, fmt, the
+# recursion census, and the heap crate under Miri, which finds undefined behaviour and data races.
 # Started by hand, like the others:
 #   gh api repos/<owner>/<repo>/actions/workflows/renderer.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
 # The verdict is the jobs' own; no file is written.
@@ -62,6 +62,20 @@ jobs:
       - name: No recursion a page can grow
         if: runner.os == 'Linux'
         run: node ../tools/recgate.mjs --renderer
+      # What the renderer and the host both build with, and the program that joins the renderer with the sandbox.
+      - name: The workspaces beside it
+        if: "!cancelled()"
+        working-directory: .
+        run: |
+          export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
+          failed=0
+          for d in messages cookies url unicode raster fonts renderer_process; do
+            [ -f "$d/Cargo.toml" ] || continue
+            echo "::group::$d"
+            (cd "$d" && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --no-fail-fast) || { failed=1; echo "::error::$d"; }
+            echo "::endgroup::"
+          done
+          exit $failed
 
   # No change of the heap crate goes in without this one: its `unsafe` is judged here.
   miri:
