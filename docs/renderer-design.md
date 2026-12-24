@@ -479,7 +479,7 @@ step that ends its reason, and is not carried over as it is:
 | `host/engine`: wasmtime, the module cache, the linear memory, the spill store, paint ahead | an instance of WebAssembly is stepped | a program in the sandbox; its own heap, ceiling and tiles |
 | `session.rs`, one file of 9,000 lines: step an instance, then pull its lines, requests and notices | the engine answers calls | one handler for each kind of message, in the file of its family |
 | `notice.rs`, `pay.rs`, `requests.rs`, `xhr_send.rs`, `environment.rs`, the zone's `pending.rs`, `operation.rs`: text forms read line by line | text was what a C ABI could carry | typed messages, checked where they are read |
-| `serde_json`, `sfv`, `base64`, `sha2` in the host | convenience | gone with the text forms, or our own where a header or a proof needs one |
+| `serde_json` in the host | convenience | gone with the text forms, or our own where a log line or a proof needs one |
 
 What was designed for the browser and not for that engine is kept: the sandbox, the network stack, the egress decision, the history,
 the record store's rules, the confirmations and the window. Some of it left with the C engine, because nothing drew a page or took

@@ -2,7 +2,6 @@
 //! states of one: what a person's edit of a field is sent as, and what a copied request carries.
 
 use apiclient_view::body::{ByteSpan, Composed, Node, NodeValue, Wire, WireKind};
-use base64::Engine as _;
 
 /// What a node of a message is called where another has its name: its field's number, and the member the page read its value
 /// from. None for any other node.
@@ -39,8 +38,7 @@ pub fn number(text: &str) -> Option<u64> {
 pub fn bytes_of(spans: &[ByteSpan]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for s in spans {
-        let b = base64::engine::general_purpose::STANDARD.decode(s.base64.as_deref()?);
-        out.extend(b.ok()?);
+        out.extend(s.bytes.as_deref()?);
     }
     Some(out)
 }

@@ -2,8 +2,7 @@
 //! decoded. A server sends certificates as DER; PEM is what the tests read (pki/testdata's files) and the
 //! operator's additional trust anchors arrive in (apiclient_net::read_trust_anchors).
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
+use crate::base::base64::{Base64DecodePolicy, base64_decode};
 
 const PEM_HEADER_BEGIN_BLOCK: &str = "-----BEGIN ";
 const PEM_HEADER_END_BLOCK: &str = "-----END ";
@@ -74,7 +73,7 @@ impl<'a> PemTokenizer<'a> {
                 .chars()
                 .filter(|c| !matches!(c, '\n' | '\r' | ' ' | '\t'))
                 .collect();
-            if let Ok(data) = STANDARD.decode(trimmed) {
+            if let Some(data) = base64_decode(trimmed.as_ref(), Base64DecodePolicy::Strict) {
                 self.data = data;
                 return true;
             }

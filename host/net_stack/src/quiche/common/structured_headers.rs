@@ -4,8 +4,7 @@
 //! Dates and Display Strings, and so does this model. Strings, tokens and keys hold bytes, as quiche's
 //! std::string does, so serialization refuses what is not ASCII.
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
+use crate::base::base64::base64_encode;
 
 /// The integer range of RFC 9651 §3.3.1 Integers.
 const MAX_INTEGER: i64 = 999_999_999_999_999;
@@ -337,7 +336,7 @@ impl StructuredHeaderSerializer {
             Item::ByteSequence(byte_sequence) => {
                 self.output.push(b':');
                 self.output
-                    .extend_from_slice(STANDARD.encode(byte_sequence).as_bytes());
+                    .extend_from_slice(base64_encode(byte_sequence).as_bytes());
                 self.output.push(b':');
                 true
             }

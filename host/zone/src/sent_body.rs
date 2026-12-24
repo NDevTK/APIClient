@@ -5,7 +5,6 @@
 
 use apiclient_view::body::{Composed, Encoding, Leaf, LeafKind, Name, Node, NodeValue, Span};
 use apiclient_view::surface::{Body, BodyContent, Domain};
-use base64::Engine as _;
 use mime_sniff::MimeType;
 
 /// What the page wrote as a leaf: no part of it is an unknown.
@@ -296,9 +295,7 @@ pub fn read(mime: Option<&str>, bytes: &[u8]) -> Body {
     });
     Body {
         mime: mime.map(str::to_owned),
-        content: structure.unwrap_or_else(|| {
-            BodyContent::Sent(base64::engine::general_purpose::STANDARD.encode(bytes))
-        }),
+        content: structure.unwrap_or_else(|| BodyContent::Sent(bytes.to_vec())),
     }
 }
 
@@ -309,7 +306,7 @@ mod tests {
     fn composed(mime: &str, s: &[u8]) -> Composed {
         match read(Some(mime), s).content {
             BodyContent::Composed(c) => c,
-            BodyContent::Sent(b) => panic!("{b}"),
+            BodyContent::Sent(b) => panic!("{b:?}"),
         }
     }
 

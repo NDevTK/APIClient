@@ -148,11 +148,6 @@ fn form_newlines(v: &str) -> String {
         .replace('\n', "\r\n")
 }
 
-fn decoded(b: &str) -> Option<Vec<u8>> {
-    use base64::Engine as _;
-    base64::engine::general_purpose::STANDARD.decode(b).ok()
-}
-
 /// A leaf's text, None where a part of it is an unknown with no example.
 fn known(spans: &[Span]) -> Option<String> {
     spans.iter().map(|s| s.text.as_deref()).collect()
@@ -173,9 +168,6 @@ fn typed_kind(value: String) -> (LeafKind, String) {
 /// The fields of a body, each of its leaves one, a value no source chose from `fixed`; None where the bytes to send are
 /// not known.
 fn body_fields(body: Option<&Body>, origin: &str, fixed: &str) -> Option<Vec<Field>> {
-    if let Some(BodyContent::Sent(b)) = body.map(|b| &b.content) {
-        decoded(b)?;
-    }
     let mut fields = Vec::new();
     if let Some(BodyContent::Composed(c)) = body.map(|b| &b.content) {
         // The name a leaf is shown under: its own, or that of the nearest member above it.
@@ -188,13 +180,7 @@ fn body_fields(body: Option<&Body>, origin: &str, fixed: &str) -> Option<Vec<Fie
             let own = own.or_else(|| wire_body::label(n));
             let leaf = match &n.value {
                 NodeValue::Leaf(leaf) => leaf,
-                NodeValue::Bytes(spans)
-                    if spans
-                        .iter()
-                        .any(|s| s.base64.as_deref().and_then(decoded).is_none()) =>
-                {
-                    return None;
-                }
+                NodeValue::Bytes(spans) if spans.iter().any(|s| s.bytes.is_none()) => return None,
                 NodeValue::Bytes(_) => continue,
                 _ => {
                     path.push((n.depth, own.unwrap_or_default()));
@@ -416,9 +402,7 @@ impl SendForm {
             headers: r.headers.into_iter().map(|(n, v, _)| (n, v)).collect(),
             body: r.body.map(|b| match b {
                 Payload::Text(t) => t.into_bytes(),
-                Payload::Bytes(b) => {
-                    decoded(&b).expect("a form opened over a body whose bytes decode")
-                }
+                Payload::Bytes(b) => b,
             }),
         })
     }

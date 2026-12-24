@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use base64::Engine as _;
+use crate::base::base64::base64_encode;
 
 use super::cert_errors::{CertErrors, CertPathErrors};
 use super::encode_values::encode_posix_time_as_generalized_time;
@@ -839,8 +839,7 @@ pub fn create_ocsp_get_url(
     ocsp_responder_url: &str,
 ) -> Option<String> {
     let ocsp_request_der = create_ocsp_request(cert, issuer)?;
-    let b64_encoded = base64::engine::general_purpose::STANDARD
-        .encode(ocsp_request_der)
+    let b64_encoded = base64_encode(&ocsp_request_der)
         .replace('+', "%2B")
         .replace('/', "%2F")
         .replace('=', "%3D");
