@@ -93,6 +93,7 @@ pub mod shadow;
 pub mod sheets;
 pub mod speech;
 pub mod state;
+pub mod source_set;
 pub mod storage;
 pub mod streams;
 pub mod style;
@@ -138,6 +139,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<module::Graph>(),
     Kind::of::<import_map::ImportMap>(),
     Kind::of::<headers::Headers>(),
+    Kind::of::<image::Loader>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),
     Kind::of::<url_record::Address>(),
@@ -344,7 +346,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
-    (Home::HTMLInputElement, &[forms::INPUT, validity::CONTROL]),
+    (Home::HTMLInputElement, &[image::INPUT, forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),
     (Home::HTMLLinkElement, &[stylesheet::LINK_STYLE]),

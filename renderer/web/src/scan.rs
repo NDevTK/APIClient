@@ -4,15 +4,15 @@
 //! Chrome 159 reads each piece of a document ahead before a script in it runs. It asks for scripts, images and style sheets, and
 //! leaves out images that are lazy, scripts that it would not run, and what lies in a template or a comment.
 //!
-//! Residual: `srcset`, the poster of a video, `<input type=image>` and what a style element imports, which come with the
-//! elements that ask for them; until then a server is asked for these later than Chrome asks. What a script writes is not read ahead either: of a page whose script writes others, those behind
+//! Residual: the poster of a video, `<input type=image>` and what a style element imports; until then a server is asked for these
+//! later than Chrome asks. What a script writes is not read ahead either: of a page whose script writes others, those behind
 //! the first are asked for one by one.
 
 use crate::address::{self, Resolved};
 use crate::links;
 use crate::request::{self, How, Use};
 use crate::script::{self, Sort};
-
+use crate::source_set;
 use crate::tasks;
 use crate::window;
 use renderer_dom::node::{self, Node};
@@ -80,14 +80,17 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
 }
 
 /// What the element would ask for, if a script before it does nothing.
-fn wanted(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<(Use, Value, How)> {
+fn wanted(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<(Use, Value, How)> {
     let store = interpreter.store;
-    let get = |name| attributes::get(mem, r, QName::plain(store.name(name)));
-    let word = |name| get(name).map(|v| script::trimmed(store, mem, v));
-    let crossorigin = word("crossorigin");
+    let get = |mem: &Mem, name| attributes::get(mem, r, QName::plain(store.name(name)));
+    let word = |mem: &Mem, name| get(mem, name).map(|v| script::trimmed(store, mem, v));
+    let crossorigin = word(mem, "crossorigin");
     if mem.get(r).name() == QName::html(Name::IMG) {
-        let src = get("src").filter(|v| !script::trimmed(store, mem, *v).is_empty())?;
-        let is_lazy = word("loading").is_some_and(|word| word == "lazy");
+        let is_lazy = word(mem, "loading").is_some_and(|word| word == "lazy");
+        let src = source_set::select(interpreter, mem, r, None).address;
+        if src == Value::HOLE || script::trimmed(store, mem, src).is_empty() {
+            return None;
+        }
         return (!is_lazy).then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
     }
     if links::may_load(mem, r) {
@@ -101,7 +104,7 @@ fn wanted(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<(Use
         return None;
     }
     match script::sort_of(store, mem, r) {
-        Sort::Classic if get("nomodule").is_none() => {
+        Sort::Classic if get(mem, "nomodule").is_none() => {
             Some((Use::Async, src, How::of_element(crossorigin.as_deref())))
         }
         Sort::Module => {

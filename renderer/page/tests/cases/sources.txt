@@ -1,0 +1,56 @@
+# Google Chrome for Testing 159.0.8154.112
+src, then srcset: - 0 0 0 0 false | - 0 0 0 0 false | a2 120 60 120 60 true | load a2 120 60 120 60 true
+src twice: - 0 0 0 0 false | - 0 0 0 0 false | b2 120 60 120 60 true | load b2 120 60 120 60 true
+srcset: - 0 0 0 0 false | - 0 0 0 0 false | c1 240 120 120 60 true | load c1 240 120 120 60 true
+sizes: - 0 0 0 0 false | - 0 0 0 0 false | c2 12 6 120 60 true | load c2 12 6 120 60 true
+empty: - 0 0 0 0 true | - 0 0 0 0 true | - 0 0 0 0 true | error - 0 0 0 0 true
+empty srcset: - 0 0 0 0 true | - 0 0 0 0 true | - 0 0 0 0 true
+bad srcset: - 0 0 0 0 true | - 0 0 0 0 true | - 0 0 0 0 true
+bad srcset and src: - 0 0 0 0 false | - 0 0 0 0 false | c4 120 60 120 60 true | load c4 120 60 120 60 true
+nothing: - 0 0 0 0 true | - 0 0 0 0 true | - 0 0 0 0 true
+removed: - 0 0 0 0 true | - 0 0 0 0 true | - 0 0 0 0 true
+in a picture: - 0 0 0 0 false | - 0 0 0 0 false | d1 120 60 120 60 true | load d1 120 60 120 60 true
+a later source: - 0 0 0 0 false | - 0 0 0 0 false | e1 120 60 120 60 true | load e0 120 60 120 60 true | load e1 120 60 120 60 true
+a source changes: - 0 0 0 0 false | - 0 0 0 0 false | f2 120 60 120 60 true | load f1 120 60 120 60 true | load f2 120 60 120 60 true
+a source goes: - 0 0 0 0 false | - 0 0 0 0 false | g0 120 60 120 60 true | load g1 120 60 120 60 true | load g0 120 60 120 60 true
+again: - 0 0 0 0 false | - 0 0 0 0 false | h1 120 60 120 60 true | load h1 120 60 120 60 true | load h1 120 60 120 60 true
+known: h1 120 60 120 60 true | h1 120 60 120 60 true | h1 120 60 120 60 true | load h1 120 60 120 60 true
+other sizes: - 0 0 0 0 false | - 0 0 0 0 false | k2 60 30 120 60 true | load k1 60 30 120 60 true | load k2 60 30 120 60 true
+crossorigin: - 0 0 0 0 false | - 0 0 0 0 false | l1 120 60 120 60 true | load l1 120 60 120 60 true | load l1 120 60 120 60 true
+,,m1,, m2 3x ,: - 0 0 0 0 false | - 0 0 0 0 false | m1 120 60 120 60 true | load m1 120 60 120 60 true
+m3 1x, m4 100w: - 0 0 0 0 false | - 0 0 0 0 false | m3 120 60 120 60 true | load m3 120 60 120 60 true
+m5 (a, b) 1x, m6 2x: - 0 0 0 0 false | - 0 0 0 0 false | m6 60 30 120 60 true | load m6 60 30 120 60 true
+m7 1e0x, m8 +1x, m9 .5x: - 0 0 0 0 false | - 0 0 0 0 false | m7 120 60 120 60 true | load m7 120 60 120 60 true
+n1 10w 20h, n2 20h: - 0 0 0 0 false | - 0 0 0 0 false | n1 15360 7680 120 60 true | load n1 15360 7680 120 60 true
+n3 1x, n4 1x: - 0 0 0 0 false | - 0 0 0 0 false | n3 120 60 120 60 true | load n3 120 60 120 60 true
+(min-width: 1px) 10em: - 0 0 0 0 false | - 0 0 0 0 false | o0 274 137 120 60 true | load o0 274 137 120 60 true
+50%, -5px, 10px: - 0 0 0 0 false | - 0 0 0 0 false | o1 17 8 120 60 true | load o1 17 8 120 60 true
+0: - 0 0 0 0 false | - 0 0 0 0 false | o2 0 0 120 60 true | load o2 0 0 120 60 true
+calc(1px - 5px): - 0 0 0 0 false | - 0 0 0 0 false | o3 0 0 120 60 true | load o3 0 0 120 60 true
+not (min-width: 1px) 5px, 7px: - 0 0 0 0 false | - 0 0 0 0 false | o4 12 6 120 60 true | load o4 12 6 120 60 true
+screen 5px, 7px: - 0 0 0 0 false | - 0 0 0 0 false | o5 12 6 120 60 true | load o5 12 6 120 60 true
+min(10vw, 50px): - 0 0 0 0 false | - 0 0 0 0 false | o6 85 42 120 60 true | load o6 85 42 120 60 true
+(width: 1px) 5px, (min-width: 2px) and (min-height: 3px) 70px: - 0 0 0 0 false | - 0 0 0 0 false | o7 120 60 120 60 true | load o7 120 60 120 60 true
+auto, 14px: - 0 0 0 0 false | - 0 0 0 0 false | o8 24 12 120 60 true | load o8 24 12 120 60 true
+7px, 9px: - 0 0 0 0 false | - 0 0 0 0 false | o9 12 6 120 60 true | load o9 12 6 120 60 true
+no sizes: - 0 0 0 0 false | - 0 0 0 0 false | o10 2194 1097 120 60 true | load o10 2194 1097 120 60 true
+first: - 0 0 0 0 false | - 0 0 0 0 false | p1 120 60 120 60 true | load p1 120 60 120 60 true
+next: p1 120 60 120 60 false | - 0 0 120 60 false | p2 120 60 120 60 true | load p2 120 60 120 60 true
+emptied: - 0 0 0 0 true | - 0 0 0 0 true | - 0 0 0 0 true | error - 0 0 0 0 true
+then: - 0 0 0 0 false | - 0 0 0 0 false | p3 120 60 120 60 true | load p3 120 60 120 60 true
+two at once: p3 120 60 120 60 false | - 0 0 120 60 false | p5 120 60 120 60 true | load p4 120 60 120 60 true | load p5 120 60 120 60 true
+alt: p5 120 60 120 60 true | p5 120 60 120 60 true | p5 120 60 120 60 true
+only sizes: p5 120 60 120 60 true | p5 120 60 120 60 true | p5 120 60 120 60 true | load p5 120 60 120 60 true
+srcset then: p5 6 3 6 3 false | - 0 0 6 3 false | p6 6 3 6 3 true | load p6 6 3 6 3 true
+denser: p6 60 30 60 30 true | p6 60 30 60 30 true | p6 60 30 60 30 true | load p6 60 30 60 30 true
+no srcset: p5 60 30 60 30 true | p5 60 30 60 30 true | p5 60 30 60 30 true | load p5 60 30 60 30 true
+out: p5 60 30 120 60 true | p5 60 30 120 60 true | p5 60 30 120 60 true
+in: p5 60 30 60 30 true | p5 60 30 60 30 true | p5 60 30 60 30 true
+lazy: p5 60 30 60 30 false | - 0 0 60 30 false | p7 60 30 60 30 true | load p7 60 30 60 30 true
+elsewhere: - 0 0 0 0 true | - 0 0 0 0 true | - 0 0 0 0 true
+back: p7 60 30 60 30 true | p7 60 30 60 30 true | p7 60 30 60 30 true | load p7 60 30 60 30 true
+of a template: - 0 0 0 0 false | - 0 0 0 0 false | q1 120 60 120 60 true | load q1 120 60 120 60 true
+link
+38 400px
+input 120 60
+120 r4

@@ -220,6 +220,8 @@ pub struct Web {
     pub fail_request: Machine,
     pub tell_abort: Machine,
     pub proceed: Machine,
+    /// `image::updates`.
+    pub image_updates: Machine,
     /// `image::decode`.
     pub decode: Machine,
     /// `selection::tell`.
@@ -302,6 +304,8 @@ pub struct Thread {
     pub listeners: Name,
     /// The key under which an image keeps its request.
     pub request: Name,
+    /// The key under which an element keeps its `image::Loader`.
+    pub image: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
     /// How large the page's window is.
@@ -902,6 +906,7 @@ pub fn tables() -> Tables {
         crate::indexed_db::transaction::tell_abort,
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
+    let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
@@ -1026,6 +1031,7 @@ pub fn tables() -> Tables {
         range_contents,
         range_insert,
         clone_node,
+        image_updates,
         decode,
         cache_came,
         cookies_read,
@@ -1102,6 +1108,7 @@ pub fn tables() -> Tables {
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
+            image: platform::own_name(store, "image"),
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
             has_measured: false,

@@ -22,7 +22,7 @@ const PRINT = `const kept = sessionStorage.getItem("printed"), lines = JSON.pars
 // The tests' font is one of the machine's for this Chrome, so a page has it from its first line on.
 const FONTS = `<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${
   fileURLToPath(new URL("../../layout/tests/", import.meta.url))}</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>`;
-const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
+const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", png: "image/png", svg: "image/svg+xml" };
 
 async function load(name) {
   let answered;
@@ -47,6 +47,7 @@ async function load(name) {
     setTimeout(() => {
       if (pathname === "/favicon.ico" || !existsSync(file)) { response.statusCode = 404; return response.end(); }
       response.setHeader("content-type", TYPES[file.split(".").pop()]);
+      if (file.endsWith(".png")) return response.end(readFileSync(file));
       response.end(readFileSync(file, "utf8").replace("/*print*/", () => `{${PRINT}}`));
     }, Number(search.slice(1)));
   });

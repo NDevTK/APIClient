@@ -9,6 +9,7 @@ use crate::element;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::html_element;
+use crate::image;
 use crate::member::{Built, attribute, does, steps};
 use crate::shadow;
 use crate::tree::{self, Mode, PIECE, or_null};
@@ -512,6 +513,7 @@ fn copy_one(s: &mut Step<'_, '_>, of: Ref<Node>, into: Ref<Node>) -> Ref<Node> {
     let new = cloned(s, of, document);
     node::link(s.mem, into, new, Ref::NONE);
     renderer_dom::shadow::enters(s.interpreter.store, s.mem, new);
+    image::moved(s.interpreter, s.mem, into, new);
     new
 }
 

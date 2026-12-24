@@ -4,6 +4,7 @@ use crate::control;
 use crate::details;
 use crate::exception;
 use crate::focus;
+use crate::image;
 use crate::links;
 use crate::member::web;
 use crate::node::name_of;
@@ -202,6 +203,7 @@ pub fn removes(s: &mut Step<'_, '_>) -> Next {
         return exception::next_of(s, context, "NotFoundError", why);
     }
     remove(s.interpreter.store, s.mem, r);
+    image::moved(s.interpreter, s.mem, parent, r);
     Next::Return(s.at(C))
 }
 
@@ -222,7 +224,9 @@ pub fn remove_for(call: &mut Call<'_, '_>, r: Ref<Node>, result: Value) -> Resul
         let given = operands([Value::object(r), parent, result, Value::int(context)]);
         return Err(Stop::Run(web(store).removes, given));
     }
+    let parent = call.mem.get(r).parent();
     remove(store, call.mem, r);
+    image::moved(call.interpreter, call.mem, parent, r);
     Ok(result)
 }
 
@@ -429,6 +433,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             }
             control::inserted(s.interpreter.store, s.mem, next);
             details::inserted(s.interpreter, s.mem, next);
+            image::moved(s.interpreter, s.mem, parent, next);
             s.work.charge(1);
             s.to(4)
         }
@@ -557,6 +562,9 @@ pub fn adopt(
             }
         };
         node::set_owner(s.interpreter.store, s.mem, at, owner);
+        if image::may_show(s.mem, at) {
+            image::update(s.interpreter, s.mem, at);
+        }
         at = node::inclusive_after(s.mem, root, at)?;
     }
     s.work.charge(PIECE as u64);

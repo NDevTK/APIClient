@@ -5,8 +5,11 @@
 //! document. The next diff that has frames builds them. Absence shows as: a page of the nineties whose links are blue.
 
 use renderer_base::Text;
+use renderer_content::store::{Name, Symbol, SymbolSort};
 use renderer_dom::{Attributes, Node, Space, Tree, node};
 use renderer_heap::{Mem, Ref, Value};
+use renderer_js::object::ObjectValue;
+use renderer_js::property;
 use renderer_js::store::Store;
 use renderer_js::text;
 use std::fmt::Write;
@@ -106,6 +109,13 @@ struct Element<'a> {
     all: Vec<(&'a Text, Value)>,
 }
 
+/// The key under which an img element keeps the source of its picture that was chosen.
+pub fn sides_key(store: &Store) -> Name {
+    let description = Some(store.name("sides"));
+    let sort = SymbolSort::Private(None);
+    store.symbol_of(Symbol { description, sort })
+}
+
 impl<'a> Element<'a> {
     fn new(store: &'a Store, mem: &'a Mem, r: Ref<Node>) -> Element<'a> {
         let attributes = node::attributes(mem, r);
@@ -127,6 +137,20 @@ impl<'a> Element<'a> {
         let value = self.all.iter().find(|(own, _)| is(own))?.1;
         let units = text::units(self.store, self.mem, value);
         Some(String::from_utf16_lossy(&units))
+    }
+
+    /// HTML §4.8.4.1 "dimension attribute source" of an img element: a source of its picture that has the width or the height, or itself.
+    fn side(&self, name: &str) -> Option<String> {
+        let kept = property::kept(self.store, self.mem, self.r, sides_key(self.store));
+        let from = kept.and_then(ObjectValue::as_object);
+        let Some(from) = from.filter(|from| *from != self.r) else {
+            return self.attribute(name);
+        };
+        let from = Element::new(self.store, self.mem, from);
+        match from.attribute("width").or(from.attribute("height")) {
+            Some(_) => from.attribute(name),
+            None => self.attribute(name),
+        }
     }
 
     fn word(&self, name: &str) -> Option<String> {
@@ -427,6 +451,7 @@ fn html(element: &Element<'_>, to: &mut String) {
     if sized {
         let read = |name: &str| match tag {
             "td" | "th" | "col" => given(name).and_then(|value| nonzero(&value)),
+            "img" => element.side(name).and_then(|value| dimension(&value)),
             _ => given(name).and_then(|value| dimension(&value)),
         };
         if !matches!(tag, "tr" | "thead" | "tbody" | "tfoot")
@@ -442,7 +467,12 @@ fn html(element: &Element<'_>, to: &mut String) {
     }
     if is_image || matches!(tag, "img" | "video" | "canvas") {
         let side = |name: &str| {
-            given(name)
+            let given = if tag == "img" {
+                element.side(name)
+            } else {
+                given(name)
+            };
+            given
                 .and_then(|value| dimension(&value))
                 .filter(|v| !v.ends_with('%'))
         };

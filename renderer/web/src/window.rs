@@ -69,6 +69,8 @@ record! {
                 pub blobs: Ref<Map>,
         /// `document.fonts`, once a script asked for it.
         pub fonts: Ref<FaceSet>,
+        /// HTML §4.8.4.3.3 "list of available images", once one was asked for: see `image::listed`.
+        pub images: Ref<Map>,
         /// See `locks`, once a script asked for one: a `Row` of the requests.
         pub locks: Ref<Row>,
         /// The channels of `broadcast` that are open.

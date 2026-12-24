@@ -577,7 +577,7 @@ impl Builder {
                 return Poll::Ready(());
             }
             _ if is_replaced(name, &tag) && styled.own.outer != Outer::Contents => {
-                if CONTROLS.contains(&&*tag) {
+                if CONTROLS.contains(&&*tag) && !is_image(source, r) {
                     self.boxes.gaps.insert("the size of a form control");
                 }
                 let natural = source.natural(r);
@@ -897,6 +897,16 @@ pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
         }
         _ => Natural::default(),
     }
+}
+
+/// Whether it is an `<input type=image>`, whose size is that of its image.
+fn is_image(source: &dyn Source, r: Ref<Node>) -> bool {
+    let kind = QName::plain(source.store().name("type"));
+    let kind = attributes::get(source.mem(), r, kind);
+    kind.is_some_and(|kind| {
+        let kind = text::whole(source.store(), source.mem(), kind).to_string();
+        kind.trim_ascii().eq_ignore_ascii_case("image")
+    })
 }
 
 fn is_replaced(name: QName, tag: &str) -> bool {

@@ -556,6 +556,26 @@ impl Media {
         })
     }
 
+    /// Whether the span is a `<media-condition>` that holds.
+    fn is_condition<U: CodeUnit>(
+        store: &Store,
+        text: Text<'_, U>,
+        span: Span,
+        of: &Machine,
+    ) -> bool {
+        // A query without a type is one condition.
+        let starts = match word_of(text, span.start) {
+            Some(word) => {
+                let next = text.skip_spaces(span.start + 1);
+                word == "not" && next < span.end && word_of(text, next).is_none()
+            }
+            None => true,
+        };
+        let mut media = Media::default();
+        let query = media.query(store, text, span).filter(|_| starts);
+        query.is_some_and(|query| media.holds(&query, of))
+    }
+
     /// cssom-1 §4.2 "serialize a media query list".
     pub fn text(&self) -> String {
         let queries: Vec<&str> = self
@@ -631,4 +651,59 @@ impl Media {
         let first = part()?;
         Some(part().map_or(first, |second| first / second))
     }
+}
+
+/// HTML §4.8.4.3.11 "parse a sizes attribute", in CSS pixels. `auto`: the width that the word `auto` stands for, if the image allows it.
+pub fn source_size<U: CodeUnit>(
+    store: &Store,
+    text: Text<'_, U>,
+    of: &Machine,
+    auto: Option<f64>,
+) -> f64 {
+    let mut start = 0;
+    while start < text.end() {
+        let end = text.find(start..text.end(), |kind| kind == Kind::Comma);
+        let span = text.trimmed(start..end);
+        start = end + 1;
+        if span.is_empty() {
+            continue;
+        }
+        if span.len() == 1 && word_of(text, span.start).as_deref() == Some("auto") {
+            match auto {
+                Some(width) => return width,
+                None => continue,
+            }
+        }
+        // The last component value, and what is before it.
+        let mut last = span.start;
+        loop {
+            let next = text.skip_spaces(text.behind(last));
+            if next >= span.end {
+                break;
+            }
+            last = next;
+        }
+        let mut media = Media::default();
+        let mut reads = Reads {
+            store,
+            first: 0,
+            tests: &mut media.tests,
+            values: &mut media.values,
+        };
+        let is_function = text.tokens[last as usize].opens();
+        let Some((value, _)) = reads.value(text, last..span.end, Alone::Length) else {
+            continue;
+        };
+        let Some(size) = media.number(value, of) else {
+            continue;
+        };
+        if size < 0.0 && !is_function {
+            continue;
+        }
+        let before = text.trimmed(span.start..last);
+        if before.is_empty() || Media::is_condition(store, text, before, of) {
+            return size.max(0.0);
+        }
+    }
+    of.viewport[0]
 }

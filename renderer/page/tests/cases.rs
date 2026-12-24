@@ -181,7 +181,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         .next()
                         .expect("a first part")
                         .to_owned();
-                    let is_image = asked.purpose == Use::Image;
+                    let is_image = matches!(asked.purpose, Use::Image | Use::LazyImage);
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
@@ -199,6 +199,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             })
                         }
                         Err(_) => Answer::Failed,
+                        Ok(_) if is_image && address.starts_with("wide") => Answer::Image(120, 60),
                         Ok(_) if is_image => Answer::Image(3, 4),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
@@ -535,4 +536,14 @@ fn what_a_machine_at_rest_answers_is_what_chrome_says() {
 #[test]
 fn the_cookie_store_has_the_cookies_of_the_document() {
     check("cookie-store");
+}
+
+#[test]
+fn a_picture_shows_the_source_that_chrome_chooses() {
+    check("pictures");
+}
+
+#[test]
+fn an_image_is_asked_for_once_a_script_is_done_with_it() {
+    check("sources");
 }
