@@ -592,7 +592,7 @@ pub enum Op {
         promise: Reg,
         throws: bool,
     },
-    /// ECMAScript §13.3.10.1 Runtime Semantics: Evaluation of `import(a)`, with the options behind it.
+    /// ECMAScript §13.3.10.1 Runtime Semantics: Evaluation of `import(a)`, with the options in the cell behind it, or undefined.
     Import {
         to: Reg,
         a: Reg,

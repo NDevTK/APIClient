@@ -1820,3 +1820,32 @@ fn typed_arrays_refuse_what_chrome_refuses() {
         ],
     );
 }
+
+/// The scripts of one page share their global declarations and nothing else.
+#[test]
+fn a_script_runs_behind_another_one() {
+    let sources = [
+        "let a = 1; print((() => this === globalThis)(), typeof b);",
+        "let b = 2; print((() => this === globalThis)(), a, b); if (a > b) import('./never.js');",
+        "print('never'); let a;",
+    ];
+    let store = Store::new();
+    let (mut world, _) = begin(&store, sources[0]);
+    let mut interpreter = Interpreter::new(&store);
+    let mut ends = Vec::new();
+    for source in &sources[1..] {
+        ends.push(finish(&mut interpreter, &mut world, 1000));
+        let code = compiler::compile(&store, source).expect("a script that is read");
+        let path = world.anchor();
+        interpreter.enter(&mut world.mem, &mut world.stack, path, code);
+    }
+    assert!(ends.iter().all(|end| matches!(end, Rest::Done(_))));
+    let Rest::Thrown(error) = finish(&mut interpreter, &mut world, 1000) else {
+        panic!("a name is declared once");
+    };
+    assert_eq!(
+        interpreter.show(&world.mem, error),
+        "SyntaxError: Identifier 'a' has already been declared"
+    );
+    assert_eq!(interpreter.printed, ["true undefined", "true 1 2"]);
+}
