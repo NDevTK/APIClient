@@ -75,8 +75,9 @@ impl Aim {
 
 /// A search for the text that leads to an arm, a part of it at a time.
 struct Seek {
-    /// For the plan's next part.
-    search: Search,
+    /// For the plan's next part, from its first turn on: it is as large as all that the path was asked, and most of those that
+    /// wait have had none.
+    search: Option<Search>,
     plan: Plan,
     /// What the plan's source holds, with the parts that were found.
     held: Text,
@@ -220,7 +221,16 @@ impl<'s> Explorer<'s> {
     }
 
     fn search(&mut self, mut seek: Box<Seek>, work: &mut Work) {
-        match seek.search.step(work) {
+        let Seek {
+            search,
+            plan,
+            held,
+            arm,
+            aim,
+            ..
+        } = &mut *seek;
+        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim));
+        match search.step(work) {
             // The arm does not wait for its text: it goes on without an example, and once more if one is found.
             Answer::More => {
                 self.give_arm(&mut seek.aim);
@@ -228,8 +238,8 @@ impl<'s> Explorer<'s> {
             }
             Answer::Text(text) => {
                 seek.held = seek.plan.found(&seek.held, &text);
+                seek.search = None;
                 if !seek.plan.is_at_end() {
-                    seek.search = search(&seek.plan, &seek.held, &seek.arm, &seek.aim);
                     return self.wait(seek);
                 }
                 if !seek.aim.has_tried(seek.plan.source, &seek.held) {
@@ -253,7 +263,7 @@ impl<'s> Explorer<'s> {
             Some(plan) => {
                 let source = seek.of.source(plan.source);
                 seek.held = source.expect("a plan is for a source").held.clone();
-                seek.search = search(&plan, &seek.held, &seek.arm, &seek.aim);
+                seek.search = None;
                 seek.plan = plan;
                 self.wait(seek);
             }
@@ -670,7 +680,7 @@ impl<'s> Explorer<'s> {
         };
         let source = from.source(plan.source).expect("a plan is for a source");
         self.wait(Box::new(Seek {
-            search: search(&plan, &source.held, way, &aim),
+            search: None,
             plan,
             held: source.held.clone(),
             otherwise,

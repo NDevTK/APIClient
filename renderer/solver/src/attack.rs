@@ -66,6 +66,7 @@ pub(crate) struct Site {
 /// could meet come to it once.
 #[derive(Default)]
 pub(crate) struct Sites {
+    /// What this loses: of two cuts of one source at one call with the same callers, the first that fires is stated alone.
     fired: HashSet<Rc<Site>>,
     /// The questions that the sources were asked on each path that came with these digests of them.
     tried: HashMap<Tried, Vec<Vec<Asked>>>,
