@@ -30,7 +30,7 @@ fn explore(markup: &str) -> (Vec<Finding>, i32) {
     (explorer.findings, explorer.attacks)
 }
 
-/// Whether a page whose sources hold these texts calls `fired`.
+/// Whether a page whose sources hold these texts calls `alert`.
 fn fires(markup: &str, finding: &Finding) -> bool {
     let set = |name: &str, visit: &str| {
         let text = finding.steps.iter().find(|(source, _)| source == name);
@@ -105,7 +105,7 @@ fn check_at(sink: Sink, markup: &str, expected: &[(&str, &str)]) {
 fn a_name_that_is_written_runs() {
     check(
         include_str!("../../../testing/findings/pages/name-write.html"),
-        &[("window.name", "<script>fired(1)</script>")],
+        &[("window.name", "<script>alert(1)</script>")],
     );
 }
 
@@ -114,7 +114,7 @@ fn a_name_that_is_written_runs() {
 fn a_part_leaves_the_place_it_is_written_to() {
     check(
         include_str!("../../../testing/findings/pages/name-attribute.html"),
-        &[("window.name", "go:\"><script>fired(1)</script>")],
+        &[("window.name", "go:\"><script>alert(1)</script>")],
     );
 }
 
@@ -154,7 +154,7 @@ fn a_page_that_refuses_markup_is_no_finding() {
 fn a_decoded_fragment_is_markup() {
     check(
         include_str!("../../../testing/findings/pages/hash-decoded.html"),
-        &[("location.hash", "#%3Cscript%3Efired(1)%3C/script%3E")],
+        &[("location.hash", "#%3Cscript%3Ealert(1)%3C/script%3E")],
     );
 }
 
@@ -165,7 +165,7 @@ fn a_parameter_is_written_decoded() {
     let page = include_str!("../../../testing/findings/pages/query-decoded.html");
     check(
         page,
-        &[("location.search", "?q=%3Cscript%3Efired(1)%3C/script%3E")],
+        &[("location.search", "?q=%3Cscript%3Ealert(1)%3C/script%3E")],
     );
     assert!(findings(page)[0].not_asked);
 }
@@ -173,8 +173,8 @@ fn a_parameter_is_written_decoded() {
 /// One function writes for all of a page. Its callers are told apart, and so are the sources that they take.
 #[test]
 fn callers_of_one_function_are_told_apart() {
-    let program = |n| format!("<script>fired({n})</script>");
-    let (name, hash) = (program(1), "#%3Cscript%3Efired(2)%3C/script%3E");
+    let program = |n| format!("<script>alert({n})</script>");
+    let (name, hash) = (program(1), "#%3Cscript%3Ealert(2)%3C/script%3E");
     check(
         include_str!("../../../testing/findings/pages/helper-sources.html"),
         &[("window.name", &name), ("location.hash", hash)],
@@ -229,7 +229,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
             "<div id=d></div><script>var d = document.getElementById('d'),
              text = decodeURIComponent(location.hash.slice(1)); {member}</script>"
         );
-        let hash = "#%3Cimg%20src=x%3A%20onerror=fired(1)%3E";
+        let hash = "#%3Cimg%20src=x%3A%20onerror=alert(1)%3E";
         check_at(sink, &page, &[("location.hash", hash)]);
     }
     // Where the text stands in the markup, an attribute or a comment, it is left first.
@@ -247,7 +247,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
         ),
     ] {
         let page = format!("<p id=p></p><script>document.getElementById('p').{member}</script>");
-        let name = format!("{ends}<img src=x: onerror=fired(1)>");
+        let name = format!("{ends}<img src=x: onerror=alert(1)>");
         check_at(sink, &page, &[("window.name", &name)]);
     }
 }

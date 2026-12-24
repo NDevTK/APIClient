@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 /// What a path is to do that an attack's text leads.
 pub(crate) struct Attack {
-    /// What its program calls `fired` with.
+    /// What its program calls `alert` with, which a person sees on the page that is attacked.
     pub number: i32,
     /// The program's markup, as the source spells it.
     pub payload: Text,
@@ -260,7 +260,7 @@ impl Explorer<'_> {
         if self.is_moot(&attack) {
             return;
         }
-        let program = format!("fired({})", attack.number);
+        let program = format!("alert({})", attack.number);
         let texts = breakouts(
             self.store,
             of.site.place,
@@ -296,7 +296,10 @@ impl Explorer<'_> {
     /// The program of an attack ran. Whether the path ends with that: it goes on, and the next text is tried behind it, where
     /// what it did is nothing that a visit does.
     pub(crate) fn fired(&mut self, here: &Here, value: Value) -> bool {
-        let number = unknown::example(&self.world.mem, value).and_then(Value::as_int);
+        let mem = &self.world.mem;
+        let said = unknown::example(mem, value).filter(|v| text::is_text(*v));
+        let said = said.map(|v| text::whole(self.store, mem, v).to_string());
+        let number = said.and_then(|said| said.parse::<i32>().ok());
         let Some(attack) = here.attack().filter(|attack| Some(attack.number) == number) else {
             return false;
         };

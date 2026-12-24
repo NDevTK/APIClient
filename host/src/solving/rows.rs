@@ -55,22 +55,13 @@ fn source_name(source: &Source) -> &'static str {
     }
 }
 
-/// A text of an attack as a person uses it: its program calls `alert`, which shows on the page, where the renderer's calls `fired`,
-/// which no browser has. The two have the same length and the same kinds of units.
-///
-/// Residual: a page that takes the text apart or decodes it may have been proven with what this does not find. The renderer's program
-/// is to be `alert` itself. It shows as a proof that names `fired`, or does not run in a browser.
-fn shown(step: &Step) -> String {
-    step.text.replace("fired(", "alert(")
-}
-
 /// The address that an attack opens: the page's, with the parts that the attacker sets.
 fn opened(page: &str, steps: &[Step]) -> String {
     let (rest, hash) = page.split_at(page.find('#').unwrap_or(page.len()));
     let (path, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
     let set = |source: Source, otherwise: &str| {
         let step = steps.iter().find(|step| step.source == source);
-        step.map_or(otherwise.to_owned(), shown)
+        step.map_or(otherwise.to_owned(), |step| step.text.to_string())
     };
     let (query, hash) = (set(Source::Query, query), set(Source::Fragment, hash));
     format!("{path}{query}{hash}")
@@ -95,7 +86,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         .iter()
         .find(|step| step.source == Source::Name)
     {
-        open["name"] = shown(name).into();
+        open["name"] = name.text.to_string().into();
     }
     let path = page.address.split(['?', '#']).next().unwrap_or_default();
     let mut fields = vec![path.as_bytes(), sink.as_bytes()];
@@ -107,7 +98,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         class: RecordClass::SinkFinding,
         sink: sink.to_owned(),
         source: names.join(" and "),
-        poc: first.map_or(String::new(), shown),
+        poc: first.map_or(String::new(), |step| step.text.to_string()),
         fires_on: "load".to_owned(),
         request: None,
         acts: None,

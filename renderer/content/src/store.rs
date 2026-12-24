@@ -179,7 +179,6 @@ known! {
     UNICODE = "unicode",
     UNICODE_SETS = "unicodeSets",
     STICKY = "sticky",
-    FIRED = "fired",
     DECODE_URI_COMPONENT = "decodeURIComponent",
     CHAR_CODE_AT = "charCodeAt",
     SLICE = "slice",

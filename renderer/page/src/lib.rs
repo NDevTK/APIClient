@@ -163,7 +163,7 @@ pub enum Rest {
     MayLeave(bool),
     /// The end of [`Pages::hides`].
     Left,
-    /// The program that an attack brings called `fired` with this.
+    /// The page called `alert` with this text, as the program of an attack does.
     Fired(Value),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),

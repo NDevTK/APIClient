@@ -16,7 +16,7 @@ use renderer_page::{Answer, Faces, Leaves, Pages, Rest, Visit};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
+/// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `alert` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
@@ -102,7 +102,7 @@ fn a_throw_ends_its_own_script_alone() {
 #[test]
 fn a_write_ends_anywhere() {
     check(
-        "<script>document.write('<script>fired(1); print(location.hash.slice(1), name, '); print('first');</script>2)</script>",
+        "<script>document.write('<script>alert(1); print(location.hash.slice(1), name, '); print('first');</script>2)</script>",
         &["first", "unknown() b unknown(window.name) w 2"],
         0,
         1,
@@ -119,7 +119,7 @@ fn a_member_that_parses_says_where_its_text_goes() {
     let mut world = World::new(&renderer_page::heap(1 << 32));
     pages.open(&mut world, &Visit::of(&[]));
     let markup = r#"<p id=p></p><script>var p = document.getElementById("p");
-        p.innerHTML = "<script>fired(1)<\/script><a title='x"; p.outerHTML = "<textarea>";
+        p.innerHTML = "<script>alert(1)<\/script><a title='x"; p.outerHTML = "<textarea>";
         document.body.insertAdjacentHTML("beforeend", "<!--"); print(document.body.outerHTML);</script>"#;
     let parser = Pages::parser(&world);
     Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));

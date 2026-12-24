@@ -203,7 +203,7 @@ pub struct Explorer<'s> {
     pub ended: Vec<End>,
     pub counts: Counts,
     pub findings: Vec<Finding>,
-    /// How many attacks were made, whose programs call `fired` with their numbers.
+    /// How many attacks were made, whose programs call `alert` with their numbers.
     pub attacks: i32,
     pub(crate) sites: Sites,
     assumed: u64,

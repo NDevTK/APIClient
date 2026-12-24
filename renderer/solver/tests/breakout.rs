@@ -65,7 +65,7 @@ fn runs(store: &Store, mem: &Mem, root: Ref<Node>, program: &str) -> bool {
 #[test]
 fn every_place_is_left() {
     let store = Store::new();
-    let program = "fired(1)";
+    let program = "alert(1)";
     for (before, behind) in [
         ("", ""),
         ("<div>", "</div>"),

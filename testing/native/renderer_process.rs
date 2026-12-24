@@ -33,7 +33,7 @@ const STAND_IN: &str = "--stand-in";
 const PATIENCE: Duration = Duration::from_secs(120);
 /// What each page is solved for, as much as the solver's own tests give one.
 const WORK: u32 = 1_000_000;
-const WITNESS: &str = "fired(1)";
+const WITNESS: &str = "alert(1)";
 
 /// The rows that the renderer finds today. One that is found and not here is to be added; one that is here and not found is lost.
 const FOUND: [&str; 7] = [
