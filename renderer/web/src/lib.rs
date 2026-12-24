@@ -19,6 +19,7 @@ pub mod platform;
 pub mod reflect;
 pub mod select;
 pub mod state;
+pub mod storage;
 pub mod target;
 pub mod tree;
 pub mod window;
@@ -38,6 +39,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
+    Kind::of::<storage::Area>(),
 ];
 
 /// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
@@ -52,7 +54,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS]),
+    (Home::Window, &[window::MEMBERS, storage::WINDOW]),
+    (Home::Storage, &[storage::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
     (Home::Document, &[document::MEMBERS, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
