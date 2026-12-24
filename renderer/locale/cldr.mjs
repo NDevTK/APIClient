@@ -44,6 +44,21 @@ const has = ask(known => ({
   calendars: Intl.supportedValuesOf("calendar"),
   collations: Intl.supportedValuesOf("collation"),
   zones: Intl.supportedValuesOf("timeZone"),
+  // The time zones of each region, and the orders of texts that a locale has where they are not those of the one that its tag begins with.
+  regional: [...Array(26 ** 2).keys()].map(i => String.fromCharCode(65 + i / 26, 65 + i % 26)).concat("001").flatMap(region => {
+    const all = new Intl.Locale(`und-${region}`).getTimeZones();
+    return all.length ? [[region, all]] : [];
+  }),
+  orders: Object.entries(known.reduce((all, tag) => {
+    const say = tag => new Intl.Locale(tag).getCollations().join("|");
+    const { language, script } = new Intl.Locale(tag);
+    for (const of of ["und", language, ...script ? [`${language}-${script}`] : [], tag]) {
+      let above = of.replace(/-?[^-]+$/, "");
+      while (above && !(above in all)) above = above.replace(/-?[^-]+$/, "");
+      if (all[above || "und"] !== say(of)) all[of] = say(of);
+    }
+    return all;
+  }, {})),
   // Chrome leaves out what some languages say of their numbers or their dates, and has what holds for all in its place.
   numberless: known.filter(tag => Intl.NumberFormat(`${tag}-u-nu-latn`, { notation: "compact", compactDisplay: "long" }).format(1e6) === "1M"),
   dateless: known.filter(tag => Intl.DateTimeFormat(`${tag}-u-nu-latn-ca-gregory`, { month: "long" }).format(0) === "M01"),
@@ -67,8 +82,8 @@ const has = ask(known => ({
   days: Object.fromEntries(known.map(tag => [tag, Intl.NumberFormat(`${tag}-u-nu-latn`, { style: "unit", unit: "day", unitDisplay: "long" }).format(5)])),
   dollars: Object.fromEntries(known.map(tag => [tag, Intl.NumberFormat(`${tag}-u-nu-latn`, { style: "currency", currency: "USD", currencyDisplay: "name", maximumFractionDigits: 0 }).format(5)])),
 }), known);
-const { numberless, dateless, days, dollars, glue, halves, hours, signs, tokyo } = has;
-for (const name of ["numberless", "dateless", "days", "dollars", "glue", "halves", "hours", "signs", "tokyo"]) delete has[name];
+const { numberless, dateless, days, dollars, glue, halves, hours, orders, regional, signs, tokyo } = has;
+for (const name of ["numberless", "dateless", "days", "dollars", "glue", "halves", "hours", "orders", "regional", "signs", "tokyo"]) delete has[name];
 
 // The time zones as Chrome's own tables have them: the seconds that each is ahead of UTC at first, then each change as the seconds since
 // the one before and the new seconds ahead, all in base 36 and with a letter where a name of the summer is used from then on, and where a change comes back each year from 2038 on two rules as the TZ
@@ -318,6 +333,9 @@ const everywhere = set => {
   for (const [key, all] of Object.entries(supplement("weekData").weekData)) {
     if (["minDays", "firstDay", "weekendStart", "weekendEnd"].includes(key)) for (const [region, day] of Object.entries(all)) if (!region.includes("-alt-")) set(`week/${key}/${region}`, day);
   }
+  for (const [region, all] of regional) set(`zones/${region}`, all.join("|"));
+  for (const [tag, all] of orders) set(`orders/${tag}`, all);
+  for (const [script, { rtl }] of Object.entries(read("cldr-core/scriptMetadata.json").scriptMetadata)) if (rtl === "YES") set(`rtl/${script}`, "");
   for (const [region, all] of Object.entries(supplement("calendarPreferenceData").calendarPreferenceData)) set(`calendars/${region}`, all.join("|"));
   for (const [tag, rules] of Object.entries(supplement("dayPeriods").dayPeriodRuleSet)) {
     set(`periods/${tag}`, Object.entries(rules).map(([name, of]) => `${name} ${of._at ?? `${of._from}-${of._before}`}`).join("|"));

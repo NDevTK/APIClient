@@ -112,6 +112,7 @@ intrinsics! {
     CollatorPrototype = Ordinary ObjectPrototype,
     ListFormatPrototype = Ordinary ObjectPrototype,
     RelativeTimeFormatPrototype = Ordinary ObjectPrototype,
+    LocalePrototype = Ordinary ObjectPrototype,
     // The constructors, which their entries in the tables make.
     ObjectConstructor = Native FunctionPrototype,
     FunctionConstructor = Native FunctionPrototype,
@@ -149,6 +150,7 @@ intrinsics! {
     CollatorConstructor = Native FunctionPrototype,
     ListFormatConstructor = Native FunctionPrototype,
     RelativeTimeFormatConstructor = Native FunctionPrototype,
+    LocaleConstructor = Native FunctionPrototype,
     BufferConstructor = Native FunctionPrototype,
     TypedArrayConstructor = Native FunctionPrototype,
     Int8ArrayConstructor = Native TypedArrayConstructor,

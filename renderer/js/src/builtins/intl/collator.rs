@@ -10,7 +10,7 @@ use crate::machine::native::{A, B, C, OWN, THIS};
 use crate::machine::{Next, Step};
 use crate::text;
 use renderer_heap::{Mem, Value};
-use renderer_locale::collate::{CaseFirst, Collator, Sensitivity, usual_type};
+use renderer_locale::collate::{CaseFirst, Collator, Sensitivity, has_type, usual_type};
 use renderer_locale::resolve::resolve;
 use std::sync::Arc;
 use unicode::normal::class;
@@ -30,6 +30,13 @@ pub fn settled(tags: &[&str], person: &Person, read: &Settings) -> Result<Settin
     let value = |i: usize| of.values[i].as_deref();
     let usage = read.word("usage").unwrap_or("sort");
     let own = Collator::new(&of.locale.tags(), usual_type(&of.locale.tags()));
+    // Residual: `collation.mjs` leaves out `unihan`, which Chrome has for Japanese and Korean. The diff that writes it takes this away;
+    // until then a page that asks for it ends its path here.
+    if value(0).is_some_and(|kind| usage == "sort" && !has_type(&of.locale.tags(), kind)) {
+        return Err(Refused::Gap(
+            "an order of ideographs by their radicals, which collation.bin has not",
+        ));
+    }
     let mut tag = of.tag.clone();
     // V8 puts the collation that an option chose into the locale's own tag, but where that had one.
     let had_one = tags.iter().any(|tag| tag.contains("-co-"));

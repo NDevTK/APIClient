@@ -12,6 +12,7 @@ pub mod collate;
 pub mod data;
 pub mod date;
 pub mod decimal;
+pub mod info;
 pub mod list;
 pub mod number;
 pub mod pattern;

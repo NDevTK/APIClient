@@ -248,7 +248,8 @@ pub fn canonical_type(key: &str, value: &str) -> String {
         _ => ALL.text(&format!("alias/{key}/{value}")).map(str::to_owned),
     };
     let value = other.unwrap_or(value);
-    if value == "true" {
+    // UTS #35 has `yes` for `true` with some keys, Chrome 159 with all.
+    if matches!(&value[..], "true" | "yes") {
         String::new()
     } else {
         value
@@ -377,12 +378,25 @@ impl Language {
         })
     }
 
+    /// Without a script or a region of an unknown one, as step 1 of the algorithm has it.
+    fn said(&self) -> Language {
+        let mut said = self.clone();
+        if said.script == "Zzzz" {
+            said.script.clear();
+        }
+        if said.region == "ZZ" {
+            said.region.clear();
+        }
+        said
+    }
+
     /// §4.3 Add Likely Subtags, or none where nothing is known of the language.
     pub fn maximized(&self) -> Option<Language> {
         if self.language != "und" && !self.script.is_empty() && !self.region.is_empty() {
             return Some(self.clone());
         }
-        let likely = self.likely()?;
+        let said = self.said();
+        let likely = said.likely()?;
         let or = |own: &String, likely: String| match own.is_empty() {
             true => likely,
             false => own.clone(),
@@ -392,15 +406,15 @@ impl Language {
                 "und" => likely.language,
                 language => language.to_owned(),
             },
-            script: or(&self.script, likely.script),
-            region: or(&self.region, likely.region),
+            script: or(&said.script, likely.script),
+            region: or(&said.region, likely.region),
             variants: self.variants.clone(),
         })
     }
 
     /// §4.3 Remove Likely Subtags.
     pub fn minimized(&self) -> Language {
-        let Some(most) = self.maximized() else {
+        let Some(most) = self.said().maximized() else {
             return self.clone();
         };
         let with = |script: &str, region: &str| Language {

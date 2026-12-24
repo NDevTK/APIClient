@@ -16,7 +16,7 @@ pub struct Resolved {
 }
 
 /// ECMA-402 §9.2.2 LookupMatchingLocaleByPrefix ( availableLocales, requestedLocales ) of one tag without extensions.
-fn by_prefix(tag: &str) -> Option<Locale> {
+pub fn by_prefix(tag: &str) -> Option<Locale> {
     let mut prefix = tag;
     loop {
         if let Some(locale) =
@@ -41,6 +41,18 @@ pub fn is_supported(tag: &str) -> bool {
 /// The names in a list of the table.
 pub fn list(name: &str) -> impl Iterator<Item = &'static str> {
     ALL.say(&format!("has/{name}")).split('|')
+}
+
+/// The orders of texts that Chrome says a locale has, by its canonical tag without extensions.
+pub fn collations(tag: &str) -> std::str::Split<'static, char> {
+    let mut name = tag;
+    let all = loop {
+        if let Some(all) = ALL.text(&format!("orders/{name}")) {
+            break all;
+        }
+        name = name.rfind('-').map_or("und", |end| &name[..end]);
+    };
+    all.split('|')
 }
 
 /// The region that a locale is of, or that its language likely is.
@@ -74,8 +86,7 @@ fn is_allowed(locale: Locale, key: &str, value: &str) -> bool {
     match key {
         "nu" => list("systems").any(|system| system == value),
         "ca" => list("calendars").any(|calendar| calendar == value),
-        // The type that a locale has by itself is one that it may be asked for.
-        "co" => !matches!(value, "standard" | "search") && collate::has_type(&locale.tags(), value),
+        "co" => collations(locale.tag()).any(|kind| kind == value),
         "hc" => calendar::HOUR_CYCLES.contains(&value),
         "kn" => matches!(value, "true" | "false"),
         "kf" => matches!(value, "upper" | "lower" | "false"),

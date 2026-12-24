@@ -2,7 +2,7 @@
 
 use crate::data::ALL;
 use crate::date::HourCycle;
-use crate::resolve::{by_prefix, list};
+use crate::resolve::{self, by_prefix, list};
 use crate::tag::{Tag, canonical_type};
 
 /// The days of a week from Monday, as `firstDay` of UTS #35 names them.
@@ -24,19 +24,18 @@ fn said<'t>(tag: &'t Tag, key: &str) -> Option<&'t str> {
     tag.keyword(key).filter(|value| !value.is_empty())
 }
 
-/// UTS #35 §3.6.1: the region whose customs `rg` asks for, or else `sd`.
-fn asked_region(tag: &Tag) -> Option<String> {
-    let mut keys = ["rg", "sd"].into_iter();
-    let own = keys.find_map(|key| said(tag, key)?.get(..2));
-    own.map(str::to_ascii_uppercase)
-}
-
-/// The region whose customs hold: that of the tag, or the one where the language is likely spoken, unless it asks for another's.
+/// The region whose customs hold: UTS #35 §3.6.1 has `rg` before that of the tag, and `sd` where there is none, before the one where
+/// the language is likely spoken.
 fn region(tag: &Tag) -> String {
-    asked_region(tag).unwrap_or_else(|| match &tag.language.region[..] {
-        "" => tag.language.maximized().unwrap_or_default().region,
-        region => region.to_owned(),
-    })
+    let keyword = |key| {
+        let region = said(tag, key)?.get(..2)?;
+        Some(region.to_ascii_uppercase())
+    };
+    let own = Some(&tag.language.region).filter(|region| !region.is_empty());
+    keyword("rg")
+        .or_else(|| own.cloned())
+        .or_else(|| keyword("sd"))
+        .unwrap_or_else(|| tag.language.maximized().unwrap_or_default().region)
 }
 
 /// The type of a keyword as the only one of its kind, where ICU reads a key without a type as `yes`.
@@ -61,31 +60,20 @@ pub fn collations(tag: &Tag) -> Vec<String> {
     if let Some(own) = only(tag, "co") {
         return own;
     }
-    let mut name = tag.language.to_string();
-    loop {
-        if let Some(of) = ALL.text(&format!("orders/{name}")) {
-            return split(of);
-        }
-        match name.rfind('-') {
-            Some(end) => name.truncate(end),
-            None => "und".clone_into(&mut name),
-        }
-    }
+    let own = resolve::collations(&tag.language.to_string());
+    own.map(str::to_owned).collect()
 }
 
 /// §15.5.11 HourCyclesOfLocale ( loc ): Chrome 159 says the preferred one alone, and none where the tag names digits that it has not.
 pub fn hour_cycles(tag: &Tag) -> Option<Vec<String>> {
     let is_known = |own: &str| list("systems").any(|system| system == own);
     only(tag, "hc").or_else(|| {
-        let language = &tag.language;
-        // Of an unknown language the region is the likely one too, whatever the tag says.
-        let of = match &language.language[..] {
-            "und" => {
-                asked_region(tag).unwrap_or_else(|| language.maximized().unwrap_or_default().region)
-            }
-            _ => region(tag),
-        };
-        let of = HourCycle::of_locale(&language.language, &of);
+        let mut tag = tag.clone();
+        // Of an unknown language ICU takes the likely region for one that is unknown too.
+        if tag.language.language == "und" && tag.language.region == "ZZ" {
+            tag.language.region.clear();
+        }
+        let of = HourCycle::of_locale(&tag.language.language, &region(&tag));
         let has_digits = tag.keyword("nu").is_none_or(is_known);
         has_digits.then(|| vec![of.name().to_owned()])
     })

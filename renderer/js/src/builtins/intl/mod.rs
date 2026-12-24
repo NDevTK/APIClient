@@ -3,6 +3,7 @@
 pub mod collator;
 pub mod date;
 pub mod list;
+pub mod locale;
 pub mod number;
 pub mod plural;
 pub mod relative;
@@ -21,6 +22,7 @@ use crate::store::{HIDDEN, Name, PLAIN};
 use crate::text;
 use crate::unknown::known;
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_locale::info;
 use renderer_locale::number::Part;
 use renderer_locale::resolve;
 use settings::{Service, Setting, Settings};
@@ -72,6 +74,88 @@ pub const NATIVES: &[Native] = &[
         .constructor(ListFormatConstructor, ListFormatPrototype),
     constructor("RelativeTimeFormat", Service::RelativeTimeFormat)
         .constructor(RelativeTimeFormatConstructor, RelativeTimeFormatPrototype),
+    steps(Intl, "Locale", 1, 2, locale::construct).constructor(LocaleConstructor, LocalePrototype),
+    now(LocalePrototype, "toString", 0, |call| {
+        locale::part(call, "toString", |tag| Some(tag.to_string()))
+    }),
+    now(LocalePrototype, "maximize", 0, |call| {
+        locale::changed(call, "maximize", |of| of.maximized())
+    }),
+    now(LocalePrototype, "minimize", 0, |call| {
+        locale::changed(call, "minimize", |of| Some(of.minimized()))
+    }),
+    now(LocalePrototype, "language", 0, |call| {
+        locale::part(call, "language", |tag| Some(tag.language.language.clone()))
+    })
+    .getter(),
+    now(LocalePrototype, "script", 0, |call| {
+        locale::part(call, "script", |tag| locale::filled(&tag.language.script))
+    })
+    .getter(),
+    now(LocalePrototype, "region", 0, |call| {
+        locale::part(call, "region", |tag| locale::filled(&tag.language.region))
+    })
+    .getter(),
+    now(LocalePrototype, "variants", 0, |call| {
+        locale::part(call, "variants", |tag| {
+            locale::filled(&tag.language.variants.join("-"))
+        })
+    })
+    .getter(),
+    now(LocalePrototype, "baseName", 0, |call| {
+        locale::part(call, "baseName", |tag| Some(tag.language.to_string()))
+    })
+    .getter(),
+    now(LocalePrototype, "calendar", 0, |call| {
+        locale::part(call, "calendar", |tag| locale::keyword(tag, "ca"))
+    })
+    .getter(),
+    now(LocalePrototype, "caseFirst", 0, |call| {
+        locale::part(call, "caseFirst", |tag| {
+            tag.keyword("kf").map(str::to_owned)
+        })
+    })
+    .getter(),
+    now(LocalePrototype, "collation", 0, |call| {
+        locale::part(call, "collation", |tag| locale::keyword(tag, "co"))
+    })
+    .getter(),
+    now(LocalePrototype, "firstDayOfWeek", 0, |call| {
+        locale::part(call, "firstDayOfWeek", |tag| locale::keyword(tag, "fw"))
+    })
+    .getter(),
+    now(LocalePrototype, "hourCycle", 0, |call| {
+        locale::part(call, "hourCycle", |tag| locale::keyword(tag, "hc"))
+    })
+    .getter(),
+    now(LocalePrototype, "numeric", 0, locale::numeric).getter(),
+    now(LocalePrototype, "numberingSystem", 0, |call| {
+        locale::part(call, "numberingSystem", |tag| locale::keyword(tag, "nu"))
+    })
+    .getter(),
+    now(LocalePrototype, "getCalendars", 0, |call| {
+        locale::listed(call, "getCalendars", |tag| Ok(Some(info::calendars(tag))))
+    }),
+    now(LocalePrototype, "getCollations", 0, |call| {
+        locale::listed(call, "getCollations", |tag| Ok(Some(info::collations(tag))))
+    }),
+    now(LocalePrototype, "getHourCycles", 0, |call| {
+        locale::listed(call, "getHourCycles", |tag| {
+            info::hour_cycles(tag)
+                .map(Some)
+                .ok_or("Internal error. Icu error.")
+        })
+    }),
+    now(LocalePrototype, "getNumberingSystems", 0, |call| {
+        locale::listed(call, "getNumberingSystems", |tag| {
+            Ok(Some(info::numbering_systems(tag)))
+        })
+    }),
+    now(LocalePrototype, "getTimeZones", 0, |call| {
+        locale::listed(call, "getTimeZones", |tag| Ok(info::time_zones(tag)))
+    }),
+    now(LocalePrototype, "getTextInfo", 0, locale::text_info),
+    now(LocalePrototype, "getWeekInfo", 0, locale::week_info),
     supported(DateTimeFormatConstructor, Service::DateTimeFormat),
     supported(NumberFormatConstructor, Service::NumberFormat),
     supported(PluralRulesConstructor, Service::PluralRules),
@@ -127,7 +211,6 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "intl number", 1, 1, number::format).role(Role::Loose),
     absent("DisplayNames"),
     absent("DurationFormat"),
-    absent("Locale"),
     absent("Segmenter"),
     range(DateTimeFormatPrototype, "formatRange"),
     range(DateTimeFormatPrototype, "formatRangeToParts"),
@@ -146,6 +229,7 @@ pub const CONSTANTS: &[ConstantOf] = &[
     tag(CollatorPrototype, "Intl.Collator"),
     tag(ListFormatPrototype, "Intl.ListFormat"),
     tag(RelativeTimeFormatPrototype, "Intl.RelativeTimeFormat"),
+    tag(LocalePrototype, "Intl.Locale"),
 ];
 
 const fn constructor(name: &'static str, service: Service) -> Native {
@@ -374,6 +458,12 @@ fn this_of(mem: &Mem, this: Value, service: Service) -> Option<Ref<Object>> {
     let object = mem.get(r);
     let is_it = object.is(Class::Intl) && object.own_cell(SERVICE) == service.value();
     is_it.then_some(r)
+}
+
+/// The text of the tag of an `Intl.Locale`.
+fn tag_of(mem: &Mem, v: Value) -> Option<Value> {
+    let r = this_of(mem, v, Service::Locale)?;
+    Some(mem.get(r).own_cell(SETTINGS))
 }
 
 /// What Chrome calls the method in the error of a `this` that is none of the service's.

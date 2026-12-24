@@ -101,6 +101,25 @@ fn the_stack_of_an_error() {
 }
 
 #[test]
+fn an_order_that_the_table_has_not_is_refused_by_name() {
+    let store = Store::new();
+    let source = "new Intl.Collator('ko-u-co-searchjl'); new Intl.Collator('ja-u-co-unihan')";
+    let (mut world, _) = begin(&store, source);
+    let rest = finish(&mut Interpreter::new(&store), &mut world, 1000);
+    assert!(
+        matches!(&rest, Rest::Gap(gap) if gap.contains("by their radicals")),
+        "{rest:?}"
+    );
+}
+
+/// Made by Chrome 159, which printed the lines of `texts/locale.txt`.
+#[test]
+fn a_locale_says_what_chrome_says_of_it() {
+    let expected: Vec<&str> = include_str!("texts/locale.txt").lines().collect();
+    check(include_str!("texts/locale.js"), &expected);
+}
+
+#[test]
 fn errors_are_thrown_and_caught_at_any_depth() {
     check(
         "(function () {
