@@ -551,10 +551,11 @@ while the page runs on.
 draws a tile. It reads no file format: pictures come as pixels and glyphs as outlines. So the window's own drawing may use it
 inside the trusted zone.
 
-- A pixel's coverage is the exact area of what the fill rule keeps in it. A row is cut where edges begin, end and cross, and the
-  trapezoids between them are summed, since a sum of signed areas is wrong where contours overlap inside a pixel. Colours are
-  blended in sRGB with eight bits, premultiplied, with the rounding, the gradients' precision and the dither of Chrome's software
-  raster, measured. A picture of Chrome's says that it was drawn in software: with a graphics processor its edges differ.
+- A pixel's coverage is the area of what the fill rule keeps in it, after a shape's points moved to the grid that Chrome's software
+  raster moves them to, since a page reads coverage back from a canvas. A row is cut where edges begin, end and cross, and the
+  trapezoids between them are summed: a sum of signed areas is wrong where contours overlap inside a pixel. Colours are blended in
+  sRGB with eight bits, premultiplied. The grid, the rounding, the gradients' precision and the dither are measured in Chrome, and a
+  picture of Chrome's says that it was drawn in software: with a graphics processor its edges differ.
 - Its arithmetic gives the same bytes on every machine: only `+ - * /` and the square root of `f32` and `f64`, and its own sine
   and power in place of the C library's. Coverage is computed from the shape's own coordinates and not from where a tile begins,
   so a list drawn whole and in tiles, with any number of threads, is the same bytes. A picture test therefore holds one row for
