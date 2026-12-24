@@ -1288,6 +1288,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
     /* §4.12.1.1's three metadata members, off the element, so `<script nonce=x src=…>` under
        `script-src 'nonce-x'` is checked by step 7 at the park. */
     ScriptCspMeta meta;
+    char *mapped = NULL;
     JSValue e;
     DCHECK(f != NULL, "a <script src> was parked on outside a running flow");
     DCHECK(url != NULL && *url, "a <script src> was parked on with no URL");
@@ -1296,6 +1297,13 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
            "`importmap` or `speculationrules` element with a `src` and returns without fetching");
     meta = script_csp_meta(ctx, el);
     req.metadata = meta.m;
+    /* §4.12.1.1's `module` step: "If el does not have an integrity attribute, then set options's integrity metadata
+       to the result of resolving a module integrity metadata with url and settings object." */
+    if (stype == SCRIPT_TYPE_MODULE && !lxb_dom_element_has_attribute(el, (const lxb_char_t *)"integrity", 9)) {
+        mapped = import_map_module_integrity(ctx, url);
+        req.metadata.integrity = mapped;
+        req.metadata.integrity_len = strlen(mapped);
+    }
     /* The credentials mode, off the same element by §4.12.1.1's own step (see `script_credentials_mode`), so
        `<script crossorigin=use-credentials src>` is fetched with the mode it names. */
     req.credentials = script_credentials_mode(el);
@@ -1323,6 +1331,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
        its type, document and element. */
     pending_park_request(ctx, f, e, &req);
     script_csp_meta_free(ctx, &meta);
+    free(mapped);
     return e;
 }
 
