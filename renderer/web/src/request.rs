@@ -7,14 +7,15 @@ use crate::blob;
 use crate::body;
 use crate::exchange;
 use crate::headers::{Guard, Headers};
+use crate::links;
 use crate::member::web;
 use crate::mime::Mime;
 use crate::module;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
-use renderer_dom::Tree;
 use renderer_dom::node::Node;
+use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
@@ -43,13 +44,22 @@ record! {
         pub headers_object: Value,
         /// Null, or the bytes: see `body`.
         pub body: Value,
-                /// 1 for one that the browser answers itself: `here`.
+                                        /// 1 for one that nobody is told of: the browser answers it itself (`here`), or it has the answer of another (`joins`), and
+        /// `JOINED` while it waits for that.
         is_here: u32,
-        gap: u32,
+                /// 1 while it was asked for ahead of its element: `ask_ahead`.
+        is_ahead: u32,
+                /// The one that gets this one's answer too.
+        joined: Ref<Request>,
+        /// The link elements that hear of its answer.
+        pub links: List<Value>,
+        /// "Keepalive": 1 for one that goes on where the page ends.
+        pub keepalive: u32,
         /// `How`, packed.
         how: u32,
         /// 1 once its body was read.
         pub is_used: u32,
+        gap: u32,
                 pub integrity: Value,
         pub signal: Value,
         /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
@@ -59,6 +69,8 @@ record! {
         pub answer: Value,
     }
 }
+
+const JOINED: u32 = 2;
 
 /// What becomes of the answer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -90,9 +102,16 @@ pub enum Use {
     /// XMLHttpRequest §3.5.6 send(), and one for which its script stands still.
     Exchange,
     Pauses,
+    /// Beacon §3.1 sendBeacon(), whose answer nobody hears of.
+    Beacon,
+    /// HTML §4.6.7.17 Link type "prefetch", for the browser's cache.
+    Prefetch,
+    /// What only a preload asks for as yet.
+    Font,
+    Track,
 }
 
-const USES: [Use; 15] = [
+const USES: [Use; 19] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -108,7 +127,29 @@ const USES: [Use; 15] = [
     Use::Fetch,
     Use::Exchange,
     Use::Pauses,
+    Use::Beacon,
+    Use::Prefetch,
+    Use::Font,
+    Use::Track,
 ];
+
+impl Use {
+    /// Whether what is asked for the one serves the other: it is of one destination, and is read alike.
+    fn is_like(self, other: Use) -> bool {
+        let sort = |of: Use| match of {
+            Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => 1,
+            Use::Image => 2,
+            Use::Module => 3,
+            Use::JsonModule => 8,
+            Use::Style | Use::BlockingStyle => 4,
+            Use::Fetch | Use::Exchange => 5,
+            Use::Font => 6,
+            Use::Track => 7,
+            _ => 0,
+        };
+        sort(self) == sort(other) && sort(self) != 0
+    }
+}
 
 /// What a request says beside its address, headers and body, each as the place of its word in a list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -292,22 +333,97 @@ pub fn ask_for(
         return None;
     };
     let r = Request::new(interpreter, mem, address, how);
+    let is_checked = !matches!(purpose, Use::Image | Use::LazyImage);
+    let integrity = QName::plain(interpreter.store.name("integrity"));
+    let integrity = attributes::get(mem, element, integrity).filter(|_| is_checked);
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
+    new.integrity = integrity.unwrap_or(new.integrity);
     ask(interpreter, mem, r);
     Some(r)
+}
+
+/// Asks for what will be needed, unless that is out already: HTML §13.2.8 "list of speculative fetch URLs" and §4.6.7.20 "map of
+/// preloaded resources". None for an address that no server is asked for.
+pub fn ask_ahead(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    address: Value,
+    how: How,
+    integrity: Value,
+) -> Option<Ref<Request>> {
+    let whole = text::whole(interpreter.store, mem, address).to_string();
+    if !whole.starts_with("http:") && !whole.starts_with("https:") {
+        return None;
+    }
+    let r = Request::new(interpreter, mem, address, how);
+    let new = mem.edit(r);
+    (new.purpose, new.integrity) = (purpose as u16, integrity);
+    let all = tasks::of(interpreter, mem);
+    if let Some(place) = place_ahead(interpreter, mem, r) {
+        return mem.get(all).ahead.get(mem, place).map(request);
+    }
+    mem.edit(r).is_ahead = 1;
+    ask(interpreter, mem, r);
+    let ahead = mem.get(all).ahead.push(mem, value(r));
+    mem.edit(all).ahead = ahead;
+    Some(r)
+}
+
+/// Where among those that were asked for ahead the one stands that asks for the same as this.
+fn place_ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Option<u32> {
+    let ahead = mem.get(tasks::of(interpreter, mem)).ahead;
+    let of = mem.get(r);
+    let is_plain = of.body == Value::NULL && Headers::pairs(mem, of.headers).next().is_none();
+    if ahead.is_empty() || of.is_ahead != 0 || !is_plain {
+        return None;
+    }
+    let text = |v| text::whole(interpreter.store, mem, v);
+    let is_it = |i: &u32| {
+        let out = mem.get(request(ahead.get(mem, *i).expect("inside the list")));
+        out.purpose().is_like(of.purpose())
+            && out.how() == of.how()
+            && text(out.address) == text(of.address)
+            && text(out.integrity) == text(of.integrity)
+            && text(out.method) == text(of.method)
+    };
+    (0..ahead.len()).find(is_it)
+}
+
+/// The request takes the answer of one that was asked for ahead, if one asks for the same: no one is told of it.
+fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Ref<Request>> {
+    let place = place_ahead(interpreter, mem, r)?;
+    let all = tasks::of(interpreter, mem);
+    let ahead = mem.get(all).ahead;
+    let rest = (0..ahead.len()).filter(|i| *i != place);
+    let rest: Vec<Value> = rest.filter_map(|i| ahead.get(mem, i)).collect();
+    let rest = List::default().extend(mem, rest);
+    mem.edit(all).ahead = rest;
+    ahead.get(mem, place).map(request)
 }
 
 /// Sends the request.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let all = tasks::of(interpreter, mem);
     let requests = mem.get(all).requests;
-    let is_heard = mem.get(r).purpose() != Use::Navigation;
+
     let id = requests.len() + 1;
     mem.edit(r).id = id;
     let me = value(r);
     let requests = requests.push(mem, me);
-    if let Some(answer) = here(interpreter, mem, r) {
+    let out = joins(interpreter, mem, r);
+    let mut is_joined = false;
+    if let Some(out) = out {
+        mem.edit(out).joined = r;
+        is_joined = mem.get(out).answer == Value::HOLE;
+        mem.edit(r).is_here = if is_joined { JOINED } else { 1 };
+    }
+    let answer = match out {
+        Some(out) => Some(mem.get(out).answer).filter(|answer| *answer != Value::HOLE),
+        None => here(interpreter, mem, r),
+    };
+    if let Some(answer) = answer {
         mem.edit(r).is_here = 1;
         let machine = web(interpreter.store).answers;
         tasks::queue(
@@ -317,10 +433,15 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
             [Value::number(id.into()), answer],
         );
     }
+    // Nothing of the page hears of what a navigation brings, and one that joined another is counted with that.
+    let waits = u32::from(is_heard(mem, r) && !is_joined);
     let of = mem.edit(all);
-    // Nothing of the page hears of what a navigation brings.
-    let waits = u32::from(is_heard);
     (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// Whether anything of the page waits for its answer.
+fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
+    !matches!(mem.get(r).purpose(), Use::Navigation | Use::Beacon)
 }
 
 /// Whether who runs the page is told of it.
@@ -407,10 +528,19 @@ pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.edit(r);
     if of.answer == Value::HOLE {
         of.answer = Value::FALSE;
-        if of.id != 0 {
+        if of.id != 0 && of.is_here != JOINED {
             let all = tasks::of(interpreter, mem);
             mem.edit(all).open -= 1;
         }
+    }
+}
+
+/// Whether a link that waits for this answer hears `load`: of what `fetch()` is to have at any status.
+pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
+    match mem.get(r).purpose() {
+        _ if answer == Value::NULL => false,
+        Use::Fetch | Use::Image => true,
+        _ => body::is_ok(mem, body::of(answer)),
     }
 }
 
@@ -421,17 +551,38 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     let found = mem.get(all).requests.get(mem, id - 1);
     let me = found.expect("an answer names a request that was made");
     let r = request(me);
-    if mem.get(r).answer != Value::HOLE || mem.get(r).purpose() == Use::Navigation {
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    if !is_heard(mem, r) {
+        mem.edit(r).answer = answer;
         return;
     }
     mem.edit(all).open -= 1;
+    let links = std::mem::take(&mut mem.edit(r).links);
+    if !links.is_empty() {
+        let is_good = is_good(mem, r, answer);
+        links::tell_all(interpreter, mem, links, is_good);
+    }
+    if mem.get(r).is_ahead != 0 {
+        mem.edit(r).answer = answer;
+        let joined = mem.get(r).joined.some();
+        if let Some(joined) = joined.filter(|r| mem.get(*r).answer == Value::HOLE) {
+            mem.edit(joined).is_here = 1;
+            mem.edit(all).open += 1;
+            let id = mem.get(joined).id;
+            self::answer(interpreter, mem, id, answer);
+        }
+        return;
+    }
     match mem.get(r).purpose() {
         Use::Fetch => {
             mem.edit(r).answer = answer;
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation => unreachable!("nothing waits for a navigation"),
+        Use::Navigation | Use::Beacon => unreachable!("nothing waits for its answer"),
+        Use::Prefetch | Use::Font | Use::Track => mem.edit(r).answer = answer,
         Use::Pauses => mem.edit(r).answer = answer,
         Use::Exchange => {
             mem.edit(r).answer = answer;
@@ -469,6 +620,8 @@ pub enum Destination {
     Style,
     Json,
     Text,
+    Font,
+    Track,
     Document,
 }
 
@@ -485,6 +638,8 @@ pub struct Sent {
     pub redirect: &'static str,
     pub integrity: String,
     pub destination: Destination,
+    /// Whether it goes on where the page ends.
+    pub keepalive: bool,
 }
 
 impl Sent {
@@ -502,8 +657,13 @@ impl Sent {
             cache: CACHES[usize::from(how.cache)],
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
+            keepalive: of.keepalive != 0,
             destination: match of.purpose() {
-                Use::Fetch | Use::Exchange | Use::Pauses => Destination::None,
+                Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
+                    Destination::None
+                }
+                Use::Font => Destination::Font,
+                Use::Track => Destination::Track,
                 Use::Image | Use::LazyImage => Destination::Image,
                 Use::Style | Use::BlockingStyle => Destination::Style,
                 Use::JsonModule => Destination::Json,

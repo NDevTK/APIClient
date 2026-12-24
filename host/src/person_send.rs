@@ -7,7 +7,6 @@ use std::time::Instant;
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
 use apiclient_zone::forbidden_header::forbidden_request_header;
-use apiclient_zone::request_referrer::ReferrerPolicy;
 use fetch_metadata::Mode;
 
 use crate::fetch::{DocumentRecord, FetchRequest};
@@ -79,7 +78,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         mode: Mode::Cors,
         credentials: if cookies { "include" } else { "omit" }.to_owned(),
         referrer: s.record.url.clone(),
-        referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        referrer_policy: s.record.referrer_policy,
         page_headers,
         body_class: if f.body.is_some() {
             Body::Concrete
@@ -98,6 +97,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         cache_mode: CacheMode::Default,
         not_before: Instant::now(),
         client: Some(s.record.clone()),
+        user_activation: false,
         asker: Asker::PersonSend,
         // A redirect's target is another request, which the person has not been shown.
         asks_redirects: true,
@@ -109,6 +109,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
 mod tests {
     use super::*;
     use apiclient_zone::egress_policy::DocRecord;
+    use apiclient_zone::request_referrer::ReferrerPolicy;
 
     pub fn speaker(url: &str, site: &str) -> Speaker {
         let u = url::Url::parse(url, None).expect("a URL");
@@ -117,6 +118,7 @@ mod tests {
                 name: "d1".to_owned(),
                 url: url.to_owned(),
                 origin: crate::fetch::origin_of_url(&u),
+                referrer_policy: ReferrerPolicy::default(),
                 record: DocRecord {
                     reach: Reach::Observed,
                     driven: false,

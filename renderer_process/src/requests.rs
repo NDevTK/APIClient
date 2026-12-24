@@ -134,6 +134,9 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
         redirect,
         integrity,
         destination,
+        // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
+        // end; until then what a page sends as it is left may not arrive.
+        keepalive: _,
     } = &*ask.sent;
     let headers: Vec<_> = headers.iter().map(|of| (&of.0, bytes(&of.1))).collect();
     let size: usize = headers.iter().map(|of| of.0.len() + of.1.len()).sum();
@@ -185,6 +188,8 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             For::Style => Destination::Style,
             For::Json => Destination::Json,
             For::Text => Destination::Text,
+            For::Font => Destination::Font,
+            For::Track => Destination::Track,
             For::Document => unreachable!("a page leaves for a document"),
         },
         integrity: Str::new(integrity)?,

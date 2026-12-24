@@ -213,8 +213,9 @@ class Devtools {
     return targetInfos.find((t) => t.type === 'page' && match(t));
   }
 
-  // Takes each dialog that a page opened from `session`'s shows, from its first script on.
-  async watchDialogs(session) {
+  // Takes each dialog that a page opened from here on shows, from its first script on. One that knows no opener (`noopener`) is no
+  // target of the page that opened it, so the browser's own session watches.
+  async watchDialogs() {
     const from = { autoAttach: true, waitForDebuggerOnStart: true, flatten: true };
     const ready = async (id) => {
       await this.send('Page.enable', {}, id).catch(() => {});   // a worker has none
@@ -225,7 +226,7 @@ class Devtools {
       if (e.method === 'Target.attachedToTarget') ready(e.params.sessionId).catch(() => {});
       if (e.method === 'Page.javascriptDialogOpening') this.send('Page.handleJavaScriptDialog', { accept: true }, e.sessionId).catch(() => {});
     };
-    await this.send('Target.setAutoAttach', from, session);
+    await this.send('Target.setAutoAttach', { ...from, filter: [{ type: 'page' }] });
   }
 
   dialog(message) {
@@ -308,7 +309,7 @@ async function perform(o, attacker, serverPort, row, id) {
     await devtools.send('Page.enable', {}, session);
     await devtools.send('Page.navigate', { url: plan.page }, session);
     await sleep(1500);
-    if (shows) await devtools.watchDialogs(session);
+    if (shows) await devtools.watchDialogs();
     await devtools.mouse(session, 50, 50);
     const opened = () => attacker.told.find((t) => 'opened' in t);
     for (let i = 0; i < 40 && !opened(); i++) await sleep(250);

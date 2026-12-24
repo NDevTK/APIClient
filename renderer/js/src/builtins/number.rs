@@ -39,6 +39,39 @@ impl Interpreter<'_> {
         v = (v ^ v >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
         v ^ v >> 31
     }
+
+    /// The next 64 bits for `crypto`, which nothing that a page has by chance says before: a block of ChaCha20 each, RFC 8439
+    /// §2.3 The ChaCha20 Block Function, by the path's own key.
+    pub fn draw_secret(&self, mem: &mut Mem) -> u64 {
+        let path = mem.edit(self.path);
+        let (key, count) = (path.secret, path.secrets);
+        path.secrets += 1;
+        let half = |of: u64, high| (if high { of >> 32 } else { of }) as u32;
+        let mut first = [0x6170_7865, 0x3320_646E, 0x7962_2D32, 0x6B20_6574].to_vec();
+        first.extend(
+            key.iter()
+                .flat_map(|part| [half(*part, false), half(*part, true)]),
+        );
+        first.extend([half(count, false), half(count, true), 0, 0]);
+        let mut block = first.clone();
+        let mut turn = |[a, b, c, d]: [usize; 4]| {
+            for (to, from, by, turned) in [(a, b, d, 16), (c, d, b, 12), (a, b, d, 8), (c, d, b, 7)]
+            {
+                block[to] = block[to].wrapping_add(block[from]);
+                block[by] = (block[by] ^ block[to]).rotate_left(turned);
+            }
+        };
+        for _ in 0..10 {
+            for i in 0..4 {
+                turn([i, i + 4, i + 8, i + 12]);
+            }
+            for i in 0..4 {
+                turn([i, (i + 1) % 4 + 4, (i + 2) % 4 + 8, (i + 3) % 4 + 12]);
+            }
+        }
+        let word = |i: usize| u64::from(block[i].wrapping_add(first[i]));
+        word(0) | word(1) << 32
+    }
 }
 
 pub const NATIVES: &[Native] = &[

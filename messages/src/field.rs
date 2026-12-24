@@ -91,6 +91,23 @@ impl Field for u64 {
     }
 }
 
+/// A key of 256 bits.
+impl Field for [u64; 4] {
+    const MOST: usize = 4 * u64::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        self.iter().for_each(|part| part.write(to));
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<[u64; 4], Wrong> {
+        let mut key = [0; 4];
+        for part in &mut key {
+            *part = u64::read(from)?;
+        }
+        Ok(key)
+    }
+}
+
 impl Field for bool {
     const MOST: usize = 1;
 

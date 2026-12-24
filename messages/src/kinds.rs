@@ -24,24 +24,19 @@ impl Field for Document {
 choice! {
     /// What the host says to a renderer, which ends where the stream does.
     pub enum ToRenderer {
-        /// A document stands in this renderer from here on, and its bytes follow. The renderer solves it for `work` and then rests:
-        /// a page may have paths without end, so how much of the machine it is worth is the host's to say.
-        ///
-        /// Residual: an address or a name longer than these cannot be sent. They travel as shared memory once requests, whose
-        /// bodies need that too, are built. Until then the host cannot make the message, and says so where it would.
+        /// A document stands in this renderer from here on, and what it finds and its bytes follow. The renderer solves it for `work`
+        /// and then rests: a page may have paths without end, so how much of the machine it is worth is the host's to say.
         Commit {
             document: Document,
-            /// As URL §4.5 "URL serializing" writes it, with its fragment.
-            address: Str<{ ToRenderer::ADDRESS }>,
-            /// HTML §7.3.1: the target name of the navigable that shows it.
-            name: Str<{ ToRenderer::NAME }>,
-            /// When the page begins, in milliseconds since 1970, which its clock counts from.
-            time: u64,
-            /// What its random numbers are drawn from, another one at each visit.
-            seed: u64,
             /// In the solver's units (renderer/base/src/work.rs), each turn of the solver counted whole.
             work: u32,
         } = 1,
+        /// The next bytes of the `visit::Opens` of a document, before any of its own, and whether they are the last.
+        Opens {
+            document: Document,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 8,
         /// The next bytes of a document, and whether they are its last.
         Body {
             document: Document,
@@ -87,7 +82,6 @@ choice! {
 
 impl ToRenderer {
     pub const ADDRESS: usize = 32 * 1024;
-    pub const NAME: usize = 16 * 1024;
     pub const BODY: usize = 48 * 1024;
     pub const HEADER_NAME: usize = 1024;
     pub const HEADER_VALUE: usize = 48 * 1024;

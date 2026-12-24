@@ -2,7 +2,7 @@
 //!
 //! `window` is read and does nothing, as in Chrome 159, where HTML has a TypeError for what is not null.
 //!
-//! Residual: `referrer`, `referrerPolicy`, `keepalive`, `priority` and `duplex` are read and go no further. Who sends a request
+//! Residual: `referrer`, `referrerPolicy`, `priority` and `duplex` are read and go no further. Who sends a request
 //! computes its Referer from the document's policy; until the messages carry these, a page that names them asks as if it had not.
 //! Residual: a signal that is aborted once the request is on its way changes nothing. It comes with `Cancel`.
 
@@ -13,7 +13,7 @@ use crate::given::Given;
 use crate::headers::{self, Guard, Headers, is_token};
 use crate::member::{Built, NEW, does, steps, type_error};
 use crate::platform;
-use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request};
+use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, Use};
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -33,6 +33,7 @@ enum Init {
     Credentials = 2,
     Headers = 4,
     Integrity = 5,
+    Keepalive = 6,
     Method = 7,
     Mode = 8,
     Redirect = 11,
@@ -110,8 +111,13 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     if let Some(from) = from {
         let of = call.mem.get(from);
         let (method, integrity, signal) = (of.method, of.integrity, of.signal);
+        let keepalive = of.keepalive;
         let new = call.mem.edit(r);
         (new.method, new.integrity, new.signal) = (method, integrity, signal);
+        new.keepalive = keepalive;
+    }
+    if let Some(keepalive) = of(call.mem, Init::Keepalive) {
+        call.mem.edit(r).keepalive = u32::from(keepalive == Value::TRUE);
     }
     if let Some(integrity) = of(call.mem, Init::Integrity) {
         call.mem.edit(r).integrity = integrity;
@@ -239,6 +245,9 @@ pub const REQUEST: &[Built] = &[
         named(call, REDIRECTS[usize::from(how.redirect)])
     }),
     does("integrity", |call| Ok(call.mem.get(this(call)).integrity)),
+    does("keepalive", |call| {
+        Ok(Value::boolean(call.mem.get(this(call)).keepalive != 0))
+    }),
     does("clone", |call| {
         let r = this(call);
         let of = call.mem.get(r);
@@ -247,11 +256,12 @@ pub const REQUEST: &[Built] = &[
         }
         let (address, how, method) = (of.address, of.how(), of.method);
         let (integrity, signal, body) = (of.integrity, of.signal, of.body);
+        let keepalive = of.keepalive;
         let headers = Headers::copy(call.mem, of.headers);
         let r = Request::new(call.interpreter, call.mem, address, how);
         let new = call.mem.edit(r);
         (new.method, new.headers, new.body) = (method, headers, body);
-        (new.integrity, new.signal) = (integrity, signal);
+        (new.integrity, new.signal, new.keepalive) = (integrity, signal, keepalive);
         let r = platform::make(call.interpreter, call.mem, Home::Request, request::value(r));
         Ok(Value::object(r))
     }),
@@ -286,6 +296,65 @@ pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     s.mem.edit(r).promise = promise;
     request::ask(s.interpreter, s.mem, r);
     Next::Return(promise)
+})];
+
+/// The most bytes that the beacons under way have together: the "inflight keepalive bytes" of Fetch §4.6.
+///
+/// Residual: each beacon is counted alone. Who sends them knows which are under way; until it says so a page may have more than one
+/// of this size at once.
+const MOST: u32 = 64 * 1024;
+
+/// Beacon §3.1 The sendBeacon() method.
+pub const BEACON: &[Built] = &[steps("sendBeacon", 1, |s| {
+    let (address, data) = (s.given(0), s.given(1));
+    if s.stage() == 0 {
+        return body::prepare(s, data, OWN, 1);
+    }
+    let (store, data) = (s.interpreter.store, s.at(OWN));
+    let document = window::document(s.interpreter, s.mem);
+    let Resolved::Is(to) = address::resolve(s.interpreter, s.mem, document, address) else {
+        let why = "The URL argument is ill-formed or unsupported.";
+        return crate::member::next_type_error(s, why);
+    };
+    let whole = text::whole(store, s.mem, to).to_string();
+    if !whole.starts_with("http:") && !whole.starts_with("https:") {
+        let why = "Beacons are only supported over HTTP(S).";
+        return crate::member::next_type_error(s, why);
+    }
+    let (bytes, kind) = match data {
+        Value::NULL => (Value::NULL, None),
+        data => match extracted(s.interpreter, s.mem, data) {
+            Ok(extracted) => extracted,
+            Err(stop) => return crate::member::next(stop),
+        },
+    };
+    if bytes != Value::NULL && text::len(store, s.mem, bytes) > MOST {
+        return Next::Return(Value::FALSE);
+    }
+    // Fetch §2.2.2 "CORS-safelisted request-header" of the type: any other asks the server first.
+    const FREE: [&str; 3] = [
+        "application/x-www-form-urlencoded",
+        "multipart/form-data",
+        "text/plain",
+    ];
+    let essence = kind.as_deref().and_then(crate::mime::Mime::parse);
+    let is_free = essence.is_none_or(|kind| FREE.contains(&&kind.essence[..]));
+    let how = How {
+        mode: if is_free { How::NO_CORS } else { How::CORS },
+        credentials: 2,
+        ..How::FETCH
+    };
+    let r = Request::new(s.interpreter, s.mem, to, how);
+    let headers = s.mem.get(r).headers;
+    if let Some(kind) = kind {
+        body::typed(store, s.mem, headers, &kind);
+    }
+    let new = s.mem.edit(r);
+    (new.method, new.body) = (Value::name(store.name("POST").0), bytes);
+    new.keepalive = 1;
+    new.set_purpose(Use::Beacon);
+    request::ask(s.interpreter, s.mem, r);
+    Next::Return(Value::TRUE)
 })];
 
 /// The task of a request of `fetch()` that was answered.

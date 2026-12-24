@@ -33,10 +33,12 @@ pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
+pub mod hyperlink;
 pub mod import_map;
 pub mod iterable;
 pub mod javascript;
 pub mod kept;
+pub mod links;
 pub mod markup;
 pub mod media;
 pub mod member;
@@ -51,7 +53,10 @@ pub mod parent;
 pub mod performance;
 pub mod platform;
 pub mod reflect;
+pub mod refresh;
+pub mod reopen;
 pub mod request;
+pub mod scan;
 pub mod script;
 pub mod search_params;
 pub mod select;
@@ -66,6 +71,7 @@ pub mod timeline;
 pub mod tokens;
 pub mod traversal;
 pub mod tree;
+pub mod unload;
 pub mod url;
 pub mod url_record;
 pub mod validity;
@@ -113,7 +119,8 @@ pub const KINDS: &[Kind] = &[
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-        (Home::Blob, &[blob::BLOB]),
+            (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
+    (Home::Blob, &[blob::BLOB]),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
@@ -127,7 +134,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         document::LOADING,
         document::COLLECTIONS,
         cookie::DOCUMENT,
-        window::WRITES,
+                reopen::DOCUMENT,
         parent::PARENT,
         select::PARENT,
         parent::BY_ID,
@@ -161,6 +168,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::FormData, &[form_data::FORM_DATA]),
     (Home::Headers, &[headers::MEMBERS]),
     (Home::History, &[history::HISTORY]),
+        (Home::HTMLAnchorElement, &[hyperlink::LINK, hyperlink::TEXT]),
+    (Home::HTMLAreaElement, &[hyperlink::LINK]),
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
@@ -193,7 +202,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, fetch::BEACON]),
     (Home::Node, &[node::MEMBERS]),
     (Home::NodeFilter, &[]),
     (Home::NodeIterator, &[traversal::ITERATOR]),
@@ -207,11 +216,13 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
         (Home::PointerEvent, &[event::NEW_ONE, mouse::POINTER]),
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
+        (Home::PromiseRejectionEvent, &[event::NEW_ONE]),
     (Home::RadioNodeList, &[forms::RADIOS]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Screen, &[ambient::SCREEN]),
-    (Home::Storage, &[storage::MEMBERS]),
+        (Home::Storage, &[storage::MEMBERS]),
+    (Home::StorageEvent, &[event::NEW_ONE, event::STORAGE]),
     (Home::SVGElement, &[named::DATASET, style::INLINE]),
     (Home::Text, &[character_data::TEXT]),
     (Home::TextDecoder, &[encoding::DECODER]),

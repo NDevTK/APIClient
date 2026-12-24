@@ -1,0 +1,26 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<script>
+var kept = {}, stops = false;
+["unhandledrejection", "rejectionhandled"].forEach(function (kind) { addEventListener(kind, function (event) {
+  print(kind, String(event.reason && event.reason.message || event.reason).replace(/:\d+\//, "/"), event.constructor.name, event.cancelable, event.bubbles, event.isTrusted, event.target === window, event.promise instanceof Promise);
+  kept.last = event.promise; if (stops) event.preventDefault();
+}); });
+onunhandledrejection = function (event) { print("handler", String(event.reason).replace(/:\d+\//, "/")); return false; };
+onerror = function (message) { print("error", message); };
+var steps = [
+  function () { Promise.reject(1); Promise.reject(2).catch(function () {}); print("sync"); Promise.resolve().then(function () { print("job"); }); setTimeout(function () { print("timer"); }, 0); },
+  function () { kept.last.catch(function (reason) { print("caught", reason); }); print("sync"); },
+  function () { var late = Promise.reject("late"); setTimeout(function () { late.catch(function () { print("caught late"); }); }, 0); },
+  function () { (async function () { missing(); })(); (async function () { try { await Promise.reject("inner"); } catch (error) { print(error); } })(); },
+  function () { Promise.reject("a").then(function () {}); Promise.reject("b").finally(function () { print("finally"); }); },
+  function () { Promise.all([Promise.reject("one"), Promise.reject("two")]); Promise.race([]); },
+  function () { new Promise(function () { throw new Error("thrown"); }); new Promise(function (_, reject) { reject(); reject(2); }); },
+  function () { queueMicrotask(function () { Promise.reject("in a job"); }); Promise.reject("before it"); },
+  function () { var one = Promise.reject("handled in the event"); addEventListener("unhandledrejection", function () { one.catch(function () {}); }, { once: true }); },
+  function () { stops = true; Promise.reject("stopped"); stops = false; },
+  function () { var event = new PromiseRejectionEvent("x", { promise: Promise.resolve(3), reason: 4 }); print(event.type, event.reason, typeof event.promise.then); try { new PromiseRejectionEvent("x"); } catch (error) { print(error.message); } try { new PromiseRejectionEvent("x", {}); } catch (error) { print(error.message); } print(new PromiseRejectionEvent("x", { promise: {} }).reason); },
+  function () { import("./none.js"); fetch("http://[").then(function () {}); }
+];
+setTimeout(function next() { print("--"); steps.shift()(); if (steps.length) setTimeout(next, 50); }, 100);
+</script>

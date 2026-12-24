@@ -27,8 +27,11 @@ fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
 /// Residual: the way to the first base element is one step, and it is made again for each address of a document that has or had
 /// one. The diff that keeps it with the number of the document's changes ends that; until then a page whose base element stands
 /// behind a million nodes takes a long step for each.
-fn base(store: &Store, mem: &Mem, document: Ref<Node>) -> (Option<Url>, bool) {
-    let own = Url::parse(&of_document(store, mem, document).to_string(), None);
+///
+/// The flag: whether a base element gave it, whose text says then what of the address is unknown.
+fn base(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> (Value, bool) {
+    let store: &Store = interpreter.store;
+    let own = Value::name(store.intern(of_document(store, mem, document)).0);
     if !node::has_bases(mem, document) {
         return (own, false);
     }
@@ -40,12 +43,15 @@ fn base(store: &Store, mem: &Mem, document: Ref<Node>) -> (Option<Url>, bool) {
             let href = attributes::get(mem, at, QName::plain(store.name("href")));
             let Some(href) = href else { continue };
             // "Set the frozen base URL". Of a base that is no address Chrome 159 makes about:blank, the standard the document's own.
-            let found = Url::parse(&text::whole(store, mem, href).to_string(), own.as_ref());
-            return match found {
-                Some(url) if matches!(url.scheme(), "data" | "javascript") => (own, false),
-                Some(url) => (Some(url), true),
-                None => (Url::parse("about:blank", None), true),
+            let Resolved::Is(found) = resolve_with(interpreter, mem, own, href) else {
+                return (Value::name(store.name("about:blank").0), true);
             };
+            let is_none = ["data:", "javascript:"].iter().any(|scheme| {
+                text::whole(store, mem, found)
+                    .to_string()
+                    .starts_with(scheme)
+            });
+            return if is_none { (own, false) } else { (found, true) };
         }
     }
     (own, false)
@@ -64,9 +70,8 @@ pub fn target_of(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<Value>
 }
 
 /// "Document base URL", serialized.
-pub fn base_of(store: &Store, mem: &Mem, document: Ref<Node>) -> String {
-    let base = base(store, mem, document).0;
-    base.map_or("about:blank".to_owned(), |base| base.as_str().to_owned())
+pub fn base_of(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> Value {
+    base(interpreter, mem, document).0
 }
 
 /// HTML §7.2.4: what the getters of a Location answer for this address, written as URL §4.5 "URL serializing" writes it:
@@ -109,8 +114,8 @@ pub enum Resolved {
 
 /// HTML §2.4.2 "encoding-parse-and-serialize a URL".
 ///
-/// Residual: what came from an unknown stays known as such where the parser leaves the text as it was given, behind what the base
-/// puts before it. Elsewhere, as in `..` before it or a letter that is written with `%`, the address is a plain text, and who
+/// Residual: what came from an unknown stays known as such where the parser leaves the text as it was given, behind what it takes of the
+/// base. Elsewhere, as in `..` before it or a letter that is written with `%`, the address is a plain text, and who
 /// runs the page is told of it. A parser that says which of its units came from where ends that. The query is written as in a
 /// document in UTF-8; the encoding that a document was decoded from has to come with it before one in another asks as Chrome does.
 pub fn resolve(
@@ -119,23 +124,54 @@ pub fn resolve(
     document: Ref<Node>,
     given: Value,
 ) -> Resolved {
-    let store: &Store = interpreter.store;
-    let base = base(store, mem, document).0;
-    resolve_with(interpreter, mem, base.as_ref(), given)
+    let base = base(interpreter, mem, document).0;
+    resolve_with(interpreter, mem, base, given)
 }
 
+/// Against this address, or none.
 pub fn resolve_with(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    base: Option<&Url>,
+    base: Value,
     given: Value,
 ) -> Resolved {
     let store: &Store = interpreter.store;
     let text = text::whole(store, mem, given).to_string();
-    let Some(url) = Url::parse(&text, base) else {
+    let from = text::is_text(base).then(|| text::whole(store, mem, base).to_string());
+    let from = from.and_then(|from| Url::parse(&from, None));
+    let Some(url) = Url::parse(&text, from.as_ref()) else {
         return Resolved::Bad;
     };
-    Resolved::Is(written(interpreter, mem, url.as_str(), given))
+    let whole = written(interpreter, mem, url.as_str(), given);
+    // An address that is whole by itself takes nothing of the base.
+    let is_taken = || Url::parse(&text, None).as_ref().map(Url::as_str) != Some(url.as_str());
+    let Some(from) = from.filter(|_| text::has_parts(store, mem, base) && is_taken()) else {
+        return Resolved::Is(whole);
+    };
+    // Both are written, so in ASCII alone.
+    let taken = taken(from.as_str(), url.as_str()) as u32;
+    let len = url.as_str().len() as u32;
+    if text::runs(store, mem, base, 0, taken).is_empty() {
+        return Resolved::Is(whole);
+    }
+    let start = text::cut(store, mem, base, 0, taken);
+    let rest = text::cut(store, mem, whole, taken, len - taken);
+    Resolved::Is(text::join(store, mem, start, rest).unwrap_or(whole))
+}
+
+/// How much of the base an address that was resolved against it begins with: up to the end of its scheme, its host, a directory of its
+/// path, its path, its query or all of it.
+fn taken(base: &str, url: &str) -> usize {
+    let same = base.bytes().zip(url.bytes()).take_while(|(a, b)| a == b);
+    let same = same.count();
+    let is_end = |at: usize| {
+        let next = base.as_bytes().get(at);
+        next.is_none_or(|next| b"?#".contains(next)) || base[..at].ends_with([':', '/'])
+    };
+    (0..=same)
+        .rev()
+        .find(|at| *at == 0 || is_end(*at))
+        .expect("0 is one")
 }
 
 /// An address that a parser or a setter made of a text that was given, with what is unknown in that.
@@ -146,9 +182,15 @@ pub fn written(interpreter: &mut Interpreter<'_>, mem: &mut Mem, url: &str, give
         return given;
     }
     if text::has_parts(store, mem, given) {
-        if let Some(before) = url.strip_suffix(&text) {
-            let before = Value::name(store.name(before).0);
-            if let Ok(whole) = text::join(store, mem, before, given) {
+        // Behind a host alone the parser puts the path.
+        let ends = ["", "/"].map(|end| (url.strip_suffix(end), end));
+        let found = ends
+            .into_iter()
+            .find_map(|(rest, end)| Some((rest?.strip_suffix(&text)?, end)));
+        if let Some((before, end)) = found {
+            let [before, end] = [before, end].map(|text| Value::name(store.name(text).0));
+            let whole = text::join(store, mem, before, given);
+            if let Ok(whole) = whole.and_then(|whole| text::join(store, mem, whole, end)) {
                 return whole;
             }
         }
@@ -167,8 +209,8 @@ fn of_base(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (this, name) = (call.this_node(), QName::plain(call.store().name("href")));
     let given = attributes::get(call.mem, this, name).unwrap_or(Value::name(Name::EMPTY.0));
     let own = of_document(call.interpreter.store, call.mem, call.mem.get(this).owner());
-    let own = Url::parse(&own.to_string(), None);
-    let found = resolve_with(call.interpreter, call.mem, own.as_ref(), given);
+    let own = Value::name(call.interpreter.store.intern(own).0);
+    let found = resolve_with(call.interpreter, call.mem, own, given);
     Ok(match found {
         Resolved::Is(url) => url,
         Resolved::Bad => given,
@@ -189,11 +231,9 @@ pub fn url(s: &mut Step<'_, '_>) -> Next {
 pub fn base_uri(s: &mut Step<'_, '_>) -> Next {
     let this = s.object(B);
     let document = s.mem.get(this).owner();
-    let store: &Store = s.interpreter.store;
-    let (base, is_given) = base(store, s.mem, document);
+    let (base, is_given) = base(s.interpreter, s.mem, document);
     if !is_given && document == window::document(s.interpreter, s.mem) {
         return window::href(s);
     }
-    let base = base.as_ref().map_or("about:blank", Url::as_str);
-    Next::Return(Value::name(store.name(base).0))
+    Next::Return(base)
 }

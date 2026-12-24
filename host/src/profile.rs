@@ -53,4 +53,9 @@ impl Profile {
     pub fn egress_grants(&self) -> PathBuf {
         self.dir.join("Egress Grants")
     }
+
+    /// The width the person gave the solver panel (panel_width.rs).
+    pub fn panel_width(&self) -> PathBuf {
+        self.dir.join("Panel Width")
+    }
 }
