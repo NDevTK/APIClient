@@ -37,6 +37,25 @@ fn class_name(class: Class) -> &'static str {
 
 impl Interpreter<'_> {
     pub fn show(&self, mem: &Mem, v: Value) -> String {
+        match v.as_object() {
+            Some(r) => self.show_object(mem, r),
+            None => self.show_plain(mem, v),
+        }
+    }
+
+    /// Of a value that is no object: one shows nothing here.
+    fn show_plain(&self, mem: &Mem, v: Value) -> String {
+        let Kind::Unknown(r) = operate::kind(v) else {
+            return self.show_primitive(mem, v);
+        };
+        let source = mem.get(r).source();
+        let source = source.map_or(String::new(), |name| self.store.text(name).to_string());
+        let example = unknown::example(mem, v).map(|v| self.show_primitive(mem, v));
+        let example = example.unwrap_or_default();
+        format!("unknown({source}) {example}").trim_end().to_owned()
+    }
+
+    fn show_primitive(&self, mem: &Mem, v: Value) -> String {
         match operate::kind(v) {
             Kind::Undefined => "undefined".to_owned(),
             Kind::Null => "null".to_owned(),
@@ -50,18 +69,7 @@ impl Interpreter<'_> {
                     description.map_or(String::new(), |name| self.store.text(name).to_string());
                 format!("Symbol({text})")
             }
-            Kind::Object(r) => self.show_object(mem, r),
-            Kind::Unknown(r) => {
-                let source = mem.get(r).source();
-                let source = source.map_or(String::new(), |name| self.store.text(name).to_string());
-                let example = unknown::example(mem, v).map(|v| match operate::kind(v) {
-                    Kind::Unknown(_) => String::new(),
-                    Kind::Object(_) => format!("{v:?}"),
-                    _ => self.show(mem, v),
-                });
-                let example = example.unwrap_or_default();
-                format!("unknown({source}) {example}").trim_end().to_owned()
-            }
+            Kind::Object(_) | Kind::Unknown(_) => String::new(),
         }
     }
 
@@ -82,8 +90,7 @@ impl Interpreter<'_> {
         if object.is(Class::Error) || is(Intrinsic::ErrorToText) {
             let part = |name, default: &str| match self.peek(mem, r, name) {
                 None | Some(Value::UNDEFINED) => default.to_owned(),
-                Some(v) if v.as_object().is_some() => String::new(),
-                Some(v) => self.show(mem, v),
+                Some(v) => self.show_plain(mem, v),
             };
             let (name, message) = (part(Name::NAME, "Error"), part(Name::MESSAGE, ""));
             return match (&name[..], &message[..]) {
@@ -98,7 +105,7 @@ impl Interpreter<'_> {
             return format!("#<{name}>");
         }
         match self.peek(mem, r, Name::TO_STRING_TAG) {
-            Some(tag) if text::is_text(tag) => format!("[object {}]", self.show(mem, tag)),
+            Some(tag) if text::is_text(tag) => format!("[object {}]", self.show_plain(mem, tag)),
             _ if mem.get(r).is(Class::TypedArray) => {
                 format!("[object {}]", Window::of(mem, r).element.name())
             }
@@ -120,7 +127,7 @@ impl Interpreter<'_> {
     pub fn function_name(&self, mem: &Mem, r: Ref<Object>) -> String {
         let name = self.peek(mem, r, Name::NAME);
         let name = name.filter(|name| text::is_text(*name));
-        name.map_or(String::new(), |name| self.show(mem, name))
+        name.map_or(String::new(), |name| self.show_plain(mem, name))
     }
 
     /// The value of a data property of an object or of one above it, as far as no proxy is asked.
@@ -177,7 +184,10 @@ impl Interpreter<'_> {
             }
             Class::Native => {
                 let name = self.first_name(mem, r);
-                format!("function {}() {{ [native code] }}", self.show(mem, name))
+                format!(
+                    "function {}() {{ [native code] }}",
+                    self.show_plain(mem, name)
+                )
             }
             _ => "function () { [native code] }".to_owned(),
         }

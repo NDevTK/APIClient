@@ -22,6 +22,7 @@ pub mod date;
 pub mod error;
 pub mod function_;
 pub mod global;
+pub mod helper;
 pub mod iterator;
 pub mod json;
 pub mod map;
@@ -30,6 +31,8 @@ pub mod object;
 pub mod promise;
 pub mod reflect;
 pub mod regexp;
+pub mod sets;
+pub mod sum;
 pub mod symbol;
 pub mod text;
 pub mod typed_array;
@@ -239,11 +242,14 @@ impl Tables {
             function_::NATIVES,
             error::NATIVES,
             symbol::NATIVES,
+            helper::NATIVES,
             iterator::NATIVES,
             array::NATIVES,
             text::NATIVES,
             number::NATIVES,
             map::NATIVES,
+            sets::NATIVES,
+            sum::NATIVES,
             reflect::NATIVES,
             promise::NATIVES,
             regexp::NATIVES,
@@ -257,6 +263,7 @@ impl Tables {
             global::CONSTANTS,
             error::CONSTANTS,
             symbol::CONSTANTS,
+            helper::CONSTANTS,
             iterator::CONSTANTS,
             array::CONSTANTS,
             text::CONSTANTS,
@@ -402,6 +409,12 @@ pub struct Call<'a, 's> {
 }
 
 impl Call<'_, '_> {
+    /// Two texts as one.
+    pub fn join(&mut self, left: Value, right: Value) -> Result<Value, Stop> {
+        let joined = crate::text::join(self.interpreter.store, self.mem, left, right);
+        joined.map_err(|fault| self.fault(fault))
+    }
+
     #[inline]
     pub fn argument(&self, i: usize) -> Value {
         self.arguments.get(i).copied().unwrap_or(Value::UNDEFINED)

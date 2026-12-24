@@ -176,6 +176,10 @@ machines! {
     In = convert::is_in, 0;
     /// ECMAScript §13.10.2 InstanceofOperator ( V, target ).
     InstanceOf = convert::instance_of, 2;
+    /// ECMAScript §7.4.5 GetIteratorFlattenable ( obj, primitiveHandling ).
+    Flattenable = builtins::helper::flattenable, 2;
+    /// ECMAScript §7.4.15 IteratorCloseAll ( iters, completion ).
+    CloseAll = builtins::helper::close_all, 2;
     /// ECMAScript §7.3.20 OrdinaryHasInstance ( C, O ).
     HasInstance = convert::has_instance, 2;
     /// ECMAScript §7.3.12 HasProperty ( O, P ), the key as it is kept.
@@ -700,6 +704,12 @@ impl Step<'_, '_> {
             _ => format!("{kind} is not a function"),
         };
         self.type_error(&text)
+    }
+
+    /// Two texts as one.
+    pub fn join(&mut self, left: Value, right: Value) -> Early<Value> {
+        let joined = text::join(self.interpreter.store, self.mem, left, right);
+        joined.map_err(|fault| self.fault(fault))
     }
 
     /// ECMAScript §7.1.18 ToObject ( argument ).

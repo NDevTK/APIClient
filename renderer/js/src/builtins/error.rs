@@ -4,6 +4,7 @@ use crate::builtins::{Constant, ConstantOf, Native, now, steps};
 use crate::convert::Unary;
 use crate::machine::native::{A, B, C, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
+use crate::need;
 use crate::object::{Class, Object, ObjectValue};
 use crate::property::Key;
 use crate::realm::Intrinsic::*;
@@ -198,11 +199,11 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
             let (name, message) = (s.at(NAME), s.at(MESSAGE));
             let store = s.interpreter.store;
             if text::len(store, s.mem, name) == 0 || text::len(store, s.mem, message) == 0 {
-                return Next::Return(text::join(store, s.mem, name, message));
+                return Next::Return(need!(s.join(name, message)));
             }
             let between = text::of_str(s.mem, ": ");
-            let v = text::join(store, s.mem, name, between);
-            Next::Return(text::join(store, s.mem, v, message))
+            let v = need!(s.join(name, between));
+            Next::Return(need!(s.join(v, message)))
         }
     }
 }

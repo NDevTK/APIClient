@@ -187,6 +187,7 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
 pub fn step(s: &mut Step<'_, '_>) -> Next {
     let result = s.at(OWN);
     match s.stage() {
+        0 if !operate::is_callable(s.mem, s.at(B)) => s.uncallable(s.frame[B]),
         0 => s.call(s.at(B), s.at(A), &[], OWN, 1),
         1 => {
             if result.as_object().is_none() {

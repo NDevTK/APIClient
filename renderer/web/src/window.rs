@@ -15,7 +15,6 @@ use renderer_js::machine::{Machine, Next, OWN, Step, operands};
 use renderer_js::object::{ObjectValue, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
-use renderer_js::text;
 
 record! {
     /// What the global object of a realm keeps.
@@ -196,9 +195,9 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
     let store: &Store = call.interpreter.store;
     let mut whole = Value::name(Name::EMPTY.0);
     for i in 0..call.arguments.len() {
-        whole = text::join(store, call.mem, whole, call.given(i));
+        whole = call.join(whole, call.given(i))?;
     }
-    let whole = text::join(store, call.mem, whole, Value::name(store.name(end).0));
+    let whole = call.join(whole, Value::name(store.name(end).0))?;
     let given = operands([Value::name(Name::WRITE.0), whole]);
     Err(Stop::Run(Machine::Host, given))
 }

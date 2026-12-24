@@ -15,8 +15,8 @@ use crate::realm::Intrinsic::{
     ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
 };
 use crate::store::{HIDDEN, Name};
-use crate::text;
 use crate::unknown::{self, Question, as_unknown};
+use renderer_content::code::Compare;
 use renderer_heap::{List, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -721,6 +721,25 @@ pub fn truth(s: &Step<'_, '_>, v: Value) -> Result<bool, Next> {
     unknown::fixed(s.interpreter.store, s.mem, question).ok_or(Next::Ask(question))
 }
 
+/// ECMAScript §7.2.13 IsStrictlyEqual ( x, y ) or, with `zero`, §7.2.10 SameValueZero ( x, y ), which the path is asked where one
+/// of the two is unknown.
+pub fn is_same(s: &Step<'_, '_>, a: Value, b: Value, zero: bool) -> Result<bool, Next> {
+    let store = s.interpreter.store;
+    let known = match (as_unknown(a), as_unknown(b)) {
+        (None, None) if zero => return Ok(operate::same_value_zero(store, s.mem, a, b)),
+        (None, None) => return Ok(operate::strictly_equal(store, s.mem, a, b)),
+        (Some(_), Some(_)) => None,
+        (Some(_), None) => Some(b),
+        (None, Some(_)) => Some(a),
+    };
+    // The two differ where both are NaN.
+    if zero && known.is_none_or(|v| v.as_number().is_some_and(f64::is_nan)) {
+        return Err(Next::Gap("whether an unknown is the same NaN"));
+    }
+    let question = Question::Compare(Compare::StrictEqual, a, b);
+    unknown::fixed(store, s.mem, question).ok_or(Next::Ask(question))
+}
+
 /// §23.1.3.7 Array.prototype.fill ( value [ , start [ , end ] ] ).
 fn fill(s: &mut Step<'_, '_>) -> Next {
     const END: usize = OWN + 3;
@@ -869,9 +888,6 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.indexOf", 2),
         2 => {
-            if as_unknown(v).is_some() {
-                return Next::Gap("an unknown that is looked for in an array");
-            }
             if s.number(LENGTH) == 0.0 {
                 return s.to(6);
             }
@@ -916,14 +932,8 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
         }
         5 => {
             let (at, found) = (s.number(AT), s.at(NOW));
-            if as_unknown(found).is_some() {
-                return Next::Gap("a value that is looked for beside an unknown");
-            }
-            let store = s.interpreter.store;
-            let same = match how {
-                Search::Includes => operate::same_value_zero(store, s.mem, v, found),
-                _ => found != Value::HOLE && operate::strictly_equal(store, s.mem, v, found),
-            };
+            let zero = how == Search::Includes;
+            let same = found != Value::HOLE && need!(is_same(s, v, found, zero));
             if same {
                 return Next::Return(match how {
                     Search::Includes => Value::TRUE,
@@ -981,7 +991,7 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
             }
             if at > 0.0 {
                 let (text, between) = (s.at(TEXT), s.at(C));
-                let text = text::join(s.interpreter.store, s.mem, text, between);
+                let text = need!(s.join(text, between));
                 s.set(TEXT, text);
             }
             let key = s.key_at(at);

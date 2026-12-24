@@ -156,7 +156,7 @@ pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Res
     }
     if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
         let (a, b) = (text_of(mem, a)?, text_of(mem, b)?);
-        return Ok(text::join(store, mem, a, b));
+        return text::join(store, mem, a, b);
     }
     if let (Kind::BigInt(a), Kind::BigInt(b)) = (kind(a), kind(b)) {
         return bigint::math(mem, math, a, b);

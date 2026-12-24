@@ -137,6 +137,8 @@ pub struct Interpreter<'s> {
     pub zone: Zone,
     /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
     pub start: f64,
+    /// What the draws of a new path begin with.
+    pub seed: u64,
 }
 
 impl<'s> Interpreter<'s> {
@@ -164,6 +166,7 @@ impl<'s> Interpreter<'s> {
             asks_sources: false,
             zone: Zone::default(),
             start: 0.0,
+            seed: 0,
         }
     }
 
@@ -173,7 +176,7 @@ impl<'s> Interpreter<'s> {
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
-        new.time = self.start;
+        (new.time, new.draws) = (self.start, self.seed);
         self.path = path;
         path
     }

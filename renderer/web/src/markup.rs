@@ -17,6 +17,7 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::{Html, Parser, Rest, Start};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text::{self, Flat};
@@ -176,7 +177,7 @@ fn set_outer(s: &mut Step<'_, '_>) -> Next {
             let behind = node::of_value(s.at(BEHIND)).some();
             let last = behind.map_or(Ref::NONE, |behind| s.mem.get(behind).previous());
             for at in [last, node::of_value(s.at(BEFORE))] {
-                join_next(s, at);
+                need!(join_next(s, at));
             }
             Next::Return(Value::UNDEFINED)
         }
@@ -184,19 +185,20 @@ fn set_outer(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Joins a text with the one that follows it.
-fn join_next(s: &mut Step<'_, '_>, at: Ref<Node>) {
+fn join_next(s: &mut Step<'_, '_>, at: Ref<Node>) -> Result<(), Next> {
     let is_text = |r: Ref<Node>| {
         let kind = r.some().map(|r| s.mem.get(r).kind());
         matches!(kind, Some(Kind::Text | Kind::CDataSection))
     };
     if !is_text(at) || !is_text(s.mem.get(at).next()) {
-        return;
+        return Ok(());
     }
     let next = s.mem.get(at).next();
     let (before, behind) = (s.mem.get(at).data(), s.mem.get(next).data());
-    let data = text::join(s.interpreter.store, s.mem, before, behind);
+    let data = s.join(before, behind)?;
     node::set_data(s.mem, at, data);
     tree::remove(s.mem, next);
+    Ok(())
 }
 
 fn insert_adjacent(s: &mut Step<'_, '_>) -> Next {
@@ -426,7 +428,7 @@ fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
             }
             WRITE => {
                 if let Some(pieces) = text::in_pieces(store, s.mem, s.at(TEXT)) {
-                    settle(s, &out, false);
+                    need!(settle(s, &out, false));
                     s.set(AT, Value::object(at));
                     return s.run(Machine::LayFlat, [pieces], TEXT, WRITE);
                 }
@@ -435,7 +437,7 @@ fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
                     Kind::Text | Kind::CDataSection => is_raw(s, node.parent()),
                     _ => true,
                 };
-                if !write(s, &mut out, is_raw, kind == Kind::Element) {
+                if !need!(write(s, &mut out, is_raw, kind == Kind::Element)) {
                     continue;
                 }
                 stage = BEHIND;
@@ -460,7 +462,7 @@ fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
             _ => {
                 let parent = node.parent();
                 if outer && at == this || node.next().is_none() && !outer && parent == root {
-                    settle(s, &out, true);
+                    need!(settle(s, &out, true));
                     let whole = s.at(DONE);
                     return Next::Return(given_back(store, s.mem, whole));
                 }
@@ -479,13 +481,13 @@ fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
             }
         }
     }
-    settle(s, &out, false);
+    need!(settle(s, &out, false));
     s.work.charge(1 + (out.len() / 16) as u64);
     s.give(AT, Value::object(at), stage)
 }
 
 /// Puts the units into the world; at the end the whole is one text in the cell `DONE`.
-fn settle(s: &mut Step<'_, '_>, out: &[u16], is_end: bool) {
+fn settle(s: &mut Step<'_, '_>, out: &[u16], is_end: bool) -> Result<(), Next> {
     let flat = s.at(FLAT).as_handle::<{ tag::STATE }, Flat>();
     let flat = flat.expect("made in the first stage");
     Flat::write(s.mem, flat, out);
@@ -493,16 +495,22 @@ fn settle(s: &mut Step<'_, '_>, out: &[u16], is_end: bool) {
         let written = Flat::end(s.mem, flat);
         let whole = match s.at(DONE) {
             Value::HOLE => written,
-            before => text::join(s.interpreter.store, s.mem, before, written),
+            before => s.join(before, written)?,
         };
         s.set(DONE, whole);
         let flat = Flat::begin(s.mem);
         s.set(FLAT, Value::handle::<{ tag::STATE }, _>(flat));
     }
+    Ok(())
 }
 
 /// Writes the next units of the text in `TEXT`. Whether it is done. What an unknown gave of it stays the unknown's.
-fn write(s: &mut Step<'_, '_>, out: &mut Vec<u16>, is_raw: bool, in_attribute: bool) -> bool {
+fn write(
+    s: &mut Step<'_, '_>,
+    out: &mut Vec<u16>,
+    is_raw: bool,
+    in_attribute: bool,
+) -> Result<bool, Next> {
     let store: &Store = s.interpreter.store;
     let (of, from) = (s.at(TEXT), s.number(FROM) as u32);
     let len = text::len(store, s.mem, of);
@@ -530,11 +538,11 @@ fn write(s: &mut Step<'_, '_>, out: &mut Vec<u16>, is_raw: bool, in_attribute: b
         }
     }
     if marked && at > from {
-        settle(s, out, true);
+        settle(s, out, true)?;
         out.clear();
         let cut = text::cut(store, s.mem, of, from, at - from);
         let before = s.at(DONE);
-        let whole = text::join(store, s.mem, before, cut);
+        let whole = s.join(before, cut)?;
         s.set(DONE, whole);
     }
     if let Some(text) = instead {
@@ -542,5 +550,5 @@ fn write(s: &mut Step<'_, '_>, out: &mut Vec<u16>, is_raw: bool, in_attribute: b
         at += 1;
     }
     s.set_number(FROM, f64::from(at));
-    at == len
+    Ok(at == len)
 }

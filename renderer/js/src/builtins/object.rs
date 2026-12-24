@@ -818,8 +818,8 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
             let tag = s.at(OWN);
             if text::is_text(tag) {
                 let (before, after) = (text::of_str(s.mem, "[object "), text::of_str(s.mem, "]"));
-                let v = text::join(s.interpreter.store, s.mem, before, tag);
-                return Next::Return(text::join(s.interpreter.store, s.mem, v, after));
+                let v = need!(s.join(before, tag));
+                return Next::Return(need!(s.join(v, after)));
             }
             let mut r = s.object(THIS);
             // §7.2.2 IsArray ( argument ) looks through proxies.

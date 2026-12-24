@@ -27,7 +27,7 @@ fn forms(store: &Store, mem: &mut Mem, of: &str) -> Vec<Value> {
         forms.push(text::short(mem, &units));
     }
     let filled = name(&"-".repeat(70));
-    let long = text::join(store, mem, filled, name(of));
+    let long = text::join(store, mem, filled, name(of)).expect("short texts");
     if let Some(join) = text::in_pieces(store, mem, long) {
         let laying = text::lay(store, mem, join);
         while text::lay_next(store, mem, join, laying).is_some() {}

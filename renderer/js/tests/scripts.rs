@@ -880,6 +880,139 @@ fn in_and_instanceof_ask_the_object() {
 }
 
 #[test]
+fn iterator_helpers() {
+    check(
+        r#"
+            function t(f){try{print('ok',String(f()))}catch(e){print(String(f).slice(4),e)}}
+            function I(a){var i=0;return {__proto__:Iterator.prototype,next(){print('n');return i<a.length?{value:a[i++]}:{done:true}},return(){print('ret');return {}}}}
+            t(()=>I([1,null,undefined,'a']).join()); t(()=>I([1,2]).join('-')); t(()=>I([1,Symbol()]).join()); t(()=>I([1]).join(Symbol())); t(()=>I([]).join({toString(){print('ts');return 'x'}})); t(()=>Iterator.prototype.join.call(1)); 
+            t(()=>I([1,NaN,3]).includes(NaN)); t(()=>I([1,2,3]).includes(1,1)); t(()=>I([1]).includes(1,'0')); t(()=>I([1]).includes(1,-1)); t(()=>I([1]).includes(1,1.5)); t(()=>I([1]).includes(1,Infinity)); t(()=>I([1]).includes(1,-Infinity)); t(()=>I([1]).includes(1,NaN)); t(()=>I([1]).includes(1,{valueOf(){return 0}})); t(()=>Iterator.prototype.includes.call(1)); t(()=>I([-0]).includes(0));t(()=>I([[1]]).join()); var a=[1];a[1]=a; t(()=>I(a).join('|')); t(()=>Iterator.prototype.join.length+Iterator.prototype.includes.length);t(()=>Object.getOwnPropertyDescriptor(Iterator.prototype,'constructor').set.name+Object.getOwnPropertyDescriptor(Iterator.prototype,Symbol.toStringTag).set.name);
+            var o={__proto__:Iterator.prototype}; t(()=>{o.constructor=1;o[Symbol.toStringTag]=2;return JSON.stringify(Object.getOwnPropertyDescriptors(o))}); t(()=>{'use strict';Iterator.prototype[Symbol.toStringTag]=1}); t(()=>{'use strict';Iterator.prototype.constructor=1}); t(()=>{Iterator.prototype.constructor=1}); t(()=>Object.getOwnPropertyDescriptor(Iterator.prototype,'constructor').set.call(1,1)); t(()=>Iterator.prototype[Symbol.dispose].name+Iterator.prototype[Symbol.dispose].call(I([])));
+            t(()=>Iterator.from(5)); t(()=>Iterator.from({[Symbol.iterator](){return 1}})); t(()=>Iterator.from('ab').toArray()); t(()=>Iterator.from({next(){return {done:true}}}).toArray().length); t(()=>Iterator.from({next:1}).next()); t(()=>Object.getPrototypeOf(Iterator.from({next:1})).next.call(1)); t(()=>Object.getPrototypeOf(Iterator.from({next:1})).return.call({})); t(()=>[...Iterator.concat([1],new Set([2]))]); t(()=>[...Iterator.concat({[Symbol.iterator](){return 1}})]); t(()=>Iterator.concat({[Symbol.iterator]:1})); t(()=>I([1]).flatMap(x=>1).next()); t(()=>I([1]).flatMap(x=>({[Symbol.iterator](){return 5}})).next()); t(()=>I([1]).map(x=>{throw 5}).next()); t(()=>[...I([1,2,3]).take(2)]); t(()=>[...I([1,2,3]).drop(1).filter(x=>x>2)]);
+            t(()=>Iterator.zip([[1,2],[3]]).toArray().join('|')); t(()=>Iterator.zip([[1,2],[3]],{mode:'longest'}).toArray().join('|')); t(()=>Iterator.zip([[1,2],[3]],{mode:'longest',padding:[8,9]}).toArray().join('|')); t(()=>JSON.stringify(Iterator.zipKeyed({a:[1,2],b:[3]},{mode:'longest',padding:{b:7}}).toArray())); t(()=>Iterator.zip([I([1,2]),I([1])],{mode:'strict'}).toArray()); t(()=>Iterator.zip([I([1]),I([1,2])],{mode:'strict'}).toArray()); t(()=>Iterator.zip([I([1]),1])); t(()=>Iterator.zipKeyed({a:I([1]),b:1})); t(()=>Iterator.zipKeyed(1)); t(()=>Iterator.zip([],{mode:1})); t(()=>Iterator.zip([],{mode:'longest',padding:1})); t(()=>Iterator.zipKeyed({},{mode:'x'}));
+            "#,
+        &[
+            "n",
+            "n",
+            "n",
+            "n",
+            "n",
+            "ok 1,,,a",
+            "n",
+            "n",
+            "n",
+            "ok 1-2",
+            "n",
+            "n",
+            "ret",
+            "I([1,Symbol()]).join() TypeError: Cannot convert a Symbol value to a string",
+            "ret",
+            "I([1]).join(Symbol()) TypeError: Cannot convert a Symbol value to a string",
+            "ts",
+            "n",
+            "ok ",
+            "Iterator.prototype.join.call(1) TypeError: Iterator.prototype.join called on non-object",
+            "n",
+            "n",
+            "ret",
+            "ok true",
+            "n",
+            "n",
+            "n",
+            "n",
+            "ok false",
+            "ret",
+            "I([1]).includes(1,'0') TypeError: skippedElements argument must be undefined or an integer",
+            "ret",
+            "I([1]).includes(1,-1) RangeError: -1 must be positive",
+            "ret",
+            "I([1]).includes(1,1.5) TypeError: skippedElements argument must be undefined or an integer",
+            "n",
+            "n",
+            "ok false",
+            "ret",
+            "I([1]).includes(1,-Infinity) RangeError: -Infinity must be positive",
+            "ret",
+            "I([1]).includes(1,NaN) TypeError: skippedElements argument must be undefined or an integer",
+            "ret",
+            "I([1]).includes(1,{valueOf(){return 0}}) TypeError: skippedElements argument must be undefined or an integer",
+            "Iterator.prototype.includes.call(1) TypeError: Iterator.prototype.includes called on non-object",
+            "n",
+            "ret",
+            "ok true",
+            "n",
+            "n",
+            "ok 1",
+            "n",
+            "n",
+            "n",
+            "ok 1|1,",
+            "ok 2",
+            "ok set constructorset [Symbol.toStringTag]",
+            "ok {\"constructor\":{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":true}}",
+            "{'use strict';Iterator.prototype[Symbol.toStringTag]=1} TypeError: Cannot assign to read only property 'Symbol(Symbol.toStringTag)' of object '[object Object]'",
+            "{'use strict';Iterator.prototype.constructor=1} TypeError: Cannot assign to read only property 'constructor' of object '[object Object]'",
+            "{Iterator.prototype.constructor=1} TypeError: Cannot assign to read only property 'constructor' of object '[object Object]'",
+            "Object.getOwnPropertyDescriptor(Iterator.prototype,'constructor').set.call(1,1) TypeError: set Iterator.prototype.constructor called on non-object",
+            "ret",
+            "ok [Symbol.dispose]undefined",
+            "Iterator.from(5) TypeError: Iterator.from called on non-object",
+            "Iterator.from({[Symbol.iterator](){return 1}}) TypeError: #<Object> is not iterable",
+            "ok a,b",
+            "ok 0",
+            "Iterator.from({next:1}).next() TypeError: number 1 is not a function",
+            "Object.getPrototypeOf(Iterator.from({next:1})).next.call(1) TypeError: Method %WrapForValidIteratorPrototype%.next called on incompatible receiver 1",
+            "Object.getPrototypeOf(Iterator.from({next:1})).return.call({}) TypeError: Method %WrapForValidIteratorPrototype%.return called on incompatible receiver #<Object>",
+            "ok 1,2",
+            "[...Iterator.concat({[Symbol.iterator](){return 1}})] TypeError: 1 is not iterable",
+            "Iterator.concat({[Symbol.iterator]:1}) TypeError: '1' returned for property 'Symbol(Symbol.iterator)' of object '#<Object>' is not a function",
+            "n",
+            "ret",
+            "I([1]).flatMap(x=>1).next() TypeError: Iterator.prototype.flatMap called on non-object",
+            "n",
+            "ret",
+            "I([1]).flatMap(x=>({[Symbol.iterator](){return 5}})).next() TypeError: #<Object> is not iterable",
+            "n",
+            "ret",
+            "I([1]).map(x=>{throw 5}).next() 5",
+            "n",
+            "n",
+            "ret",
+            "ok 1,2",
+            "n",
+            "n",
+            "n",
+            "n",
+            "ok 3",
+            "ok 1,3",
+            "ok 1,3|2,",
+            "ok 1,3|2,9",
+            "ok [{\"a\":1,\"b\":3},{\"a\":2,\"b\":7}]",
+            "n",
+            "n",
+            "n",
+            "n",
+            "ret",
+            "Iterator.zip([I([1,2]),I([1])],{mode:'strict'}).toArray() TypeError: Iterators passed to Iterator.zip in 'strict' mode must have the same length",
+            "n",
+            "n",
+            "n",
+            "n",
+            "ret",
+            "Iterator.zip([I([1]),I([1,2])],{mode:'strict'}).toArray() TypeError: Iterators passed to Iterator.zip in 'strict' mode must have the same length",
+            "ret",
+            "Iterator.zip([I([1]),1]) TypeError: 1 is not iterable",
+            "ret",
+            "Iterator.zipKeyed({a:I([1]),b:1}) TypeError: 1 is not iterable",
+            "Iterator.zipKeyed(1) TypeError: Iterator.zipKeyed called on non-object",
+            "Iterator.zip([],{mode:1}) TypeError: Iterator.zip mode must be 'shortest', 'longest', or 'strict'",
+            "Iterator.zip([],{mode:'longest',padding:1}) TypeError: padding called on non-object",
+            "Iterator.zipKeyed({},{mode:'x'}) TypeError: Iterator.zipKeyed mode must be 'shortest', 'longest', or 'strict'",
+        ],
+    );
+}
+
+#[test]
 fn jobs_run_in_the_order_they_were_made() {
     check(
         r#"
@@ -994,6 +1127,36 @@ fn json_is_read_and_written() {
             "SyntaxError: Unexpected end of JSON input",
             "SyntaxError: Unexpected end of JSON input",
             "SyntaxError: Unexpected non-whitespace character after JSON at position 6 (line 1 column 7)",
+        ],
+    );
+}
+
+#[test]
+fn keyed_collections_of_every_key() {
+    check(
+        r#"
+            function t(f){try{print('ok',String(f()))}catch(e){print(String(f).slice(4),e)}}
+            t(()=>{RegExp.lastMatch=1;'use strict'}); t(()=>RegExp.$1=5); /(a)/.exec('ba'); t(()=>{RegExp.lastMatch=1;return RegExp.lastMatch}); t(()=>{RegExp.$1='z';return RegExp.$1}); t(()=>Object.getOwnPropertyDescriptor(RegExp,'$1').set.name+Object.getOwnPropertyDescriptor(RegExp,'$1').set.length); t(()=>Object.getOwnPropertyDescriptor(RegExp,'input').set.name);t(()=>Object.getOwnPropertyDescriptor(RegExp,'$_').set.name);t(()=>Object.getOwnPropertyDescriptor(RegExp,'lastMatch').set.name+Object.getOwnPropertyDescriptor(RegExp,'$&').set.name+Object.getOwnPropertyDescriptor(RegExp,'$&').get.name);t(()=>Object.getOwnPropertyDescriptor(RegExp,'$1').set.call(3));
+            t(()=>new WeakSet().add(1)); t(()=>new WeakMap().set('a',1)); t(()=>new WeakMap([[1,2]])); t(()=>Math.sumPrecise(null)); t(()=>Math.sumPrecise('12'));t(()=>Math.sumPrecise({}));
+            print([...new Map([[1n,2],[-5n,1],[1n,3]])].join("|"), [...Map.groupBy([1n,2n,1n],x=>x).keys()].map(x=>typeof x+x).join(), [...new Set([1n,1n])].join(), new Map([[1n,2]]).get(1n), [...new WeakMap().getOrInsert({},"x")].join())
+            "#,
+        &[
+            "ok undefined",
+            "ok 5",
+            "ok a",
+            "ok a",
+            "ok set $11",
+            "ok set input",
+            "ok set $_",
+            "ok set lastMatchset $&get $&",
+            "ok undefined",
+            "new WeakSet().add(1) TypeError: Invalid value used in weak set",
+            "new WeakMap().set('a',1) TypeError: Invalid value used as weak map key",
+            "new WeakMap([[1,2]]) TypeError: Invalid value used as weak map key",
+            "Math.sumPrecise(null) TypeError: Math.sumPrecise called on null or undefined",
+            "Math.sumPrecise('12') TypeError: Type of 'Iterator value' must be 'number', found 'string'",
+            "Math.sumPrecise({}) TypeError: #<Object> is not iterable",
+            "1,3|-5,1 bigint1,bigint2 1 2 x",
         ],
     );
 }
@@ -1201,6 +1364,148 @@ fn regular_expressions_find_and_replace() {
 }
 
 #[test]
+fn sets_are_combined() {
+    check(
+        r#"
+            function t(f){try{print('ok',String(f()))}catch(e){print(String(f).slice(4),e)}}
+            var S=Set.prototype, s=new Set([1,2,3]); var show=x=>x instanceof Set?'{'+[...x]+'}':x;
+            for (let m of ['union','intersection','difference','symmetricDifference','isSubsetOf','isSupersetOf','isDisjointFrom']) { print(m, show(s[m](new Set([3,4]))), show(s[m](new Set)), show(s[m](new Map([[1,1]]))), show(s[m](new Set([1,2,3,4])))); t(()=>S[m].call(1,s)); t(()=>s[m](1)); t(()=>s[m]([])); t(()=>s[m]({size:NaN})); t(()=>s[m]({size:-1})); t(()=>s[m]({size:1})); t(()=>s[m]({size:1,has(){}})); t(()=>s[m]({size:1,has:1,keys(){}})); t(()=>s[m]({size:1,has(){},keys:1})); t(()=>s[m]({size:1,has(){return true},keys(){return 1}}));t(()=>s[m]({size:1,has(){},keys(){return {next(){return 1}}}}));
+             var log=[]; var o={get size(){log.push('size');return 2},get has(){log.push('has');return function(x){log.push('h'+x);return x==2}},get keys(){log.push('keys');return function(){log.push('k');var i=1;return {get next(){log.push('next');return function(){log.push('n');return {done:i>4,value:i++}}},return(){log.push('r');return {}}}}}}; print(show(s[m](o)),log.join()); log=[]; print(show(new Set([9])[m](o)),log.join()); }
+            t(()=>new Map([[1,2]]).getOrInsert(1,3)); t(()=>{var m=new Map; return m.getOrInsert(-0,3)+' '+Object.is([...m.keys()][0],0)}); t(()=>new Map().getOrInsertComputed(1,k=>k+1)); t(()=>new Map().getOrInsertComputed(1,2)); t(()=>Map.prototype.getOrInsert.call(1)); t(()=>Map.prototype.getOrInsertComputed.call(1)); t(()=>{var m=new Map; m.getOrInsertComputed(1,()=>{m.set(1,5);return 6}); return m.get(1)}); t(()=>new WeakMap().getOrInsert(1,2)); t(()=>new WeakMap().getOrInsertComputed(1,()=>1));t(()=>new WeakMap().getOrInsertComputed({},1)); t(()=>new WeakMap().getOrInsert({},2)); t(()=>WeakMap.prototype.getOrInsert.call(1));t(()=>WeakMap.prototype.getOrInsertComputed.call(1));t(()=>new WeakMap().getOrInsertComputed(1,1));
+            t(()=>Math.sumPrecise([1e20,0.1,-1e20])); t(()=>Math.sumPrecise([])); t(()=>Object.is(Math.sumPrecise([-0,-0]),-0)); t(()=>Object.is(Math.sumPrecise([]),-0)); t(()=>Math.sumPrecise([1,'2'])); t(()=>Math.sumPrecise()); t(()=>Math.sumPrecise([NaN,'a'])); t(()=>Math.sumPrecise([Infinity,-Infinity])); t(()=>Math.sumPrecise([Infinity,1])); t(()=>Math.sumPrecise([1e308,1e308,-1e308])); t(()=>Math.sumPrecise([1e308,1e308])); t(()=>Math.sumPrecise([0.1,0.2,0.3])); t(()=>Math.sumPrecise([5e-324,-5e-324,1e-300])); t(()=>Math.sumPrecise([1n]));
+            "#,
+        &[
+            "union {1,2,3,4} {1,2,3} {1,2,3} {1,2,3,4}",
+            "S[m].call(1,s) TypeError: Method Set.prototype.union called on incompatible receiver 1",
+            "s[m](1) TypeError: Set.prototype.union argument must be an object",
+            "s[m]([]) TypeError: The .size property is NaN",
+            "s[m]({size:NaN}) TypeError: The .size property is NaN",
+            "s[m]({size:-1}) RangeError: '-1' is an invalid size",
+            "s[m]({size:1}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){}}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has:1,keys(){}}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){},keys:1}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has(){return true},keys(){return 1}}) TypeError: Result of the keys method is not an object",
+            "s[m]({size:1,has(){},keys(){return {next(){return 1}}}}) TypeError: Iterator result 1 is not an object",
+            "{1,2,3,4} size,has,keys,k,next,n,n,n,n,n",
+            "{9,1,2,3,4} size,has,keys,k,next,n,n,n,n,n",
+            "intersection {3} {} {1} {1,2,3}",
+            "S[m].call(1,s) TypeError: Method Set.prototype.intersection called on incompatible receiver 1",
+            "s[m](1) TypeError: Set.prototype.intersection argument must be an object",
+            "s[m]([]) TypeError: The .size property is NaN",
+            "s[m]({size:NaN}) TypeError: The .size property is NaN",
+            "s[m]({size:-1}) RangeError: '-1' is an invalid size",
+            "s[m]({size:1}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){}}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has:1,keys(){}}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){},keys:1}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has(){return true},keys(){return 1}}) TypeError: Result of the keys method is not an object",
+            "s[m]({size:1,has(){},keys(){return {next(){return 1}}}}) TypeError: Iterator result 1 is not an object",
+            "{1,2,3} size,has,keys,k,next,n,n,n,n,n",
+            "{} size,has,keys,h9",
+            "difference {1,2} {1,2,3} {2,3} {}",
+            "S[m].call(1,s) TypeError: Method Set.prototype.difference called on incompatible receiver 1",
+            "s[m](1) TypeError: Set.prototype.difference argument must be an object",
+            "s[m]([]) TypeError: The .size property is NaN",
+            "s[m]({size:NaN}) TypeError: The .size property is NaN",
+            "s[m]({size:-1}) RangeError: '-1' is an invalid size",
+            "s[m]({size:1}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){}}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has:1,keys(){}}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){},keys:1}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has(){return true},keys(){return 1}}) TypeError: Result of the keys method is not an object",
+            "s[m]({size:1,has(){},keys(){return {next(){return 1}}}}) TypeError: Iterator result 1 is not an object",
+            "{} size,has,keys,k,next,n,n,n,n,n",
+            "{9} size,has,keys,h9",
+            "symmetricDifference {1,2,4} {1,2,3} {2,3} {4}",
+            "S[m].call(1,s) TypeError: Method Set.prototype.symmetricDifference called on incompatible receiver 1",
+            "s[m](1) TypeError: Set.prototype.symmetricDifference argument must be an object",
+            "s[m]([]) TypeError: The .size property is NaN",
+            "s[m]({size:NaN}) TypeError: The .size property is NaN",
+            "s[m]({size:-1}) RangeError: '-1' is an invalid size",
+            "s[m]({size:1}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){}}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has:1,keys(){}}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){},keys:1}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has(){return true},keys(){return 1}}) TypeError: Result of the keys method is not an object",
+            "s[m]({size:1,has(){},keys(){return {next(){return 1}}}}) TypeError: Iterator result 1 is not an object",
+            "{4} size,has,keys,k,next,n,n,n,n,n",
+            "{9,1,2,3,4} size,has,keys,k,next,n,n,n,n,n",
+            "isSubsetOf false false false true",
+            "S[m].call(1,s) TypeError: Method Set.prototype.isSubsetOf called on incompatible receiver 1",
+            "s[m](1) TypeError: Set.prototype.isSubsetOf argument must be an object",
+            "s[m]([]) TypeError: The .size property is NaN",
+            "s[m]({size:NaN}) TypeError: The .size property is NaN",
+            "s[m]({size:-1}) RangeError: '-1' is an invalid size",
+            "s[m]({size:1}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){}}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has:1,keys(){}}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){},keys:1}) TypeError: string \"keys\" is not a function",
+            "ok false",
+            "ok false",
+            "false size,has,keys",
+            "false size,has,keys,h9",
+            "isSupersetOf false true true false",
+            "S[m].call(1,s) TypeError: Method Set.prototype.isSupersetOf called on incompatible receiver 1",
+            "s[m](1) TypeError: Set.prototype.isSupersetOf argument must be an object",
+            "s[m]([]) TypeError: The .size property is NaN",
+            "s[m]({size:NaN}) TypeError: The .size property is NaN",
+            "s[m]({size:-1}) RangeError: '-1' is an invalid size",
+            "s[m]({size:1}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){}}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has:1,keys(){}}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){},keys:1}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has(){return true},keys(){return 1}}) TypeError: Result of the keys method is not an object",
+            "s[m]({size:1,has(){},keys(){return {next(){return 1}}}}) TypeError: Iterator result 1 is not an object",
+            "false size,has,keys,k,next,n,n,n,n,r",
+            "false size,has,keys",
+            "isDisjointFrom false true false false",
+            "S[m].call(1,s) TypeError: Method Set.prototype.isDisjointFrom called on incompatible receiver 1",
+            "s[m](1) TypeError: Set.prototype.isDisjointFrom argument must be an object",
+            "s[m]([]) TypeError: The .size property is NaN",
+            "s[m]({size:NaN}) TypeError: The .size property is NaN",
+            "s[m]({size:-1}) RangeError: '-1' is an invalid size",
+            "s[m]({size:1}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){}}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has:1,keys(){}}) TypeError: string \"has\" is not a function",
+            "s[m]({size:1,has(){},keys:1}) TypeError: string \"keys\" is not a function",
+            "s[m]({size:1,has(){return true},keys(){return 1}}) TypeError: Result of the keys method is not an object",
+            "s[m]({size:1,has(){},keys(){return {next(){return 1}}}}) TypeError: Iterator result 1 is not an object",
+            "false size,has,keys,k,next,n,r",
+            "true size,has,keys,h9",
+            "ok 2",
+            "ok 3 true",
+            "ok 2",
+            "new Map().getOrInsertComputed(1,2) TypeError: Map.prototype.getOrInsertComputed is not a function",
+            "Map.prototype.getOrInsert.call(1) TypeError: Method Map.prototype.getOrInsert called on incompatible receiver 1",
+            "Map.prototype.getOrInsertComputed.call(1) TypeError: Method Map.prototype.getOrInsertComputed called on incompatible receiver 1",
+            "ok 6",
+            "new WeakMap().getOrInsert(1,2) TypeError: Invalid value used as weak map key",
+            "new WeakMap().getOrInsertComputed(1,()=>1) TypeError: Invalid value used as weak map key",
+            "new WeakMap().getOrInsertComputed({},1) TypeError: WeakMap.prototype.getOrInsertComputed is not a function",
+            "ok 2",
+            "WeakMap.prototype.getOrInsert.call(1) TypeError: Method WeakMap.prototype.getOrInsert called on incompatible receiver 1",
+            "WeakMap.prototype.getOrInsertComputed.call(1) TypeError: Method WeakMap.prototype.getOrInsertComputed called on incompatible receiver 1",
+            "new WeakMap().getOrInsertComputed(1,1) TypeError: WeakMap.prototype.getOrInsertComputed is not a function",
+            "ok 0.1",
+            "ok 0",
+            "ok true",
+            "ok true",
+            "Math.sumPrecise([1,'2']) TypeError: Type of 'Iterator value' must be 'number', found 'string'",
+            "Math.sumPrecise() TypeError: Math.sumPrecise called on null or undefined",
+            "Math.sumPrecise([NaN,'a']) TypeError: Type of 'Iterator value' must be 'number', found 'string'",
+            "ok NaN",
+            "ok Infinity",
+            "ok 1e+308",
+            "ok Infinity",
+            "ok 0.6",
+            "ok 1e-300",
+            "Math.sumPrecise([1n]) TypeError: Type of 'Iterator value' must be 'number', found 'bigint'",
+        ],
+    );
+}
+
+#[test]
 fn spread_and_rest_keep_the_order() {
     check(
         r#"
@@ -1248,6 +1553,35 @@ fn templates_join_and_tag() {
             "true false",
             "TypeError: Cannot convert a Symbol value to a string",
             "a\\n1b kt",
+        ],
+    );
+}
+
+#[test]
+fn texts_have_a_longest_length() {
+    check(
+        r#"
+            function t(f){try{print('ok',String(f()).slice(0,60))}catch(e){print(String(f).slice(4),e)}}
+            var x='a'; t(()=>{for(;;)x+=x}); t(()=>x.length); t(()=>'ab'.repeat(2**30)); t(()=>'a'.padEnd(2**30)); t(()=>[x,x].join()); t(()=>`${x}${x}`); t(()=>'a'.padEnd(536870888,'xyz').length);
+            t(()=>'aXbXc'.replaceAll('X',"[$`|$&|$'|$$|$1|$<a>]")); t(()=>'abc'.replace(/(?<n>b)(c)?/,"[$`|$&|$'|$$|$1|$2|$3|$10|$01|$<n>|$<zz>|$<n]")); t(()=>'x'.repeat(1000).replace(/(x)/g,'$1$1').length); t(()=>'aaa'.replaceAll('','-')); t(()=>('q'.repeat(700)+'needle').replace('needle','$`').length); t(()=>'abc'.replace('b','$')); t(()=>'abc'.replace('b','$1$0$'));
+            var y='1'.repeat(1<<20); t(()=>y.replace(/(.+)/g,'$1'.repeat(1<<16)).length);
+            "#,
+        &[
+            "{for(;;)x+=x} RangeError: Invalid string length",
+            "ok 268435456",
+            "'ab'.repeat(2**30) RangeError: Invalid string length",
+            "'a'.padEnd(2**30) RangeError: Invalid string length",
+            "[x,x].join() RangeError: Invalid string length",
+            "`${x}${x}` RangeError: Invalid string length",
+            "ok 536870888",
+            "ok a[a|X|bXc|$|$1|$<a>]b[aXb|X|c|$|$1|$<a>]c",
+            "ok a[a|bc||$|b|c|$3|b0|b|b||$<n]",
+            "ok 2000",
+            "ok -a-a-a-",
+            "ok 1400",
+            "ok a$c",
+            "ok a$1$0$c",
+            "y.replace(/(.+)/g,'$1'.repeat(1<<16)).length RangeError: Invalid string length",
         ],
     );
 }

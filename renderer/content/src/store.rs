@@ -162,6 +162,8 @@ known! {
     PRINT = "print",
     UNKNOWN = "unknown",
     WRITE = "write",
+    MODE = "mode",
+    PADDING = "padding",
     ALPHABET = "alphabet",
     LAST_CHUNK_HANDLING = "lastChunkHandling",
     OMIT_PADDING = "omitPadding",

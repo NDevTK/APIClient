@@ -76,13 +76,12 @@ impl Step<'_, '_> {
         into: usize,
         then: i32,
     ) -> Next {
-        let store = self.interpreter.store;
         let head = format!("(function {name}({parameters}");
         let parameters_end = head.len() as u32;
         let head = text::of_str(self.mem, &(head + ") {\n"));
-        let whole = text::join(store, self.mem, head, body);
+        let whole = need!(self.join(head, body));
         let end = text::of_str(self.mem, "\n})");
-        let whole = text::join(store, self.mem, whole, end);
+        let whole = need!(self.join(whole, end));
         read(self, whole, Entry::Function { parameters_end }, into, then)
     }
 
@@ -125,17 +124,18 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
     let count = s.count();
     let stage = s.stage();
     let store = s.interpreter.store;
-    let add = |s: &mut Step<'_, '_>, text: &str| {
+    let add = |s: &mut Step<'_, '_>, text: &str| -> Result<(), Next> {
         let text = text::of_str(s.mem, text);
-        let whole = text::join(store, s.mem, s.frame[TEXT], text);
+        let whole = s.join(s.frame[TEXT], text)?;
         s.set(TEXT, whole);
+        Ok(())
     };
     match stage {
         0 => {
             s.set(TEXT, Value::name(Name::EMPTY.0));
             let star = matches!(form, Form::Generator | Form::AsyncGenerator);
             let star = if star { "*" } else { "" };
-            add(s, &format!("({before}function{star} anonymous("));
+            need!(add(s, &format!("({before}function{star} anonymous(")));
             if count < 2 {
                 return s.to(-2);
             }
@@ -145,20 +145,20 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
         // The parameters, each behind a comma.
         1.. => {
             let at = stage as usize;
-            let whole = text::join(store, s.mem, s.frame[TEXT], s.frame[NOW]);
+            let whole = need!(s.join(s.frame[TEXT], s.frame[NOW]));
             s.set(TEXT, whole);
             if at + 1 == count {
                 return s.to(-2);
             }
-            add(s, ",");
+            need!(add(s, ","));
             s.set(NOW, s.argument(at));
             s.convert(Unary::Text, NOW, stage + 1)
         }
         -2 => {
-            add(s, "\n");
+            need!(add(s, "\n"));
             let end = text::len(store, s.mem, s.frame[TEXT]);
             s.set(END, Value::int(end as i32));
-            add(s, ") {\n");
+            need!(add(s, ") {\n"));
             if count == 0 {
                 return s.give(NOW, Value::name(Name::EMPTY.0), -3);
             }
@@ -166,9 +166,9 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             s.convert(Unary::Text, NOW, -3)
         }
         -3 => {
-            let whole = text::join(store, s.mem, s.frame[TEXT], s.frame[NOW]);
+            let whole = need!(s.join(s.frame[TEXT], s.frame[NOW]));
             s.set(TEXT, whole);
-            add(s, "\n})");
+            need!(add(s, "\n})"));
             let parameters_end = s.at(END).as_int().expect("a place in the text") as u32;
             read(
                 s,
@@ -314,7 +314,7 @@ fn bind(s: &mut Step<'_, '_>) -> Next {
                 Value::name(Name::EMPTY.0)
             };
             let prefix = text::of_str(s.mem, "bound ");
-            let name = text::join(s.interpreter.store, s.mem, prefix, name);
+            let name = need!(s.join(prefix, name));
             let bound = s.object(BOUND);
             let key = Key::Name(Name::NAME);
             s.interpreter

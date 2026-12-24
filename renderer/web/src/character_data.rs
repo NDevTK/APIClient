@@ -113,7 +113,7 @@ pub const TEXT: &[Built] = &[
         {
             at = before;
         }
-        let (store, mut whole) = (call.interpreter.store, call.mem.get(at).data());
+        let mut whole = call.mem.get(at).data();
         while let Some(next) = call
             .mem
             .get(at)
@@ -122,7 +122,7 @@ pub const TEXT: &[Built] = &[
             .filter(|r| is_text(call.mem, *r))
         {
             let data = call.mem.get(next).data();
-            whole = text::join(store, call.mem, whole, data);
+            whole = call.join(whole, data)?;
             at = next;
         }
         Ok(whole)
@@ -187,8 +187,8 @@ fn replace(call: &mut Call<'_, '_>, offset: f64, count: f64, by: Value) -> Resul
     let end = offset + count;
     let before = text::cut(store, call.mem, data, 0, offset);
     let after = text::cut(store, call.mem, data, end, length - end);
-    let new = text::join(store, call.mem, before, by);
-    let new = text::join(store, call.mem, new, after);
+    let new = call.join(before, by)?;
+    let new = call.join(new, after)?;
     node::set_data(call.mem, this, new);
     Ok(Value::UNDEFINED)
 }

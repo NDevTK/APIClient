@@ -132,8 +132,8 @@ fn an_element_of_an_unknown_text_says_which_units_made_it() {
     let part = text::part(&store, mem, of, example);
     let before = Value::name(store.name("<body><p id=known>x</p><").0);
     let after = Value::name(store.name(">y</b>").0);
-    let markup = text::join(&store, mem, before, part);
-    let markup = text::join(&store, mem, markup, after);
+    let markup = text::join(&store, mem, before, part).expect("short texts");
+    let markup = text::join(&store, mem, markup, after).expect("short texts");
     let parser = page.world.anchor();
     Parser::feed(&mut page.world.mem, parser, markup);
     assert_eq!(page.parse(1), Rest::Input);

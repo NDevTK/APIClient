@@ -461,6 +461,17 @@ pub fn of_literal(store: &Store, mem: &mut Mem, name: crate::store::Name) -> Val
     write(mem, v).expect("a literal has fewer than 2^30 bits")
 }
 
+/// From what `text` writes with the radix 16.
+pub fn of_hex(mem: &mut Mem, digits: &str) -> Value {
+    let (negative, digits) = match digits.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, digits),
+    };
+    let mut v = Big::read(digits.encode_utf16(), 16).expect("hexadecimal digits");
+    v.negative = negative;
+    write(mem, v).expect("it was a BigInt before")
+}
+
 pub fn of_int(mem: &mut Mem, v: i64) -> Value {
     let size = v.unsigned_abs();
     let v = Big::of(v < 0, vec![size as u32, (size >> 32) as u32]);
