@@ -70,7 +70,7 @@ fn run(pages: &mut Pages<'_>, world: &mut World, held: &[(String, String)]) {
             Rest::Script(Script::Missing(code)) => {
                 renderer_js::make(store, code, 1 << 20).expect("built")
             }
-            Rest::Script(Script::Read { text, entry }) => {
+            Rest::Script(Script::Read { text, entry, .. }) => {
                 renderer_js::read(store, world, text, entry, 1 << 20).expect("built")
             }
             Rest::Waits { .. } => {}
@@ -954,6 +954,66 @@ fn an_address_made_of_an_unknown_is_solved() {
     );
 }
 
+/// JSON that was computed has no text of a source behind its values: what is asked of them is given, and nothing is sought.
+#[test]
+fn a_value_of_computed_json_is_asked() {
+    let source = "var v = JSON.parse('[' + unknown('h', 'ab').length + ']')[0];
+        print(v === 5 ? 'five' : 'some', typeof v === 'string');";
+    let mut ends: Vec<_> = explore(source, 1000).0;
+    ends.sort_by_key(|end| end.printed.clone());
+    let printed: Vec<_> = ends.iter().map(|end| end.printed.join(" ")).collect();
+    assert_eq!(printed, ["", "five false", "some unknown() false"]);
+}
+
+/// One whose scheme and host are from outside too: what is asked of its host is sought in the text.
+#[test]
+fn an_address_whose_host_is_unknown_is_solved() {
+    leads(
+        "try {
+            var u = new URL(unknown('at', 'https://a.test/p'));
+            print(u.host === 'b.test' ? 'b' : 'some', u.origin === 'http://c.test' ? 'c' : 'some');
+        } catch { print('none'); }",
+        &[
+            ("", "none"),
+            ("a:", "some some"),
+            ("http://c.test", "some c"),
+            ("http://c.test/#", "some c"),
+            ("http://c.test/?", "some c"),
+            ("http://c.test/?#", "some c"),
+            ("http://c.test/p", "some c"),
+            ("https://a.test", "some some"),
+            ("https://a.test/#", "some some"),
+            ("https://a.test/.", "some some"),
+            ("https://a.test/?", "some some"),
+            ("https://a.test/?#", "some some"),
+            ("https://a.test/p", "some some"),
+            ("https://b.test", "b some"),
+            ("https://b.test/#", "b some"),
+            ("https://b.test/?", "b some"),
+            ("https://b.test/?#", "b some"),
+            ("https://b.test/p", "b some"),
+        ],
+    );
+    leads(
+        "var u = new URL('/v1/x', unknown('at', 'https://a.test/p')); print(u.hostname === 'b.test' ? 'b' : 'some', u.pathname);",
+        &[
+            ("", ""),
+            ("a:", ""),
+            ("https://a.test", "some /v1/x"),
+            ("https://a.test/#", "some /v1/x"),
+            ("https://a.test/.", "some /v1/x"),
+            ("https://a.test/?", "some /v1/x"),
+            ("https://a.test/?#", "some /v1/x"),
+            ("https://a.test/p", "some /v1/x"),
+            ("https://b.test", "b /v1/x"),
+            ("https://b.test/#", "b /v1/x"),
+            ("https://b.test/?", "b /v1/x"),
+            ("https://b.test/?#", "b /v1/x"),
+            ("https://b.test/p", "b /v1/x"),
+        ],
+    );
+}
+
 /// The document's own address, whose path, query and fragment are from outside: what is read of the whole is read of its parts, and
 /// an address made of the whole asks nothing.
 #[test]
@@ -1006,23 +1066,26 @@ fn the_document_s_address_is_made_of_its_parts() {
     );
 }
 
-/// A text without a scheme is no address of its own, and one with a scheme is taken apart as the text at hand.
+/// A text without a scheme is no address of its own, and one with a scheme says what stands there.
 #[test]
 fn an_address_that_is_all_unknown_is_asked_for_its_scheme() {
     let source = "var is = 'none'; try { is = new URL(unknown('window.name', '')).protocol; } catch (thrown) {} print(is);";
     let (ends, _) = explore(source, 1000);
-    let mut found: Vec<_> = ends
+    assert!(ends.iter().all(|end| end.gap.is_none()), "{ends:?}");
+    let mut found: Vec<_> = ends.iter().filter(|end| end.given == 0).collect();
+    found.sort_by_key(|end| &end.held);
+    let found = found
         .iter()
-        .map(|end| (&end.held[0].1[..], end.printed.join(" "), end.gap.is_some()))
-        .collect();
-    found.sort();
-    let printed = str::to_owned;
-    let expected = [
-        ("", printed("none"), false),
-        ("a:", printed(""), true),
-        ("a:", printed("a:"), false),
-    ];
-    assert_eq!(found, expected);
+        .map(|end| (&end.held[0].1[..], &end.printed[0][..]));
+    let found: Vec<_> = found.take(3).collect();
+    assert_eq!(
+        found,
+        [
+            ("", "none"),
+            ("a:", "unknown() a:"),
+            ("ws://a", "unknown() ws:")
+        ]
+    );
     leads(
         "var is = 'none'; try { is = new URL(location.pathname).protocol; } catch (thrown) {} print(is);",
         &[("/", "none")],

@@ -16,6 +16,7 @@ use crate::object::{Class, Environment, Object, ObjectValue, Row, function, tag}
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
 use crate::realm::{Intrinsic, Realm};
+use crate::spot;
 use crate::store::{CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
@@ -59,8 +60,12 @@ pub enum Rest {
         threw: bool,
     },
     /// The path evaluates a text: the driver has the store read it and gives the machine that rests its code's number, or why
-    /// it is wrong, with [`crate::read`].
-    Read { text: Arc<Text>, entry: Entry },
+    /// it is wrong, with [`crate::read`]. `given`: the text as the path has it.
+    Read {
+        text: Arc<Text>,
+        entry: Entry,
+        given: Value,
+    },
     /// The path needs the program of this pattern of the store: the driver makes it with [`crate::pattern::make`].
     Pattern(u32),
     /// The path needs what is asked for outside of it, and what every world shares then. It goes on once that may have come.
@@ -622,7 +627,9 @@ impl<'s> Interpreter<'s> {
                 Next::Source { source, example } => {
                     return Leave::Rest(Rest::Source { source, example });
                 }
-                Next::Read { text, entry } => return Leave::Rest(Rest::Read { text, entry }),
+                Next::Read { text, entry, given } => {
+                    return Leave::Rest(Rest::Read { text, entry, given });
+                }
                 Next::Pattern(id) => {
                     if self.store.pattern(id).made().is_none() {
                         return Leave::Rest(Rest::Pattern(id));
@@ -794,7 +801,19 @@ impl<'s> Interpreter<'s> {
                         Some(v) => Value::int(v),
                         None => match (a.as_number(), b.as_number()) {
                             (Some(a), Some(b)) => Value::number(a + b),
-                            _ => math!(Math::Add, a, b),
+                            _ => {
+                                let other = |v| if v == a { b } else { a };
+                                let texts = [a, b].into_iter().filter(|v| {
+                                    let other = unknown::example(mem, other(*v));
+                                    as_unknown(*v).is_some() && other.is_some_and(text::is_text)
+                                });
+                                let mut asks = texts.filter_map(|v| spot::as_text(store, mem, v));
+                                if let Some(asks) = asks.next() {
+                                    // The answer changes the example, and the sum is that of the examples.
+                                    answer!(asks);
+                                }
+                                math!(Math::Add, a, b)
+                            }
                         },
                     };
                 }
@@ -887,6 +906,9 @@ impl<'s> Interpreter<'s> {
                 }
                 Op::BitNot { to, a } => at!(to) = unary!(Unary::BitNot, at!(a)),
                 Op::ToText { to, a } => {
+                    if let Some(asks) = spot::as_text(store, mem, at!(a)) {
+                        answer!(asks);
+                    }
                     let a = at!(a);
                     at!(to) = if text::is_text(a) {
                         a
@@ -900,9 +922,7 @@ impl<'s> Interpreter<'s> {
                     at!(to) = if is_key { a } else { unary!(Unary::Key, a) };
                 }
                 Op::TypeOf { to, a } => {
-                    let v =
-                        unknown::operate(mem, [at!(a)], |mem, [a]| Ok(operate::type_of(mem, a)));
-                    at!(to) = v.expect("every value has a type");
+                    at!(to) = unknown::type_of(mem, at!(a));
                 }
                 Op::In { to, a, b } => {
                     let (key, of) = (at!(a), at!(b));
@@ -1790,9 +1810,15 @@ impl<'s> Interpreter<'s> {
     }
 }
 
-/// The calls of the page that the path stands in, the innermost first: the number of each one's code and how far it is. The
-/// machines that run for them are none.
+/// The calls of the page that the path stands in, the innermost first: the number of each one's code and the instruction that it runs.
+/// The machines that run for them are none.
 pub fn calls<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u32)> + 'a {
+    // A machine may stand on a call that ran none yet.
+    going_on(mem, stack).map(|(code, next)| (code, next.saturating_sub(1)))
+}
+
+/// The same, with the instruction that each goes on with.
+fn going_on<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u32)> + 'a {
     let first = (stack.size() > 0).then(|| stack.running());
     let frames = std::iter::successors(first, |frame| stack.caller(mem, *frame));
     frames.filter_map(|frame| {
@@ -1802,8 +1828,17 @@ pub fn calls<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u
         }
         let resting = cell(cell::PC).as_int();
         let resting = resting.expect("a frame says where it goes on") as u32;
-        Some((code_of(mem, cell(cell::FUNCTION)), resting - 1))
+        Some((code_of(mem, cell(cell::FUNCTION)), resting))
     })
+}
+
+/// The place in the code that a path rests at with a question, or none outside of all scripts.
+pub fn asks_at(mem: &Mem, stack: &Stack) -> Option<(u32, u32)> {
+    let (code, next) = going_on(mem, stack).next()?;
+    // An instruction that asks is run again, and one that a machine works for is behind it.
+    let cell = stack.cell(mem, stack.running(), machine::cell::MACHINE as usize);
+    let is_machine = cell.as_int().is_some();
+    Some((code, next.saturating_sub(is_machine.into())))
 }
 
 /// Where a function's frame goes on.

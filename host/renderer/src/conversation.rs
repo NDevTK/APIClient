@@ -216,8 +216,7 @@ impl Conversation {
                     self.judge(document, &message)?;
                     return self.part(document, Vec::new(), &message);
                 }
-                ToHost::Found { document, .. }
-                | ToHost::Gap { document, .. }
+                ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
                     self.judge(document, &message)?;
@@ -285,7 +284,7 @@ impl Conversation {
 mod tests {
     use super::*;
     use apiclient_messages::{
-        Bytes, Cache, Credentials, Destination, End, Mode, Redirect, Str, Waits, Way,
+        Bytes, Cache, Credentials, Destination, End, Mode, On, Redirect, Str, Waits, Way,
     };
 
     /// Document 1 has its bytes and document 2 waits for more.
@@ -352,6 +351,7 @@ mod tests {
         ToHost::Gap {
             document: Document(document),
             what: Str::new("a").unwrap(),
+            on: On::Page,
         }
     }
 

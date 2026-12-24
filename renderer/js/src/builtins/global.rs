@@ -20,9 +20,8 @@ pub const NATIVES: &[Native] = &[
         Err(Stop::Run(Machine::ReadSource, given))
     }),
     now(Global, "absent", 0, crate::realm::absent).role(Role::Abstract(None)),
-    // HTML §8.4.3 document.write(), and what the program of an attack calls to say that it runs.
+    // HTML §8.4.3 document.write().
     now(Global, "write", 1, |call| host(call, Name::WRITE)),
-    now(Global, "fired", 1, |call| host(call, Name::FIRED)),
     now(Global, "", 0, |call| {
         Err(call.type_error(
             "'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them",

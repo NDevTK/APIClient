@@ -23,8 +23,8 @@ const SPLITS_FILE: &str = "profile.splits";
 pub struct RecordStore {
     /// The solver panel's rows.
     feed: Feed,
-    /// How often each gap was come to, by partition and construct.
-    gap_totals: HashMap<(String, Construct), u64>,
+    /// How many pages came to each gap, by partition and construct, and whether one did on the visit's path.
+    gap_totals: HashMap<(String, Construct), (u64, bool)>,
     /// The guesses of an endpoint's unknowns the reader split.
     splits: Splits,
     /// The API records by endpoint.
@@ -68,18 +68,28 @@ impl RecordStore {
         }
     }
 
-    /// What a page that is solved came to and that is not built, and how often pages of its origin came to it.
-    pub fn lacks(&mut self, partition: &str, construct: Construct) -> u64 {
+    /// What a page that is solved came to and that is not built. `on_visit`: on the path that a visit takes. `is_again`: this page came
+    /// to it before, on another. Whether no page of its origin did yet, or none on the visit's path where this one does.
+    pub fn lacks(
+        &mut self,
+        partition: &str,
+        construct: Construct,
+        on_visit: bool,
+        is_again: bool,
+    ) -> bool {
         let of = (partition.to_owned(), construct.clone());
-        let total = self.gap_totals.entry(of).or_insert(0);
-        *total += 1;
-        let total = *total;
+        let (total, visits) = self.gap_totals.entry(of).or_insert((0, false));
+        let is_new = *total == 0 || on_visit && !*visits;
+        *total += u64::from(!is_again);
+        *visits |= on_visit;
+        let (reached, on_visit) = (*total, *visits);
         self.feed.upsert(Row::Gap(GapRow {
             partition: partition.to_owned(),
             construct,
-            reached: total,
+            reached,
+            on_visit,
         }));
-        total
+        is_new
     }
 
     /// An exchange of the person's world, which the zone recorded, added to the row of each endpoint it was sent to, with
@@ -660,14 +670,17 @@ mod tests {
         let gap = || Construct {
             message: "m".to_owned(),
         };
-        assert_eq!((s.lacks("o", gap()), s.lacks("o", gap())), (1, 2));
-        assert_eq!(s.lacks("p", gap()), 1);
+        assert!(s.lacks("o", gap(), false, false));
+        assert!(!s.lacks("o", gap(), false, false));
+        assert!(s.lacks("o", gap(), true, true));
+        assert!(s.lacks("p", gap(), true, false));
         let rows: Vec<_> = s.feed().rows().cloned().collect();
         let row = |partition: &str, reached| {
             Row::Gap(GapRow {
                 partition: partition.to_owned(),
                 construct: gap(),
                 reached,
+                on_visit: true,
             })
         };
         assert_eq!(rows.len(), 2);

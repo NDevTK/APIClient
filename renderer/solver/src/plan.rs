@@ -7,6 +7,7 @@ use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
 use renderer_string_domain::{Cut, Question, Split, Stage, Test, is_counted};
+use std::rc::Rc;
 
 /// Some units of what a source holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -50,9 +51,35 @@ pub(crate) struct Plan {
     left: Vec<Part>,
     /// Whether finding none proves that no text leads there, whatever the other sources hold.
     pub proves: bool,
+    /// The one thing that is asked, for a source whose text is to make a given one: with that all other facts are given.
+    only: Option<Rc<Fact>>,
 }
 
 impl Plan {
+    /// Seeks nothing: the text is found.
+    pub fn ready(source: Name) -> Plan {
+        Plan {
+            source,
+            kind: Kind::Whole,
+            left: Vec::new(),
+            proves: false,
+            only: None,
+        }
+    }
+
+    /// Seeks the text of the first source of the fact with nothing but that and what the source can hold.
+    pub fn only(fact: Fact, of: &[Source]) -> Option<Plan> {
+        let source = fact.sources().next()?;
+        let to = self::source(of, source).held.len() as u32;
+        Some(Plan {
+            source,
+            kind: Kind::Whole,
+            left: vec![Part { from: 0, to }],
+            proves: false,
+            only: Some(Rc::new(fact)),
+        })
+    }
+
     /// What is sought for the last fact, one plan after the other: in each source it is about, the others staying as they are.
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
@@ -96,6 +123,7 @@ impl Plan {
             kind,
             left,
             proves,
+            only: None,
         };
         let mut plans = Vec::new();
         if parts != [whole] {
@@ -113,7 +141,9 @@ impl Plan {
         let part = *self.left.last().expect("a plan that is not at its end");
         let source = source(of, self.source);
         let mut questions = Vec::new();
-        for fact in source.facts.iter() {
+        let is_asked = |fact: &&Rc<Fact>| self.only.is_none() || fact.number.is_none();
+        let facts = source.facts.iter().filter(is_asked);
+        for fact in facts.chain(&self.only) {
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };

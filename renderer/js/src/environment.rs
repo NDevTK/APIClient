@@ -11,8 +11,10 @@ use crate::need;
 use crate::object::{Class, Object, ObjectValue};
 use crate::operate;
 use crate::property::Key;
+use crate::spot::{self, Sort};
 use crate::store::{Name, PLAIN};
 use crate::text;
+use crate::unknown::{self, Question};
 use renderer_content::code::Form;
 use renderer_content::source::{Around, Entry};
 use renderer_heap::{Mem, Ref, Value};
@@ -65,15 +67,14 @@ impl Interpreter<'_> {
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
         let text = s.at(A);
-        let known = need!(evaluated(s, text));
-        if !text::is_text(known) {
+        let Some(text) = need!(evaluated(s, text)) else {
             return Next::Return(text);
-        }
+        };
         let number = |s: &Step<'_, '_>, cell: usize| s.at(cell).as_int().expect("a number") as u32;
         let store = s.interpreter.store;
         let source = store.source_number(number(s, C));
         let around = Around::of(store, source, number(s, D));
-        return read(s, known, Entry::Eval(around), OWN, 1);
+        return read(s, text, Entry::Eval(around), OWN, 1);
     }
     let code = match s.code_read(OWN) {
         Ok(code) => code,
@@ -84,7 +85,17 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     tail(Value::object(function), Value::UNDEFINED, Args::NONE)
 }
 
-/// What an `eval` is given, where it is a text whose units may be from outside.
-pub fn evaluated(s: &mut Step<'_, '_>, v: Value) -> Result<Value, Next> {
-    s.assume(v, Assumed::Evaluated)
+/// The text that an `eval` is given, whose units may be from outside; any other value is what it gives. Of a value in a JSON text the
+/// path is asked which it is.
+pub fn evaluated(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
+    let is_text = Question::Is(v, Sort::Text);
+    if spot::of(s.mem, v).is_some() {
+        match unknown::fixed(s.interpreter.store, s.mem, is_text) {
+            None => return Err(Next::Ask(is_text)),
+            Some(false) => return Ok(None),
+            Some(true) => {}
+        }
+    }
+    let text = s.assume(v, Assumed::Evaluated)?;
+    Ok(Some(text).filter(|v| text::is_text(*v)))
 }

@@ -6,7 +6,7 @@
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
 use crate::attack::{Attack, Finding, Sites};
-use crate::fact::{Fact, Said, Step, said};
+use crate::fact::{Fact, Held, Learned, Said, Step, said};
 use crate::network::{Given, Left, Marks, Network, Then};
 use crate::plan::Plan;
 use crate::record::{Record, Sighting};
@@ -14,20 +14,20 @@ use crate::recorder::Recorder;
 use crate::stand::{Replay, Stand};
 use crate::trail::Trail;
 use crate::way::{Mark, Read, Source, Way};
-use renderer_base::{Text, Work};
+use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_html::Parser;
 use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
-use renderer_js::{machine, pattern, text};
+use renderer_js::{interpret, machine, pattern, text};
 use renderer_page::source::source as source_of;
 use renderer_page::{Faces, Happened, Pages, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -36,6 +36,9 @@ pub(crate) struct Waiting {
     pub stand: Stand,
     /// The first question whose other answer is this path's to seek: those before are another's.
     from: u32,
+    /// Where in the code the other was asked those, for a path that goes back behind some. From the first on that is asked at another
+    /// place all are this path's: a text that makes other structures may lead the page past some.
+    others: Vec<(u32, u32)>,
     pub aim: Option<Aim>,
 }
 
@@ -47,11 +50,13 @@ pub(crate) struct Aim {
     answer: bool,
     /// Whether the path that was asked there was given no answer.
     free: bool,
-    /// The texts that were tried for it.
+    /// The texts that were tried for it, those of values in JSON beside what they made.
     tried: Vec<(Name, Text)>,
+    /// How many paths they led.
+    led: usize,
     pub arm: Option<Box<Waiting>>,
     /// Where it was asked first: the path, its other side, and the fact that tells them apart.
-    first: Option<Rc<(Way, Way, Fact)>>,
+    first: Option<Rc<(Way, Way, Learned)>>,
     mark: Mark,
     /// The path is to run this program instead of coming to a question.
     attack: Option<Attack>,
@@ -75,6 +80,7 @@ impl Aim {
             answer: true,
             free: true,
             tried: Vec::new(),
+            led: 0,
             arm: None,
             first: None,
             mark: Mark::default(),
@@ -122,6 +128,44 @@ pub(crate) enum Item {
     Attack(Box<Attack>),
 }
 
+/// The events that nothing but a person causes.
+const ACTS: [&str; 34] = [
+    "auxclick",
+    "beforeinput",
+    "blur",
+    "change",
+    "click",
+    "contextmenu",
+    "copy",
+    "cut",
+    "dblclick",
+    "dragover",
+    "dragstart",
+    "drop",
+    "focus",
+    "focusin",
+    "input",
+    "keydown",
+    "keypress",
+    "keyup",
+    "mousedown",
+    "mouseenter",
+    "mousemove",
+    "mouseover",
+    "mouseup",
+    "paste",
+    "pointerdown",
+    "pointermove",
+    "pointerup",
+    "reset",
+    "scroll",
+    "submit",
+    "touchend",
+    "touchmove",
+    "touchstart",
+    "wheel",
+];
+
 /// What ends a path that takes all the memory there is, with nothing left that could be let go.
 pub const NO_ROOM: &str = "more memory than there is for all paths together";
 
@@ -139,6 +183,8 @@ pub struct End {
     pub thrown: u32,
     /// What it needed that is not built, where it went on no further.
     pub gap: Option<&'static str>,
+    /// Whether it is the path that a visit takes: see [`Here::is_visits`].
+    pub is_visits: bool,
     /// What it did with an unknown as if it were the text at hand, unasked: see [`Explorer::assumed`].
     pub assumed: Vec<&'static str>,
     /// Whether it waits for the answer to a request that did not leave.
@@ -197,10 +243,18 @@ pub struct Explorer<'s> {
     pub ended: Vec<End>,
     pub counts: Counts,
     pub findings: Vec<Finding>,
-    /// How many attacks were made, whose programs call `fired` with their numbers.
+    /// How many attacks were made, whose programs call `alert` with their numbers.
     pub attacks: i32,
     pub(crate) sites: Sites,
-    assumed: u64,
+    /// The address of the page on the visit.
+    pub(crate) address: String,
+    /// The types of the events that the page listens for.
+    listens: HashSet<Name>,
+    /// What all paths assumed, and what the visit's did.
+    assumed: [u64; 2],
+    /// What scripts threw that nothing caught and no listener canceled, and whether each did on the visit's path. Who tells of it takes
+    /// it out.
+    pub threw: Vec<(String, bool)>,
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
     pub records: Vec<Record>,
@@ -243,9 +297,12 @@ impl<'s> Explorer<'s> {
         Parser::close(&mut world.mem, parser);
         let kept = world.fork();
         let root = world.switch(empty);
+        let address = visit.sources.iter().find(|of| of.0 == "location.href");
+        let address = address.map_or(String::new(), |of| of.1.to_owned());
         let first = Waiting {
             stand: Stand::at(root, Way::default()),
             from: 0,
+            others: Vec::new(),
             aim: None,
         };
         Explorer {
@@ -265,7 +322,10 @@ impl<'s> Explorer<'s> {
             findings: Vec::new(),
             attacks: 0,
             sites: Sites::default(),
-            assumed: 0,
+            address,
+            listens: HashSet::new(),
+            assumed: [0; 2],
+            threw: Vec::new(),
             network: Network::default(),
             records: Vec::new(),
             sightings: Vec::new(),
@@ -290,9 +350,26 @@ impl<'s> Explorer<'s> {
         is_heard
     }
 
-    /// See [`Pages::threw`].
-    pub fn threw(&mut self) -> Vec<String> {
-        self.pages.threw()
+    /// What was not sought on the page, in words: where these are any, that nothing was found does not say that there is nothing. Asked
+    /// once the explorer rests.
+    pub fn unsought(&self) -> Vec<String> {
+        let sinks: BTreeSet<&str> = self.open_sinks().collect();
+        let sinks = sinks.into_iter().map(|sink| {
+            format!(
+                "an attacker's text comes to {sink}, and none was found that runs a program there"
+            )
+        });
+        let events = self.listens.iter().filter_map(|kind| {
+            let kind = self.store.text(*kind).to_string();
+            if kind == "message" {
+                return Some("a message of another page was not sent".to_owned());
+            }
+            let is_persons = ACTS.contains(&&kind[..]);
+            is_persons.then(|| format!("an act of the person was not done: {kind}"))
+        });
+        let mut events: Vec<String> = events.collect();
+        events.sort_unstable();
+        sinks.chain(events).collect()
     }
 
     /// Takes the next in turn on by as much work. What still waits.
@@ -313,10 +390,11 @@ impl<'s> Explorer<'s> {
             Some(Item::Seek(seek)) => self.search(seek, &mut work),
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
+        self.listens.extend(self.pages.listens());
         match self.again.front() {
             _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
             _ if self.awaits() || !self.outside.is_empty() => Waits::Answers,
-            Some(seek) => Waits::Again(seek.aim.tried.len()),
+            Some(seek) => Waits::Again(seek.aim.led),
             None => Waits::Nothing,
         }
     }
@@ -328,7 +406,7 @@ impl<'s> Explorer<'s> {
 
     /// Puts a search where it waits.
     fn wait(&mut self, mut seek: Box<Seek>) {
-        if seek.aim.tried.len() < 2 {
+        if seek.aim.led < 2 {
             self.queue.push_back(Item::Seek(seek));
         } else {
             self.give_arm(&mut seek.aim);
@@ -337,6 +415,9 @@ impl<'s> Explorer<'s> {
     }
 
     fn search(&mut self, mut seek: Box<Seek>, work: &mut Work) {
+        if seek.plan.is_at_end() {
+            return self.lead(*seek);
+        }
         let Seek {
             search,
             plan,
@@ -364,8 +445,10 @@ impl<'s> Explorer<'s> {
             }
             // Where a path took something for the example's sake, what it was asked is not all that led it there.
             Answer::None if seek.plan.proves && seek.of.assumed == 0 => {
-                if seek.aim.attack.is_some() {
-                    return self.give(&mut seek.aim);
+                if let Some(attack) = seek.aim.attack.take() {
+                    let next = attack.next(true);
+                    self.queue.push_back(Item::Attack(next.into()));
+                    return;
                 }
                 if cfg!(debug_assertions) {
                     self.refute(&seek);
@@ -377,7 +460,7 @@ impl<'s> Explorer<'s> {
         }
         match seek.otherwise.pop() {
             // Behind a text that led astray there may be none, and another beside it.
-            None if !seek.aim.tried.len().is_multiple_of(2) && seek.aim.first.is_some() => {
+            None if !seek.aim.led.is_multiple_of(2) && seek.aim.first.is_some() => {
                 let first = seek.aim.first.take().expect("just seen");
                 self.seek(&first.0, &first.1, Some(&first.2), seek.aim);
             }
@@ -395,7 +478,10 @@ impl<'s> Explorer<'s> {
     /// Gives up what the aim is: the arm runs with its answer given, and of an attack the next text is tried.
     fn give(&mut self, aim: &mut Aim) {
         match aim.attack.take() {
-            Some(attack) => self.queue.push_back(Item::Attack(attack.next().into())),
+            Some(attack) => {
+                let next = attack.next(false);
+                self.queue.push_back(Item::Attack(next.into()));
+            }
             None => self.give_arm(aim),
         }
     }
@@ -408,22 +494,58 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    /// Goes back to where the source was read and on with the text that was found.
+    /// Seeks what makes the path's sources hold this, for a text that another has in it.
+    fn put(&mut self, put: Option<Put>, of: Way, arm: Way, mut aim: Aim) {
+        let Some((plan, held)) = put.and_then(|put| put.plan(&of)) else {
+            return self.give(&mut aim);
+        };
+        self.wait(Box::new(Seek {
+            search: None,
+            plan,
+            held,
+            otherwise: Vec::new(),
+            of,
+            arm,
+            aim,
+        }));
+    }
+
+    /// Goes back to where the source was read and on with the text that was found. That of a value in JSON goes into the JSON first.
     fn lead(&mut self, seek: Seek) {
         let Seek {
             plan: Plan { source, .. },
             held,
             of,
+            arm,
             mut aim,
             ..
         } = seek;
+        if aim.has_tried(source, &held) {
+            return self.give(&mut aim);
+        }
         aim.tried.push((source, held.clone()));
+        if let Some(value) = of.source(source).and_then(|of| of.within.clone()) {
+            let units: Vec<u16> = held.units().collect();
+            let literal = Text::from_units(&json::quoted(&units));
+            let put = within(&of, &value, Some(&literal));
+            return self.put(put, of, arm, aim);
+        }
+        aim.led += 1;
         let stand = self.back(&of, source, held);
         let from = aim.question.saturating_add(1);
+        let others = of.places(from);
+        // The question is asked of a value that is none of its kind. Of one that is, the page does what it does.
+        let asks = aim.first.as_ref().map(|first| &first.2);
+        let is_there = matches!(asks, Some(Learned::Value(of)) if of.makes_container());
+        if is_there {
+            self.counts.solved += 1;
+            aim.mark.set(true);
+        }
         self.queue.push_back(Item::World(Box::new(Waiting {
             stand,
             from,
-            aim: Some(aim),
+            others,
+            aim: (!is_there).then_some(aim),
         })));
     }
 
@@ -441,7 +563,7 @@ impl<'s> Explorer<'s> {
         *read.root.borrow_mut() = Some(other);
         let mut way = read.way.clone();
         // The sources it read later hold what the path found there, not what they held on the visit.
-        let later = of.sources.iter().map(|of| (of.name, of.held.clone()));
+        let later = of.read().map(|of| (of.name, of.held.clone()));
         let later = later.filter(|(other, _)| *other != source && way.source(*other).is_none());
         way.later = later.collect();
         let known = of.source(source).expect("a plan is for a source");
@@ -487,7 +609,7 @@ impl<'s> Explorer<'s> {
     fn comes(&mut self, seek: &Seek, held: Text) -> bool {
         let printed = std::mem::take(&mut self.pages.interpreter.printed);
         let stand = self.back(&seek.of, seek.plan.source, held);
-        let mut here = self.stand(stand, u32::MAX, None);
+        let mut here = self.stand(stand, u32::MAX, Vec::new(), None);
         let mut work = Work::new(1 << 16);
         let comes = loop {
             match self.pages.run(&mut self.world, &mut work) {
@@ -505,7 +627,7 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Pattern(id)) => {
                     renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
                 }
-                Rest::Script(Script::Read { text, entry }) => {
+                Rest::Script(Script::Read { text, entry, .. }) => {
                     let quantum = u32::MAX >> 1;
                     let world = &mut self.world;
                     if renderer_js::read(self.store, world, text, entry, quantum).is_err() {
@@ -552,11 +674,19 @@ impl<'s> Explorer<'s> {
         };
         drop(self.leave());
         self.pages.interpreter.printed = printed;
+        // The page of no path threw it.
+        drop(self.pages.threw());
         comes
     }
 
     /// Goes on where a path stands, from the page's start where its world went.
-    fn stand(&mut self, stand: Stand, from: u32, aim: Option<Aim>) -> Here {
+    fn stand(
+        &mut self,
+        stand: Stand,
+        from: u32,
+        others: Vec<(u32, u32)>,
+        aim: Option<Aim>,
+    ) -> Here {
         let root = stand.root.unwrap_or_else(|| {
             let first = self.first.take().expect("the first world is never let go");
             let empty = self.world.switch(first);
@@ -570,6 +700,7 @@ impl<'s> Explorer<'s> {
             replay: stand.replay,
             owed: stand.owed,
             from,
+            others,
             aim,
         }
     }
@@ -603,6 +734,7 @@ impl<'s> Explorer<'s> {
             replay,
             owed,
             from,
+            others,
             aim,
         } = here;
         let done = work.charged();
@@ -616,7 +748,12 @@ impl<'s> Explorer<'s> {
             owed,
             ..Stand::at(root, way)
         };
-        Box::new(Waiting { stand, from, aim })
+        Box::new(Waiting {
+            stand,
+            from,
+            others,
+            aim,
+        })
     }
 
     /// Puts a path where it waits for its next turn.
@@ -643,15 +780,22 @@ impl<'s> Explorer<'s> {
     }
 
     fn run(&mut self, waiting: Box<Waiting>, work: &mut Work) {
-        let Waiting { stand, from, aim } = *waiting;
-        let mut here = self.stand(stand, from, aim);
+        let Waiting {
+            stand,
+            from,
+            others,
+            aim,
+        } = *waiting;
+        let mut here = self.stand(stand, from, others, aim);
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         let mut gap = None;
         let mut counted = 0;
         let thrown = loop {
-            let is_visit = Marks::of(&here.way) == Marks::default() && !here.is_made_again();
+            let is_visit = here.is_visits();
             self.pages.notes = is_visit;
             let rest = self.pages.run(&mut self.world, work);
+            let threw = self.pages.threw().into_iter();
+            self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
                 let at = self.since();
                 let all = self.pages.happened(&mut self.world);
@@ -691,7 +835,8 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Pattern(id)) => {
                     renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
                 }
-                Rest::Script(Script::Read { text, entry }) => {
+                Rest::Script(Script::Read { text, entry, given }) => {
+                    self.compiles(&here, &entry, &text, given);
                     let quantum = u32::MAX >> 1;
                     let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
                     if let Err(what) = read {
@@ -715,9 +860,7 @@ impl<'s> Explorer<'s> {
                     self.read(&mut here, source, example);
                 }
                 Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
-                // Residual: no attack is sought through an address yet. The diff that does makes `member` its sink; until then a page
-                // whose link leads where its address says has no finding.
-                Rest::Goes { .. } => {}
+                Rest::Goes { member, text } => self.goes(&here, member, text),
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
                         self.assumes(&mut here);
@@ -743,7 +886,7 @@ impl<'s> Explorer<'s> {
         drop(self.leave());
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         here.way.missed = gap.or(here.way.missed);
-        self.end(&here.way, thrown, false);
+        self.end(&here, thrown, false);
         self.miss(here.aim.take());
     }
 
@@ -762,7 +905,7 @@ impl<'s> Explorer<'s> {
         self.pages.waits_again(&mut self.world);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         if self.is_unsent(entry) {
-            self.end(&here.way, thrown, true);
+            self.end(&here, thrown, true);
             self.miss(here.aim.take());
         }
         let stand = Stand {
@@ -772,23 +915,25 @@ impl<'s> Explorer<'s> {
         let path = Waiting {
             stand,
             from: here.from,
+            others: here.others,
             aim: here.aim,
         };
         self.rest_for(entry, path);
     }
 
-    fn end(&mut self, way: &Way, thrown: u32, waits: bool) {
+    fn end(&mut self, here: &Here, thrown: u32, waits: bool) {
+        let way = &here.way;
         let name = |name: &Name| self.store.text(*name).to_string();
         self.ended.push(End {
             printed: way.printed.clone(),
             held: way
-                .sources
-                .iter()
+                .read()
                 .map(|source| (name(&source.name), source.held.to_string()))
                 .collect(),
             given: way.given(),
             thrown,
             gap: way.missed,
+            is_visits: here.is_visits(),
             assumed: words(way.assumed).collect(),
             waits,
         });
@@ -830,6 +975,7 @@ impl<'s> Explorer<'s> {
             facts: self.texts(source),
             asked: 0,
             read,
+            within: None,
         });
     }
 
@@ -865,6 +1011,7 @@ impl<'s> Explorer<'s> {
             steps: vec![Step::Of(source)],
             number: None,
             pattern: None,
+            held: Vec::new(),
         }))
     }
 
@@ -875,16 +1022,21 @@ impl<'s> Explorer<'s> {
     }
 
     /// What the paths so far did with an unknown as if it were the text at hand, in words. Where that is anything, the analysis is
-    /// not whole: another text may do something else there, and no path shows it.
-    pub fn assumed(&self) -> impl Iterator<Item = &'static str> {
-        words(self.assumed)
+    /// not whole: another text may do something else there, and no path shows it. Whether the visit's path did it too.
+    pub fn assumed(&self) -> impl Iterator<Item = (&'static str, bool)> {
+        let [all, visits] = self.assumed;
+        let on_visit = words(visits).map(|what| (what, true));
+        on_visit.chain(words(all & !visits).map(|what| (what, false)))
     }
 
     /// Takes over what the path assumed since it was last asked.
     pub(crate) fn assumes(&mut self, here: &mut Here) {
         let path = Pages::path(&self.world);
         here.way.assumed = self.world.mem.get(path).assumed;
-        self.assumed |= here.way.assumed;
+        self.assumed[0] |= here.way.assumed;
+        if here.is_visits() {
+            self.assumed[1] |= here.way.assumed;
+        }
     }
 
     /// Nothing on the path has settled the question. It goes on with the answer of its examples, and what leads to the other
@@ -892,8 +1044,20 @@ impl<'s> Explorer<'s> {
     fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> bool {
         self.assumes(here);
         let number = here.way.questions();
+        // The browser's own code asks some, outside of any script.
+        let place = interpret::asks_at(&self.world.mem, &self.world.stack);
+        let place = place.unwrap_or((u32::MAX, 0));
+        here.way.asked_at(place);
+        if here
+            .others
+            .get(number as usize)
+            .is_some_and(|other| *other != place)
+        {
+            here.from = here.from.min(number);
+        }
         let fact = |yes| match said(self.store, &self.world.mem, question, yes) {
-            Said::Fact(fact) => Some(fact),
+            Said::Fact(fact) => Some(Learned::Text(fact)),
+            Said::Value(wanted) => Some(Learned::Value(wanted)),
             Said::Nothing | Said::Untold => None,
         };
         if let Some(replay) = &here.replay {
@@ -907,6 +1071,10 @@ impl<'s> Explorer<'s> {
         }
         let answer = likely.unwrap_or(true);
         let (mine, other) = (fact(answer), fact(!answer));
+        // Both are about the same values.
+        for held in other.iter().flat_map(Learned::held) {
+            here.way.know(held);
+        }
         let mut again = None;
         if here.aim.as_ref().is_some_and(|aim| aim.question == number) {
             let mut aim = here.aim.take().expect("just seen");
@@ -926,7 +1094,7 @@ impl<'s> Explorer<'s> {
         }
         let arm = here.way.with(!answer, likely, other.clone());
         if let Some(aim) = again {
-            let known = aim.free || aim.tried.len() > 1;
+            let known = aim.free || aim.led > 1;
             self.seek_again((&here.way, &arm, other.as_ref()), aim);
             if known {
                 return false;
@@ -956,6 +1124,7 @@ impl<'s> Explorer<'s> {
         way.printed = self.pages.interpreter.printed.clone();
         let arm = Waiting {
             from: way.questions(),
+            others: Vec::new(),
             stand: Stand::at(root, way),
             aim: None,
         };
@@ -965,6 +1134,7 @@ impl<'s> Explorer<'s> {
             answer,
             free: from.given() == 0,
             tried: Vec::new(),
+            led: 0,
             arm: Some(arm.into()),
             first: None,
             mark,
@@ -974,13 +1144,9 @@ impl<'s> Explorer<'s> {
 
     /// Seeks the next text for an aim whose last one led a path astray, by turns from there and from where it was asked first: the
     /// text found may have moved what the question is about, as `?b=&` has no value left that could be an `&`.
-    fn seek_again(&mut self, here: (&Way, &Way, Option<&Fact>), aim: Aim) {
+    fn seek_again(&mut self, here: (&Way, &Way, Option<&Learned>), aim: Aim) {
         let (from, way, last) = here;
-        match aim
-            .first
-            .clone()
-            .filter(|_| aim.tried.len().is_multiple_of(2))
-        {
+        match aim.first.clone().filter(|_| aim.led.is_multiple_of(2)) {
             Some(first) => self.seek(&first.0, &first.1, Some(&first.2), aim),
             None => self.seek(from, way, last, aim),
         }
@@ -988,7 +1154,16 @@ impl<'s> Explorer<'s> {
 
     /// Seeks a text that leads the path `from` to the arm `way`, whose last fact this is, or lets the arm run with its answer
     /// given.
-    pub(crate) fn seek(&mut self, from: &Way, way: &Way, last: Option<&Fact>, mut aim: Aim) {
+    pub(crate) fn seek(&mut self, from: &Way, way: &Way, last: Option<&Learned>, mut aim: Aim) {
+        let last = match last {
+            Some(Learned::Value(wanted)) => {
+                let literal = wanted.literal();
+                let put = literal.and_then(|is| within(from, &wanted.held, is.as_ref()));
+                return self.put(put, from.clone(), way.clone(), aim);
+            }
+            Some(Learned::Text(last)) => Some(last),
+            None => None,
+        };
         let plans = last.map(|last| Plan::all(last, &way.sources));
         let mut otherwise = plans.unwrap_or_default();
         if aim.attack.is_some() {
@@ -1013,6 +1188,46 @@ impl<'s> Explorer<'s> {
     }
 }
 
+/// What a source, or what others make, is to hold.
+enum Put {
+    Source(Name, Text),
+    Made(Fact),
+}
+
+impl Put {
+    /// How that is sought from the path on, and what the source holds until it is found.
+    fn plan(self, from: &Way) -> Option<(Plan, Text)> {
+        match self {
+            Put::Source(source, text) => Some((Plan::ready(source), text)),
+            Put::Made(fact) => {
+                let plan = Plan::only(fact, &from.sources)?;
+                let held = from.source(plan.source)?.held.clone();
+                Some((plan, held))
+            }
+        }
+    }
+}
+
+/// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
+fn within(way: &Way, value: &Held, literal: Option<&Text>) -> Option<Put> {
+    let literal: Option<Vec<u16>> = literal.map(|text| text.units().collect());
+    let json = json::with(&way.made(&value.steps)?, &value.pointer, literal.as_deref())?;
+    let json = Text::from_units(&json);
+    if let [Step::Of(source)] = value.steps[..] {
+        return Some(Put::Source(source, json));
+    }
+    Some(Put::Made(Fact {
+        test: Test::Equal(json),
+        yes: true,
+        given: true,
+        holds: Holds::AtHand,
+        steps: value.steps.clone(),
+        number: None,
+        pattern: None,
+        held: Vec::new(),
+    }))
+}
+
 fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
     let search = Search::new(
         Alphabet::any(),
@@ -1031,6 +1246,7 @@ pub(crate) struct Here {
     replay: Option<Rc<Replay>>,
     owed: u64,
     from: u32,
+    others: Vec<(u32, u32)>,
     aim: Option<Aim>,
 }
 
@@ -1038,6 +1254,11 @@ impl Here {
     /// The next answer to a request that the path had when it stood where it is to stand again.
     pub fn given_next(&self) -> Option<Given> {
         self.replay.as_ref()?.given(&self.way)
+    }
+
+    /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
+    pub fn is_visits(&self) -> bool {
+        Marks::of(&self.way) == Marks::default() && !self.is_made_again()
     }
 
     /// Whether the path does not stand yet where it stood.

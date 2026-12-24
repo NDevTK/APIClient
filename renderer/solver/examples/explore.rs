@@ -63,8 +63,8 @@ fn main() {
                 },
             );
         }
-        for threw in explorer.threw() {
-            println!("threw {threw}");
+        for (threw, is_visits) in explorer.threw.drain(..) {
+            println!("threw {threw}, on the visit: {is_visits}");
         }
         if is_idle {
             break;
@@ -88,8 +88,8 @@ fn main() {
     for (gap, count) in gaps {
         println!("{count} with the gap {gap}");
     }
-    for words in explorer.assumed() {
-        println!("assumed: {words}");
+    for (words, is_visits) in explorer.assumed() {
+        println!("assumed: {words}, on the visit: {is_visits}");
     }
     println!("{} records", explorer.records.len());
 }

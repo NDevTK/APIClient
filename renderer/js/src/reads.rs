@@ -10,8 +10,9 @@ use crate::need;
 use crate::object::{Class, ObjectValue, Row};
 use crate::operate;
 use crate::pattern;
-use crate::property::Key;
+use crate::property::{Got, Key};
 use crate::realm::Intrinsic;
+use crate::spot::{self, Spot};
 use crate::store::{Name, Store};
 use crate::text;
 use crate::unknown::{self, Made, Question, example, known};
@@ -395,6 +396,36 @@ pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
         asked = &left[..left.len().div_ceil(2)];
     }
     Next::Return(Value::UNDEFINED)
+}
+
+/// A property of a value in a JSON text that has none there: whether the value is of the sort that has it is asked of the path, and
+/// then the page goes on as with any value of that sort. The value and the key.
+pub(crate) fn of_spot(step: &mut Step<'_, '_>) -> Next {
+    let (from, key) = (step.at(A), Key::from_kept(step.at(B)));
+    let sort = step.interpreter.expected(step.mem, key);
+    let is_it = Question::Is(from, sort);
+    let Some(is_it) = unknown::fixed(step.interpreter.store, step.mem, is_it) else {
+        return Next::Ask(is_it);
+    };
+    let example = example(step.mem, from);
+    let nothing = example.filter(|v| *v == Value::UNDEFINED || *v == Value::NULL);
+    if let Some(nothing) = nothing.filter(|_| !is_it) {
+        let error = step.interpreter.nothing_read(step.mem, nothing, key);
+        return Next::Throw(error);
+    }
+    if !is_it {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let v = match example.filter(|_| nothing.is_none()) {
+        Some(example) => match step.interpreter.get_of(step.mem, example, key) {
+            Got::Value(v) => v,
+            _ => Value::HOLE,
+        },
+        None => Value::HOLE,
+    };
+    let above = spot::of(step.mem, from).expect("only asked of a value in JSON");
+    let at = Spot::member(step.mem, above, key.kept());
+    Next::Return(spot::held(step.mem, at, v))
 }
 
 /// The texts that spell one with escapes: `%XX` alone or in Unicode §3.9 UTF-8's well-formed sequences, and anything else.

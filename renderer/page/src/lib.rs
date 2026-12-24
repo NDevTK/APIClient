@@ -163,7 +163,7 @@ pub enum Rest {
     MayLeave(bool),
     /// The end of [`Pages::hides`].
     Left,
-    /// The program that an attack brings called `fired` with this.
+    /// The page called `alert` with this text, as the program of an attack does.
     Fired(Value),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
@@ -327,6 +327,11 @@ impl<'s> Pages<'s> {
             }
         }
         all
+    }
+
+    /// The types of the events that the page listens for since this was asked last, on whatever path.
+    pub fn listens(&mut self) -> Vec<Name> {
+        std::mem::take(&mut thread(&mut self.interpreter).listens)
     }
 
     /// Tells the page what changed outside of it.

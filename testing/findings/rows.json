@@ -10,7 +10,7 @@
     { "id": "named-write", "verdict": "finding", "sink": "document.write",
       "steps": [{ "open": "http://page.test/named-call.html#a=document&b=write&v=<script>W</script>" }],
       "why": "a member of a member; the argument is markup" },
-    { "id": "named-assign", "verdict": "finding", "sink": "location.assign",
+    { "id": "named-assign", "verdict": "finding", "sink": "location",
       "steps": [{ "open": "http://page.test/named-call.html#a=location&b=assign&v=javascript:W" }],
       "why": "a member of a member; the argument is an address" },
     { "id": "named-made", "verdict": "none",

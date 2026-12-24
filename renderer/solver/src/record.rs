@@ -29,7 +29,8 @@ pub enum Kept {
 /// A part of a text, with the units that the path had there.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Run {
-    /// `None` where the path has none: a request with such a run is never sent.
+    /// `None` where the path has none, or one that only the solver built, for the page's own reads: a request with such a run is
+    /// never sent, and nobody is shown a value that neither the visit nor the page gave.
     pub text: Option<String>,
     /// Empty for the page's own units.
     pub from: Vec<Place>,
@@ -41,9 +42,11 @@ pub type Runs = Vec<Run>;
 pub struct Source {
     pub name: String,
     pub class: Class,
-    /// What it held on the visit, and on this path.
-    pub visit: String,
-    pub held: String,
+    /// Whether it holds on this path what it held on the visit.
+    pub is_visits: bool,
+    /// The two texts, the visit's first. `None` where the record names only values in it by their places in JSON, which are
+    /// what stands there: the text may be a reply of megabytes.
+    pub texts: Option<(String, String)>,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]

@@ -1,16 +1,20 @@
 //! What a path knows of the texts it read: each question it was asked of one, with the answer it went on with.
 
-use renderer_base::Text;
+use renderer_base::{Text, json};
 use renderer_content::code::Compare;
-use renderer_heap::{Mem, Value};
+use renderer_heap::{Mem, Ref, Value};
 use renderer_js::measure::{self, Measured};
+use renderer_js::operate::{self, Kind};
 use renderer_js::origin::{self, Cutting};
 use renderer_js::reads;
+use renderer_js::spot::{self, Sort, Spot};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Holds, Question};
 use renderer_string_domain::{Interval, Place, Test};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 /// What makes the text a question was about, in the order in which it is put together: see [`origin::Step`].
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -28,6 +32,133 @@ pub(crate) enum Step {
     },
 }
 
+/// The value at a place of a JSON text. Where it is a text the solver has a source for it, whose text goes into the JSON when it is
+/// found: so a long reply is no part of what is asked of its members.
+#[derive(Clone, Debug)]
+pub(crate) struct Held {
+    pub name: Name,
+    /// What makes the JSON.
+    pub steps: Vec<Step>,
+    /// RFC 6901 JSON Pointer.
+    pub pointer: String,
+}
+
+impl Held {
+    pub fn sources(&self) -> impl Iterator<Item = Name> {
+        sources(&self.steps)
+    }
+}
+
+/// A question about a value in JSON that no test of a text says, and its answer.
+#[derive(Clone, Debug)]
+pub(crate) struct Wanted {
+    pub held: Rc<Held>,
+    /// The values that it stands in, the outermost first, and itself.
+    pub all: Vec<Rc<Held>>,
+    pub what: Asks,
+    pub yes: bool,
+    pub given: bool,
+    pub number: Option<u32>,
+    /// What stands there on the path, as JSON, or `None` where nothing does.
+    pub is: Option<Text>,
+}
+
+/// What is asked of a value in JSON.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) enum Asks {
+    Truth,
+    Nullish,
+    Is(Sort),
+    /// Compared with a value that is no text, or that is one where none stands there: as JSON, or `None` for undefined.
+    Compare(Compare, Option<Text>),
+}
+
+/// What a path learns from an answer.
+#[derive(Clone, Debug)]
+pub(crate) enum Learned {
+    Text(Fact),
+    Value(Wanted),
+}
+
+impl Learned {
+    /// The values in JSON that it is about, those that others stand in first.
+    pub fn held(&self) -> &[Rc<Held>] {
+        match self {
+            Learned::Text(fact) => &fact.held,
+            Learned::Value(wanted) => &wanted.all,
+        }
+    }
+}
+
+fn sources(steps: &[Step]) -> impl Iterator<Item = Name> {
+    steps.iter().filter_map(|step| match step {
+        Step::Of(source) => Some(*source),
+        _ => None,
+    })
+}
+
+impl Wanted {
+    /// See [`Fact::digest`].
+    pub fn digest(&self, before: u64) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        let what = format!("{:?} {:?}", self.held.name, self.what);
+        (before, self.yes, what).hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// Whether what has the answer is an object or an array, of which nothing is asked.
+    pub fn makes_container(&self) -> bool {
+        let is = matches!(
+            self.what,
+            Asks::Is(Sort::Object | Sort::List | Sort::Members)
+        );
+        is && self.yes || self.what == Asks::Nullish && !self.yes
+    }
+
+    /// A value that has the answer, as JSON, `Some(None)` for none at all; or `None` where nothing of JSON has it.
+    pub fn literal(&self) -> Option<Option<Text>> {
+        let json = |text: &str| Some(Some(Text::from(text)));
+        let is = self.is.as_ref().map(ToString::to_string);
+        let number = is.as_deref().and_then(|is| is.parse::<f64>().ok());
+        match &self.what {
+            Asks::Truth if self.yes => json("true"),
+            Asks::Truth if number.is_some() => json("0"),
+            Asks::Truth => json("false"),
+            Asks::Nullish if self.yes => json("null"),
+            Asks::Nullish => json("{}"),
+            Asks::Is(sort) if self.yes => match sort {
+                Sort::Text => json("\"\""),
+                Sort::Number => json("1"),
+                Sort::Boolean => json("true"),
+                Sort::Nothing => Some(None),
+                Sort::Object | Sort::Members => json("{}"),
+                Sort::List => json("[null]"),
+            },
+            Asks::Is(_) => json("null"),
+            Asks::Compare(compare, with) => {
+                let (compare, yes) = match compare {
+                    Compare::NotEqual | Compare::StrictNotEqual => (Compare::Equal, !self.yes),
+                    Compare::StrictEqual => (Compare::Equal, self.yes),
+                    compare => (*compare, self.yes),
+                };
+                let of = with.as_ref().map(ToString::to_string);
+                let k = of.as_deref().and_then(|of| of.parse::<f64>().ok());
+                let near = |by: f64| k.and_then(|k| json(&renderer_js::number::text(k + by)));
+                match (compare, yes) {
+                    (Compare::Equal, true) => Some(with.clone()),
+                    (Compare::Equal, false) if k.is_some() => near(1.0),
+                    (Compare::Equal, false) if of.as_deref() == Some("null") => json("{}"),
+                    (Compare::Equal, false) if of.is_none() => json("null"),
+                    (Compare::Equal, false) => json("null"),
+                    (Compare::Less, true) | (Compare::GreaterEqual, false) => near(-1.0),
+                    (Compare::Greater, true) | (Compare::LessEqual, false) => near(1.0),
+                    _ => near(0.0),
+                }
+            }
+        }
+    }
+}
+
 /// A question a test of the string domain asks, and its answer.
 #[derive(Clone, Debug)]
 pub(crate) struct Fact {
@@ -42,14 +173,13 @@ pub(crate) struct Fact {
     pub number: Option<u32>,
     /// The number of the pattern that the question is about.
     pub pattern: Option<u32>,
+    /// The values in JSON among its sources, those that others stand in first.
+    pub held: Vec<Rc<Held>>,
 }
 
 impl Fact {
     pub fn sources(&self) -> impl Iterator<Item = Name> {
-        self.steps.iter().filter_map(|step| match step {
-            Step::Of(source) => Some(*source),
-            _ => None,
-        })
+        sources(&self.steps)
     }
 
     /// Whether both ask the same and have the same answer.
@@ -81,6 +211,7 @@ pub(crate) enum Said {
     /// Nothing: it is about no such text, or its answer is the same for every text.
     Nothing,
     Fact(Fact),
+    Value(Wanted),
     /// Something no test of the string domain says yet.
     Untold,
 }
@@ -160,6 +291,9 @@ fn placed(
 pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> Said {
     let (question, negated) = unknown::behind(mem, question);
     let yes = yes != negated;
+    if let Some(wanted) = wanted(store, mem, question, yes) {
+        return Said::Value(wanted);
+    }
     // The text asked about, if the value is a text that some unknown has a part in.
     let of_outside = |v: Value| {
         if unknown::known(mem, v).is_some() {
@@ -167,14 +301,14 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         }
         let example = unknown::example(mem, v).filter(|v| text::is_text(*v))?;
         let holds = unknown::holds(mem, v);
-        let steps: Vec<_> = steps(store, mem, example);
+        let (steps, held) = steps(store, mem, example);
         let outside = steps
             .iter()
             .any(|step| matches!(step, Step::Of(_) | Step::Made(_)));
-        outside.then_some((steps, holds))
+        outside.then_some((steps, held, holds))
     };
     let about = |v, test| {
-        of_outside(v).map_or(Said::Nothing, |(steps, holds)| {
+        of_outside(v).map_or(Said::Nothing, |(steps, held, holds)| {
             Said::Fact(Fact {
                 test,
                 yes,
@@ -183,6 +317,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
                 steps,
                 number: None,
                 pattern: None,
+                held,
             })
         })
     };
@@ -208,7 +343,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             };
         }
     }
-    let (compare, (steps, holds), other) = match question {
+    let (compare, (steps, held, holds), other) = match question {
         // ECMAScript §7.1.2 ToBoolean: every text but the empty one is true.
         Question::Truth(v) => {
             let test = Test::Length {
@@ -217,7 +352,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             };
             return about(v, test);
         }
-        Question::Nullish(_) => return Said::Nothing,
+        Question::Nullish(_) | Question::Is(..) => return Said::Nothing,
         Question::Match(_, _, 1..) => return Said::Untold,
         Question::Json(v) => return about(v, Test::Json),
         // A text that has a decoding: the stage that decodes holds that by itself, whatever the decoding is.
@@ -278,6 +413,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             steps,
             number: None,
             pattern: None,
+            held,
         });
     }
     let strict = matches!(compare, Compare::StrictEqual | Compare::StrictNotEqual);
@@ -297,19 +433,135 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         steps,
         number: None,
         pattern: None,
+        held,
     })
 }
 
-pub(crate) fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
-    let steps = origin::steps(store, mem, v).into_iter();
-    steps
-        .map(|step| match step {
+/// What is asked of a value in JSON, where no test of a text says it.
+fn wanted(store: &Store, mem: &Mem, question: Question, yes: bool) -> Option<Wanted> {
+    let text = |v: Value| unknown::example(mem, v).is_some_and(text::is_text);
+    let (v, what) = match question {
+        Question::Truth(v) if !text(v) => (v, Asks::Truth),
+        Question::Nullish(v) => (v, Asks::Nullish),
+        Question::Is(v, sort) => (v, Asks::Is(sort)),
+        Question::Compare(compare, a, b) => {
+            let (compare, v, other) = match spot::of(mem, a) {
+                Some(_) => (compare, a, b),
+                None => (unknown::turned(compare), b, a),
+            };
+            let other = unknown::known(mem, other)?;
+            if text(v) && text::is_text(other) {
+                return None;
+            }
+            (v, Asks::Compare(compare, literal(store, mem, other)?))
+        }
+        _ => return None,
+    };
+    let spot = spot::of(mem, v)?;
+    let is = unknown::example(mem, v).and_then(|v| literal(store, mem, v));
+    let mut all = Named::default();
+    all.name(store, mem, spot);
+    Some(Wanted {
+        held: all.of[&spot].clone(),
+        all: all.all,
+        what,
+        yes,
+        given: false,
+        number: None,
+        is: is.flatten(),
+    })
+}
+
+/// A value as JSON, `Some(None)` for undefined, which has none; `None` for one that JSON does not have.
+fn literal(store: &Store, mem: &Mem, v: Value) -> Option<Option<Text>> {
+    if text::is_text(v) {
+        let quoted = json::quoted(&text::units(store, mem, v));
+        return Some(Some(Text::from_units(&quoted)));
+    }
+    Some(match operate::kind(v) {
+        Kind::Undefined => None,
+        Kind::Null => Some(Text::from("null")),
+        Kind::Boolean(v) => Some(Text::from(if v { "true" } else { "false" })),
+        Kind::Number(v) if v.is_finite() => Some(Text::from(&renderer_js::number::text(v)[..])),
+        _ => return None,
+    })
+}
+
+/// The values in JSON that texts are made of, each by the place it stands at.
+#[derive(Default)]
+pub(crate) struct Named {
+    pub of: HashMap<Ref<Spot>, Rc<Held>>,
+    /// Those that others stand in first.
+    pub all: Vec<Rc<Held>>,
+}
+
+impl Named {
+    /// Names a place, and those that its JSON is made of.
+    pub fn name(&mut self, store: &Store, mem: &Mem, spot: Ref<Spot>) {
+        let mut left = vec![spot];
+        while let Some(spot) = left.last().copied() {
+            if self.of.contains_key(&spot) {
+                left.pop();
+                continue;
+            }
+            let (whole, pointer) = Spot::place(store, mem, spot);
+            let whole = unknown::example(mem, whole).expect("JSON that was read");
+            let steps = origin::steps(store, mem, whole);
+            let open: Vec<_> = steps.iter().filter_map(|step| self.is_open(step)).collect();
+            if !open.is_empty() {
+                left.extend(open);
+                continue;
+            }
+            let steps = self.steps(steps);
+            let of = match &steps[..] {
+                [Step::Of(source)] => store.text(*source).to_string(),
+                steps => {
+                    let mut hasher = DefaultHasher::new();
+                    format!("{steps:?}").hash(&mut hasher);
+                    format!("JSON {:x}", hasher.finish())
+                }
+            };
+            let held = Rc::new(Held {
+                name: store.name(&format!("{of} {pointer}")),
+                steps,
+                pointer,
+            });
+            self.all.push(held.clone());
+            self.of.insert(spot, held);
+            left.pop();
+        }
+    }
+
+    fn is_open(&self, step: &origin::Step) -> Option<Ref<Spot>> {
+        match step {
+            origin::Step::At(spot) if !self.of.contains_key(spot) => Some(*spot),
+            _ => None,
+        }
+    }
+
+    fn steps(&self, steps: Vec<origin::Step>) -> Vec<Step> {
+        let steps = steps.into_iter().map(|step| match step {
             origin::Step::Known(text) => Step::Known(text),
             origin::Step::Of(source) => Step::Of(source),
+            origin::Step::At(spot) => Step::Of(self.of[&spot].name),
             origin::Step::Made(text) => Step::Made(text),
             origin::Step::Join => Step::Join,
             origin::Step::Cut(places) => Step::Cut(places),
             origin::Step::Decode { plus } => Step::Decode { plus },
-        })
-        .collect()
+        });
+        steps.collect()
+    }
+}
+
+/// The steps that make a text, and the values in JSON among its sources.
+pub(crate) fn steps(store: &Store, mem: &Mem, v: Value) -> (Vec<Step>, Vec<Rc<Held>>) {
+    let steps = origin::steps(store, mem, v);
+    let mut named = Named::default();
+    for step in &steps {
+        if let origin::Step::At(spot) = step {
+            named.name(store, mem, *spot);
+        }
+    }
+    let steps = named.steps(steps);
+    (steps, named.all)
 }

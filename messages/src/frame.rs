@@ -82,29 +82,26 @@ impl<M: Field> Reader<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        Bytes, Document, Filter, Finding, List, Request, Sink, Source, Step, Str, ToHost,
-        ToRenderer, Waits,
-    };
+    use crate::field::record;
+    use crate::{Bytes, Document, Filter, List, Request, Str, ToRenderer, Waits};
 
-    fn step(source: Source, text: &str) -> Step {
-        let text = Str::new(text).unwrap();
-        Step { source, text }
-    }
-
-    fn found() -> ToHost {
-        let steps = vec![step(Source::Name, "<b>\u{e9}"), step(Source::Query, "")];
-        ToHost::Found {
-            document: Document(7),
-            finding: Finding {
-                sink: Sink::DocumentWrite,
-                steps: List::new(steps).unwrap(),
-                not_asked: true,
-            },
+    record! {
+        pub struct Sample {
+            pub waits: Waits,
+            pub text: Str<256>,
+            pub is_last: bool,
         }
     }
 
-    fn read(bytes: &[u8]) -> Result<Option<ToHost>, Wrong> {
+    fn sample() -> Sample {
+        Sample {
+            waits: Waits::Nothing,
+            text: Str::new("<b>\u{e9}").unwrap(),
+            is_last: true,
+        }
+    }
+
+    fn read(bytes: &[u8]) -> Result<Option<Sample>, Wrong> {
         let mut reader = Reader::default();
         reader.push(bytes);
         reader.take()
@@ -112,13 +109,14 @@ mod tests {
 
     #[test]
     fn messages_come_back_however_the_stream_is_cut() {
-        let resting = ToHost::Resting {
-            document: Document(7),
+        let other = Sample {
             waits: Waits::Searches { tried: 4 },
+            text: Str::new("").unwrap(),
+            is_last: false,
         };
-        let bytes = [frame(&found()), frame(&resting)].concat();
+        let bytes = [frame(&sample()), frame(&other)].concat();
         for cut in 1..=bytes.len() {
-            let mut reader = Reader::<ToHost>::default();
+            let mut reader = Reader::<Sample>::default();
             let mut messages = Vec::new();
             for piece in bytes.chunks(cut) {
                 reader.push(piece);
@@ -126,14 +124,14 @@ mod tests {
                     messages.push(message);
                 }
             }
-            assert_eq!(messages, [found(), resting.clone()], "cut every {cut}");
+            assert_eq!(messages, [sample(), other.clone()], "cut every {cut}");
             assert!(reader.is_between());
         }
     }
 
     #[test]
     fn a_message_that_ends_early_or_late_is_wrong() {
-        let whole = frame(&found());
+        let whole = frame(&sample());
         for length in 0..whole.len() - LENGTH {
             let mut bytes = whole.clone();
             bytes[..LENGTH].copy_from_slice(&(length as u32).to_le_bytes());
@@ -147,7 +145,7 @@ mod tests {
 
     #[test]
     fn a_length_is_refused_before_its_message_comes() {
-        let most = <ToHost as Field>::MOST;
+        let most = <Sample as Field>::MOST;
         assert_eq!(read(&(most as u32).to_le_bytes()), Ok(None));
         let is = most as u32 + 1;
         let long = Err(Wrong::Long {
@@ -157,21 +155,20 @@ mod tests {
         assert_eq!(read(&is.to_le_bytes()), long);
     }
 
-    /// The number of a kind, a truth, a sink, a text's bytes and its length, each changed to what none of its type has.
+    /// The number of a kind, a truth, a text's bytes and its length, each changed to what none of its type has.
     #[test]
     fn a_value_of_no_type_is_wrong() {
-        let whole = frame(&found());
+        let whole = frame(&sample());
         let changed = |at: usize, byte: u8| {
             let mut bytes = whole.clone();
             bytes[at] = byte;
             read(&bytes)
         };
         let number = |of, is| Err(Wrong::Number { of, is });
-        assert_eq!(changed(4, 200), number("ToHost", 200));
-        assert_eq!(changed(9, 77), number("Sink", 77));
+        assert_eq!(changed(4, 200), number("Waits", 200));
         assert_eq!(changed(whole.len() - 1, 2), number("bool", 2));
-        assert_eq!(changed(19, 0xFF), Err(Wrong::Text));
-        let long = changed(18, 0xFF);
+        assert_eq!(changed(9, 0xFF), Err(Wrong::Text));
+        let long = changed(8, 0xFF);
         assert!(matches!(long, Err(Wrong::Long { .. })), "{long:?}");
     }
 

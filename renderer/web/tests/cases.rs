@@ -54,7 +54,7 @@ fn run_with(
             }
             Rest::Host { .. } => machine::answer(&mut world.stack, Value::UNDEFINED),
             Rest::Pattern(id) => renderer_js::pattern::make(&store, id, u32::MAX >> 1),
-            Rest::Read { text, entry } => {
+            Rest::Read { text, entry, .. } => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built");
             }
             Rest::Done(_) => return std::mem::take(&mut interpreter.printed),

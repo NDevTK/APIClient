@@ -1,15 +1,17 @@
 //! What is said of the requests that the paths of a page make: `record.rs`'s facts, taken from a path at the moment it asks.
 
 use crate::explorer::{Explorer, Here};
-use crate::fact::Fact;
+use crate::fact::{self, Asks, Fact, Held, Wanted};
 use crate::network::Marks;
-use crate::record::{At, Body, Need, Place, Record, Run, Runs, Sighting, Source, What};
+use crate::record::{At, Body, Kept, Need, Place, Record, Run, Runs, Sighting, Source, What};
 use crate::units::{self, Part, Stretch};
 use crate::way::Way;
 use renderer_base::json;
+use renderer_content::code::Compare;
 use renderer_heap::Value;
 use renderer_js::assumed::words;
 use renderer_js::reads;
+use renderer_js::spot::Sort;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_page::Asked;
@@ -34,9 +36,10 @@ enum Bit {
 }
 
 struct Said {
-    /// The number of the record that was said last of it, and how the paths came to be of which one was said.
+    /// The number of the record that was said last of it, and how the paths came to be of which one was said, each with whether a value
+    /// in JSON was made a text there that has none.
     number: u32,
-    marks: Vec<Marks>,
+    paths: Vec<(Marks, bool)>,
     /// What the sources of its texts held.
     held: HashSet<Vec<String>>,
 }
@@ -52,40 +55,108 @@ struct Named<'w> {
     store: &'w Store,
     way: &'w Way,
     names: Vec<Name>,
+    /// Those of which it names units, and not only values in JSON.
+    whole: HashSet<Name>,
+    /// Whether one of the values in JSON is not there.
+    lacks: bool,
+}
+
+/// A stretch of a source that the page read, and the value in JSON that it is.
+struct Read {
+    of: Stretch,
+    path: Option<String>,
+    /// Whether nothing but the solver gave the value: neither the visit nor a comparison of the page has it.
+    is_built: bool,
+    /// Whether no value stands there.
+    is_absent: bool,
 }
 
 impl Named<'_> {
-    fn place(&mut self, of: &Stretch) -> Place {
-        let known = self.names.iter().position(|name| *name == of.source);
-        let source = known.unwrap_or_else(|| {
-            self.names.push(of.source);
+    fn place(&mut self, of: &Read) -> Place {
+        let (source, path) = (of.of.source, of.path.clone());
+        let known = self.names.iter().position(|name| *name == source);
+        let known = known.unwrap_or_else(|| {
+            self.names.push(source);
             self.names.len() - 1
         });
+        if path.is_none() {
+            self.whole.insert(source);
+        }
         Place {
-            source: source as u32,
-            from: of.units.start,
-            to: of.units.end,
-            kept: of.kept,
-            path: self.pointer(of),
+            source: known as u32,
+            from: of.of.units.start,
+            to: of.of.units.end,
+            kept: of.of.kept,
+            path,
         }
     }
 
-    /// Where the path knows its source to be JSON, the place of the value.
-    fn pointer(&self, of: &Stretch) -> Option<String> {
-        let source = self.way.source(of.source)?;
-        let is_it = |fact: &Fact| fact.test == Test::Json && fact.yes && !fact.given;
-        let is_whole = |fact: &Fact| fact.steps[..] == [crate::fact::Step::Of(of.source)];
-        let mut facts = source.facts.iter();
-        facts.find(|fact| is_it(fact) && is_whole(fact))?;
-        let held: Vec<u16> = source.held.units().collect();
-        let units = of.units.start as usize..of.units.end as usize;
-        Some(json::pointer(&held, units))
+    /// Where the stretch stands in what the page read.
+    fn read(&self, of: &Stretch) -> Read {
+        let (mut of, mut path) = (of.clone(), None);
+        let (mut is_built, mut is_absent) = (false, false);
+        while let Some(within) = self.way.source(of.source).and_then(|of| of.within.clone()) {
+            // A value of JSON that was computed is all that is known of where it is from.
+            let Some(source) = within.sources().next() else {
+                break;
+            };
+            is_built |= !self.is_given(&within);
+            let json = self.way.made(&within.steps).unwrap_or_default();
+            let value = json::at(&json, &within.pointer);
+            is_absent |= value.is_none();
+            let value = value.unwrap_or(0..0);
+            let text = self.way.source(of.source).map_or(0, |of| of.held.len());
+            let is_text = json.get(value.start) == Some(&u16::from(b'"'));
+            let value = value.start as u32..value.end as u32;
+            // A string without escapes has the units themselves between its quotes.
+            of.units = if is_text && value.len() == text + 2 && of.kept != Kept::Made {
+                let begin = value.start + 1;
+                begin + of.units.start..begin + of.units.end
+            } else {
+                of.kept = of.kept.max(Kept::Decoded);
+                value
+            };
+            if within.steps.len() > 1 {
+                of.kept = of.kept.max(Kept::Decoded);
+            }
+            of.source = source;
+            path = path.or(Some(within.pointer.clone()));
+        }
+        Read {
+            of,
+            path,
+            is_built,
+            is_absent,
+        }
+    }
+
+    /// Whether the visit has the value too, or the page compared it with this one.
+    fn is_given(&self, value: &Held) -> bool {
+        let of = |json: Option<Vec<u16>>| {
+            let json = json?;
+            json::at(&json, &value.pointer).map(|of| json[of].to_vec())
+        };
+        let is = of(self.way.made(&value.steps));
+        if is == of(self.way.made_on_visit(&value.steps)) {
+            return true;
+        }
+        let facts = self.way.source(value.name).into_iter();
+        let mut facts = facts.flat_map(|of| of.facts.iter());
+        let mut values = self.way.values.iter();
+        facts.any(|fact| is_sought(fact))
+            || values.any(|of| of.held.name == value.name && is_found(of))
     }
 
     fn runs(&mut self, parts: Vec<Part>) -> Runs {
-        let run = |part: Part| Run {
-            text: part.text.map(|text| text.to_string()),
-            from: part.from.iter().map(|of| self.place(of)).collect(),
+        let run = |part: Part| {
+            let read: Vec<Read> = part.from.iter().map(|of| self.read(of)).collect();
+            let is_absent = read.iter().any(|of| of.is_absent);
+            self.lacks |= is_absent;
+            let is_built = is_absent || read.iter().any(|of| of.is_built);
+            Run {
+                text: part.text.filter(|_| !is_built).map(|text| text.to_string()),
+                from: read.iter().map(|of| self.place(of)).collect(),
+            }
         };
         parts.into_iter().map(run).collect()
     }
@@ -101,14 +172,34 @@ impl Named<'_> {
         }
     }
 
+    fn need_of_value(&mut self, of: &Wanted) -> Need {
+        let from = Stretch {
+            source: of.held.name,
+            units: 0..0,
+            kept: Kept::Made,
+        };
+        let parts = vec![Part {
+            text: of.is.clone(),
+            from: vec![from],
+        }];
+        Need {
+            of: self.runs(parts),
+            what: what_of_value(&of.what),
+            yes: of.yes,
+            given: of.given,
+        }
+    }
+
     fn sources(&self) -> Vec<Source> {
         let sources = self.names.iter().map(|name| {
             let of = self.way.source(*name).expect("a path has read its sources");
+            let texts = self.whole.contains(name);
+            let texts = texts.then(|| (of.visit.to_string(), of.held.to_string()));
             Source {
                 name: self.store.text(*name).to_string(),
                 class: of.class,
-                visit: of.visit.to_string(),
-                held: of.held.to_string(),
+                is_visits: of.held == of.visit,
+                texts,
             }
         });
         sources.collect()
@@ -190,6 +281,51 @@ fn what(store: &Store, fact: &Fact) -> What {
     }
 }
 
+fn what_of_value(what: &Asks) -> What {
+    let words = match what {
+        Asks::Truth => "counts as true".to_owned(),
+        Asks::Nullish => "is null or undefined".to_owned(),
+        Asks::Is(sort) => match sort {
+            Sort::Text => "is a text",
+            Sort::Number => "is a number",
+            Sort::Boolean => "is true or false",
+            Sort::Nothing => "is undefined",
+            Sort::Object => "is an object, a list or null",
+            Sort::List => "is a list",
+            Sort::Members => "is an object with members",
+        }
+        .to_owned(),
+        Asks::Compare(compare, with) => {
+            let with = with
+                .as_ref()
+                .map_or("undefined".to_owned(), ToString::to_string);
+            let than = match compare {
+                Compare::Less => "is less than",
+                Compare::LessEqual => "is at most",
+                Compare::Greater => "is more than",
+                Compare::GreaterEqual => "is at least",
+                Compare::Equal | Compare::StrictEqual => "is",
+                Compare::NotEqual | Compare::StrictNotEqual => "is not",
+            };
+            format!("{than} {with}")
+        }
+    };
+    What::Other(words)
+}
+
+/// The same as `is_sought` for a value that is no text.
+fn is_found(of: &Wanted) -> bool {
+    let equals = matches!(
+        of.what,
+        Asks::Compare(Compare::Equal | Compare::StrictEqual, _)
+    );
+    let differs = matches!(
+        of.what,
+        Asks::Compare(Compare::NotEqual | Compare::StrictNotEqual, _)
+    );
+    !of.given && (equals && of.yes || differs && !of.yes)
+}
+
 /// Whether the page asked for the text that the source holds: a value that it has a use for.
 fn is_sought(fact: &Fact) -> bool {
     let asks_for = match &fact.test {
@@ -210,15 +346,28 @@ impl Explorer<'_> {
             // Its texts are markup, and what they lead to was asked for before.
             return;
         }
-        let (store, mem, way) = (self.store, &self.world.mem, &here.way);
+        let (store, mem) = (self.store, &self.world.mem);
         let parts = self.pages.parts(&self.world, asked);
+        // The values in JSON that the texts of the request are made of are sources of the path from here on.
+        let mut values = fact::Named::default();
+        let held = |name| here.way.source(name).map(|of| of.held.clone());
+        let mut made = HashMap::new();
+        let headers = parts.headers.iter().map(|(_, value)| *value);
+        let texts = [parts.method, parts.address].into_iter().chain(headers);
+        for v in texts.chain(parts.body) {
+            made.insert(v, units::parts(store, mem, v, &held, &mut values));
+        }
+        let mut way = here.way.clone();
+        values.all.iter().for_each(|value| way.know(value));
+        let way = &way;
         let mut named = Named {
             store,
             way,
             names: Vec::new(),
+            whole: HashSet::new(),
+            lacks: false,
         };
-        let held = |name| way.source(name).map(|of| of.held.clone());
-        let mut runs = |v: Value| named.runs(units::parts(store, mem, v, &held));
+        let mut runs = |v: Value| named.runs(made[&v].clone());
         let (method, address) = (runs(parts.method), runs(parts.address));
         let headers = parts.headers.into_iter();
         let headers =
@@ -264,17 +413,20 @@ impl Explorer<'_> {
                 Body::Parts(_) => unreachable!("no body is made of parts yet"),
             }),
         };
-        let (marks, held) = (Marks::of(way), named.held());
+        let (marks, lacks, held) = (Marks::of(way), named.lacks, named.held());
         let next = self.recorder.count;
         let said = self.recorder.said.entry(shape).or_insert(Said {
             number: next,
-            marks: Vec::new(),
+            paths: Vec::new(),
             held: HashSet::new(),
         });
         let is_new = said.held.insert(held.clone());
-        if said.marks.iter().any(|of| of.are_of(marks)) {
+        let covers = |of: &(Marks, bool)| of.0.are_of(marks) && of.1 <= lacks;
+        if said.paths.iter().any(covers) {
             let mut facts = named.names.iter().filter_map(|name| way.source(*name));
-            if is_new && facts.any(|of| of.facts.iter().any(|fact| is_sought(fact))) {
+            let is_found = way.values.iter().any(|of| is_found(of));
+            let is_sought = facts.any(|of| of.facts.iter().any(|fact| is_sought(fact)));
+            if is_new && (is_sought || is_found) {
                 self.sightings.push(Sighting {
                     record: said.number,
                     held: (0..).zip(held).collect(),
@@ -282,7 +434,7 @@ impl Explorer<'_> {
             }
             return;
         }
-        said.marks.push(marks);
+        said.paths.push((marks, lacks));
         said.number = next;
         self.recorder.count += 1;
         // A fact about two sources is in the list of each.
@@ -290,8 +442,22 @@ impl Explorer<'_> {
         facts.retain(|fact| fact.number.is_some());
         facts.sort_by_key(|fact| fact.number);
         facts.dedup_by_key(|fact| fact.number);
-        let given = facts.iter().filter(|fact| fact.given).count() as u32;
-        let needs = facts.into_iter().map(|fact| named.need(fact)).collect();
+        let values: Vec<&Rc<Wanted>> = way.values.iter().collect();
+        let given = facts.iter().filter(|fact| fact.given).count();
+        let given = given + values.iter().filter(|of| of.given).count();
+        let mut needs: Vec<(Option<u32>, Need)> = Vec::new();
+        needs.extend(
+            facts
+                .into_iter()
+                .map(|fact| (fact.number, named.need(fact))),
+        );
+        needs.extend(
+            values
+                .into_iter()
+                .map(|of| (of.number, named.need_of_value(of))),
+        );
+        needs.sort_by_key(|need| need.0);
+        let needs = needs.into_iter().map(|need| need.1).collect();
         self.records.push(Record {
             number: next,
             asked: number,
@@ -302,7 +468,7 @@ impl Explorer<'_> {
             body,
             at: None,
             needs,
-            unexplained: way.given() - given,
+            unexplained: way.given() - given as u32,
             assumed: words(way.assumed).collect(),
         });
     }

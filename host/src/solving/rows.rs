@@ -7,8 +7,9 @@
 //! Residual: what a path was asked is shown as whether its texts give all the answers, and not as the questions. The panel's detail
 //! of a record gets them as a list of its own. It shows as a record that says "forced" and not what for.
 
-use apiclient_messages::records::{Class, Content, Need, Record, Run, SourceOf, What};
-use apiclient_messages::{Finding, Sink, Source, Step};
+use apiclient_messages::records::{
+    Class, Content, Finding, Need, Record, Run, SourceOf, Step, What,
+};
 use apiclient_view::body::Span;
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
@@ -47,67 +48,37 @@ pub fn gap(what: &str) -> Construct {
     }
 }
 
-fn source_name(source: &Source) -> &'static str {
-    match source {
-        Source::Name => "window.name",
-        Source::Fragment => "location.hash",
-        Source::Query => "location.search",
-    }
-}
-
-/// A text of an attack as a person uses it: its program calls `alert`, which shows on the page, where the renderer's calls `fired`,
-/// which no browser has. The two have the same length and the same kinds of units.
-///
-/// Residual: a page that takes the text apart or decodes it may have been proven with what this does not find. The renderer's program
-/// is to be `alert` itself. It shows as a proof that names `fired`, or does not run in a browser.
-fn shown(step: &Step) -> String {
-    step.text.replace("fired(", "alert(")
-}
-
-/// The address that an attack opens: the page's, with the parts that the attacker sets.
-fn opened(page: &str, steps: &[Step]) -> String {
-    let (rest, hash) = page.split_at(page.find('#').unwrap_or(page.len()));
-    let (path, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
-    let set = |source: Source, otherwise: &str| {
-        let step = steps.iter().find(|step| step.source == source);
-        step.map_or(otherwise.to_owned(), shown)
-    };
-    let (query, hash) = (set(Source::Query, query), set(Source::Fragment, hash));
-    format!("{path}{query}{hash}")
-}
-
 pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
-    let sink = match finding.sink {
-        Sink::DocumentWrite => "document.write",
-        Sink::InnerHtml => "innerHTML",
-        Sink::OuterHtml => "outerHTML",
-        Sink::InsertAdjacentHtml => "insertAdjacentHTML",
-    };
-    let names: Vec<&str> = finding
-        .steps
-        .iter()
-        .map(|step| source_name(&step.source))
-        .collect();
-    let mut open =
-        serde_json::json!({"step": "open", "address": opened(page.address, &finding.steps)});
-    if let Some(name) = finding
-        .steps
-        .iter()
-        .find(|step| step.source == Source::Name)
-    {
-        open["name"] = shown(name).into();
-    }
+    let sink = &*finding.sink;
+    let names: Vec<&str> = finding.sources.iter().map(|name| &**name).collect();
+    let attack = finding.steps.iter().map(|step| match step {
+        Step::Open { address, name } => {
+            let mut open = serde_json::json!({"step": "open", "address": **address});
+            if let Some(name) = name {
+                open["name"] = name.to_string().into();
+            }
+            open
+        }
+        Step::Serve { address, body } => serde_json::json!({
+            "step": "serve", "method": "GET", "url": **address, "body": **body
+        }),
+    });
+    let attack: Vec<serde_json::Value> = attack.collect();
     let path = page.address.split(['?', '#']).next().unwrap_or_default();
     let mut fields = vec![path.as_bytes(), sink.as_bytes()];
     fields.extend(names.iter().map(|name| name.as_bytes()));
-    let first = finding.steps.first();
+    // What of the attack a person looks for in the page's address or its window's name.
+    let opened = finding.steps.iter().find_map(|step| match step {
+        Step::Open { address, name } => Some(name.as_ref().map_or(&**address, |name| &**name)),
+        Step::Serve { .. } => None,
+    });
     FindingRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Finding, &fields),
         class: RecordClass::SinkFinding,
         sink: sink.to_owned(),
         source: names.join(" and "),
-        poc: first.map_or(String::new(), shown),
+        poc: opened.expect("an attack opens the page").to_owned(),
         fires_on: "load".to_owned(),
         request: None,
         acts: None,
@@ -123,7 +94,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         } else {
             Vec::new()
         },
-        attack: serde_json::json!([open]).to_string(),
+        attack: serde_json::Value::from(attack).to_string(),
     }
 }
 
@@ -306,7 +277,7 @@ pub struct AskedFor {
 
 pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> ApiRow {
     let is_forced = record.unexplained > 0 || record.needs.iter().any(|need| need.given);
-    let is_own = record.sources.iter().all(|of| of.held == of.visit);
+    let is_own = record.sources.iter().all(|of| of.is_visits);
     let provenance = match (is_forced, is_own) {
         (true, _) => Provenance::Forced,
         (false, false) => Provenance::Derived,
@@ -358,11 +329,11 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
     };
     let is_shaped = roots.address.is_some() || !roots.headers.is_empty() || !roots.body.is_empty();
     // It is sent only where an attacker's source holds another text than on the visit, and nothing else had to be given.
-    let of_attacker = |of: &SourceOf| is_attackers(of) && of.held != of.visit;
+    let of_attacker = |of: &SourceOf| is_attackers(of) && !of.is_visits;
     let is_attackers_alone = record
         .sources
         .iter()
-        .all(|of| of.held == of.visit || is_attackers(of));
+        .all(|of| of.is_visits || is_attackers(of));
     let is_triggered = !is_shaped
         && !is_forced
         && is_attackers_alone

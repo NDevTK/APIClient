@@ -9,9 +9,10 @@
 
 use crate::breakout::NOTHING;
 use crate::explorer::{Did, Explorer, Here, Waiting};
+use crate::step::{ATTACKER, Step};
 use crate::trail::Trail;
 use crate::way::Way;
-use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Sent};
+use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Reply, Sent};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -28,7 +29,7 @@ impl Marks {
     pub(crate) fn of(way: &Way) -> Marks {
         Marks {
             forced: way.given() > 0,
-            pinned: way.sources.iter().any(|of| of.held != of.visit),
+            pinned: way.read().any(|of| of.held != of.visit),
         }
     }
 
@@ -226,6 +227,15 @@ impl Explorer<'_> {
             self.pages.answer(&mut self.world, asked.id, Answer::Failed);
             return true;
         }
+        if self.serves(here, asked, &sent) {
+            return true;
+        }
+        if let Some(written) = self.pages.parts(&self.world, asked).written
+            && asked.purpose.runs()
+            && !here.is_made_again()
+        {
+            self.loads(here, written);
+        }
         let marks = Marks::of(&here.way);
         let at = self.time();
         let since = self.since();
@@ -247,6 +257,42 @@ impl Explorer<'_> {
             });
         }
         entry.is_some()
+    }
+
+    /// Whether an attack led the path to ask the attacker's own server for a script: then that answers with the attack's program, and
+    /// nobody is asked.
+    fn serves(&mut self, here: &mut Here, asked: Asked, sent: &Sent) -> bool {
+        let Some(attack) = here.attack().filter(|_| asked.purpose.runs()) else {
+            return false;
+        };
+        let host = url::Url::parse(&sent.address, None);
+        let host = host.as_ref().and_then(|url| url.host_str());
+        let is_attackers = |host: &str| {
+            let before = host.strip_suffix(ATTACKER);
+            before.is_some_and(|before| before.is_empty() || before.ends_with('.'))
+        };
+        if !host.is_some_and(is_attackers) {
+            return false;
+        }
+        let body = format!("alert({})", attack.number);
+        here.way.served.push(Step::Serve {
+            address: sent.address.clone(),
+            body: body.clone(),
+        });
+        let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let reply = Reply {
+            url: sent.address.clone(),
+            status: 200,
+            headers: vec![
+                header("Content-Type", "text/javascript"),
+                header("Access-Control-Allow-Origin", "*"),
+            ],
+            body: body.into_bytes(),
+            ..Reply::default()
+        };
+        let answer = Answer::Reply(reply);
+        self.pages.answer(&mut self.world, asked.id, answer);
+        true
     }
 
     /// The page goes to another document. The path goes on as long as it has work, as a page does until the other one is there.

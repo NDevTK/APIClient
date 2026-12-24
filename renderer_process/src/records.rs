@@ -5,8 +5,8 @@
 
 use crate::document::gap;
 use apiclient_messages::records::{
-    At, Class, CodePlace, Content, HeaderOf, Held, Kept, Long, Need, PartOf, Place, Record, Run,
-    Runs, Sighting, SourceOf, Text, What,
+    At, Class, CodePlace, Content, Finding, HeaderOf, Held, Kept, Long, Need, PartOf, Place,
+    Record, Run, Runs, Sighting, SourceOf, Step, Text, TextsOf, What,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -156,8 +156,14 @@ pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
                     SourceClass::Address => Class::Address,
                     SourceClass::Other => Class::Other,
                 },
-                visit: text(&of.visit)?,
-                held: text(&of.held)?,
+                is_visits: of.is_visits,
+                texts: match &of.texts {
+                    None => None,
+                    Some((visit, held)) => Some(TextsOf {
+                        visit: text(visit)?,
+                        held: text(held)?,
+                    }),
+                },
             })
         }))?,
         method: runs(&of.method)?,
@@ -194,4 +200,26 @@ pub fn sighting(of: &solver::Sighting) -> Option<Long> {
         }))?,
     };
     Some(Long::Sighting { sighting })
+}
+
+pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
+    let step = |of: &renderer_solver::Step| {
+        Some(match of {
+            renderer_solver::Step::Open { address, name } => Step::Open {
+                address: text(address)?,
+                name: maybe(name.as_ref(), |of| text(of))?,
+            },
+            renderer_solver::Step::Serve { address, body } => Step::Serve {
+                address: text(address)?,
+                body: text(body)?,
+            },
+        })
+    };
+    let finding = Finding {
+        sink: Str::new(of.sink.name())?,
+        sources: list(of.set.iter().map(|(source, _)| text(source)))?,
+        steps: list(of.steps.iter().map(step))?,
+        not_asked: of.not_asked,
+    };
+    Some(Long::Finding { finding })
 }

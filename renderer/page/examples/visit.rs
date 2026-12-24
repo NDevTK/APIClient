@@ -55,7 +55,7 @@ fn main() {
                 renderer_js::pattern::make(&store, id, u32::MAX >> 1);
                 None
             }
-            Rest::Script(Script::Read { text, entry }) => {
+            Rest::Script(Script::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX >> 1).err()
             }
             Rest::Script(Script::Gap(what)) => Some(what),

@@ -293,6 +293,7 @@ name = "renderer-solver"
 version = "0.0.0"
 dependencies = [
  "renderer-base",
+ "renderer-compile",
  "renderer-content",
  "renderer-heap",
  "renderer-html",
@@ -300,6 +301,7 @@ dependencies = [
  "renderer-page",
  "renderer-regexp",
  "renderer-string-domain",
+ "url",
 ]
 
 [[package]]

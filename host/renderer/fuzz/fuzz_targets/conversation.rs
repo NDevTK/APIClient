@@ -85,8 +85,7 @@ fuzz_target!(|input: &[u8]| {
                 assert!(!std::mem::replace(&mut rests, true), "one rests twice");
                 continue;
             }
-            ToHost::Found { document, .. }
-            | ToHost::Gap { document, .. }
+            ToHost::Gap { document, .. }
             | ToHost::Threw { document, .. } => document,
         };
         assert!(matches!(document.0, 1 | 2), "{document:?} was not given");

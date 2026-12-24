@@ -13,9 +13,9 @@ use crate::number;
 use crate::object::{Class, Object, ObjectValue, Row, tag as tags};
 use crate::operate::{self, Kind};
 use crate::pattern;
-use crate::property::{Descriptor, Key};
-use crate::reads::piece;
+use crate::property::{Descriptor, Key, array_elements};
 use crate::realm::Intrinsic::*;
+use crate::spot::{self, Spot};
 use crate::store::{Name, PLAIN};
 use crate::text::{self, Flat, View};
 use crate::unknown::{self, Question, as_unknown};
@@ -126,7 +126,7 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
     /// Where it reads, and what comes next.
     const AT: usize = C;
     const NEXT: usize = D;
-    /// A `Row` of what is open, in threes: the container, the key the next value is for, and what stands beside.
+    /// A `Row` of what is open, in fours: the container, the key the next value is for, what stands beside, and its `Spot`.
     const OPEN: usize = E;
     /// Whether each is an array, by its class.
     const DONE: usize = OWN;
@@ -254,7 +254,7 @@ impl Reader<'_> {
                 self.at += 1;
                 let key = s.interpreter.key(s.mem, key).kept();
                 let open = s.mem.get(self.open).cells;
-                open.set(s.mem, open.len() - 2, key);
+                open.set(s.mem, open.len() - 3, key);
                 self.next = ANY;
                 Ok(None)
             }
@@ -265,6 +265,7 @@ impl Reader<'_> {
 
     fn value(&mut self, s: &mut Step<'_, '_>, byte: u8) -> Result<Option<Value>, String> {
         let from = self.at;
+        let spot = self.spot(s.mem);
         let value = match byte {
             b'"' => self.string(s)?,
             b'[' | b'{' => {
@@ -273,7 +274,11 @@ impl Reader<'_> {
                     s.array(List::default())
                 } else {
                     let above = s.mem.get(s.interpreter.realm).object_prototype;
-                    Value::object(s.interpreter.new_object(s.mem, above))
+                    let object = match spot {
+                        Value::HOLE => s.interpreter.new_object(s.mem, above),
+                        spot => s.interpreter.object_of(s.mem, Class::Json, above, &[spot]),
+                    };
+                    Value::object(object)
                 };
                 let beside = self.beside.then(|| {
                     let mut cells = vec![Value::int(if array { OF_ARRAY } else { OF_OBJECT })];
@@ -284,7 +289,7 @@ impl Reader<'_> {
                     let list = List::default().extend(s.mem, cells);
                     Row::value(Row::of(s.mem, list))
                 });
-                for cell in [value, Value::HOLE, beside.unwrap_or(Value::HOLE)] {
+                for cell in [value, Value::HOLE, beside.unwrap_or(Value::HOLE), spot] {
                     Row::push(s.mem, self.open, cell);
                 }
                 self.at += 1;
@@ -313,7 +318,13 @@ impl Reader<'_> {
                 value
             }
         };
-        let value = self.leaf(s, value, from);
+        let value = match spot.as_handle::<{ tags::STATE }, Spot>() {
+            None => value,
+            Some(spot) if text::is_text(value) => {
+                spot::held_text(s.interpreter.store, s.mem, spot, value)
+            }
+            Some(spot) => spot::held(s.mem, spot, value),
+        };
         let beside = if self.beside {
             let text = text::cut(s.interpreter.store, s.mem, self.whole, from, self.at - from);
             let cells = [Value::int(OF_PRIMITIVE), text, value];
@@ -325,31 +336,38 @@ impl Reader<'_> {
         self.finish(s, value, beside)
     }
 
-    /// A value that is whole, as it is known where the text is an unknown's example: a string is a part of that text, unless it
-    /// has escapes, and any other follows from the part that spells it.
+    /// The place of the value that is read next, where an unknown holds the text, or a hole.
     ///
-    /// Residual: the objects, the keys and the kinds of the values are the example's. The diff that asks which keys a text has
-    /// gives worlds where a reply lacks one or has another; until then a page shows no path that a member's absence would take.
-    fn leaf(&self, s: &mut Step<'_, '_>, value: Value, from: u32) -> Value {
+    /// Residual: an object or an array of the text at hand is never taken to be absent or another value, and its keys and its length are the
+    /// example's where a page goes through them. The diff that asks that gives the container an unknown of its own; until then a
+    /// page shows no path that it takes without the object, and says that it assumed the members of a JSON text.
+    fn spot(&self, mem: &mut Mem) -> Value {
         let Some(of) = self.of else {
-            return value;
+            return Value::HOLE;
         };
-        let store = s.interpreter.store;
-        if text::is_text(value) {
-            let part = piece(store, s.mem, of, from + 1, self.at - 1);
-            let plain = text::len(store, s.mem, value) + 2 == self.at - from;
-            return match plain {
-                true => part,
-                false => unknown::derived(s.mem, &[part], value),
+        let open = mem.get(self.open).cells;
+        let spot = if open.is_empty() {
+            Spot::whole(mem, of)
+        } else {
+            let part = |i| open.get(mem, open.len() - i).expect("four for each");
+            let (container, key, above) = (part(4), part(3), part(1));
+            let container = container.as_object().expect("what is open");
+            let key = match mem.get(container).is(Class::Array) {
+                true => {
+                    let elements = array_elements(mem.get(container));
+                    Value::number(f64::from(mem.get(elements).length))
+                }
+                false => key,
             };
-        }
-        let part = piece(store, s.mem, of, from, self.at);
-        unknown::derived(s.mem, &[part], value)
+            let above = above.as_handle::<{ tags::STATE }, Spot>();
+            Spot::member(mem, above.expect("a place for each"), key)
+        };
+        Value::handle::<{ tags::STATE }, _>(spot)
     }
 
     fn is_array(&self, mem: &Mem) -> bool {
         let open = mem.get(self.open).cells;
-        let container = open.get(mem, open.len() - 3).and_then(|v| v.as_object());
+        let container = open.get(mem, open.len() - 4).and_then(|v| v.as_object());
         mem.get(container.expect("what is open")).is(Class::Array)
     }
 
@@ -357,8 +375,8 @@ impl Reader<'_> {
     fn close(&mut self, s: &mut Step<'_, '_>) -> Result<Option<Value>, String> {
         self.at += 1;
         let open = s.mem.get(self.open).cells;
-        let last = open.len() - 3;
-        let part = |i| open.get(s.mem, last + i).expect("three for each");
+        let last = open.len() - 4;
+        let part = |i| open.get(s.mem, last + i).expect("four for each");
         let (value, beside) = (part(0), part(2));
         let cut = open.cut(s.mem, last);
         s.mem.edit(self.open).cells = cut;
@@ -389,8 +407,8 @@ impl Reader<'_> {
             let list = List::default().extend(s.mem, [value, beside]);
             return Ok(Some(Row::value(Row::of(s.mem, list))));
         }
-        let part = |i| open.get(s.mem, depth - i).expect("three for each");
-        let (container, key, around) = (part(3), part(2), part(1));
+        let part = |i| open.get(s.mem, depth - i).expect("four for each");
+        let (container, key, around) = (part(4), part(3), part(2));
         let r = container.as_object().expect("what is open");
         if s.mem.get(r).is(Class::Array) {
             s.interpreter.push(s.mem, r, value);

@@ -15,9 +15,8 @@ use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::pattern;
 use renderer_js::store::Store;
-use renderer_js::text;
 use renderer_js::unknown::{self, Question};
-use url::{Front, Url};
+use url::Url;
 
 record! {
     /// What a URL object keeps.
@@ -59,7 +58,7 @@ const fn both(name: &'static str, get: Act, set: fn(&mut Step<'_, '_>) -> Next) 
     }
 }
 
-/// An attribute of what stands before the path, which is always known.
+/// An attribute of what stands before the path.
 const fn front(
     name: &'static str,
     get: fn(&mut Call<'_, '_>) -> Result<Value, Stop>,
@@ -73,9 +72,8 @@ macro_rules! of_front {
         front(
             $name,
             |call| {
-                let read: fn(Front<'_>) -> String = $read;
-                let text = url_record::front(call.store(), call.mem, address(call), read);
-                Ok(text::of_str(call.mem, &text))
+                let (store, address) = (call.interpreter.store, address(call));
+                Ok(url_record::part_of_front(store, call.mem, address, $read))
             },
             |s| write_front(s, Url::$write),
         )
@@ -100,19 +98,15 @@ pub const URL: &[Built] = &[
     },
     both("href", Act::Steps(0, href), set_href),
     does("origin", |call| {
-        let url = url_record::url(call.store(), call.mem, address(call));
-        Ok(text::of_str(call.mem, &url.origin().to_string()))
+        let (store, address) = (call.interpreter.store, address(call));
+        Ok(url_record::origin(store, call.mem, address))
     }),
-    of_front!("protocol", |front| front.protocol().into(), set_protocol),
-    of_front!("username", |front| front.username().into(), set_username),
-    of_front!("password", |front| front.password().into(), set_password),
-    of_front!("host", |front| front.host().into(), set_host),
-    of_front!("hostname", |front| front.host_name().into(), set_hostname),
-    of_front!(
-        "port",
-        |front| { front.port().map_or(String::new(), |port| port.to_string()) },
-        set_port
-    ),
+    of_front!("protocol", |front| front.protocol(), set_protocol),
+    of_front!("username", |front| front.username(), set_username),
+    of_front!("password", |front| front.password(), set_password),
+    of_front!("host", |front| front.host(), set_host),
+    of_front!("hostname", |front| front.host_name(), set_hostname),
+    of_front!("port", |front| front.port(), set_port),
     both("pathname", Act::Steps(0, pathname), set_pathname),
     both("search", Act::Steps(1, search), set_search),
     does("searchParams", |call| {

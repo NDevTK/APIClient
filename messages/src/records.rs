@@ -22,6 +22,7 @@ choice! {
         Sighting { sighting: Sighting, } = 2,
         /// What the page did on the visit, and when, in milliseconds since it began, by its own clock.
         Did { at: u32, did: visit::Did, } = 3,
+        Finding { finding: Finding, } = 4,
     }
 }
 
@@ -68,7 +69,16 @@ record! {
     pub struct SourceOf {
         pub name: Text,
         pub class: Class,
-        /// What it held on the visit, and on this path.
+        /// Whether it holds on this path what it held on the visit.
+        pub is_visits: bool,
+        /// None where the record names only values in it by their places in JSON: the parts have those.
+        pub texts: Option<TextsOf>,
+    }
+}
+
+record! {
+    /// What a source held on the visit, and on this path.
+    pub struct TextsOf {
         pub visit: Text,
         pub held: Text,
     }
@@ -217,6 +227,30 @@ impl Field for Real {
     }
 }
 
+record! {
+    /// An attack that ran its program on the document, where every step was the page's own.
+    pub struct Finding {
+        /// Where a text became a program, in the words of the page.
+        pub sink: Str<256>,
+        /// The names of the sources that the attacker sets, in the order the page reads them.
+        pub sources: List<Text, 1024>,
+        /// How that is done.
+        pub steps: List<Step, 1024>,
+        /// Whether one of them is an address that the server was not asked for, which may answer another document there.
+        pub not_asked: bool,
+    }
+}
+
+choice! {
+    /// What the attacker's page and server do, in their order.
+    pub enum Step {
+        /// The page opens the address, in a window of this name where that matters.
+        Open { address: Text, name: Option<Text>, } = 1,
+        /// The server answers the address with this script.
+        Serve { address: Text, body: Text, } = 2,
+    }
+}
+
 impl Long {
     /// The bytes that its parts carry, or none where they are more than there may be.
     pub fn bytes(&self) -> Option<Vec<u8>> {
@@ -244,6 +278,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_finding_comes_back() {
+        let text = |text: &str| Text::new(text).unwrap();
+        let open = Step::Open {
+            address: text("http://a.test/"),
+            name: Some(text("<b>\u{e9}")),
+        };
+        let serve = Step::Serve {
+            address: text("//b.test/"),
+            body: text("alert(1)"),
+        };
+        let finding = Finding {
+            sink: Str::new("script.src").unwrap(),
+            sources: List::new(vec![text("window.name")]).unwrap(),
+            steps: List::new(vec![open, serve]).unwrap(),
+            not_asked: true,
+        };
+        let long = Long::Finding { finding };
+        assert_eq!(Long::of(&long.bytes().unwrap()), Ok(long));
+    }
+
+    #[test]
     fn a_record_comes_back() {
         let text = |text: &str| Text::new(text).unwrap();
         let place = Place {
@@ -264,8 +319,11 @@ mod tests {
             sources: List::new(vec![SourceOf {
                 name: text("reply GET https://a.test/api/me"),
                 class: Class::Other,
-                visit: text("{}"),
-                held: text("{\"user\":{\"id\":7}}"),
+                is_visits: false,
+                texts: Some(TextsOf {
+                    visit: text("{}"),
+                    held: text("{\"user\":{\"id\":7}}"),
+                }),
             }])
             .unwrap(),
             method: runs(vec![run(Some("PUT"), Vec::new())]),

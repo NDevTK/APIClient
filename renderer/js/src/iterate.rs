@@ -12,6 +12,7 @@ use crate::object::{Class, Elements, Object, ObjectValue, Row, array, tag};
 use crate::operate;
 use crate::property::{Got, Key, array_elements, elements};
 use crate::realm::Intrinsic;
+use crate::spot::{self, Sort};
 use crate::store::Name;
 use crate::store::ShapeId;
 use crate::text;
@@ -140,6 +141,9 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
     let is_async = s.at(B) == Value::TRUE;
     match s.stage() {
         0 => {
+            if let Some(asks) = spot::as_sort(s.interpreter.store, s.mem, s.at(A), Sort::List) {
+                return Next::Ask(asks);
+            }
             need!(s.take_examples(&[A], Assumed::Iterated));
             let from = s.at(A);
             if from == Value::UNDEFINED || from == Value::NULL {

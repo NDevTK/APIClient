@@ -43,8 +43,8 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "eval", 1, 0, |s| {
         let given = s.at(A);
         match need!(environment::evaluated(s, given)) {
-            text if text::is_text(text) => s.run_last(Machine::Evaluate, [text]),
-            _ => Next::Return(given),
+            Some(text) => s.run_last(Machine::Evaluate, [text]),
+            None => Next::Return(given),
         }
     })
     .is(Intrinsic::Eval),
@@ -61,12 +61,12 @@ pub const NATIVES: &[Native] = &[
 ];
 
 /// Has the store read a text; the cell gets the number of its code and the machine goes on at the stage.
-pub fn read(s: &mut Step<'_, '_>, text: Value, entry: Entry, into: usize, then: i32) -> Next {
-    let text = text::whole(s.interpreter.store, s.mem, text);
+pub fn read(s: &mut Step<'_, '_>, given: Value, entry: Entry, into: usize, then: i32) -> Next {
+    let text = text::whole(s.interpreter.store, s.mem, given);
     s.work.charge(compiler::cost(text.len()));
     s.expect(into, then);
     let text = Arc::new(text);
-    Next::Read { text, entry }
+    Next::Read { text, entry, given }
 }
 
 impl Step<'_, '_> {
