@@ -100,6 +100,9 @@ typedef struct ReplyTrailRow ReplyTrailRow;
 ReplyTrailRow *reply_trail_push(ReplyTrailRow *head, int64_t slot, uint64_t id, int64_t clock, int64_t due);
 /* Another holder of the chain `head`; returns `head`. NULL is the empty trail. */
 ReplyTrailRow *reply_trail_share(ReplyTrailRow *head);
+/* The chain `head`, whose reference it takes, without the rows of parks past the slot `last`, which a path that left its
+   recording never made. */
+ReplyTrailRow *reply_trail_cut(ReplyTrailRow *head, int64_t last);
 /* One holder fewer. Rows no chain reaches are freed. */
 void reply_trail_release(ReplyTrailRow *head);
 

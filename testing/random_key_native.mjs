@@ -1,7 +1,8 @@
 // Where the random values a page reads come from (host/src/random_key.rs, core/crypto/random_source.h). A page and a
 // frame of another origin in it draw from each source of them, at once, after a while and when they are pressed; the page
-// is loaded, pressed, reloaded and pressed, and then loaded in a second session on the same profile, whose solving
-// instance resumes the first one's. The rows: no value is drawn twice, by any page, load, origin or session; the solving
+// is loaded, pressed, reloaded and pressed, and then loaded in a second and a third session on the same profile, whose solving
+// instances resume the last one's. The rows: each session ends within a minute of its window's closing, though the resumed
+// solving asks for what no page of the session asks; no value is drawn twice, by any page, load, origin or session; the solving
 // instance draws what the page it re-executes drew, and one that is resumed goes on under the key it was parked under;
 // and that key stands in the profile alone, which no other user of the machine enters.
 //
@@ -27,7 +28,7 @@ const DRAWS = `const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Arr
 function draw(when) {
   const form = new Response(new FormData()).headers.get('content-type').split('boundary=')[1];
   const url = URL.createObjectURL(new Blob(['x']));
-  navigator.sendBeacon('/draw?' + new URLSearchParams({ of: NAME, when, math: Math.random(), values: hex(16), uuid: crypto.randomUUID(),
+  navigator.sendBeacon('/draw?' + new URLSearchParams({ of: NAME, when, at: Date.now(), math: Math.random(), values: hex(16), uuid: crypto.randomUUID(),
     blob: url.split('/').pop(), form, entry: navigation.currentEntry.key }));
 }
 draw('load'); setTimeout(draw, 300, 'later'); onclick = () => draw('press');`;
@@ -69,12 +70,15 @@ async function run() {
   let out = '';
   host.stdout.on('data', (d) => { out += d; });
   host.stderr.on('data', (d) => { out += d; });
+  let closed = 0;
+  host.stderr.on('data', () => { if (!closed && out.includes('@QUITASKED')) closed = Date.now(); });
   const stop = setTimeout(() => host.kill('SIGKILL'), 240000);   // a backstop, which the status states
   const code = await new Promise((r) => host.on('close', (c, sig) => r(sig || c)));
   clearTimeout(stop);
+  const ending = closed ? (Date.now() - closed) / 1000 : Infinity;
   const store = join(profile, 'Default', 'Park Documents');
   const parks = readdirSync(store).filter((f) => statSync(join(store, f)).isFile()).map((f) => readFileSync(join(store, f), 'latin1'));
-  return { code, out, keys: parks.map((p) => [p.split('\n')[0], (/random-key 0 ([0-9a-f]{64})/.exec(p) ?? [])[1]]) };
+  return { code, out, ending, keys: parks.map((p) => [p.split('\n')[0], (/random-key 0 ([0-9a-f]{64})/.exec(p) ?? [])[1]]) };
 }
 
 // The `call`-th randomUUID of a path under the instance key `key`, computed from random_source.c's fields.
@@ -87,16 +91,18 @@ function uuid(key, call) {
   return b.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
 }
 
-const runs = [await run(), await run()];
+const runs = [await run(), await run(), await run()];
 servers.forEach((s) => s.close());
 const mode = statSync(join(profile, 'Default')).mode & 0o777;
 if (args.log) writeFileSync(args.log, runs.map((r, k) => `== session ${k + 1}\n${r.out}`).join('\n') + JSON.stringify({ drawn, ticks }, null, 1));
 rmSync(dir, { recursive: true, force: true });
 
 const rows = [];
-rows.push(['both sessions end with status 0', runs.every((r) => r.code === 0), runs.map((r) => r.code).join(' ')]);
+rows.push(['each session ends with status 0', runs.every((r) => r.code === 0), runs.map((r) => r.code).join(' ')]);
+rows.push(['each session ends within a minute of its window\'s closing', runs.every((r) => r.ending < 60),
+           runs.map((r) => `${r.ending.toFixed(1)} s`).join(' ')]);
 const made = drawn.map((d) => `${d.session}:${d.of}:${d.when}`).sort();
-const due = ['1', '1', '2'].flatMap((s) => ['page', 'frame'].flatMap((of) => ['load', 'later', 'press'].map((w) => `${s}:${of}:${w}`))).sort();
+const due = ['1', '1', '2', '3'].flatMap((s) => ['page', 'frame'].flatMap((of) => ['load', 'later', 'press'].map((w) => `${s}:${of}:${w}`))).sort();
 rows.push(['each load of the page and of the frame drew at once, later and when pressed', made.join() === due.join(), made.join(' ')]);
 for (const what of ['math', 'values', 'uuid', 'blob', 'form', 'entry']) {
   // An entry's key is its document's, so a load's three draws read one.
@@ -111,7 +117,8 @@ const ids = (s) => new Set([...drawn.filter((d) => d.session === s && d.of === '
 const under = (key, s) => (key ? [...Array(400).keys()].filter((i) => ids(s).has(uuid(key, i + 1))).length : 0);
 rows.push(['the solving instance has the key the page it re-executes drew under', under(k1, 1) >= 10, `${under(k1, 1)} of the first session's ids`]);
 rows.push(['a resumed solving instance keeps the key it was parked under', !!k1 && k1 === k2, `keys ${k1 === k2 ? 'the same' : 'differ'}`]);
-rows.push(['the page of the second session does not have it', !!k1 && under(k1, 2) === 0, `${under(k1, 2)} of its ${ids(2).size} ids`]);
+rows.push(['the pages of the later sessions do not have it', !!k1 && under(k1, 2) + under(k1, 3) === 0,
+           `${under(k1, 2)} and ${under(k1, 3)} of their ${ids(2).size} and ${ids(3).size} ids`]);
 const keys = [...new Set(runs.flatMap((r) => r.keys.map((k) => k[1])).filter(Boolean))];
 rows.push(['no line the host writes and no result holds a key', keys.length > 0 && keys.every((k) => runs.every((r) => !r.out.includes(k))), `${keys.length} keys`]);
 if (process.platform !== 'win32') rows.push(['no other user enters the profile', mode === 0o700, `mode ${mode.toString(8)}`]);

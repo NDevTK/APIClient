@@ -48,7 +48,7 @@ that share a profile:
 node testing/two_sessions_native.mjs --host engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm
 ```
 
-`testing/random_key_native.mjs` loads, presses and reloads a page over two such sessions and states that no random value is
+`testing/random_key_native.mjs` loads, presses and reloads a page over three such sessions and states that no random value is
 drawn twice and that the solver draws what the page drew.
 
 ## The standing census and its differential oracle
