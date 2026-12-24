@@ -2,14 +2,15 @@
 
 use super::function::Head;
 use super::goal::{Ends, Goal, Make, Part};
-use super::{Context, Entry, Parser, Step};
+use super::{Context, Parser, Step};
 use crate::lexer::{SyntaxError, Token, Unit, mark};
 use crate::names::Numbered;
-use crate::tree::{
+use renderer_base::Work;
+use renderer_content::source::Entry;
+use renderer_content::store::{Name, Store};
+use renderer_content::tree::{
     At, Class, ClassElement, Declared, ElementKind, FunctionKind, Node, PropertyKind, ScopeKind,
 };
-use renderer_base::Work;
-use renderer_content::store::{Name, Store};
 
 /// An object literal that is read.
 #[derive(Clone, Copy, Debug)]

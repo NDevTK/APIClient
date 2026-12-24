@@ -12,44 +12,21 @@ mod statement;
 
 use crate::lexer::{Legacy, Lexer, SyntaxError, Token, Unit, mark};
 use crate::names::{Conflict, Names, Numbered};
-use crate::tree::{At, Declared, Function, FunctionKind, List, Meaning, Node, ScopeKind, Tree};
 use expression::Paren;
 use goal::{Ends, Goal, Make};
 use member::{Member, OpenClass, OpenObject};
 use module::Clause;
 use pattern::Convert;
 use renderer_base::{Text, Work};
+use renderer_content::source::{Around, Entry};
 use renderer_content::store::{Name, Store};
+use renderer_content::tree::{
+    At, Declared, Function, FunctionKind, List, Meaning, Node, ScopeKind, Tree,
+};
 use renderer_regexp::Compiler as RegexpCompiler;
 use statement::{For, Label};
 use std::borrow::Cow;
 use std::sync::Arc;
-
-/// What stands around the text of a direct `eval`: ECMAScript §19.2.1.1 PerformEval ( source, strictCaller, direct ).
-#[derive(Clone, Debug, Default)]
-pub struct Around {
-    pub strict: bool,
-    pub new_target: bool,
-    pub super_property: bool,
-    pub super_call: bool,
-    /// In a class's field initializer or static block, where `arguments` names nothing.
-    pub no_arguments: bool,
-    pub privates: Vec<Name>,
-}
-
-/// What a text is.
-#[derive(Clone, Debug)]
-pub enum Entry {
-    Script,
-    Module,
-    /// An indirect `eval`, and with what stands around it a direct one.
-    Eval(Around),
-    /// The function expression `new Function` writes out, whose parameters end with the parenthesis at
-    /// `parameters_end`: ECMAScript §20.2.1.1.1 CreateDynamicFunction ( ctor, newTarget, kind, paramArgs, bodyArg ).
-    Function {
-        parameters_end: u32,
-    },
-}
 
 /// What the text around a goal allows, and what is known of the function it stands in.
 #[derive(Clone, Copy, Debug)]
@@ -281,9 +258,9 @@ impl<U: Unit> Parser<U> {
         Ok(true)
     }
 
-    pub fn into_tree(self) -> Tree {
+    pub fn take_tree(&mut self) -> Tree {
         assert!(self.finished, "the text is read before its tree is taken");
-        self.tree
+        std::mem::take(&mut self.tree)
     }
 
     fn at(&self) -> u32 {

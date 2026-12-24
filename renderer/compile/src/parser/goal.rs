@@ -1,9 +1,9 @@
 //! What is still to be read: the goals of the parser's stack.
 
 use super::expression::{Arguments, Infix};
-use crate::tree::{Declared, Logical, PropertyKind, ScopeKind, Unary};
 use renderer_content::code::Math;
 use renderer_content::store::Name;
+use renderer_content::tree::{Declared, Logical, PropertyKind, ScopeKind, Unary};
 
 /// Where a statement stands, which decides whether it may be a declaration.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

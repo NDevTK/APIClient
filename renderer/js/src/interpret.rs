@@ -9,6 +9,7 @@ use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown, ask};
 use renderer_base::Work;
 use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
+use renderer_content::tree::FunctionKind;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 use std::cmp::Ordering;
 
@@ -23,6 +24,9 @@ pub enum Rest {
     Done(Value),
     /// Nothing caught what was thrown.
     Thrown(Value),
+    /// The instruction calls a function whose code of this number is to be made first: it runs again then. The path is
+    /// charged nothing for it, as it paid for the whole text when it evaluated that.
+    Missing(u32),
     /// The instruction asks what the path has not settled: it runs again once `Path::answer` said how the path goes on.
     /// `likely` is the answer the values' examples give.
     Fork {
@@ -30,6 +34,12 @@ pub enum Rest {
         at: u32,
         likely: Option<bool>,
     },
+}
+
+/// Why an instruction did nothing yet, so that it runs again.
+enum Before {
+    Question(Question),
+    Missing(u32),
 }
 
 /// Why the frames on top of the stack stopped running.
@@ -337,11 +347,13 @@ impl<'s> Interpreter<'s> {
             .near(function::CODE)
             .and_then(Value::as_int)
             .expect("a function has its code");
-        let code = self.store.code(code as u32);
+        // Its text says all three, so its code need not be made for them.
+        let (source, function) = self.store.source_of(code as u32);
+        let function = &source.tree.functions[function as usize];
         let value = match index {
-            function::LENGTH => Value::int(i32::from(code.parameters)),
-            function::NAME => Value::name(code.name.0),
-            function::PROTOTYPE if code.arrow => Value::UNDEFINED,
+            function::LENGTH => Value::number(f64::from(function.length)),
+            function::NAME => Value::name(function.name.0),
+            function::PROTOTYPE if function.kind == FunctionKind::Arrow => Value::UNDEFINED,
             function::PROTOTYPE => {
                 let above = mem.get(realm).object_prototype;
                 let (prototype, new) = Object::make(mem, Class::Ordinary, self.roots[3], above, 4);
@@ -648,7 +660,7 @@ impl<'s> Interpreter<'s> {
                 match decide(store, mem, path, &question) {
                     Decided::No => false,
                     Decided::Yes => true,
-                    Decided::Not => break Err(question),
+                    Decided::Not => break Err(Before::Question(question)),
                 }
             }};
         }
@@ -671,7 +683,20 @@ impl<'s> Interpreter<'s> {
             };
         }
 
-        // Why it rests, or the question it rests at.
+        // The code of a function that is called, or the end of the run at this instruction until it is made.
+        macro_rules! made_code {
+            ($id:expr) => {{
+                let id = $id as u32;
+                // One that another thread made since this run began has sites this thread remembers nothing for yet.
+                let sites = self.seen.len();
+                match store.made(id).filter(|code| code.last_site() <= sites) {
+                    Some(code) => code,
+                    None => break Err(Before::Missing(id)),
+                }
+            }};
+        }
+
+        // Why it rests, or what it rests before.
         let why = loop {
             if left <= 0 {
                 rest!(Rest::Quantum);
@@ -748,7 +773,7 @@ impl<'s> Interpreter<'s> {
                 Op::Compare { compare, to, a, b } => {
                     let (a, b) = (at!(a), at!(b));
                     if operate::are_long_texts(store, mem, compare, a, b) {
-                        break Err(Question::Compare(compare, a, b));
+                        break Err(Before::Question(Question::Compare(compare, a, b)));
                     }
                     at!(to) = compared(store, mem, compare, a, b);
                 }
@@ -1116,8 +1141,8 @@ impl<'s> Interpreter<'s> {
                         ) else {
                             unreachable!("a function has its code and its environment");
                         };
+                        code = made_code!(id);
                         at!(cell::PC) = Value::int(pc as i32);
-                        code = store.code(id as u32);
                         pc = 0;
                         let given = 2 + count.min(code.parameters) as usize;
                         let function = cell::FUNCTION as usize;
@@ -1161,8 +1186,11 @@ impl<'s> Interpreter<'s> {
                     let id = r
                         .and_then(|r| mem.get(r).near(function::CODE))
                         .and_then(Value::as_int);
-                    let (Some(r), Some(id)) = (r, id.filter(|id| !store.code(*id as u32).arrow))
-                    else {
+                    let called = match id {
+                        Some(id) => Some(made_code!(id)),
+                        None => None,
+                    };
+                    let (Some(r), Some(called)) = (r, called.filter(|code| !code.arrow)) else {
                         let callee = self.show(mem, callee);
                         type_error!("{callee} is not a constructor");
                     };
@@ -1174,7 +1202,7 @@ impl<'s> Interpreter<'s> {
                     let prototype = prototype
                         .as_object()
                         .unwrap_or_else(|| mem.get(realm).object_prototype);
-                    let room = store.code(id as u32).this_room.max(2) as usize;
+                    let room = called.this_room.max(2) as usize;
                     let (this, _) =
                         Object::make(mem, Class::Ordinary, self.roots[0], prototype, room);
                     at!(from + 1) = Value::object(this);
@@ -1183,7 +1211,7 @@ impl<'s> Interpreter<'s> {
                         .near(function::ENVIRONMENT)
                         .expect("a function has its environment");
                     at!(cell::PC) = Value::int(pc as i32);
-                    code = store.code(id as u32);
+                    code = called;
                     pc = 0;
                     let given = 2 + count.min(code.parameters) as usize;
                     let function = cell::FUNCTION as usize;
@@ -1232,7 +1260,15 @@ impl<'s> Interpreter<'s> {
                 Op::Throw { a } => throw!(at!(a)),
             }
         };
-        let leave = why.unwrap_or_else(|question| {
+        let leave = why.unwrap_or_else(|before| {
+            let question = match before {
+                Before::Question(question) => question,
+                Before::Missing(id) => {
+                    pc -= 1;
+                    left += 1;
+                    return Leave::Rest(Rest::Missing(id));
+                }
+            };
             if let Question::Compare(compare, a, b) = question
                 && operate::are_long_texts(store, mem, compare, a, b)
             {

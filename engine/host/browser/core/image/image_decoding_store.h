@@ -1,11 +1,12 @@
 /* The decodes of this process's images, Blink's ImageDecodingStore: one for each content and goal, whichever document, world or
  * element asks. A decode is a function of its bytes, so its answer is no flow's state. What is a path's is how much of it the path
  * has paid for, counted in steps, and each step is charged to every path that takes it, at the same price whether the decode is made
- * then or stood already. Nothing here is parked: RAM pressure drops the whole store, and a decode asked for again is made again, in a
+ * then or stood already. Nothing here is parked: RAM pressure drops what was not in use, and a decode asked for again is made again, in a
  * residency span as far as its path had paid. */
 #ifndef ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODING_STORE_H
 #define ENGINE_HOST_BROWSER_CORE_IMAGE_IMAGE_DECODING_STORE_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -39,7 +40,8 @@ typedef enum {
    and which the store lets go once it is answered. */
 ImageHeaderAnswer image_decoding_header_step(const uint8_t *bytes, size_t n, uint32_t *steps, ImageHeader *hdr);
 
-/* Drops every decode. Called where no step runs. */
-void image_decoding_store_shed(void);
+/* Drops the decodes, or with `unused` those nobody asked for since the last such call, so that one on its way or painted at each
+   frame is not begun again at each. Called where no step runs. */
+void image_decoding_store_shed(bool unused);
 
 #endif

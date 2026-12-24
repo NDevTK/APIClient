@@ -4,19 +4,23 @@
 //! flags ask for. A test that is negative in the phase `parse` has to be refused and any other one taken.
 //! `syntax sources [--work <units>] <file>...` reads each file, a module if its name ends in `.mjs`, and says its size,
 //! its speed and why it was refused.
+//! `syntax needs <file>...` counts what the functions of the files need of the compiler that it does not build, and in
+//! which order building it lets the most functions run.
 //! `syntax reasons [--work <units>] <list>` reads the files a list names in both modes and writes the reason of each,
 //! or `ok`, in the form a real browser's compiler is asked in, to be compared line by line.
 
 use renderer_base::{Text, Work};
 use renderer_compile::lexer::{SyntaxError, Unit};
-use renderer_compile::parser::{Entry, Parser};
-use renderer_compile::tree::Tree;
+use renderer_compile::parser::Parser;
+use renderer_content::source::Entry;
 use renderer_content::store::Store;
-use std::collections::BTreeMap;
+use renderer_content::tree::{FunctionKind, Node, PropertyKind, ScopeKind, Tree};
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 /// Syntax that is no part of the published ECMAScript or that the parser states as a gap.
@@ -36,9 +40,18 @@ fn read<U: Unit>(
     units: u32,
 ) -> Result<Tree, SyntaxError> {
     let mut parser = Parser::<U>::new(text, entry);
-    while !parser.step(store, &mut Work::new(units))? {}
-    Ok(parser.into_tree())
+    loop {
+        let mut work = Work::new(units);
+        let done = parser.step(store, &mut work)?;
+        CHARGED.fetch_add(work.charged(), Ordering::Relaxed);
+        if done {
+            return Ok(parser.take_tree());
+        }
+    }
 }
+
+/// The work all texts read so far were charged.
+static CHARGED: AtomicU64 = AtomicU64::new(0);
 
 fn parse(store: &Store, text: Text, entry: Entry, units: u32) -> Result<Tree, SyntaxError> {
     let text = Arc::new(text);
@@ -170,6 +183,139 @@ fn test262(root: &Path, units: u32, show: usize) -> bool {
     good
 }
 
+/// What a node needs that not every function does.
+fn need(tree: &Tree, node: Node) -> Option<&'static str> {
+    Some(match node {
+        Node::ArrayPattern(_) | Node::ObjectPattern(_) => "patterns",
+        Node::Rest(_) => "rest",
+        Node::Spread(_) => "spread",
+        Node::ForOf { .. } => "for-of",
+        Node::ForIn { .. } => "for-in",
+        Node::Class(_) => "classes",
+        Node::Super { .. } | Node::SuperCall { .. } => "classes",
+        Node::PrivateMember { .. } | Node::PrivateName { .. } => "classes",
+        Node::Template(_) => "templates",
+        Node::Tagged { .. } => "tagged templates",
+        Node::Regexp(_) => "regular expressions",
+        Node::Yield(_) | Node::YieldAll(_) => "generators",
+        Node::Await(_) | Node::ForAwait { .. } => "async",
+        Node::In { .. } | Node::InstanceOf { .. } => "in and instanceof",
+        Node::Unary {
+            unary: renderer_content::tree::Unary::Delete,
+            ..
+        } => "delete",
+        Node::Property { key, kind, .. } => {
+            let accessor = matches!(kind, PropertyKind::Getter | PropertyKind::Setter);
+            let named = matches!(tree.node(key), Node::Text(_));
+            if named && !accessor {
+                return None;
+            }
+            "accessors and other keys"
+        }
+        Node::BigInt(_) => "BigInt",
+        Node::Eval(_) => "direct eval",
+        Node::With { .. } => "with",
+        Node::Using { .. } => "using",
+        Node::ImportCall { .. } | Node::ImportMeta => "import() and import.meta",
+        _ => return None,
+    })
+}
+
+/// What each function of a tree needs, by the innermost one that holds a node's place.
+fn needs_of(tree: &Tree) -> Vec<BTreeSet<&'static str>> {
+    let mut needs = vec![BTreeSet::new(); tree.functions.len()];
+    for (function, needs) in tree.functions.iter().zip(&mut needs) {
+        if function.generator {
+            needs.insert("generators");
+        }
+        if function.is_async && function.kind != FunctionKind::Module {
+            needs.insert("async");
+        }
+    }
+    for binding in &tree.bindings {
+        let of = tree.scopes[binding.scope as usize].function as usize;
+        if binding.declared == renderer_content::tree::Declared::Arguments {
+            needs[of].insert("arguments");
+        }
+    }
+    let mut sizes = vec![0u32; tree.scopes.len()];
+    for binding in &tree.bindings {
+        let module = tree.scopes[binding.scope as usize].kind == ScopeKind::Module;
+        if binding.captured && !module {
+            sizes[binding.scope as usize] += 1;
+        }
+    }
+    for (scope, size) in tree.scopes.iter().zip(&sizes) {
+        if *size > 30 {
+            needs[scope.function as usize].insert("more than 30 captured bindings");
+        }
+    }
+    let mut order: Vec<usize> = (0..tree.functions.len()).collect();
+    order.sort_by_key(|f| (tree.functions[*f].from, u32::MAX - tree.functions[*f].to));
+    let mut nodes: Vec<usize> = (1..tree.nodes.len()).collect();
+    nodes.sort_by_key(|node| tree.places[*node]);
+    let mut open: Vec<usize> = Vec::new();
+    let mut next = order.into_iter().peekable();
+    for node in nodes {
+        let place = tree.places[node];
+        while let Some(function) = next.next_if(|f| tree.functions[*f].from <= place) {
+            open.push(function);
+        }
+        while open.len() > 1 && open.last().is_some_and(|f| tree.functions[*f].to <= place) {
+            open.pop();
+        }
+        if let Some(need) = need(tree, tree.nodes[node]) {
+            needs[*open.last().expect("the top level")].insert(need);
+        }
+    }
+    needs
+}
+
+fn needs(paths: &[String]) -> bool {
+    let store = Store::new();
+    let mut files: BTreeMap<&str, u32> = BTreeMap::new();
+    let mut functions: Vec<BTreeSet<&str>> = Vec::new();
+    let mut read = 0;
+    for path in paths {
+        let bytes = std::fs::read(path).expect("a source that can be read");
+        let text = Text::from(&*String::from_utf8_lossy(&bytes));
+        let module = path.ends_with(".mjs");
+        let entry = if module { Entry::Module } else { Entry::Script };
+        let Ok(tree) = parse(&store, text, entry, u32::MAX) else {
+            continue;
+        };
+        read += 1;
+        let of = needs_of(&tree);
+        let all: BTreeSet<&str> = of.iter().flatten().copied().collect();
+        for need in all {
+            *files.entry(need).or_default() += 1;
+        }
+        functions.extend(of);
+    }
+    let all = functions.len();
+    let runs = |built: &BTreeSet<&str>| functions.iter().filter(|f| f.is_subset(built)).count();
+    let mut built = BTreeSet::new();
+    println!(
+        "{read} files, {all} functions; none built: {} run",
+        runs(&built)
+    );
+    println!("need: files, functions, functions that run once it and those above it are built");
+    while built.len() < files.len() {
+        let left = files.keys().filter(|need| !built.contains(*need));
+        let best = left.max_by_key(|need| {
+            let mut with = built.clone();
+            with.insert(**need);
+            let uses = functions.iter().filter(|f| f.contains(*need)).count();
+            (runs(&with), uses)
+        });
+        let best = *best.expect("one is left");
+        built.insert(best);
+        let uses = functions.iter().filter(|f| f.contains(best)).count();
+        println!("{best}: {}, {uses}, {}", files[best], runs(&built));
+    }
+    read > 0
+}
+
 fn reasons(list: &str, units: u32) -> bool {
     let store = Store::new();
     let named = std::fs::read_to_string(list).expect("a list of files");
@@ -207,13 +353,16 @@ fn sources(paths: &[String], units: u32) -> bool {
         let module = path.ends_with(".mjs");
         let entry = if module { Entry::Module } else { Entry::Script };
         let start = Instant::now();
+        let before = CHARGED.load(Ordering::Relaxed);
         match parse(&store, text, entry, units) {
             Ok(tree) => {
                 let took = start.elapsed().as_secs_f64();
+                let work = CHARGED.load(Ordering::Relaxed) - before;
                 println!(
-                    "taken: {path}: {length} units, {} nodes, {} functions, {:.0} MB/s",
+                    "taken: {path}: {length} units, {} nodes, {} functions, {:.2} work a unit, {:.0} MB/s",
                     tree.nodes.len(),
                     tree.functions.len(),
+                    work as f64 / length as f64,
                     length as f64 / took / 1e6
                 );
             }
@@ -240,10 +389,13 @@ fn main() -> ExitCode {
     let show = option("--show", 40) as usize;
     let good = match &arguments[..] {
         [mode, root] if mode == "test262" => test262(Path::new(root), units, show),
+        [mode, paths @ ..] if mode == "needs" => needs(paths),
         [mode, list] if mode == "reasons" => reasons(list, units),
         [mode, paths @ ..] if mode == "sources" => sources(paths, units),
         _ => {
-            eprintln!("syntax test262 <directory> | reasons <list> | sources <file>...");
+            eprintln!(
+                "syntax test262 <directory> | needs <file>... | reasons <list> | sources <file>..."
+            );
             false
         }
     };

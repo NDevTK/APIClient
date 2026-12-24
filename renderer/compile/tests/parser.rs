@@ -2,9 +2,10 @@
 
 use renderer_base::{Text, Work};
 use renderer_compile::lexer::SyntaxError;
-use renderer_compile::parser::{Around, Entry, Parser};
-use renderer_compile::tree::{Declared, Exported, Meaning, Node, Tree};
+use renderer_compile::parser::Parser;
+use renderer_content::source::{Around, Entry};
 use renderer_content::store::{Name, Store};
+use renderer_content::tree::{Declared, Exported, Meaning, Node, Tree};
 use std::sync::Arc;
 
 /// The tree, and in how many steps of the given work it was read.
@@ -16,7 +17,7 @@ fn read(store: &Store, source: &str, entry: Entry, work: u32) -> Result<(Tree, u
     while !parser.step(store, &mut Work::new(work))? {
         steps += 1;
     }
-    Ok((parser.into_tree(), steps))
+    Ok((parser.take_tree(), steps))
 }
 
 fn script(source: &str) -> (Tree, Store) {

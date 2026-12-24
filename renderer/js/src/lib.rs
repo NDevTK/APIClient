@@ -10,6 +10,7 @@ pub mod text;
 pub mod unknown;
 
 use renderer_base::Work;
+use renderer_compile::compiler::{Compiler, Step};
 use renderer_heap::{Heap, Kind, World};
 use std::sync::Arc;
 
@@ -33,7 +34,10 @@ pub fn heap() -> Arc<Heap> {
     ])
 }
 
-/// Runs the world's script to its end, `quantum` instructions at a time, tracing where it asks.
+/// Runs the world's script to its end, `quantum` units of work at a time, tracing where it asks and making the code of
+/// each function that is called for the first time.
+///
+/// Panics where a function needs what the compiler does not build.
 pub fn finish(
     interpreter: &mut interpret::Interpreter<'_>,
     world: &mut World,
@@ -45,7 +49,20 @@ pub fn finish(
         match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
             interpret::Rest::Quantum => {}
             interpret::Rest::Full => world.collect(),
+            interpret::Rest::Missing(code) => make(interpreter.store, code, quantum),
             end => return end,
+        }
+    }
+}
+
+/// Makes the code of a function, which its text was read for.
+pub fn make(store: &store::Store, code: u32, quantum: u32) {
+    let mut compiler = Compiler::function(store, code);
+    loop {
+        match compiler.step(store, &mut Work::new(quantum)) {
+            Step::More => {}
+            Step::Done(_) => return,
+            step => panic!("a function that was read is not compiled: {step:?}"),
         }
     }
 }

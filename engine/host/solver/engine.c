@@ -20427,7 +20427,7 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     JSGCCycleStats st;
 
     if (g_force_layout_shed) {
-        image_decoding_store_shed();
+        image_decoding_store_shed(false);
         engine_shed_layout_jobs(0);
     }
     if (g_ram_limit == 0) return false;
@@ -20452,7 +20452,7 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     }
     if (live > line && line < g_pressure_target) g_pressure_target = line;
     /* What is re-derivable goes first, and needs no collection: a frame and a job's records are the C heap's own blocks. */
-    if (live > g_pressure_target) image_decoding_store_shed();
+    if (live > g_pressure_target) image_decoding_store_shed(true);
     if ((uint64_t)c_alloc_live() > g_pressure_target) engine_shed_layout_jobs(g_pressure_target);
     live = (uint64_t)c_alloc_live();
     if (live <= g_pressure_target) {
@@ -20490,7 +20490,8 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     if (fp > g_ram_fp_mark) g_ram_fp_mark = fp;
     g_pressure_sold += g_reclaim_sales - sales_before;
     if (at_floor) {
-        /* The frontier's floor closes the episode: nothing is left to sell. */
+        /* The frontier's floor closes the episode: nothing is left to sell but the pictures in use. */
+        image_decoding_store_shed(false);
         g_pressure_target = UINT64_MAX;
         g_pressure_last = 0;
     }

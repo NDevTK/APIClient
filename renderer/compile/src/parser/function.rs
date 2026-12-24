@@ -1,12 +1,13 @@
 //! ECMAScript §15 Functions, but for the classes.
 
 use super::goal::{Ends, Goal, Make, Part, Place};
-use super::{Context, Entry, Parser, STRICT_NAME, Step};
+use super::{Context, Parser, STRICT_NAME, Step};
 use crate::lexer::{SyntaxError, Token, Unit, mark};
 use crate::names::Conflict;
-use crate::tree::{Declared, Function, FunctionKind, List, Node, ScopeKind};
 use renderer_base::Work;
+use renderer_content::source::Entry;
 use renderer_content::store::{Name, Store};
+use renderer_content::tree::{Declared, Function, FunctionKind, List, Node, ScopeKind};
 
 /// How a function begins, up to its parameters.
 #[derive(Clone, Copy, Debug)]

@@ -22,6 +22,7 @@ typedef struct Decoding {
     uint32_t         steps, cap;
     uint8_t         *rgba;      /* `out`'s (owned) */
     ImageDecoding    out;       /* once `decoder` is NULL */
+    bool             used;      /* since the last call that drops the unused */
 } Decoding;
 
 /* Chained by content length, which seldom is two images'. An entry is a function of its content, so which flow made it shows in
@@ -119,6 +120,7 @@ static void decoding_rederive(Decoding *d, uint32_t steps)
 /* A step of the path's. */
 static const ImageDecoding *decoding_step(Decoding *d, uint32_t *steps)
 {
+    d->used = true;
     decoding_rederive(d, *steps);
     if (d->steps == *steps) decoding_advance(d);
     decoding_charge(d, (*steps)++);
@@ -142,6 +144,7 @@ const ImageDecoding *image_decoding_of(const uint8_t *bytes, size_t n)
 {
     Decoding *d = decoding_of(bytes, n, IMAGE_DECODE_FIRST_FRAME);
 
+    d->used = true;
     decoding_rederive(d, UINT32_MAX);
     return &d->out;
 }
@@ -163,10 +166,20 @@ ImageHeaderAnswer image_decoding_header_step(const uint8_t *bytes, size_t n, uin
     return sized ? IMAGE_HEADER_SIZED : IMAGE_HEADER_NONE;
 }
 
-void image_decoding_store_shed(void)
+void image_decoding_store_shed(bool unused)
 {
     size_t i;
 
-    for (i = 0; i < DECODING_LISTS; i++)
-        while (g_lists[i] != NULL) decoding_free(&g_lists[i]);
+    for (i = 0; i < DECODING_LISTS; i++) {
+        Decoding **at = &g_lists[i];
+
+        while (*at != NULL) {
+            if (!unused || !(*at)->used) {
+                decoding_free(at);
+                continue;
+            }
+            (*at)->used = false;
+            at = &(*at)->next;
+        }
+    }
 }
