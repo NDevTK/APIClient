@@ -1,0 +1,111 @@
+//! The zone's side of a renderer process (docs/renderer-design.md §12). Nothing here waits for a renderer: what it says comes through
+//! the zone's pump like every other peer's bytes, and a renderer that says what it must not is ended.
+#![forbid(unsafe_code)]
+
+mod conversation;
+
+pub use conversation::{Broken, Conversation};
+
+use apiclient_messages::{Document, ToHost, ToRenderer, frame};
+use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
+use std::ffi::OsStr;
+use std::path::Path;
+use std::time::Duration;
+
+/// What came of a renderer's event.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Event {
+    /// Each names a document that this renderer was given and that was not at rest.
+    Said(ToHost),
+    /// It said what it must not. It is being ended, and nothing more that it says is read.
+    Broke(Broken),
+    Ended(Exit),
+}
+
+pub struct Renderer {
+    peer: Peer,
+    conversation: Conversation,
+    is_broken: bool,
+}
+
+impl Renderer {
+    /// Starts `program`, which is the renderer, with these arguments behind its name.
+    pub fn start(
+        pump: &Pump,
+        program: &Path,
+        args: &[&OsStr],
+        priority: Priority,
+    ) -> Result<Renderer, Refused> {
+        let (ours, theirs) = channel();
+        let args: Vec<_> = [program.as_os_str()]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        let child = Sandboxed::spawn(Spec {
+            role: Role::Engine,
+            program,
+            args: &args,
+            env: &[],
+            read: &[],
+            code: None,
+            channel: theirs,
+            priority,
+        })?;
+        Ok(Renderer {
+            peer: pump.add(child, ours),
+            conversation: Conversation::default(),
+            is_broken: false,
+        })
+    }
+
+    /// The peer's id, by which the pump names it in what it reports.
+    pub fn id(&self) -> u64 {
+        self.peer.id()
+    }
+
+    pub fn say(&mut self, message: &ToRenderer) {
+        self.conversation.say(message);
+        self.peer.send(frame(message));
+    }
+
+    /// Gives a document's bytes, all at once.
+    pub fn body(&mut self, document: Document, bytes: &[u8]) {
+        let mut pieces = bytes.chunks(ToRenderer::BODY).peekable();
+        loop {
+            let bytes = pieces.next().unwrap_or_default();
+            let last = pieces.peek().is_none();
+            self.say(&ToRenderer::Body {
+                document,
+                bytes: apiclient_messages::Bytes::new(bytes).expect("a chunk is no longer"),
+                last,
+            });
+            if last {
+                return;
+            }
+        }
+    }
+
+    /// What this event of its peer says.
+    pub fn hear(&mut self, event: PeerEvent) -> Vec<Event> {
+        let heard = match event {
+            PeerEvent::Ended(exit) => return vec![Event::Ended(exit)],
+            _ if self.is_broken => return Vec::new(),
+            PeerEvent::Bytes(bytes) => self.conversation.hear(&bytes),
+            PeerEvent::Closed => (Vec::new(), self.conversation.closed()),
+        };
+        let (said, broken) = heard;
+        let mut events: Vec<_> = said.into_iter().map(Event::Said).collect();
+        if let Err(broken) = broken {
+            self.is_broken = true;
+            self.peer.end(Duration::ZERO);
+            events.push(Event::Broke(broken));
+        }
+        events
+    }
+
+    /// Lets it end by itself, for as long as the zone lets any process.
+    pub fn end(&self) {
+        self.peer.end(END_GRACE);
+    }
+}
