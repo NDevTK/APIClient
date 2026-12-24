@@ -23,10 +23,11 @@ typedef struct Decoding {
     ImageDecoding    out;       /* once `decoder` is NULL */
 } Decoding;
 
-/* Chained by content length, which seldom is two images'. */
+/* Chained by content length, which seldom is two images'. An entry is a function of its content, so which flow made it shows in
+   nothing but time; a leak would show as one image's pixels under another's bytes. */
 #define DECODING_LISTS 64u
-static Decoding *g_lists[DECODING_LISTS];
-static uint64_t g_last_id;
+STATIC_REGISTRY static Decoding *g_lists[DECODING_LISTS];
+STATIC_REGISTRY static uint64_t g_last_id;
 
 static Decoding *decoding_of(const uint8_t *bytes, size_t n, ImageDecodeGoal goal)
 {
