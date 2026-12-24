@@ -46,6 +46,13 @@ name = "apiclient-compression"
 version = "0.0.0"
 
 [[package]]
+name = "apiclient-images"
+version = "0.0.0"
+dependencies = [
+ "apiclient-compression",
+]
+
+[[package]]
 name = "apiclient-net"
 version = "0.0.0"
 dependencies = [
@@ -87,6 +94,7 @@ name = "apiclient-net-stack-fuzz"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
+ "apiclient-images",
  "apiclient-net",
  "apiclient-net-stack",
  "getrandom",

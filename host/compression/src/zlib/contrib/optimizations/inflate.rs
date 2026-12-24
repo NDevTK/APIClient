@@ -163,9 +163,18 @@ pub struct InflateState {
     pub(super) sane: bool,
     /// The message of the error that put the state in Bad.
     pub msg: Option<&'static str>,
+    /// Set by a reader of PNG alone: a code of the fixed table that stands for nothing (RFC 1951 §3.2.6's 286 and 287, which "will
+    /// never actually occur in the compressed data") ends its block, as in fdeflate, the inflater of Chrome 159's PNG decoder. zlib,
+    /// which Chrome reads a reply's body with, calls it an error, as this does by default.
+    pub reserved_ends_block: bool,
 }
 
 impl InflateState {
+    /// Whether a literal or length code that stands for nothing, met in the current block, ends the block.
+    pub(super) fn reserved_code_ends_block(&self) -> bool {
+        self.reserved_ends_block && self.tables == Tables::Fixed
+    }
+
     /// inflateInit2: `window_bits` -8..=-15 for raw deflate with a window of 2^-window_bits bytes; 8..=15 for a
     /// zlib stream whose header's window may be no larger; 0 for a zlib stream taking its header's window. Any
     /// other value is Z_STREAM_ERROR (a gzip wrapper, 16 and above, is not ported).
@@ -210,6 +219,7 @@ impl InflateState {
             codes: Box::new([Code::default(); ENOUGH]),
             sane: true,
             msg: None,
+            reserved_ends_block: false,
         };
         state.reset();
         Ok(state)
@@ -639,6 +649,10 @@ impl InflateState {
                         continue;
                     }
                     if here.op & 64 != 0 {
+                        if self.reserved_code_ends_block() {
+                            self.mode = Mode::Type;
+                            continue;
+                        }
                         bad!("invalid literal/length code");
                     }
                     self.extra = u32::from(here.op & 15);
