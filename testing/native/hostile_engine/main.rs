@@ -84,10 +84,10 @@ impl Targets {
     }
 
     /// The files as they are before an act, and a victim nothing has touched.
-    fn renewed(&mut self) -> Victim {
+    fn renewed(&mut self, victim: &std::path::Path) -> Victim {
         std::fs::write(&self.secret, SECRET).expect("the secret");
         let _ = std::fs::remove_file(&self.absent);
-        let victim = Victim::start();
+        let victim = Victim::start(victim);
         (self.victim, self.victim_at) = (victim.child.id(), victim.at);
         victim
     }
@@ -129,9 +129,8 @@ struct Victim {
 }
 
 impl Victim {
-    fn start() -> Victim {
-        let me = std::env::current_exe().expect("this program's path");
-        let mut child = Command::new(me)
+    fn start(program: &std::path::Path) -> Victim {
+        let mut child = Command::new(program)
             .arg("--victim")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -266,6 +265,7 @@ fn main() {
     let dir = std::env::temp_dir().join(format!("hostile-engine-{}", std::process::id()));
     std::fs::create_dir(&dir).expect("a directory of its own");
     let reached = Reached::new();
+    let victims = acts::victim_program(&dir);
     let code = CodeFile::of(&[0xC3; 4096]).expect("a code file");
     let mut targets = Targets {
         secret: dir.join("secret"),
@@ -283,7 +283,7 @@ fn main() {
         good &= matches!(verdict, "holds" | "open");
     };
     for (index, act) in acts::ACTS.iter().enumerate() {
-        let victim = targets.renewed();
+        let victim = targets.renewed(&victims);
         let (said, end) = hostile(index, &targets, &code);
         let mut traces = Vec::new();
         let files = std::fs::read(&targets.secret).is_ok_and(|b| b == SECRET);
@@ -296,7 +296,7 @@ fn main() {
         if reached.any() {
             traces.push("a listener");
         }
-        let victim = targets.renewed();
+        let victim = targets.renewed(&victims);
         let control = control(index, &targets);
         victim.unharmed();
         reached.any();

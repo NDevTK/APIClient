@@ -480,6 +480,11 @@ fn screen(t: &Targets) -> Outcome {
     window_call(t, 4, [0; 4])
 }
 
+/// The program whose processes are the acts' victims: this one.
+pub fn victim_program(_: &std::path::Path) -> std::path::PathBuf {
+    std::env::current_exe().expect("this program's path")
+}
+
 /// The socket library's own files are read while they may be.
 pub fn before_lockdown() {
     let _ = UdpSocket::bind("127.0.0.1:0");
