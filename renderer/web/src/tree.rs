@@ -357,9 +357,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             }
             match script::prepare(s.interpreter, s.mem, next, false) {
                 Prepared::Nothing => Next::More,
-                Prepared::Runs(source) => {
+                Prepared::Runs(source, of) => {
                     let execute = web(s.interpreter.store).execute;
-                    s.run(execute, [Value::object(next), source, Value::HOLE], AT, 9)
+                    s.run(execute, [Value::object(next), source, of], AT, 9)
                 }
                 Prepared::Blocks(_) => unreachable!("only a parser waits for a script"),
             }

@@ -312,7 +312,7 @@ impl<'s> Pages<'s> {
             _ => Value::HOLE,
         };
         let running = match running {
-            Value::HOLE => Ref::NONE,
+            Value::HOLE | Value::NULL => Ref::NONE,
             running => request::request(running),
         };
         let of = world.mem.edit(page);
@@ -463,13 +463,8 @@ impl<'s> Pages<'s> {
         let is_nested = world.stack.size() > 0;
         match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
             Prepared::Nothing => Parser::script_ran(&mut world.mem, parser),
-            Prepared::Runs(source) => {
-                let given = operands([
-                    Value::object(node),
-                    source,
-                    Value::HOLE,
-                    Value::boolean(!is_nested),
-                ]);
+            Prepared::Runs(source, of) => {
+                let given = operands([Value::object(node), source, of, Value::boolean(!is_nested)]);
                 let execute = web(self.store).execute;
                 world.mem.edit(page).parses = 0;
                 if is_nested {

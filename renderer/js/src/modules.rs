@@ -454,10 +454,8 @@ impl<'s> Interpreter<'s> {
         Environment::get(mem, self.root_of(mem, function), 0)
     }
 
-    /// §13.3.12.1 Runtime Semantics: Evaluation of `import.meta`, with HTML §8.1.6.7.3 HostGetImportMetaProperties's `url`.
-    ///
-    /// Residual: it has no `resolve`. The diff that gives the page's modules an import map brings it; until then a page that
-    /// asks for it finds no function.
+    /// §13.3.12.1 Runtime Semantics: Evaluation of `import.meta`, with HTML §8.1.6.7.3 HostGetImportMetaProperties's `url`
+    /// and `resolve`.
     pub fn meta(&mut self, mem: &mut Mem, function: Value) -> Value {
         let module = module_of(Environment::get(mem, self.root_of(mem, function), 1));
         let made = mem.get(module).meta;
@@ -468,6 +466,11 @@ impl<'s> Interpreter<'s> {
         let meta = self.new_object(mem, Ref::NONE);
         let url = Key::Name(self.store.name("url"));
         self.define_own(mem, meta, url, script, PLAIN);
+        if let Some(number) = self.store.tables.resolve {
+            let resolve = Value::object(self.native(mem, number, script));
+            let name = Key::Name(self.store.name("resolve"));
+            self.define_own(mem, meta, name, resolve, PLAIN);
+        }
         mem.edit(module).meta = Value::object(meta);
         Value::object(meta)
     }

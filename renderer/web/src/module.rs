@@ -1,12 +1,12 @@
 //! HTML §8.1.4.2 Fetching scripts, of module scripts and what they import, and §8.1.6.7 JavaScript specification host hooks for
 //! modules.
 //!
-//! Residual: import maps, which who runs the page is told of; until they are built a module that names a package by its bare name
-//! does not load. `<link rel=modulepreload>` loads nothing, and a module of CSS or of another type is refused by its type.
+//! Residual: `<link rel=modulepreload>` loads nothing, and a module of CSS or of another type is refused by its type.
 
-use crate::address::{self, Resolved};
+use crate::address;
 use crate::body;
 use crate::headers::Headers;
+use crate::import_map;
 use crate::member::web;
 use crate::request::{self, How, Request, Use, request};
 use crate::script;
@@ -19,10 +19,8 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step, operands};
 use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
-use url::Url;
 
 record! {
     /// §8.1.4.1 "module script".
@@ -101,13 +99,15 @@ fn make(mem: &mut Mem, address: Value) -> Ref<Script> {
     r
 }
 
-/// The script of an address in the module map, which asks for it if nobody did.
+/// The script of an address in the module map, which asks for it if nobody did. `integrity`: what an element says of it; else the
+/// import map does.
 fn load(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     address: Value,
     kind: Kind,
     how: How,
+    integrity: Option<Value>,
 ) -> Ref<Script> {
     let store: &Store = interpreter.store;
     let all = tasks::of(interpreter, mem);
@@ -131,6 +131,7 @@ fn load(
     }
     let r = make(mem, address);
     Map::add(store, mem, map, key, value(r), Value::HOLE);
+    let integrity = integrity.unwrap_or_else(|| import_map::integrity(interpreter, mem, address));
     let request = Request::new(interpreter, mem, address, how);
     let of = mem.edit(request);
     of.set_purpose(match kind {
@@ -139,6 +140,7 @@ fn load(
         Kind::Text => Use::TextModule,
     });
     of.module = value(r);
+    of.integrity = integrity;
     request::ask(interpreter, mem, request);
     r
 }
@@ -200,9 +202,10 @@ pub fn load_for(
     mem: &mut Mem,
     address: Value,
     how: How,
+    integrity: Option<Value>,
     to: Ref<Request>,
 ) {
-    let root = load(interpreter, mem, address, Kind::Script, how);
+    let root = load(interpreter, mem, address, Kind::Script, how, integrity);
     let graph = begin(mem, root, request::value(to));
     if let Some(done) = done(interpreter, mem, graph) {
         deliver(interpreter, mem, graph, done);
@@ -342,31 +345,6 @@ fn import_ends(
     }
 }
 
-/// §8.1.5.2 "resolve a module specifier", without an import map, or the message of its TypeError.
-fn resolve(
-    interpreter: &mut Interpreter<'_>,
-    mem: &mut Mem,
-    base: Value,
-    specifier: Value,
-) -> Result<Value, String> {
-    let store: &Store = interpreter.store;
-    let said = text::whole(store, mem, specifier).to_string();
-    let is_relative = ["/", "./", "../"]
-        .iter()
-        .any(|start| said.starts_with(start));
-    let base = Url::parse(&text::whole(store, mem, base).to_string(), None);
-    let base = base.as_ref().filter(|_| is_relative);
-    match address::resolve_with(interpreter, mem, base, specifier) {
-        Resolved::Is(address) => Ok(address),
-        Resolved::Bad if is_relative => Err(format!(
-            "Failed to resolve module specifier \"{said}\". Invalid relative url or base scheme isn't hierarchical."
-        )),
-        Resolved::Bad => Err(format!(
-            "Failed to resolve module specifier \"{said}\". Relative references must start with either \"/\", \"./\", or \"../\"."
-        )),
-    }
-}
-
 /// "Module type from module request", or the message for one that is not loaded.
 fn kind_of(store: &Store, mem: &Mem, attributes: &[(Value, Value)]) -> Result<Kind, String> {
     let mut kind = Kind::Script;
@@ -400,13 +378,8 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
         }
         0 if Kind::of(s.at(C)) == Kind::Text => s.give(GOT, s.at(B), PARSED),
         0 if Kind::of(s.at(C)) == Kind::Json => {
-            let json = s.interpreter.intrinsic(s.mem, Intrinsic::Json);
-            let name = s.interpreter.store.name("parse");
-            let parse = s
-                .interpreter
-                .get_now(s.mem, json, renderer_js::property::Key::Name(name));
             s.catch_at(THREW);
-            s.call(parse, Value::UNDEFINED, &[s.at(B)], GOT, PARSED)
+            s.run(Machine::ReadJson, [s.at(B)], GOT, PARSED)
         }
         0 => s.read_module(s.at(B), GOT, READ),
         READ => {
@@ -478,10 +451,13 @@ fn imports(
             .collect();
         let kind = kind_of(interpreter.store, mem, &attributes)?;
         let specifier = Value::name(request.specifier.0);
-        all.push((resolve(interpreter, mem, base, specifier)?, kind));
+        let address = import_map::resolve(interpreter, mem, base, specifier);
+        let refused =
+            |why: String| import_map::not_resolved(interpreter.store, mem, specifier, &why);
+        all.push((address.map_err(refused)?, kind));
     }
     for (address, kind) in all {
-        let next = load(interpreter, mem, address, kind, How::FETCH);
+        let next = load(interpreter, mem, address, kind, How::FETCH, None);
         let requests = mem.get(me).requests.push(mem, value(next));
         mem.edit(me).requests = requests;
     }
@@ -507,7 +483,7 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
     let said = text::whole(store, mem, wanted.specifier).to_string();
     let short = |_| format!("Failed to resolve module specifier '{said}'");
     let found = kind.and_then(|kind| {
-        let address = resolve(interpreter, mem, base, wanted.specifier);
+        let address = import_map::resolve(interpreter, mem, base, wanted.specifier);
         Ok((address.map_err(short)?, kind))
     });
     let (address, kind) = match found {
@@ -517,7 +493,7 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
             return Some(Some([wanted.promise, Value::HOLE, error]));
         }
     };
-    let root = load(interpreter, mem, address, kind, How::FETCH);
+    let root = load(interpreter, mem, address, kind, How::FETCH, None);
     let graph = begin(mem, root, wanted.promise);
     let done = done(interpreter, mem, graph);
     Some(done.map(|done| import_ends(interpreter, mem, graph, done)))

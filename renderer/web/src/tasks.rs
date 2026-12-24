@@ -6,6 +6,7 @@
 
 use crate::event;
 use crate::given::Given;
+use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
 use crate::platform;
 use crate::request::Request;
@@ -59,6 +60,8 @@ record! {
         pub requests: List<Value>,
         /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one.
         pub modules: Ref<Map>,
+        /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
+        pub import_map: Ref<ImportMap>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
         pub deferred: List<Value>,
         pub ordered: List<Value>,

@@ -128,6 +128,8 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
                         .to_owned();
                     let is_image = asked.purpose == Use::Image;
                     let answer = match std::fs::read(file(&address)) {
+                        // Who runs the page compares, and no case names the right one.
+                        _ if !sent.integrity.is_empty() => Answer::Failed,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
                         Err(_) if asked.purpose == Use::Fetch => Answer::Reply(Reply {
                             url: sent.address,
@@ -204,6 +206,11 @@ fn addresses_are_resolved_as_in_chrome() {
 #[test]
 fn entries_are_told_as_in_chrome() {
     check("timeline");
+}
+
+#[test]
+fn an_import_map_says_what_a_specifier_names() {
+    check("import-map");
 }
 
 #[test]

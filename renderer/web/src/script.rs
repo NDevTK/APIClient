@@ -27,8 +27,8 @@ use renderer_js::text;
 pub enum Prepared {
     /// Nothing runs now.
     Nothing,
-    /// The text of an inline script, which runs at once.
-    Runs(Value),
+    /// The text of an inline script or import map, which runs at once, and the third operand of `execute`.
+    Runs(Value, Value),
     /// The parser waits for this script.
     Blocks(Ref<Request>),
 }
@@ -110,7 +110,7 @@ pub fn changed(
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
             let prepared = prepare(interpreter, mem, r, false);
             debug_assert!(
-                !matches!(prepared, Prepared::Runs(_) | Prepared::Blocks(_)),
+                !matches!(prepared, Prepared::Runs(..) | Prepared::Blocks(_)),
                 "a script with an address is no inline one"
             );
         } else if name == QName::plain(Name::ASYNC) {
@@ -121,8 +121,7 @@ pub fn changed(
 
 /// "Prepare the script element", which is connected. `by_parser`: its parser document is not null.
 ///
-/// Residual: an import map is passed over, and who runs the page is told so; speculation rules, which only say what may be loaded
-/// ahead, are passed over with it. CSP §4.2.3 "should element's inline behavior be blocked" comes with the policies of a document.
+/// Residual: speculation rules, which only say what may be loaded ahead, are passed over. CSP §4.2.3 "should element's inline behavior be blocked" comes with the policies of a document.
 pub fn prepare(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -181,10 +180,15 @@ pub fn prepare(
         return Prepared::Nothing;
     }
     let is_module = kind == "module";
-    if !is_classic && !is_module {
-        if kind == "importmap" {
-            thread(interpreter).missed.push("an import map");
+    if kind == "importmap" {
+        // One from outside is not built by anybody: the standard fires `error` for it.
+        if src.is_some() {
+            fail(interpreter, mem, r);
+            return Prepared::Nothing;
         }
+        return Prepared::Runs(source, Value::NULL);
+    }
+    if !is_classic && !is_module {
         return Prepared::Nothing;
     }
     if is_classic && let (Some(event), Some(for_)) = (event, for_) {
@@ -208,7 +212,7 @@ pub fn prepare(
             module::load_text(interpreter, mem, source, request);
             return Prepared::Nothing;
         }
-        return Prepared::Runs(source);
+        return Prepared::Runs(source, Value::HOLE);
     };
     if text::len(store, mem, src) == 0 {
         fail(interpreter, mem, r);
@@ -241,7 +245,8 @@ fn load_module(
     let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
     let how = How::of_element(Some(crossorigin.as_deref().unwrap_or("")));
     let request = stands_for(interpreter, mem, purpose, element, address, how);
-    module::load_for(interpreter, mem, address, how, request);
+    let integrity = attribute_of(interpreter, mem, element, "integrity");
+    module::load_for(interpreter, mem, address, how, integrity, request);
 }
 
 /// A request that is not sent, for a module script to wait among the others: its answer is what became of the graph. An inline one
@@ -476,7 +481,7 @@ pub fn loaded(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// "Execute the script element" in `A`: `B` is its text, or null where it could not be had, and `C` the request of a script from
-/// outside, or a hole. `D`: no script waits below, so the jobs run while this one is still the current script.
+/// outside, null for an import map, or a hole. `D`: no script waits below, so the jobs run while this one is still the current script.
 pub fn execute(s: &mut Step<'_, '_>) -> Next {
     /// Where the walk to the root is; then the number of the script's code, and what running it gave.
     const GOT: usize = OWN;
@@ -490,8 +495,9 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
     const ENDED: i32 = 6;
     let all = tasks::of(s.interpreter, s.mem);
     let is_module = module::parts(s.mem, s.at(B)).is_some();
+    let is_map = s.at(C) == Value::NULL;
     let address = match s.at(C) {
-        Value::HOLE => Value::HOLE,
+        Value::HOLE | Value::NULL => Value::HOLE,
         me => s.mem.get(request(me)).address,
     };
     let is_outside = address != Value::HOLE;
@@ -515,7 +521,7 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             for _ in 0..PIECE {
                 let Some(above) = s.mem.get(at).parent().some() else {
                     let is_hidden = s.mem.get(at).is(Class::ShadowRoot);
-                    let is_told = !is_hidden && !is_module;
+                    let is_told = !is_hidden && !is_module && !is_map;
                     let script = if is_told { s.at(A) } else { Value::NULL };
                     let of = s.mem.edit(all);
                     of.script = script;
@@ -524,6 +530,10 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
                     if is_module {
                         s.catch_at(THREW);
                         return s.run(web(s.interpreter.store).run_module, [source], GOT, RAN);
+                    }
+                    if is_map {
+                        s.catch_at(THREW);
+                        return s.run(web(s.interpreter.store).import_map, [source], GOT, RAN);
                     }
                     return s.read_script(source, GOT, READ);
                 };
@@ -571,7 +581,7 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).fire, given, GOT, ENDED)
         }
         _ => {
-            if s.at(C) != Value::HOLE {
+            if s.at(C) != Value::HOLE && !is_map {
                 let purpose = s.mem.get(request(s.at(C))).purpose();
                 let counts = matches!(purpose, Use::Async | Use::Ordered);
                 s.mem.edit(all).scripts -= u32::from(counts);

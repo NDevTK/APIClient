@@ -151,6 +151,7 @@ pub struct Web {
     /// Those of `module`, and the native that reports a rejection.
     pub arrived: Machine,
     pub run_module: Machine,
+    pub import_map: Machine,
     pub rejects: u32,
     /// `history::traverse`.
     pub traverse: Machine,
@@ -611,6 +612,7 @@ pub fn tables() -> Tables {
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
+    let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
     let traverse = machine(&mut tables, "traverse", 2, crate::history::traverse);
@@ -653,6 +655,14 @@ pub fn tables() -> Tables {
     crate::ambient::console(&mut tables);
     crate::css::namespace(&mut tables);
     tables.global = (Class::Platform, prototype_home(Home::Window));
+    let resolve = Native::of(
+        0,
+        "resolve",
+        1,
+        Run::Steps(0, crate::import_map::meta_resolve),
+    );
+    tables.resolve = Some(tables.natives.len() as u32);
+    tables.natives.push(resolve.role(Role::Later));
     tables.exotic = Exotic {
         own: |interpreter, mem, r, key| {
             named::own(interpreter, mem, r, key)
@@ -701,6 +711,7 @@ pub fn tables() -> Tables {
         observe,
         arrived,
         run_module,
+        import_map,
         rejects,
         traverse,
         forward,

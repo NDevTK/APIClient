@@ -23,6 +23,7 @@ pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
+pub mod import_map;
 pub mod markup;
 pub mod media;
 pub mod member;
@@ -68,6 +69,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<request::Request>(),
     Kind::of::<module::Script>(),
     Kind::of::<module::Graph>(),
+    Kind::of::<import_map::ImportMap>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<body::Response>(),
     Kind::of::<history::Past>(),

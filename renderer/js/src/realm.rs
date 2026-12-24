@@ -353,7 +353,7 @@ impl Interpreter<'_> {
         let home = home.expect("a home is made before its functions");
         let key = Key::of(self.store, name);
         match native.role {
-            Role::Loose => {}
+            Role::Loose | Role::Later => {}
             Role::Method => self.define_own(mem, home, key, Value::object(r), HIDDEN),
             Role::Fixed(attributes) => {
                 self.define_own(mem, home, key, Value::object(r), attributes)

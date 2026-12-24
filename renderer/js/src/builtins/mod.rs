@@ -67,8 +67,10 @@ pub enum Role {
     Factory(Home),
     /// One that is no property of its home.
     Abstract(Option<Home>),
-    /// Nobody's property.
+    /// Nobody's property, and with an empty name.
     Loose,
+    /// The property of an object that is made later.
+    Later,
 }
 
 /// The number of an object that a realm makes for itself: an `Intrinsic`, and from [`crate::realm::HOMES`] on those of the
@@ -254,6 +256,8 @@ pub struct Tables {
     /// The names of an object's property %Symbol.unscopables%.
     pub unscopables: Vec<(Home, Vec<&'static str>)>,
     pub exotic: Exotic,
+    /// The number of the function that a module's `import.meta` has as `resolve`, made with what its text was loaded as.
+    pub resolve: Option<u32>,
     /// What the crate that added to the tables keeps beside them.
     pub more: Box<dyn Any + Send + Sync>,
     /// What each interpreter keeps for that crate: the scratch of its machines, and nothing of any world.
@@ -323,6 +327,7 @@ impl Tables {
                 writes: |_, _, _, _| None,
                 deletes: |_, _, _, _| false,
             },
+            resolve: None,
             more: Box::new(()),
             thread: |_| Box::new(()),
         }
