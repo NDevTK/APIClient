@@ -26,8 +26,7 @@
  * AND AN EXAMPLELESS CONCOLIC IS A STATED ABSENCE AND NEVER A ZERO. Where the unknown carries no example the
  * dump writes its DISPLAY SHAPE as a JSON string (`concolic_shape_c`), which is a POSITIVE statement that the
  * producer had no value and says which source it was waiting on. A consumer that tests for a Number therefore
- * sorts it into its own column with a reason, which is the property testing/render_diff.js's comparator is
- * built on; writing `0`, or `null`, or omitting the member, are the three spellings that would make a value
+ * sorts it into its own column with a reason; writing `0`, or `null`, or omitting the member, are the three spellings that would make a value
  * nobody produced indistinguishable from one that was measured.
  *
  * WHY IT IS IN `solver/`. What it knows that a JSON writer does not is the concolic triple, which is this
