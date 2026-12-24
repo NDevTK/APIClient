@@ -3021,6 +3021,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/rootcontainer.h"
 #include "fixture/percentpeer.h"
 #include "fixture/setshell.h"
+#include "fixture/untilfound.h"
 #include "fixture/scrollroot.h"
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
@@ -4029,6 +4030,7 @@ TF_DOCS[] = {
     { "rootcontainer", HTML_ROOTCONTAINER },
     { "percentpeer", HTML_PERCENTPEER },
     { "setshell", HTML_SETSHELL },
+    { "untilfound", HTML_UNTILFOUND },
     { "scrollroot", HTML_SCROLLROOT },
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
