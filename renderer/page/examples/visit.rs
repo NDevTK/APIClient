@@ -65,7 +65,7 @@ fn main() {
                 None
             }
             Rest::Script(rest) => panic!("a page without questions rests at {rest:?}"),
-            Rest::Write { .. } | Rest::Fired(_) => None,
+            Rest::Write { .. } | Rest::Goes { .. } | Rest::Fired(_) => None,
             Rest::Ask(asked) => {
                 let address = pages.sent(&world, asked).address;
                 let answer = match files.iter().find(|file| file.0 == address) {

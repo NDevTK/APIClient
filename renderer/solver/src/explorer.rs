@@ -459,7 +459,7 @@ impl<'s> Explorer<'s> {
                     let path = Pages::path(&self.world);
                     self.world.mem.edit(path).answer(answer);
                 }
-                Rest::Write { .. } | Rest::Fired(_) | Rest::Missed(_) => {}
+                Rest::Write { .. } | Rest::Goes { .. } | Rest::Fired(_) | Rest::Missed(_) => {}
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
                         break false;
@@ -604,6 +604,9 @@ impl<'s> Explorer<'s> {
                     self.read(&mut here, source, example);
                 }
                 Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
+                // Residual: no attack is sought through an address yet. The diff that does makes `member` its sink; until then a page
+                // whose link leads where its address says has no finding.
+                Rest::Goes { .. } => {}
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
                         self.assumes(&mut here);

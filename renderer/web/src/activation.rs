@@ -70,9 +70,6 @@ pub fn is_click(store: &Store, mem: &Mem, r: Ref<renderer_js::object::Object>) -
 ///
 /// Residual: `ping`, whose addresses are told of the click, and an address that is none, for which Chrome 159 leaves the page.
 pub fn activate(s: &mut Step<'_, '_>) -> Next {
-    if s.stage() != 0 {
-        return Next::Return(Value::UNDEFINED);
-    }
     let store: &Store = s.interpreter.store;
     let (this, event) = (s.object(A), s.object(B));
     let member = |name| event::member(s.mem, event, Home::MouseEvent, name);
@@ -96,6 +93,9 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
         let missed = &mut thread(s.interpreter).missed;
         missed.push("a navigation of another window");
         return Next::Return(Value::UNDEFINED);
+    }
+    if s.stage() == 0 && text::has_parts(store, s.mem, href) {
+        return history::tell_host(s, "href", href, OWN, 1);
     }
     let Resolved::Is(to) = address::resolve(s.interpreter, s.mem, document, href) else {
         return Next::Return(Value::UNDEFINED);

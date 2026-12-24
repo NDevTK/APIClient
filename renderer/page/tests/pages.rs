@@ -222,3 +222,61 @@ fn a_request_says_what_of_its_address_is_unknown() {
         ["an address that an unknown changes the form of"; 2]
     );
 }
+
+/// An address that holds something unknown is shown to a driver that asks, as the page gave it, and a javascript: address runs.
+#[test]
+fn a_navigation_says_what_of_its_address_is_unknown() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.asks_writes = true;
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    let sources = [
+        ("location.href", "http://a.example/p"),
+        ("window.name", "print(1)"),
+    ];
+    pages.open(&mut world, &sources);
+    let markup = r#"<body><script>var a = document.createElement("a"); a.setAttribute("href", "javascript:" + name); a.click(); print("goes on");
+        location = "known"; location = " javascript:" + name; location.replace("/r?" + name); location.search = name; location.pathname = "known";</script>"#;
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut told = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Goes { member, text } => {
+                assert!(text::has_parts(&store, &world.mem, text));
+                let text = text::whole(&store, &world.mem, text);
+                told.push(format!("{} {text}", store.text(member)));
+            }
+            Rest::Ask(of) => {
+                let address = world.mem.get(of.request).address;
+                told.push(format!("asks {}", text::whole(&store, &world.mem, address)));
+                pages.answer(&mut world, of.id, Answer::Failed);
+            }
+            Rest::Missed(_) | Rest::Waits { .. } => {}
+            Rest::Done => break,
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => panic!("{rest:?}"),
+        }
+    }
+    assert_eq!(pages.interpreter.printed, ["goes on", "1", "1"]);
+    assert_eq!(
+        told,
+        [
+            "href javascript:print(1)",
+            "location  javascript:print(1)",
+            "asks http://a.example/known",
+            "location /r?print(1)",
+            "location http://a.example/p?print(1)",
+            "asks http://a.example/r?print(1)",
+            "asks http://a.example/p?print(1)",
+            "asks http://a.example/known",
+        ]
+    );
+}

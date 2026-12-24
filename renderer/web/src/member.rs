@@ -621,7 +621,7 @@ pub fn tables() -> Tables {
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
     let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
-    let activate = machine(&mut tables, "activate", 0, crate::activation::activate);
+    let activate = machine(&mut tables, "activate", 1, crate::activation::activate);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);

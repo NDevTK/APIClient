@@ -91,7 +91,7 @@ pub const MEMBERS: &[Built] = &[
             let window = window(call.interpreter, call.mem);
             Ok(call.mem.get(window).location)
         }),
-        sets: Some(Act::Steps(0, |s| history::go(s, false))),
+        sets: Some(Act::Steps(1, |s| history::go(s, false))),
     },
     Built {
         name: "name",

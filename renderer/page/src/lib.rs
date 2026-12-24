@@ -21,7 +21,7 @@ use renderer_web::request::{self, Request};
 pub use renderer_web::request::{Filter, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
 use renderer_web::tasks::{self, Ready};
-use renderer_web::{body, javascript, markup, window};
+use renderer_web::{body, history, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -120,6 +120,13 @@ pub enum Rest {
         parser: Ref<Parser>,
         text: Value,
     },
+    /// A script or a click takes the page to an address that holds something unknown, for a driver that asked with
+    /// [`Pages::asks_writes`]: the text as the page gave it, before it is parsed, and the member that did: `location` for that and
+    /// what a Location has, whose setters of a part give the whole address, and `href` for a link.
+    Goes {
+        member: Name,
+        text: Value,
+    },
     /// The program that an attack brings called `fired` with this.
     Fired(Value),
     /// The page came to something that is not built, and goes on without it.
@@ -153,7 +160,7 @@ pub enum Answer {
 pub struct Pages<'s> {
     pub store: &'s Store,
     pub interpreter: Interpreter<'s>,
-    /// Whether a page rests at each write.
+    /// Whether a page rests at each write, and at each navigation to an address that holds something unknown.
     pub asks_writes: bool,
     /// Whether the text of an exception that nobody caught or canceled is printed.
     pub prints_errors: bool,
@@ -590,6 +597,10 @@ impl<'s> Pages<'s> {
             }
             interpret::Rest::Host { call, value, .. } => {
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if let Some(text) = history::asked(&world.mem, value) {
+                    let member = call;
+                    return self.asks_writes.then_some(Rest::Goes { member, text });
+                }
                 if let Some((parser, text)) = markup::asked(&world.mem, value) {
                     let sink = call;
                     return self

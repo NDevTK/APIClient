@@ -48,7 +48,11 @@ pub fn html<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Html {
 /// member's name and this value, and none for anything else that a host is asked.
 pub fn asked(mem: &Mem, value: Value) -> Option<(Ref<Parser>, Value)> {
     let row = value.as_handle::<{ tag::STATE }, Row>()?;
-    let of = |at| mem.get(row).cells.get(mem, at).expect("two values");
+    let cells = mem.get(row).cells;
+    if cells.len() != 2 {
+        return None;
+    }
+    let of = |at| cells.get(mem, at).expect("two values");
     let parser = of(0).as_handle::<{ tag::STATE }, Parser>();
     Some((parser.expect("a parser"), of(1)))
 }
