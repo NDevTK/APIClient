@@ -69,6 +69,7 @@
 #include "browser/core/dom/abort.h"
 #include "browser/core/dom/observable.h"
 #include "browser/core/html/unhandled_rejection.h"
+#include "browser/core/loader/http_refresh.h"
 #include "browser/core/dom/document.h"
 #include "browser/core/dom/element.h"
 #include "browser/core/geometry/dom_rect.h"
@@ -890,6 +891,7 @@ static void qjs_init_install(QjsPendingDocument *p)
         navigation_timing_create(g_ctx, url, &p->response_headers, p->body_n);
         /* …and HTML §7.7's input from the same response. */
         document_state_x_frame_options(g_ctx, np->x_frame_options, np->n_x_frame_options);
+        http_refresh_response(g_ctx, &p->response_headers);
         document_state_referrer(g_ctx, strcmp(p->referrer, "-") ? p->referrer : NULL);
         /* The person's world states its top-level traversable's document, which the oracle's Chrome half observes,
            before any timeline builds its tree (solver/observed_world.h). */
@@ -1138,6 +1140,7 @@ static void qjs_join_install(QjsPendingDocument *p)
         document_set_encoding(cctx, joined_encoding);
         navigation_timing_create(cctx, url, &p->response_headers, p->body_n);
         document_state_x_frame_options(cctx, np->x_frame_options, np->n_x_frame_options);
+        http_refresh_response(cctx, &p->response_headers);
         document_state_referrer(cctx, strcmp(p->referrer, "-") ? p->referrer : NULL);
         /* HTML §7.5's parser over the Document that now has its realm, encoding and navigable, opened on the
            baseline for every timeline, as the root's is (qjs_init_install). The decode lives as long as the agent,

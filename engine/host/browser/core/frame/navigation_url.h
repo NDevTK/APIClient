@@ -3,8 +3,11 @@
  * SVG 2 §16.2's `a` among them (§4.6.5), a form's action and a button's formaction (§4.10.22.3), and an iframe's or a frame's
  * src (§4.8.5, §16.3.3). A `javascript:` URL runs its program (§7.4.2.3.2), so the value is the solver's URL sink here, and an
  * element that navigates without it is one no finding names.
- * The navigations that run no `javascript:` URL are not among them: a declarative refresh (§4.2.5.3), Navigation's navigate
- * (§7.2.6.8, a NotSupportedError), and an object or embed, which Chrome 159 loads none in. */
+ * The navigations that run no `javascript:` URL are not among them: a declarative refresh (§4.2.5.3, core/loader/http_refresh.h),
+ * Navigation's navigate (§7.2.6.8, a NotSupportedError), and an `object` or `embed`: Chrome 159.0.8154.112 loads a page in
+ * either, and runs no `javascript:` URL there, in the markup or set later.
+ * Named residual. Not covered: the page an `object` or `embed` shows, which is no navigable here. Next diff builds: HTML
+ * §4.8.6 and §4.8.7's content navigables. Absence shows as: `frames.length` 0 beside an `<object data=page.html>`. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FRAME_NAVIGATION_URL_H
 #define ENGINE_HOST_BROWSER_CORE_FRAME_NAVIGATION_URL_H
 

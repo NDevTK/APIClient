@@ -44,6 +44,7 @@
 #include "core/frame/navigation_request.h"
 #include "core/frame/navigation_sandboxing.h"
 #include "core/loader/document_load_decode.h"
+#include "core/loader/http_refresh.h"
 #include "core/loader/document_load_type.h"
 #include "core/loader/document_load.h"
 #include "core/loader/document_parse_task.h"
@@ -759,6 +760,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     navigation_timing_create(cctx, url, body ? response_headers : NULL, body_len);
     xfo = response_headers ? header_list_get_decode_split(response_headers, "x-frame-options", &n_xfo) : NULL;
     document_state_x_frame_options(cctx, xfo, n_xfo);
+    http_refresh_response(cctx, response_headers);
     header_values_free(xfo, n_xfo);
     CHECK(RealmList_grow(&g_realms, (size_t)g_realms_n + 1), "navigable: OOM recording a child realm");
     *RealmList_at(&g_realms, (size_t)g_realms_n++) = cctx;
@@ -1828,7 +1830,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        reload's outgoing document is aborted instead by §7.5.10 step 2 when §7.4.6.1 unloads it. Step 24.9's
        fetch runs in parallel, so the outgoing document's other tasks run until the response's task. */
     {
-        int ar = document_abort_and_descendants_run(ctx, proxy, &s->abort, cb_result, out_cb, out_argc);
+        int ar = document_abort_and_descendants_run(ctx, proxy, &s->abort, /*stopping*/ false, cb_result, out_cb, out_argc);
 
         if (ar > 0) return ar;
         if (ar < 0) return JS_STEP_ABRUPT;

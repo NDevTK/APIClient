@@ -68,6 +68,7 @@
 #include "core/html/image_input_type.h"
 #include "core/html/html_link.h"
 #include "core/html/html_meta_default_style.h"
+#include "core/loader/http_refresh.h"
 #include "core/html/html_option.h"
 #include "core/html/html_details.h"
 #include "core/html/input_checkedness.h"
@@ -1960,6 +1961,7 @@ void element_insertion_steps(lxb_dom_node_t *n)
         /* HTML §4.2.5.1 "Standard metadata names", `referrer`. */
         document_meta_referrer_changed(el);
         html_meta_default_style_changed(el);   /* HTML §4.2.5.3 "Pragma directives" */
+        http_refresh_meta_changed(el);
         /* HTML §4.8.2 "The source element": a media element with no src starts resource selection. */
         media_element_source_inserted(ctx, el);
         /* HTML §4.8.3 "The img element": a relevant mutation (§4.8.4.3.2 "Reacting to DOM mutations"). */
@@ -2561,6 +2563,7 @@ static void element_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const ch
     if (!(ns && *ns) && local && (!strcmp(local, "http-equiv") || !strcmp(local, "content"))) {
         document_meta_csp_process(el);
         html_meta_default_style_changed(el);
+        http_refresh_meta_changed(el);
     }
     html_style_element_attr_changed(el, ns, local);
     style_attribute_changed(rctx, el, ns, local, old_val, old_len, val, val_len);
