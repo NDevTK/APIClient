@@ -61,7 +61,7 @@ impl Transfer {
         -0.0,
         12.92,
         0.003_130_805,
-        -0.054_969_79,
+        -0.054_969_788,
         -0.0,
     );
 
@@ -310,13 +310,13 @@ pub fn log2f(x: f32) -> f32 {
     let bits = x.to_bits() as i32;
     let e = bits as f32 * (1.0 / (1 << 23) as f32);
     let m = f32::from_bits((bits & 0x007f_ffff | 0x3f00_0000) as u32);
-    e - 124.225_51 - 1.498_030_3 * m - 1.725_88 / (0.352_088_7 + m)
+    e - 124.225_52 - 1.498_030_3 * m - 1.725_88 / (0.352_088_72 + m)
 }
 
 pub fn exp2f(x: f32) -> f32 {
     let fract = x - x.floor();
     let bits = (1 << 23) as f32
-        * (x + 121.274_06 - 1.490_129_1 * fract + 27.728_024 / (4.842_525_5 - fract));
+        * (x + 121.274_055 - 1.490_129_1 * fract + 27.728_024 / (4.842_525_5 - fract));
     f32::from_bits(bits.clamp(0.0, f32::INFINITY.to_bits() as f32) as i32 as u32)
 }
 
