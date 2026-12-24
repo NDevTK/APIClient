@@ -115,6 +115,7 @@ version = "0.0.0"
 dependencies = [
  "apiclient-check",
  "apiclient-fonts",
+ "apiclient-images",
  "apiclient-sandbox",
  "sha2 0.10.9",
  "wasmtime",
@@ -160,6 +161,13 @@ name = "apiclient-images"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
+]
+
+[[package]]
+name = "apiclient-images-native"
+version = "0.0.0"
+dependencies = [
+ "apiclient-images",
 ]
 
 [[package]]

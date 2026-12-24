@@ -10,6 +10,7 @@ build = "../build_revision.rs"
 [dependencies]
 apiclient-check.workspace = true
 apiclient-fonts.workspace = true
+apiclient-images.workspace = true
 apiclient-sandbox.workspace = true
 wasmtime.workspace = true
 sha2.workspace = true

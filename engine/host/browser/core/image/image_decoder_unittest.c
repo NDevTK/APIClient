@@ -1,4 +1,4 @@
-#include "core/image/image_decoder.h"
+#include "core/image/image_decoding_store.h"
 
 #include "check.h"
 #include "fixture/image_decode_vectors.h"
@@ -10,12 +10,13 @@
  * each held to what Chrome 155 answered for it: whether its header decodes (`load` or `error`), its natural size
  * (density-corrected and drawn in its EXIF orientation, as `naturalWidth` reads it), and the digest of its
  * pixels as a canvas reads them back, which draws the frame in that orientation. The header is decoded through
- * image_decoder_header_step, as a reply's delivery decodes it, and the frame through image_decoder_step. */
+ * image_decoding_header_step, as a reply's delivery decodes it, and the frame through image_decoder_step. */
 static void imgdec_row(const ImageDecodeVector *v)
 {
     uint32_t w = 0, h = 0, fw = 0, fh = 0, x, y, sx, sy;
-    ImageDecoder *d = NULL;
-    size_t revealed = 0;
+    ImageDecoder *d;
+    uint32_t steps = 0;
+    size_t work;
     ImageHeader hdr;
     ImageHeaderAnswer answer;
     bool have;
@@ -25,9 +26,8 @@ static void imgdec_row(const ImageDecodeVector *v)
     char hex[65];
     SecureHash sh;
 
-    do answer = image_decoder_header_step(&d, v->bytes, v->n, &revealed, &hdr);
+    do answer = image_decoding_header_step(v->bytes, v->n, &steps, &hdr);
     while (answer == IMAGE_HEADER_RESTS);
-    CHECKF(d == NULL, "@IMGDEC %s: an ended header decode left its cache behind", v->name);
     have = answer == IMAGE_HEADER_SIZED;
     if (have) image_header_size_with_config(&hdr, true, true, &w, &h);
     CHECKF(have == v->load && (!have || (w == v->width && h == v->height)),
@@ -35,7 +35,7 @@ static void imgdec_row(const ImageDecodeVector *v)
            have ? "load" : "error", w, h, v->load ? "load" : "error", v->width, v->height);
     if (v->rgba_sha256 == NULL) return;
     d = image_decoder_new(v->bytes, v->n, IMAGE_DECODE_FIRST_FRAME);
-    do st = image_decoder_step(d); while (st == IMAGE_DECODE_MORE);
+    do st = image_decoder_step(d, &work); while (st == IMAGE_DECODE_MORE);
     rgba = image_decoder_take_rgba(d, &n);
     CHECKF(rgba != NULL && image_decoder_size(d, &fw, &fh) && fw == hdr.width && fh == hdr.height &&
                n == (size_t)fw * fh * 4 && image_decoder_orientation(d) == hdr.orientation,
