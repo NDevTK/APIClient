@@ -1,12 +1,20 @@
 //! Pages that run to their end: the order of the parser and the scripts, and what a script writes.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
+use ahem::Ahem;
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_page::{Answer, Leaves, Pages, Rest, Visit};
+use renderer_layout::lines::{Metrics, There};
+use renderer_layout::style::TextStyle;
+use renderer_page::{Answer, Faces, Leaves, Pages, Rest, Visit};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
@@ -189,7 +197,9 @@ fn a_request_says_what_of_its_address_is_unknown() {
         ("location.hash", "#b%20c"),
     ];
     pages.open(&mut world, &Visit::of(&sources));
-    let markup = r#"<img src="../r?known"><script>var i = document.createElement("img"); i.src = "r?" + location.hash; i = document.createElement("img"); i.src = "./r?" + location.hash; print(i.src);</script>"#;
+    let markup = r#"<img src="../r?known"><script>var i = document.createElement("img"); i.src = "r?" + location.hash; i = document.createElement("img"); i.src = "./r?" + location.hash; print(i.src);
+
+        import("/m?" + location.hash); import(new String("/m?" + location.hash)); import(location.hash).catch(e => print(e.message));</script>"#;
     let parser = Pages::parser(&world);
     let markup = Value::name(store.name(markup).0);
     Parser::feed(&mut world.mem, parser, markup);
@@ -218,8 +228,11 @@ fn a_request_says_what_of_its_address_is_unknown() {
     let known = ("http://a.example/r?known".to_owned(), false);
     let part = ("http://a.example/p/r?#b%20c".to_owned(), true);
     let changed = ("http://a.example/p/r?#b%20c".to_owned(), false);
-    assert_eq!(asked, [known, part, changed]);
-    assert_eq!(pages.interpreter.printed, ["http://a.example/p/r?#b%20c"]);
+    let module = ("http://a.example/m?#b%20c".to_owned(), true);
+    assert_eq!(asked, [known, part, changed, module]);
+    let refused = "Failed to resolve module specifier '#b%20c'";
+    let printed = ["http://a.example/p/r?#b%20c", refused];
+    assert_eq!(pages.interpreter.printed, printed);
     assert_eq!(
         missed,
         ["an address that an unknown changes the form of"; 2]
@@ -330,4 +343,179 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
         "http://e.example /act?",
     ];
     assert_eq!(told, expected);
+}
+
+/// A script that comes to what is not built rests by its name, and the page is none the worse for it.
+#[test]
+fn an_unknown_that_has_no_example_is_named_where_a_text_is_taken() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let markup = "<script>document.createElement(unknown('tag'))</script>";
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    let rest = loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => break rest,
+        }
+    };
+    let expected = "Web IDL: an unknown without an example as a text";
+    assert!(
+        matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what == expected),
+        "{rest:?}"
+    );
+}
+
+/// What is unknown stays so on its way through bytes: an encoder, a stream, and a decoder.
+#[test]
+fn bytes_say_what_of_them_is_unknown() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.asks_writes = true;
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    let sources = [
+        ("location.href", "http://a.example/p"),
+        ("window.name", "held"),
+    ];
+    pages.open(&mut world, &Visit::of(&sources));
+    let markup = r#"<script>(async () => {
+        const text = "/x?" + name, decode = bytes => new TextDecoder().decode(bytes);
+        location = decode(new TextEncoder().encode(text));
+        location = decode((await new Response(text).body.getReader().read()).value);
+        location = await new Response(new Blob([text]).stream()).text();
+        location = decode(await new Response(new Uint8Array(await new Response(text).arrayBuffer())).bytes());
+        const reader = new Blob([text]).stream().pipeThrough(new TextDecoderStream()).getReader();
+        location = (await reader.read()).value;
+        const bytes = new TextEncoder().encode(text); bytes[0] = 47; location = decode(bytes);
+    })();</script>"#;
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut told = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Goes { text, .. } => {
+                let len = text::len(&store, &world.mem, text);
+                let runs = text::runs(&store, &world.mem, text, 0, len);
+                let text = text::whole(&store, &world.mem, text).to_string();
+                told.push(format!("{text} from {}", runs[0].at));
+            }
+            Rest::Leaves(Leaves::To(of)) => {
+                let address = world.mem.get(of.request).address;
+                if !text::has_parts(&store, &world.mem, address) {
+                    told.push("nothing".to_owned());
+                }
+            }
+            Rest::Waits { .. } => {}
+            Rest::Done => break,
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => panic!("{rest:?}"),
+        }
+    }
+    assert_eq!(pages.threw(), [""; 0]);
+    let mut expected = vec!["/x?held from 3"; 5];
+    // Who writes one byte has bytes of its own.
+    expected.push("nothing");
+    assert_eq!(told, expected);
+}
+
+/// Faces that nobody has at first.
+struct Late {
+    is_there: Arc<AtomicBool>,
+    ahem: Ahem,
+}
+
+impl Faces for Late {
+    fn there(&mut self, _: &TextStyle, _: &[u16]) -> There {
+        match self.is_there.load(Ordering::Relaxed) {
+            true => There::Yes,
+            false => There::Comes,
+        }
+    }
+
+    fn metrics(&mut self, style: &TextStyle) -> Metrics {
+        assert!(
+            self.is_there.load(Ordering::Relaxed),
+            "measured before it came"
+        );
+        self.ahem.metrics(style)
+    }
+
+    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
+        assert!(
+            self.is_there.load(Ordering::Relaxed),
+            "measured before it came"
+        );
+        self.ahem.advances(style, units, to);
+    }
+}
+
+/// What a page prints that is given its faces once it has rested for them, and how it ends.
+fn measured(
+    markup: &str,
+    faces: Option<Box<dyn Faces + Send>>,
+    comes: &AtomicBool,
+) -> (Vec<String>, u32, Rest) {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    if let Some(faces) = faces {
+        pages.measures_with(faces);
+    }
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut rested = 0;
+    loop {
+        match pages.run(&mut world, &mut Work::new(50)) {
+            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Outside) => {
+                rested += 1;
+                comes.store(rested == 2, Ordering::Relaxed);
+            }
+            rest => return (pages.interpreter.printed, rested, rest),
+        }
+    }
+}
+
+#[test]
+fn a_size_waits_for_the_faces_that_it_needs() {
+    let comes = Arc::new(AtomicBool::new(false));
+    let late = Late {
+        is_there: comes.clone(),
+        ahem: Ahem::read(),
+    };
+    let markup = "<body style='font-size:20px'><b id=b>xx</b><script>print(getComputedStyle(b.parentNode).height, b.offsetWidth); requestAnimationFrame(() => print(b.offsetHeight))</script>";
+    let (printed, rested, rest) = measured(markup, Some(Box::new(late)), &comes);
+    assert_eq!((rested, rest), (2, Rest::Done), "{printed:?}");
+    assert_eq!(printed, ["704px 40", "20"]);
+}
+
+/// Without any face a size would be made up, and a page that caught an error would go another way than in a browser.
+#[test]
+fn a_page_without_a_font_ends_where_it_asks_for_a_size() {
+    let markup = "<b id=b>xx</b><script>print(scrollY); try { b.offsetWidth } catch (e) { print(e) }</script>";
+    let (printed, _, rest) = measured(markup, None, &AtomicBool::new(false));
+    let is_gap = |rest: &Rest| matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what.starts_with("a font"));
+    assert!(is_gap(&rest), "{rest:?}");
+    assert_eq!(printed, ["0"]);
 }

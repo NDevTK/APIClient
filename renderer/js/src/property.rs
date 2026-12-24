@@ -1165,6 +1165,18 @@ pub fn got(mem: &Mem, property: Property) -> Got {
 }
 
 /// The map of an object whose shape is `DICTIONARY`.
+/// The value under a key that no script has, which the engine put there: `Interpreter::own_name` for who only reads.
+pub fn kept(store: &Store, mem: &Mem, r: Ref<Object>, key: Name) -> Option<Value> {
+    let shape = mem.get(r).shape();
+    if shape == DICTIONARY {
+        let map = names_of(mem, r);
+        let position = Map::find(store, mem, map, Value::name(key.0))?;
+        return Map::entry(mem, map, position).map(|entry| entry.value);
+    }
+    let (cell, _) = store.find(shape, key)?;
+    Some(Object::cell(mem, r, cell))
+}
+
 pub fn names_of(mem: &Mem, r: Ref<Object>) -> Ref<Map> {
     let more = mem.get(r).more().expect("a dictionary lies beside the row");
     mem.get(more).names

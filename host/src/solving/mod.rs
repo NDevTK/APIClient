@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Opens};
-use apiclient_messages::{Credentials, Document, ToHost, ToRenderer, Waits};
+use apiclient_messages::{Credentials, Document, Field, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_renderer::{Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -42,6 +42,9 @@ const TRIES: u32 = 8;
 ///
 /// A placeholder: what a page does of this in the seconds that a person looks at it was measured on no real site.
 const AHEAD: usize = 1000;
+
+/// The most bytes of it, an item that fills a storage area several times over. A renderer that says more is ended.
+const AHEAD_BYTES: usize = 128 << 20;
 
 /// A page that is to be solved: the zone's record of it, what it finds there, and the bytes that its server sent.
 pub struct Page {
@@ -126,6 +129,8 @@ struct Solver {
     is_visited: bool,
     /// What the visit did whose moment on the page's clock, in milliseconds, has not come, in its order.
     acts: VecDeque<(u32, Did, DocumentRecord)>,
+    /// How many bytes these are.
+    acts_size: usize,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -202,6 +207,13 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
     }
 }
 
+/// The bytes of what a page did.
+fn size(did: &Did) -> usize {
+    let mut bytes = Vec::new();
+    did.write(&mut bytes);
+    bytes.len()
+}
+
 /// Whether two addresses are one but for the parts from the path on.
 fn is_near(a: &Url, b: &Url) -> bool {
     let near = |url: &Url| {
@@ -235,6 +247,7 @@ impl Solving {
             asked: BTreeMap::new(),
             is_visited: true,
             acts: VecDeque::new(),
+            acts_size: 0,
         };
         self.pages.insert(id, new);
         Ok(id)
@@ -245,6 +258,7 @@ impl Solving {
         if let Some(page) = self.pages.get_mut(&page) {
             page.is_visited = false;
             page.acts.clear();
+            page.acts_size = 0;
         }
     }
 
@@ -262,6 +276,7 @@ impl Solving {
             return Err(Some(at));
         }
         let (_, did, document) = page.acts.pop_front().expect("it has a first");
+        page.acts_size -= size(&did);
         Ok(Act { did, document })
     }
 
@@ -486,7 +501,7 @@ impl Solver {
     }
 
     fn is_ready(&self) -> bool {
-        self.has_more() && self.acts.len() < AHEAD
+        self.has_more() && self.acts.len() < AHEAD && self.acts_size < AHEAD_BYTES / 2
     }
 
     /// It rests, and neither more work nor an answer that is owed would have it go on.
@@ -519,6 +534,10 @@ impl Solver {
             self.document.url = is.to_string();
         }
         self.comes(at);
+        self.acts_size += size(&did);
+        if self.acts_size > AHEAD_BYTES {
+            return Err("more than the zone keeps of what is to come".to_owned());
+        }
         self.acts.push_back((at, did, self.document.clone()));
         Ok(())
     }

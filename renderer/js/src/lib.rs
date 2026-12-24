@@ -9,6 +9,7 @@ pub mod bytes;
 pub mod call;
 pub mod convert;
 pub mod date;
+pub mod environment;
 pub mod generator;
 pub mod interpret;
 pub mod iterate;
@@ -89,18 +90,19 @@ pub fn finish(
     }
 }
 
-/// The same as far as `quanta` rests go; `None` where it has not ended then.
+/// The same as far as `quanta` turns of `quantum` go, whatever it rests for within one; `None` where it has not ended then.
 pub fn finish_within(
     interpreter: &mut interpret::Interpreter<'_>,
     world: &mut World,
     quantum: u32,
     quanta: u32,
 ) -> Option<interpret::Rest> {
-    for _ in 0..quanta {
+    let mut left = quanta;
+    while left > 0 {
         let mut work = Work::new(quantum);
         let path = world.anchor();
         match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
-            interpret::Rest::Quantum => {}
+            interpret::Rest::Quantum => left -= 1,
             interpret::Rest::Full => world.collect(),
             interpret::Rest::Missing(code) => {
                 if let Err(gap) = make(interpreter.store, code, quantum) {

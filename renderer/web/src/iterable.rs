@@ -154,7 +154,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// Web IDL §3.7.10.2 "iterator result", whose properties Chrome 159 makes the other way round than ECMAScript's.
-fn iterator_result(s: &mut Step<'_, '_>, value: Value, done: bool) -> Value {
+pub fn iterator_result(s: &mut Step<'_, '_>, value: Value, done: bool) -> Value {
     let above = s.interpreter.intrinsic(s.mem, Intrinsic::ObjectPrototype);
     let r = s.interpreter.new_object(s.mem, above);
     for (name, value) in [(Name::DONE, Value::boolean(done)), (Name::VALUE, value)] {

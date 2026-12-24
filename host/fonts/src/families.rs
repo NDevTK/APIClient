@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use apiclient_messages::fonts::Generic;
+use apiclient_messages::fonts::{Generic, Question};
 
 use crate::coverage::Coverage;
 use crate::face::FontFace;
@@ -22,6 +22,8 @@ pub type IsThere<'a> = &'a dyn Fn(&str) -> bool;
 /// What the browser names on a system.
 pub struct System {
     pub generic: fn(Generic) -> &'static [&'static str],
+    /// The families of emoji.
+    pub emoji: &'static [&'static str],
     /// The families to look for a character in, for a text in this language, the first before those behind it.
     pub character: fn(u32, &str, IsThere<'_>) -> Vec<&'static str>,
 }
@@ -136,7 +138,7 @@ impl Machine {
             families: HashMap::new(),
             names: HashMap::new(),
         };
-        for (path, face) in faces.filter(|(_, face)| face.outline) {
+        for (path, face) in faces.filter(|(_, face)| face.outline || face.color) {
             let characters = machine.coverages.len();
             machine.coverages.push(face.coverage.clone());
             for of in &face.instances {
@@ -198,7 +200,10 @@ impl Machine {
         };
         let has = |font: &usize| self.coverages[self.fonts[*font].characters].has(c);
         let is_there = |name: &str| self.families.contains_key(&fold(name));
-        let named = (self.system.character)(c, language, &is_there);
+        let named = match language {
+            Question::EMOJI => self.system.emoji.to_vec(),
+            _ => (self.system.character)(c, language, &is_there),
+        };
         let named = named.iter().filter_map(|name| self.family(name, REGULAR));
         named.chain(0..self.fonts.len()).find(has)
     }

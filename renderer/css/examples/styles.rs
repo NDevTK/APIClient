@@ -102,6 +102,8 @@ fn main() {
             registered: &rules.registered,
             is_item: false,
             has_box: false,
+            used: None,
+            in_lines: false,
         };
         let text = |name: &&str| String::from_utf16_lossy(&resolved.text(name));
         let line = names.iter().map(text).collect::<Vec<_>>().join("\t");

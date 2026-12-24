@@ -1,4 +1,4 @@
-//! cssom-1 §9 Resolved Values, as far as no layout is asked: what `getComputedStyle` says of a style.
+//! cssom-1 §9 Resolved Values: what `getComputedStyle` says of a style, and of the box that layout gave the element.
 
 use crate::cascade::{is_logical, logical};
 use crate::compute::{Computing, Context, Environment};
@@ -71,6 +71,35 @@ pub fn asks_for_box(name: &str) -> bool {
         || begins.iter().any(|begin| name.starts_with(begin)) && name != "margin-trim"
 }
 
+/// What layout found of an element's box, in pixels and from the top on.
+#[derive(Clone, Copy, Debug)]
+pub struct Used {
+    /// Width and height, of what `box-sizing` says.
+    pub size: [f64; 2],
+    /// Those of the border box, which origins are shares of.
+    pub whole: [f64; 2],
+    pub margin: [f64; 4],
+    pub padding: [f64; 4],
+    pub inset: Option<[f64; 4]>,
+}
+
+impl Used {
+    /// The value of a longhand that a box decides.
+    fn side(&self, name: &str) -> Option<f64> {
+        let sides = ["top", "right", "bottom", "left"];
+        let place = |of: &str| sides.iter().position(|side| *side == of);
+        match name {
+            "width" => Some(self.size[0]),
+            "height" => Some(self.size[1]),
+            _ => match name.split_once('-') {
+                Some(("margin", side)) => Some(self.margin[place(side)?]),
+                Some(("padding", side)) => Some(self.padding[place(side)?]),
+                _ => Some(self.inset?[place(name)?]),
+            },
+        }
+    }
+}
+
 /// A style that is asked by names.
 pub struct Resolved<'a> {
     pub store: &'a Store,
@@ -79,6 +108,9 @@ pub struct Resolved<'a> {
     /// It is a flex or a grid item.
     pub is_item: bool,
     pub has_box: bool,
+    /// None for a box in lines, for which `in_lines` is set, and where nothing was laid out.
+    pub used: Option<Used>,
+    pub in_lines: bool,
 }
 
 /// The value with each number as a single float, which Chrome 159 keeps: it decides the sixth digit that is written.
@@ -174,18 +206,19 @@ impl Resolved<'_> {
         };
         let begins = |of: &str| name.starts_with(of);
         if begins("margin") || begins("padding") {
-            return !property.longhands().into_iter().all(is_length);
+            return self.used.is_none() && !property.longhands().into_iter().all(is_length);
         }
         let is_word = |of: &str, word: &str| {
             *self.style.named(of).items() == [Item::Keyword(self.word(word))]
         };
         if begins("inset") || matches!(name, "bottom" | "left" | "right" | "top") {
-            return !is_word("position", "static");
+            let is_known = self.used.is_some_and(|used| used.inset.is_some());
+            return !is_known && !is_word("position", "static");
         }
         match name {
             "transform" => !is_word("transform", "none"),
             _ if begins("grid") => is_word("display", "grid") || is_word("display", "inline-grid"),
-            _ => true,
+            _ => self.used.is_none(),
         }
     }
 
@@ -201,6 +234,14 @@ impl Resolved<'_> {
         let name = LONGHANDS[usize::from(longhand)].name;
         let mut values = Values::default();
         let auto = |value: &Computed| *value.items() == [Item::Keyword(self.word("auto"))];
+        if let Some(side) = self.used.and_then(|used| used.side(name)) {
+            // A margin or a padding that says how long it is says so whatever the box has.
+            let is_said = value.number().is_some_and(|of| of.1 == Unit::Px);
+            if !(is_said && (name.starts_with("margin") || name.starts_with("padding"))) {
+                values.items = vec![values.wide(side, Unit::Px)];
+                return Computed::of(values);
+            }
+        }
         match name {
             // css-sizing-3 §5.1: it says so of flex and grid items alone.
             "min-width" | "min-height" if auto(value) && !self.is_item => {
@@ -239,6 +280,22 @@ impl Resolved<'_> {
             }
             // css-transforms-1 §8: a matrix of a box, of which there is none here.
             "transform" if !self.has_box => values.items = vec![Item::Keyword(kw::NONE)],
+            // css-transforms-1 §4 and css-transforms-2 §5: shares are of the border box.
+            "transform-origin" | "perspective-origin" if self.used.is_some() || self.in_lines => {
+                let whole = self.used.map_or([0.0; 2], |used| used.whole);
+                let mut items = values.copy(value.values(), value.items());
+                for (item, whole) in items.iter_mut().zip(whole) {
+                    if let Some((share, Unit::Percent)) = values.number(*item) {
+                        let mut share = share / 100.0 * whole;
+                        // Chrome 159 has the second one in the units of layout.
+                        if name == "perspective-origin" {
+                            share = (share * 64.0).floor() / 64.0;
+                        }
+                        *item = values.wide(share, Unit::Px);
+                    }
+                }
+                values.items = items;
+            }
             "caret-color" if auto(value) => return self.style.named("color").clone(),
             "offset-rotate" => {
                 values.items = values.copy(value.values(), value.items());

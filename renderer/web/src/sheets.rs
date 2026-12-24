@@ -7,6 +7,7 @@
 //! for; a cascade with the depth of its tree; the objects of the CSSOM; and HTML §13.2.8 Speculative HTML parsing. Absence shows as: a
 //! page that imports its fonts' sheet measures text without them, a component is unstyled, and sheets arrive in another order.
 
+use crate::boxes::{Layouts, Making};
 use crate::member::thread;
 use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
@@ -54,6 +55,7 @@ pub struct Read {
     sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
     /// The rows of sheets that were used last.
     sets: Vec<Set>,
+    layouts: Option<Arc<Mutex<Layouts>>>,
 }
 
 /// Texts and rows kept. A page that makes more has them read again.
@@ -67,6 +69,7 @@ pub struct Styled {
     rules: Arc<Rules>,
     maker: Arc<Mutex<Maker>>,
     resolver: Mutex<Resolver>,
+    pub boxes: Making,
     /// How many nodes the document has.
     pub nodes: u32,
 }
@@ -333,7 +336,9 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         (Arc::as_ptr(&used.sheet) as usize, base)
     };
     let sheets: Vec<_> = used.iter().map(place).collect();
-    let sets = &mut thread(interpreter).sheets.sets;
+    let read = &mut thread(interpreter).sheets;
+    let boxes = Making::new(&mut read.layouts, nodes);
+    let sets = &mut read.sets;
     let is = |set: &Set| set.sheets == sheets && set.environment == environment;
     let set = match sets.iter().position(is) {
         Some(at) => sets.remove(at),
@@ -355,6 +360,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         rules: set.rules.clone(),
         maker: set.maker.clone(),
         resolver: Mutex::new(Resolver::new(mem.heap(), store, &set.rules)),
+        boxes,
         nodes,
     });
     sets.insert(0, set);
@@ -393,6 +399,21 @@ impl Styled {
                 Poll::Ready(resolver.pseudo(&mut maker, &self.rules, of, element, (pseudo, 0)))
             }
             _ => style,
+        }
+    }
+
+    /// `style` in one go.
+    pub fn whole_style(
+        &self,
+        answers: &Answers<'_>,
+        element: Ref<Node>,
+        pseudo: Option<Pseudo>,
+    ) -> Arc<Style> {
+        loop {
+            let work = &mut Work::new(u32::MAX);
+            if let Poll::Ready(style) = self.style(answers, element, pseudo, work) {
+                return style;
+            }
         }
     }
 }

@@ -150,7 +150,10 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
             Ok(v) => of_word(store, mem, name, words, v),
             other => other.into(),
         },
-        Type::Fields(of) if is_nothing => Now::Is(defaults(store, mem, of)),
+        Type::Fields(of) if is_nothing => match fields(of).find(|of| of.2 == Given::Required) {
+            Some(_) => Now::Wrong(format!("The provided value is not of type '{}'.", of.name)),
+            None => Now::Is(defaults(store, mem, of)),
+        },
         Type::Fields(_) if v.as_object().is_some() => Now::Runs,
         Type::Fields(of) => Now::Wrong(format!("The provided value is not of type '{}'.", of.name)),
         Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_) | Type::Record(..) => {
@@ -211,17 +214,20 @@ fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
             _ => return Now::Gap("Web IDL: an unknown as an argument that is no text"),
         }
     }
-    let example = unknown::example(mem, v).unwrap_or(Value::HOLE);
+    let Some(example) = unknown::example(mem, v) else {
+        return Now::Gap("Web IDL: an unknown without an example as a text");
+    };
     if text::is_text(example) {
         let of = as_unknown(v).expect("an unknown");
         return Now::Is(text::part(store, mem, of, example));
     }
     match at_once(store, mem, Unary::Text, example) {
-        Ok(units) if units != Value::HOLE => {
+        Ok(units) => {
             let text = unknown::as_text(store, mem, v, units);
             Now::Is(unknown::example(mem, text).expect("it has these units"))
         }
-        _ => Now::Gap("Web IDL: an unknown without an example as a text"),
+        Err(Fault::Object) => Now::Gap("Web IDL: an unknown whose example is an object as a text"),
+        other => other.into(),
     }
 }
 

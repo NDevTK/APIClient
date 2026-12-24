@@ -23,7 +23,9 @@ record! {
         /// "Abort reason", a hole while it is not aborted.
         reason: Value,
         /// "Abort algorithms": by turns the list a listener is taken out of, and the listener.
-        removes: List<Value>,
+                removes: List<Value>,
+        /// The same of streams: `Row`s of tasks for `streams::run`.
+        does: List<Value>,
         sources: List<Value>,
         dependents: List<Value>,
     }
@@ -67,7 +69,22 @@ pub fn removes(mem: &mut Mem, signal: Value, list: Ref<Listeners>, listener: Ref
     }
 }
 
-fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem, reason: Value) -> Ref<Object> {
+/// Has the signal do these tasks when it is aborted.
+pub fn does_then(mem: &mut Mem, signal: Ref<Object>, tasks: Value) {
+    let signal = of(mem, signal);
+    let does = mem.get(signal).does.push(mem, tasks);
+    mem.edit(signal).does = does;
+}
+
+pub fn does_not(mem: &mut Mem, signal: Ref<Object>, tasks: Value) {
+    let signal = of(mem, signal);
+    let does = cells(mem, mem.get(signal).does).into_iter();
+    let does: Vec<Value> = does.filter(|of| *of != tasks).collect();
+    let does = List::default().extend(mem, does);
+    mem.edit(signal).does = does;
+}
+
+pub fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem, reason: Value) -> Ref<Object> {
     let (r, new) = mem.make::<Signal>(0);
     new.reason = reason;
     let state = Value::handle::<{ tag::STATE }, _>(r);
@@ -216,8 +233,14 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
     let Some(object) = all.get(s.mem, done as u32) else {
         return Next::Return(Value::UNDEFINED);
     };
-    s.set_number(DONE, done + 1.0);
     let signal = of(s.mem, object.as_object().expect("a signal"));
+    let does = s.mem.get(signal).does;
+    if let Some(tasks) = does.get(s.mem, 0) {
+        does_not(s.mem, object.as_object().expect("a signal"), tasks);
+        let streams = web(s.interpreter.store).streams;
+        return s.run(streams, [tasks, Value::UNDEFINED, Value::FALSE], GOT, 1);
+    }
+    s.set_number(DONE, done + 1.0);
     let removes = cells(s.mem, s.mem.get(signal).removes);
     s.mem.edit(signal).removes = List::default();
     for pair in removes.chunks_exact(2) {

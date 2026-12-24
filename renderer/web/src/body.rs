@@ -2,8 +2,7 @@
 //!
 //! The bytes of a body are a text whose units are the bytes, so that what an unknown had a part in still says so.
 //!
-//! Residual: a body is there as a whole. `body`, a ReadableStream, is absent until that class is built, and a page that reads a
-//! reply in pieces finds none.
+
 //! Residual: a reply is what came on the visit and not a source of its own: no path asks what the page does with another one.
 
 use crate::address::{self, Resolved};
@@ -13,10 +12,11 @@ use crate::fetch;
 use crate::form_data;
 use crate::given::{Given, GivenText};
 use crate::headers::{self, Guard, Headers};
-use crate::member::{Built, NEW, does, steps, type_error, web};
+use crate::member::{Built, NEW, does, next_type_error, steps, type_error, web};
 use crate::platform;
 use crate::request::{Filter, Reply, Request};
 use crate::search_params;
+use crate::streams::body as stream;
 use crate::tasks;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -41,7 +41,7 @@ record! {
         headers: Ref<Headers>,
         /// The object that stands for the headers, once a script asked for it.
         headers_object: Value,
-        /// Null, or the bytes.
+                /// Null, the bytes, or a ReadableStream, once a script asked for it or made it.
         pub body: Value,
         redirected: u32,
         /// 1 once its body was read.
@@ -169,9 +169,7 @@ const TYPES: [&str; 2] = [
 ];
 
 /// §5.2 "extract" a body from what a BodyInit was converted to, or from what `prepare` made of it: its bytes, and its type if it
-/// has one.
-///
-/// Residual: a ReadableStream, which is built with its class.
+/// has one. A ReadableStream stays what it is.
 pub fn extracted(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -188,10 +186,12 @@ pub fn extracted(
         let kind = TYPES[kind.as_int().expect("a number of a type") as usize];
         return Ok((encoded(store, mem, text), Some(kind.to_owned())));
     }
+    if stream::is_stream(store, mem, v) {
+        return Ok((v, None));
+    }
     let r = v.as_object().expect("a BodyInit is a text or an object");
     if platform::interface_of(store, mem, r).is_none() {
-        let bytes = encoding::bytes_of(mem, v);
-        return Ok((text::of_latin1(mem, &bytes), None));
+        return Ok((encoding::units_of(store, mem, v), None));
     }
     if let Some(blob) = blob::of(store, mem, v) {
         let (bytes, kind) = (mem.get(blob).bytes, mem.get(blob).kind);
@@ -209,6 +209,16 @@ pub fn extracted(
             "a body of a class that is not built, or that asks",
         )),
     }
+}
+
+/// The same for a constructor, which takes no stream that somebody reads.
+pub fn given(call: &mut Call<'_, '_>, v: Value) -> Result<(Value, Option<String>), Stop> {
+    let extracted = extracted(call.interpreter, call.mem, v)?;
+    if extracted.0.as_object().is_some() && !stream::is_free(call.mem, v) {
+        let why = "Response body object should not be disturbed or locked";
+        return Err(type_error(call, why));
+    }
+    Ok(extracted)
 }
 
 /// Puts what `extracted` takes into the cell: a body that takes work is written by a machine first.
@@ -256,7 +266,7 @@ pub fn extract(s: &mut Step<'_, '_>) -> Next {
 
 /// Whose body it is.
 #[derive(Clone, Copy)]
-enum Whose {
+pub enum Whose {
     Request(Ref<Request>),
     Response(Ref<Response>),
 }
@@ -292,6 +302,29 @@ impl Whose {
             Whose::Response(r) => mem.get(r).is_used,
         };
         used != 0
+            || self
+                .stream(mem)
+                .is_some_and(|of| stream::is_disturbed(mem, of))
+    }
+
+    /// Whether nobody else can have its body: it is used, or a stream that is locked.
+    pub fn is_taken(self, mem: &Mem) -> bool {
+        let is_locked = self
+            .stream(mem)
+            .is_some_and(|of| stream::is_locked(mem, of));
+        self.body(mem) != Value::NULL && self.is_used(mem) || is_locked
+    }
+
+    /// Its body, if that is a stream.
+    fn stream(self, mem: &Mem) -> Option<Value> {
+        Some(self.body(mem)).filter(|body| body.as_object().is_some())
+    }
+
+    fn set_body(self, mem: &mut Mem, body: Value) {
+        match self {
+            Whose::Request(r) => mem.edit(r).body = body,
+            Whose::Response(r) => mem.edit(r).body = body,
+        }
     }
 
     fn uses(self, mem: &mut Mem) {
@@ -310,17 +343,53 @@ const BLOB: i32 = 4;
 const FORM: i32 = 5;
 
 /// §5.3 "consume body": a promise, and the task that settles it.
-fn consume(call: &mut Call<'_, '_>, how: i32) -> Result<Value, Stop> {
-    let whose = Whose::of(call.interpreter, call.mem, call.this_node());
-    let body = whose.body(call.mem);
+fn consume(s: &mut Step<'_, '_>, how: i32) -> Next {
+    let whose = Whose::of(s.interpreter, s.mem, s.this_node());
+    let mut body = whose.body(s.mem);
     if body != Value::NULL {
-        if whose.is_used(call.mem) {
-            return Err(type_error(call, "body stream already read"));
+        if whose.is_used(s.mem) {
+            return next_type_error(s, "body stream already read");
         }
-        whose.uses(call.mem);
+        if let Some(stream) = whose.stream(s.mem) {
+            if stream::is_locked(s.mem, stream) {
+                return next_type_error(s, "body stream is locked");
+            }
+            match stream::take(s, stream) {
+                Some(bytes) => body = bytes,
+                None => {
+                    let kind = whose.kind(s.interpreter.store, s.mem);
+                    return stream::reads(s, stream, how, kind);
+                }
+            }
+        }
+        whose.uses(s.mem);
     }
-    let kind = whose.kind(call.interpreter.store, call.mem);
-    Ok(reads(call.interpreter, call.mem, body, how, kind))
+    let kind = whose.kind(s.interpreter.store, s.mem);
+    Next::Return(reads(s.interpreter, s.mem, body, how, kind))
+}
+
+/// The getter of `body`: a stream of the bytes from now on.
+fn body_of(s: &mut Step<'_, '_>) -> Next {
+    let whose = Whose::of(s.interpreter, s.mem, s.this_node());
+    let body = whose.body(s.mem);
+    if body == Value::NULL || body.as_object().is_some() {
+        return Next::Return(body);
+    }
+    let is_used = whose.is_used(s.mem);
+    let stream = stream::of_bytes(s, body, is_used);
+    whose.set_body(s.mem, stream);
+    Next::Return(stream)
+}
+
+/// The body of a clone and what the body it is of becomes, or why there is none: §5.3 "clone a body".
+pub fn cloned(s: &mut Step<'_, '_>, body: Value) -> [Value; 2] {
+    if body.as_object().is_none() {
+        return [body, body];
+    }
+    match stream::whole(s.mem, body) {
+        Some(bytes) => [bytes, body],
+        None => stream::tee(s, body),
+    }
 }
 
 /// A promise of the bytes, read as `how` says, and the task that settles it. `kind`: their type.
@@ -332,10 +401,22 @@ pub fn reads(
     kind: Value,
 ) -> Value {
     let promise = interpreter.new_promise(mem);
+    settles(interpreter, mem, promise, bytes, how, kind);
+    promise
+}
+
+/// Queues that task for a promise.
+pub fn settles(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    promise: Value,
+    bytes: Value,
+    how: i32,
+    kind: Value,
+) {
     let consumed = web(interpreter.store).consumed;
     let given = [promise, bytes, Value::int(how), kind];
     tasks::queue(interpreter, mem, consumed, given);
-    promise
 }
 
 /// The task behind `reads`: the promise, the bytes or null, what they are read as, and their type.
@@ -372,14 +453,15 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
         }
         0 if matches!(s.at(C).as_int(), Some(BUFFER | BYTES)) => {
             let bytes = match s.at(B) {
-                Value::NULL => Vec::new(),
-                body => bytes(s.interpreter.store, s.mem, body),
+                Value::NULL => Value::name(Name::EMPTY.0),
+                body => body,
             };
-            s.work.charge(bytes.len() as u64);
+            let count = text::len(s.interpreter.store, s.mem, bytes);
+            s.work.charge(count.into());
             let made = if s.at(C) == Value::int(BUFFER) {
-                encoding::buffer(s.interpreter, s.mem, &bytes)
+                encoding::buffer_of_text(s.interpreter, s.mem, bytes)
             } else {
-                encoding::array(s.interpreter, s.mem, &bytes)
+                encoding::array_of_text(s.interpreter, s.mem, bytes)
             };
             (s.at(A), Value::object(made))
         }
@@ -417,17 +499,18 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
 
 /// The members of the mixin.
 pub const BODY: &[Built] = &[
+    steps("body", 0, body_of),
     does("bodyUsed", |call| {
         let whose = Whose::of(call.interpreter, call.mem, call.this_node());
         let is_used = whose.body(call.mem) != Value::NULL && whose.is_used(call.mem);
         Ok(Value::boolean(is_used))
     }),
-    does("arrayBuffer", |call| consume(call, BUFFER)),
-    does("bytes", |call| consume(call, BYTES)),
-    does("blob", |call| consume(call, BLOB)),
-    does("formData", |call| consume(call, FORM)),
-    does("text", |call| consume(call, TEXT)),
-    does("json", |call| consume(call, JSON)),
+    steps("arrayBuffer", 0, |s| consume(s, BUFFER)),
+    steps("bytes", 0, |s| consume(s, BYTES)),
+    steps("blob", 0, |s| consume(s, BLOB)),
+    steps("formData", 0, |s| consume(s, FORM)),
+    steps("text", 0, |s| consume(s, TEXT)),
+    steps("json", 0, |s| consume(s, JSON)),
 ];
 
 fn this(call: &Call<'_, '_>) -> Ref<Response> {
@@ -500,7 +583,7 @@ pub const RESPONSE: &[Built] = &[
     does(NEW, |call| {
         let body = match call.given(0) {
             Value::NULL => None,
-            v => Some(extracted(call.interpreter, call.mem, v)?),
+            v => Some(given(call, v)?),
         };
         let r = initialized(call, call.given(1), body)?;
         let r = object(call.interpreter, call.mem, r);
@@ -573,20 +656,23 @@ pub const RESPONSE: &[Built] = &[
         call.mem.edit(r).headers_object = made;
         Ok(made)
     }),
-    does("clone", |call| {
-        let r = this(call);
-        let of = call.mem.get(r);
-        if of.is_used != 0 && of.body != Value::NULL {
-            return Err(type_error(call, "Response body is already used"));
+    steps("clone", 0, |s| {
+        let r = self::of(platform::state(s.mem, s.this_node()));
+        let whose = Whose::Response(r);
+        if whose.is_taken(s.mem) {
+            return next_type_error(s, "Response body is already used");
         }
+        let [body, old] = cloned(s, s.mem.get(r).body);
+        whose.set_body(s.mem, old);
+        let of = s.mem.get(r);
         let (kind, status, redirected) = (of.kind, of.status, of.redirected);
-        let (url, status_text, body) = (of.url, of.status_text, of.body);
-        let headers = Headers::copy(call.mem, of.headers);
-        let (r, new) = call.mem.make::<Response>(0);
+        let (url, status_text) = (of.url, of.status_text);
+        let headers = Headers::copy(s.mem, of.headers);
+        let (r, new) = s.mem.make::<Response>(0);
         (new.kind, new.status, new.redirected) = (kind, status, redirected);
         (new.url, new.status_text, new.body) = (url, status_text, body);
         (new.headers, new.headers_object) = (headers, Value::HOLE);
-        Ok(Value::object(object(call.interpreter, call.mem, r)))
+        Next::Return(Value::object(object(s.interpreter, s.mem, r)))
     }),
 ];
 

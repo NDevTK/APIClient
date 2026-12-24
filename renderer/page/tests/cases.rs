@@ -1,5 +1,9 @@
 //! Loads each page of `cases/` and expects what Chrome printed: `chrome.mjs` asked it.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
+use ahem::Ahem;
 use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
@@ -103,6 +107,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(Ahem::read()));
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
@@ -260,6 +265,21 @@ fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
 }
 
 #[test]
+fn custom_elements_react_as_in_chrome() {
+    check("custom-elements");
+}
+
+#[test]
+fn a_node_moves_as_in_chrome() {
+    check("move-before");
+}
+
+#[test]
+fn streams_carry_bodies_as_in_chrome() {
+    check("streams");
+}
+
+#[test]
 fn a_document_is_opened_again_as_in_chrome() {
     check("reopened");
 }
@@ -353,6 +373,21 @@ fn the_history_of_a_document_is_that_of_chrome() {
 #[test]
 fn observers_hear_scripts_and_the_parser_as_in_chrome() {
     check("observe");
+}
+
+#[test]
+fn boxes_are_where_chrome_has_them() {
+    check("boxes");
+}
+
+#[test]
+fn quirks_and_overflow_are_those_of_chrome() {
+    check("overflow");
+}
+
+#[test]
+fn observers_see_boxes_as_in_chrome() {
+    check("observers");
 }
 
 #[test]

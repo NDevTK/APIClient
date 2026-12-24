@@ -19,6 +19,9 @@ const PRINT = `const kept = sessionStorage.getItem("printed"), lines = JSON.pars
   window.addEventListener("pagehide", () => { leaves = true; keep(); });
   window.print = (...values) => { lines.push(values.map(String).join(" ")); keep(); };
   window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 6500));`;
+// The tests' font is one of the machine's for this Chrome, so a page has it from its first line on.
+const FONTS = `<fontconfig><include ignore_missing="yes">/etc/fonts/fonts.conf</include><dir>${
+  fileURLToPath(new URL("../../layout/tests/", import.meta.url))}</dir><cachedir prefix="xdg">fontconfig</cachedir></fontconfig>`;
 const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
 
 async function load(name) {
@@ -49,8 +52,10 @@ async function load(name) {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const profile = mkdtempSync(join(tmpdir(), "renderer-page-"));
-  const browser = spawn(chrome, ["--headless=new", "--no-sandbox", "--no-proxy-server", "--host-resolver-rules=MAP * 127.0.0.1",
-    `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`], { stdio: "ignore" });
+  writeFileSync(join(profile, "fonts.conf"), FONTS);
+  const browser = spawn(chrome, ["--headless=new", "--window-size=1280,807", "--disable-infobars", "--no-sandbox", "--no-proxy-server", "--host-resolver-rules=MAP * 127.0.0.1",
+    `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`],
+    { stdio: "ignore", env: { ...process.env, FONTCONFIG_FILE: join(profile, "fonts.conf") } });
   const ended = new Promise((_, reject) => browser.on("exit", () => reject(new Error("Chrome ended without an answer"))));
   const lines = await Promise.race([answer, ended]);
   const exit = ended.catch(() => {});

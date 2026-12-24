@@ -7,6 +7,7 @@
 pub struct Work {
     given: u64,
     left: i64,
+    rests: bool,
 }
 
 impl Work {
@@ -14,7 +15,14 @@ impl Work {
         Work {
             given: u64::from(units),
             left: i64::from(units),
+            rests: false,
         }
+    }
+
+    /// Ends the turn though nothing is charged: behind a piece of what is derived from the world's records, which is charged by the
+    /// question that was asked and not by the making.
+    pub fn rest(&mut self) {
+        self.rests = true;
     }
 
     #[inline(always)]
@@ -25,7 +33,7 @@ impl Work {
     /// Whether the step has to rest.
     #[inline(always)]
     pub fn is_done(&self) -> bool {
-        self.left <= 0
+        self.left <= 0 || self.rests
     }
 
     #[inline(always)]
@@ -42,6 +50,15 @@ impl Work {
 #[cfg(test)]
 mod tests {
     use super::Work;
+
+    #[test]
+    fn a_rest_costs_nothing() {
+        let mut work = Work::new(10);
+        work.charge(3);
+        work.rest();
+        assert!(work.is_done());
+        assert_eq!(work.charged(), 3);
+    }
 
     #[test]
     fn a_piece_dearer_than_the_rest_is_charged_whole() {

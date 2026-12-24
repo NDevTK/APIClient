@@ -43,7 +43,9 @@ impl Page {
                 Rest::Done => break,
                 Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
                 Rest::Full | Rest::Quantum => {}
-                Rest::Input => unreachable!("the input is closed"),
+                Rest::Input | Rest::Custom => {
+                    unreachable!("the input is closed and nothing is defined")
+                }
             }
         }
         let document = Parser::root(&world.mem, world.anchor());

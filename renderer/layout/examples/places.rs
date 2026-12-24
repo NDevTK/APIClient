@@ -5,7 +5,7 @@
 mod common;
 
 use fonts::{Face, Run};
-use renderer_layout::lines::{Faces, Metrics};
+use renderer_layout::lines::{Faces, Metrics, There};
 use renderer_layout::style::{Family, Font, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
@@ -91,6 +91,10 @@ impl Machines {
 }
 
 impl Faces for Machines {
+    fn there(&mut self, _: &TextStyle, _: &[u16]) -> There {
+        There::Yes
+    }
+
     /// In whole pixels, as Chrome 159 has them.
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
         let face = self.face(&style.font);

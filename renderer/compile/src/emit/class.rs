@@ -215,7 +215,9 @@ impl Emitter<'_> {
     pub(super) fn private_name(&mut self, class: u32, name: Name, tasks: &mut Vec<Task>) -> Reg {
         let to = self.take();
         let Some(&index) = self.plan.owns.get(&Own::Private(class, name)) else {
-            self.fail("a private name of a class around an eval is not compiled yet");
+            // No scope opens between here and where the name is used.
+            let (up, index) = self.private_around(name).expect("the parser found it");
+            tasks.push(Task::Emit(Op::GetCell { to, up, index }));
             return to;
         };
         tasks.push(Task::OwnCell { class, index, to });
@@ -469,7 +471,16 @@ impl Emitter<'_> {
 
     /// ECMAScript §9.1.1.3.1 BindThisValue ( envRec, val ).
     pub(super) fn bind_this(&mut self, names: At, value: Reg) {
-        let binding = self.binding(names).expect("`this` is bound around super()");
+        let Some(binding) = self.binding(names) else {
+            let free = self.free;
+            let was = self.take();
+            let (up, index) = self.this_around();
+            self.emit(Op::GetCellOrHole { to: was, up, index });
+            self.emit(Op::Unbound { a: was });
+            self.emit(Op::InitCell { value, up, index });
+            self.free = free;
+            return;
+        };
         match self.home_of(binding).expect("its scope is open") {
             Home::Cell(to) => {
                 self.emit(Op::Unbound { a: to });

@@ -9,7 +9,7 @@ use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_js::unknown::Path;
-use renderer_js::{finish, heap};
+use renderer_js::{finish, finish_within, heap};
 
 fn begin(store: &Store, source: &str) -> (World, u32) {
     let code = compiler::compile(store, source).expect("a script that is read");
@@ -23,16 +23,10 @@ fn begin(store: &Store, source: &str) -> (World, u32) {
 
 /// One instruction; whether the script has ended.
 fn step(interpreter: &mut Interpreter<'_>, world: &mut World) -> bool {
-    let mut work = Work::new(1);
-    let path = world.anchor();
-    match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
-        Rest::Quantum | Rest::Full => false,
-        Rest::Missing(code) => {
-            renderer_js::make(interpreter.store, code, 1).expect("a function that is built");
-            false
-        }
-        Rest::Done(_) => !interpreter.enter_job(&mut world.mem, &mut world.stack, path),
-        rest => panic!("the script ended in {rest:?}"),
+    match finish_within(interpreter, world, 1, 1) {
+        None => false,
+        Some(Rest::Done(_)) => true,
+        Some(rest) => panic!("the script ended in {rest:?}"),
     }
 }
 
@@ -293,6 +287,31 @@ fn a_text_says_which_units_came_from_an_unknown() {
     assert_eq!(runs(whole, 72, 3), [(0, 3, 3, 3, false)]);
     assert_eq!(runs(whole, 0, 60), []);
     assert_eq!(runs(plain, 0, 70), []);
+}
+
+/// The text at hand is evaluated, with the names around it, and the path says that it took it.
+#[test]
+fn a_text_from_outside_is_evaluated() {
+    let store = Store::new();
+    let (mut world, _) = begin(
+        &store,
+        "var h = unknown('location.hash', 'var mine = near + 1; mine * 2');
+        (function (near) { print(eval(h), mine); with ({ near: 5 }) print(eval(h), mine); })(2);
+        print((0, eval)(unknown('q', 'typeof mine')), eval(unknown('n', 7)));",
+    );
+    let mut interpreter = Interpreter::new(&store);
+    let end = finish(&mut interpreter, &mut world, 1);
+    assert!(matches!(end, Rest::Done(_)), "{end:?}");
+    assert_eq!(
+        lines(&interpreter),
+        ["6 3", "12 6", "undefined unknown(n) 7"]
+    );
+    let path = world.anchor::<Path>();
+    let assumed = renderer_js::assumed::words(world.mem.get(path).assumed);
+    assert_eq!(
+        assumed.collect::<Vec<_>>(),
+        ["a text from outside is evaluated"]
+    );
 }
 
 /// An unknown's empty text, or a cut that takes nothing, still says where units of another text would be.
@@ -614,6 +633,38 @@ fn a_loop_over_an_iterable_closes_it() {
 }
 
 #[test]
+fn a_name_is_looked_for_after_its_value_as_in_chrome() {
+    check(
+        r#"
+function a() { x = eval("var x = 1; 2"); return typeof x; } print(a(), globalThis.x);
+function b() { y += eval("var y = 1; 2"); return y; } globalThis.y = 10; print(b(), y);
+function c() { [q = 5] = [eval("var q = 1; undefined")]; return q; } print(c(), typeof globalThis.q);
+var o = {}; with (o) { r = (o.r = 1, 7); } print(o.r, typeof globalThis.r);
+var o = {}; with (o) { (r3 = (o.r3 = 1, undefined), r3); } print(o.r3, "r3" in globalThis);
+var o = { m() { return this === o; } }; with (o) { print(m((delete o.m, 1))); }
+var o = { t: 1 }; with (o) { var t = (delete o.t, 3); } print(o.t, globalThis.t);
+var o = { t2: 1 }; with (o) { for (t2 of [(delete o.t2, 3)]); } print(o.t2, globalThis.t2);
+var o = {}; with (o) { ({ a: r2 = (o.r2 = 1, 8) } = {}); } print(o.r2, typeof globalThis.r2);
+var o = { w: 1 }; with (o) { w += (delete o.w, 5); } print(o.w, globalThis.w);
+var o = { w5: 1 }; with (o) { typeof w5; w5 ||= 3; w5 &&= (delete o.w5, 5); } print(o.w5, globalThis.w5);
+"#,
+        &[
+            "number undefined",
+            "12 10",
+            "5 undefined",
+            "7 undefined",
+            "undefined false",
+            "true",
+            "undefined 3",
+            "undefined 3",
+            "8 undefined",
+            "undefined 6",
+            "undefined 5",
+        ],
+    );
+}
+
+#[test]
 fn a_pattern_takes_apart_what_it_is_given() {
     check(
         r#"
@@ -644,6 +695,182 @@ fn a_pattern_takes_apart_what_it_is_given() {
             "next,return",
             "next,return",
             "fn g",
+        ],
+    );
+}
+
+#[test]
+fn a_with_asks_its_object_as_chrome_does() {
+    check(
+        r#"
+var log = []; var p = new Proxy({ z: 1, f() { return 1; } }, { has(t, k) { log.push("has " + String(k)); return k in t; }, get(t, k) { log.push("get " + String(k)); return t[k]; }, set(t, k, v) { log.push("set " + String(k)); t[k] = v; return true; }, deleteProperty(t, k) { log.push("del " + String(k)); return delete t[k]; }, defineProperty(t, k, d) { log.push("def " + String(k)); return Reflect.defineProperty(t, k, d); }, getOwnPropertyDescriptor(t, k) { log.push("desc " + String(k)); return Reflect.getOwnPropertyDescriptor(t, k); } });
+function show(n, f) { log = []; var r; try { r = f(); } catch (e) { r = e.name + " " + e.message; } print(n, String(r), log.join()); }
+with (p) {
+  show("strict get", function () { "use strict"; return z; });
+  show("strict put", function () { "use strict"; z = 2; });
+  show("strict typeof", function () { "use strict"; return typeof z; });
+  show("add", function () { z += 1; });
+  show("inc", function () { z++; });
+  show("strict inc", function () { "use strict"; z++; });
+  show("logical", function () { z ||= 1; });
+  show("call", function () { return f(); });
+  show("delete", function () { return delete z; });
+}
+function gone(strict, act) {
+  var o = { z: 1, get [Symbol.unscopables]() { delete o.z; return undefined; } };
+  with (o) return eval("(function () { " + strict + act + " })()") + " " + ("z" in o);
+}
+for (let strict of ["", "'use strict'; "]) for (let act of ["return z", "return typeof z", "z = 3", "z += 1", "z++"])
+  try { print(strict, act, gone(strict, act)); } catch (e) { print(strict, act, e.name, e.message); }
+function gone2(strict, act) {
+  var o = { z: 1, gone() { delete o.z; return 5; } };
+  with (o) return eval("(function () { " + strict + act + " })()") + " " + ("z" in o);
+}
+for (let strict of ["", "'use strict'; "]) for (let act of ["z = gone()", "z += gone()"])
+  try { print(strict, act, gone2(strict, act)); } catch (e) { print(strict, act, e.name, e.message); }
+"#,
+        &[
+            "strict get 1 has z,get Symbol(Symbol.unscopables),get z",
+            "strict put undefined has z,get Symbol(Symbol.unscopables),set z",
+            "strict typeof number has z,get Symbol(Symbol.unscopables),get z",
+            "add undefined has z,get Symbol(Symbol.unscopables),get z,has z,get Symbol(Symbol.unscopables),set z",
+            "inc undefined has z,get Symbol(Symbol.unscopables),get z,has z,get Symbol(Symbol.unscopables),set z",
+            "strict inc undefined has z,get Symbol(Symbol.unscopables),get z,has z,get Symbol(Symbol.unscopables),set z",
+            "logical undefined has z,get Symbol(Symbol.unscopables),get z",
+            "call 1 has f,get Symbol(Symbol.unscopables),get f",
+            "delete true has z,get Symbol(Symbol.unscopables),del z",
+            " return z undefined false",
+            " return typeof z undefined false",
+            " z = 3 undefined true",
+            " z += 1 undefined false",
+            " z++ undefined false",
+            "'use strict';  return z undefined false",
+            "'use strict';  return typeof z undefined false",
+            "'use strict';  z = 3 undefined true",
+            "'use strict';  z += 1 undefined false",
+            "'use strict';  z++ undefined false",
+            " z = gone() undefined false",
+            " z += gone() undefined false",
+            "'use strict';  z = gone() undefined false",
+            "'use strict';  z += gone() undefined false",
+        ],
+    );
+}
+
+#[test]
+fn an_assignment_to_a_call_throws_after_the_call() {
+    check(
+        r#"
+function f(){ print("f"); return 1; }
+try { f() = (print("v"), 2); } catch (e) { print(e.name, e.message); }
+try { f() += (print("v"), 2); } catch (e) { print(e.name, e.message); }
+try { f()++; } catch (e) { print(e.name, e.message); }
+try { --f(); } catch (e) { print(e.name, e.message); }
+try { for (f() of [1]) {} } catch (e) { print(e.name, e.message); }
+try { for (f() in {a:1}) {} } catch (e) { print(e.name, e.message); }
+try { eval("f() ||= 1") } catch (e) { print(e.name, e.message); }
+try { eval("[f()] = [1]") } catch (e) { print(e.name, e.message); }
+try { eval("'use strict'; f() = 1") } catch (e) { print(e.name, e.message); }
+"#,
+        &[
+            "f",
+            "ReferenceError Invalid left-hand side in assignment",
+            "f",
+            "ReferenceError Invalid left-hand side in assignment",
+            "f",
+            "ReferenceError Invalid left-hand side expression in postfix operation",
+            "f",
+            "ReferenceError Invalid left-hand side expression in prefix operation",
+            "f",
+            "ReferenceError Invalid left-hand side in for-loop",
+            "f",
+            "ReferenceError Invalid left-hand side in for-loop",
+            "SyntaxError Invalid left-hand side in assignment",
+            "SyntaxError Invalid destructuring assignment target",
+            "SyntaxError Invalid left-hand side in assignment",
+        ],
+    );
+}
+
+#[test]
+fn an_eval_declares_where_it_stands() {
+    check(
+        r#"
+try { eval("let a1 = 1; var a1"); } catch (e) { print(e.name, e.message); }
+eval("let only = 1; const c = 2; class K {}"); print(typeof only, typeof c, typeof K);
+function s() { var r = []; for (let i = 0; i < 3; i++) eval("r.push(() => i)"); return r.map(f => f()); } print(s());
+function t(o) { with (o) { (function () { v = 4; })(); eval("var v = 5"); return [v, o.v]; } } print(t({ v: 1 }), t({}));
+var log = []; var p = new Proxy({ z: 1 }, { has(t, k) { log.push("has " + String(k)); return k in t; }, get(t, k) { log.push("get " + String(k)); return t[k]; } });
+with (p) { z; z = 2; typeof z; } print(log.join());
+with ({ get g() { return this.n; }, n: 8 }) print(g);
+try { with (null) { } } catch (e) { print(e.name, e.message); }
+function u() { try { eval("throw new Error('in')"); } catch (e) { return e.message; } finally { eval("var after = 1"); print(after); } } print(u());
+function w(a) { arguments[0] = 9; return eval("a"); } print(w(1));
+print(eval("1; if (true) { 2; } var q1"), eval("do { 3; break; } while (0)"), eval("{}"), eval("({a:1})").a);
+function* gen() { var k = 1; yield eval("k + 1"); eval("var k2 = 7"); yield k2; } print([...gen()]);
+print(new Function("a", "b", "return a + b")(1, 2), Function("return typeof hidden")());
+(function () { "use strict"; try { eval("undeclared = 1"); } catch (e) { print(e.name, e.message); } try { eval("with({}){}"); } catch (e) { print(e.name, e.message); } })();
+var x2 = "outer"; (() => { var x2 = "inner"; var ev = eval; print(eval("x2"), ev("x2"), (0, eval)("x2"), eval?.("x2")); })();
+"#,
+        &[
+            "SyntaxError Identifier 'a1' has already been declared",
+            "undefined undefined undefined",
+            "0,1,2",
+            "5,5 5,",
+            "has z,get Symbol(Symbol.unscopables),get z,has z,get Symbol(Symbol.unscopables),has z,get Symbol(Symbol.unscopables),get z",
+            "8",
+            "TypeError Cannot convert undefined or null to object",
+            "1",
+            "in",
+            "9",
+            "2 3 undefined 1",
+            "2,7",
+            "3 undefined",
+            "ReferenceError undeclared is not defined",
+            "SyntaxError Strict mode code may not include a with statement",
+            "inner outer outer outer",
+        ],
+    );
+}
+
+#[test]
+fn an_eval_sees_the_names_around_it() {
+    check(
+        r#"
+print((0,eval)("this")===globalThis, (0,eval)("var gg=3; gg+1"), gg);
+function f(a) { var b = 2; let c = 3; eval("var d = a + b + c; a = 10"); print(d, a); return function () { return eval("d + b"); }; }
+print(f(1)());
+function g() { "use strict"; eval("var z = 1"); return typeof z; } print(g());
+var x = 1; function h(s) { eval(s); return x; } print(h("var x = 2"), h(""), x);
+function k() { var o = { x: 5, m() { return this === o; } }; with (o) { x = 6; var y = x; print(m(), typeof x, typeof nono); } print(o.x, y, delete o.x); } k();
+class A { #p = 7; t() { return eval("this.#p + (() => eval('this.#p'))()"); } } print(new A().t());
+class B { constructor(v) { this.v = v; } get w() { return this.v; } } class C extends B { constructor() { eval("super(4)"); this.q = eval("new.target === C"); } r() { return eval("super.w"); } } print(new C().v, new C().q, new C().r());
+try { (function () { let q; { eval("var q"); } })(); } catch (e) { print(e.name, e.message); }
+print((function () { return eval("arguments.length"); })(1, 2, 3), eval(...["1+1"]), eval(5), eval("function ff(){return 9}; ff()"), ff());
+print((function () { eval("function in1(){return 'in'}"); return in1() + delete in1 + typeof in1; })());
+print((function f2() { eval("var f2 = 1"); return f2; })());
+with ({ [Symbol.unscopables]: { print: true }, print: 1 }) print("unscoped");
+for (var i = 0; i < 2; i++) { let j = i; print(eval("j*2")); }
+print((function(a = eval("var hid = 3"), b = hid) { return b; })());
+"#,
+        &[
+            "true 4 3",
+            "6 10",
+            "8",
+            "undefined",
+            "2 1 1",
+            "true number undefined",
+            "6 6 true",
+            "14",
+            "4 true 4",
+            "SyntaxError Identifier 'q' has already been declared",
+            "3 2 5 9 9",
+            "intrueundefined",
+            "1",
+            "unscoped",
+            "0",
+            "2",
+            "3",
         ],
     );
 }
@@ -758,6 +985,7 @@ fn classes_have_fields_accessors_and_a_heritage() {
               class E extends Array { sum() { return this.reduce((a, b) => a + b, 0) } } let e = E.of(1, 2, 3); print(e.sum(), e.length, e.map(x => x * 2) instanceof E, Array.isArray(e));
               let F = class Named { static n = Named.name; who() { return new.target === undefined } }; print(F.n, new F().who());
               class G { constructor() { this.t = new.target.name } } class H extends G {} print(new H().t, new G().t);
+              let P = new Proxy(class { constructor() { this.t = new.target } }, {}); print(new P().t === P);
               let o = { __proto__: { hi() { return 'hi ' + this.n } }, n: 'o', hi() { return super.hi() + '!' }, get g() { return this.n }, set g(v) { this.n = v }, async a() {}, *gen() {} };
               print(o.hi(), o.g, (o.g = 'z', o.n), o.a.name, o.gen.name, Object.getOwnPropertyDescriptor(o, 'g').get.name);
               class X extends TypeError { constructor(m) { super(m); this.name = 'X' } } try { throw new X('mine') } catch (e) { print(e, e instanceof TypeError, e instanceof X) }
@@ -772,6 +1000,7 @@ fn classes_have_fields_accessors_and_a_heritage() {
             "6 3 true true",
             "Named true",
             "H G",
+            "true",
             "hi o! o z a gen get g",
             "X: mine true true",
         ],

@@ -605,11 +605,7 @@ pub fn call(s: &mut Step<'_, '_>) -> Next {
                 return Next::Tail(Invoke {
                     callee: target,
                     this: if constructs { Value::HOLE } else { this },
-                    new_target: if new_target == s.at(A) {
-                        target
-                    } else {
-                        new_target
-                    },
+                    new_target,
                     arguments,
                 });
             };

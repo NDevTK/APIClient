@@ -5,7 +5,11 @@ use apiclient_messages::fonts::Generic;
 
 use crate::families::{Han, IsThere, System, is_of};
 
-pub static SYSTEM: System = System { generic, character };
+pub static SYSTEM: System = System {
+    generic,
+    emoji: &["Segoe UI Emoji", "Segoe UI Symbol"],
+    character,
+};
 
 /// With Consolas for monospace, which Chrome takes where ClearType is on, as it is unless the person turned it off.
 fn generic(kind: Generic) -> &'static [&'static str] {

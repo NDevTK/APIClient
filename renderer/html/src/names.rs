@@ -45,6 +45,8 @@ pub struct Names {
     svg_attributes: HashMap<Name, QName>,
     foreign_attributes: HashMap<Name, QName>,
     definition_url: (Name, QName),
+    /// The attribute that makes an element of HTML a custom one: HTML §4.13.1.
+    pub is: QName,
 }
 
 impl Names {
@@ -76,6 +78,7 @@ impl Names {
                 lower("definitionURL"),
                 QName::plain(store.name("definitionURL")),
             ),
+            is: QName::plain(store.name("is")),
         }
     }
 

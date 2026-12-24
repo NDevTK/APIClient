@@ -19,7 +19,7 @@ use crate::store::{CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITA
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
 use renderer_base::{Text, Work};
-use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
+use renderer_content::code::{Code, Compare, Math, Op, Reg, SPREADS, cell};
 use renderer_content::source::Entry;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 use std::any::Any;
@@ -62,6 +62,8 @@ pub enum Rest {
     Read { text: Arc<Text>, entry: Entry },
     /// The path needs the program of this pattern of the store: the driver makes it with [`crate::pattern::make`].
     Pattern(u32),
+    /// The path needs what is asked for outside of it, and what every world shares then. It goes on once that may have come.
+    Outside,
     /// The path needs what this names and what is not built: it goes on no further.
     Gap(&'static str),
 }
@@ -419,6 +421,10 @@ impl<'s> Interpreter<'s> {
         self.error(mem, Intrinsic::TypeErrorPrototype, text)
     }
 
+    pub fn range_error(&mut self, mem: &mut Mem, text: &str) -> Value {
+        self.error(mem, Intrinsic::RangeErrorPrototype, text)
+    }
+
     /// ECMAScript §7.1.19 ToPropertyKey ( argument ) of a primitive value.
     ///
     /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the
@@ -619,6 +625,7 @@ impl<'s> Interpreter<'s> {
                         return Leave::Rest(Rest::Pattern(id));
                     }
                 }
+                Next::Outside => return Leave::Rest(Rest::Outside),
                 Next::Gap(gap) => return Leave::Rest(Rest::Gap(gap)),
             }
         };
@@ -966,6 +973,14 @@ impl<'s> Interpreter<'s> {
                     }
                 }
                 Op::ConstantAssigned => type_error!("Assignment to constant variable."),
+                Op::NoReference { what } => {
+                    let what = code.constants[what as usize];
+                    let text = self
+                        .store
+                        .text(what.as_name().map(Name).expect("a message"))
+                        .to_string();
+                    throw!(self.error(mem, Intrinsic::ReferenceErrorPrototype, &text));
+                }
                 Op::GetGlobal { to, site } | Op::GetGlobalOrUndefined { to, site } => {
                     let global = mem.get(mem.get(realm).global);
                     let lexicals = mem.get(mem.get(realm).lexicals);
@@ -983,6 +998,63 @@ impl<'s> Interpreter<'s> {
                     let asks = matches!(op, Op::GetGlobalOrUndefined { .. });
                     at!(to) = done!(self.get_global(mem, name, slot, asks));
                     made!();
+                }
+                Op::HasName {
+                    to,
+                    object,
+                    is_with,
+                    site,
+                } => {
+                    let name = code.sites[site as usize].name;
+                    match at!(object) {
+                        Value::HOLE => at!(to) = Value::FALSE,
+                        object => {
+                            let given = [object, Value::name(name.0), Value::boolean(is_with)];
+                            machine!(Machine::HasName, given);
+                        }
+                    }
+                }
+                Op::DeclareName { object, site } => {
+                    let name = code.sites[site as usize].name;
+                    at!(object) = self.declare_name(mem, at!(object), name);
+                    made!();
+                }
+                Op::ToObject { to, a } => match at!(a) {
+                    v if v.as_object().is_some() => at!(to) = v,
+                    v => machine!(Machine::ObjectOf, [v]),
+                },
+                Op::Eval {
+                    to,
+                    from,
+                    count,
+                    eval,
+                } => {
+                    let callee = at!(from);
+                    let itself = self.intrinsic(mem, Intrinsic::Eval);
+                    if callee != Value::object(itself) {
+                        if count == SPREADS {
+                            let given = [callee, at!(from + 1), at!(from + 2)];
+                            machine!(Machine::CallWith, given);
+                        }
+                        invoke!(from, count, at!(from + 1), Value::UNDEFINED);
+                    }
+                    let text = match count {
+                        0 => Value::UNDEFINED,
+                        SPREADS => {
+                            let given = at!(from + 2).as_object().expect("an array of them");
+                            let first = self.list_of(mem, given).get(mem, 0);
+                            first.unwrap_or(Value::UNDEFINED)
+                        }
+                        _ => at!(from + 2),
+                    };
+                    if !text::is_text(text) && as_unknown(text).is_none() {
+                        at!(to) = text;
+                        continue;
+                    }
+                    let id = running(mem, frame) as i32;
+                    let (id, eval) = (Value::int(id), Value::int(eval as i32));
+                    let given = [text, at!(cell::ENVIRONMENT), id, eval];
+                    machine!(Machine::EvaluateHere, given);
                 }
                 Op::Global { to } => at!(to) = Value::object(mem.get(realm).global),
                 Op::SetGlobal { value, site } => {
@@ -1008,9 +1080,10 @@ impl<'s> Interpreter<'s> {
                     site,
                     function,
                     stays,
+                    asks,
                 } => {
                     let name = code.sites[site as usize].name;
-                    done!(self.declare_global(mem, name, function, stays));
+                    done!(self.declare_global(mem, name, function, stays, asks));
                     made!();
                 }
                 Op::DeclareLexical {

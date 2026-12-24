@@ -138,6 +138,7 @@ impl<'s> Trees<'s> {
                 },
                 Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
                 Rest::Done => break,
+                Rest::Custom => unreachable!("nothing is defined"),
             }
             if way.forks && !closed && turn % 3 == 0 {
                 let other = world.fork();
@@ -163,6 +164,7 @@ impl<'s> Trees<'s> {
                 .parse(self.store, &mut world.mem, parser, &mut Work::new(1000))
             {
                 Rest::Done => break,
+                Rest::Custom => unreachable!("nothing is defined"),
                 Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
                 Rest::Full => world.collect(),
                 Rest::Quantum | Rest::Input => {}

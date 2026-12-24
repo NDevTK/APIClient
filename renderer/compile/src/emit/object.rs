@@ -304,8 +304,10 @@ impl Emitter<'_> {
                 return;
             }
             Node::Member { object, .. } | Node::Index { object, .. } if self.is_super(object) => {
-                return self
-                    .fail("`delete` of a super property is not compiled yet: its ReferenceError");
+                self.super_place(a, &[], &mut tasks);
+                let what = self.store.name("Unsupported reference to 'super'");
+                let what = self.constant(Value::name(what.0));
+                tasks.push(Task::Emit(Op::NoReference { what }));
             }
             Node::Member { object, name } => {
                 let object = self.operand(object, &[], &mut tasks);
@@ -324,6 +326,9 @@ impl Emitter<'_> {
             Node::Identifier { name, .. } => {
                 if self.binding(a).is_some() {
                     return self.emit_constant(to, Value::FALSE);
+                }
+                if self.is_open(a) {
+                    return self.delete_name(a, to);
                 }
                 let (object, key) = (self.take(), self.take());
                 let index = self.constant(Value::name(name.0));

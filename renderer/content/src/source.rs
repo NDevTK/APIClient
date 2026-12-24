@@ -1,8 +1,8 @@
 //! Texts of code that were read, each kept with its tree: a function's code is made from it at the first call, and
 //! `Function.prototype.toString` is a slice of it.
 
-use crate::store::Name;
-use crate::tree::{Export, Tree};
+use crate::store::{Name, Store};
+use crate::tree::{Export, FunctionKind, Node, ScopeKind, Tree};
 use renderer_base::{Text, Work};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
@@ -17,6 +17,88 @@ pub struct Around {
     /// In a class's field initializer or static block, where `arguments` names nothing.
     pub no_arguments: bool,
     pub privates: Vec<Name>,
+    /// Where the call stands, and none for an indirect `eval`.
+    pub site: Option<Site>,
+}
+
+/// The scope of a text that was read in which a direct `eval` stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Site {
+    /// The number of the text's source in the store.
+    pub source: u32,
+    pub scope: u32,
+}
+
+impl Site {
+    /// The scope around it, in its own text or in the one whose direct `eval` evaluates that.
+    pub fn outer(self, store: &Store) -> Option<Site> {
+        let source = store.source(self.source);
+        match (source.tree.scopes[self.scope as usize].outer, &source.entry) {
+            (Some(scope), _) => Some(Site { scope, ..self }),
+            (None, Entry::Eval(around)) => around.site,
+            _ => None,
+        }
+    }
+}
+
+impl Around {
+    /// What stands around the direct `eval` of this number in a text.
+    pub fn of(store: &Store, source: u32, eval: u32) -> Around {
+        let call = store.source(source).tree.evals[eval as usize];
+        let site = Site {
+            source,
+            scope: call.scope,
+        };
+        let mut around = Around {
+            strict: call.strict,
+            site: Some(site),
+            ..Around::default()
+        };
+        // Whether the function is found whose `new.target` and `super` it has.
+        let mut is_found = false;
+        let mut at = Some(site);
+        while let Some(site) = at {
+            let of = store.source(site.source);
+            let scope = &of.tree.scopes[site.scope as usize];
+            let kind = of.tree.functions[scope.function as usize].kind;
+            match (scope.kind, &of.entry) {
+                (ScopeKind::Class, _) => {
+                    let classes = of.tree.classes.iter();
+                    for class in classes.filter(|class| class.scope == site.scope) {
+                        for element in &class.elements {
+                            if let Node::PrivateName { name, .. } = of.tree.node(element.key) {
+                                around.privates.push(name);
+                            }
+                        }
+                    }
+                }
+                (ScopeKind::Function, _) if !is_found => {
+                    is_found = true;
+                    around.new_target = true;
+                    around.super_property = kind != FunctionKind::Normal;
+                    around.super_call = kind == FunctionKind::Derived;
+                }
+                (ScopeKind::Initializer, _) if !is_found => {
+                    is_found = true;
+                    around.new_target = true;
+                    around.super_property = true;
+                    around.no_arguments = true;
+                }
+                (ScopeKind::Eval, Entry::Eval(outer)) if !is_found => {
+                    is_found = true;
+                    around.new_target = outer.new_target;
+                    around.super_property = outer.super_property;
+                    around.super_call = outer.super_call;
+                    around.no_arguments = outer.no_arguments;
+                }
+                _ => {}
+            }
+            at = site.outer(store);
+        }
+        around.privates.sort_unstable_by_key(|name| name.0);
+        around.privates.dedup();
+        around
+    }
 }
 
 /// What a text is.
@@ -59,6 +141,9 @@ pub enum Own {
     Method(u32, u32),
     /// The key of a field that is computed once.
     Key(u32, u32),
+    /// Of a scope and no class: the object of a `with`, or the one whose properties are the variables that direct `eval`s
+    /// declared there, a hole before one did.
+    Object(u32),
 }
 
 /// A text that was read.
@@ -72,6 +157,8 @@ pub struct Source {
     pub first_code: u32,
     /// Of a module: the bindings and the exports by their names, once someone asks.
     bound: OnceLock<HashMap<Name, u32>>,
+    /// Of a text with a direct `eval`: its bindings by their scopes and names.
+    named: OnceLock<HashMap<(u32, Name), u32>>,
     exported: OnceLock<HashMap<Name, usize>>,
 }
 
@@ -84,6 +171,7 @@ impl Source {
             plan,
             first_code,
             bound: OnceLock::new(),
+            named: OnceLock::new(),
             exported: OnceLock::new(),
         }
     }
@@ -96,6 +184,15 @@ impl Source {
             bindings.map(name).collect()
         });
         names.get(&name).copied()
+    }
+
+    /// The binding that a scope has of a name.
+    pub fn binding(&self, scope: u32, name: Name) -> Option<u32> {
+        let names = self.named.get_or_init(|| {
+            let bindings = self.tree.bindings.iter().zip(0..);
+            bindings.map(|(of, at)| ((of.scope, of.name), at)).collect()
+        });
+        names.get(&(scope, name)).copied()
     }
 
     /// The export of a name, among those that name one.

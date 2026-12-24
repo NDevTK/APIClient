@@ -4,7 +4,7 @@ use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Area, Delta, Did, Header, How, Item, Opens, Target};
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
-    Aim, Area as Kind, Did as Done, Entry, Happened, How as Entered, Left, Sent, Visit,
+    Aim, Area as Kind, Browser, Did as Done, Entry, Happened, How as Entered, Left, Sent, Visit,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -14,6 +14,7 @@ pub struct Found<'a> {
     cookies: Vec<&'a str>,
     local: Vec<(&'a str, &'a str)>,
     session: Vec<(&'a str, &'a str)>,
+    languages: Vec<&'a str>,
 }
 
 impl<'a> Found<'a> {
@@ -30,6 +31,7 @@ impl<'a> Found<'a> {
             cookies: of.cookies.iter().map(|of| &of[..]).collect(),
             local: items(&of.local).collect(),
             session: items(&of.session).collect(),
+            languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
         }
     }
 
@@ -43,6 +45,12 @@ impl<'a> Found<'a> {
                 state: &self.of.state,
                 before: self.of.before,
                 behind: self.of.behind,
+            },
+            browser: Browser {
+                user_agent: &self.of.browser.user_agent,
+                platform: &self.of.browser.platform,
+                languages: &self.languages,
+                time_zone: &self.of.browser.time_zone,
             },
             time: Some(self.of.time as f64),
             refresh: &self.of.refresh,

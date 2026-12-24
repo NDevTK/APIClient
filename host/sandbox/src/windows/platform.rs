@@ -26,6 +26,18 @@ pub(crate) fn fill_random(out: &mut [u8]) {
     assert!(ok != 0, "ProcessPrng failed");
 }
 
+/// `ucal_getDefaultTimeZone` of the ICU that Windows has since version 1703, which finds the name for the system's setting.
+pub(crate) fn time_zone() -> Option<String> {
+    use windows_sys::Win32::Globalization::ucal_getDefaultTimeZone;
+    let (mut name, mut error) = ([0u16; 128], 0);
+    let room = i32::try_from(name.len()).expect("it is short");
+    // SAFETY: `name` is writable for the units that `room` says, and `error` is a live local.
+    let count = unsafe { ucal_getDefaultTimeZone(name.as_mut_ptr(), room, &mut error) };
+    // An error is greater than zero, and a warning, as of a name that fills the room, is less.
+    let count = usize::try_from(count).ok().filter(|_| error <= 0)?;
+    String::from_utf16(name.get(..count)?).ok()
+}
+
 /// GlobalMemoryStatusEx: the least of the physical memory and the commit limit's room still available.
 pub(crate) fn commit_room() -> u64 {
     use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};

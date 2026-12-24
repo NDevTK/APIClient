@@ -514,6 +514,7 @@ impl Interpreter<'_> {
         name: Name,
         function: bool,
         stays: bool,
+        asks: bool,
     ) -> Slow<()> {
         if self.lexical(mem, name).is_some() {
             return Err(self.declared(mem, name));
@@ -538,7 +539,9 @@ impl Interpreter<'_> {
                     return Err(Leave::Throw(self.type_error(mem, text)));
                 }
                 let attributes = if stays { WRITABLE | ENUMERABLE } else { PLAIN };
-                self.define_own(mem, global, key, Value::UNDEFINED, attributes);
+                if !asks {
+                    self.define_own(mem, global, key, Value::UNDEFINED, attributes);
+                }
                 Ok(())
             }
         }

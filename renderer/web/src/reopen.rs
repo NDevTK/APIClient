@@ -4,10 +4,13 @@
 //! Residual: a document that is not the page's, as one of DOMImplementation, has no parser to write to. The diff that gives frames
 //! their documents gives a parser to every one; until then a script that writes into such a document ends there.
 
+use crate::custom_elements;
+use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, does, steps, web};
 use crate::target;
 use crate::tasks::{self, Ready};
+use crate::tree;
 use crate::window;
 use renderer_dom::Tree;
 use renderer_dom::node::{self, flag};
@@ -70,6 +73,9 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
     if call.this_node() != window::document(call.interpreter, call.mem) {
         return Err(Stop::Gap(OTHER));
     }
+    if let Some(why) = refused(call.interpreter, call.mem, "write") {
+        return Err(exception::throw(call, "InvalidStateError", &why));
+    }
     let store: &Store = call.interpreter.store;
     let mut whole = Value::name(Name::EMPTY.0);
     for i in 0..call.arguments.len() {
@@ -78,6 +84,14 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
     let whole = call.join(whole, Value::name(store.name(end).0))?;
     let given = operands([Value::name(Name::WRITE.0), whole]);
     Err(Stop::Run(Machine::Host, given))
+}
+
+/// HTML §8.4 "throw-on-dynamic-markup-insertion counter": why the member of this name is refused, while the parser waits for the
+/// constructor of a custom element.
+fn refused(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Option<String> {
+    let registry = custom_elements::active(interpreter, mem)?;
+    (mem.get(registry).refuses_markup != 0)
+        .then(|| format!("Custom Element constructor should not use {name}()."))
 }
 
 /// `document.open()`: with three arguments it is that of the window.
@@ -90,6 +104,9 @@ fn open(s: &mut Step<'_, '_>) -> Next {
     }
     if s.this_node() != window::document(s.interpreter, s.mem) {
         return Next::Gap(OTHER);
+    }
+    if let Some(why) = refused(s.interpreter, s.mem, "open") {
+        return exception::next(s, "InvalidStateError", &why);
     }
     let name = Value::name(s.interpreter.store.name(OPENS).0);
     s.run(Machine::Host, [name, Value::HOLE], OWN, 1)
@@ -108,6 +125,7 @@ pub fn empty(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
     target::erase(interpreter, mem, global);
     node::children_leave(mem, document);
     while let Some(first) = mem.get(document).first().some() {
+        tree::leaves(mem, first);
         node::unlink_told(mem, first);
     }
     node::Changes::note(mem, document);
@@ -135,6 +153,11 @@ fn close(s: &mut Step<'_, '_>) -> Next {
     };
     let all = tasks::of(s.interpreter, s.mem);
     let (nested, opened) = (Value::TRUE, s.mem.get(all).opened);
+    if s.stage() == 0
+        && let Some(why) = refused(s.interpreter, s.mem, "close")
+    {
+        return exception::next(s, "InvalidStateError", &why);
+    }
     match s.stage() {
         0 if s.this_node() != window::document(s.interpreter, s.mem) => {
             Next::Return(Value::UNDEFINED)

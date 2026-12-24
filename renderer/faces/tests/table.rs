@@ -80,7 +80,10 @@ fn a_text_waits_for_its_faces_and_then_no_more() {
     assert_eq!(answer(&mut table, by), [Ask::File(4)]);
     assert!(!table.has(&style, &text));
     let last = answer(&mut table, by);
-    assert_eq!(last, [Ask::Question(4, Question::Character('\u{0416}'))]);
+    assert_eq!(
+        last,
+        [Ask::Question(4, Question::Character('\u{0416}', false))]
+    );
     assert!(table.has(&style, &text) && table.asks().is_empty());
     let mut widths = vec![5.0];
     table.advances(&style, &text, &mut widths);
@@ -91,6 +94,24 @@ fn a_text_waits_for_its_faces_and_then_no_more() {
     let metrics = table.metrics(&style);
     let whole = LayoutUnit::whole;
     assert_eq!((metrics.ascent, metrics.descent), (whole(16), whole(4)));
+}
+
+/// An emoji is asked for as one, and as another character where no emoji's font has it.
+#[test]
+fn an_emoji_is_asked_for_first() {
+    let mut table = FaceTable::default();
+    let (style, text) = (style(&["Ahem"]), units("\u{1F600}"));
+    let mut asked = Vec::new();
+    while !table.has(&style, &text) {
+        let by = |question: &Question| matches!(question, Question::Family(..)).then_some(OWN);
+        asked.extend(answer(&mut table, by));
+    }
+    let asked = asked.into_iter().filter_map(|ask| match ask {
+        Ask::Question(_, Question::Character(c, is_emoji)) => Some((c, is_emoji)),
+        _ => None,
+    });
+    let asked: Vec<_> = asked.collect();
+    assert_eq!(asked, [('\u{1F600}', true), ('\u{1F600}', false)]);
 }
 
 /// A machine without a font, and one whose font is none, lay every text out as nothing.

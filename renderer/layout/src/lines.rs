@@ -10,7 +10,8 @@ use crate::breaks::opportunities;
 use crate::fragment::{Fragment, FragmentId, Line, Piece, Shows};
 use crate::store::One;
 use crate::style::{
-    BOTTOM, BoxStyle, Collapse, LEFT, LineHeight, RIGHT, TOP, TextAlign, TextStyle, VerticalAlign,
+    BOTTOM, BoxStyle, Collapse, LEFT, Length, LineHeight, RIGHT, TOP, TextAlign, TextStyle,
+    VerticalAlign,
 };
 use crate::tree::{Inline, Item};
 use crate::unit::LayoutUnit;
@@ -26,8 +27,20 @@ pub struct Metrics {
     pub x_height: f32,
 }
 
+/// Whether a text can be measured.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum There {
+    Yes,
+    /// A face of it is asked for.
+    Comes,
+    /// Nobody has any face.
+    Never,
+}
+
 /// What texts are measured by.
 pub trait Faces {
+    /// Asked of each text before it is measured, or with none for the metrics alone. What is not there is asked for.
+    fn there(&mut self, style: &TextStyle, units: &[u16]) -> There;
     fn metrics(&mut self, style: &TextStyle) -> Metrics;
     /// How wide each of the units is, a character's whole width with its first one, put behind what is there.
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>);
@@ -558,6 +571,8 @@ struct Level<'a> {
     group: usize,
     /// Its piece among those of the line.
     piece: Option<usize>,
+    /// Its own height is one of the line's.
+    is_counted: bool,
 }
 
 /// What is aligned among itself: that of the line's own box, and one for each that goes by the line's edges.
@@ -609,8 +624,11 @@ impl<'a> Placing<'a, '_> {
             baseline: LayoutUnit::ZERO,
             group: 0,
             piece: None,
+            is_counted: !self.breaker.inline.counts_texts,
         }];
-        groups[0].take(LayoutUnit::ZERO, with_leading(metrics, self.breaker.style));
+        if levels[0].is_counted {
+            groups[0].take(LayoutUnit::ZERO, with_leading(metrics, self.breaker.style));
+        }
         let shift = self.shift(used);
         let mut pieces: Vec<(Piece, usize)> = Vec::new();
         for item in begun {
@@ -633,7 +651,12 @@ impl<'a> Placing<'a, '_> {
                     piece.size[0] = part.left + shift - margin - piece.at[0];
                 }
                 Item::Text(..) | Item::Break => {
-                    let level = levels.last().expect("the line's own is always there");
+                    let level = levels.last_mut().expect("the line's own is always there");
+                    if !level.is_counted && is_shown(part) {
+                        level.is_counted = true;
+                        let height = with_leading(level.metrics, level.text);
+                        groups[level.group].take(level.baseline, height);
+                    }
                     let top = level.baseline - level.metrics.ascent;
                     let piece = Piece {
                         item: part.item,
@@ -708,6 +731,11 @@ impl<'a> Placing<'a, '_> {
                 is_low: false,
             };
         }
+        for group in &mut groups {
+            if group.above == -LayoutUnit::MAX {
+                (group.above, group.below) = (LayoutUnit::ZERO, LayoutUnit::ZERO);
+            }
+        }
         let height = |group: &Group| group.above + group.below;
         let whole = groups.iter().map(height).max().expect("the line's own");
         let baseline = self.top + groups[0].above;
@@ -759,7 +787,16 @@ impl<'a> Placing<'a, '_> {
         let height = with_leading(metrics, text);
         let around = levels.last().expect("the line's own is always there");
         let (baseline, group) = self.align(&style.align, height, around, text, groups);
-        groups[group].take(baseline, height);
+        let has_edges = (0..4).any(|side| {
+            let margin = style.margin[side].as_ref();
+            !style.border[side].is_zero()
+                || style.padding[side] != Length::ZERO
+                || margin.is_some_and(|margin| *margin != Length::ZERO)
+        });
+        let is_counted = !self.breaker.inline.counts_texts || has_edges;
+        if is_counted {
+            groups[group].take(baseline, height);
+        }
         let width = self.breaker.width;
         let margin = style.margin[LEFT].as_ref();
         let margin = margin.map_or(LayoutUnit::ZERO, |margin| margin.get(width));
@@ -782,6 +819,7 @@ impl<'a> Placing<'a, '_> {
             baseline,
             group,
             piece: Some(pieces.len()),
+            is_counted,
         });
         pieces.push((piece, group));
     }

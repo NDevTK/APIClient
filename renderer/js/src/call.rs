@@ -586,6 +586,7 @@ impl<'s> Interpreter<'s> {
                 | Next::Tail(_)
                 | Next::Resume { .. }
                 | Next::Read { .. }
+                | Next::Outside
                 | Next::Gap(_) => return Value::HOLE,
             }
         }
@@ -748,6 +749,9 @@ pub fn receive(op: &Op, frame: &mut [Value; FRAME], value: Value) {
         | Op::GetPrivate { to, .. }
         | Op::HasPrivate { to, .. }
         | Op::Delete { to, .. }
+        | Op::HasName { to, .. }
+        | Op::ToObject { to, .. }
+        | Op::Eval { to, .. }
         | Op::In { to, .. }
         | Op::InstanceOf { to, .. }
         | Op::Call { to, .. }

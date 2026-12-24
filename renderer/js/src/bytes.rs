@@ -14,8 +14,11 @@ record! {
         length: u32,
         /// The most it may be made.
         pub most: u32,
-        gap: u32,
+                gap: u32,
         words: List<u64>,
+        /// The text whose units these bytes are, as long as nobody wrote to them, of which something is unknown; or a hole. Who reads the
+        /// bytes as a text finds by it where that came from.
+        pub said: Value,
     }
 }
 
@@ -48,6 +51,12 @@ impl Bytes {
         bytes.expect("a buffer has its bytes")
     }
 
+    /// Gives a buffer other bytes.
+    pub fn put(mem: &mut Mem, buffer: Ref<Object>, bytes: Ref<Bytes>) {
+        let bytes = Value::handle::<{ tag::STATE }, _>(bytes);
+        mem.edit(buffer).set_own_cell(0, bytes);
+    }
+
     pub fn is_detached(&self) -> bool {
         self.flags & DETACHED != 0
     }
@@ -66,6 +75,19 @@ impl Bytes {
         let bytes = mem.edit(r);
         bytes.flags |= DETACHED;
         (bytes.length, bytes.most, bytes.words) = (0, 0, List::default());
+        bytes.said = Value::HOLE;
+    }
+
+    /// The bytes with what else holds of them, which `r` has no longer: it is detached.
+    pub fn take(mem: &mut Mem, r: Ref<Bytes>) -> Ref<Bytes> {
+        let old = mem.get(r);
+        let (flags, length, most, words) = (old.flags, old.length, old.most, old.words);
+        let said = old.said;
+        let (new, of) = mem.make::<Bytes>(0);
+        (of.flags, of.length, of.most, of.words) = (flags & RESIZABLE, length, most, words);
+        of.said = said;
+        Bytes::detach(mem, r);
+        new
     }
 
     pub fn resize(mem: &mut Mem, r: Ref<Bytes>, length: u32) {
@@ -78,7 +100,7 @@ impl Bytes {
             words = words.extend(mem, (words.len()..count).map(|_| 0));
         }
         let bytes = mem.edit(r);
-        (bytes.words, bytes.length) = (words, length);
+        (bytes.words, bytes.length, bytes.said) = (words, length, Value::HOLE);
         // What was cut off comes back as zeros.
         for at in length..old.min(length.next_multiple_of(8)) {
             Bytes::write(mem, r, at, 1, 0);
@@ -104,7 +126,10 @@ impl Bytes {
 
     #[inline]
     pub fn write(mem: &mut Mem, r: Ref<Bytes>, at: u32, size: u32, bits: u64) {
-        let words = mem.get(r).words;
+        let (words, said) = (mem.get(r).words, mem.get(r).said);
+        if said != Value::HOLE {
+            mem.edit(r).said = Value::HOLE;
+        }
         let mask = if size == 8 {
             u64::MAX
         } else {
@@ -144,6 +169,11 @@ impl Bytes {
             let bits = Bytes::read(mem, from, at + i, size);
             Bytes::write(mem, into, to + i, size, bits);
             i += size;
+        }
+        let of = mem.get(from);
+        if of.said != Value::HOLE && count == of.length && count == mem.get(into).length {
+            let said = of.said;
+            mem.edit(into).said = said;
         }
     }
 }

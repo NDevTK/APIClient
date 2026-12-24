@@ -36,6 +36,7 @@ const PAGES = {
   </script>`,
   '/kept?1': () => `<script>fetch('/state?' + [history.state.n, document.referrer])</script>`,
   '/reads': () => `<title>reads</title><script>
+    fetch('/says', { headers: { 'x-says': [navigator.userAgent, navigator.languages.map((of, i) => i ? of + ';q=0.' + (10 - i) : of)].join('|') } });
     fetch('/read?' + [document.cookie.includes('kept=1'), localStorage.l, sessionStorage.s, localStorage.gone, document.referrer.split('/')[3], history.length]);
   </script>`,
 };
@@ -67,6 +68,7 @@ const EXPECTED = [
 ];
 
 const navigations = [], reads = [];
+let says = ['nothing', ''];
 const server = createServer(async (req, res) => {
   let body = '';
   for await (const chunk of req) body += chunk;
@@ -78,6 +80,7 @@ const server = createServer(async (req, res) => {
     navigations.push([what, ...parts.map(of)].join('|').replaceAll(String(server.address().port), '*'));
   }
   if (body) reads.push(body);
+  if (req.url === '/says') says = [of('x-says'), `${of('user-agent')}|${of('accept-language')}`];
   const page = PAGES[req.url]?.(server.address().port);
   const headers = { 'Content-Type': 'text/html', 'Cache-Control': 'no-store', 'Set-Cookie': ['strict=1; SameSite=Strict', 'lax=1; SameSite=Lax'] };
   if (req.url === '/attached') headers['Content-Disposition'] = 'attachment; filename=a';
@@ -135,6 +138,7 @@ report([
   ['no other navigation left', others.length === 0, others.join(', ') || 'none'],
   ['a form sends its fields', reads.includes('k=v+w'), reads.join(' ')],
   ['a page finds the cookie and the items that one before it left', reads.includes('/read?true,local,session,,kept?1,' + reads.find((r) => r.startsWith('/read'))?.split(',').pop()), reads.join(' ')],
+  ['a page is told of the browser what its requests say', says[0] === says[1], says.join(' and ')],
   ['an entry has its state again', reads.some((r) => r.startsWith('/state?2,')), reads.join(' ')],
   ['a page opens no window and no data: address by itself', stays === 2, `${stays} stayed`],
 ], { code, text });

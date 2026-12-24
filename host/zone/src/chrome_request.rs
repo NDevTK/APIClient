@@ -19,6 +19,11 @@ use crate::followed_chromium;
 use crate::request_referrer::url_potentially_trustworthy;
 
 const ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
+/// The languages of it as `navigator.languages` has them.
+///
+/// Residual: they are one browser's and not the person's. The next diff reads the system's languages, as Chrome does at its first
+/// start, and makes both of them. Absence shows as an English page on a machine that is set to another language.
+pub const LANGUAGES: [&str; 2] = ["en-US", "en"];
 /// The content codings the network process decodes.
 pub const ACCEPT_ENCODING: &str = "gzip, deflate, br, zstd";
 const ACCEPT_DOCUMENT: &str = "text/html,application/xhtml+xml,application/xml;q=0.9,image/jxl,image/avif,\

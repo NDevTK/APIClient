@@ -13,6 +13,8 @@ use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
+use renderer_js::builtins::buffer::buffer_of;
+use renderer_js::bytes::Bytes;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
@@ -72,7 +74,7 @@ fn port_of(call: &Call<'_, '_>, i: u32) -> Value {
 }
 
 pub const PORT: &[Built] = &[
-    steps("postMessage", 3, |s| post(s, Kind::Port)),
+    steps("postMessage", 4, |s| post(s, Kind::Port)),
     does("start", |call| {
         let this = call.this.as_object().expect("checked by who calls");
         start(call.interpreter, call.mem, this);
@@ -147,6 +149,8 @@ fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
     const COPY: usize = OWN + 1;
     /// Whether the message goes nowhere.
     const LOST: usize = OWN + 2;
+    /// A `Row` of the buffers that are transferred, each with the new one, which has the bytes once the value is copied.
+    const BUFFERS: usize = OWN + 3;
     let this = s.at(B);
     if s.stage() == 0 {
         let mut transfer = s.given(1);
@@ -174,10 +178,25 @@ fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
             list => s.mem.get(Row::at(list)).cells,
         };
         let (mut pairs, mut ports) = (Vec::new(), Vec::new());
+        let mut buffers = Vec::new();
         for i in 0..list.len() {
             let old = list.get(s.mem, i).expect("inside the list");
             let r = old.as_object().expect("it was converted to one");
             let store = s.interpreter.store;
+            if buffer_of(s.mem, old).is_some() {
+                let what = format!("ArrayBuffer at index {i}");
+                let why = if pairs.iter().any(|(old, _)| *old == r) {
+                    format!("{what} is a duplicate of an earlier ArrayBuffer.")
+                } else if s.mem.get(Bytes::at(s.mem, r)).is_detached() {
+                    format!("{what} is already detached.")
+                } else {
+                    let new = s.interpreter.new_buffer(s.mem, 0);
+                    pairs.push((r, new));
+                    buffers.extend([old, Value::object(new)]);
+                    continue;
+                };
+                return exception::next(s, "DataCloneError", &why);
+            }
             if platform::interface_of(store, s.mem, r) != Some(Home::MessagePort) {
                 let why = format!("Value at index {i} does not have a transferable type.");
                 return exception::next(s, "DataCloneError", &why);
@@ -208,9 +227,19 @@ fn post(s: &mut Step<'_, '_>, kind: Kind) -> Next {
         let ports = List::default().extend(s.mem, ports);
         let ports = Row::value(Row::of(s.mem, ports));
         s.set(PORTS, ports);
+        let buffers = List::default().extend(s.mem, buffers);
+        let buffers = Row::value(Row::of(s.mem, buffers));
+        s.set(BUFFERS, buffers);
         let seen = clone::standing(s, &pairs);
         let value = s.given(0);
         return clone::run(s, value, seen, COPY, 1);
+    }
+    let buffers = s.mem.get(s.row(BUFFERS)).cells;
+    for i in (0..buffers.len()).step_by(2) {
+        let [old, new] = [i, i + 1].map(|i| buffers.get(s.mem, i).and_then(ObjectValue::as_object));
+        let (old, new) = (old.expect("a buffer"), new.expect("a buffer"));
+        let bytes = Bytes::take(s.mem, Bytes::at(s.mem, old));
+        Bytes::put(s.mem, new, bytes);
     }
     let (data, ports) = (s.at(COPY), s.at(PORTS));
     match kind {
@@ -265,6 +294,6 @@ fn goes(s: &mut Step<'_, '_>, target: Value) -> Result<bool, Next> {
 }
 
 pub const WINDOW: &[Built] = &[
-    steps("postMessage", 3, |s| post(s, Kind::Window)),
-    steps("structuredClone", 3, |s| post(s, Kind::Clone)),
+    steps("postMessage", 4, |s| post(s, Kind::Window)),
+    steps("structuredClone", 4, |s| post(s, Kind::Clone)),
 ];

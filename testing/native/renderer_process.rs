@@ -6,6 +6,7 @@
 //!
 //!   cd renderer_process && cargo test
 
+use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_messages::records::{Content, Long, Record, Runs};
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Target};
 use apiclient_messages::{
@@ -15,13 +16,15 @@ use apiclient_messages::{
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{
-    Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel, lockdown,
+    Channel, END_GRACE, Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel,
+    lockdown,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const RENDERER: &str = env!("CARGO_BIN_EXE_apiclient-renderer-process");
@@ -175,6 +178,21 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Sighting { .. } => {}
             },
+            // This machine has one font.
+            Event::Said(ToHost::AskFace { ask, question }) => {
+                let look = match question {
+                    Question::Family { look, .. } | Question::Generic { look, .. } => look,
+                    _ => panic!("of a text that the font has, a renderer asked for {question:?}"),
+                };
+                let (file, instance) = (File(1), 0);
+                let font = Some(Font {
+                    file,
+                    instance,
+                    look,
+                });
+                heard.renderer.say(&ToRenderer::Face { ask, font });
+            }
+            Event::Said(ToHost::AskFont { file }) => heard.renderer.font(file, AHEM),
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
             event => panic!("document {number} is solved, and there came {event:?}"),
         }
@@ -459,6 +477,21 @@ fn requests_are_asked_and_answered() {
     assert_eq!(said.findings.len(), 3, "{:?}", said.findings);
 }
 
+/// A size waits for the font that its text needs, which is asked for once, and is then the size that the font makes.
+fn a_size_waits_for_its_font() {
+    let page = b"<body style='font: 20px Ahem'><b id=b>xxx</b><script>
+        try { if (b.offsetWidth == 60 && getComputedStyle(b.parentNode).width == '1264px') document.write(name); }
+        catch (e) { document.write(e + name); }</script>";
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    for number in [1, 2] {
+        heard.commit(number, "http://a.test/", "", page);
+        let said = solve(&mut heard, number);
+        assert!(said.gaps.is_empty(), "{:?}", said.gaps);
+        assert_eq!(said.findings.len(), 1, "{:?}", said.findings);
+    }
+    heard.end();
+}
+
 /// Each element and import asks with the destination of its own, and what comes back is used as that.
 fn each_destination_crosses() {
     let page = b"<link rel=stylesheet href=/s.css><img src=/a.png><p id=p></p><script src=/s.js></script>
@@ -512,6 +545,8 @@ fn each_destination_crosses() {
     assert_eq!(said.findings.len(), 1, "{:?}", said.findings);
 }
 
+/// Each letter is as wide as the text is high.
+const AHEM: &[u8] = include_bytes!("../../renderer/layout/tests/Ahem.ttf");
 /// An image of 3 by 2.
 const PNG: &[u8] = b"\x89PNG\x0D\x0A\x1A\x0A\x00\x00\x00\x0DIHDR\x00\x00\x00\x03\x00\x00\x00\x02\x08\x00\x00\x00\x00\xB8\x1F9\xC6\x00\x00\x00\x0BIDATx\xDAc`\x80\x00\x00\x00\x08\x00\x01\x24\xFC\x04r\x00\x00\x00\x00IEND\xAEB`\x82";
 
@@ -653,17 +688,26 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 14] {
     ]
 }
 
-/// A stand-in: document 1 is given whole and document 2 has more to come when it speaks.
+/// A stand-in: document 1 is given whole and document 2 has more to come when it speaks. It has no error output, so where it panics it
+/// says that as a gap.
 fn stand_in(mode: &str) -> ! {
+    static CHANNEL: OnceLock<Channel> = OnceLock::new();
     let mut locked = lockdown(Role::Renderer, &[]);
-    let mut channel = locked.channel();
+    let mut channel = CHANNEL.get_or_init(|| locked.channel());
+    std::panic::set_hook(Box::new(|panic| {
+        let what = Str::cut(&panic.to_string());
+        let document = Document(1);
+        let mut channel = CHANNEL.get().expect("it was set");
+        // Where the zone closed it, the exit code is what is left.
+        let _ = channel.write_all(&frame(&ToHost::Gap { document, what }));
+    }));
     let _sealed = locked.seal();
     let mut reader = Reader::default();
     let mut bytes = [0; 4096];
     let mut heard = 0;
-    while heard < 4 {
+    while heard < 6 {
         let count = channel.read(&mut bytes).expect("the zone's channel reads");
-        assert!(count > 0, "the zone sends four messages");
+        assert!(count > 0, "the zone sends six messages");
         reader.push(&bytes[..count]);
         while let Some(message) = reader.take().expect("the zone sends messages") {
             let _: ToRenderer = message;
@@ -713,6 +757,34 @@ fn stand_in(mode: &str) -> ! {
         bytes[at] = byte;
         bytes
     };
+    match mode {
+        // It says that it heard all.
+        "silent" => {
+            let heard = channel.write_all(&gap(1, "silent"));
+            heard.expect("the zone's channel writes");
+            loop {
+                std::thread::park();
+            }
+        }
+        // Messages that are as they may be, each another one, without end.
+        "gaps" | "records" => {
+            let mut said = Vec::new();
+            for number in 0u64.. {
+                let what = format!("{number:0>200}");
+                match mode {
+                    "gaps" => said.extend(gap(1, &what)),
+                    _ => said.extend(ask(number as u32 + 1, 0, None)),
+                }
+                if said.len() > 1 << 20 {
+                    if channel.write_all(&said).is_err() {
+                        std::process::exit(0);
+                    }
+                    said.clear();
+                }
+            }
+        }
+        _ => {}
+    }
     let said = match mode {
         "honest" => [gap(2, "a"), gap(1, "b"), resting(1)].concat(),
         "long" => u32::MAX.to_le_bytes().to_vec(),
@@ -815,6 +887,66 @@ fn said(event: &Event) -> &ToHost {
     }
 }
 
+/// The bytes that this process holds, where the system says them in a file.
+fn held() -> Option<usize> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let kilobytes = line.trim().trim_end_matches(" kB").parse::<usize>();
+    Some(kilobytes.expect("a number") << 10)
+}
+
+/// A renderer that sends without end is read no further than the zone has room for while nobody takes it, and is ended once it said
+/// more than the zone keeps of one. One that says nothing more holds no other, nor whoever ends it for longer than its grace.
+fn no_renderer_fills_or_holds_the_zone() {
+    let start = |mode: &str| {
+        let mut heard = Heard::stand_in(mode);
+        for number in [1, 2] {
+            heard.commit(number, "http://a.test/", "", b"<p>");
+        }
+        heard
+    };
+    // Over what the zone keeps of one, in messages of two hundred bytes.
+    const MOST: u32 = 3_000_000;
+    for mode in ["gaps", "records"] {
+        let before = held();
+        let mut flood = start(mode);
+        let mut silent = start("silent");
+        let is_there = silent.next();
+        assert!(
+            matches!(said(&is_there), ToHost::Gap { what, .. } if **what == *"silent"),
+            "{is_there:?}"
+        );
+        // Another one is solved meanwhile, on a pump of its own, and nothing of the flood is taken.
+        let mut honest = Heard::start(Path::new(RENDERER), &[]);
+        honest.commit(
+            1,
+            "http://a.test/",
+            "",
+            b"<script>document.write(name)</script>",
+        );
+        assert_eq!(solve(&mut honest, 1).findings.len(), 1);
+        honest.end();
+        let asked = Instant::now();
+        silent.renderer.end();
+        assert_eq!(silent.next(), Event::Ended(Exit::Killed));
+        assert!(asked.elapsed() < 2 * END_GRACE, "{:?}", asked.elapsed());
+        let more = held().unwrap_or(0).saturating_sub(before.unwrap_or(0));
+        assert!(more < 64 << 20, "{more} bytes are held of what nobody took");
+        let mut said = 0;
+        let broken = loop {
+            match flood.next() {
+                Event::Broke(broken) => break broken,
+                _ => said += 1,
+            }
+            assert!(said < MOST, "{mode}: nothing ends it");
+        };
+        assert_eq!(broken, Broken::Much, "{mode}");
+        println!("flood {mode}: ended behind {said} messages");
+    }
+}
+
 /// A check that fails in the sealed renderer is stated with its place, and the process aborts. The zone's side sends nothing out of
 /// order, so the bytes of a document that was not committed go around it.
 fn a_crash_is_stated() {
@@ -875,8 +1007,10 @@ fn main() {
     a_long_document_is_whole();
     requests_are_asked_and_answered();
     each_destination_crosses();
+    a_size_waits_for_its_font();
     a_visit_finds_what_another_left();
     a_renderer_that_breaks_the_conversation_is_ended();
+    no_renderer_fills_or_holds_the_zone();
     a_crash_is_stated();
     println!("renderer_process: every test passed");
 }

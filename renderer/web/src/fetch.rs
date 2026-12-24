@@ -2,18 +2,19 @@
 //!
 //! `window` is read and does nothing, as in Chrome 159, where HTML has a TypeError for what is not null.
 //!
-//! Residual: `referrer`, `referrerPolicy`, `priority` and `duplex` are read and go no further. Who sends a request
+//! Residual: `referrer`, `referrerPolicy` and `priority` are read and go no further. Who sends a request
 //! computes its Referer from the document's policy; until the messages carry these, a page that names them asks as if it had not.
 //! Residual: a signal that is aborted once the request is on its way changes nothing. It comes with `Cancel`.
 
 use crate::abort;
 use crate::address::{self, Resolved};
-use crate::body::{self, extracted};
+use crate::body::{self, Whose, extracted};
 use crate::given::Given;
 use crate::headers::{self, Guard, Headers, is_token};
 use crate::member::{Built, NEW, does, steps, type_error};
 use crate::platform;
 use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request, Use};
+use crate::streams::body as stream;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -31,6 +32,7 @@ enum Init {
     Body = 0,
     Cache = 1,
     Credentials = 2,
+    Duplex = 3,
     Headers = 4,
     Integrity = 5,
     Keepalive = 6,
@@ -182,13 +184,17 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         ));
     }
     if let Some(given) = given {
-        let (bytes, kind) = extracted(call.interpreter, call.mem, given)?;
+        let (bytes, kind) = body::given(call, given)?;
+        if bytes.as_object().is_some() && of(call.mem, Init::Duplex).is_none() {
+            let why = "The `duplex` member must be specified for a request with a streaming body";
+            return Err(type_error(call, why));
+        }
         call.mem.edit(r).body = bytes;
         if let Some(kind) = kind {
             body::typed(store, call.mem, headers, &kind);
         }
     } else if let Some(from) = from.filter(|_| old != Value::NULL) {
-        if call.mem.get(from).is_used != 0 {
+        if Whose::Request(from).is_taken(call.mem) {
             let why =
                 "Cannot construct a Request with a Request object that has already been used.";
             return Err(type_error(call, why));
@@ -248,22 +254,23 @@ pub const REQUEST: &[Built] = &[
     does("keepalive", |call| {
         Ok(Value::boolean(call.mem.get(this(call)).keepalive != 0))
     }),
-    does("clone", |call| {
-        let r = this(call);
-        let of = call.mem.get(r);
-        if of.is_used != 0 && of.body != Value::NULL {
-            return Err(type_error(call, "Request body is already used"));
+    steps("clone", 0, |s| {
+        let r = request::request(platform::state(s.mem, s.this_node()));
+        if Whose::Request(r).is_taken(s.mem) {
+            return crate::member::next_type_error(s, "Request body is already used");
         }
+        let [body, old] = body::cloned(s, s.mem.get(r).body);
+        s.mem.edit(r).body = old;
+        let of = s.mem.get(r);
         let (address, how, method) = (of.address, of.how(), of.method);
-        let (integrity, signal, body) = (of.integrity, of.signal, of.body);
-        let keepalive = of.keepalive;
-        let headers = Headers::copy(call.mem, of.headers);
-        let r = Request::new(call.interpreter, call.mem, address, how);
-        let new = call.mem.edit(r);
+        let (integrity, signal, keepalive) = (of.integrity, of.signal, of.keepalive);
+        let headers = Headers::copy(s.mem, of.headers);
+        let r = Request::new(s.interpreter, s.mem, address, how);
+        let new = s.mem.edit(r);
         (new.method, new.headers, new.body) = (method, headers, body);
         (new.integrity, new.signal, new.keepalive) = (integrity, signal, keepalive);
-        let r = platform::make(call.interpreter, call.mem, Home::Request, request::value(r));
-        Ok(Value::object(r))
+        let r = platform::make(s.interpreter, s.mem, Home::Request, request::value(r));
+        Next::Return(Value::object(r))
     }),
 ];
 
@@ -294,6 +301,14 @@ pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     }
     let promise = s.interpreter.new_promise(s.mem);
     s.mem.edit(r).promise = promise;
+    let body = s.mem.get(r).body;
+    if body.as_object().is_some() {
+        match stream::take(s, body) {
+            Some(bytes) => s.mem.edit(r).body = bytes,
+            // The request leaves once its stream is at its end.
+            None => return stream::asks(s, body, r, promise),
+        }
+    }
     request::ask(s.interpreter, s.mem, r);
     Next::Return(promise)
 })];

@@ -4,6 +4,7 @@
 
 use crate::attributes::Attributes;
 use crate::control::Control;
+use crate::custom::{Custom, Registry};
 use crate::interface::element_interface;
 use crate::iterators;
 use crate::name::QName;
@@ -35,31 +36,38 @@ record! {
         /// which unknown it is.
                 origin: Value,
         /// HTML §4.10: what a control has beside its attributes.
-        control: Ref<Control>,
+                control: Ref<Control>,
+        /// HTML §4.13: what it is as a custom element.
+        custom: Ref<Custom>,
     }
 }
 
 record! {
     /// DOM §4.5 Interface Document: what a document has beside its tree.
     pub struct State = 16 {
-        gap2: u16,
+        /// Whether a base element was ever made in it or came into it.
+        has_bases: u16,
         /// The number of its interface: HTMLDocument is DOM's "HTML document", and the others are XML documents.
         interface: u32,
         /// The realm it was made in, which the nodes made in it have their prototypes from; none without scripts.
         realm: Ref<Realm>,
         /// HTML §4.12.3 "appropriate template contents owner document": its own for a document of template contents.
         inert: Ref<Node>,
-        /// See [`styled`].
+        /// See [`styled`] and [`laid`].
         styled: u32,
-        /// Whether a base element was ever made in it or came into it.
-        has_bases: u32,
+        laid: u32,
         /// Each text that an `id` or a `name` of an element in it ever was, as a name: what is not among them no element goes by,
         /// so who looks for one asks here before it walks.
         names: Ref<Map>,
         /// See `iterators`: none as long as a script made none.
         iterators: Ref<Map>,
-        /// §4.5 "URL", a hole for about:blank.
+                /// §4.5 "URL", a hole for about:blank.
         address: Value,
+        /// HTML §4.13 Custom elements: the registry of the window whose elements it has or had, once a script asked for that.
+        customs: Ref<Registry>,
+        /// Whether that is the document's own "custom element registry".
+        has_registry: u32,
+        gap: u32,
     }
 }
 
@@ -493,6 +501,24 @@ pub fn has_bases(mem: &Mem, document: Ref<Node>) -> bool {
     mem.get(of).has_bases != 0
 }
 
+/// The registry of the window that the document's elements are of, or none: see `custom`.
+pub fn customs(mem: &Mem, document: Ref<Node>) -> Ref<Registry> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).customs
+}
+
+/// Whether a definition of that registry is for elements of this document.
+pub fn has_registry(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).has_registry != 0
+}
+
+pub fn set_registry(mem: &mut Mem, document: Ref<Node>, registry: Ref<Registry>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    let of = mem.edit(of);
+    (of.customs, of.has_registry) = (registry, 1);
+}
+
 fn note_base(mem: &mut Mem, document: Ref<Node>) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).has_bases = 1;
@@ -606,6 +632,11 @@ pub fn attributes(mem: &Mem, r: Ref<Node>) -> Ref<Attributes> {
     }
 }
 
+/// Gives an element that nothing knows yet another prefix.
+pub fn set_name(mem: &mut Mem, r: Ref<Node>, name: QName) {
+    mem.edit(r).set_own_cell(cell::NAME, name.value());
+}
+
 pub fn set_attributes(mem: &mut Mem, r: Ref<Node>, attributes: Ref<Attributes>) {
     if extra(mem, r).is_some() {
         extra_mut(mem, r).attributes = attributes;
@@ -658,6 +689,22 @@ pub fn copy_control(mem: &mut Mem, from: Ref<Node>, to: Ref<Node>) {
     }
 }
 
+/// What the element is as a custom one, or none for one that never was near it.
+pub fn custom(mem: &Mem, r: Ref<Node>) -> Option<&Custom> {
+    let custom = extra(mem, r)?.custom.some();
+    custom.map(|custom| mem.get(custom))
+}
+
+pub fn custom_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Custom {
+    let held = extra(mem, r).and_then(|extra| extra.custom.some());
+    let custom = held.unwrap_or_else(|| {
+        let custom = mem.make::<Custom>(0).0;
+        extra_mut(mem, r).custom = custom;
+        custom
+    });
+    mem.edit(custom)
+}
+
 /// DOM §4.9 "shadow root", none for an element that is no host.
 pub fn shadow(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
     extra(mem, r).map_or(Ref::NONE, |extra| extra.shadow)
@@ -691,6 +738,12 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
     if has_bases(mem, mem.get(r).owner()) {
         note_base(mem, document);
     }
+    if let Some(customs) = customs(mem, mem.get(r).owner()).some()
+        && self::customs(mem, document).is_none()
+    {
+        let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+        mem.edit(of).customs = customs;
+    }
     mem.edit(r)
         .set_own_cell(cell::DOCUMENT, Value::object(document));
 }
@@ -704,6 +757,30 @@ pub fn styled(mem: &Mem, document: Ref<Node>) -> u32 {
 pub fn set_styled(mem: &mut Mem, document: Ref<Node>, count: u32) {
     let of = state::<State>(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).styled = count;
+}
+
+/// The number of changes the document had when a place or a size was last asked for on this path.
+pub fn laid(mem: &Mem, document: Ref<Node>) -> u32 {
+    mem.get(state::<State>(mem.get(document).own_cell(cell::STATE)))
+        .laid
+}
+
+pub fn set_laid(mem: &mut Mem, document: Ref<Node>, count: u32) {
+    let of = state::<State>(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).laid = count;
+}
+
+/// §4.8 "connected".
+pub fn is_connected(mem: &Mem, r: Ref<Node>) -> bool {
+    let mut at = r;
+    loop {
+        let node = mem.get(at);
+        at = match node.parent().some() {
+            Some(parent) => parent,
+            None if node.is(Class::ShadowRoot) => node.host(),
+            None => return node.is_a(Kind::Document),
+        };
+    }
 }
 
 /// The children of a node, in order.
@@ -866,8 +943,22 @@ pub fn before(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<Ref<Node>> {
 /// The node behind `at` in a walk over `root` and all that belongs to it: of an element first the fragment of a template's
 /// contents, then its shadow root, then its children.
 pub fn inclusive_after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<Ref<Node>> {
+    belonging_after(mem, root, at, |extra| [extra.contents, extra.shadow])
+}
+
+/// The node behind `at` in DOM §4.8 "shadow-including tree order" over `root`.
+pub fn composed_after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<Ref<Node>> {
+    belonging_after(mem, root, at, |extra| [Ref::NONE, extra.shadow])
+}
+
+fn belonging_after(
+    mem: &Mem,
+    root: Ref<Node>,
+    at: Ref<Node>,
+    belongs: impl Fn(&Extra) -> [Ref<Node>; 2],
+) -> Option<Ref<Node>> {
     let parts = |r: Ref<Node>| {
-        let parts = extra(mem, r).map_or([Ref::NONE; 2], |extra| [extra.contents, extra.shadow]);
+        let parts = extra(mem, r).map_or([Ref::NONE; 2], &belongs);
         [parts[0], parts[1], mem.get(r).first()]
     };
     let first = |of: &[Ref<Node>]| of.iter().find_map(|r| r.some());

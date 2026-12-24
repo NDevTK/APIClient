@@ -536,6 +536,8 @@ pub struct Hoist {
 pub struct Global {
     pub name: Name,
     pub function: bool,
+    /// Whether nothing but the copy of a block's function declares it.
+    pub is_copy: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

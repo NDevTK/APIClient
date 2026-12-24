@@ -10,6 +10,7 @@ use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
 use crate::platform;
 use crate::refresh;
+use crate::rendering::{self, Frames};
 use crate::request::{self, Request};
 use crate::visit::{self, Happened};
 use crate::window;
@@ -46,8 +47,7 @@ record! {
     pub struct Loop = 48 {
         /// The nesting level of the timer that runs, or 0.
         nesting: u16,
-        /// The number of the last callback for a frame.
-        frame: u32,
+        gap: u32,
                 order: f64,
         /// When the window's time began, in milliseconds since 1970.
         start: f64,
@@ -55,8 +55,7 @@ record! {
         waiting: List<Value>,
         /// The timers by their numbers, from 1 on.
         timers: List<Value>,
-        /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
-        frames: List<Value>,
+        pub frames: Ref<Frames>,
         /// The tasks of requestIdleCallback() by their numbers, from 1 on.
         idles: List<Value>,
         /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
@@ -106,7 +105,7 @@ impl Loop {
 }
 
 /// Milliseconds from one frame to the next, 60 times a second.
-const FRAME: f64 = 1000.0 / 60.0;
+pub const FRAME: f64 = 1000.0 / 60.0;
 
 /// HTML §3.1.3 "current document readiness".
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -192,9 +191,11 @@ fn came(s: &mut Step<'_, '_>, step: u32) {
 pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     let times = List::default().extend(mem, [Value::HOLE; STEPS.len()]);
     let start = time(interpreter, mem);
+    let (frames, _) = mem.make::<Frames>(0);
     let (r, new) = mem.make::<Loop>(0);
     (new.script, new.times, new.start) = (Value::NULL, times, start);
     new.scouted_base = Value::HOLE;
+    new.frames = frames;
     r
 }
 
@@ -389,20 +390,13 @@ pub const TIMERS: &[Built] = &[
     }),
     does("requestAnimationFrame", |call| {
         let callback = call.given(0);
-        let r = of(call.interpreter, call.mem);
-        let id = call.mem.get(r).frame + 1;
-        let is_first = call.mem.get(r).frames.is_empty();
+        let r = rendering::of(call.interpreter, call.mem);
+        let id = call.mem.get(r).last + 1;
         let pair = [Value::number(f64::from(id)), callback];
-        let frames = call.mem.get(r).frames.extend(call.mem, pair);
+        let frames = call.mem.get(r).callbacks.extend(call.mem, pair);
         let all = call.mem.edit(r);
-        (all.frame, all.frames) = (id, frames);
-        if is_first {
-            let machine = web(call.interpreter.store).frame;
-            let new = make(call.mem, machine, []);
-            let shown = now(call.interpreter, call.mem);
-            let delay = ((shown / FRAME).floor() + 1.0) * FRAME - shown;
-            wait(call.interpreter, call.mem, new, delay);
-        }
+        (all.last, all.callbacks) = (id, frames);
+        rendering::ask(call.interpreter, call.mem);
         Ok(Value::number(f64::from(id)))
     }),
     does("requestIdleCallback", |call| {
@@ -429,7 +423,10 @@ pub const TIMERS: &[Built] = &[
     }),
     does("cancelAnimationFrame", |call| {
         let id = call.given(0);
-        let frames = call.mem.get(of(call.interpreter, call.mem)).frames;
+        let frames = call
+            .mem
+            .get(rendering::of(call.interpreter, call.mem))
+            .callbacks;
         let found = (0..frames.len())
             .step_by(2)
             .find(|i| frames.get(call.mem, *i) == Some(id));
@@ -576,10 +573,7 @@ pub fn timer(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// HTML §8.10 "run the animation frame callbacks".
-///
-/// Residual: the rest of HTML §8.1.7.3 "update the rendering", which comes with layout: the events of scrolling, media queries and
-/// animations, and the observers of sizes and intersections. Until then a frame is its callbacks alone.
-pub fn frame(s: &mut Step<'_, '_>) -> Next {
+pub fn callbacks(s: &mut Step<'_, '_>) -> Next {
     /// The callbacks that had asked when the frame began, how many had their turn, and what they are given.
     const ALL: usize = OWN;
     const DONE: usize = OWN + 1;
@@ -590,8 +584,8 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const RETURNED: i32 = 3;
     match s.stage() {
         0 => {
-            let r = of(s.interpreter, s.mem);
-            let frames = std::mem::take(&mut s.mem.edit(r).frames);
+            let r = rendering::of(s.interpreter, s.mem);
+            let frames = std::mem::take(&mut s.mem.edit(r).callbacks);
             let all = Row::value(Row::of(s.mem, frames));
             s.set(ALL, all);
             s.set_number(DONE, 0.0);

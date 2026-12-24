@@ -3,6 +3,7 @@
 
 use crate::collection;
 use crate::convert::{self, Now};
+use crate::custom_elements;
 use crate::element;
 use crate::exception;
 use crate::member::{Built, web};
@@ -221,6 +222,10 @@ pub fn writes(
     Some(function(interpreter, mem, r, name, writes))
 }
 
+/// Whether the property is gone.
+///
+/// Residual: the attributeChangedCallback of an element that loses an attribute so runs at the next microtask. The diff that lets
+/// `delete` of an object of the web run a machine calls it before the operator gives its value.
 pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
     match of(interpreter, mem, r) {
         Some(Of::Storage) => return storage::deletes(interpreter, mem, r, key),
@@ -260,7 +265,11 @@ pub fn read_named(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 pub fn write_named(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let [r, name] = made_with(call);
     let machine = web(call.interpreter.store).write_named;
-    Err(Stop::Run(machine, operands([r, name, call.argument(0)])))
+    let given = operands([r, name, call.argument(0)]);
+    if custom_elements::active(call.interpreter, call.mem).is_none() {
+        return Err(Stop::Run(machine, given));
+    }
+    Err(custom_elements::within(call, machine, given))
 }
 
 fn made_with(call: &Call<'_, '_>) -> [Value; 2] {

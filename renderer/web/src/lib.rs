@@ -8,6 +8,7 @@ pub mod ambient;
 pub mod base64;
 pub mod blob;
 pub mod body;
+pub mod boxes;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
@@ -18,6 +19,7 @@ pub mod convert;
 pub mod cookie;
 pub mod crypto;
 pub mod css;
+pub mod custom_elements;
 pub mod details;
 pub mod document;
 pub mod element;
@@ -29,12 +31,14 @@ pub mod fetch;
 pub mod file_reader;
 pub mod form_data;
 pub mod forms;
+pub mod geometry;
 pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
 pub mod hyperlink;
 pub mod import_map;
+pub mod intersection;
 pub mod iterable;
 pub mod javascript;
 pub mod kept;
@@ -54,8 +58,10 @@ pub mod performance;
 pub mod platform;
 pub mod reflect;
 pub mod refresh;
+pub mod rendering;
 pub mod reopen;
 pub mod request;
+pub mod resize;
 pub mod scan;
 pub mod script;
 pub mod search_params;
@@ -63,6 +69,7 @@ pub mod select;
 pub mod sheets;
 pub mod state;
 pub mod storage;
+pub mod streams;
 pub mod style;
 pub mod submission;
 pub mod target;
@@ -75,6 +82,7 @@ pub mod unload;
 pub mod url;
 pub mod url_record;
 pub mod validity;
+pub mod view;
 pub mod visit;
 pub mod window;
 
@@ -95,6 +103,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<abort::Signal>(),
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
+    Kind::of::<rendering::Frames>(),
     Kind::of::<request::Request>(),
     Kind::of::<module::Script>(),
     Kind::of::<module::Graph>(),
@@ -110,6 +119,17 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
+    Kind::of::<streams::readable::Readable>(),
+    Kind::of::<streams::readable::Reader>(),
+    Kind::of::<streams::readable::Source>(),
+    Kind::of::<streams::bytes::Into>(),
+    Kind::of::<streams::bytes::Request>(),
+    Kind::of::<streams::writable::Writable>(),
+    Kind::of::<streams::writable::Writer>(),
+    Kind::of::<streams::transform::Transform>(),
+    Kind::of::<streams::tee::Tee>(),
+    Kind::of::<streams::pipe::Pipe>(),
+    Kind::of::<streams::iterate::Iter>(),
     Kind::of::<cookie::Cookies>(),
 ];
 
@@ -121,15 +141,19 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortSignal, &[abort::SIGNAL]),
             (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
     (Home::Blob, &[blob::BLOB]),
+        (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
+    (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CSSStyleDeclaration, &[style::MEMBERS]),
+        (Home::CustomElementRegistry, &[custom_elements::REGISTRY]),
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
     (Home::Document, &[
         document::MEMBERS,
         ambient::DOCUMENT,
+        view::DOCUMENT,
         traversal::DOCUMENT,
         document::LOADING,
         document::COLLECTIONS,
@@ -149,10 +173,14 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMException, &[exception::MEMBERS]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
     (Home::DOMParser, &[markup::PARSES]),
+    (Home::DOMRect, &[geometry::RECT]),
+    (Home::DOMRectList, &[geometry::LIST]),
+    (Home::DOMRectReadOnly, &[geometry::READ_ONLY]),
     (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Element, &[
         element::MEMBERS,
+        view::ELEMENT,
         markup::ELEMENT,
         select::ELEMENT,
         parent::PARENT,
@@ -175,7 +203,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, view::HTML]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
@@ -193,6 +221,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
+    (Home::IntersectionObserver, &[intersection::OBSERVER]),
+    (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
     (Home::Location, &[history::LOCATION]),
     (Home::MathMLElement, &[named::DATASET, style::INLINE]),
     (Home::MediaQueryList, &[media::LIST]),
@@ -218,7 +248,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
         (Home::PromiseRejectionEvent, &[event::NEW_ONE]),
     (Home::RadioNodeList, &[forms::RADIOS]),
+        (Home::ReadableByteStreamController, &[streams::BYTE_CONTROLLER]),
+    (Home::ReadableStream, &[streams::READABLE]),
+    (Home::ReadableStreamBYOBReader, &[streams::BYOB_READER]),
+    (Home::ReadableStreamBYOBRequest, &[streams::BYOB_REQUEST]),
+    (Home::ReadableStreamDefaultController, &[streams::DEFAULT_CONTROLLER]),
+    (Home::ReadableStreamDefaultReader, &[streams::DEFAULT_READER]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
+    (Home::ResizeObserver, &[resize::OBSERVER]),
+    (Home::ResizeObserverEntry, &[resize::ENTRY]),
+    (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Screen, &[ambient::SCREEN]),
         (Home::Storage, &[storage::MEMBERS]),
@@ -226,7 +265,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGElement, &[named::DATASET, style::INLINE]),
     (Home::Text, &[character_data::TEXT]),
     (Home::TextDecoder, &[encoding::DECODER]),
+        (Home::TextDecoderStream, &[streams::DECODER]),
     (Home::TextEncoder, &[encoding::ENCODER]),
+    (Home::TextEncoderStream, &[streams::ENCODER]),
+    (Home::TransformStream, &[streams::TRANSFORM]),
+    (Home::TransformStreamDefaultController, &[streams::TRANSFORM_CONTROLLER]),
     (Home::TreeWalker, &[traversal::WALKER]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
         (Home::URL, &[url::URL, blob::URL]),
@@ -237,7 +280,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         storage::WINDOW,
         fetch::WINDOW,
         tasks::TIMERS,
-                crypto::WINDOW,
+                        crypto::WINDOW,
+        custom_elements::WINDOW,
         base64::WINDOW,
         ambient::WINDOW,
         channel::WINDOW,
@@ -245,7 +289,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         computed::WINDOW,
         history::WINDOW,
         ambient::VIEWS,
+        view::WINDOW,
     ]),
+        (Home::WritableStream, &[streams::WRITABLE]),
+    (Home::WritableStreamDefaultController, &[streams::SINK_CONTROLLER]),
+    (Home::WritableStreamDefaultWriter, &[streams::WRITER]),
     (Home::XMLDocument, &[]),
     (Home::XMLHttpRequest, &[exchange::MEMBERS]),
     (Home::XMLHttpRequestEventTarget, &[]),

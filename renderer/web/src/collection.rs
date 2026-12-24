@@ -476,7 +476,7 @@ pub fn own(
             place: Place::Computed,
         });
     }
-    if home == Home::FileList
+    if matches!(home, Home::FileList | Home::DOMRectList)
         && let Key::Index(index) = key
     {
         return blob::file(mem, r, index).map(|value| Property {
@@ -598,7 +598,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
             all.len() as u32
         }
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
-        Some(Home::FileList) => blob::count(mem, r),
+        Some(Home::FileList | Home::DOMRectList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
         _ => 0,
     }
