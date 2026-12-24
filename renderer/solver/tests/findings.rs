@@ -7,7 +7,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_page::{Answer, Pages, Rest};
-use renderer_solver::{Explorer, Finding, Waits};
+use renderer_solver::{Explorer, Finding, Sink, Waits};
 
 const VISIT: &[(&str, &str)] = &[
     ("location.hash", "#a"),
@@ -78,11 +78,11 @@ fn fires(markup: &str, finding: &Finding) -> bool {
 }
 
 fn check(markup: &str, expected: &[(&str, &str)]) {
-    check_at("document.write", markup, expected);
+    check_at(Sink::DocumentWrite, markup, expected);
 }
 
 /// The steps of the page's findings at one sink, one text each.
-fn check_at(sink: &str, markup: &str, expected: &[(&str, &str)]) {
+fn check_at(sink: Sink, markup: &str, expected: &[(&str, &str)]) {
     let found = findings(markup);
     for finding in &found {
         assert_eq!(finding.sink, sink);
@@ -218,11 +218,11 @@ fn a_write_is_attacked_once_for_all_that_differs_in_nothing() {
 #[test]
 fn an_address_that_becomes_inner_html_is_a_finding() {
     for (member, sink) in [
-        ("d.innerHTML = '<b>' + text + '</b>'", "innerHTML"),
-        ("d.outerHTML = text", "outerHTML"),
+        ("d.innerHTML = '<b>' + text + '</b>'", Sink::InnerHtml),
+        ("d.outerHTML = text", Sink::OuterHtml),
         (
             "d.insertAdjacentHTML('beforeend', text)",
-            "insertAdjacentHTML",
+            Sink::InsertAdjacentHtml,
         ),
     ] {
         let page = format!(
@@ -234,15 +234,15 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
     }
     // Where the text stands in the markup, an attribute or a comment, it is left first.
     for (member, sink, ends) in [
-        ("innerHTML = name", "innerHTML", ""),
+        ("innerHTML = name", Sink::InnerHtml, ""),
         (
             "outerHTML = '<b title=\"' + name + '\">'",
-            "outerHTML",
+            Sink::OuterHtml,
             "\">",
         ),
         (
             "insertAdjacentHTML('beforeend', '<!--' + name)",
-            "insertAdjacentHTML",
+            Sink::InsertAdjacentHtml,
             "-->",
         ),
     ] {
