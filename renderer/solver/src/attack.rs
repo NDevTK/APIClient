@@ -34,6 +34,11 @@ pub(crate) struct Attack {
 }
 
 impl Attack {
+    /// Lets the worlds go that are kept for it.
+    pub fn let_go(&self) {
+        self.of.way.let_go();
+    }
+
     /// With the next text for the place, this one having run nothing.
     pub fn next(self) -> Attack {
         let turn = self.turn + 1;

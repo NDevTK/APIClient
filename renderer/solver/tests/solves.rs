@@ -8,7 +8,7 @@ use renderer_js::interpret::Rest as Script;
 use renderer_js::machine;
 use renderer_js::store::Store;
 use renderer_page::{Pages, Rest};
-use renderer_solver::{Counts, End, Explorer, Waits};
+use renderer_solver::{Counts, End, Explorer, NO_ROOM, Waits};
 
 /// The document whose only script this is.
 fn document(source: &str) -> String {
@@ -621,5 +621,58 @@ fn the_end_of_a_cut_is_no_place_of_its_text() {
         if (end === 'a') { if (h === 'ba') print('two'); else print('one'); } else print('none');",
         &[("", "none"), ("a", "one"), ("ba", "two")],
         2,
+    );
+}
+
+/// Paths that hold more than there is memory for: those that wait let their worlds go, and run again to where they stood.
+#[test]
+fn worlds_that_have_no_room_are_made_again() {
+    let flags: String = (0..4)
+        .map(|i| format!("if (h.includes('f{i}')) s += '{i}'; fill();"))
+        .collect();
+    let source = format!(
+        "var h = unknown('h', ''), s = '', kept = [];
+        function fill() {{ for (var i = 0; i < 30000; i++) kept.push({{ i: i, s: s }}); }}
+        {flags} print(s, kept.length, kept[119999].s);"
+    );
+    let ends = |ceiling| {
+        let store = renderer_page::store();
+        let mut explorer = Explorer::within(ceiling, &store, &document(&source), &[]);
+        let mut turns = 0;
+        while explorer.turn(1000) == Waits::New {
+            turns += 1;
+        }
+        assert_eq!(explorer.turn(1000), Waits::Nothing);
+        let mut ends: Vec<_> = explorer
+            .ended
+            .iter()
+            .map(|end| format!("{end:?}"))
+            .collect();
+        ends.sort();
+        println!("{turns} turns, {} paths", ends.len());
+        ends
+    };
+    let (free, short) = (ends(1 << 32), ends(1 << 26));
+    assert_eq!(free, short);
+}
+
+/// A path that takes all there is ends and says so. The others go on.
+#[test]
+fn a_path_that_takes_all_memory_ends() {
+    let store = renderer_page::store();
+    let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
+        if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
+    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &[]);
+    while explorer.turn(1000) != Waits::Nothing {}
+    let ends = explorer.ended.iter();
+    let mut ends: Vec<_> = ends
+        .map(|end| (&end.held[0].1[..], end.printed.join(" "), end.gap))
+        .collect();
+    ends.sort();
+    let endless = Some(NO_ROOM);
+    let expected = [("", "", endless), ("a", "a", endless), ("b", "b", None)];
+    assert_eq!(
+        ends,
+        expected.map(|(h, printed, gap)| (h, printed.to_string(), gap))
     );
 }

@@ -52,6 +52,8 @@ pub(crate) struct Way {
     /// The arms it comes from.
     pub marks: Trail<Mark>,
     pub printed: Vec<String>,
+    /// What the page did on it.
+    pub work: u64,
 }
 
 impl Way {
@@ -99,6 +101,23 @@ impl Way {
     /// The path as a visit of the page, if it is one.
     pub fn unforced(&self) -> Option<Unforced<'_>> {
         (self.given == 0).then_some(Unforced(self))
+    }
+
+    /// The path before its first step, which is to find these texts.
+    pub fn start(&self, later: Vec<(Name, Text)>) -> Way {
+        let marks = self.marks.clone();
+        Way {
+            marks,
+            later,
+            ..Way::default()
+        }
+    }
+
+    /// Lets the worlds go that stand at its reads: what goes back there runs from the start.
+    pub fn let_go(&self) {
+        for of in &self.sources {
+            of.read.root.borrow_mut().take();
+        }
     }
 
     pub fn source(&self, name: Name) -> Option<&Source> {
