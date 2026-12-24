@@ -27,6 +27,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
 | `dom` | nodes and attributes as records, changes to trees, and what a document remembers of them | `content`, `heap`, `js` |
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
+| `css` | style sheets: the tokenizer and the parser, over a text of either width, resting between any two items | `base` |
 | `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js` |
 
 A crate of its own for each part that can be tested alone.
