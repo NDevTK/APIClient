@@ -494,7 +494,8 @@ on. A row leaves this list in the commit that brings it back.
 | Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
 | Back and Forward inside a document without a load, the scroll place of an entry, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
-| The tab strip, toolbar and panel in real type | `chrome.rs`, `chrome_document.rs`, `panel_document.rs` | the renderer's drawing |
+| The tab strip and toolbar in real type | `chrome.rs`, `chrome_document.rs` | the host's own drawing (`docs/spec/host.md`) |
+| The panel in real type | `panel_document.rs` | `Frame` |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
 | What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
 | Solving that goes on in a later session | `park_store.rs` | parks |
