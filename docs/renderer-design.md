@@ -318,7 +318,9 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
   host waits for an answer, so no renderer holds a frame, an input, another renderer or the person who quits.
 - **One crate states the types**: `messages/`, at the top of the repository, a workspace of its own without dependencies, which `host/`
   and `renderer/` take by path, so neither depends on the other. A field that one side lacks does not compile. A macro over plain structs
-  and enums derives writing, reading and the largest size of each kind; no text formats, and no library.
+  and enums derives writing, reading and the largest size of each kind; no text formats, and no library. The program that joins the
+  renderer, the messages and the OS sandbox is `renderer_process/`, a workspace of its own for the same reason; the zone's side of it is
+  `host/renderer`, which starts one, keeps the record of its documents and judges what it says.
 - **Each kind has its largest size at compile time**, from the limits of its fields: a text, a list or a map without a limit does not
   compile. None is over 64 KiB. What is larger is shared memory of a length the zone set, made by the zone and counted against the
   renderer that asked for it.
@@ -341,10 +343,10 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
 | Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are new, since the zone keeps none today |
 | Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
 | Frames | `Shown`, the view and how far beyond it tiles are wanted | `Frame`: number, layers, the last input it includes | the compositor and `scrolled.rs` stay |
-| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Reached` | the record store and the panel stay and are given typed values, not JSON; `result_delta` goes |
+| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | the record store and the panel stay and are given typed values, not JSON; `result_delta` goes |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | `park_store` and `level1` stay, with new bytes |
 | Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock | `registry` and `operations.rs` stay; the text forms of `notice.rs` go |
-| Memory and life | `Ceiling`, `End` | `Holds`, `Wants`, `Resting` | how the zone divides memory stays |
+| Work, memory and life | `Solve` and `Commit`: for how much work; `Ceiling`, `End` | `Resting`: what waits; `Holds`, `Wants`, `Crashed` | how the zone divides memory stays |
 
 Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
 side makes room for; a download is a request whose answer the zone keeps for the person and only names to the renderer.
@@ -361,6 +363,10 @@ side makes room for; a download is a request whose answer the zone keeps for the
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
   area.
+- **A document is solved for the work it was given.** A page may have paths without end, so a solving renderer rests when its work is
+  done and says what waits: paths, searches that were given so many texts, or nothing. The host decides from that and from what was
+  found which document goes on. The work is in the solver's unit, so the same page rests at the same place on every machine.
+- **A renderer ends where its stream does.** `End` comes with the parks, which a renderer writes before it goes.
 
 ### Two loops
 
@@ -378,10 +384,10 @@ side makes room for; a download is a request whose answer the zone keeps for the
 
 ### The order
 
-1. The crate with `Commit`, `Body`, `Found`, `Resting` and `End`, and the renderer as a program that seals itself and runs the solver on
-   the document it is sent. Its test starts it in the sandbox, sends the pages of `testing/findings` and compares the findings with
-   `rows.json`, on Linux, Windows and macOS. A fuzz target reads random bytes, and the hostile engine (section 11) sends wrong lengths,
-   numbers, orders and kinds.
+1. The crate with `Commit`, `Body` and `Solve`, `Found`, `Gap`, `Threw`, `Resting` and `Crashed`, and the renderer as a program that
+   seals itself and runs the solver on the documents it is sent. Its test (`testing/native/renderer_process.rs`) starts it in the
+   sandbox, sends the pages of `testing/findings` and compares the findings with `rows.json`, on Linux, Windows and macOS; stand-ins
+   in its place send wrong lengths, numbers, orders and kinds. A fuzz target (`host/renderer/fuzz`) reads any bytes.
 2. Requests, so that a page's own scripts load and WPT runs on it.
 3. The person's page: input, frames, storage and cookies, with the parts of the renderer they need.
 
