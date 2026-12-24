@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::{Channel, Exit, Sandboxed, backend};
+use crate::{Channel, Exit, Sandboxed, backend, platform};
 
 /// What the pump reports of one peer, in the order it happened.
 #[derive(Debug, PartialEq, Eq)]
@@ -196,6 +196,25 @@ impl Peer {
         let ev = self.pump.0.borrow_mut().next(self.id);
         self.ended = matches!(ev, PeerEvent::Ended(_));
         ev
+    }
+
+    /// `next_event` for a zone that waits for this peer alone, and None once the browser is to end (platform::closing)
+    /// and the peer said nothing for `grace` since.
+    pub fn next_event_or_close(&mut self, grace: Duration) -> Option<PeerEvent> {
+        let mut until = None;
+        loop {
+            if until.is_none() && platform::closing() {
+                until = Some(Instant::now() + grace);
+            }
+            let ev = self.pump.0.borrow_mut().turn_for(self.id, until);
+            if ev.is_some() {
+                self.ended = matches!(ev, Some(PeerEvent::Ended(_)));
+                return ev;
+            }
+            if until.is_some_and(|t| t <= Instant::now()) {
+                return None;
+            }
+        }
     }
 
     /// The zone ends the conversation: the channel closes and the process has `grace` to end itself
