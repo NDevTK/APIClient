@@ -1,4 +1,4 @@
-/* The PNG decode document: an `img` showing a grey PNG of 1600 by 1600 in 9,288 bytes whose gAMA of 1.0 has every sample
+/* The PNG decode document: an `img` showing a grey PNG of 1600 by 1600 whose gAMA of 1.0 has every sample
    converted. The paint decodes it a rest unit of host/images' work at a time (core/image/image_host.h), 23,040,000 bytes made:
    2,560,000 of rows, 10,240,000 of the picture and the same again converted, so a park falls within the decode as well as before
    and after it. Two worlds then draw it on a canvas and read six pixels back, each held to Chrome 159.0.8154.112's.
@@ -13,16 +13,16 @@
 static const char HTML_PNGDECODE[] =
     "<!doctype html><html><body><img id=im width=100 height=100>"
     "<script>"
-    "function read(arm) {"
+    "function read(url) {"
     "  var c = document.createElement('canvas'), g = c.getContext('2d');"
     "  c.width = c.height = 1600; g.drawImage(im, 0, 0, 1600, 1600);"
-    "  fetch('/api/pngdecode/' + arm + '?w=' + im.naturalWidth + '&p=' +"
+    "  fetch(url + '?w=' + im.naturalWidth + '&p=' +"
     "    [[0, 0], [10, 10], [1599, 1599], [600, 700], [333, 1100], [1000, 40]].map(function (p) {"
     "      return g.getImageData(p[0], p[1], 1, 1).data[0]; }).join());"
     "}"
     "im.onload = function () {"
     "  requestAnimationFrame(function () { requestAnimationFrame(function () {"
-    "    setTimeout(function () { if (location.hash === '#other') read('other'); else read('plain'); }, 0);"
+    "    setTimeout(function () { if (location.hash === '#other') read('/api/pngdecode/other'); else read('/api/pngdecode/plain'); }, 0);"
     "  }); });"
     "};"
     "im.src = 'data:image/png;base64,"
