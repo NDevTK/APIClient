@@ -1,0 +1,96 @@
+//! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
+
+use crate::fact::Fact;
+use crate::trail::Trail;
+use renderer_base::Text;
+use renderer_heap::Root;
+use renderer_js::store::Name;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+/// The world as it stood at a path's first read of a source, before the read took anything.
+pub(crate) struct Read {
+    /// Taken only while a fork of it is made.
+    pub root: RefCell<Option<Root>>,
+    /// What the path was then.
+    pub way: Way,
+}
+
+/// A source that a path has read.
+#[derive(Clone)]
+pub(crate) struct Source {
+    pub name: Name,
+    /// What it holds on this path.
+    pub held: Text,
+    /// What the path was asked of that. A fact about two sources is in the list of each.
+    pub facts: Trail<Rc<Fact>>,
+    pub read: Rc<Read>,
+}
+
+/// Whether a text has led a path to an arm that runs, or waits, with its answer given: one that then goes everywhere the arm
+/// would.
+pub(crate) type Mark = Rc<Cell<bool>>;
+
+#[derive(Clone, Default)]
+pub(crate) struct Way {
+    /// In the order they were read, which is a few.
+    pub sources: Vec<Source>,
+    /// What it is to find at the first read of others.
+    pub later: Vec<(Name, Text)>,
+    /// The questions it was asked that nothing on it had settled: how many, and what it answered.
+    questions: u32,
+    answers: Trail<bool>,
+    /// How many of the answers are not those of its texts: see [`Way::with`].
+    given: u32,
+    /// The arms it comes from.
+    pub marks: Trail<Mark>,
+    pub printed: Vec<String>,
+}
+
+impl Way {
+    /// The path behind its next question, which it answered so. `likely` is the answer that its own operations give for its
+    /// texts: any other was given to it, and here is the only place where an answer is added, so that none is without that.
+    #[must_use]
+    pub fn with(&self, yes: bool, likely: Option<bool>, fact: Option<Fact>) -> Way {
+        let given = likely != Some(yes);
+        let mut way = self.clone();
+        way.questions += 1;
+        way.answers = self.answers.with(yes);
+        way.given += u32::from(given);
+        if let Some(mut fact) = fact {
+            fact.given = given;
+            let fact = Rc::new(fact);
+            for source in &mut way.sources {
+                if fact.is_about(source.name) {
+                    source.facts = source.facts.with(fact.clone());
+                }
+            }
+        }
+        way
+    }
+
+    pub fn source(&self, name: Name) -> Option<&Source> {
+        self.sources.iter().find(|source| source.name == name)
+    }
+
+    pub fn questions(&self) -> u32 {
+        self.questions
+    }
+
+    pub fn given(&self) -> u32 {
+        self.given
+    }
+
+    /// Whether the path has these answers and no more.
+    pub fn answered(&self, answers: &Trail<bool>) -> bool {
+        self.answers.iter().eq(answers.iter())
+    }
+
+    pub fn answers(&self) -> &Trail<bool> {
+        &self.answers
+    }
+
+    pub fn is_replaced(&self) -> bool {
+        self.marks.iter().any(|mark| mark.get())
+    }
+}

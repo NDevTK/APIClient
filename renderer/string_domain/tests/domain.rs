@@ -3,7 +3,9 @@
 
 use renderer_base::{Text, Work};
 use renderer_regexp::{Compiler, Match, Outcome, Program, Step};
-use renderer_string_domain::{Alphabet, Answer, Interval, Place, Question, Search, Test};
+use renderer_string_domain::{
+    Alphabet, Answer, Cut, Interval, Place, Question, Search, Stage, Test,
+};
 use std::sync::Arc;
 
 fn pattern(pattern: &str, flags: &str) -> Arc<Program> {
@@ -83,7 +85,7 @@ fn real(test: &Test, text: &[u16]) -> bool {
         }
         Test::Number { .. } | Test::Json => unreachable!("these have tests of their own"),
         Test::Pattern(program) => {
-            let mut search = Match::new(Vec::new(), 0);
+            let mut search = Match::new(0);
             search.step(program, &Text::from_units(text), &mut Work::new(1 << 30)) == Outcome::Found
         }
     }
@@ -481,16 +483,16 @@ fn an_approximated_test_prunes_neither_answer() {
 /// `location.hash.slice(1).split('&')[1]` of `#a=1&b&c`: the page tested the whole and the part, and the part is sought.
 #[test]
 fn a_part_is_sought_inside_the_whole() {
-    let around = || Some(("#a=1&".into(), "&c".into()));
+    let around = || vec![Stage::Around("#a=1&".into(), "&c".into())];
     let whole = |test, yes| Question {
         test,
         yes,
-        around: around(),
+        stages: around(),
     };
     let part = |test, yes| Question {
         test,
         yes,
-        around: None,
+        stages: Vec::new(),
     };
     let ask = |questions: &[Question]| {
         Search::new(Alphabet::any(), questions.iter().cloned()).step(&mut Work::new(1 << 24))
@@ -710,4 +712,116 @@ fn every_answer_is_the_operations_own() {
         count[0] < 400 && count[1] > 400 && count[2] > 1000,
         "{count:?}: the questions show too little"
     );
+}
+
+/// Applies the stages as a page does.
+fn staged(text: &str, stages: &[Stage]) -> Vec<u16> {
+    let mut text: Vec<u16> = text.encode_utf16().collect();
+    for stage in stages {
+        text = match stage {
+            Stage::Around(before, after) => {
+                before.units().chain(text).chain(after.units()).collect()
+            }
+            Stage::Cut(cut) => {
+                let length = text.len();
+                let inside = |&(i, _): &(usize, u16)| {
+                    let (count, left) = (i as u32, (length - i) as u32);
+                    count >= cut.skip
+                        && left <= cut.last.unwrap_or(u32::MAX)
+                        && count < cut.first.unwrap_or(u32::MAX)
+                        && left > cut.drop
+                };
+                let units = text.into_iter().enumerate().filter(inside);
+                units.map(|(_, unit)| unit).collect()
+            }
+        };
+    }
+    text
+}
+
+/// Questions about cuts of texts and of what was joined around them, by chance, against every short text.
+#[test]
+fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
+    let mut state = 0x2545_F491_4F6C_DD1D_u64;
+    let mut pick = |most: u32| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        (state >> 33) as u32 % most
+    };
+    let mut texts = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..6 {
+        let to = texts.len();
+        for i in from..to {
+            texts.extend(["a", "b", "c"].map(|letter| texts[i].clone() + letter));
+        }
+        from = to;
+    }
+    let (mut found, mut none) = (0, 0);
+    while found + none < 3000 {
+        let questions: Vec<Question> = (0..1 + pick(3))
+            .map(|_| {
+                let stages: Vec<Stage> = (0..pick(4))
+                    .map(|_| match pick(3) {
+                        0 => Stage::Around(texts[pick(5) as usize].as_str().into(), "b".into()),
+                        _ => Stage::Cut(Cut {
+                            skip: pick(3),
+                            last: (pick(3) == 0).then(|| pick(4)),
+                            first: (pick(3) == 0).then(|| pick(4)),
+                            drop: pick(2) * pick(3),
+                        }),
+                    })
+                    .collect();
+                let sought = texts[pick(30) as usize].as_str();
+                let test = match pick(6) {
+                    0 => Test::Length {
+                        least: pick(3),
+                        most: 3,
+                    },
+                    1 => holds(sought, Place::End),
+                    2 => holds(
+                        sought,
+                        Place::First {
+                            from: 0,
+                            least: 0,
+                            most: u32::MAX,
+                        },
+                    ),
+                    3 => matches("^(ab|c)+$", ""),
+                    _ => Test::Equal(sought.into()),
+                };
+                Question {
+                    test,
+                    yes: pick(3) > 0,
+                    stages,
+                }
+            })
+            .collect();
+        let has = |text: &str| {
+            questions.iter().all(|question| {
+                real(&question.test, &staged(text, &question.stages)) == question.yes
+            })
+        };
+        let mut search = Search::new(Alphabet::any(), questions.iter().cloned());
+        let shortest = texts.iter().find(|text| has(text));
+        match search.step(&mut Work::new(1 << 24)) {
+            Answer::Text(text) => {
+                let text = text.to_string();
+                assert!(has(&text), "{text:?} to {questions:?}");
+                let least = shortest.map_or(usize::MAX, |text| text.len());
+                assert!(
+                    text.chars().count() <= least,
+                    "{text:?}, not {shortest:?}, to {questions:?}"
+                );
+                found += 1;
+            }
+            Answer::None => {
+                assert_eq!(shortest, None, "{questions:?}");
+                none += 1;
+            }
+            answer => panic!("{answer:?} to {questions:?}"),
+        }
+    }
+    assert!(none > 300, "{found} {none}");
 }

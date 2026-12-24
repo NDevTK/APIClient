@@ -19,6 +19,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/button_label.h"
+#include "core/layout/image_fallback.h"
 #include "core/layout/control_text.h"
 #include "core/layout/flow_placement.h"   /* where a stopped children style ask holds its place */
 #include "core/layout/generated_content.h"
@@ -88,7 +89,7 @@ static bool bt_has_text(lxb_dom_element_t *e)
 {
     size_t len = 0;
 
-    if (button_label_generated(e) || list_box_option_shows_label(e)) return true;
+    if (button_label_generated(e) || list_box_option_shows_label(e) || image_fallback_of(e) == IMAGE_FALLBACK_TEXT) return true;
     if (control_text_kind(e) != CONTROL_TEXT_NONE) {
         control_text(e, &len);
         return len != 0;
@@ -864,6 +865,7 @@ const lxb_char_t *box_tree_text(lxb_dom_element_t *e, size_t *len)
     DCHECK(e != NULL && len != NULL && bt_has_text(e), "a text sequence was asked of an element with none");
     if (pseudo_element_from(e) != NULL) return generated_content_text(e, len);
     if (control_text_kind(e) != CONTROL_TEXT_NONE) return control_text(e, len);
+    if (image_fallback_of(e) == IMAGE_FALLBACK_TEXT) return image_fallback_text(e, len);
     return button_label_generated(e) ? button_label_text(e, len) : list_box_option_label(e, len);
 }
 

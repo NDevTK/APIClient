@@ -38,6 +38,7 @@ dependencies = [
  "renderer-compile",
  "renderer-content",
  "renderer-heap",
+ "renderer-regexp",
 ]
 
 [[package]]
@@ -46,6 +47,18 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-unicode",
+]
+
+[[package]]
+name = "renderer-solver"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-heap",
+ "renderer-js",
+ "renderer-string-domain",
 ]
 
 [[package]]

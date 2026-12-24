@@ -4,6 +4,7 @@
 //! unknown it came from. A text without such a part pays nothing for that.
 
 use crate::object::tag;
+use crate::origin::{Bound, Places, Window};
 use crate::store::{Name, Store};
 use crate::unknown::Unknown;
 use renderer_base::Text;
@@ -57,6 +58,8 @@ record! {
         gap: u32,
         start: u32,
         of: Value,
+        /// Between which places it was cut, where that is known and a part lies in it: `start` and `len` are those of this text.
+        window: Ref<Window>,
     }
 }
 
@@ -192,8 +195,12 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
 /// `left` and `right` as one text: ECMAScript §6.1.4 "string-concatenation".
 pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
     let ((a, some), (b, other)) = (head(store, mem, left), head(store, mem, right));
-    if a == 0 || b == 0 {
-        return if a == 0 { right } else { left };
+    // An empty part stays: it says where the units would be that another text of its source has.
+    if a == 0 && some & PARTS == 0 {
+        return right;
+    }
+    if b == 0 && other & PARTS == 0 {
+        return left;
     }
     let marks = some | other;
     let len = a
@@ -210,6 +217,35 @@ pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
     handle(r)
 }
 
+/// The units of `v` between two places, which are the same places of any text in its stead.
+pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) -> Value {
+    let (all, marks) = head(store, mem, v);
+    let places = Places::between(from, to);
+    let (start, len) = places.of(all);
+    if marks & PARTS == 0 {
+        return cut(store, mem, v, start, len);
+    }
+    // A cut of a cut takes its units from the whole, and is said to be cut from that too where four numbers can say so.
+    let (of, first, window) = match form(mem, v) {
+        Form::Cut { of, start: first } => {
+            let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+            let outer = mem.get(r).window.some().map(|r| mem.get(r));
+            (
+                of,
+                first,
+                outer.and_then(|outer| Some((outer.from, outer.places().then(places)?))),
+            )
+        }
+        _ => (v, 0, None),
+    };
+    let (from, places) = window.unwrap_or((v, places));
+    let window = Window::make(mem, from, places);
+    let (r, new) = mem.make::<Cut>(0);
+    (new.marks, new.len, new.start, new.of) = (marks, len, first + start, of);
+    new.window = window;
+    handle(r)
+}
+
 /// `len` units of `v` from `start` on, which lie inside it.
 pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Value {
     let (all, marks) = head(store, mem, v);
@@ -220,7 +256,7 @@ pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Valu
     if len == all {
         return v;
     }
-    if len == 0 {
+    if len == 0 && marks & PARTS == 0 {
         return Value::name(Name::EMPTY.0);
     }
     if len <= SHORT && marks & PARTS == 0 {
@@ -392,6 +428,9 @@ pub fn same_rows(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
 /// Reads the units from `start` on into `into`, at most `PIECE` of them. A short text is built of few pieces, since a
 /// join of short ones is a row, and one of a long text's pieces is found from its flat form: `lay_flat` comes first.
 pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
+    if into.is_empty() {
+        return;
+    }
     let mut whole = Piece {
         of: v,
         start,
@@ -405,6 +444,62 @@ pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
         whole = one;
     }
     own_units(store, mem, whole, into);
+}
+
+/// The units of a short text or of one that was laid flat, for a step that reads them here and there.
+pub enum View<'s> {
+    Short([u16; PIECE]),
+    Latin1(&'s [u8]),
+    Units(&'s [u16]),
+    /// From this unit of a flat text on.
+    Flat(Ref<Flat>, u32),
+}
+
+pub fn view<'s>(store: &'s Store, mem: &Mem, v: Value) -> View<'s> {
+    let len = len(store, mem, v);
+    if len as usize <= PIECE {
+        let mut units = [0; PIECE];
+        read(store, mem, v, 0, &mut units[..len as usize]);
+        return View::Short(units);
+    }
+    let mut whole = Piece {
+        of: v,
+        start: 0,
+        len,
+    };
+    while let Some((one, two)) = whole.apart(store, mem) {
+        assert!(two.is_none(), "a long text in pieces is laid flat first");
+        whole = one;
+    }
+    let from = whole.start as usize..(whole.start + len) as usize;
+    match form(mem, whole.of) {
+        Form::Name(name) => match store.text(name) {
+            Text::Latin1(bytes) => View::Latin1(&bytes[from]),
+            Text::Units(units) => View::Units(&units[from]),
+        },
+        Form::Flat(r) => View::Flat(r, whole.start),
+        form => unreachable!("{form:?} is no long text's"),
+    }
+}
+
+impl View<'_> {
+    #[inline]
+    pub fn unit(&self, mem: &Mem, at: u32) -> u16 {
+        match self {
+            View::Short(units) => units[at as usize],
+            View::Latin1(bytes) => bytes[at as usize].into(),
+            View::Units(units) => units[at as usize],
+            View::Flat(r, start) => {
+                let flat = mem.get(*r);
+                let unit = if flat.wide != 0 {
+                    flat.units.get(mem, start + at)
+                } else {
+                    flat.latin1.get(mem, start + at).map(u16::from)
+                };
+                unit.expect("a unit inside the text")
+            }
+        }
+    }
 }
 
 fn read_pieces(store: &Store, mem: &Mem, whole: Piece, into: &mut [u16]) {
@@ -422,7 +517,46 @@ fn read_pieces(store: &Store, mem: &Mem, whole: Piece, into: &mut [u16]) {
     }
 }
 
-/// Where the units from `start` on, `len` of them, came from an unknown, in order; every other unit is known.
+/// The pieces of `piece`, a piece of `left` with `right` behind it, that may hold a run, each with where it begins: as in
+/// [`halves`], and an empty part that stands in it or at its end. An empty piece where the two meet lies in the one that
+/// has a part, the left of two, and in both where they are empty.
+fn with_runs(
+    store: &Store,
+    mem: &Mem,
+    piece: Piece,
+    (left, right): (Value, Value),
+) -> [Option<(Piece, u32)>; 2] {
+    let Piece { start, len, .. } = piece;
+    let end = start + len;
+    let ((first, some), (second, other)) = (head(store, mem, left), head(store, mem, right));
+    let (some, other) = (some & PARTS != 0, other & PARTS != 0);
+    let (in_left, in_right) = if len == 0 {
+        let in_left = start < first || start == first && some;
+        (in_left, !in_left || second == 0 && first == 0)
+    } else {
+        (
+            start < first || start == 0 && first == 0,
+            end > first || end == first && second == 0,
+        )
+    };
+    let one = Piece {
+        of: left,
+        start,
+        len: end.min(first).saturating_sub(start),
+    };
+    let two = Piece {
+        of: right,
+        start: start.saturating_sub(first),
+        len: len - one.len,
+    };
+    [
+        (in_left && some).then_some((one, 0)),
+        (in_right && other).then_some((two, one.len)),
+    ]
+}
+
+/// Where the units from `start` on, `len` of them, came from an unknown, in order; every other unit is known. A run without
+/// units says where some would be that another text of the unknown has.
 ///
 /// Residual: the walk is one step, however many pieces the text has. The solver's own work on a path rests like any
 /// other once it has a driver; until then a text of a million joins with a part in it is walked in one go.
@@ -438,15 +572,12 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
             let pieces = pieces
                 .as_handle::<{ tag::STATE }, Pieces>()
                 .expect("a join with a part keeps its pieces");
-            let (one, two) = halves(
-                store,
-                mem,
-                piece,
-                mem.get(pieces).left,
-                mem.get(pieces).right,
-            );
-            left.extend(two.map(|two| (two, at + one.len)));
-            left.push((one, at));
+            let both = (mem.get(pieces).left, mem.get(pieces).right);
+            let halves = with_runs(store, mem, piece, both).into_iter().rev();
+            left.extend(halves.flatten().map(|(half, by)| (half, at + by)));
+        } else if let Form::Join(one, two) = form(mem, piece.of) {
+            let halves = with_runs(store, mem, piece, (one, two)).into_iter().rev();
+            left.extend(halves.flatten().map(|(half, by)| (half, at + by)));
         } else if let Form::Part(r) = form(mem, piece.of) {
             let part = mem.get(r);
             let made = part.made != 0;
@@ -464,12 +595,75 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
                 from_len,
                 made,
             });
-        } else if let Some((one, two)) = piece.apart(store, mem) {
-            left.extend(two.map(|two| (two, at + one.len)));
+        } else if let Some((one, _)) = piece.apart(store, mem) {
             left.push((one, at));
         }
     }
     runs
+}
+
+/// Whether a text says between which places it was cut, or is no cut of an unknown's.
+pub fn says_places(store: &Store, mem: &Mem, v: Value) -> bool {
+    if head(store, mem, v).1 & PARTS == 0 {
+        return true;
+    }
+    match form(mem, v) {
+        Form::Cut { .. } => {
+            let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+            mem.get(r).window.some().is_some()
+        }
+        _ => true,
+    }
+}
+
+/// What a text was made of last.
+pub enum Made {
+    /// No unknown has a part in it.
+    Known,
+    /// The whole text of an unknown.
+    Of(Ref<Unknown>),
+    /// Units made of an unknown's, or some of its whole text's.
+    Other,
+    Join(Value, Value),
+    Cut(Value, Places),
+}
+
+pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
+    if head(store, mem, v).1 & PARTS == 0 {
+        return Made::Known;
+    }
+    match form(mem, v) {
+        Form::Name(_) | Form::Leaf(_) | Form::Flat(_) => unreachable!("a row has no part"),
+        Form::Part(r) => {
+            let part = mem.get(r);
+            if part.made != 0 || part.start != 0 {
+                Made::Other
+            } else {
+                Made::Of(part.of)
+            }
+        }
+        Form::Join(left, right) => Made::Join(left, right),
+        Form::Laid(_, pieces) => {
+            let pieces = pieces
+                .as_handle::<{ tag::STATE }, Pieces>()
+                .expect("a join with a part keeps its pieces");
+            Made::Join(mem.get(pieces).left, mem.get(pieces).right)
+        }
+        Form::Cut { of, start } => {
+            let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+            let cut = mem.get(r);
+            if let Some(window) = cut.window.some().map(|r| mem.get(r)) {
+                return Made::Cut(window.from, window.places());
+            }
+            // Where nobody said how it was counted, from the start, and to the end if that is where it ends.
+            let to = if start + cut.len == len(store, mem, of) {
+                Bound::End(0)
+            } else {
+                Bound::Start(start + cut.len)
+            };
+            Made::Cut(of, Places::between(Bound::Start(start), to))
+        }
+    }
 }
 
 /// The whole text, for the store and for output.

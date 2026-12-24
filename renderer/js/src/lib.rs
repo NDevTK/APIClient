@@ -3,8 +3,11 @@
 
 pub mod interpret;
 pub mod machine;
+pub mod matching;
 pub mod object;
 pub mod operate;
+pub mod origin;
+pub mod pattern;
 pub mod store;
 pub mod text;
 pub mod unknown;
@@ -24,6 +27,7 @@ pub fn heap() -> Arc<Heap> {
         Kind::of::<unknown::Unknown>(),
         Kind::of::<unknown::Path>(),
         Kind::of::<unknown::Domain>(),
+        Kind::of::<unknown::Asked>(),
         Kind::of::<text::Leaf>(),
         Kind::of::<text::Flat>(),
         Kind::of::<text::Join>(),
@@ -31,6 +35,8 @@ pub fn heap() -> Arc<Heap> {
         Kind::of::<text::Cut>(),
         Kind::of::<text::Part>(),
         Kind::of::<text::Laying>(),
+        Kind::of::<origin::Window>(),
+        Kind::of::<matching::Matching>(),
     ])
 }
 

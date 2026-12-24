@@ -4,6 +4,7 @@
 use crate::machine::{self, Machine, Next, Step, Unit};
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
 use crate::operate::{self, Kind};
+use crate::origin::Bound;
 use crate::store::{ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown, ask};
@@ -32,8 +33,12 @@ pub enum Rest {
     Fork {
         code: u32,
         at: u32,
+        question: Question,
         likely: Option<bool>,
     },
+    /// The path reads `source`, for a driver that asked for it with [`Interpreter::asks_sources`]. The read goes on with
+    /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place.
+    Source { source: Name, example: Value },
 }
 
 /// Why an instruction did nothing yet, so that it runs again.
@@ -96,6 +101,8 @@ pub struct Interpreter<'s> {
     roots: [ShapeId; 4],
     /// What `print` was given.
     pub printed: Vec<String>,
+    /// Whether a run rests at each read of a source.
+    pub asks_sources: bool,
 }
 
 /// What a native function comes to: its result, or a machine that finds it.
@@ -124,23 +131,10 @@ const NATIVES: &[(Home, Name, Native)] = &[
         Answer::Now(Value::UNDEFINED)
     }),
     // `unknown(source, example)`: what a page would read from outside, for a script that has no page.
-    (
-        Home::Global,
-        Name::UNKNOWN,
-        |interpreter, mem, arguments| {
-            let source = arguments
-                .get(1)
-                .and_then(|v| v.as_name())
-                .expect("a source is named by a text");
-            let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
-            Answer::Now(unknown::from_outside(
-                interpreter.store,
-                mem,
-                Name(source),
-                example,
-            ))
-        },
-    ),
+    (Home::Global, Name::UNKNOWN, |_, _, arguments| {
+        let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
+        Answer::Run(Machine::ReadSource, [arguments[1], example, Value::HOLE])
+    }),
     // ECMAScript §22.1.3.3 String.prototype.charCodeAt ( pos ).
     (
         Home::StringPrototype,
@@ -161,20 +155,21 @@ const NATIVES: &[(Home, Name, Native)] = &[
         Name::SLICE,
         |interpreter, mem, arguments| {
             let (store, this) = (interpreter.store, arguments[0]);
-            let len = text::len(store, mem, this);
-            let place = |v, otherwise| {
-                let v = position(v, otherwise);
-                let from_end = if v < 0.0 { f64::from(len) + v } else { v };
-                from_end.clamp(0.0, f64::from(len)) as u32
+            let place = |v: Option<&Value>, otherwise| match v {
+                None | Some(&Value::UNDEFINED) => otherwise,
+                v => {
+                    let at = position(v, 0);
+                    // A text has fewer units than an `u32` counts.
+                    if at < 0.0 {
+                        Bound::End(-at as u32)
+                    } else {
+                        Bound::Start(at as u32)
+                    }
+                }
             };
-            let (start, end) = (place(arguments.get(1), 0), place(arguments.get(2), len));
-            Answer::Now(text::cut(
-                store,
-                mem,
-                this,
-                start,
-                end.saturating_sub(start),
-            ))
+            let from = place(arguments.get(1), Bound::Start(0));
+            let to = place(arguments.get(2), Bound::End(0));
+            Answer::Now(text::cut_at(store, mem, this, from, to))
         },
     ),
 ];
@@ -210,6 +205,7 @@ impl<'s> Interpreter<'s> {
             seen: Vec::new(),
             roots: [ordinary, function, array, prototype],
             printed: Vec::new(),
+            asks_sources: false,
         }
     }
 
@@ -575,6 +571,9 @@ impl<'s> Interpreter<'s> {
                 Next::More => {}
                 Next::Return(value) => break value,
                 Next::Call(machine, operands) => return Leave::Call(machine, operands),
+                Next::Source { source, example } => {
+                    return Leave::Rest(Rest::Source { source, example });
+                }
             }
         };
         stack.pop(mem);
@@ -778,9 +777,7 @@ impl<'s> Interpreter<'s> {
                     at!(to) = compared(store, mem, compare, a, b);
                 }
                 Op::Not { to, a } => {
-                    at!(to) = unknown::operate(mem, [at!(a)], |_, [a]| {
-                        Value::boolean(!operate::truthy(a))
-                    });
+                    at!(to) = unknown::answer(store, mem, Question::Truth(at!(a)), true);
                 }
                 Op::Negate { to, a } => {
                     // §13.5.5 Unary - Operator: 0 becomes -0, which a product keeps and a difference from 0 loses.
@@ -1162,10 +1159,17 @@ impl<'s> Interpreter<'s> {
                             .and_then(Value::as_int)
                             .expect("a native has its number");
                         let first = from as usize + 1;
-                        let given = &frame[first..first + 1 + count as usize];
-                        match NATIVES[native as usize].2(self, mem, given) {
-                            Answer::Now(value) => at!(to) = value,
-                            Answer::Run(machine, operands) => machine!(machine, operands),
+                        let given = &mut frame[first..first + 1 + count as usize];
+                        let (home, _, run) = NATIVES[native as usize];
+                        // A global one of the engine's own takes unknowns as they are; any other sees none.
+                        if home == Home::Global || unknown::take_known(mem, given) {
+                            match run(self, mem, given) {
+                                Answer::Now(value) => at!(to) = value,
+                                Answer::Run(machine, operands) => machine!(machine, operands),
+                            }
+                        } else {
+                            let given = given.to_vec();
+                            at!(to) = self.call_unknown(mem, callee, &given);
                         }
                         made!();
                     } else if as_unknown(callee).is_some() {
@@ -1281,6 +1285,7 @@ impl<'s> Interpreter<'s> {
             Leave::Rest(Rest::Fork {
                 code: running(mem, frame),
                 at: pc as u32,
+                question,
                 likely: question.likely(store, mem),
             })
         });
@@ -1427,6 +1432,7 @@ impl<'s> Interpreter<'s> {
             };
             match machine.step(&mut step) {
                 Next::More => {}
+                Next::Source { .. } => unreachable!("an example's function reads no source"),
                 Next::Call(machine, operands) => {
                     frames.push((machine, machine::frame(machine, &operands)))
                 }
@@ -1461,7 +1467,20 @@ impl<'s> Interpreter<'s> {
             let answer = NATIVES[native as usize].2(self, mem, &given);
             self.at_once(mem, answer)
         });
-        unknown::operate(mem, [callee, given[0]], |_, _| example)
+        let from = std::iter::once(&callee).chain(given).copied();
+        let mut from = from.filter(|v| unknown::known(mem, *v).is_none());
+        let first = from.next().expect("one of them is an unknown");
+        let second = from.next().unwrap_or_default();
+        let v = unknown::operate(mem, [first, second], |_, _| example);
+        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::SLICE) {
+            unknown::made(
+                self.store,
+                mem,
+                v,
+                unknown::Made::Cut(given[0], &given[1..]),
+            );
+        }
+        v
     }
 
     /// A property of an unknown: another unknown, whose example is the example's property. The page's own run would throw
@@ -1507,9 +1526,14 @@ impl<'s> Interpreter<'s> {
 /// The operator on values that are not both the numbers its fast form takes.
 #[inline(never)]
 fn apply(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value {
-    unknown::operate(mem, [a, b], |mem, [a, b]| {
+    let v = unknown::operate(mem, [a, b], |mem, [a, b]| {
         operate::math(store, mem, math, a, b)
-    })
+    });
+    if math == Math::Add {
+        // An operand whose text comes from outside makes this a join.
+        unknown::made(store, mem, v, unknown::Made::Joined(a, b));
+    }
+    v
 }
 
 /// What a question came to: an answer, or something to be done first.
@@ -1536,9 +1560,7 @@ fn decide(store: &Store, mem: &mut Mem, path: Ref<Path>, question: &Question) ->
 
 #[inline(never)]
 fn compared(store: &Store, mem: &mut Mem, compare: Compare, a: Value, b: Value) -> Value {
-    unknown::operate(mem, [a, b], |mem, [a, b]| {
-        Value::boolean(operate::compare(store, mem, compare, a, b))
-    })
+    unknown::answer(store, mem, Question::Compare(compare, a, b), false)
 }
 
 /// Whether a value that is no number equals another only if it is the same: no text made at run time and no unknown.
