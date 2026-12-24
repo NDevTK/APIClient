@@ -13413,8 +13413,8 @@ static void flow_perform(JSContext *ctx, Flow *f)
    it did, the other names it to a READER and records nothing"). `world_serialize` reaches `world_ancestry`, which
    sets `sent` ("a peer MAY hold a segment keyed by this name"), and a world marked sent by being printed would join
    the ancestry of every vector minted below it and be announced dead to peers that never held it
-   (`world_flow_gone`, `world_session_gone`). A driver needs no vector: testing/render_engine.mjs splits on the first
-   tab and uses the field as an opaque key. The two share one field writer, so both name one timeline.
+   (`world_flow_gone`, `world_session_gone`). A driver needs no vector: the field up to the first
+   tab is an opaque key. The two share one field writer, so both name one timeline.
    The JSON has no tab or newline by construction (value_dump.h; json_buf.c escapes), so it is the last field; it is
    asserted because a separator inside a field passes a field count. The realm is the program's: Web IDL §3.7
    Interfaces gives every realm its own intrinsics. */

@@ -18,6 +18,9 @@
  * the name "Times New Roman", resolved per script here.
  * Absence shows as: Latin text of a `lang="ja"` element with no `font-family` in Liberation Serif where Chrome draws it in Noto
  * Sans CJK JP. */
+/* Named residual. Not covered: a character a variation selector asks to be shown as text, which Chrome passes a font of pictures
+ * over for. Next diff builds: core/layout/text_run.c's tr_emoji_step asking here for that kind too. Absence shows as: U+231A U+FE0E in
+ * colour under a `font-family` that names Noto Color Emoji. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 

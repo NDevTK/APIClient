@@ -9,9 +9,8 @@
  *
  * EVERY REFUSAL IS A `DFAIL` AND NEVER A WRITTEN VALUE. A kind this cannot express is §Offensive-programming's
  * second category — a capability that should exist and does not — so it names what to build at the site. The
- * one thing it may never do is write a plausible datum: a `0` for a value nobody produced is the defect
- * testing/render_diff.js's whole comparator is built to make impossible, and an instrument that commits it
- * reports a MEASUREMENT where there was none. */
+ * one thing it may never do is write a plausible datum: an instrument that writes `0` for a value nobody produced
+ * reports a measurement where there was none. */
 #include "solver/value_dump.h"
 #include "solver/concolic.h"
 #include "core/json_buf.h"

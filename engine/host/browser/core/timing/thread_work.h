@@ -88,9 +88,8 @@
    BMP naming a large image is undercharged. Next diff builds: that format's decoder in host/images, charged as the next
    rate. Absence shows as: a step whose `stepUs` is large against its `stepWork` while twImageDecodeBytes moved by little. */
 #define THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE 181
-/* An image decode by host/images, per KiB read and made, a frame's own bytes included: 34 ms for the 28 MB of one photograph
-   of 2000 by 1500, over 0.222 us an opcode. A placeholder: what sets it is twImageMadeUs over twImageMadeBytes on real sites. */
-#define THREAD_WORK_UNITS_PER_KIB_IMAGE_MADE 6
+/* An image decode by host/images, per KiB read and made, a frame's own bytes included (docs/scheduler-policy.md). */
+#define THREAD_WORK_UNITS_PER_KIB_IMAGE_MADE 7
 /* A text shape, per Ki code points handed to HarfBuzz or segmented for it (core/layout/text_run.c's shape
    phases). */
 #define THREAD_WORK_UNITS_PER_KI_TEXT_SHAPE 2457
