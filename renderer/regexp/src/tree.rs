@@ -5,7 +5,7 @@ use crate::flags::Flags;
 use renderer_unicode::Property;
 
 /// A node's place in the tree.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) struct Link(u32);
 
 impl Link {

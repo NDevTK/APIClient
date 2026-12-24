@@ -78,6 +78,12 @@ pub(crate) struct Emitter {
     /// The lists of groups, those of the pattern's references first.
     lists: Vec<Box<[u32]>>,
     numbered: BTreeMap<u32, u32>,
+    /// The looks behind by their nodes, each with its place in the list, and whether that list is being written.
+    behinds: Vec<(Link, Label)>,
+    behind: BTreeMap<Link, u32>,
+    /// How many of them are written, `None` while the pattern itself is, and the registers that one has.
+    forwards: Option<usize>,
+    own: u32,
     registers: u32,
     stage: Stage,
 }
@@ -114,6 +120,10 @@ impl Emitter {
             named: BTreeMap::new(),
             lists,
             numbered: BTreeMap::new(),
+            behinds: Vec::new(),
+            behind: BTreeMap::new(),
+            forwards: None,
+            own: 0,
             registers: registers.expect("2^31 groups, more than any text holds"),
             stage: Stage::Tasks,
             syntax,
@@ -130,7 +140,7 @@ impl Emitter {
             Stage::Tasks => {
                 match self.tasks.pop() {
                     Some(task) => self.task(task, work),
-                    None => self.stage = Stage::Labels(0),
+                    None => self.next_behind(),
                 }
                 None
             }
@@ -182,10 +192,31 @@ impl Emitter {
             code: std::mem::take(&mut self.code).into(),
             sets: std::mem::take(&mut self.sets).into(),
             lists: std::mem::take(&mut self.lists).into(),
-            registers: self.registers,
+            registers: self.own,
+            behinds: self
+                .behinds
+                .iter()
+                .map(|&(_, label)| self.labels[label as usize])
+                .collect(),
             first,
             anchored,
         }
+    }
+
+    /// Goes on to the next look behind that is to stand forwards, or behind the last to the labels.
+    fn next_behind(&mut self) {
+        if self.forwards.is_none() {
+            self.own = self.registers;
+        }
+        let written = self.forwards.map_or(0, |written| written + 1);
+        self.forwards = Some(written);
+        let Some(&(alternatives, begin)) = self.behinds.get(written) else {
+            self.stage = Stage::Labels(0);
+            return;
+        };
+        self.labels[begin as usize] = index(self.code.len());
+        self.tasks.push(Task::Write(Instruction::Held));
+        self.body(alternatives, false);
     }
 
     fn label(&mut self) -> Label {
@@ -429,12 +460,18 @@ impl Emitter {
                     after: groups_after,
                     to: groups_to,
                 } = captures;
+                let place = behind.then(|| self.behind(alternatives));
                 self.code.push(Instruction::Look {
                     inverted,
                     after,
                     groups_after,
                     groups_to,
+                    behind: place,
                 });
+                if behind && self.forwards.is_some() {
+                    self.tasks.push(Task::Bind(after));
+                    return;
+                }
                 self.tasks([Task::Write(Instruction::Held), Task::Bind(after)]);
                 self.body(alternatives, behind);
             }
@@ -463,6 +500,17 @@ impl Emitter {
             let set = self.named(Name::Character(character), rules);
             self.read(set, times, back);
         }
+    }
+
+    /// The place of the look behind among the others. The first time it is met its pattern is written forwards, behind all else.
+    fn behind(&mut self, alternatives: Link) -> u32 {
+        if let Some(&place) = self.behind.get(&alternatives) {
+            return place;
+        }
+        let (place, begin) = (index(self.behinds.len()), self.label());
+        self.behinds.push((alternatives, begin));
+        self.behind.insert(alternatives, place);
+        place
     }
 
     fn refer(&mut self, list: u32, rules: Rules, back: bool) {

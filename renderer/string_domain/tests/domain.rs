@@ -1,0 +1,713 @@
+//! What the domain proposes, beside the operations themselves: every text it finds is asked every question for real, and no
+//! shorter one may have the answers.
+
+use renderer_base::{Text, Work};
+use renderer_regexp::{Compiler, Match, Outcome, Program, Step};
+use renderer_string_domain::{Alphabet, Answer, Interval, Place, Question, Search, Test};
+use std::sync::Arc;
+
+fn pattern(pattern: &str, flags: &str) -> Arc<Program> {
+    match Compiler::new(pattern.into(), flags.into()).step(&mut Work::new(1 << 30)) {
+        Step::Done(program) => program.into(),
+        step => panic!("/{pattern}/{flags}: {step:?}"),
+    }
+}
+
+fn matches(source: &str, flags: &str) -> Test {
+    Test::Pattern(pattern(source, flags))
+}
+
+fn holds(text: &str, place: Place) -> Test {
+    Test::Holds {
+        text: text.into(),
+        place,
+    }
+}
+
+/// The search's answer, or `More` where it is not known after `most` work.
+fn search(alphabet: Alphabet, tests: &[(Test, bool)], most: u32) -> Answer {
+    Search::new(alphabet, tests.iter().cloned()).step(&mut Work::new(most))
+}
+
+fn found(tests: &[(Test, bool)]) -> String {
+    match search(Alphabet::any(), tests, 1 << 24) {
+        Answer::Text(text) => text.to_string(),
+        answer => panic!("{answer:?} to {tests:?}"),
+    }
+}
+
+/// The answer the operation itself gives.
+fn real(test: &Test, text: &[u16]) -> bool {
+    let first = |sought: &[u16], from: usize| {
+        (from.min(text.len())..=text.len().saturating_sub(sought.len()))
+            .find(|&at| text[at..].starts_with(sought))
+    };
+    match test {
+        Test::Equal(other) => other.units().eq(text.iter().copied()),
+        Test::Length { least, most } => (least..=most).contains(&&(text.len() as u32)),
+        Test::Unit { index, ranges } => {
+            let unit = text.get(*index as usize);
+            unit.is_some_and(|unit| {
+                ranges
+                    .iter()
+                    .any(|range| (range.0..=range.1).contains(unit))
+            })
+        }
+        Test::Holds {
+            text: sought,
+            place,
+        } => {
+            let sought: Vec<u16> = sought.units().collect();
+            let within = |at: Option<usize>, least: u32, most: u32| {
+                at.is_some_and(|at| (least..=most).contains(&(at as u32)))
+            };
+            match *place {
+                Place::At(at) => text
+                    .get((at as usize).min(text.len())..)
+                    .is_some_and(|rest| rest.starts_with(&sought)),
+                Place::End => text.ends_with(&sought),
+                Place::First { from, least, most } => {
+                    within(first(&sought, from as usize), least, most)
+                }
+                Place::Last { until, least, most } => {
+                    let last = text
+                        .len()
+                        .checked_sub(sought.len())
+                        .map(|last| last.min(until as usize));
+                    let at = last.and_then(|last| {
+                        (0..=last).rev().find(|&at| text[at..].starts_with(&sought))
+                    });
+                    within(at, least, most)
+                }
+            }
+        }
+        Test::Number { .. } | Test::Json => unreachable!("these have tests of their own"),
+        Test::Pattern(program) => {
+            let mut search = Match::new(Vec::new(), 0);
+            search.step(program, &Text::from_units(text), &mut Work::new(1 << 30)) == Outcome::Found
+        }
+    }
+}
+
+#[test]
+fn a_routers_gates() {
+    let first = |least, most| Place::First {
+        from: 0,
+        least,
+        most,
+    };
+    assert_eq!(
+        found(&[(matches("^#\\/user\\/[0-9]+$", ""), true)]),
+        "#/user/0"
+    );
+    assert_eq!(
+        found(&[
+            (matches("^#(inbox|settings)$", ""), true),
+            (holds("s", first(0, u32::MAX)), true)
+        ]),
+        "#settings"
+    );
+    assert_eq!(
+        found(&[(matches("^\\?id=[a-f0-9]{8}$", ""), true)]),
+        "?id=aaaaaaaa"
+    );
+    assert_eq!(
+        found(&[(matches("admin", "i"), true), (matches("admin", ""), false)]).to_lowercase(),
+        "admin"
+    );
+    assert_eq!(
+        found(&[
+            (holds("?q=", Place::At(0)), true),
+            (
+                Test::Length {
+                    least: 5,
+                    most: u32::MAX
+                },
+                true
+            )
+        ]),
+        "?q=aa"
+    );
+    assert_eq!(
+        found(&[
+            (holds("=", first(1, u32::MAX)), true),
+            (holds("&", Place::End), true)
+        ]),
+        "a=&"
+    );
+    assert_eq!(
+        found(&[
+            (Test::Equal("a".into()), false),
+            (Test::Length { least: 1, most: 1 }, true)
+        ]),
+        "b"
+    );
+    assert_eq!(
+        found(&[
+            (matches("^(?!__proto__$)[\\w.]+$", ""), true),
+            (holds("__", Place::At(0)), true)
+        ]),
+        "__"
+    );
+    assert_eq!(found(&[(matches("(?<=\\bid=)\\d", ""), true)]), "id=0");
+    assert_eq!(
+        found(&[
+            (matches("^\\p{Lu}", "u"), true),
+            (matches("^[A-Z]", ""), false)
+        ])
+        .chars()
+        .count(),
+        1
+    );
+}
+
+#[test]
+fn no_text_is_a_proof() {
+    let none = |tests: &[(Test, bool)]| {
+        assert_eq!(
+            search(Alphabet::any(), tests, 1 << 24),
+            Answer::None,
+            "{tests:?}"
+        )
+    };
+    none(&[(matches("^a+$", ""), true), (matches("b", ""), true)]);
+    none(&[
+        (matches("^[a-z]{3}$", ""), true),
+        (
+            Test::Length {
+                least: 4,
+                most: u32::MAX,
+            },
+            true,
+        ),
+    ]);
+    none(&[
+        (holds("abc", Place::At(0)), true),
+        (
+            holds(
+                "b",
+                Place::First {
+                    from: 0,
+                    least: 0,
+                    most: u32::MAX,
+                },
+            ),
+            false,
+        ),
+    ]);
+    none(&[(matches("^[^]*$", ""), false)]);
+    none(&[(matches("(?=a)b", ""), true)]);
+    none(&[
+        (Test::Equal("a".into()), true),
+        (Test::Equal("a".into()), false),
+    ]);
+    // What the source cannot carry is no text of it.
+    let printable = Alphabet::of([(0x20, 0x7E)]);
+    assert_eq!(
+        search(printable.clone(), &[(matches("\\n", ""), true)], 1 << 20),
+        Answer::None
+    );
+    assert_eq!(
+        search(printable, &[(matches("\\n", ""), false)], 1 << 20),
+        Answer::Text("".into())
+    );
+}
+
+#[test]
+fn a_rest_changes_neither_the_answer_nor_the_charge() {
+    let tests = [
+        (
+            matches("^(?!--)[-\\w]+@\\w+(?<!b)\\.(?:com|org)$", ""),
+            true,
+        ),
+        (holds("o", Place::At(1)), true),
+    ];
+    let run = |quantum| {
+        let (mut search, mut charged) = (Search::new(Alphabet::any(), tests.iter().cloned()), 0);
+        loop {
+            let mut work = Work::new(quantum);
+            let answer = search.step(&mut work);
+            charged += work.charged();
+            if answer != Answer::More {
+                return (answer, charged);
+            }
+        }
+    };
+    let whole = run(1 << 30);
+    assert_eq!(whole.0, Answer::Text("ao@a.com".into()));
+    assert_eq!(whole, run(1));
+}
+
+fn number(low: f64, high: f64, ends: bool) -> Test {
+    Test::Number {
+        interval: Interval {
+            low,
+            high,
+            low_in: ends,
+            high_in: ends,
+        },
+        nan: false,
+    }
+}
+
+/// What a text converts to, in the forms the domain writes. Rust reads such decimals as ECMAScript does.
+fn to_number(text: &str) -> f64 {
+    if text.is_empty() {
+        0.0
+    } else {
+        text.parse().unwrap_or(f64::NAN)
+    }
+}
+
+#[test]
+fn a_number_is_written_as_a_person_would() {
+    let most = f64::INFINITY;
+    let one = |test, yes| {
+        found(&[
+            (test, yes),
+            (
+                Test::Length {
+                    least: 1,
+                    most: u32::MAX,
+                },
+                true,
+            ),
+        ])
+    };
+    assert_eq!(one(number(18.0, most, true), true), "18");
+    assert_eq!(one(number(0.0, 1.0, false), true), "0.1");
+    assert_eq!(one(number(-most, 0.0, false), true), "-1");
+    assert_eq!(
+        one(
+            Test::Number {
+                interval: Interval {
+                    low: 3.0,
+                    high: 3.0,
+                    low_in: true,
+                    high_in: true
+                },
+                nan: false
+            },
+            true
+        ),
+        "3"
+    );
+    assert_eq!(
+        one(
+            Test::Number {
+                interval: Interval {
+                    low: 0.0,
+                    high: 0.0,
+                    low_in: false,
+                    high_in: false
+                },
+                nan: true
+            },
+            true
+        ),
+        "a"
+    );
+    assert_eq!(found(&[(number(99.5, 100.0, false), true)]), "99.6");
+    // `+x > 5` with `x.length === 4`, and one no such decimal serves: that is no proof.
+    assert_eq!(
+        found(&[
+            (number(5.0, most, false), true),
+            (Test::Length { least: 4, most: 4 }, true)
+        ]),
+        "1000"
+    );
+    let none = [(number(1e300, most, false), true)];
+    assert_eq!(search(Alphabet::any(), &none, 1 << 24), Answer::Unproven);
+}
+
+#[test]
+fn a_number_lies_where_its_double_does() {
+    let mut random = Random(5);
+    let decimal = |random: &mut Random| {
+        let whole = random.below(1200) as f64 / [1.0, 10.0, 1000.0][random.below(3)];
+        if random.below(2) == 0 { whole } else { -whole }
+    };
+    for _ in 0..3000 {
+        let (a, b) = (decimal(&mut random), decimal(&mut random));
+        let interval = Interval {
+            low: a.min(b),
+            high: a.max(b),
+            low_in: random.below(2) == 0,
+            high_in: random.below(2) == 0,
+        };
+        let (nan, yes, least) = (
+            random.below(4) == 0,
+            random.below(3) > 0,
+            random.below(4) as u32,
+        );
+        let tests = [
+            (Test::Number { interval, nan }, yes),
+            (
+                Test::Length {
+                    least,
+                    most: u32::MAX,
+                },
+                true,
+            ),
+        ];
+        let within = |value: f64| {
+            let above = if interval.low_in {
+                value >= interval.low
+            } else {
+                value > interval.low
+            };
+            let below = if interval.high_in {
+                value <= interval.high
+            } else {
+                value < interval.high
+            };
+            if value.is_nan() { nan } else { above && below }
+        };
+        match search(Alphabet::any(), &tests, 1 << 22) {
+            Answer::Text(text) => {
+                let text = text.to_string();
+                assert_eq!(within(to_number(&text)), yes, "{text:?} to {tests:?}");
+            }
+            // A decimal between two others needs no more digits than they have and one.
+            answer => assert!(a == b, "{answer:?} to {tests:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_text_is_json_or_not() {
+    let whole = |text: &str, yes| {
+        let answer = search(
+            Alphabet::any(),
+            &[(Test::Json, yes), (Test::Equal(text.into()), true)],
+            1 << 24,
+        );
+        assert_eq!(answer, Answer::Text(text.into()), "{text:?} is JSON: {yes}");
+    };
+    for text in [
+        "0",
+        " -0.5e+10\n",
+        "null",
+        "true",
+        "false",
+        "\"\\u00e9\\n\"",
+        "[]",
+        "{}",
+        "[1, 2,\t[]]",
+        "{\"a\": {\"b\": [null]}, \"\": 0}",
+        "1E5",
+    ] {
+        whole(text, true);
+    }
+    for text in [
+        "",
+        " ",
+        "01",
+        "1.",
+        "-",
+        ".5",
+        "+1",
+        "1e",
+        "nul",
+        "nulll",
+        "'a'",
+        "\"\n\"",
+        "\"\\x\"",
+        "\"\\u12\"",
+        "[1,]",
+        "[,1]",
+        "{a:1}",
+        "{\"a\"}",
+        "{\"a\":1,}",
+        "[1}",
+        "]",
+        "[]]",
+        "\"a",
+        "1 2",
+        "\u{a0}1",
+    ] {
+        whole(text, false);
+    }
+    assert_eq!(found(&[(Test::Json, true)]), "0");
+    let first = Place::First {
+        from: 0,
+        least: 0,
+        most: u32::MAX,
+    };
+    assert_eq!(
+        found(&[(Test::Json, true), (holds("\"id\":", first), true)]),
+        "{\"id\":0}"
+    );
+    assert_eq!(
+        found(&[(Test::Json, true), (matches("^[{].*b.*[}]$", ""), true)]),
+        "{\"b\":0}"
+    );
+    assert_eq!(
+        search(
+            Alphabet::any(),
+            &[(Test::Json, true), (holds("}", Place::At(0)), true)],
+            1 << 24
+        ),
+        Answer::None
+    );
+    let deep = "[".repeat(40);
+    assert_eq!(
+        search(
+            Alphabet::any(),
+            &[(Test::Json, true), (holds(&deep, Place::At(0)), true)],
+            1 << 24
+        ),
+        Answer::Unproven
+    );
+}
+
+/// A back reference is held by no automaton: the test counts as any text, whichever answer it had, so neither arm is pruned.
+#[test]
+fn an_approximated_test_prunes_neither_answer() {
+    for source in ["^(a+)-\\1$", "^(?<x>.)\\k<x>$", "(a)?\\1"] {
+        for yes in [true, false] {
+            let tests = [(matches(source, ""), yes), (holds("b", Place::At(0)), true)];
+            let mut search = Search::new(Alphabet::any(), tests);
+            assert_eq!(search.held(), 1, "/{source}/");
+            assert_eq!(
+                search.step(&mut Work::new(1 << 20)),
+                Answer::Text("b".into()),
+                "/{source}/ answered {yes}"
+            );
+        }
+    }
+}
+
+/// `location.hash.slice(1).split('&')[1]` of `#a=1&b&c`: the page tested the whole and the part, and the part is sought.
+#[test]
+fn a_part_is_sought_inside_the_whole() {
+    let around = || Some(("#a=1&".into(), "&c".into()));
+    let whole = |test, yes| Question {
+        test,
+        yes,
+        around: around(),
+    };
+    let part = |test, yes| Question {
+        test,
+        yes,
+        around: None,
+    };
+    let ask = |questions: &[Question]| {
+        Search::new(Alphabet::any(), questions.iter().cloned()).step(&mut Work::new(1 << 24))
+    };
+    let first = |least, most| Place::First {
+        from: 0,
+        least,
+        most,
+    };
+    let gates = [
+        whole(matches("^#[^&]*&x\\w{3}&", ""), true),
+        part(holds("yz", Place::End), true),
+    ];
+    assert_eq!(ask(&gates), Answer::Text("xayz".into()));
+    let long = [
+        whole(
+            Test::Length {
+                least: 12,
+                most: 12,
+            },
+            true,
+        ),
+        part(matches("^\\d+$", ""), true),
+    ];
+    assert_eq!(ask(&long), Answer::Text("00000".into()));
+    assert_eq!(ask(&[whole(holds("&c", Place::End), false)]), Answer::None);
+    assert_eq!(
+        ask(&[
+            whole(holds("#", first(1, u32::MAX)), true),
+            part(Test::Equal("b".into()), true)
+        ]),
+        Answer::None
+    );
+}
+
+/// An attack's bytes inside a gate: the page asks `/^#\/item\/(.*)\/view$/`, that there is a `?`, and cuts at 40 units.
+#[test]
+fn a_payload_stands_once_where_the_tests_let_it() {
+    let payload = Text::from("<img src onerror=x>");
+    let first = Place::First {
+        from: 0,
+        least: 0,
+        most: u32::MAX,
+    };
+    let gates = [
+        (matches("^#\\/item\\/.*\\/view$", ""), true),
+        (holds("?", first), true),
+    ];
+    let ask = |gates: &[(Test, bool)]| {
+        let letters = Alphabet::of([(0x23, 0x23), (0x2F, 0x2F), (0x3F, 0x3F), (0x61, 0x7A)]);
+        Search::new(letters, gates.iter().cloned())
+            .with_payload(payload.clone())
+            .step(&mut Work::new(1 << 24))
+    };
+    assert_eq!(
+        ask(&gates),
+        Answer::Text("#/item/?<img src onerror=x>/view".into())
+    );
+    let short = [
+        gates.as_slice(),
+        &[(Test::Length { least: 0, most: 20 }, true)],
+    ]
+    .concat();
+    assert_eq!(ask(&short), Answer::None);
+    assert_eq!(ask(&[(holds("<", first), false)]), Answer::None);
+}
+
+struct Random(u32);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 = self.0.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (self.0 >> 8) as usize % n
+    }
+
+    fn pick<'a>(&mut self, list: &[&'a str]) -> &'a str {
+        list[self.below(list.len())]
+    }
+
+    fn pattern(&mut self, depth: usize) -> String {
+        let mut out = String::new();
+        for _ in 0..1 + self.below(3) {
+            if self.below(7) == 0 {
+                out += self.pick(&["^", "$", "\\b", "\\B"]);
+            } else if depth > 0 && self.below(3) == 0 {
+                let opener = self.pick(&["(", "(?:", "(?=", "(?!", "(?<=", "(?<!", "(?i:"]);
+                let counts = if opener.contains(['=', '!']) {
+                    [""; 6]
+                } else {
+                    ["", "*", "+", "?", "{2}", "{1,2}?"]
+                };
+                out += &format!("{opener}{}){}", self.pattern(depth - 1), self.pick(&counts));
+            } else {
+                out += self.pick(&[
+                    "a", "b", "-", "[ab]", "[^a]", "\\w", "\\W", ".", "A", "\\n", "[]",
+                ]);
+                out += self.pick(&["", "", "", "*", "+", "?", "{2}", "{1,2}", "{2,}", "{0}"]);
+            }
+        }
+        if self.below(4) == 0 {
+            out += "|";
+            out += self.pick(&["a", "b$", "^-", ""]);
+        }
+        out
+    }
+
+    fn test(&mut self) -> Test {
+        let number = |random: &mut Random| random.below(3) as u32;
+        let text = self.pick(&["", "a", "b", "ab", "aba", "aa", "-b"]);
+        let most = |random: &mut Random| {
+            if random.below(2) == 0 {
+                u32::MAX
+            } else {
+                random.below(3) as u32
+            }
+        };
+        match self.below(9) {
+            0 => Test::Equal(text.into()),
+            1 => Test::Length {
+                least: number(self),
+                most: most(self),
+            },
+            2 => Test::Unit {
+                index: number(self),
+                ranges: [(0x61, 0x62)].into(),
+            },
+            3 => holds(text, [Place::At(number(self)), Place::End][self.below(2)]),
+            4 => holds(
+                text,
+                Place::First {
+                    from: number(self),
+                    least: number(self),
+                    most: most(self),
+                },
+            ),
+            5 => holds(
+                text,
+                Place::Last {
+                    until: most(self),
+                    least: number(self),
+                    most: most(self),
+                },
+            ),
+            _ => {
+                let source = self.pattern(2);
+                let flags = self.pick(&["", "", "i", "m", "u", "y"]);
+                matches(&source, flags)
+            }
+        }
+    }
+}
+
+#[test]
+fn every_answer_is_the_operations_own() {
+    let letters: Vec<u16> = "abAB- \n".encode_utf16().collect();
+    let mut texts: Vec<Vec<u16>> = vec![Vec::new()];
+    for length in 0..5 {
+        let longest: Vec<_> = texts
+            .iter()
+            .filter(|text| text.len() == length)
+            .cloned()
+            .collect();
+        texts.extend(
+            longest
+                .iter()
+                .flat_map(|text| letters.iter().map(|&c| [&text[..], &[c]].concat())),
+        );
+    }
+    let mut random = Random(1);
+    let mut count = [0; 3];
+    for _ in 0..4000 {
+        let tests: Vec<(Test, bool)> = (0..1 + random.below(3))
+            .map(|_| (random.test(), random.below(3) > 0))
+            .collect();
+        let serves = |text: &[u16]| tests.iter().all(|(test, yes)| real(test, text) == *yes);
+        let shown = || {
+            let show = |test: &Test| match test {
+                Test::Pattern(program) => format!("{:?} {:?}", program.flags, program.code),
+                other => format!("{other:?}"),
+            };
+            tests
+                .iter()
+                .map(|(test, yes)| format!("{yes}: {}\n", show(test)))
+                .collect::<String>()
+        };
+        match search(Alphabet::any(), &tests, 1 << 18) {
+            Answer::Unproven => unreachable!("every test here holds every text"),
+            Answer::More => count[0] += 1,
+            Answer::None => {
+                count[1] += 1;
+                let text = texts.iter().find(|text| serves(text));
+                assert!(
+                    text.is_none(),
+                    "no text was found, but {text:?} serves\n{}",
+                    shown()
+                );
+            }
+            Answer::Text(text) => {
+                count[2] += 1;
+                let units: Vec<u16> = text.units().collect();
+                assert!(serves(&units), "{units:?} does not serve\n{}", shown());
+                // Counted in characters: one past the BMP is two units.
+                let length = char::decode_utf16(text.units()).count();
+                let shorter = texts
+                    .iter()
+                    .find(|text| text.len() < length && serves(text));
+                assert!(
+                    shorter.is_none(),
+                    "{shorter:?} is shorter than {units:?}\n{}",
+                    shown()
+                );
+            }
+        }
+    }
+    println!("{count:?} without an answer in time, without a text, with one");
+    assert!(
+        count[0] < 400 && count[1] > 400 && count[2] > 1000,
+        "{count:?}: the questions show too little"
+    );
+}

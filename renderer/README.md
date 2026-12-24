@@ -19,9 +19,10 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
 | `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap` |
+| `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
 
-To come: `string_domain`, `html`, `dom`. A crate of its own for each part that can be tested alone.
+To come: `html`, `dom`. A crate of its own for each part that can be tested alone.
 
 ## The shared pieces
 
@@ -29,6 +30,9 @@ To come: `string_domain`, `html`, `dom`. A crate of its own for each part that c
 - **Work.** A machine has `step(&mut self, work: &mut Work)`. It does a piece, calls `work.charge(units)` for it by its input, and
   returns with its state complete once `work.is_done()`. It never charges by what the instance happened to have made already.
 - **Text.** `Text` is Latin-1 bytes or 16-bit units, always the bytes where they suffice, so equal texts are equal bytes.
+- **Where a text came from.** For any range of its units a text of the page's gives runs: a place here and a length, the unknown,
+  the place and the length in that unknown's text, and whether the units were made anew from those (decoded, case-mapped). Never
+  which operation did it. Joining and cutting move runs and look at no unit; a text no unknown has a part in carries nothing.
 - **The store.** What a content names is written once and found by what it is. Its numbers depend on what other worlds stored
   first, so a number decides no order and no result that a path can see, and a park for another session writes what it names.
 - **State of a path** is records and nothing else. Declare one with `record!`, make it with `mem.make`, read it with `mem.get`,

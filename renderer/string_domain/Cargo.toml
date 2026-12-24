@@ -1,0 +1,13 @@
+# The string domain: texts that answer the questions a path asked of one string as the path answered them.
+[package]
+name = "renderer-string-domain"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+renderer-base = { workspace = true }
+renderer-regexp = { workspace = true }
+
+[lints]
+workspace = true

@@ -87,12 +87,13 @@ pub enum Instruction {
         head: u32,
     },
     /// Runs what follows to its `Held` and goes on at `after` from here again, where that is reached, or with `inverted` where
-    /// it is not. `captures` are the groups inside: `after + 1` to `to`.
+    /// it is not. The groups inside are `groups_after + 1` to `groups_to`. A look behind has a place in [`Program::behinds`].
     Look {
         inverted: bool,
         after: u32,
         groups_after: u32,
         groups_to: u32,
+        behind: Option<u32>,
     },
     Held,
     /// Reads what one of the list's groups has matched. At most one has; where none has, it reads nothing.
@@ -116,9 +117,13 @@ pub struct Program {
     pub names: Box<[(Text, u32)]>,
     pub code: Box<[Instruction]>,
     pub sets: Box<[Set]>,
+    /// Where the pattern of each look behind stands once more, to be read forwards: for the string domain, which follows a text
+    /// from its beginning. It ends with `Held`, and a look behind inside it has nothing between itself and its `after`. The
+    /// one inside another has the later place.
+    pub behinds: Box<[u32]>,
     /// The groups each reference may mean.
     pub lists: Box<[Box<[u32]>]>,
-    /// The registers of a match: a start and an end for the match and each group, then the loops' and the open groups' own.
+    /// The registers of a match, those of `behinds` aside: a start and an end for the match and each group, then the loops' and the open groups' own.
     pub registers: u32,
     /// The set every match's first character is of; `None` where one may read nothing.
     pub first: Option<u32>,
