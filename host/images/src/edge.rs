@@ -18,8 +18,8 @@ pub const INCOMPLETE: u32 = 3;
 pub const CORRUPT: u32 = 4;
 
 /// ImageHostStep's words: the state, the image's width, height and EXIF orientation (0 before they are known, and an orientation of 0
-/// where the file states none), and the work the step did not need.
-pub type Answer = [u32; 5];
+/// where the file states none), the work the step did not need, and the density-corrected width and height, 0 for none.
+pub type Answer = [u32; 7];
 /// ImageHostGlyph's words: the picture's place, left and top as i32, its width and height, and the work of making it.
 pub type GlyphAnswer = [u32; 5];
 
@@ -96,7 +96,16 @@ impl Edge {
         };
         let image = decode.image().unwrap_or_default();
         let orientation = image.exif.orientation.map_or(0, u32::from);
-        [state, image.width, image.height, orientation, left as u32]
+        let shown = image.density_corrected.unwrap_or_default();
+        [
+            state,
+            image.width,
+            image.height,
+            orientation,
+            left as u32,
+            shown.0,
+            shown.1,
+        ]
     }
 
     /// image_host_profile: `samples` is an ImageHostSamples. 0 for a profile that changes nothing.
@@ -210,7 +219,9 @@ mod tests {
         }
         assert_eq!(states, named);
         let step = words(" ImageHostStep;");
-        assert_eq!(step, ["state", "width", "height", "orientation", "left"]);
+        let own = ["state", "width", "height", "orientation", "left"];
+        let shown = ["density_corrected_width", "density_corrected_height"];
+        assert_eq!(step, [&own[..], &shown[..]].concat());
         let glyph = words(" ImageHostGlyph;");
         assert_eq!(glyph, ["left", "top", "width", "height", "work"]);
         let kinds = words(" ImageHostEmoji;");

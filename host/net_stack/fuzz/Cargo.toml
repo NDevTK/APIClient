@@ -376,6 +376,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "jpeg_decoder"
+path = "fuzz_targets/jpeg_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "png_decoder"
 path = "fuzz_targets/png_decoder.rs"
 test = false

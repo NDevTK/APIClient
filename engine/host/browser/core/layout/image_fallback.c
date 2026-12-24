@@ -50,7 +50,7 @@ ImageFallback image_fallback_of(lxb_dom_element_t *el)
     JSContext *ctx;
 
     if (n->ns != LXB_NS_HTML || !lxb_html_tree_node_is(n, LXB_TAG_IMG)) return IMAGE_FALLBACK_NONE;
-    if ((ctx = document_active_realm_of(n)) == NULL) return IMAGE_FALLBACK_NONE;
+    if ((ctx = document_active_realm_of(lxb_dom_interface_node(n->owner_document))) == NULL) return IMAGE_FALLBACK_NONE;
     state = html_image_current_request_state(ctx, el, &complete);
     if (!complete || state == HTML_IMAGE_PARTIALLY_AVAILABLE || state == HTML_IMAGE_COMPLETELY_AVAILABLE)
         return IMAGE_FALLBACK_NONE;
