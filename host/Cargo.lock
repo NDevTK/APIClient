@@ -161,6 +161,7 @@ name = "apiclient-images"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
+ "renderer-unicode",
 ]
 
 [[package]]
@@ -2253,6 +2254,10 @@ dependencies = [
  "serde",
  "smallvec",
 ]
+
+[[package]]
+name = "renderer-unicode"
+version = "0.0.0"
 
 [[package]]
 name = "rfc6979"
