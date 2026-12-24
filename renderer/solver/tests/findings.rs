@@ -251,3 +251,24 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
         check_at(sink, &page, &[("window.name", &name)]);
     }
 }
+
+/// Whether a name is in a `Set` is not asked yet, only looked up for the name at hand. So nobody seeks a name that the page would
+/// write, and the result says that it is not whole.
+#[test]
+fn what_is_only_assumed_is_said() {
+    let store = renderer_page::store();
+    let page = "<script>if (new Set(['<img']).has(name.slice(0, 4))) document.write(name)</script>";
+    let mut explorer = Explorer::new(&store, page, VISIT);
+    while explorer.turn(1000) == Waits::New {}
+    let words = "an unknown as a key of a map or a set";
+    assert!(explorer.findings.is_empty());
+    assert_eq!(explorer.assumed().collect::<Vec<_>>(), [words]);
+    assert_eq!(explorer.ended[0].assumed, [words]);
+    let page = "<script>if (['<img'].includes(name.slice(0, 4))) document.write(name)</script>";
+    let mut explorer = Explorer::new(&store, page, VISIT);
+    while explorer.turn(1000) == Waits::New {}
+    assert_eq!(
+        (explorer.findings.len(), explorer.assumed().count()),
+        (1, 0)
+    );
+}

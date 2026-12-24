@@ -1,6 +1,7 @@
 //! ECMAScript §23.1 Array Objects. Each method works on any object with a length, as the standard says it, one element a
 //! step where the element may run code.
 
+use crate::assumed::Assumed;
 use crate::builtins::typed_array;
 use crate::builtins::{Constant, ConstantOf, Native, iterator, now, quick, steps, tail};
 use crate::call::{Args, is_constructor};
@@ -217,9 +218,7 @@ pub fn get_if_has(s: &mut Step<'_, '_>) -> Next {
 /// ECMAScript §7.2.2 IsArray ( argument ): one proxy a step.
 pub fn is_array(s: &mut Step<'_, '_>) -> Next {
     use machine::A;
-    if as_unknown(s.at(A)).is_some() {
-        return Next::Gap("whether an unknown is an array");
-    }
+    need!(s.take_examples(&[A], Assumed::IsArray));
     let Some(r) = s.at(A).as_object() else {
         return Next::Return(Value::FALSE);
     };
@@ -281,9 +280,9 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             let above = s.at(OWN).as_object();
             let above = above.unwrap_or(s.mem.get(s.interpreter.realm).array_prototype);
             let count = s.count();
-            let one = s.at(A);
-            if count == 1 && as_unknown(one).is_some() {
-                return Next::Gap("an array of an unknown length");
+            let mut one = s.at(A);
+            if count == 1 && unknown::example(s.mem, one).is_some_and(|v| v.as_number().is_some()) {
+                one = need!(s.assume(one, Assumed::Length));
             }
             let mut length = None;
             let list = if let (1, Some(v)) = (count, one.as_number()) {
@@ -330,9 +329,8 @@ fn from(s: &mut Step<'_, '_>) -> Next {
             }
             s.set(AT, Value::int(0));
             s.set(DIRECT, Value::FALSE);
-            if as_unknown(items).is_some() {
-                return Next::Gap("Array.from of an unknown");
-            }
+            need!(s.take_examples(&[A], Assumed::Iterated));
+            let items = s.at(A);
             s.get_name(items, Name::ITERATOR, NOW, 1)
         }
         1 => match need!(s.method(NOW)) {
@@ -511,13 +509,14 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
             };
             s.set_number(ITEMS, at + 1.0);
             s.set(ITEM, item);
-            if as_unknown(item).is_some() {
-                return Next::Gap("whether an unknown is spread by concat");
-            }
-            if item.as_object().is_none() {
+            // An unknown is spread where its example is.
+            let object = unknown::example(s.mem, item).filter(|v| v.as_object().is_some());
+            let Some(object) = object else {
                 return s.to(8);
-            }
-            s.get_name(item, Name::IS_CONCAT_SPREADABLE, NOW, 2)
+            };
+            need!(s.assume(item, Assumed::Object));
+            s.set(ITEM, object);
+            s.get_name(object, Name::IS_CONCAT_SPREADABLE, NOW, 2)
         }
         2 if s.at(NOW) != Value::UNDEFINED => {
             let yes = operate::truthy(s.interpreter.store, s.mem, s.frame[NOW]);
@@ -1847,9 +1846,6 @@ pub fn sort_row(s: &mut Step<'_, '_>) -> Next {
                 return s.to(3);
             }
             let v = s.mem.get(s.row(A)).cells.get(s.mem, at).expect("a value");
-            if as_unknown(v).is_some() {
-                return Next::Gap("an unknown that is sorted");
-            }
             s.set(NOW, v);
             s.convert(Unary::Text, NOW, 2)
         }

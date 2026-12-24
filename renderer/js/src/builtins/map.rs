@@ -1,6 +1,7 @@
 //! ECMAScript §24 Keyed Collections. A collection's own cell holds its `Map`, whose entries count on in the order they were
 //! added, so that an iterator finds its place whatever was deleted meanwhile.
 
+use crate::assumed::Assumed;
 use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, iterator, now, steps, tag};
 use crate::interpret::Interpreter;
 use crate::iterate::next_entry;
@@ -14,7 +15,6 @@ use crate::property::Key;
 use crate::realm::Intrinsic::*;
 use crate::store::{HIDDEN, Name};
 use crate::text;
-use crate::unknown::as_unknown;
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{List, Mem, Ref, Value};
 
@@ -314,7 +314,7 @@ impl Interpreter<'_> {
 
 fn find(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Option<Entry>, Stop> {
     let r = call.this_of(class, method)?;
-    let v = call.known(call.argument(0))?;
+    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
     let key = call.interpreter.table_key(call.mem, v);
     Ok(Map::get(
         call.interpreter.store,
@@ -347,10 +347,8 @@ fn get_or_insert_computed(s: &mut Step<'_, '_>, class: Class) -> Next {
         let text = format!("Method {name} called on incompatible receiver {v}");
         return s.type_error(&text);
     };
+    need!(s.take_examples(&[A], Assumed::MapKey));
     let mut key = s.at(A);
-    if as_unknown(key).is_some() {
-        return Next::Gap("a key of a map that is unknown");
-    }
     if key.as_number() == Some(0.0) {
         key = Value::int(0);
     }
@@ -389,7 +387,7 @@ fn get_or_insert_computed(s: &mut Step<'_, '_>, class: Class) -> Next {
 
 fn add(call: &mut Call<'_, '_>, class: Class, method: &str, value: Value) -> Result<Value, Stop> {
     let r = call.this_of(class, method)?;
-    let v = call.known(call.argument(0))?;
+    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
     let weak = matches!(class, Class::WeakMap | Class::WeakSet);
     if weak && !holds_weakly(call.interpreter, v) {
         return Err(call.type_error(if class == Class::WeakMap {
@@ -431,7 +429,7 @@ fn add(call: &mut Call<'_, '_>, class: Class, method: &str, value: Value) -> Res
 
 fn remove(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Value, Stop> {
     let r = call.this_of(class, method)?;
-    let v = call.known(call.argument(0))?;
+    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
     let key = call.interpreter.table_key(call.mem, v);
     let map = table(call.mem, r);
     let store = call.interpreter.store;

@@ -1,6 +1,7 @@
 //! The own keys of objects and what walks them: ECMAScript §10.1.11.1 OrdinaryOwnPropertyKeys ( O ), §7.3.25
 //! CopyDataProperties and §14.7.5.9 EnumerateObjectProperties ( O ).
 
+use crate::assumed::Assumed;
 use crate::builtins::Names;
 use crate::convert::descriptor_of;
 use crate::interpret::Interpreter;
@@ -11,7 +12,6 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::property::{Got, Key, elements, names_of, shared, shared_end};
 use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN};
 use crate::text;
-use crate::unknown::as_unknown;
 use renderer_heap::{List, Mem, Ref, Value};
 
 /// Which keys are asked for.
@@ -255,12 +255,10 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
     const KEYS: usize = OWN + 2;
     const AT: usize = OWN + 3;
     const ABOVE: usize = OWN + 4;
-    let v = s.at(A);
     match s.stage() {
         0 => {
-            if as_unknown(v).is_some() {
-                return Next::Gap("a `for`-`in` over an unknown");
-            }
+            need!(s.take_examples(&[A], Assumed::ForIn));
+            let v = s.at(A);
             let out = Row::of(s.mem, List::default());
             s.set(OUT, Row::value(out));
             if v == Value::UNDEFINED || v == Value::NULL {
@@ -335,10 +333,8 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
     let target = s.object(A);
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[B], Assumed::Copied));
             let from = s.at(B);
-            if as_unknown(from).is_some() {
-                return Next::Gap("the properties of an unknown are copied");
-            }
             if from == Value::UNDEFINED || from == Value::NULL {
                 return Next::Return(s.at(A));
             }

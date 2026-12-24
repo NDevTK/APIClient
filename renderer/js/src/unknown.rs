@@ -10,6 +10,7 @@ use crate::operate::{self, Fault};
 use crate::realm::Realm;
 use crate::store::{Name, Store};
 use crate::text;
+use renderer_base::json;
 use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Ref, Value, record};
 
@@ -84,6 +85,8 @@ record! {
         pub jobs_run: u64,
         /// Milliseconds since 1970 in UTC: what the path's clock shows.
         pub time: f64,
+        /// A bit for each `Assumed` that it did.
+        pub assumed: u64,
         /// What the next draw of Math.random follows from.
         pub draws: u64,
         /// How many modules began to wait: ECMAScript §9.7 [[ModuleAsyncEvaluationCount]].
@@ -107,10 +110,13 @@ pub enum Question {
     Compare(Compare, Value, Value),
     /// Does the pattern of this number in the store, whose program is made, match the text from the unit numbered so on?
     Match(u32, Value, u32),
+    /// Is the text one that ECMAScript §25.5.1 JSON.parse reads?
+    Json(Value),
 }
 
 /// The first number behind those of the comparisons and 0.
-const MATCH: u32 = COMPARES.len() as u32 + 1;
+const JSON: u32 = COMPARES.len() as u32 + 1;
+const MATCH: u32 = JSON + 1;
 
 /// The comparisons in the order of their numbers.
 const COMPARES: [Compare; 8] = [
@@ -142,6 +148,7 @@ impl Question {
             Question::Nullish(v) => Ok(v == Value::UNDEFINED || v == Value::NULL),
             Question::Compare(compare, a, b) => operate::compare(store, mem, compare, a, b),
             Question::Match(pattern, v, at) => Ok(matching::at_once(store, mem, pattern, v, at)),
+            Question::Json(v) => Ok(json::is_json(text::whole(store, mem, v).units())),
         }
     }
 
@@ -157,6 +164,7 @@ impl Question {
             Question::Nullish(v) => Question::Nullish(f(v)?),
             Question::Compare(compare, a, b) => Question::Compare(compare, f(a)?, f(b)?),
             Question::Match(pattern, v, at) => Question::Match(pattern, f(v)?, at),
+            Question::Json(v) => Question::Json(f(v)?),
         })
     }
 
@@ -335,7 +343,9 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
                 _ => return (question, false),
             }
         }
-        Question::Nullish(_) | Question::Match(..) => return (question, false),
+        Question::Nullish(_) | Question::Match(..) | Question::Json(_) => {
+            return (question, false);
+        }
     };
     let asked = as_unknown(v).and_then(|r| mem.get(r).asked.some());
     let Some(asked) = asked.map(|r| mem.get(r)) else {
@@ -343,6 +353,7 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
     };
     let behind = match asked.how {
         0 => Question::Truth(asked.a),
+        JSON => Question::Json(asked.a),
         MATCH.. => {
             let at = asked.b.as_int().expect("a match begins at a unit");
             Question::Match(asked.how - MATCH, asked.a, at as u32)
@@ -382,6 +393,7 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
         Question::Nullish(_) => unreachable!("no operator gives this answer as a value"),
         Question::Compare(compare, a, b) => (compare as u32 + 1, a, b),
         Question::Match(pattern, v, at) => (MATCH + pattern, v, Value::int(at as i32)),
+        Question::Json(v) => (JSON, v, Value::HOLE),
     };
     let example = question.likely(store, mem);
     let mut of = [a, b].into_iter().filter(|v| known(mem, *v).is_none());
@@ -417,7 +429,7 @@ pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) ->
 /// The question with the unknown first and without a negation, whether its answer is the negated one, and the unknown.
 fn normal(mem: &Mem, question: Question) -> (Ref<Unknown>, Compare, Value, bool) {
     let (compare, a, b) = match question {
-        Question::Truth(_) | Question::Match(..) => {
+        Question::Truth(_) | Question::Match(..) | Question::Json(_) => {
             unreachable!("a question that compares nothing")
         }
         // §7.2.14 IsLooselyEqual: undefined and null are equal to themselves and each other alone.
@@ -523,6 +535,9 @@ fn settled(mem: &Mem, question: Question) -> Option<bool> {
     if let Question::Match(pattern, v, at) = question {
         return found(mem, as_unknown(v)?, MATCH + pattern, Value::int(at as i32));
     }
+    if let Question::Json(v) = question {
+        return found(mem, as_unknown(v)?, JSON, Value::HOLE);
+    }
     let (unknown, compare, other, negated) = normal(mem, question);
     if let Some(k) = bound(mem, compare, other) {
         let domain = mem.get(mem.get(unknown).domain.some()?);
@@ -569,6 +584,11 @@ fn settle(mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Match(pattern, v, at) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         keep(mem, r, MATCH + pattern, Value::int(at as i32), yes);
+        return;
+    }
+    if let Question::Json(v) = question {
+        let r = as_unknown(v).expect("a question of known values is answered before");
+        keep(mem, r, JSON, Value::HOLE, yes);
         return;
     }
     let (unknown, compare, other, negated) = normal(mem, question);

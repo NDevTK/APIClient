@@ -1,6 +1,8 @@
 //! ECMAScript §7.1 Type Conversion and the operators that convert: as steps where an object's own conversion runs the
 //! page's code, and at once where nothing does.
 
+use crate::assumed::Assumed;
+use crate::builtins::array::truth;
 use crate::bytes::Window;
 use crate::call::{Args, Invoke, is_constructor};
 use crate::interpret::Interpreter;
@@ -300,10 +302,8 @@ pub fn compare(s: &mut Step<'_, '_>) -> Next {
         0 => primitive(s, A, hint, 1).unwrap_or_else(|| s.to(1)),
         1 => primitive(s, B, hint, 2).unwrap_or_else(|| s.to(2)),
         2 => {
+            need!(s.take_examples(&[A, B], Assumed::Compared));
             let (a, b) = (s.at(A), s.at(B));
-            if as_unknown(a).is_some() || as_unknown(b).is_some() {
-                return Next::Gap("an object's primitive value compared with an unknown");
-            }
             if operate::are_long_texts(s.interpreter.store, s.mem, compare, a, b) {
                 return s.run(Machine::CompareTexts, [a, b, s.at(C)], OWN - 1, 3);
             }
@@ -330,11 +330,11 @@ pub fn unary(s: &mut Step<'_, '_>) -> Next {
     let v = s.at(A);
     let made = match as_unknown(v) {
         Some(_) if s.at(C) == Value::TRUE => s.text_of_unknown(v),
-        // The same residual as in `Step::convert`.
-        Some(_) if let Some(example) = crate::unknown::example(s.mem, v) => {
+        Some(_) => {
+            let example = need!(s.assume(v, Assumed::Conversion));
             at_once(s.interpreter.store, s.mem, how, example)
         }
-        _ => at_once(s.interpreter.store, s.mem, how, v),
+        None => at_once(s.interpreter.store, s.mem, how, v),
     };
     match made {
         Ok(v) => Next::Return(v),
@@ -413,9 +413,7 @@ pub fn get_value(s: &mut Step<'_, '_>) -> Next {
                 let error = s.interpreter.nothing_read_at(s.mem, from, s.frame[B]);
                 return Next::Throw(error);
             }
-            if as_unknown(s.at(B)).is_some() {
-                return Next::Gap("a property of an object whose key is unknown");
-            }
+            need!(s.take_examples(&[B], Assumed::Property));
             s.convert(Unary::Key, B, 1)
         }
         1 => {
@@ -456,14 +454,13 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[A, B], Assumed::Write));
+            let into = s.at(A);
             if into == Value::UNDEFINED || into == Value::NULL {
                 let (into, key) = (s.show(into), s.show(s.at(B)));
                 return s.type_error(&format!(
                     "Cannot set properties of {into} (setting '{key}')"
                 ));
-            }
-            if as_unknown(into).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("a write to a property where the object or the key is unknown");
             }
             s.convert(Unary::Key, B, 1)
         }
@@ -583,12 +580,10 @@ fn own_of_text(s: &Step<'_, '_>, text: Value, key: Key) -> bool {
 pub fn delete(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[A, B], Assumed::Delete));
             let from = s.at(A);
             if from == Value::UNDEFINED || from == Value::NULL {
                 return s.type_error("Cannot convert undefined or null to object");
-            }
-            if as_unknown(from).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("`delete` where the object or the key is unknown");
             }
             s.convert(Unary::Key, B, 1)
         }
@@ -616,9 +611,7 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
 pub fn is_in(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            if as_unknown(s.at(A)).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("`in` where the object or the key is unknown");
-            }
+            need!(s.take_examples(&[A, B], Assumed::In));
             let Some(_) = s.at(B).as_object() else {
                 let (key, of) = (s.show(s.at(A)), s.show(s.at(B)));
                 return s.type_error(&format!(
@@ -655,9 +648,8 @@ pub fn instance_of(s: &mut Step<'_, '_>) -> Next {
     let (v, target) = (s.at(A), s.at(B));
     match s.stage() {
         0 => {
-            if as_unknown(target).is_some() || as_unknown(v).is_some() {
-                return Next::Gap("`instanceof` where a side is unknown");
-            }
+            need!(s.take_examples(&[A, B], Assumed::InstanceOf));
+            let target = s.at(B);
             if target.as_object().is_none() {
                 return s.type_error("Right-hand side of 'instanceof' is not an object");
             }
@@ -911,10 +903,7 @@ pub fn to_descriptor(s: &mut Step<'_, '_>) -> Next {
                     return s.type_error(&format!("{what} must be a function: {v}"));
                 }
             } else if cell > 2 {
-                if as_unknown(v).is_some() {
-                    return Next::Gap("a property descriptor with an unknown attribute");
-                }
-                v = Value::boolean(operate::truthy(s.interpreter.store, s.mem, v));
+                v = Value::boolean(need!(truth(s, v)));
             }
             let row = s.row(ROW);
             let cells = s.mem.get(row).cells;

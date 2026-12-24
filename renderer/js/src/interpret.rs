@@ -4,6 +4,7 @@
 use crate::access::{
     Decided, above, compared, decide, imported, plain, takes_key, wants_primitive,
 };
+use crate::assumed::Assumed;
 use crate::bigint;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
@@ -1645,9 +1646,9 @@ impl<'s> Interpreter<'s> {
                 Op::SloppyThis => {
                     let this = at!(cell::THIS);
                     if this.as_object().is_none() {
-                        if as_unknown(this).is_some() {
-                            rest!(Rest::Gap("a sloppy function whose `this` is unknown"));
-                        }
+                        let Some(this) = Assumed::This.of(mem, self.path, this) else {
+                            rest!(Rest::Gap(Assumed::This.words()));
+                        };
                         let global = mem.get(realm).global;
                         let this = self.wrap(mem, this).unwrap_or(global);
                         at!(cell::THIS) = Value::object(this);

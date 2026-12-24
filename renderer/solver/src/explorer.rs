@@ -15,6 +15,7 @@ use crate::way::{Mark, Read, Source, Way};
 use renderer_base::{Text, Work};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_html::Parser;
+use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
@@ -125,6 +126,8 @@ pub struct End {
     pub thrown: u32,
     /// What it needed that is not built, where it went on no further.
     pub gap: Option<&'static str>,
+    /// What it did with an unknown as if it were the text at hand, unasked: see [`Explorer::assumed`].
+    pub assumed: Vec<&'static str>,
 }
 
 /// What came of the other answers.
@@ -166,6 +169,7 @@ pub struct Explorer<'s> {
     /// How many attacks were made, whose programs call `fired` with their numbers.
     pub attacks: i32,
     pub(crate) sites: Sites,
+    assumed: u64,
 }
 
 impl<'s> Explorer<'s> {
@@ -213,6 +217,7 @@ impl<'s> Explorer<'s> {
             findings: Vec::new(),
             attacks: 0,
             sites: Sites::default(),
+            assumed: 0,
         }
     }
 
@@ -282,7 +287,8 @@ impl<'s> Explorer<'s> {
                     return self.lead(*seek);
                 }
             }
-            Answer::None if seek.plan.proves => {
+            // Where a path took something for the example's sake, what it was asked is not all that led it there.
+            Answer::None if seek.plan.proves && seek.of.assumed == 0 => {
                 if seek.aim.attack.is_some() {
                     return self.give(&mut seek.aim);
                 }
@@ -557,6 +563,7 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Quantum | Rest::Script(Script::Quantum) => {
                     here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
+                    self.assumes(&mut here);
                     let root = self.leave();
                     return self.rest(root, here, work);
                 }
@@ -597,6 +604,7 @@ impl<'s> Explorer<'s> {
                 Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
+                        self.assumes(&mut here);
                         drop(self.leave());
                         return;
                     }
@@ -608,6 +616,7 @@ impl<'s> Explorer<'s> {
                 rest => unreachable!("a page whose document was given whole rests for {rest:?}"),
             }
         };
+        self.assumes(&mut here);
         drop(self.leave());
         let name = |name: &Name| self.store.text(*name).to_string();
         self.ended.push(End {
@@ -621,6 +630,7 @@ impl<'s> Explorer<'s> {
             given: here.way.given(),
             thrown,
             gap,
+            assumed: words(here.way.assumed).collect(),
         });
         if let Some(mut aim) = here.aim {
             if aim.attack.is_some() {
@@ -710,9 +720,23 @@ impl<'s> Explorer<'s> {
         machine::give(&mut self.world.stack, text);
     }
 
+    /// What the paths so far did with an unknown as if it were the text at hand, in words. Where that is anything, the analysis is
+    /// not whole: another text may do something else there, and no path shows it.
+    pub fn assumed(&self) -> impl Iterator<Item = &'static str> {
+        words(self.assumed)
+    }
+
+    /// Takes over what the path assumed since it was last asked.
+    fn assumes(&mut self, here: &mut Here) {
+        let path = Pages::path(&self.world);
+        here.way.assumed = self.world.mem.get(path).assumed;
+        self.assumed |= here.way.assumed;
+    }
+
     /// Nothing on the path has settled the question. It goes on with the answer of its examples, and what leads to the other
     /// is sought. Whether the path goes on: it does not where it only repeats the one it was led away from.
     fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> bool {
+        self.assumes(here);
         let number = here.way.questions();
         let fact = |yes| match said(self.store, &self.world.mem, question, yes) {
             Said::Fact(fact) => Some(fact),

@@ -1,5 +1,6 @@
 //! ECMAScript §22.2 RegExp (Regular Expression) Objects on the store's patterns.
 
+use crate::assumed::Assumed;
 use crate::builtins::text::substitution;
 use crate::builtins::{Call, ConstantOf, Native, Role, Stop, now, steps, tag};
 use crate::convert::Unary;
@@ -11,6 +12,7 @@ use crate::object::{Class, Object, ObjectValue, Row, tag};
 use crate::operate;
 use crate::pattern;
 use crate::property::Key;
+use crate::reads::piece;
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN, Store, WRITABLE};
 use crate::text;
@@ -428,14 +430,7 @@ pub fn initialize(s: &mut Step<'_, '_>) -> Next {
             // Residual: the pattern of an unknown text is its example's. The diff that asks of the path which characters a
             // pattern has gives worlds where it is another; until then a search page whose pattern comes from its address shows
             // one world for all patterns, and no SyntaxError unless the example is one.
-            for cell in [B, C] {
-                if as_unknown(s.at(cell)).is_some() {
-                    let Some(example) = unknown::example(s.mem, s.at(cell)) else {
-                        return Next::Gap("a pattern that is an unknown without an example");
-                    };
-                    s.set(cell, example);
-                }
-            }
+            need!(s.take_examples(&[B, C], Assumed::Pattern));
             let store = s.interpreter.store;
             let [source, flags] =
                 [B, C].map(|cell| store.intern(text::whole(store, s.mem, s.frame[cell])));
@@ -726,16 +721,6 @@ impl Found {
         }
         Value::object(r)
     }
-}
-
-/// The units of a text from one place to another: of an unknown's, an unknown again.
-fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
-    let whole = unknown::example(mem, of).expect("a text that was matched");
-    let v = text::cut(store, mem, whole, from, to - from);
-    if unknown::known(mem, of).is_some() {
-        return v;
-    }
-    unknown::derived(mem, &[of], v)
 }
 
 /// Two texts as one, either of which may be an unknown's.

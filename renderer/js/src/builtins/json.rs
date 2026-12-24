@@ -1,6 +1,7 @@
 //! ECMAScript §25.5 The JSON Object, with JSON.parse source text access. A text is read and written a piece at a time: what
 //! is open lies in rows of the world.
 
+use crate::assumed::Assumed;
 use crate::builtins::{ConstantOf, Native, now, steps, tag};
 use crate::convert::Unary;
 use crate::keys::{TEXTS, VISIBLE};
@@ -13,10 +14,11 @@ use crate::object::{Class, Object, ObjectValue, Row, tag as tags};
 use crate::operate::{self, Kind};
 use crate::pattern;
 use crate::property::{Descriptor, Key};
+use crate::reads::piece;
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN};
 use crate::text::{self, Flat, View};
-use crate::unknown::{self, Question};
+use crate::unknown::{self, Question, as_unknown};
 use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -75,13 +77,31 @@ fn parse(s: &mut Step<'_, '_>) -> Next {
     const READ: usize = OWN;
     let revives = operate::is_callable(s.mem, s.at(B));
     match s.stage() {
-        0 => s.convert(Unary::Text, A, 1),
-        1 => s.run(
-            Machine::ReadJson,
-            [s.at(A), Value::boolean(revives)],
-            READ,
-            2,
-        ),
+        0 => s.text_of(A, 1),
+        1 => {
+            let (store, v) = (s.interpreter.store, s.at(A));
+            let mut text = v;
+            if unknown::known(s.mem, v).is_none() {
+                let asks = Question::Json(v);
+                let answer = unknown::fixed(store, s.mem, asks);
+                let Some(answer) = answer else {
+                    return Next::Ask(asks);
+                };
+                let likely = asks.likely(store, s.mem);
+                if likely != Some(answer) {
+                    // The path was given an answer that the text at hand does not have.
+                    return match answer {
+                        true => Next::Return(unknown::derived(s.mem, &[v], Value::HOLE)),
+                        false => s.error(SyntaxErrorPrototype, "Unexpected token in JSON"),
+                    };
+                }
+                if !answer {
+                    text = unknown::example(s.mem, v).expect("a text that has the answer");
+                }
+            }
+            let given = [text, Value::boolean(revives)];
+            s.run(Machine::ReadJson, given, READ, 2)
+        }
         _ if !revives => Next::Return(s.at(READ)),
         _ => {
             let read = s.mem.get(s.row(READ)).cells;
@@ -110,8 +130,17 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
     const OPEN: usize = E;
     /// Whether each is an array, by its class.
     const DONE: usize = OWN;
+    /// The unknown whose example is read, or a hole.
+    const OF: usize = OWN + 1;
     match s.stage() {
         0 => {
+            let v = s.at(A);
+            if as_unknown(v).is_some() {
+                Assumed::Json.mark(s.mem, s.interpreter.path);
+                let example = unknown::example(s.mem, v);
+                s.set(OF, v);
+                s.set(A, example.expect("a text that was asked about"));
+            }
             s.expect(DONE, 1);
             flatten(s, A).unwrap_or(Next::More)
         }
@@ -133,6 +162,7 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
                 whole: v,
                 open: s.row(OPEN),
                 beside: s.at(B) == Value::TRUE,
+                of: Some(s.at(OF)).filter(|of| *of != Value::HOLE),
             };
             loop {
                 match reader.token(s) {
@@ -160,6 +190,8 @@ struct Reader<'t> {
     whole: Value,
     open: Ref<Row>,
     beside: bool,
+    /// The unknown whose example this text is, if it is one's.
+    of: Option<Value>,
 }
 
 impl Reader<'_> {
@@ -281,6 +313,7 @@ impl Reader<'_> {
                 value
             }
         };
+        let value = self.leaf(s, value, from);
         let beside = if self.beside {
             let text = text::cut(s.interpreter.store, s.mem, self.whole, from, self.at - from);
             let cells = [Value::int(OF_PRIMITIVE), text, value];
@@ -290,6 +323,28 @@ impl Reader<'_> {
             Value::HOLE
         };
         self.finish(s, value, beside)
+    }
+
+    /// A value that is whole, as it is known where the text is an unknown's example: a string is a part of that text, unless it
+    /// has escapes, and any other follows from the part that spells it.
+    ///
+    /// Residual: the objects, the keys and the kinds of the values are the example's. The diff that asks which keys a text has
+    /// gives worlds where a reply lacks one or has another; until then a page shows no path that a member's absence would take.
+    fn leaf(&self, s: &mut Step<'_, '_>, value: Value, from: u32) -> Value {
+        let Some(of) = self.of else {
+            return value;
+        };
+        let store = s.interpreter.store;
+        if text::is_text(value) {
+            let part = piece(store, s.mem, of, from + 1, self.at - 1);
+            let plain = text::len(store, s.mem, value) + 2 == self.at - from;
+            return match plain {
+                true => part,
+                false => unknown::derived(s.mem, &[part], value),
+            };
+        }
+        let part = piece(store, s.mem, of, from, self.at);
+        unknown::derived(s.mem, &[part], value)
     }
 
     fn is_array(&self, mem: &Mem) -> bool {

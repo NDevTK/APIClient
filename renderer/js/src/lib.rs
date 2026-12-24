@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod access;
+pub mod assumed;
 pub mod bigint;
 pub mod builtins;
 pub mod bytes;

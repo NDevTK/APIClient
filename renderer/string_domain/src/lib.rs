@@ -12,7 +12,6 @@
 #![forbid(unsafe_code)]
 
 mod alphabet;
-mod json;
 mod number;
 mod pattern;
 mod search;

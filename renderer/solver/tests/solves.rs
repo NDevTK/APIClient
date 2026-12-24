@@ -100,7 +100,7 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
         // there can end before the arm's own text is found and leads to it once more.
         let [other, same] = [explore(source, quantum).0, ends.clone()].map(|mut ends| {
             ends.retain(|end| end.given == 0);
-            ends.sort_by_key(|end| end.printed.clone());
+            ends.sort_by_key(|end| (end.printed.clone(), end.held.clone()));
             ends.dedup();
             ends
         });
@@ -487,6 +487,45 @@ fn a_parameter_that_a_pattern_finds_is_solved() {
             .held;
         println!("{held:?} leads to {printed}");
     }
+}
+
+/// ECMAScript §25.5.1 JSON.parse of a text from outside: a page's message, a stored value or a reply. A string inside is a part of
+/// the text, so another is sought in its place.
+#[test]
+fn a_value_inside_json_is_solved() {
+    let source =
+        "var h = unknown('h', '{\"user\":{\"role\":\"guest\",\"id\":5},\"tags\":[\"a\"]}');
+        try {
+          var got = JSON.parse(h);
+          if (got.user.role === 'admin') print('admin ' + got.tags[0]);
+          else if (got.tags[0].startsWith('x')) print('tag');
+          else print('guest', got.user.id === 5);
+        } catch (e) { print(e.name); }";
+    let (free, _, _) = solve(source);
+    let has = |held: &str, printed: &str| free.iter().any(|(h, p)| h == held && p == printed);
+    assert!(has("", "SyntaxError"));
+    let user = |role: &str, tag: &str| {
+        format!("{{\"user\":{{\"role\":\"{role}\",\"id\":5}},\"tags\":[\"{tag}\"]}}")
+    };
+    assert!(has(&user("guest", "a"), "guest unknown() true"));
+    assert!(has(&user("admin", "a"), "unknown() admin a"));
+    assert!(has(&user("guest", "x"), "tag"));
+}
+
+/// `object[key]` with a key from outside, as a page looks up a route: each of the object's keys is a text to seek.
+#[test]
+fn a_key_from_outside_is_solved() {
+    let source = "var h = unknown('h', ''), routes = { home: () => 'home', edit: () => 'edit', 'a-b': () => 'both' };
+        var route = routes[h.slice(1)], sent = {};
+        print(route ? route() : 'none'); sent[h] = 1; print(Object.keys(sent).length, h in sent);";
+    let (free, _, _) = solve(source);
+    let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
+    let printed = |held: &str| free.iter().find(|(h, _)| h.get(1..) == Some(held));
+    for (held, route) in [("home", "home"), ("edit", "edit"), ("a-b", "both")] {
+        let printed = printed(held).unwrap_or_else(|| panic!("nothing leads to {held}: {free:?}"));
+        assert_eq!(printed.1, format!("{route} / 1 true"));
+    }
+    assert!(free.contains(&("", "none / 1 true")), "{free:?}");
 }
 
 /// Chooses by a fixed row of numbers.

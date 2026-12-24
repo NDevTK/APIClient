@@ -1,6 +1,7 @@
 //! The built-in functions, in tables: whose property each is, what it wants its arguments converted to, and the function
 //! that runs it, in one step or as a machine.
 
+use crate::assumed::Assumed;
 use crate::call::{Args, Invoke};
 use crate::convert::To;
 use crate::interpret::{Interpreter, Leave, Rest};
@@ -11,7 +12,6 @@ use crate::operate::{self, Fault};
 use crate::property::{Got, Key, Property};
 use crate::realm::{INTRINSICS, Intrinsic};
 use crate::store::{CONFIGURABLE, Name, ShapeId, Store};
-use crate::unknown::as_unknown;
 use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
 use std::any::Any;
@@ -487,15 +487,18 @@ impl Call<'_, '_> {
         }
     }
 
-    /// The value, if the path knows it.
-    pub fn known(&self, v: Value) -> Result<Value, Stop> {
-        if as_unknown(v).is_some() {
-            return Err(Stop::Gap("a built-in function looks at an unknown"));
-        }
-        Ok(v)
+    /// The value, or an unknown's example, which the path then assumed.
+    pub fn known(&mut self, v: Value) -> Result<Value, Stop> {
+        self.known_as(v, Assumed::Looked)
     }
 
-    pub fn truthy(&self, v: Value) -> Result<bool, Stop> {
+    /// The same, for `what` it is that looks.
+    pub fn known_as(&mut self, v: Value, what: Assumed) -> Result<Value, Stop> {
+        let known = what.of(self.mem, self.interpreter.path, v);
+        known.ok_or(Stop::Gap(what.words()))
+    }
+
+    pub fn truthy(&mut self, v: Value) -> Result<bool, Stop> {
         let v = self.known(v)?;
         Ok(operate::truthy(self.interpreter.store, self.mem, v))
     }

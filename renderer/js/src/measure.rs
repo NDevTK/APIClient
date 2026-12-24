@@ -91,7 +91,7 @@ pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
     let (compare, a, b) = match question {
         Question::Truth(v) => (Compare::StrictNotEqual, v, Value::int(0)),
         Question::Compare(compare, a, b) => (compare, a, b),
-        Question::Nullish(_) | Question::Match(..) => return None,
+        Question::Nullish(_) | Question::Match(..) | Question::Json(_) => return None,
     };
     let (compare, of, k) = match (measured(mem, a), measured(mem, b)) {
         (Some(of), None) => (compare, of, known(mem, b)?),

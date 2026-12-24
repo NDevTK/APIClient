@@ -54,6 +54,8 @@ pub(crate) struct Way {
     pub printed: Vec<String>,
     /// What the page did on it.
     pub work: u64,
+    /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
+    pub assumed: u64,
 }
 
 impl Way {

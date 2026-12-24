@@ -3,6 +3,7 @@
 //! a fork copies it, a park keeps it and any thread goes on with it. The interpreter's loop drives it, charges what it
 //! says it did and rests when the work given is done.
 
+use crate::assumed::Assumed;
 use crate::builtins;
 use crate::call::{Args, Invoke};
 use crate::convert;
@@ -272,10 +273,12 @@ machines! {
     /// Calls the built-in in the first cell on the text in the second once that is laid flat, with the `Row` of arguments in
     /// the third.
     CallOnFlat = call_on_flat, 0;
+    /// `reads::member` of the object in the first cell under the unknown text in the second.
+    MemberOf = reads::member, 0;
     /// `reads::decode` of the text in the first cell.
     Decode = reads::decode, 0;
     /// Reads a JSON text: ECMAScript §25.5.1.
-    ReadJson = builtins::json::read, 1;
+    ReadJson = builtins::json::read, 2;
     /// ECMAScript §25.5.1.1 InternalizeJSONProperty ( holder, name, reviver ).
     Revive = builtins::json::revive, 4;
     /// ECMAScript §23.2.4.1 TypedArraySpeciesCreate ( exemplar, argumentList ).
@@ -617,9 +620,7 @@ impl Step<'_, '_> {
         into: usize,
         then: i32,
     ) -> Next {
-        if as_unknown(from).is_some() {
-            return Next::Gap("a built-in function reads a property of an unknown");
-        }
+        let from = need!(self.assume(from, Assumed::Property));
         if from == Value::UNDEFINED || from == Value::NULL {
             let error = self.interpreter.nothing_read(self.mem, from, key);
             return Next::Throw(error);
@@ -731,12 +732,13 @@ impl Step<'_, '_> {
     }
 
     /// ECMAScript §7.1.18 ToObject ( argument ).
-    pub fn to_object(&mut self, v: Value, whose: &str) -> Early<Ref<Object>> {
+    pub fn to_object(&mut self, mut v: Value, whose: &str) -> Early<Ref<Object>> {
         if let Some(r) = v.as_object() {
             return Ok(r);
         }
-        if as_unknown(v).is_some() {
-            return Err(Next::Gap("ToObject of an unknown"));
+        v = self.assume(v, Assumed::Object)?;
+        if let Some(r) = v.as_object() {
+            return Ok(r);
         }
         match self.interpreter.wrap(self.mem, v) {
             Some(r) => Ok(r),
@@ -753,10 +755,8 @@ impl Step<'_, '_> {
         match convert::at_once(self.interpreter.store, self.mem, how, v) {
             Ok(v) => self.give(cell, v, then),
             Err(Fault::Object) => self.run(Machine::Unary, [v, Value::int(how as i32)], cell, then),
-            // Residual: a built-in that takes no unknown gets what the example is converted to, and nothing it makes of that
-            // says so. The diff that gives such a built-in its question asks it there; until then a path never forks at what
-            // the built-in would do with another value.
-            Err(Fault::Unknown) if let Some(example) = unknown::example(self.mem, v) => {
+            Err(Fault::Unknown) => {
+                let example = need!(self.assume(v, Assumed::Conversion));
                 let store = self.interpreter.store;
                 match convert::at_once(store, self.mem, how, example) {
                     Ok(v) => self.give(cell, v, then),
@@ -789,6 +789,25 @@ impl Step<'_, '_> {
             Ok(v) => self.give(cell, v, then),
             Err(fault) => self.fault(fault),
         }
+    }
+
+    /// Puts the examples of the unknowns that stand in the cells there, for what an instruction or a built-in does with an object
+    /// or a key and has no question for.
+    ///
+    /// Residual: the path is not asked, and only says that it did so. The diff that gives such a step its question asks it there,
+    /// as `object[key]` does; until then a path never forks at what another object or key would do.
+    pub fn take_examples(&mut self, cells: &[usize], what: Assumed) -> Early<()> {
+        for cell in cells {
+            let v = self.assume(self.at(*cell), what)?;
+            self.set(*cell, v);
+        }
+        Ok(())
+    }
+
+    /// The value, or an unknown's example, which the path then assumed: see `take_examples`.
+    pub fn assume(&mut self, v: Value, what: Assumed) -> Early<Value> {
+        let assumed = what.of(self.mem, self.interpreter.path, v);
+        assumed.ok_or(Next::Gap(what.words()))
     }
 
     /// ToString of an unknown.

@@ -1,12 +1,15 @@
 //! What a page asks of a text from outside with the native functions of a text: each is a cut of it, a place in it, or a
 //! question about one of the two, so that every text answers it by what it holds.
 
+use crate::assumed::Assumed;
 use crate::convert::integer;
-use crate::machine::{A, B, C, D, Machine, Next, Operands, Step, operands};
+use crate::keys::TEXTS;
+use crate::machine::{A, B, C, D, E, Machine, Next, Operands, Step, operands};
 use crate::measure::{self, Negative};
-use crate::object::ObjectValue;
+use crate::object::{Class, ObjectValue, Row};
 use crate::operate;
 use crate::pattern;
+use crate::property::Key;
 use crate::realm::Intrinsic;
 use crate::store::{Name, Store};
 use crate::text;
@@ -281,6 +284,71 @@ pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
     Next::Return(Value::object(array))
 }
 
+/// `object[key]` where the key is an unknown text, as pages look up a route or an action: whether the object, or one above it, has
+/// such a property is asked of the path, and only then which one it is. The object, the key, a `Row` of the names so far, the
+/// object that is looked at, and its own names.
+pub(crate) fn member(step: &mut Step<'_, '_>) -> Next {
+    let store = step.interpreter.store;
+    let (from, key) = (step.at(A), step.at(B));
+    if step.stage() == 0 {
+        let names = Row::of(step.mem, List::default());
+        step.set(C, Row::value(names));
+        step.set(D, from);
+        step.enter(1);
+    }
+    if step.stage() == 1 {
+        if step.at(E) != Value::HOLE {
+            let own = step.mem.get(step.row(E)).cells;
+            for i in 0..own.len() {
+                let name = Key::from_kept(own.get(step.mem, i).expect("a key"));
+                let (names, name) = (step.row(C), name.value(step.mem));
+                Row::push(step.mem, names, name);
+            }
+            let above = step.mem.get(step.object(D)).prototype;
+            step.set(D, above.some().map_or(Value::HOLE, Value::object));
+            step.set(E, Value::HOLE);
+        }
+        if step.at(D) != Value::HOLE {
+            if step.mem.get(step.object(D)).is(Class::Proxy) {
+                Assumed::Property.mark(step.mem, step.interpreter.path);
+                return Next::Return(step.interpreter.item_by_example(step.mem, from, key));
+            }
+            let which = Value::int(i32::from(TEXTS));
+            return step.run(Machine::Keys, [step.at(D), which], E, 1);
+        }
+        step.enter(2);
+    }
+    let names = step.mem.get(step.row(C)).cells;
+    let names: Vec<Value> = (0..names.len())
+        .map(|i| names.get(step.mem, i).expect("a name"))
+        .collect();
+    // Half of what is left at a time, whatever the text at hand is: a path that another text leads here is asked the same.
+    let mut left = &names[..];
+    let mut asked = left;
+    while !asked.is_empty() {
+        let question = match asked {
+            [name] => Question::Compare(Compare::StrictEqual, key, *name),
+            names => {
+                let spelled = names.iter().map(|name| text::whole(store, step.mem, *name));
+                let spelled: Vec<String> = spelled.map(|name| pattern::literal(&name)).collect();
+                let pattern = format!("^(?:{})$", spelled.join("|"));
+                step.work.charge(pattern.len() as u64);
+                Question::Match(pattern::ready(store, &pattern, ""), key, 0)
+            }
+        };
+        match unknown::fixed(store, step.mem, question) {
+            None => return Next::Ask(question),
+            Some(true) => left = asked,
+            Some(false) => left = &left[asked.len()..],
+        }
+        if known(step.mem, key).is_some() {
+            return Next::Become(Machine::GetValue, operands([from, key]));
+        }
+        asked = &left[..left.len().div_ceil(2)];
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
 /// The texts that spell one with escapes: `%XX` alone or in Unicode §3.9 UTF-8's well-formed sequences, and anything else.
 const SPELLS: &str = concat!(
     "^(?:[^%]|%[0-7][\\dA-F]|%(?:C[2-9A-F]|D[\\dA-F])%[89AB][\\dA-F]",
@@ -322,6 +390,17 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
     let v = unknown::derived(step.mem, &[of], decoded);
     unknown::made(store, step.mem, v, Made::Decoded(of));
     Next::Return(v)
+}
+
+/// The units of a text from one place to another: of an unknown's, an unknown that
+/// knows them as they lie in the text at hand.
+pub(crate) fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
+    let whole = unknown::example(mem, of).expect("a text that was matched");
+    let v = text::cut(store, mem, whole, from, to - from);
+    if unknown::known(mem, of).is_some() {
+        return v;
+    }
+    unknown::derived(mem, &[of], v)
 }
 
 /// URL §5.1 application/x-www-form-urlencoded parsing of a name or a value, which every text has. An unknown's says that it was
