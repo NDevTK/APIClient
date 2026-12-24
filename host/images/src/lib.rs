@@ -1,0 +1,219 @@
+//! An encoded image's bytes to its natural size, its metadata and its first frame as non-premultiplied RGBA8, top row first: what
+//! Blink's ImageDecoder answers in Chrome 159.0.8154.112, damaged and cut files included. A file's colour profile is read and its
+//! samples are made sRGB here (color.rs), so a frame has no profile beside it.
+//!
+//! A decode has the whole file and goes by steps, each of the work its caller gives it. How much that takes is a function of the
+//! file. The bitmap is the caller's: a decode states the size and draws into what it is given.
+//!
+//! An animated file is read frame by frame (`png::Reader`, `animation::Canvas`), and `Decode` gives its first picture alone. The C
+//! engine asks for that one and nothing plays there.
+
+pub mod animation;
+mod color;
+pub mod crc32;
+pub mod exif;
+pub mod png;
+
+use std::sync::Arc;
+use std::task::Poll;
+
+/// What a decode is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Goal {
+    /// The size and the metadata, as far as Chrome reads before it answers the size.
+    Header,
+    FirstFrame,
+}
+
+/// How a decode ended. An image that has a size keeps it, and a bitmap the pixels drawn, whichever way it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum End {
+    Done,
+    /// The bytes ended before what was asked for did.
+    Incomplete,
+    /// The bytes are not the format's, and how.
+    Corrupt(&'static str),
+}
+
+/// The colour a file states its samples are in, as its chunks hold it.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Color {
+    /// ITU-T H.273's primaries, transfer function, matrix and full-range flag.
+    cicp: Option<[u8; 4]>,
+    /// An ICC profile's bytes.
+    icc: Option<Vec<u8>>,
+    /// Stated to be sRGB, which outranks `gamma`.
+    srgb: bool,
+    /// The encoding's gamma, times 100000.
+    gamma: Option<u32>,
+    /// The white, red, green and blue points' x and y, times 100000.
+    chromaticities: Option<[u32; 8]>,
+}
+
+/// What a file's header states.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub exif: exif::Exif,
+    /// How many frames the file states it holds, and how often they are played, 0 for without end.
+    pub frames: u32,
+    pub plays: u32,
+}
+
+/// What a step came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Its work was done before the decode's was.
+    Rest,
+    /// The size is known, and the next step draws. A decode of the header alone ends instead.
+    Sized,
+    Ended(End),
+}
+
+/// A decode of a file's first picture.
+pub struct Decode {
+    goal: Goal,
+    reader: png::Reader,
+    at: At,
+    image: Option<Image>,
+}
+
+enum At {
+    Header,
+    /// Before the first frame.
+    Sized,
+    Draw(animation::Place),
+    /// The picture's samples up to a byte are made sRGB by one of the reader's conversions and all before it.
+    Color {
+        made: usize,
+        byte: usize,
+        end: End,
+    },
+    Ended(End),
+}
+
+/// Pixels a conversion makes at once.
+const CONVERTED: usize = 4096;
+
+impl Decode {
+    pub fn new(bytes: Arc<[u8]>, goal: Goal) -> Decode {
+        Decode {
+            goal,
+            reader: png::Reader::new(bytes),
+            at: At::Header,
+            image: None,
+        }
+    }
+
+    /// Goes on by about `work` bytes read and made, and leaves in it what it did not need. Once the size is known `rgba` is the
+    /// picture's `width * height * 4` bytes, zero at first and the same at each step.
+    pub fn step(&mut self, work: &mut usize, rgba: &mut [u8]) -> Step {
+        loop {
+            match &mut self.at {
+                At::Ended(end) => return Step::Ended(*end),
+                _ if *work == 0 => return Step::Rest,
+                At::Header => match self.reader.open(work) {
+                    Poll::Pending => return Step::Rest,
+                    Poll::Ready(Err(end)) => self.at = At::Ended(end),
+                    Poll::Ready(Ok(image)) => {
+                        self.image = Some(image);
+                        match self.goal {
+                            Goal::Header => self.at = At::Ended(End::Done),
+                            Goal::FirstFrame => {
+                                self.at = At::Sized;
+                                return Step::Sized;
+                            }
+                        }
+                    }
+                },
+                At::Sized => match self.reader.next_frame(work) {
+                    Poll::Pending => return Step::Rest,
+                    Poll::Ready(Err(end)) => self.at = At::Ended(end),
+                    Poll::Ready(Ok(frame)) => self.at = At::Draw(frame.place),
+                },
+                At::Draw(place) => {
+                    let image = self.image.expect("a frame of an image");
+                    let stride = image.width as usize * 4;
+                    assert_eq!(rgba.len(), stride * image.height as usize);
+                    let first = place.y as usize * stride + place.x as usize * 4;
+                    match self.reader.draw(work, &mut rgba[first..], stride) {
+                        Poll::Pending => return Step::Rest,
+                        Poll::Ready(end) => {
+                            self.at = At::Color {
+                                made: 0,
+                                byte: 0,
+                                end,
+                            }
+                        }
+                    }
+                }
+                At::Color { made, byte, end } => match self.reader.to_srgb().get(*made) {
+                    None => self.at = At::Ended(*end),
+                    Some(_) if *byte == rgba.len() => (*made, *byte) = (*made + 1, 0),
+                    Some(conversion) => {
+                        let to = rgba.len().min(*byte + 4 * CONVERTED);
+                        conversion.convert(&mut rgba[*byte..to]);
+                        *work = work.saturating_sub(to - *byte);
+                        *byte = to;
+                    }
+                },
+            }
+        }
+    }
+
+    /// What the file's header states, once it was read. An image without it has no size, which Chrome fires `error` for.
+    pub fn image(&self) -> Option<Image> {
+        self.image
+    }
+}
+
+/// A whole decode by steps of `work`: how it ended, what the header states, the picture, and the number of steps.
+#[cfg(test)]
+fn decode(bytes: &[u8], goal: Goal, work: usize) -> (End, Option<Image>, Vec<u8>, usize) {
+    let mut decode = Decode::new(bytes.into(), goal);
+    let mut rgba = Vec::new();
+    for steps in 1.. {
+        match decode.step(&mut { work }, &mut rgba) {
+            Step::Rest => (),
+            Step::Sized => {
+                let image = decode.image().expect("a size");
+                rgba.resize(image.width as usize * image.height as usize * 4, 0);
+            }
+            Step::Ended(end) => return (end, decode.image(), rgba, steps),
+        }
+    }
+    unreachable!()
+}
+
+/// What the samples of a JPEG or WebP image stand for, which an embedded profile has to be one of (Blink's JPEGImageReader::Decode
+/// and WEBPImageDecoder::ReadColorProfile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Samples {
+    Rgb,
+    /// Its profile is a grey one, or one of red, green and blue.
+    Grey,
+    Cmyk,
+}
+
+/// What makes an image's samples sRGB's by the ICC profile that came with them.
+pub struct Converter(Vec<color::Conversion>);
+
+impl Converter {
+    /// None where the profile is no profile for the samples, or changes none.
+    pub fn new(icc: &[u8], samples: Samples) -> Option<Converter> {
+        Some(Converter(color::of_icc(icc, samples))).filter(|c| !c.0.is_empty())
+    }
+
+    /// Converts pixels of four bytes in their place.
+    pub fn convert(&self, pixels: &mut [u8]) {
+        for conversion in &self.0 {
+            conversion.convert(pixels);
+        }
+    }
+}
+
+/// Blink's ImageDecoder::SetSize: a bitmap's bytes are counted in an int32.
+pub fn size_fits(width: u32, height: u32) -> bool {
+    u64::from(width) * u64::from(height) * 4 <= i32::MAX as u64
+}

@@ -156,6 +156,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "apiclient-images"
+version = "0.0.0"
+dependencies = [
+ "apiclient-compression",
+]
+
+[[package]]
 name = "apiclient-net"
 version = "0.0.0"
 dependencies = [
