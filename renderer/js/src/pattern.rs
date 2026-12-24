@@ -1,7 +1,7 @@
 //! The patterns of regular expressions as contents: found by source and flags, and the program of each is made once.
 
 use crate::store::{Name, Store};
-use renderer_base::{Shelf, Work};
+use renderer_base::{Shelf, Text, Work};
 use renderer_regexp::{Compiler, Program, Step, SyntaxError};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -56,6 +56,11 @@ impl Store {
     pub fn pattern(&self, id: u32) -> &Pattern {
         self.patterns.all.get(id)
     }
+}
+
+/// What a pattern says for this text and no other.
+pub fn literal(text: &Text) -> String {
+    text.units().map(|unit| format!("\\u{unit:04x}")).collect()
 }
 
 /// The pattern of these texts with its program, made in one go: the solver's own patterns are short.

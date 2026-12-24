@@ -899,9 +899,7 @@ fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Option<Question> {
     for index in 0..list.len() {
         let of = list.get(s.mem, index).filter(|v| text::is_text(*v))?;
         pattern.push_str(if index == 0 { "" } else { "|" });
-        for unit in text::whole(store, s.mem, of).units() {
-            pattern.push_str(&format!("\\u{unit:04x}"));
-        }
+        pattern.push_str(&pattern::literal(&text::whole(store, s.mem, of)));
     }
     s.work.charge(pattern.len() as u64);
     pattern.push_str(")$");

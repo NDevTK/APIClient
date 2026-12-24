@@ -144,7 +144,8 @@ impl Question {
         self.map(|v| known(mem, v))
     }
 
-    fn map(self, mut f: impl FnMut(Value) -> Option<Value>) -> Option<Question> {
+    /// The same question about other values, if there is one for each.
+    pub fn map(self, mut f: impl FnMut(Value) -> Option<Value>) -> Option<Question> {
         Some(match self {
             Question::Truth(v) => Question::Truth(f(v)?),
             Question::Nullish(v) => Question::Nullish(f(v)?),
