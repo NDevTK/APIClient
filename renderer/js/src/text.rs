@@ -487,7 +487,7 @@ fn read_pieces(store: &Store, mem: &Mem, whole: Piece, into: &mut [u16]) {
 
 /// The pieces of `piece`, a piece of `left` with `right` behind it, that may hold a run, each with where it begins: as in
 /// [`halves`], and an empty part that stands in it or at its end. An empty piece where the two meet lies in the one that
-/// has a part.
+/// has a part, the left of two, and in both where they are empty.
 fn with_runs(
     store: &Store,
     mem: &Mem,
@@ -500,7 +500,7 @@ fn with_runs(
     let (some, other) = (some & PARTS != 0, other & PARTS != 0);
     let (in_left, in_right) = if len == 0 {
         let in_left = start < first || start == first && some;
-        (in_left, !in_left)
+        (in_left, !in_left || second == 0 && first == 0)
     } else {
         (
             start < first || start == 0 && first == 0,

@@ -30,6 +30,21 @@ record! {
         second: Ref<Unknown>,
         /// What the path has settled of it beyond `truth` and `settled`, if anything.
         domain: Ref<Domain>,
+        /// The question whose answer it is, for a true or false that a comparison or a `!` gave.
+        asked: Ref<Asked>,
+    }
+}
+
+record! {
+    /// A question whose answer was kept as a value. Never one about another such answer: that is asked as the one behind it,
+    /// so what an unknown remembers is one question deep.
+    pub struct Asked = 16 {
+        /// Whether the value is false where the answer is yes.
+        negated: u16,
+        /// 0 for `Question::Truth`, or 1 and the number of the comparison.
+        how: u32,
+        a: Value,
+        b: Value,
     }
 }
 
@@ -68,6 +83,28 @@ pub enum Question {
     Nullish(Value),
     Compare(Compare, Value, Value),
 }
+
+/// The comparisons in the order of their numbers.
+const COMPARES: [Compare; 8] = [
+    Compare::Less,
+    Compare::LessEqual,
+    Compare::Greater,
+    Compare::GreaterEqual,
+    Compare::Equal,
+    Compare::NotEqual,
+    Compare::StrictEqual,
+    Compare::StrictNotEqual,
+];
+const _: () = {
+    let mut i = 0;
+    while i < COMPARES.len() {
+        assert!(
+            COMPARES[i] as usize == i,
+            "a comparison is found by its number"
+        );
+        i += 1;
+    }
+};
 
 impl Question {
     fn of_known(self, store: &Store, mem: &Mem) -> bool {
@@ -181,22 +218,90 @@ pub fn joined(mem: &mut Mem, joined: Value, a: Value, b: Value) {
     }
 }
 
+/// The question to ask for `question`, and whether its answer is the other one: where it is about a true or false that is
+/// itself an answer, the question behind that.
+pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
+    let (v, negated) = match question {
+        Question::Truth(v) => (v, false),
+        Question::Compare(compare, a, b) => {
+            let unequal = match compare {
+                Compare::Equal | Compare::StrictEqual => false,
+                Compare::NotEqual | Compare::StrictNotEqual => true,
+                _ => return (question, false),
+            };
+            match (known(mem, a), known(mem, b)) {
+                (None, Some(k)) if k == Value::TRUE || k == Value::FALSE => {
+                    (a, unequal != (k == Value::FALSE))
+                }
+                (Some(k), None) if k == Value::TRUE || k == Value::FALSE => {
+                    (b, unequal != (k == Value::FALSE))
+                }
+                _ => return (question, false),
+            }
+        }
+        Question::Nullish(_) => return (question, false),
+    };
+    let asked = as_unknown(v).and_then(|r| mem.get(r).asked.some());
+    let Some(asked) = asked.map(|r| mem.get(r)) else {
+        return (question, false);
+    };
+    let behind = match asked.how.checked_sub(1) {
+        None => Question::Truth(asked.a),
+        Some(how) => Question::Compare(COMPARES[how as usize], asked.a, asked.b),
+    };
+    (behind, negated != (asked.negated != 0))
+}
+
+/// The answer to `question` where the path knows its values or was asked it before.
+fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
+    match question.map(|v| known(mem, v)) {
+        Some(known) => Some(known.of_known(store, mem)),
+        None => settled(mem, question),
+    }
+}
+
+/// The answer to `question` as a value, or with `negated` the other one: true or false where the path knows it, or else an
+/// unknown that remembers the question.
+pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -> Value {
+    let (question, turned) = behind(mem, question);
+    let negated = negated != turned;
+    if let Some(answer) = fixed(store, mem, question) {
+        return Value::boolean(answer != negated);
+    }
+    let (how, a, b) = match question {
+        Question::Truth(v) => (0, v, Value::HOLE),
+        Question::Nullish(_) => unreachable!("no operator gives this answer as a value"),
+        Question::Compare(compare, a, b) => (compare as u32 + 1, a, b),
+    };
+    let example = question.likely(store, mem);
+    let mut of = [a, b].into_iter().filter(|v| known(mem, *v).is_none());
+    let (first, second) = (
+        of.next().and_then(as_unknown).unwrap_or_default(),
+        of.next().and_then(as_unknown).unwrap_or_default(),
+    );
+    let (asked, new) = mem.make::<Asked>(0);
+    (new.negated, new.how, new.a, new.b) = (u16::from(negated), how, a, b);
+    let (r, unknown) = mem.make::<Unknown>(0);
+    unknown.example = example.map_or(Value::HOLE, |yes| Value::boolean(yes != negated));
+    (unknown.first, unknown.second, unknown.asked) = (first, second, asked);
+    Value::handle::<{ tag::UNKNOWN }, _>(r)
+}
+
 /// The answer to `question` on this path, if its values or an earlier answer fix it, or the driver just gave one, which
 /// the path then holds to.
 #[inline(never)]
 pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
-    if let Some(question) = question.map(|v| known(mem, v)) {
-        return Some(question.of_known(store, mem));
-    }
-    if let Some(answer) = settled(mem, question) {
-        return Some(answer);
+    let (question, negated) = behind(mem, question);
+    if let Some(answer) = fixed(store, mem, question) {
+        return Some(answer != negated);
     }
     let answer = std::mem::take(&mut mem.edit(path).answer);
     if answer == 0 {
         return None;
     }
-    settle(mem, question, answer == 2);
-    Some(answer == 2)
+    let yes = answer == 2;
+    settle(mem, question, yes != negated);
+    Some(yes)
 }
 
 /// The question with the unknown first and without a negation, whether its answer is the negated one, and the unknown.

@@ -775,9 +775,7 @@ impl<'s> Interpreter<'s> {
                     at!(to) = compared(store, mem, compare, a, b);
                 }
                 Op::Not { to, a } => {
-                    at!(to) = unknown::operate(mem, [at!(a)], |mem, [a]| {
-                        Value::boolean(!operate::truthy(store, mem, a))
-                    });
+                    at!(to) = unknown::answer(store, mem, Question::Truth(at!(a)), true);
                 }
                 Op::Negate { to, a } => {
                     // §13.5.5 Unary - Operator: 0 becomes -0, which a product keeps and a difference from 0 loses.
@@ -1551,9 +1549,7 @@ fn decide(store: &Store, mem: &mut Mem, path: Ref<Path>, question: &Question) ->
 
 #[inline(never)]
 fn compared(store: &Store, mem: &mut Mem, compare: Compare, a: Value, b: Value) -> Value {
-    unknown::operate(mem, [a, b], |mem, [a, b]| {
-        Value::boolean(operate::compare(store, mem, compare, a, b))
-    })
+    unknown::answer(store, mem, Question::Compare(compare, a, b), false)
 }
 
 /// Whether a value that is no number equals another only if it is the same: no text made at run time and no unknown.

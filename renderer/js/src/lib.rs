@@ -25,6 +25,7 @@ pub fn heap() -> Arc<Heap> {
         Kind::of::<unknown::Unknown>(),
         Kind::of::<unknown::Path>(),
         Kind::of::<unknown::Domain>(),
+        Kind::of::<unknown::Asked>(),
         Kind::of::<text::Leaf>(),
         Kind::of::<text::Flat>(),
         Kind::of::<text::Join>(),
