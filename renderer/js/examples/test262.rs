@@ -1,7 +1,11 @@
 //! Runs the standard's own tests (test262, INTERPRETING.md) and counts what ran, passed and was left out:
-//! `test262 <the corpus's directory> <where the results go> [-j<threads>] [<i>/<n>] [a part of a path, or @ and a file of
+//! `test262 <the corpus's directory> <where the results go> [-j<threads>] [--rests] [<i>/<n>] [a part of a path, or @ and a file of
 //! paths]...`. `2/8` is the second of eight parts of the files, each of which takes as long as the others. The results are one
 //! line for each run: the path, the mode, and what came of it, in the order of the paths. It ends with 1 where a run panicked.
+//!
+//! With `--rests` each test runs twice: straight through, and with a rest at every instruction and at every step of a machine,
+//! where its world is traced and a fork of it goes on in its place. What the second run comes to has to be the first one's: a
+//! line that `differs` says both, and ends the whole with 1 too.
 
 use renderer_base::{Text, Work};
 use renderer_compile::compiler::{Compiler, Step};
@@ -22,6 +26,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 const QUANTA: u32 = 300;
 const QUANTUM: u32 = 1_000_000;
 const HELD: usize = 1 << 30;
+/// Rests of a run that takes them all before it is left as it is.
+const RESTS: u32 = 1 << 20;
 
 /// Features that a page of Chrome 159 does not have either, SharedArrayBuffer where the page is not isolated; whatever else the
 /// corpus names is run.
@@ -110,11 +116,12 @@ struct Realm<'a> {
 }
 
 impl Realm<'_> {
-    fn run(&mut self, source: &str) -> End {
+    fn run(&mut self, source: &str, rests: bool) -> End {
         let store = self.interpreter.store;
         let mut compiler = Compiler::text(Arc::new(Text::from(source)), Entry::Script);
         let code = loop {
-            match compiler.step(store, &mut Work::new(QUANTUM)) {
+            let quantum = if rests { 1 } else { QUANTUM };
+            match compiler.step(store, &mut Work::new(quantum)) {
                 Step::More => {}
                 Step::Done(code) => break code,
                 Step::Wrong(error) => return End::Wrong(format!("{error:?}")),
@@ -125,10 +132,15 @@ impl Realm<'_> {
         let (mem, stack) = (&mut self.world.mem, &mut self.world.stack);
         self.interpreter.enter(mem, stack, path, code);
         let mut end = None;
-        for _ in 0..QUANTA {
-            end = finish_within(&mut self.interpreter, &mut self.world, QUANTUM, 1);
+        let (quantum, quanta) = if rests { (1, RESTS) } else { (QUANTUM, QUANTA) };
+        for _ in 0..quanta {
+            end = finish_within(&mut self.interpreter, &mut self.world, quantum, 1);
             if end.is_some() || self.world.held() > HELD {
                 break;
+            }
+            if rests {
+                let fork = self.world.fork();
+                drop(self.world.switch(fork));
             }
         }
         match end {
@@ -154,7 +166,13 @@ impl Realm<'_> {
 }
 
 /// What came of one run of a test, `ok` where it passed.
-fn verdict(test: &Test, source: &str, strict: bool, harness: &HashMap<String, String>) -> String {
+fn verdict(
+    test: &Test,
+    source: &str,
+    strict: bool,
+    harness: &HashMap<String, String>,
+    rests: bool,
+) -> String {
     let store = Store::new();
     let mut world = World::new(&heap(1 << 32));
     let mut interpreter = Interpreter::new(&store);
@@ -172,7 +190,7 @@ fn verdict(test: &Test, source: &str, strict: bool, harness: &HashMap<String, St
         before.extend(test.includes.iter().map(String::as_str));
     }
     for name in before {
-        match realm.run(&harness[name]) {
+        match realm.run(&harness[name], false) {
             End::Done => {}
             End::Gap(gap) => return format!("gap: {gap}"),
             End::Wrong(what) => return format!("harness {name}: {what}"),
@@ -181,9 +199,9 @@ fn verdict(test: &Test, source: &str, strict: bool, harness: &HashMap<String, St
         }
     }
     let end = if strict {
-        realm.run(&format!("\"use strict\";\n{source}"))
+        realm.run(&format!("\"use strict\";\n{source}"), rests)
     } else {
-        realm.run(source)
+        realm.run(source, rests)
     };
     let mut printed = realm.interpreter.printed.iter();
     let signal = printed.rfind(|l| l.starts_with("Test262:"));
@@ -219,7 +237,11 @@ fn collect(at: &Path, all: &mut Vec<PathBuf>) {
 }
 
 /// The runs of one file: the mode and what came of it.
-fn runs(path: &Path, harness: &HashMap<String, String>) -> Vec<(&'static str, String)> {
+fn runs(
+    path: &Path,
+    harness: &HashMap<String, String>,
+    rests: bool,
+) -> Vec<(&'static str, String)> {
     let bytes = std::fs::read(path).expect("a test");
     let source = String::from_utf8_lossy(&bytes);
     let test = read(&source);
@@ -239,12 +261,23 @@ fn runs(path: &Path, harness: &HashMap<String, String>) -> Vec<(&'static str, St
     };
     let mut made = Vec::new();
     for mode in modes {
-        let run = || verdict(&test, &source, *mode == "strict", harness);
-        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
-        made.push((
-            *mode,
-            run.unwrap_or_else(|_| format!("panicked: {}", panicked())),
-        ));
+        let run = |rests| {
+            let run = || verdict(&test, &source, *mode == "strict", harness, rests);
+            let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(run));
+            run.unwrap_or_else(|_| format!("panicked: {}", panicked()))
+        };
+        let mut end = run(false);
+        if rests && !end.starts_with("panicked") && end != "endless" {
+            let other = run(true);
+            if other == "endless" {
+                end = "unfinished: more rests than are taken".to_string();
+            } else if other.starts_with("panicked") {
+                end = other;
+            } else if other != end {
+                end = format!("differs: {end} | {other}");
+            }
+        }
+        made.push((*mode, end));
     }
     made
 }
@@ -264,10 +297,14 @@ fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     let root = PathBuf::from(&given[0]);
     let mut wanted: Vec<String> = Vec::new();
-    let (mut threads, mut part_of) = (2, (1, 1));
+    let (mut threads, mut part_of, mut rests) = (2, (1, 1), false);
     for part in &given[2..] {
         if let Some(count) = part.strip_prefix("-j") {
             threads = count.parse().expect("a number of threads");
+            continue;
+        }
+        if part == "--rests" {
+            rests = true;
             continue;
         }
         let numbers = part.split_once('/');
@@ -329,7 +366,7 @@ fn main() {
                 return made;
             };
             std::fs::write(&now, path.to_string_lossy().as_bytes()).expect("a place for a name");
-            made.push((i, runs(path, &harness)));
+            made.push((i, runs(path, &harness, rests)));
         }
     };
     let mut results = std::thread::scope(|scope| {
@@ -373,7 +410,7 @@ fn main() {
     // A page can end its instance with whatever ends a run so.
     let panicked = counts.get("panicked").copied().unwrap_or(0);
     println!("{panicked} runs panicked");
-    if panicked > 0 {
+    if panicked > 0 || counts.contains_key("differs") {
         std::process::exit(1);
     }
 }

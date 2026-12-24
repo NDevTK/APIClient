@@ -195,6 +195,8 @@ pub enum Constant {
     Undefined,
     Symbol(Name),
     Object(Intrinsic),
+    /// The object of a home.
+    Home(Home),
     /// What another property is.
     Same(Intrinsic, &'static str),
 }

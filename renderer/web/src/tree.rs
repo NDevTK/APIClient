@@ -3,6 +3,8 @@
 use crate::exception;
 use crate::member::web;
 use crate::node::name_of;
+use crate::script::{self, Prepared};
+use crate::window;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -144,6 +146,15 @@ fn check(
     }
 }
 
+/// DOM §4.8 "connected".
+pub fn is_connected(mem: &Mem, r: Ref<Node>) -> bool {
+    let mut at = r;
+    while let Some(above) = above(mem, at, false).some() {
+        at = above;
+    }
+    mem.get(at).is_a(Kind::Document)
+}
+
 /// The value of a node, or null.
 pub fn or_null(r: Ref<Node>) -> Value {
     r.some().map_or(Value::NULL, Value::object)
@@ -157,6 +168,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
     const ADDED: usize = OWN + 1;
     /// Whether the parent is connected: DOM §4.8 "connected".
     const CONNECTED: usize = OWN + 2;
+    /// The scripts to prepare, and how many of the nodes inserted, or of the scripts, are done.
+    const SCRIPTS: usize = OWN + 3;
+    const PLACE: usize = OWN + 4;
     let (new, parent) = (node::of_value(s.at(A)), s.object(B));
     let given = s.at(MODE).as_int().expect("what to do");
     let (mode, context) = (given & 0xF, given >> 4);
@@ -270,7 +284,68 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
         }
         6 => {
             node::Changes::note(s.mem, parent);
-            Next::Return(s.at(D))
+            let is_ours = s.mem.get(parent).owner() == window::document(s.interpreter, s.mem);
+            if s.at(CONNECTED) != Value::TRUE || !is_ours {
+                return Next::Return(s.at(D));
+            }
+            // The scripts that this may start: HTML §4.12.1.1 "children changed steps" and "post-connection steps".
+            let scripts = Row::of(s.mem, List::default());
+            if script::may_start(s.mem, parent) {
+                Row::push(s.mem, scripts, Value::object(parent));
+            }
+            s.set(SCRIPTS, Row::value(scripts));
+            s.set_number(PLACE, 0.0);
+            s.set(AT, Value::HOLE);
+            s.to(8)
+        }
+        8 => {
+            let (added, scripts) = (s.mem.get(s.row(ADDED)).cells, s.row(SCRIPTS));
+            for _ in 0..PIECE {
+                let place = s.number(PLACE) as u32;
+                let Some(root) = added.get(s.mem, place) else {
+                    s.set_number(PLACE, 0.0);
+                    return s.to(9);
+                };
+                let root = node::of_value(root);
+                let next = match node::of_value(s.at(AT)).some() {
+                    None => Some(root),
+                    Some(at) => node::after(s.mem, root, at).map(|found| found.0),
+                };
+                match next {
+                    Some(next) => {
+                        if script::may_start(s.mem, next) {
+                            Row::push(s.mem, scripts, Value::object(next));
+                        }
+                        s.set(AT, Value::object(next));
+                    }
+                    None => {
+                        s.set_number(PLACE, f64::from(place + 1));
+                        s.set(AT, Value::HOLE);
+                    }
+                }
+            }
+            s.work.charge(PIECE as u64);
+            Next::More
+        }
+        9 => {
+            let place = s.number(PLACE);
+            let scripts = s.mem.get(s.row(SCRIPTS)).cells;
+            let Some(next) = scripts.get(s.mem, place as u32) else {
+                return Next::Return(s.at(D));
+            };
+            s.set_number(PLACE, place + 1.0);
+            let next = node::of_value(next);
+            if !is_connected(s.mem, next) {
+                return Next::More;
+            }
+            match script::prepare(s.interpreter, s.mem, next, false) {
+                Prepared::Nothing => Next::More,
+                Prepared::Runs(source) => {
+                    let execute = web(s.interpreter.store).execute;
+                    s.run(execute, [Value::object(next), source, Value::HOLE], AT, 9)
+                }
+                Prepared::Blocks(_) => unreachable!("only a parser waits for a script"),
+            }
         }
         // §4.5 "adopt": the node and what is in it get the parent's document.
         _ => {

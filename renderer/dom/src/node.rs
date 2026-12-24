@@ -114,6 +114,9 @@ pub mod flag {
     pub const OPEN: u8 = 16;
     /// On a MathML annotation-xml element: HTML §13.2.6 says it is an HTML integration point.
     pub const HTML_INSIDE: u8 = 32;
+    /// On a script element: HTML §4.12.1.1 "already started", and "force async" turned round.
+    pub const STARTED: u8 = 64;
+    pub const NOT_ASYNC: u8 = 128;
     /// On a document: DOM §4.5 Interface Document, its mode.
     pub const QUIRKS: u8 = 16;
     pub const LIMITED_QUIRKS: u8 = 32;

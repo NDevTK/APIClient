@@ -146,10 +146,17 @@ pub enum Home {
     History,
     Navigator,
     Storage,
+    Performance,
+    PerformanceEntry,
+    PerformanceMark,
+    PerformanceMeasure,
+    IdleDeadline,
+    MessageChannel,
+    MessagePort,
 }
 
 #[rustfmt::skip]
-pub const HOMES: [Home; 142] = [
+pub const HOMES: [Home; 149] = [
     Home::EventTarget,
     Home::Event,
     Home::CustomEvent,
@@ -292,6 +299,13 @@ pub const HOMES: [Home; 142] = [
     Home::History,
     Home::Navigator,
     Home::Storage,
+    Home::Performance,
+    Home::PerformanceEntry,
+    Home::PerformanceMark,
+    Home::PerformanceMeasure,
+    Home::IdleDeadline,
+    Home::MessageChannel,
+    Home::MessagePort,
 ];
 
 #[rustfmt::skip]
@@ -695,8 +709,18 @@ static MIDIOPTIONS: Dictionary = Dictionary { name: "MIDIOptions", parent: None,
     ("software", 3, Optional),
     ("sysex", 3, Optional),
 ] };
+static PERFORMANCE_MARK_OPTIONS: Dictionary = Dictionary { name: "PerformanceMarkOptions", parent: None, members: &[
+    ("detail", 19, Optional),
+    ("startTime", 18, Optional),
+] };
+static PERFORMANCE_MEASURE_OPTIONS: Dictionary = Dictionary { name: "PerformanceMeasureOptions", parent: None, members: &[
+    ("detail", 19, Optional),
+    ("duration", 18, Optional),
+    ("end", 488, Optional),
+    ("start", 488, Optional),
+] };
 
-pub static TYPES: [Type; 481] = [
+pub static TYPES: [Type; 492] = [
     Text(Plain),
     CallbackInterface("handleEvent"),
     Nullable(1),
@@ -748,7 +772,7 @@ pub static TYPES: [Type; 481] = [
     Fields(&ERROR_EVENT_INIT),
     Object,
     Fields(&PROMISE_REJECTION_EVENT_INIT),
-    Unbuilt("MessagePort"),
+    Is(Home::MessagePort),
     Sequence(51),
     Unbuilt("ServiceWorker"),
     Union(&[41, 51, 53]),
@@ -1099,7 +1123,7 @@ pub static TYPES: [Type; 481] = [
     Fields(&REQUEST_INIT),
     Unbuilt("Response"),
     Promise(400),
-    Unbuilt("Performance"),
+    Is(Home::Performance),
     Union(&[0, 83, 190]),
     Is(Home::HTMLImageElement),
     Unbuilt("SVGImageElement"),
@@ -1178,9 +1202,20 @@ pub static TYPES: [Type; 481] = [
     Unbuilt("NavigatorUAData"),
     Unbuilt("LockManager"),
     Unbuilt("GPU"),
+    Unbuilt("EventCounts"),
+    Unbuilt("PerformanceTiming"),
+    Unbuilt("PerformanceNavigation"),
+    Is(Home::PerformanceEntry),
+    Sequence(484),
+    Fields(&PERFORMANCE_MARK_OPTIONS),
+    Is(Home::PerformanceMark),
+    Union(&[0, 18]),
+    Fields(&PERFORMANCE_MEASURE_OPTIONS),
+    Union(&[0, 489]),
+    Is(Home::PerformanceMeasure),
 ];
 
-pub static INTERFACES: [Interface; 142] = [
+pub static INTERFACES: [Interface; 149] = [
 Interface {
     name: "EventTarget", parent: None, is_callback: false,
     constructors: &[&[]],
@@ -4344,6 +4379,96 @@ Interface {
         Member { name: "setItem", flags: 0, what: Operation(&[Signature { takes: &[(0, Required), (0, Required)], gives: 7 }]) },
         Member { name: "removeItem", flags: 0, what: Operation(&[Signature { takes: &[(0, Required)], gives: 7 }]) },
         Member { name: "clear", flags: 0, what: Operation(&[Signature { takes: &[], gives: 7 }]) },
+    ],
+},
+Interface {
+    name: "Performance", parent: Some(Home::EventTarget), is_callback: false,
+    constructors: &[],
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "eventCounts", flags: flag::SAME_OBJECT, what: Attribute(&[(481, Required)], Never, None) },
+        Member { name: "interactionCount", flags: 0, what: Attribute(&[(474, Required)], Never, None) },
+        Member { name: "now", flags: 0, what: Operation(&[Signature { takes: &[], gives: 18 }]) },
+        Member { name: "timeOrigin", flags: 0, what: Attribute(&[(18, Required)], Never, None) },
+        Member { name: "toJSON", flags: 0, what: Operation(&[Signature { takes: &[], gives: 49 }]) },
+        Member { name: "timing", flags: flag::SAME_OBJECT, what: Attribute(&[(482, Required)], Never, None) },
+        Member { name: "navigation", flags: flag::SAME_OBJECT, what: Attribute(&[(483, Required)], Never, None) },
+        Member { name: "getEntries", flags: 0, what: Operation(&[Signature { takes: &[], gives: 485 }]) },
+        Member { name: "getEntriesByType", flags: 0, what: Operation(&[Signature { takes: &[(0, Required)], gives: 485 }]) },
+        Member { name: "getEntriesByName", flags: 0, what: Operation(&[Signature { takes: &[(0, Required), (0, Optional)], gives: 485 }]) },
+        Member { name: "clearResourceTimings", flags: 0, what: Operation(&[Signature { takes: &[], gives: 7 }]) },
+        Member { name: "setResourceTimingBufferSize", flags: 0, what: Operation(&[Signature { takes: &[(26, Required)], gives: 7 }]) },
+        Member { name: "onresourcetimingbufferfull", flags: 0, what: Attribute(&[(74, Required)], Yes, None) },
+        Member { name: "mark", flags: 0, what: Operation(&[Signature { takes: &[(0, Required), (486, Default(Literal::Empty))], gives: 487 }]) },
+        Member { name: "clearMarks", flags: 0, what: Operation(&[Signature { takes: &[(0, Optional)], gives: 7 }]) },
+        Member { name: "measure", flags: 0, what: Operation(&[Signature { takes: &[(0, Required), (490, Default(Literal::Empty)), (0, Optional)], gives: 491 }]) },
+        Member { name: "clearMeasures", flags: 0, what: Operation(&[Signature { takes: &[(0, Optional)], gives: 7 }]) },
+    ],
+},
+Interface {
+    name: "PerformanceEntry", parent: None, is_callback: false,
+    constructors: &[],
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "name", flags: 0, what: Attribute(&[(0, Required)], Never, None) },
+        Member { name: "entryType", flags: 0, what: Attribute(&[(0, Required)], Never, None) },
+        Member { name: "startTime", flags: 0, what: Attribute(&[(18, Required)], Never, None) },
+        Member { name: "duration", flags: 0, what: Attribute(&[(18, Required)], Never, None) },
+        Member { name: "navigationId", flags: 0, what: Attribute(&[(474, Required)], Never, None) },
+        Member { name: "toJSON", flags: 0, what: Operation(&[Signature { takes: &[], gives: 49 }]) },
+    ],
+},
+Interface {
+    name: "PerformanceMark", parent: Some(Home::PerformanceEntry), is_callback: false,
+    constructors: &[&[(0, Required), (486, Default(Literal::Empty))]],
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "detail", flags: 0, what: Attribute(&[(19, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "PerformanceMeasure", parent: Some(Home::PerformanceEntry), is_callback: false,
+    constructors: &[],
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "detail", flags: 0, what: Attribute(&[(19, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "IdleDeadline", parent: None, is_callback: false,
+    constructors: &[],
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "timeRemaining", flags: 0, what: Operation(&[Signature { takes: &[], gives: 18 }]) },
+        Member { name: "didTimeout", flags: 0, what: Attribute(&[(3, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "MessageChannel", parent: None, is_callback: false,
+    constructors: &[&[]],
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "port1", flags: 0, what: Attribute(&[(51, Required)], Never, None) },
+        Member { name: "port2", flags: 0, what: Attribute(&[(51, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "MessagePort", parent: Some(Home::EventTarget), is_callback: false,
+    constructors: &[],
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "postMessage", flags: 0, what: Operation(&[Signature { takes: &[(19, Required), (386, Required)], gives: 7 }, Signature { takes: &[(19, Required), (421, Default(Literal::Empty))], gives: 7 }]) },
+        Member { name: "start", flags: 0, what: Operation(&[Signature { takes: &[], gives: 7 }]) },
+        Member { name: "close", flags: 0, what: Operation(&[Signature { takes: &[], gives: 7 }]) },
+        Member { name: "onmessage", flags: 0, what: Attribute(&[(74, Required)], Yes, None) },
+        Member { name: "onmessageerror", flags: 0, what: Attribute(&[(74, Required)], Yes, None) },
     ],
 }];
 }

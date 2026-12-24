@@ -7,7 +7,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, Next, Step};
-use renderer_js::object::{Object, ObjectValue, Row};
+use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -59,7 +59,7 @@ pub fn throw(call: &mut Call<'_, '_>, name: &str, message: &str) -> Stop {
     let store: &Store = call.interpreter.store;
     let context = web(store).context_of(store, call.mem, call.callee);
     let name = Value::name(store.name(name).0);
-    let message = text::of_str(call.mem, &web(store).message(context, message));
+    let message = text::of_str(call.mem, &web(store).refusal(context, message));
     match make(call, name, message) {
         Ok(v) => Stop::Throw(v),
         Err(stop) => stop,
@@ -102,6 +102,23 @@ pub fn next(s: &mut Step<'_, '_>, name: &str, message: &str) -> Next {
 /// `next` of a machine that a member has work for it.
 pub fn next_of(s: &mut Step<'_, '_>, context: i32, name: &str, message: &str) -> Next {
     let store = s.interpreter.store;
-    let message = web(store).message(context, message);
+    let message = web(store).refusal(context, message);
     Next::Throw(Value::object(object(s.interpreter, s.mem, name, &message)))
+}
+
+/// What a message says of a thrown value, if its text is known without the page's code.
+pub fn show(s: &Step<'_, '_>, v: Value) -> Option<String> {
+    let Some(r) = v.as_object() else {
+        return Some(s.show(v));
+    };
+    if s.mem.get(r).is(Class::Error) {
+        return Some(s.show(v));
+    }
+    let home = platform::interface_of(s.interpreter.store, s.mem, r);
+    if home != Some(Home::DOMException) {
+        return None;
+    }
+    let parts = s.mem.get(Row::at(platform::state(s.mem, r))).cells;
+    let part = |i| s.show(parts.get(s.mem, i).expect("a name and a message"));
+    Some(format!("{}: {}", part(0), part(1)))
 }

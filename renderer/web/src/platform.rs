@@ -78,6 +78,18 @@ pub fn make(
     r
 }
 
+/// [SameObject]: the object of an interface that `this` has under a name, made when it is first asked for.
+pub fn same(call: &mut Call<'_, '_>, name: &str, home: Home) -> Result<Value, Stop> {
+    let this = call.this.as_object().expect("checked by who calls");
+    let key = own_name(call.store(), name);
+    if let Some(kept) = call.interpreter.own_name(call.mem, this, key) {
+        return Ok(kept.value);
+    }
+    let made = Value::object(make(call.interpreter, call.mem, home, Value::HOLE));
+    keep(call.interpreter, call.mem, this, key, made);
+    Ok(made)
+}
+
 /// What an object that is no node keeps for its interface.
 pub fn state(mem: &Mem, r: Ref<Object>) -> Value {
     let object = mem.get(r);

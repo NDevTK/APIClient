@@ -5,11 +5,12 @@ use crate::convert::given_back;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, steps};
+use crate::script;
 use crate::tree::{self, Mode, PIECE, or_null};
 use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Attributes, Kind, QName, Space, Tree};
+use renderer_dom::{Attributes, Kind, QName, Space, Tree, flag};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::machine::{B, Next, OWN, Step};
@@ -270,7 +271,7 @@ fn text_content(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// The textContent setter: "string replace all".
-fn set_text_content(s: &mut Step<'_, '_>) -> Next {
+pub fn set_text_content(s: &mut Step<'_, '_>) -> Next {
     let (this, given) = (s.object(B), s.given(0));
     let value = if given == Value::NULL {
         Value::name(Name::EMPTY.0)
@@ -338,12 +339,17 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
     let name = node.name();
     match node.kind() {
         Kind::Element => {
+            let flags = if node.has(flag::STARTED) {
+                flag::STARTED
+            } else {
+                0
+            };
             let old = node::attributes(mem, r);
             let pairs: Vec<Value> = Attributes::all(mem, old)
                 .flat_map(|(name, value)| [name.value(), value])
                 .collect();
             let copy = Attributes::of(mem, &pairs, renderer_heap::List::default(), false);
-            node::element(store, mem, document, name, copy, 0)
+            node::element(store, mem, document, name, copy, flags)
         }
         Kind::Text => node::text(mem, document, node.data()),
         Kind::CDataSection => node::cdata_section(mem, document, node.data()),
@@ -370,7 +376,6 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
     const WITH_CONTENTS: i32 = 1;
     const WITH_CHILDREN: i32 = 2;
     const BEHIND: i32 = 3;
-    let store = s.interpreter.store;
     let this = if imports {
         s.given_node(0)
     } else {
@@ -398,7 +403,7 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
         if s.mem.get(this).is_a(Kind::Attribute) {
             return Next::Gap("the clone of an attribute");
         }
-        let copy = Value::object(clone_one(store, s.mem, this, document));
+        let copy = Value::object(cloned(s, this, document));
         let deep = if imports {
             is_deep(s, 1)
         } else {
@@ -451,10 +456,19 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
     s.give(AT, Value::object(at), stage)
 }
 
+/// `clone_one`, and what the new element does for its attributes.
+fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
+    let new = clone_one(s.interpreter.store, s.mem, of, document);
+    if s.mem.get(new).name() == QName::html(Name::IMG) {
+        script::update_image(s.interpreter, s.mem, new);
+    }
+    new
+}
+
 /// Puts the copy of one node at the end of `into`.
 fn copy_one(s: &mut Step<'_, '_>, of: Ref<Node>, into: Ref<Node>) -> Ref<Node> {
     let document = s.mem.get(into).owner();
-    let new = clone_one(s.interpreter.store, s.mem, of, document);
+    let new = cloned(s, of, document);
     node::link(s.mem, into, new, Ref::NONE);
     new
 }

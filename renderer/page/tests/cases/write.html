@@ -1,0 +1,6 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>document.write("<script>print('written', document.currentScript.id)<\/script><b id=b>"); print(document.getElementById("b") !== null); document.write("<script src='write.js?20'><\/script><i id=i></i>"); print("the parser waits", document.getElementById("i")); document.write("<script>print('behind it', document.getElementById('i') !== null)<\/script>"); print("the end of the writer");</script>
+<script>print("the last", document.getElementById("i") !== null);</script>
+<script src="write.js?30"></script><u id="u"></u>
+<script>print(document.getElementById("u") !== null); setTimeout(function () { print("a timer"); }, 0);</script>

@@ -495,6 +495,8 @@ pub fn swept(_: &Targets) -> Outcome {
     unreachable!("no sweep is asked for on Windows")
 }
 
+pub const SWEPT: usize = 0;
+
 pub fn sweeps(
     _: &mut dyn FnMut(String) -> (String, Exit),
 ) -> Vec<(&'static str, String, String, bool)> {

@@ -31,8 +31,7 @@ fn run_with(
     .concat();
     let mut world = World::new(&Heap::new(&kinds, 1 << 32));
     let mut interpreter = Interpreter::new(&store);
-    // 2027 in UTC: some cookies are over by then and others are not.
-    interpreter.start = 1_800_000_000_000.0;
+    interpreter.start = 1e12;
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
     renderer_web::open(&mut interpreter, &mut world.mem, at);
@@ -51,6 +50,7 @@ fn run_with(
                 renderer_js::make(&store, code, u32::MAX).expect("a function that is read");
             }
             Rest::Host { .. } => machine::answer(&mut world.stack, Value::UNDEFINED),
+            Rest::Pattern(id) => renderer_js::pattern::make(&store, id, u32::MAX >> 1),
             Rest::Read { text, entry } => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built");
             }
@@ -182,4 +182,9 @@ fn events_go_as_in_chrome() {
 #[test]
 fn selectors_find_what_they_do_in_chrome() {
     check("select");
+}
+
+#[test]
+fn tokens_and_copies_are_those_of_chrome() {
+    check("tokens");
 }

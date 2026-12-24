@@ -48,7 +48,8 @@ jobs:
         run: |
           rustup toolchain install
           cargo build --locked --profile corpus -p renderer-js --example test262
-      # Red where a run panicked, since a page could end its renderer the same way; a failing test is a count.
+      # Red where a run panicked, since a page could end its renderer the same way, or where resting changed one; a failing test
+      # is a count.
       - name: Run
         id: corpus
         if: steps.ask.outputs.run == 'true'
@@ -57,6 +58,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/runs"; rc=0
           renderer/target/corpus/examples/test262 engine/qjs/test262 "$RUNNER_TEMP/runs/runs.txt" -j4 \
             > "$RUNNER_TEMP/runs/summary.txt" 2>&1 || rc=$?
+          # An eighth of it once more, another one each day, resting and forking at every step of the engine: what a run does may
+          # not depend on that.
+          renderer/target/corpus/examples/test262 engine/qjs/test262 "$RUNNER_TEMP/runs/rests.txt" -j4 --rests \
+            "$(($(date +%s) / 86400 % 8 + 1))/8" > "$RUNNER_TEMP/runs/rests-summary.txt" 2>&1 || rc=$?
+          { echo; echo "With a rest and a fork at every step:"; cat "$RUNNER_TEMP/runs/rests-summary.txt"; } >> "$RUNNER_TEMP/runs/summary.txt"
           cat "$RUNNER_TEMP/runs/summary.txt"; echo "rc=$rc" >> "$GITHUB_OUTPUT"
       - name: Table
         if: steps.ask.outputs.run == 'true'

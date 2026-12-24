@@ -8,6 +8,7 @@ use crate::convert::given_back;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Act, Built, steps, thread, web};
+use crate::script;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use renderer_content::store::Name;
@@ -81,7 +82,11 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         Parser::close(s.mem, parser);
         s.enter(2);
     }
-    match html(s.interpreter).parse(store, s.mem, parser, s.work) {
+    let rest = html(s.interpreter).parse(store, s.mem, parser, s.work);
+    for image in Parser::take_images(s.mem, parser) {
+        script::update_image(s.interpreter, s.mem, image);
+    }
+    match rest {
         Rest::Done => Next::Return(Value::object(Parser::root(s.mem, parser))),
         // A script of a fragment is "already started", so to prepare it does nothing.
         Rest::Script(_) => {

@@ -490,17 +490,18 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.8 The "text" insertion mode
-    ///
-    /// Residual: a script element carries none of the marks that keep it from running twice or at all (HTML §4.12.1
-    /// "already started", "parser document"). Its record comes with the diff that prepares scripts, whose first test is a
-    /// script that innerHTML made.
     #[inline(never)]
     pub fn in_text(&mut self, token: Token) -> Next {
         let node = self.current;
         self.pop();
         self.mode = self.original;
         match token {
-            Token::Eof => Next::Again,
+            Token::Eof => {
+                if self.mem.get(node).name() == QName::html(Name::SCRIPT) {
+                    self.mem.edit(node).set_flag(node_flag::STARTED, true);
+                }
+                Next::Again
+            }
             Token::End(Name::SCRIPT) => {
                 self.stop_for_script(node);
                 Next::Done

@@ -6,6 +6,7 @@
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
 use crate::attack::{Attack, Finding, Sites};
+use crate::breakout::NOTHING;
 use crate::fact::{Fact, Said, Step, said};
 use crate::plan::Plan;
 use crate::stand::{Replay, Stand};
@@ -19,7 +20,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{machine, pattern, text};
 use renderer_page::source::source as source_of;
-use renderer_page::{Pages, Rest};
+use renderer_page::{Answer as Came, Asked, Pages, Rest, Use};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
@@ -215,9 +216,9 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    /// What scripts threw that nothing caught since this was asked last, on whatever path.
+    /// See [`Pages::threw`].
     pub fn threw(&mut self) -> Vec<String> {
-        std::mem::take(&mut self.pages.threw)
+        self.pages.threw()
     }
 
     /// Takes the next in turn on by as much work. What still waits.
@@ -445,7 +446,8 @@ impl<'s> Explorer<'s> {
                     let path = Pages::path(&self.world);
                     self.world.mem.edit(path).answer(answer);
                 }
-                Rest::Write { .. } | Rest::Fired(_) => {}
+                Rest::Write { .. } | Rest::Fired(_) | Rest::Waits { .. } | Rest::Missed(_) => {}
+                Rest::Ask(asked) => self.answer(asked),
                 _ => break false,
             }
         };
@@ -471,6 +473,20 @@ impl<'s> Explorer<'s> {
             from,
             aim,
         }
+    }
+
+    /// Residual: no request leaves, so no script comes and every image does, but for the one that an attack's markup names and that
+    /// nobody has. The driver that sends requests answers them with what came; until then a page is seen without its scripts from
+    /// outside.
+    fn answer(&mut self, asked: Asked) {
+        let is_image = matches!(asked.purpose, Use::Image | Use::LazyImage);
+        let address = text::whole(self.store, &self.world.mem, asked.address);
+        let answer = if is_image && address.to_string() != NOTHING {
+            Came::Image(1, 1)
+        } else {
+            Came::Failed
+        };
+        self.pages.answer(&mut self.world, asked.id, answer);
     }
 
     fn enter(&mut self, root: Root) {
@@ -585,6 +601,9 @@ impl<'s> Explorer<'s> {
                         return;
                     }
                 }
+                Rest::Ask(asked) => self.answer(asked),
+                Rest::Waits { .. } => {}
+                Rest::Missed(what) => gap = Some(what),
                 Rest::Done => break Pages::thrown(&self.world),
                 rest => unreachable!("a page whose document was given whole rests for {rest:?}"),
             }

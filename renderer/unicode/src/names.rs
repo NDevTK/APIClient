@@ -885,14 +885,34 @@ pub(crate) static BINARY: &[(&str, u32)] = &[
 
 /// Binary properties of strings.
 pub(crate) static STRINGS: &[(&str, u32)] = &[
-    ("Basic_Emoji", 54562),
-    ("Emoji_Keycap_Sequence", 60615),
-    ("RGI_Emoji", 92210),
-    ("RGI_Emoji_Flag_Sequence", 60700),
-    ("RGI_Emoji_Modifier_Sequence", 62515),
-    ("RGI_Emoji_Tag_Sequence", 67142),
-    ("RGI_Emoji_ZWJ_Sequence", 67209),
+    ("Basic_Emoji", 142046),
+    ("Emoji_Keycap_Sequence", 148099),
+    ("RGI_Emoji", 179694),
+    ("RGI_Emoji_Flag_Sequence", 148184),
+    ("RGI_Emoji_Modifier_Sequence", 149999),
+    ("RGI_Emoji_Tag_Sequence", 154626),
+    ("RGI_Emoji_ZWJ_Sequence", 154693),
 ];
 
-pub(crate) const UPPERCASE: u32 = 48351;
-pub(crate) const FOLD: u32 = 51079;
+pub(crate) const UPPERCASE: u32 = 54356;
+pub(crate) const FOLD: u32 = 57084;
+/// Of these, each code point has a sequence of others.
+pub(crate) const LOWER: u32 = 60567;
+pub(crate) const UPPER: u32 = 67047;
+pub(crate) const CANONICAL: u32 = 74040;
+pub(crate) const COMPATIBILITY: u32 = 85711;
+pub(crate) const CLASSES: u32 = 103183;
+pub(crate) const IDNA: u32 = 106933;
+/// Two code points and the one they become.
+pub(crate) const PAIRS: u32 = 136558;
+/// Sets.
+pub(crate) const DISALLOWED: u32 = 48351;
+pub(crate) const BIDI_L: u32 = 49936;
+pub(crate) const BIDI_R: u32 = 51047;
+pub(crate) const BIDI_AN: u32 = 51186;
+pub(crate) const BIDI_EN: u32 = 51210;
+pub(crate) const BIDI_NEUTRAL: u32 = 51250;
+pub(crate) const BIDI_NSM: u32 = 52490;
+pub(crate) const JOINS_BEFORE: u32 = 53267;
+pub(crate) const JOINS_AFTER: u32 = 53435;
+pub(crate) const JOINS_THROUGH: u32 = 53545;

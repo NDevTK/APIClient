@@ -1,5 +1,7 @@
 // Writes src/tables.bin and src/names.rs from the Unicode Character Database: the properties ECMA-262 §22.2.2.9.7
-// UnicodeMatchProperty names, and the two case mappings of §22.2.2.7.3 Canonicalize.
+// UnicodeMatchProperty names, the two case mappings of §22.2.2.7.3 Canonicalize, the full ones of The Unicode Standard §3.13
+// Default Case Algorithms, the data of UAX #15 Unicode Normalization Forms, and that of UTS #46 Unicode IDNA Compatibility
+// Processing.
 //
 // Every set of code points is Chrome 159.0.8154.112's own, compared by asking it `\p{…}` of every code point.
 //
@@ -24,6 +26,9 @@ const INPUTS = {
   'ucd/PropertyValueAliases.txt': '64e9a5f76f7a1e8b5a47d6a1f9a26522a251208f5276bdfa1559dac7cf2e827a',
   'ucd/CaseFolding.txt': 'ff8d8fefbf123574205085d6714c36149eb946d717a0c585c27f0f4ef58c4183',
   'ucd/SpecialCasing.txt': 'efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588',
+  'ucd/extracted/DerivedBidiClass.txt': '4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4',
+  'ucd/extracted/DerivedJoiningType.txt': 'f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d',
+  'idna/IdnaMappingTable.txt': '87f05505dc026fdb2bff16132bdc68a8014675836882a9a2b1844540ad3be382',
   'emoji/emoji-sequences.txt': '12cc8267dc33cbd11ed32bcf6fc5dc2ad9c7a77bae1bdfba2f41b1b9b3ead8dd',
   'emoji/emoji-zwj-sequences.txt': '5b25441daed2322b068c5e70cda522946a4f0274df864445a1965a92e5fc5cad',
 };
@@ -44,11 +49,13 @@ const END = 0x110000;
 
 const dir = process.argv[2];
 if (!dir) throw new Error('usage: generate.mjs <directory>');
-const files = {};
+const files = {}, missing = {};
 for (const [path, sha256] of Object.entries(INPUTS)) {
   const bytes = readFileSync(join(dir, basename(path)));
   const got = createHash('sha256').update(bytes).digest('hex');
   if (got !== sha256) throw new Error(`${path} has the digest ${got}, not the pinned one`);
+  // The lines that say what a code point has which the file does not name.
+  missing[basename(path, '.txt')] = [...bytes.toString('utf8').matchAll(/^# @missing: ([0-9A-F.]+); (\w+)/gm)];
   files[basename(path, '.txt')] = bytes.toString('utf8').split('\n').map((l) => l.split('#')[0].split(';').map((f) => f.trim()))
     .filter((f) => f.length > 1);
 }
@@ -107,6 +114,53 @@ const uppercase = [...upper].filter(([c, u]) => c < 0x10000 && u < 0x10000 && !w
 // …and where one is: simple case folding, the file's statuses C and S.
 const fold = files.CaseFolding.filter(([, status]) => status === 'C' || status === 'S').map(([c, , to]) => [hex(c), hex(to)]);
 
+// UnicodeData's own mappings, and what SpecialCasing.txt says of a character whatever stands around it.
+const special = files.SpecialCasing.filter((f) => f[4] === '' || f.length === 4);
+const full = (field, column) => {
+  const to = new Map(files.UnicodeData.filter((f) => f[field]).map((f) => [hex(f[0]), [hex(f[field])]]));
+  for (const f of special) to.set(hex(f[0]), f[column].split(' ').map(hex));
+  return [...to].filter(([c, [a, ...more]]) => more.length || a !== c);
+};
+
+// UAX #15: what a character comes apart into, all the way, and which two become one.
+const apart = new Map(), compatible = new Set();
+for (const f of files.UnicodeData) {
+  if (!f[5]) continue;
+  const [, tag, codes] = /^(<\w+> )?(.*)$/.exec(f[5]);
+  apart.set(hex(f[0]), codes.split(' ').map(hex));
+  if (tag) compatible.add(hex(f[0]));
+}
+const whole = (c, all) => (apart.has(c) && (all || !compatible.has(c)) ? apart.get(c).flatMap((d) => whole(d, all)) : [c]);
+const canonical = [...apart.keys()].filter((c) => !compatible.has(c)).map((c) => [c, whole(c, false)]);
+const compatibility = [...apart.keys()].map((c) => [c, whole(c, true)]).filter(([c, to]) => String(to) !== String(whole(c, false)));
+const excluded = new Uint8Array(END);
+for (const [codes, property] of files.DerivedNormalizationProps) {
+  if (property === 'Full_Composition_Exclusion') excluded.fill(1, range(codes)[0], range(codes)[1] + 1);
+}
+const pairs = [...apart].filter(([c, to]) => to.length === 2 && !compatible.has(c) && !excluded[c]).map(([c, [a, b]]) => [a, b, c]);
+const classes = files.UnicodeData.filter((f) => f[3] !== '0').map((f) => [hex(f[0]), [Number(f[3])]]);
+
+// UTS #46 §5 IDNA Mapping Table: what is neither named here nor disallowed stands as it is.
+const idna = [];
+for (const [codes, status, to] of files.IdnaMappingTable) {
+  if (status === 'disallowed') put('idna:disallowed', range(codes));
+  if (status !== 'mapped' && status !== 'ignored') continue;
+  const [a, b] = range(codes);
+  for (let c = a; c <= b; c++) idna.push([c, status === 'mapped' ? to.split(' ').map(hex) : []]);
+}
+const LONG = { Left_To_Right: 'L', Right_To_Left: 'R', Arabic_Letter: 'AL', European_Terminator: 'ET', Boundary_Neutral: 'BN' };
+const bidi = new Array(END).fill('L');
+for (const [, codes, name] of missing.DerivedBidiClass) bidi.fill(LONG[name] ?? name, range(codes)[0], range(codes)[1] + 1);
+for (const [codes, name] of files.DerivedBidiClass) bidi.fill(name, range(codes)[0], range(codes)[1] + 1);
+const RIGHT = ['R', 'AL'], NEUTRAL = ['ES', 'CS', 'ET', 'ON', 'BN', 'NSM'];
+const directions = { L: ['L'], R: RIGHT, AN: ['AN'], EN: ['EN'], NEUTRAL, NSM: ['NSM'] };
+for (const [name, of] of Object.entries(directions)) all(`bidi:${name}`, (c) => of.includes(bidi[c]));
+for (const [codes, type] of files.DerivedJoiningType) {
+  if ('LD'.includes(type)) put('join:BEFORE', range(codes));
+  if ('RD'.includes(type)) put('join:AFTER', range(codes));
+  if (type === 'T') put('join:THROUGH', range(codes));
+}
+
 const sequences = new Map(STRINGS.map((n) => [n, []]));
 for (const [codes, kind] of [...files['emoji-sequences'], ...files['emoji-zwj-sequences']]) {
   if (codes.includes('..')) { const [a, b] = range(codes); for (let c = a; c <= b; c++) sequences.get(kind).push([c]); }
@@ -135,6 +189,18 @@ const mapping = (pairs) => {
 };
 place('UPPERCASE', () => mapping(uppercase));
 place('FOLD', () => mapping(fold));
+const texts = (rows) => {
+  number(rows.length);
+  let at = 0;
+  for (const [c, to] of rows.sort((x, y) => x[0] - y[0])) { number(c - at); number(to.length); to.forEach(number); at = c; }
+};
+place('LOWER', () => texts(full(13, 1)));
+place('UPPER', () => texts(full(12, 3)));
+place('CANONICAL', () => texts(canonical));
+place('COMPATIBILITY', () => texts(compatibility));
+place('CLASSES', () => texts(classes));
+place('IDNA', () => texts(idna));
+place('PAIRS', () => { number(pairs.length); for (const pair of pairs) pair.forEach(number); });
 for (const [name, list] of sequences) place(name, () => { number(list.length); for (const s of list) { number(s.length); s.forEach(number); } });
 
 const out = join(dirname(fileURLToPath(import.meta.url)), 'src');
@@ -151,5 +217,17 @@ ${table('General_Category values.', 'CATEGORIES', under('gc:', aliases.gc))}${
   table('Binary properties.', 'BINARY', under('b:', [...BINARY, ['ASCII'], ['Any'], ['Assigned']]))}${
   table('Binary properties of strings.', 'STRINGS', named([...sequences.keys()].map((n) => [[n, places.get(n)]])))}pub(crate) const UPPERCASE: u32 = ${places.get('UPPERCASE')};
 pub(crate) const FOLD: u32 = ${places.get('FOLD')};
-`);
+/// Of these, each code point has a sequence of others.
+pub(crate) const LOWER: u32 = ${places.get('LOWER')};
+pub(crate) const UPPER: u32 = ${places.get('UPPER')};
+pub(crate) const CANONICAL: u32 = ${places.get('CANONICAL')};
+pub(crate) const COMPATIBILITY: u32 = ${places.get('COMPATIBILITY')};
+pub(crate) const CLASSES: u32 = ${places.get('CLASSES')};
+pub(crate) const IDNA: u32 = ${places.get('IDNA')};
+/// Two code points and the one they become.
+pub(crate) const PAIRS: u32 = ${places.get('PAIRS')};
+/// Sets.
+pub(crate) const DISALLOWED: u32 = ${places.get('idna:disallowed')};
+${Object.keys(directions).map((n) => `pub(crate) const BIDI_${n}: u32 = ${places.get(`bidi:${n}`)};\n`).join('')}${
+  ['BEFORE', 'AFTER', 'THROUGH'].map((n) => `pub(crate) const JOINS_${n}: u32 = ${places.get(`join:${n}`)};\n`).join('')}`);
 console.log(`${written.size} sets, ${uppercase.length} and ${fold.length} mappings, ${bytes.length} bytes`);

@@ -11,7 +11,7 @@ use renderer_js::keys;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::operate::{self, Fault};
-use renderer_js::property::Key;
+use renderer_js::property::{Got, Key};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, as_unknown};
@@ -328,6 +328,31 @@ fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
     last.unwrap_or(Picked::None)
 }
 
+/// Which of these types a value is taken for, by its place: `pick`, for the argument that tells overloads apart. An object without an
+/// iterator is no sequence.
+pub fn pick_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: &[TypeId],
+    v: Value,
+) -> Option<usize> {
+    let at = |id| of.iter().position(|of| *of == id);
+    let is = |is: &dyn Fn(Type) -> bool| of.iter().position(|of| is(TYPES[*of as usize]));
+    match pick(interpreter.store, mem, of, v) {
+        Picked::Is(id) => at(id),
+        Picked::Null => is(&|of| matches!(of, Type::Nullable(_))),
+        Picked::Iterates => {
+            let r = v.as_object().expect("only an object iterates");
+            let key = Key::Name(Name::ITERATOR);
+            let is_iterable = !matches!(interpreter.get(mem, r, key), Got::Absent);
+            let list = is(&|of| matches!(of, Type::Sequence(_) | Type::Frozen(_)));
+            let plain = is(&|of| matches!(of, Type::Fields(_)));
+            if is_iterable { list } else { plain.or(list) }
+        }
+        Picked::None => None,
+    }
+}
+
 /// The members of a dictionary, those of what it inherits from first, as a converted one holds them in a `Row`.
 pub fn fields(
     of: &'static Dictionary,
@@ -586,7 +611,10 @@ pub fn arguments(s: &mut Step<'_, '_>) -> Next {
         return s.to(1);
     }
     let at = s.mem.get(out).cells.len();
-    let takes = web(s.interpreter.store).takes(number, given.len());
+    let all: Vec<Value> = (0..given.len())
+        .filter_map(|i| given.get(s.mem, i))
+        .collect();
+    let takes = member::takes(s.interpreter, s.mem, number, &all);
     let Some((to, how)) = member::taken(takes, at, given.len()) else {
         let all = s.mem.get(out).cells;
         let all: Vec<Value> = (0..at).filter_map(|i| all.get(s.mem, i)).collect();

@@ -5,7 +5,7 @@ use renderer_heap::{Value, World};
 use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
-use renderer_page::{Pages, Rest};
+use renderer_page::{Answer, Pages, Rest};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
@@ -22,6 +22,11 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, 1000).expect("built")
             }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
+            }
+            Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
+            Rest::Waits { .. } | Rest::Missed(_) => {}
             Rest::Input => {
                 let parser = Pages::parser(&world);
                 match texts.next() {
@@ -113,6 +118,9 @@ fn a_member_that_parses_says_where_its_text_goes() {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, 1000).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
             Rest::Write { sink, parser, text } => {
                 let other = world.fork();

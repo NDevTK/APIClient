@@ -6,8 +6,8 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_page::{Pages, Rest};
-use renderer_solver::{End, Explorer, Finding, Sink, Waits};
+use renderer_page::{Answer, Pages, Rest};
+use renderer_solver::{Explorer, Finding, Sink, Waits};
 
 const VISIT: &[(&str, &str)] = &[
     ("location.hash", "#a"),
@@ -65,6 +65,11 @@ fn fires(markup: &str, finding: &Finding) -> bool {
                     .edit(path)
                     .answer(likely.expect("a text answers every question about it"));
             }
+            Rest::Script(Script::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
+            Rest::Waits { .. } => {}
             Rest::Fired(_) => return true,
             Rest::Done => return false,
             rest => panic!("a page rests for {rest:?}"),
@@ -72,11 +77,15 @@ fn fires(markup: &str, finding: &Finding) -> bool {
     }
 }
 
-/// The steps of the page's findings, one text each.
 fn check(markup: &str, expected: &[(&str, &str)]) {
+    check_at(Sink::DocumentWrite, markup, expected);
+}
+
+/// The steps of the page's findings at one sink, one text each.
+fn check_at(sink: Sink, markup: &str, expected: &[(&str, &str)]) {
     let found = findings(markup);
     for finding in &found {
-        assert_eq!(finding.sink, Sink::DocumentWrite);
+        assert_eq!(finding.sink, sink);
         assert!(
             fires(markup, finding),
             "{finding:?} runs nothing on\n{markup}"
@@ -205,23 +214,40 @@ fn a_write_is_attacked_once_for_all_that_differs_in_nothing() {
     assert!(found == 1 && attacks < 32, "{found} {attacks}");
 }
 
-/// HTML §13.4 Parsing HTML fragments: a script that `innerHTML` makes does not run, so the text that is tried is an image's. It
-/// comes to its place on a path that a visit takes; until an image that fails says so, nothing ran, and nothing is stated.
+/// Markup that a member of an element parses: no script of it runs, and the image that is not there says so.
 #[test]
-fn what_a_member_parses_is_attacked_without_a_script() {
-    for (member, ends) in [
-        ("innerHTML = name", ""),
-        ("outerHTML = '<b title=\"' + name + '\">'", "\">"),
-        ("insertAdjacentHTML('beforeend', '<!--' + name)", "-->"),
+fn an_address_that_becomes_inner_html_is_a_finding() {
+    for (member, sink) in [
+        ("d.innerHTML = '<b>' + text + '</b>'", Sink::InnerHtml),
+        ("d.outerHTML = text", Sink::OuterHtml),
+        (
+            "d.insertAdjacentHTML('beforeend', text)",
+            Sink::InsertAdjacentHtml,
+        ),
     ] {
-        let store = renderer_page::store();
+        let page = format!(
+            "<div id=d></div><script>var d = document.getElementById('d'),
+             text = decodeURIComponent(location.hash.slice(1)); {member}</script>"
+        );
+        let hash = "#%3Cimg%20src=x%20onerror=fired(1)%3E";
+        check_at(sink, &page, &[("location.hash", hash)]);
+    }
+    // Where the text stands in the markup, an attribute or a comment, it is left first.
+    for (member, sink, ends) in [
+        ("innerHTML = name", Sink::InnerHtml, ""),
+        (
+            "outerHTML = '<b title=\"' + name + '\">'",
+            Sink::OuterHtml,
+            "\">",
+        ),
+        (
+            "insertAdjacentHTML('beforeend', '<!--' + name)",
+            Sink::InsertAdjacentHtml,
+            "-->",
+        ),
+    ] {
         let page = format!("<p id=p></p><script>document.getElementById('p').{member}</script>");
-        let mut explorer = Explorer::new(&store, &page, VISIT);
-        while explorer.turn(1000) == Waits::New {}
-        let tried = format!("{ends}<img src=x onerror=fired(1)>");
-        let came = |end: &&End| end.given == 0 && end.held.iter().any(|held| held.1 == tried);
-        assert_eq!(explorer.attacks, 1, "{member}");
-        assert_eq!(explorer.ended.iter().filter(came).count(), 1, "{member}");
-        assert!(explorer.findings.is_empty(), "{member}");
+        let name = format!("{ends}<img src=x onerror=fired(1)>");
+        check_at(sink, &page, &[("window.name", &name)]);
     }
 }

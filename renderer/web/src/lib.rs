@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 
 pub mod abort;
+pub mod ambient;
+pub mod channel;
 pub mod character_data;
+pub mod clone;
 pub mod collection;
 pub mod convert;
 pub mod cookie;
@@ -18,10 +21,13 @@ pub mod node;
 pub mod parent;
 pub mod platform;
 pub mod reflect;
+pub mod script;
 pub mod select;
 pub mod state;
 pub mod storage;
 pub mod target;
+pub mod tasks;
+pub mod tokens;
 pub mod tree;
 pub mod window;
 
@@ -40,6 +46,10 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
+    Kind::of::<tasks::Task>(),
+    Kind::of::<tasks::Loop>(),
+    Kind::of::<script::Request>(),
+    Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
     Kind::of::<cookie::Cookies>(),
 ];
@@ -56,11 +66,17 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS, storage::WINDOW]),
+    (Home::Window, &[window::MEMBERS, storage::WINDOW, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
+    (Home::MessageChannel, &[channel::CHANNEL]),
+    (Home::MessagePort, &[channel::PORT]),
+    (Home::IdleDeadline, &[tasks::IDLE]),
+    (Home::DOMTokenList, &[tokens::MEMBERS]),
+    (Home::Performance, &[tasks::PERFORMANCE]),
     (Home::Storage, &[storage::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
-    (Home::Document, &[document::MEMBERS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
+    (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
     (Home::HTMLDocument, &[]),
     (Home::XMLDocument, &[]),
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
@@ -74,6 +90,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NodeList, &[collection::NODE_LIST]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
     (Home::HTMLElement, &[]),
     (Home::HTMLUnknownElement, &[]),

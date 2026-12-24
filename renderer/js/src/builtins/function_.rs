@@ -85,6 +85,22 @@ impl Step<'_, '_> {
         read(self, whole, Entry::Function { parameters_end }, into, then)
     }
 
+    /// Has the store read the text of a classic script: `script_read` has it at the stage `then`.
+    pub fn read_script(&mut self, text: Value, into: usize, then: i32) -> Next {
+        read(self, text, Entry::Script, into, then)
+    }
+
+    /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none.
+    pub fn script_read(&mut self, from: usize) -> Result<Ref<Object>, Value> {
+        let Some(code) = self.at(from).as_int() else {
+            let why = self.show(self.at(from));
+            let prototype = Intrinsic::SyntaxErrorPrototype;
+            return Err(self.interpreter.error(self.mem, prototype, &why));
+        };
+        let (code, form) = (code as u32, Form::Plain);
+        Ok(self.interpreter.closure(self.mem, code, Ref::NONE, form))
+    }
+
     /// The function that was read, or the SyntaxError of a text that is none.
     pub fn read_code(&mut self, from: usize) -> Result<Ref<Object>, Value> {
         let Some(code) = self.at(from).as_int() else {

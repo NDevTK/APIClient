@@ -15,12 +15,14 @@ use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
+use renderer_js::convert::Unary;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::operate;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{HIDDEN, Name, Store};
+use renderer_js::text;
 
 record! {
     /// DOM §2.7 "event listener list".
@@ -593,44 +595,89 @@ fn finish(s: &mut Step<'_, '_>, event: Ref<Occurrence>) -> Next {
 /// Residual: `filename`, `lineno` and `colno` are those of nothing, since an error does not say where it was made. The diff that
 /// gives errors their `stack` fills them.
 pub fn report(s: &mut Step<'_, '_>) -> Next {
+    /// What the message says of the value; then what the dispatch gave.
     const GOT: usize = OWN;
+    const TEXT: usize = OWN + 1;
+    const SAID: i32 = 1;
+    const THREW: i32 = 2;
+    const TOLD: i32 = 3;
     let window = window::window(s.interpreter, s.mem);
-    if s.stage() == 0 {
-        if s.mem.get(window).reports != 0 {
-            s.mem.edit(window).thrown += 1;
-            return Next::Return(Value::UNDEFINED);
+    match s.stage() {
+        0 => {
+            let error = s.at(A);
+            if s.mem.get(window).reports != 0 {
+                s.mem.edit(window).thrown += 1;
+                let known = exception::show(s, error).unwrap_or("[object]".to_owned());
+                print(s, &known);
+                return Next::Return(Value::UNDEFINED);
+            }
+            s.mem.edit(window).reports = 1;
+            if let Some(known) = exception::show(s, error) {
+                let known = text::of_str(s.mem, &known);
+                return s.give(GOT, known, SAID);
+            }
+            // The message of any other object is its own text.
+            s.set(GOT, error);
+            s.catch_at(THREW);
+            s.convert(Unary::Text, GOT, SAID)
         }
-        s.mem.edit(window).reports = 1;
-        let error = s.at(A);
-        let message = format!("Uncaught {}", s.show(error));
-        let message = renderer_js::text::of_str(s.mem, &message);
-        let given = [("message", message), ("error", error)];
-        let flags = event_flag::CANCELABLE;
-        let of = event::create(
-            s.interpreter,
-            s.mem,
-            Home::ErrorEvent,
-            "error",
-            flags,
-            &given,
-        );
-        let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
-        let given = [Value::object(of), Value::object(global), Value::int(0)];
-        return s.run(web(s.interpreter.store).dispatch, given, GOT, 1);
+        THREW => {
+            s.caught();
+            let known = text::of_str(s.mem, "[object]");
+            s.give(GOT, known, SAID)
+        }
+        SAID => {
+            s.catch_no_more();
+            let known = s.at(GOT);
+            s.set(TEXT, known);
+            let message = format!("Uncaught {}", s.show(known));
+            let message = text::of_str(s.mem, &message);
+            let given = [("message", message), ("error", s.at(A))];
+            let flags = event_flag::CANCELABLE;
+            let (home, interpreter) = (Home::ErrorEvent, &mut *s.interpreter);
+            let of = event::create(interpreter, s.mem, home, "error", flags, &given);
+            let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+            let given = [Value::object(of), Value::object(global), Value::int(0)];
+            s.run(web(s.interpreter.store).dispatch, given, GOT, TOLD)
+        }
+        _ => {
+            let is_reported = s.at(GOT) == Value::TRUE;
+            let window = s.mem.edit(window);
+            window.reports = 0;
+            window.thrown += u32::from(is_reported);
+            if is_reported {
+                let known = s.show(s.at(TEXT));
+                print(s, &known);
+            }
+            Next::Return(Value::UNDEFINED)
+        }
     }
-    let is_reported = s.at(GOT) == Value::TRUE;
-    let window = s.mem.edit(window);
-    window.reports = 0;
-    window.thrown += u32::from(is_reported);
-    Next::Return(Value::UNDEFINED)
+}
+
+/// Tells who runs the page what was thrown, and prints it for who asks for that.
+fn print(s: &mut Step<'_, '_>, known: &str) {
+    thread(s.interpreter).threw.push(known.to_owned());
+    if thread(s.interpreter).prints_errors {
+        let line = format!("Uncaught {known}");
+        s.interpreter.printed.push(line);
+    }
 }
 
 /// HTML §8.1.7.3 "perform a microtask checkpoint".
+///
+/// Residual: "notify about rejected promises" and the end of a mutation observer's records. The first comes with the diff that
+/// keeps the promises that nobody handled, the second with MutationObserver; until then neither is heard.
 pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
+    const THREW: i32 = 1;
+    if s.stage() == THREW {
+        let thrown = s.caught();
+        return s.run(web(s.interpreter.store).report, [thrown], GOT, 0);
+    }
+    s.catch_at(THREW);
     match s.interpreter.next_job(s.mem) {
         Some(job) => {
-            s.expect(GOT, 1);
+            s.expect(GOT, 0);
             Next::Call(Machine::Job, job)
         }
         None => Next::Return(Value::UNDEFINED),

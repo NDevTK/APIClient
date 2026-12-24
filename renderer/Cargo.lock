@@ -82,6 +82,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
+ "renderer-unicode",
 ]
 
 [[package]]
@@ -132,6 +133,14 @@ dependencies = [
 [[package]]
 name = "renderer-unicode"
 version = "0.0.0"
+
+[[package]]
+name = "renderer-url"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-unicode",
+]
 
 [[package]]
 name = "renderer-web"

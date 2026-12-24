@@ -1,6 +1,6 @@
 //! DOM §4.5 Interface Document and §4.5.1 Interface DOMImplementation, and what HTML §3.1 adds to a document's tree.
 
-use crate::collection::{self, Filter};
+use crate::collection::{self, Filter, of_document};
 use crate::element::{
     by_class_name, by_tag_name, by_tag_name_ns, extract, is_element_name, lowered,
 };
@@ -9,7 +9,9 @@ use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, NEW, does, steps};
 use crate::node::{clone, document_element, name_of};
 use crate::platform;
+use crate::tasks::{self, Ready};
 use crate::tree::{self, Mode, or_null};
+use crate::window;
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, flag};
@@ -18,6 +20,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::object::{Class, ObjectValue};
+use renderer_js::realm::Intrinsic;
 use renderer_js::text;
 
 pub const MEMBERS: &[Built] = &[
@@ -138,6 +141,63 @@ pub const MEMBERS: &[Built] = &[
     }),
     steps("importNode", 3, |s| clone(s, true)),
     steps("adoptNode", 1, adopt),
+];
+
+/// HTML §3.1.5 DOM tree accessors, the collections.
+///
+/// Residual: `all`, an object that is undefined for `typeof` (HTML §2.6.4.1 [[IsHTMLDDA]]). The language's part of it comes first;
+/// until then a page finds none, as one that asks for old browsers wants it.
+pub const COLLECTIONS: &[Built] = &[
+    does("images", |call| {
+        of_document(call, "images", [Name::IMG; 2], None)
+    }),
+    does("embeds", |call| {
+        of_document(call, "embeds", [Name::EMBED; 2], None)
+    }),
+    does("links", |call| {
+        let href = call.store().name("href");
+        of_document(call, "links", [Name::A, Name::AREA], Some(href))
+    }),
+    does("forms", |call| {
+        of_document(call, "forms", [Name::FORM; 2], None)
+    }),
+    does("scripts", |call| {
+        of_document(call, "scripts", [Name::SCRIPT; 2], None)
+    }),
+    does("anchors", |call| {
+        of_document(call, "anchors", [Name::A; 2], Some(Name::NAME))
+    }),
+];
+
+/// HTML §3.1.3 and §3.1.5, what a document says of its loading.
+pub const LOADING: &[Built] = &[
+    does("readyState", |call| {
+        let is_ours = call.this_node() == window::document(call.interpreter, call.mem);
+        let all = tasks::of(call.interpreter, call.mem);
+        let ready = if is_ours {
+            call.mem.get(all).ready
+        } else {
+            Ready::Complete as u32
+        };
+        Ok(name(call, Ready::text(ready)))
+    }),
+    does("currentScript", |call| {
+        let is_ours = call.this_node() == window::document(call.interpreter, call.mem);
+        let all = tasks::of(call.interpreter, call.mem);
+        Ok(if is_ours {
+            call.mem.get(all).script
+        } else {
+            Value::NULL
+        })
+    }),
+    does("defaultView", |call| {
+        let is_ours = call.this_node() == window::document(call.interpreter, call.mem);
+        Ok(if is_ours {
+            Value::object(call.interpreter.intrinsic(call.mem, Intrinsic::Global))
+        } else {
+            Value::NULL
+        })
+    }),
 ];
 
 pub const IMPLEMENTATION: &[Built] = &[

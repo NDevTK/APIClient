@@ -6,6 +6,7 @@ use crate::cookie::Cookies;
 use crate::given::Given;
 use crate::member::{Act, Built, does};
 use crate::platform;
+use crate::tasks::{self, Loop};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -14,7 +15,7 @@ use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step, operands};
 use renderer_js::object::{ObjectValue, tag};
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 
 record! {
@@ -28,6 +29,8 @@ record! {
         pub document: Ref<Node>,
         /// DOM §2.3 "current event".
         pub event: Value,
+        /// HTML §8.1.7 "event loop", what of it is this window's.
+        pub tasks: Ref<Loop>,
         /// The body element whose event handlers for the window it has.
         pub body: Ref<Node>,
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.
@@ -161,7 +164,9 @@ pub fn open(
     }
     held = held.cut(mem, SOURCES.len() as u32 * 2);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
+    let tasks = tasks::new(mem);
     let (state, new) = mem.make::<Window>(0);
+    new.tasks = tasks;
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     new.event = Value::UNDEFINED;
     new.areas = [Value::HOLE; 2];
@@ -186,9 +191,21 @@ pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
 
 /// The state of the global object.
 pub fn window(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Window> {
-    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    of_realm(mem, interpreter.realm)
+}
+
+pub fn of_realm(mem: &Mem, realm: Ref<Realm>) -> Ref<Window> {
+    let global = Realm::home(mem, realm, Intrinsic::Global as u16);
     let state = platform::state(mem, global).as_handle::<{ tag::STATE }, _>();
     state.expect("the global object is a Window")
+}
+
+/// The origin as the page's address says it, whoever holds that.
+pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
+    let held = mem.get(window(interpreter, mem)).held;
+    let place = SOURCES.iter().position(|of| of.0 == "location.origin");
+    let place = place.expect("a source of the table") as u32;
+    held.get(mem, place).expect("a text for each source")
 }
 
 /// The current global object's associated Document.
