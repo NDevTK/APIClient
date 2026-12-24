@@ -39,14 +39,15 @@ record! {
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[Kind::of::<Page>()];
 
-pub fn heap() -> Arc<Heap> {
+/// A heap for pages, of so many bytes at most.
+pub fn heap(ceiling: usize) -> Arc<Heap> {
     let kinds = [
         renderer_js::KINDS,
         renderer_dom::KINDS,
         renderer_html::KINDS,
         KINDS,
     ];
-    Heap::new(&kinds.concat())
+    Heap::new(&kinds.concat(), ceiling)
 }
 
 /// Why a page rests.

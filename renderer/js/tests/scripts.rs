@@ -13,7 +13,7 @@ use renderer_js::{finish, heap};
 
 fn begin(store: &Store, source: &str) -> (World, u32) {
     let code = compiler::compile(store, source).expect("a script that is read");
-    let mut world = World::new(&heap());
+    let mut world = World::new(&heap(1 << 32));
     let mut interpreter = Interpreter::new(store);
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);

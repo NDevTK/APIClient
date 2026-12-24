@@ -37,7 +37,7 @@ pub fn entry(arena: &Arena, node: u32, index: usize) -> u32 {
 }
 
 pub fn set_entry(arena: &Arena, at: Entry, unit: u32) {
-    debug_assert!(arena.alone(at.node), "a shared node is written");
+    assert!(arena.alone(at.node), "a shared node is written");
     let word = &arena.words(at.node)[at.index / 2];
     let shift = at.index % 2 * 32;
     word.store(

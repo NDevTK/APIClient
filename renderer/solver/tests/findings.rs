@@ -46,7 +46,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
         .map(|(name, text)| (*name, &text[..]))
         .collect();
     let store = Store::new();
-    let mut world = World::new(&renderer_page::heap());
+    let mut world = World::new(&renderer_page::heap(1 << 32));
     let mut pages = Pages::new(&store);
     pages.open(&mut world, &sources);
     let parser = Pages::parser(&world);

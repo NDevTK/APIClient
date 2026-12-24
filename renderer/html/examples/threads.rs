@@ -168,7 +168,7 @@ fn main() {
     for file in std::env::args().skip(1) {
         let is_page = !file.ends_with(".js");
         let store = Store::new();
-        let heap = renderer_html::heap();
+        let heap = renderer_html::heap(1 << 32);
         let mut world = first(&store, &heap, &file, is_page);
         let copies = if is_page { WORLDS * 40 } else { WORLDS };
         let mut least = [f64::MAX; 3];

@@ -150,7 +150,7 @@ impl Realm<'_> {
 /// What came of one run of a test, `ok` where it passed.
 fn verdict(test: &Test, source: &str, strict: bool, harness: &HashMap<String, String>) -> String {
     let store = Store::new();
-    let mut world = World::new(&heap());
+    let mut world = World::new(&heap(1 << 32));
     let mut interpreter = Interpreter::new(&store);
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);

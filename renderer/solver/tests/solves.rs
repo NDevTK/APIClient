@@ -33,7 +33,7 @@ fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
 
 /// What the script prints that finds these texts, its questions answered by its own operations.
 fn page(store: &Store, source: &str, held: &[(String, String)]) -> Vec<String> {
-    let mut world = World::new(&renderer_page::heap());
+    let mut world = World::new(&renderer_page::heap(1 << 32));
     let mut pages = Pages::new(store);
     pages.interpreter.asks_sources = true;
     pages.open(&mut world, &[]);

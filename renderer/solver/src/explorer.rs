@@ -156,7 +156,7 @@ impl<'s> Explorer<'s> {
         let mut pages = Pages::new(store);
         pages.interpreter.asks_sources = true;
         pages.asks_writes = true;
-        let mut world = World::new(&renderer_page::heap());
+        let mut world = World::new(&renderer_page::heap(1 << 32));
         let empty = world.fork();
         pages.open(&mut world, sources);
         let parser = Pages::parser(&world);

@@ -18,7 +18,7 @@ struct Page<'s> {
 
 impl<'s> Page<'s> {
     fn new(store: &'s Store) -> Page<'s> {
-        let mut world = World::new(&renderer_html::heap());
+        let mut world = World::new(&renderer_html::heap(1 << 32));
         let document = Node::document(&mut world.mem);
         let start = Start {
             document,

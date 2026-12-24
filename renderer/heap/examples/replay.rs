@@ -374,7 +374,7 @@ fn main() {
     std::io::stdin()
         .read_to_end(&mut input.bytes)
         .expect("a recording");
-    let heap = Heap::new(&[Kind::of::<Thing>(), Kind::of::<Extra>()]);
+    let heap = Heap::new(&[Kind::of::<Thing>(), Kind::of::<Extra>()], 1 << 32);
     let mut replay = Replay {
         world: World::new(&heap),
         known: Known {

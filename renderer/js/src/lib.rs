@@ -62,9 +62,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<bigint::BigInt>(),
 ];
 
-/// A heap of the records of this crate.
-pub fn heap() -> Arc<Heap> {
-    Heap::new(KINDS)
+/// A heap of the records of this crate, of so many bytes at most.
+pub fn heap(ceiling: usize) -> Arc<Heap> {
+    Heap::new(KINDS, ceiling)
 }
 
 /// Runs the world's script to its end and the jobs it left, `quantum` units of work at a time, tracing where it asks and

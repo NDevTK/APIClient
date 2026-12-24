@@ -9,6 +9,7 @@ use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
 use crate::value::Value;
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 /// The store of an instance's worlds, and the record types they are made of.
@@ -18,8 +19,8 @@ pub struct Heap {
 }
 
 impl Heap {
-    /// A heap of the record types `kinds`, which are all it can hold.
-    pub fn new(kinds: &[Kind]) -> Arc<Heap> {
+    /// A heap of the record types `kinds`, which are all it can hold, in at most `ceiling` bytes of the system's memory.
+    pub fn new(kinds: &[Kind], ceiling: usize) -> Arc<Heap> {
         let mut all = [None; 256];
         for kind in kinds
             .iter()
@@ -36,7 +37,7 @@ impl Heap {
             }
         }
         Arc::new(Heap {
-            arena: Arena::new(),
+            arena: Arena::new(ceiling),
             kinds: all,
         })
     }
@@ -44,6 +45,12 @@ impl Heap {
     /// Bytes of blocks and table nodes held, those a thread keeps spare included.
     pub fn held(&self) -> usize {
         self.arena.used()
+    }
+
+    /// Whether there is memory for another step of each world that runs. Where there is none after `Mem::full` made a world
+    /// rest and `World::collect` traced it, worlds have to go before any goes on, or the instance ends and says so.
+    pub fn has_room(&self) -> bool {
+        self.arena.has_room()
     }
 
     /// Gives memory nobody uses back to the system. Without it the heap keeps what it once took for what it needs next:
@@ -59,15 +66,15 @@ struct Parted {
     at: u64,
     /// Blocks kept between the fork before and this one.
     kept: u32,
-    before: Option<Arc<Parted>>,
+    /// Dropped by `Parted::drop` alone: a chain is as long as the page made it.
+    before: ManuallyDrop<Option<Arc<Parted>>>,
 }
 
 impl Drop for Parted {
     fn drop(&mut self) {
-        // A chain is as long as the page made it, so it is dropped in a loop.
         let mut before = self.before.take();
-        while let Some(mut parted) = before.and_then(Arc::into_inner) {
-            before = parted.before.take();
+        while let Some(parted) = before.and_then(Arc::into_inner) {
+            before = ManuallyDrop::new(parted).before.take();
         }
     }
 }
@@ -296,7 +303,7 @@ impl World {
         let parted = Arc::new(Parted {
             at: self.mem.next,
             kept: std::mem::take(&mut self.kept),
-            before: self.parted.take(),
+            before: ManuallyDrop::new(self.parted.take()),
         });
         self.parted = Some(parted.clone());
         let arena = &self.mem.heap.arena;
