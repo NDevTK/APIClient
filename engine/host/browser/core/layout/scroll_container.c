@@ -89,9 +89,7 @@ bool scroll_container_propagates_overflow_to_viewport(lxb_dom_element_t *el)
     if (n == root) return true;
     /* §3.1.4's second sentence: the root is an HTML-namespace `html` element whose computed `overflow` is
        `visible` in both axes, and this body element's "display value is also not none". */
-    if (!element_view_has_box(n)) return false;
-    /* css-contain-2 §2: containment active on `html` or `body` disables the body's propagation. */
-    if (containment_disables_body_propagation(lxb_dom_interface_node(n->owner_document))) return false;
+    if (containment_propagating_body(lxb_dom_interface_node(n->owner_document)) != n) return false;
     rel = lxb_dom_interface_element(root);
     tag = lxb_dom_element_local_name(rel, &taglen);
     if (root->ns != LXB_NS_HTML || taglen != 4 || memcmp(tag, "html", 4) != 0) return false;
