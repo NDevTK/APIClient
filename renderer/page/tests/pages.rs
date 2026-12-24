@@ -189,7 +189,9 @@ fn a_request_says_what_of_its_address_is_unknown() {
         ("location.hash", "#b%20c"),
     ];
     pages.open(&mut world, &Visit::of(&sources));
-    let markup = r#"<img src="../r?known"><script>var i = document.createElement("img"); i.src = "r?" + location.hash; i = document.createElement("img"); i.src = "./r?" + location.hash; print(i.src);</script>"#;
+    let markup = r#"<img src="../r?known"><script>var i = document.createElement("img"); i.src = "r?" + location.hash; i = document.createElement("img"); i.src = "./r?" + location.hash; print(i.src);
+
+        import("/m?" + location.hash); import(new String("/m?" + location.hash)); import(location.hash).catch(e => print(e.message));</script>"#;
     let parser = Pages::parser(&world);
     let markup = Value::name(store.name(markup).0);
     Parser::feed(&mut world.mem, parser, markup);
@@ -218,8 +220,11 @@ fn a_request_says_what_of_its_address_is_unknown() {
     let known = ("http://a.example/r?known".to_owned(), false);
     let part = ("http://a.example/p/r?#b%20c".to_owned(), true);
     let changed = ("http://a.example/p/r?#b%20c".to_owned(), false);
-    assert_eq!(asked, [known, part, changed]);
-    assert_eq!(pages.interpreter.printed, ["http://a.example/p/r?#b%20c"]);
+    let module = ("http://a.example/m?#b%20c".to_owned(), true);
+    assert_eq!(asked, [known, part, changed, module]);
+    let refused = "Failed to resolve module specifier '#b%20c'";
+    let printed = ["http://a.example/p/r?#b%20c", refused];
+    assert_eq!(pages.interpreter.printed, printed);
     assert_eq!(
         missed,
         ["an address that an unknown changes the form of"; 2]
@@ -330,4 +335,30 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
         "http://e.example /act?",
     ];
     assert_eq!(told, expected);
+}
+
+/// A script that comes to what is not built rests by its name, and the page is none the worse for it.
+#[test]
+fn an_unknown_that_has_no_example_is_named_where_a_text_is_taken() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let markup = "<script>document.createElement(unknown('tag'))</script>";
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    let rest = loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => break rest,
+        }
+    };
+    let expected = "Web IDL: an unknown without an example as a text";
+    assert!(
+        matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what == expected),
+        "{rest:?}"
+    );
 }

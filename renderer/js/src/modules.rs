@@ -1,15 +1,17 @@
 //! ECMAScript §16.2.1 Module Semantics: a page's modules, how they are linked and evaluated, and `import()`. The host makes a
 //! module of each text that it loaded, says which modules its requests came to, and enters the first one.
 
+use crate::assumed::Assumed;
 use crate::interpret::{Interpreter, environment, environment_of};
 use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step};
 use crate::map::Map;
+use crate::need;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::property::{Key, Property};
 use crate::realm::Intrinsic;
 use crate::store::{Name, PLAIN};
 use crate::text;
-use crate::unknown::Path;
+use crate::unknown::{Path, as_unknown};
 use renderer_content::code::{Form, cell};
 use renderer_content::source::Source;
 use renderer_content::tree::{Declared, Exported, Part, Request};
@@ -193,7 +195,7 @@ impl<'s> Interpreter<'s> {
     }
 
     /// Takes the first `import()` that waits for a module: §16.2.1.10 HostLoadImportedModule ( referrer, moduleRequest,
-    /// hostDefined, payload ).
+    /// hostDefined, payload ). Its specifier is a text, or an unknown whose example is one.
     pub fn take_import(&self, mem: &mut Mem, path: Ref<Path>) -> Option<Wanted> {
         let row = mem.get(path).imports.some()?;
         let list = mem.get(row).cells;
@@ -1060,11 +1062,23 @@ pub fn import(s: &mut Step<'_, '_>) -> Next {
             s.catch_at(9);
             s.text_of(B, 1)
         }
-        1 if s.at(C) == Value::UNDEFINED => s.to(8),
-        1 if s.at(C).as_object().is_none() => {
-            s.type_error("The second argument to import() must be an object")
+        1 => {
+            // The specifier stays as it is, for the address made of it says what of it is unknown.
+            need!(s.assume(s.at(B), Assumed::Imported));
+            need!(s.take_examples(&[C], Assumed::Imported));
+            match s.at(C) {
+                Value::UNDEFINED => s.to(8),
+                v if v.as_object().is_none() => {
+                    s.type_error("The second argument to import() must be an object")
+                }
+                v => s.get_name(v, Name::WITH, NOW, 2),
+            }
         }
-        1 => s.get_name(s.at(C), Name::WITH, NOW, 2),
+        2 | 4 if as_unknown(s.at(NOW)).is_some() => {
+            let known = need!(s.assume(s.at(NOW), Assumed::Imported));
+            let stage = s.stage();
+            s.give(NOW, known, stage)
+        }
         2 if s.at(NOW) == Value::UNDEFINED => s.to(8),
         2 if s.at(NOW).as_object().is_none() => s.type_error("The 'with' option must be an object"),
         2 => {
