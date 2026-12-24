@@ -1,0 +1,11 @@
+<!doctype html><style>
+html { background: #eef; overflow: hidden } body { margin: 0; font: 10px/1 Ahem }
+.p { position: relative; width: 90px; height: 50px; background: #ccc; margin-bottom: 6px } .a { position: absolute; width: 30px; height: 20px; background: #c00 }
+.cut { overflow: hidden; width: 40px; height: 30px; background: #9c9 } .half { opacity: 0.5 } .b { background: #00c }
+</style><body>
+<div class=p><div class=cut><div class=a style="left:60px;top:10px"></div><div style="width:60px;height:10px;background:#fa0"></div></div></div>
+<div class=p><div class=cut style="position:relative"><div class=a style="left:20px;top:20px"></div></div><div class=a style="right:5px;bottom:-4px"></div><div class="a b" style="right:15px;bottom:5px;z-index:-1"></div></div>
+<div class=p><div class=half style="height:20px;background:#0a0"><div class=a style="left:50px;top:10px"></div><div class=cut><div class=a style="left:10px;top:25px;z-index:2"></div></div></div><div class="a b" style="left:30px;top:15px"></div></div>
+<div class=p style="transform:translate(100px,-60px)"><div style="position:fixed;right:2px;bottom:3px;width:12px;height:9px;background:#f0f"></div>xx<span style="position:relative">yy<i class="a b" style="left:5px;top:5px"></i></span></div>
+<div style="position:fixed;right:1100px;top:4px;width:40px;height:30px;background:#333"><div class=a style="inset:4px;width:auto;height:auto"></div></div>
+<div class=p style="display:flex;justify-content:center;align-items:center"><div class=a>x</div><a class="a b" style="right:0">y</a></div>

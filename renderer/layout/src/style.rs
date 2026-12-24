@@ -96,6 +96,14 @@ pub enum Position {
     Sticky,
 }
 
+/// Which boxes that are out of the flow a box is the containing block of.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Holds {
+    None,
+    Absolute,
+    All,
+}
+
 /// css-overflow-3 §3.1; `clip` is `Visible` to layout.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Overflow {
@@ -129,6 +137,10 @@ pub struct BoxStyle {
     pub inner: Inner,
     pub is_list_item: bool,
     pub position: Position,
+    /// But for what `will-change` says, which is in that of a box: see `Holds::of`.
+    pub holds: Holds,
+    /// It was inline before it was taken out of the flow, so it would stand in a line.
+    pub was_inline: bool,
     pub float: Side,
     /// `clear`: left and right.
     pub clear: [bool; 2],
@@ -329,8 +341,10 @@ impl Styles {
         if let Some((_, styled)) = self.read.get(&place) {
             return styled.clone();
         }
+        let mut own = BoxStyle::of(style);
+        own.holds = Holds::of(store, style);
         let styled = Styled {
-            own: self.boxes.put(BoxStyle::of(style)),
+            own: self.boxes.put(own),
             text: self.texts.put(TextStyle::of(store, style)),
         };
         self.read.insert(place, (style.clone(), styled.clone()));
@@ -479,6 +493,8 @@ impl BoxStyle {
                 "sticky" => Position::Sticky,
                 _ => Position::Static,
             },
+            holds: Holds::of_values(style),
+            was_inline: style.was_inline,
             float: match word(style, "float") {
                 "left" | "inline-start" => Side::Left,
                 "right" | "inline-end" => Side::Right,
@@ -526,6 +542,8 @@ impl BoxStyle {
             inner: Inner::Flow,
             is_list_item: false,
             position: Position::Static,
+            holds: Holds::None,
+            was_inline: false,
             float: Side::None,
             clear: [false; 2],
             margin: [const { Some(Length::ZERO) }; 4],
@@ -570,6 +588,52 @@ impl BoxStyle {
 
     pub fn is_out_of_flow(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
+    }
+}
+
+/// The properties whose any value but `none` makes a box the containing block of all in it.
+const ALONE: [&str; 7] = [
+    "transform",
+    "translate",
+    "rotate",
+    "scale",
+    "perspective",
+    "filter",
+    "backdrop-filter",
+];
+
+impl Holds {
+    /// css-position-3 §2.1, css-transforms-1 §2 and css-contain-2 §3, with what else has it in Chrome 159.
+    pub fn of(store: &Store, style: &Style) -> Holds {
+        Holds::of_values(style).max(Holds::of_names(store, style))
+    }
+
+    fn of_values(style: &Style) -> Holds {
+        let has = |name: &str, among: &[&str]| {
+            let own = words(style.named(name));
+            own.iter().any(|word| among.contains(word))
+        };
+        let is_plain = |name: &&str| words(style.named(name)) == ["none"];
+        let contains = ["layout", "paint", "strict", "content"];
+        match () {
+            () if !ALONE.iter().all(is_plain) || has("contain", &contains) => Holds::All,
+            () if word(style, "position") != "static" => Holds::Absolute,
+            () => Holds::None,
+        }
+    }
+
+    /// css-will-change-1 §3: a property that is named there does what its values would.
+    fn of_names(store: &Store, style: &Style) -> Holds {
+        let own = style.named("will-change").items().iter();
+        let holds = own.map(|item| match item {
+            Item::Ident(name) => match store.text(*name).to_string() {
+                name if ALONE.contains(&&*name) => Holds::All,
+                name if name == "position" => Holds::Absolute,
+                _ => Holds::None,
+            },
+            _ => Holds::None,
+        });
+        holds.max().unwrap_or(Holds::None)
     }
 }
 

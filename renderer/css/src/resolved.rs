@@ -80,7 +80,8 @@ pub struct Used {
     pub whole: [f64; 2],
     pub margin: [f64; 4],
     pub padding: [f64; 4],
-    pub inset: Option<[f64; 4]>,
+    /// None for one that stays `auto`.
+    pub inset: Option<[Option<f64>; 4]>,
 }
 
 impl Used {
@@ -94,7 +95,7 @@ impl Used {
             _ => match name.split_once('-') {
                 Some(("margin", side)) => Some(self.margin[place(side)?]),
                 Some(("padding", side)) => Some(self.padding[place(side)?]),
-                _ => Some(self.inset?[place(name)?]),
+                _ => self.inset?[place(name)?],
             },
         }
     }

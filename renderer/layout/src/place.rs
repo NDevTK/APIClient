@@ -1,9 +1,12 @@
 //! Where the boxes of an element are: cssom-view-1 §6 getClientRects(), found by the way from the root's fragment down to them.
+//!
+//! Residual. Not covered: an inline box that sticks, which stays in its line. The next diff builds: `Within::stuck` for the parts of it.
+//! Absence shows as: a `span` with `position: sticky` that scrolls out of sight.
 
 use crate::flow::{Layouter, Run};
-use crate::fragment::{Fragment, Parts, Point, Shows};
+use crate::fragment::{Away, Fragment, Parts, Point, Shows};
 use crate::store::{BoxId, Contents};
-use crate::style::{self, BOTTOM, BoxStyle, LEFT, Outer, RIGHT, TOP};
+use crate::style::{self, BOTTOM, BoxStyle, LEFT, Outer, Position, RIGHT, TOP};
 use crate::tree::{Boxes, Content, Item};
 use crate::unit::LayoutUnit;
 use renderer_css::style::Style;
@@ -27,6 +30,8 @@ pub struct Laid<'a> {
     pub style: &'a dyn Fn(Ref<Node>) -> Arc<Style>,
     /// How far what is in an element's box was scrolled, asked of those that scroll.
     pub scrolled: &'a dyn Fn(Ref<Node>) -> Point,
+    /// Places are asked for as if nothing were scrolled, but for how far a box that sticks was moved by it.
+    pub is_resting: bool,
 }
 
 /// An element's own box.
@@ -35,8 +40,87 @@ pub struct Own<'a> {
     pub area: Area,
     pub style: &'a BoxStyle,
     pub fragment: &'a Fragment,
-    /// The content box around it, which percentages are of: its corner from that of the border box, and its size.
+    /// Its containing block, which percentages are of: its corner from that of the border box around, and its size.
     pub around: Area,
+    /// Where it is from the same corner.
+    pub by: Point,
+    /// Of one that sticks, what its insets are shares of.
+    pub port: Point,
+}
+
+/// What moves a box that sticks: css-position-3 §3.4 Scroll Position of Sticky Positioned Boxes. All of it is on the page.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub struct Within {
+    /// "Nearest scrollport", without the paddings of what scrolls, as Chrome 159 has it.
+    pub port: Area,
+    /// The containing block.
+    pub block: Area,
+}
+
+impl Within {
+    /// For the children of a box, which are from an `origin` and scrolled so far.
+    pub fn child(self, style: &BoxStyle, own: &Fragment, origin: Point, by: Point) -> Within {
+        let ([start, size], scrolls) = (inner(style, own), style.scrolls());
+        // css-position-3 §2.1: of a box that scrolls it is all that it scrolls.
+        let end = [RIGHT, BOTTOM].map(|side| own.padding[side]);
+        let area = |axis: usize| own.inside[axis] - end[axis] - start[axis];
+        let whole = [0, 1].map(|axis: usize| match scrolls {
+            true => size[axis].max(area(axis)),
+            false => size[axis],
+        });
+        Within {
+            port: if scrolls {
+                [moved(moved(origin, by), start), size]
+            } else {
+                self.port
+            },
+            block: if style.is_anonymous {
+                self.block
+            } else {
+                [moved(origin, start), whole]
+            },
+        }
+    }
+
+    /// Where a box is that would be `at` a place.
+    pub fn stuck(self, style: &BoxStyle, size: Point, at: Point) -> Point {
+        if style.position != Position::Sticky {
+            return at;
+        }
+        let ([port, seen], [block, whole]) = (self.port, self.block);
+        let zero = LayoutUnit::ZERO;
+        let inset = |side: usize, axis: usize| {
+            let inset = style.inset[side].as_ref();
+            inset.map(|inset| inset.get(seen[axis]))
+        };
+        let margin = |side: usize| {
+            let margin = style.margin[side].as_ref();
+            margin.map_or(zero, |margin| margin.get(whole[0]))
+        };
+        [(LEFT, RIGHT), (TOP, BOTTOM)].map(|(start, end)| {
+            let axis = usize::from(start == TOP);
+            let mut at = at[axis];
+            if let Some(inset) = inset(end, axis) {
+                let over = port[axis] + seen[axis] - inset - size[axis] - at;
+                let room = block[axis] + margin(start) - at;
+                at += over.min(zero).max(room.min(zero));
+            }
+            if let Some(inset) = inset(start, axis) {
+                let over = port[axis] + inset - at;
+                let room = block[axis] + whole[axis] - margin(end) - size[axis] - at;
+                at += over.or_zero().min(room.or_zero());
+            }
+            at
+        })
+    }
+}
+
+/// The content box of a box, from the corner of its border.
+fn inner(style: &BoxStyle, own: &Fragment) -> Area {
+    let start = [LEFT, TOP].map(|side| style.border[side] + own.padding[side]);
+    let end = [RIGHT, BOTTOM].map(|side| style.border[side] + own.padding[side]);
+    let size = |axis: usize| own.size[axis] - start[axis] - end[axis] - own.bars[axis];
+    [start, [size(0), size(1)].map(LayoutUnit::or_zero)]
 }
 
 /// What an element or a text has.
@@ -60,6 +144,9 @@ impl<'a> Laid<'a> {
                     open[start..].reverse();
                 }
                 Some(Found::Inline(own)) => all.extend(own),
+                // What is out of the lines is no part of an inline box around it.
+                Some(Found::Box(Own { style, .. }))
+                    if r != element && (style.is_floating() || style.is_out_of_flow()) => {}
                 Some(Found::Box(own)) => all.push(own.area),
                 None => {}
             }
@@ -113,7 +200,11 @@ impl<'a> Laid<'a> {
             fragment: root,
             at: corner,
             around: [Point::default(), self.run.room()],
+            by: corner,
+            within: self.outside(self.mem.get(r).owner()),
         };
+        // Those that it goes through, each with its element and the number of the next one in it.
+        let mut path: Vec<(Stand<'a>, Ref<Node>, u32)> = Vec::new();
         for (left, place) in way.iter().enumerate().rev() {
             if let Some(kid) = place.at {
                 let (Parts::Blocks(kids), Content::Blocks(ids) | Content::Flex(ids)) =
@@ -121,9 +212,14 @@ impl<'a> Laid<'a> {
                 else {
                     unreachable!("a child is among blocks");
                 };
-                let (by, into) = &kids[kid as usize];
-                let into = self.layouter.get(*into);
-                stand = self.go(stand, place.of, (ids[kid as usize], into), *by);
+                path.push((stand, place.of, kid));
+                stand = match kids[kid as usize] {
+                    (by, Some(into)) => {
+                        let into = (ids[kid as usize], &**self.layouter.get(into));
+                        self.go(stand, place.of, into, by)
+                    }
+                    (_, None) => self.away(&path),
+                };
             }
             let Some((first, last)) = place.items else {
                 continue;
@@ -138,20 +234,27 @@ impl<'a> Laid<'a> {
                 .filter(|piece| (first..last).contains(&piece.item))
                 .peekable();
             let piece = pieces.peek()?;
-            if let Shows::Box(into) = &piece.shows {
+            if !matches!(piece.shows, Shows::Text(..) | Shows::Inline) {
                 let (Item::Atomic(kid) | Item::Aside(kid) | Item::Block(kid)) =
                     &inline.items[first as usize]
                 else {
                     unreachable!("only a box is shown as one");
                 };
-                stand = self.go(stand, place.of, (*kid, self.layouter.get(*into)), piece.at);
+                path.push((stand, place.of, first));
+                stand = match piece.shows {
+                    Shows::Box(into) => {
+                        let into = (*kid, &**self.layouter.get(into));
+                        self.go(stand, place.of, into, piece.at)
+                    }
+                    _ => self.away(&path),
+                };
                 continue;
             }
             assert_eq!(
                 left, 0,
                 "what is in an inline box is of the box around its lines"
             );
-            let origin = self.origin(&stand, place.of);
+            let (origin, _) = self.inside(&stand, place.of);
             let areas = pieces.map(|piece| [moved(origin, piece.at), piece.size]);
             return Some(Found::Inline(areas.collect()));
         }
@@ -160,16 +263,73 @@ impl<'a> Laid<'a> {
             style: &self.contents.get(stand.id).style,
             fragment: stand.fragment,
             around: stand.around,
+            by: stand.by,
+            port: stand.within.port[1],
         }))
     }
 
-    /// Where the parts of a box of the element are from.
-    fn origin(self, stand: &Stand<'_>, of: Ref<Node>) -> Point {
-        let by = match self.contents.get(stand.id).style.scrolls() {
-            true => (self.scrolled)(of),
-            false => return stand.at,
+    /// From where one that the window holds stands on the page: css-position-3 §2.1, what is fixed goes with the window.
+    pub fn window(self, away: &Away, document: Ref<Node>) -> Point {
+        match away.is_fixed && !self.is_resting {
+            true => (self.scrolled)(document),
+            false => Point::default(),
+        }
+    }
+
+    /// The box at the end of a path, which is out of the flow: the nearest one on it that holds it has it.
+    fn away(self, path: &[(Stand<'a>, Ref<Node>, u32)]) -> Stand<'a> {
+        let is_at = |from: usize| {
+            move |away: &&Away| {
+                let steps = path[from..].iter().map(|(.., step)| *step);
+                away.way.steps().eq(steps)
+            }
         };
-        [0, 1].map(|axis: usize| stand.at[axis] - by[axis])
+        let around = path.iter().enumerate().rev();
+        let mut around = around.filter_map(|(at, (stand, of, _))| {
+            let away = stand.fragment.away.iter().find(is_at(at))?;
+            let (origin, within) = self.inside(stand, *of);
+            Some((away, origin, within))
+        });
+        let (away, origin, within) = around.next().unwrap_or_else(|| {
+            let away = self.run.away.iter().find(is_at(0));
+            let away = away.expect("the window holds what nothing else does");
+            let document = self.mem.get(path[0].1).owner();
+            (away, self.window(away, document), self.outside(document))
+        });
+        Stand {
+            id: away.id,
+            fragment: self.layouter.get(away.fragment),
+            at: moved(origin, away.at),
+            around: away.around,
+            by: away.at,
+            within,
+        }
+    }
+
+    /// For a box that is in no other.
+    pub fn outside(self, document: Ref<Node>) -> Within {
+        let window = [(self.scrolled)(document), self.run.room()];
+        Within {
+            port: window,
+            block: window,
+        }
+    }
+
+    /// Where the parts of a box of the element are from, and what sticks among them goes by.
+    fn inside(self, stand: &Stand<'_>, of: Ref<Node>) -> (Point, Within) {
+        let style = &self.contents.get(stand.id).style;
+        let by = match style.scrolls() {
+            true => (self.scrolled)(of),
+            false => Point::default(),
+        };
+        let origin = match self.is_resting {
+            true => stand.at,
+            false => [0, 1].map(|axis: usize| stand.at[axis] - by[axis]),
+        };
+        (
+            origin,
+            stand.within.child(style, stand.fragment, origin, by),
+        )
     }
 
     /// From a box of the element to one in it.
@@ -180,15 +340,15 @@ impl<'a> Laid<'a> {
         (id, fragment): (BoxId, &'a Fragment),
         by: Point,
     ) -> Stand<'a> {
-        let (style, own) = (&self.contents.get(from.id).style, from.fragment);
-        let start = [LEFT, TOP].map(|side| style.border[side] + own.padding[side]);
-        let end = [RIGHT, BOTTOM].map(|side| style.border[side] + own.padding[side]);
-        let room = |axis: usize| own.size[axis] - start[axis] - end[axis] - own.bars[axis];
+        let (origin, within) = self.inside(&from, of);
+        let style = &self.contents.get(id).style;
         Stand {
             id,
             fragment,
-            at: moved(self.origin(&from, of), by),
-            around: [start, [room(0), room(1)].map(LayoutUnit::or_zero)],
+            at: within.stuck(style, fragment.size, moved(origin, by)),
+            around: inner(&self.contents.get(from.id).style, from.fragment),
+            by,
+            within,
         }
     }
 }
@@ -201,6 +361,9 @@ struct Stand<'a> {
     at: Point,
     /// As in `Own`.
     around: Area,
+    by: Point,
+    /// What it is in.
+    within: Within,
 }
 
 fn moved(at: Point, by: Point) -> Point {

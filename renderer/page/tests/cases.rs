@@ -510,6 +510,11 @@ fn a_second_has_sixty_frames() {
 }
 
 #[test]
+fn positioned_boxes_are_where_chrome_has_them() {
+    check("placed");
+}
+
+#[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
 }

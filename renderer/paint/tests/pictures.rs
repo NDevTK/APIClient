@@ -65,5 +65,6 @@ cases! {
     layers,
     lines,
     order,
+    placed,
     text,
 }

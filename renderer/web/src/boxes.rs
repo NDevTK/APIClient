@@ -29,7 +29,9 @@ use renderer_layout::fragment::Point;
 use renderer_layout::lines::{Faces, There};
 use renderer_layout::place::{Area, Laid, Own};
 use renderer_layout::store::Contents;
-use renderer_layout::style::{BOTTOM, BoxStyle, LEFT, Outer, Position, RIGHT, TOP, word, words};
+use renderer_layout::style::{
+    BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Position, RIGHT, TOP, word,
+};
 use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Source};
 use renderer_layout::unit::LayoutUnit;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -382,7 +384,7 @@ pub fn used(
 }
 
 fn used_of(own: &Own<'_>) -> Used {
-    let (style, whole, room) = (own.style, own.area[1], own.around[1]);
+    let (style, whole, room, port) = (own.style, own.area[1], own.around[1], own.port);
     let padding = own.fragment.padding;
     let inner = client_size(own);
     let size = match style.by_border {
@@ -396,6 +398,10 @@ fn used_of(own: &Own<'_>) -> Used {
         let own = style.margin[side].as_ref();
         own.map_or(LayoutUnit::ZERO, |own| own.get(room[0]))
     });
+    let out = style.is_out_of_flow().then(|| out_of(own));
+    if let Some((_, all)) = out {
+        margin = all;
+    }
     // CSS 2 §10.3.3: the margins of a block that are `auto` have what is left over.
     if style.outer == Outer::Block && !style.is_floating() && !style.is_out_of_flow() {
         margin[LEFT] = left_of(style, whole[0], room[0]);
@@ -407,13 +413,21 @@ fn used_of(own: &Own<'_>) -> Used {
         let whole = room[if side == LEFT || side == RIGHT { 0 } else { 1 }];
         style.inset[side].as_ref().map(|inset| inset.get(whole))
     };
-    let inset = (style.position == Position::Relative).then(|| {
-        let other = |side: usize| [BOTTOM, LEFT, TOP, RIGHT][side];
-        [TOP, RIGHT, BOTTOM, LEFT].map(|side| {
-            let opposite = inset(other(side)).map_or(LayoutUnit::ZERO, |inset| -inset);
-            inset(side).unwrap_or(opposite).pixels()
-        })
-    });
+    let inset = match style.position {
+        Position::Static => None,
+        Position::Relative => Some([TOP, RIGHT, BOTTOM, LEFT].map(|side| {
+            let other = [BOTTOM, LEFT, TOP, RIGHT][side];
+            let opposite = inset(other).map_or(LayoutUnit::ZERO, |inset| -inset);
+            Some(inset(side).unwrap_or(opposite))
+        })),
+        Position::Sticky => Some([TOP, RIGHT, BOTTOM, LEFT].map(|side| {
+            let axis = usize::from(side == TOP || side == BOTTOM);
+            let own = style.inset[side].as_ref();
+            own.map(|own| own.get(port[axis]))
+        })),
+        Position::Absolute | Position::Fixed => out.map(|(insets, _)| insets.map(Some)),
+    };
+    let inset = inset.map(|sides| sides.map(|side| side.map(LayoutUnit::pixels)));
     Used {
         size: size.map(LayoutUnit::pixels),
         whole: whole.map(LayoutUnit::pixels),
@@ -421,6 +435,31 @@ fn used_of(own: &Own<'_>) -> Used {
         padding: padding.map(LayoutUnit::pixels),
         inset,
     }
+}
+
+/// The insets and the margins of a box that is out of the flow, as they came to be: css-position-3 §3.5.1 and §4.2. An inset that is
+/// `auto` is what is left at its side, and so is such a margin between two insets that are not.
+fn out_of(own: &Own<'_>) -> ([LayoutUnit; 4], [LayoutUnit; 4]) {
+    let ([corner, room], size) = (own.around, own.area[1]);
+    let (mut insets, mut margins) = ([LayoutUnit::ZERO; 4], [LayoutUnit::ZERO; 4]);
+    for (axis, sides) in [(0, [LEFT, RIGHT]), (1, [TOP, BOTTOM])] {
+        let near = own.by[axis] - corner[axis];
+        let rest = [near, room[axis] - near - size[axis]];
+        let style = |of: &[Option<Length>; 4], whole: LayoutUnit| {
+            sides.map(|side| of[side].as_ref().map(|length| length.get(whole)))
+        };
+        let inset = style(&own.style.inset, room[axis]);
+        let margin = style(&own.style.margin, room[0]);
+        let is_between = inset.iter().all(Option::is_some);
+        for (at, side) in sides.into_iter().enumerate() {
+            margins[side] = margin[at].unwrap_or(match inset[at] {
+                Some(inset) if is_between => rest[at] - inset,
+                _ => LayoutUnit::ZERO,
+            });
+            insets[side] = inset[at].unwrap_or(rest[at] - margins[side]);
+        }
+    }
+    (insets, margins)
 }
 
 /// Tells who runs the page of something that is not built, once until it is taken.
@@ -470,6 +509,7 @@ pub fn view<R>(
             run,
             style: &style,
             scrolled: &kept,
+            is_resting: false,
         },
         store,
         document,
@@ -551,10 +591,10 @@ impl<'a> View<'a> {
         self.laid
     }
 
-    /// Over the same boxes as if nothing were scrolled.
+    /// See `Laid::is_resting`.
     pub fn resting(&self) -> Laid<'a> {
         Laid {
-            scrolled: &|_| Point::default(),
+            is_resting: true,
             ..self.laid
         }
     }
@@ -574,8 +614,11 @@ impl<'a> View<'a> {
 
     /// css-position-3 §2.1: whether the containing block of boxes that are positioned in it is this element's.
     pub fn contains_positioned(&self, r: Ref<Node>) -> bool {
-        let style = self.style(r);
-        word(&style, "position") != "static" || contains_fixed(&style)
+        self.holds(r) != Holds::None
+    }
+
+    fn holds(&self, r: Ref<Node>) -> Holds {
+        Holds::of(self.store, &self.style(r))
     }
 
     /// The element whose box is the containing block of another's, or none for the window.
@@ -587,7 +630,7 @@ impl<'a> View<'a> {
         };
         let mut around = std::iter::successors(above(&r), above);
         match word(&self.style(r), "position") {
-            "fixed" => around.find(|r| contains_fixed(&self.style(*r))),
+            "fixed" => around.find(|r| self.holds(*r) == Holds::All),
             "absolute" => around.find(|r| self.contains_positioned(*r)),
             _ => around.next(),
         }
@@ -644,36 +687,6 @@ impl<'a> View<'a> {
         port.at = [0, 1].map(|axis: usize| at[axis].min(most[axis]));
         port
     }
-}
-
-/// css-transforms-2 §3, filter-effects-1 §5 and css-contain-2 §3: what makes an element the containing block of all that is in it.
-fn contains_fixed(style: &Style) -> bool {
-    let is_none = |name: &str| word(style, name) == "none";
-    let changes = [
-        "transform",
-        "translate",
-        "rotate",
-        "scale",
-        "perspective",
-        "filter",
-    ];
-    let will = words(style.named("will-change"));
-    let contains = words(style.named("contain"));
-    ![
-        "transform",
-        "translate",
-        "rotate",
-        "scale",
-        "perspective",
-        "filter",
-        "backdrop-filter",
-    ]
-    .into_iter()
-    .all(is_none)
-        || will.iter().any(|name| changes.contains(name))
-        || contains
-            .iter()
-            .any(|of| matches!(*of, "layout" | "paint" | "strict" | "content"))
 }
 
 /// The smallest rectangle around those that have a size, or the first where none has.

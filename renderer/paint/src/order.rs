@@ -5,11 +5,13 @@
 //! when its turn comes, so a page is walked once, and no walk is deeper in this machine's own stack than another.
 
 use crate::style::{is_decorated, is_out, stacks};
-use renderer_layout::fragment::{Fragment, FragmentId, Parts, Point, Shows};
-use renderer_layout::place::Laid;
+use renderer_base::hash::Seeded;
+use renderer_layout::fragment::{Away, Fragment, FragmentId, Parts, Point, Shows};
+use renderer_layout::place::{Laid, Within};
 use renderer_layout::store::BoxId;
 use renderer_layout::style::{BoxStyle, Overflow, Position};
 use renderer_layout::tree::{Content, Inline, Item, Shown, ShownId};
+use std::collections::HashMap;
 
 /// A box at its place on the page.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -23,6 +25,8 @@ pub struct Unit {
     /// The innermost decoration of its text, by its number likewise.
     pub decoration: Option<u32>,
     pub space: Space,
+    /// What it is in, for a box that sticks.
+    pub within: Within,
 }
 
 /// The transform and the group of the picture's list that a stacking context is painted in.
@@ -45,6 +49,18 @@ pub struct Decoration {
 pub struct Found {
     pub clips: Vec<Clip>,
     pub decorations: Vec<Decoration>,
+    /// Where the boxes are that are out of the flow, found with what holds them, which is around them. The walk meets each later, where
+    /// it is in the tree.
+    away: HashMap<ShownId, Placed, Seeded>,
+}
+
+/// As in its `Unit`.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    fragment: FragmentId,
+    at: Point,
+    clip: Option<u32>,
+    within: Within,
 }
 
 /// The box that leaves of what is in it only what is inside of its borders, in the clip around it.
@@ -189,22 +205,42 @@ impl Walk {
             false => Point::default(),
         };
         let origin = [0, 1].map(|axis: usize| unit.at[axis] - by[axis]);
-        let inside = |of: BoxId, fragment: FragmentId, kid: usize, by: Point| Unit {
-            of,
-            fragment,
-            shown: kids[kid].expect("a box says what it shows"),
-            at: moved(origin, by),
-            clip,
-            decoration: None,
-            space: unit.space,
-        };
+        let within = unit.within.child(style, fragment, origin, by);
+        found.hold(laid, unit.shown, &fragment.away, |_| origin, (clip, within));
+        let inside =
+            |found: &Found, of: BoxId, fragment: Option<FragmentId>, kid: usize, by: Point| {
+                let shown = kids[kid].expect("a box says what it shows");
+                let placed = match fragment {
+                    Some(fragment) => Placed {
+                        fragment,
+                        at: {
+                            let size = laid.layouter.get(fragment).size;
+                            let style = &laid.contents.get(of).style;
+                            within.stuck(style, size, moved(origin, by))
+                        },
+                        clip,
+                        within,
+                    },
+                    None => found.away[&shown],
+                };
+                Unit {
+                    of,
+                    fragment: placed.fragment,
+                    shown,
+                    at: placed.at,
+                    clip: placed.clip,
+                    decoration: None,
+                    space: unit.space,
+                    within: placed.within,
+                }
+            };
         match (&laid.contents.get(unit.of).content, &fragment.parts) {
             (Content::Blocks(boxes), Parts::Blocks(parts)) => {
                 debug_assert_eq!(boxes.len(), parts.len(), "each box has its fragment");
                 let start = self.open.len();
                 let kids = boxes.iter().zip(parts).enumerate();
                 self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
-                    let kid = inside(*of, *fragment, kid, *by);
+                    let kid = inside(found, *of, *fragment, kid, *by);
                     let style = kid.style(laid);
                     // Not to what floats or is out of the flow.
                     let is_in_flow = !style.is_floating() && !style.is_out_of_flow();
@@ -218,7 +254,7 @@ impl Walk {
                 let start = self.open.len();
                 let kids = boxes.iter().zip(parts).enumerate();
                 self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
-                    let kid = inside(*of, *fragment, kid, *by);
+                    let kid = inside(found, *of, *fragment, kid, *by);
                     let is_in_flow = !kid.style(laid).is_out_of_flow();
                     let decoration = decoration.filter(|_| is_in_flow);
                     (Unit { decoration, ..kid }, Of::Flexed(group))
@@ -236,6 +272,7 @@ impl Walk {
                 kids.reverse();
             }
             (Content::Lines(inline), Parts::Lines(lines)) => {
+                let decorations = found.decorate_items(laid, inline, kids, decoration);
                 let of_group = &mut self.context.groups[group as usize].contents;
                 let own = of_group.len() as u32;
                 of_group.push(Contents::Lines(Lines {
@@ -246,18 +283,20 @@ impl Walk {
                         ..unit
                     },
                     atomics: Vec::new(),
-                    decorations: found.decorate_items(laid, inline, kids, decoration),
+                    decorations,
                 }));
                 let start = self.open.len();
                 for piece in lines.iter().flat_map(|line| &line.pieces) {
-                    let Shows::Box(fragment) = piece.shows else {
-                        continue;
+                    let fragment = match piece.shows {
+                        Shows::Box(fragment) => Some(fragment),
+                        Shows::Away => None,
+                        Shows::Text(..) | Shows::Inline => continue,
                     };
                     let item = &inline.items[piece.item as usize];
                     let (Item::Atomic(of) | Item::Aside(of) | Item::Block(of)) = item else {
                         unreachable!("a box in a line is of an item that is one");
                     };
-                    let kid = inside(*of, fragment, piece.item as usize, piece.at);
+                    let kid = inside(found, *of, fragment, piece.item as usize, piece.at);
                     self.open.push((kid, Of::Item(group, own, piece.item)));
                 }
                 self.open[start..].reverse();
@@ -313,6 +352,30 @@ impl Walk {
 }
 
 impl Found {
+    /// Notes those that a box holds, or the window by the root, each from a corner of its own.
+    pub fn hold(
+        &mut self,
+        laid: Laid<'_>,
+        shown: ShownId,
+        all: &[Away],
+        origin: impl Fn(&Away) -> Point,
+        (clip, within): (Option<u32>, Within),
+    ) {
+        for away in all {
+            let shown = away.way.steps().fold(shown, |shown, step| {
+                let next = laid.boxes.shown(shown).kids[step as usize];
+                next.expect("a box says what it shows")
+            });
+            let placed = Placed {
+                fragment: away.fragment,
+                at: moved(origin(away), away.at),
+                clip,
+                within,
+            };
+            self.away.insert(shown, placed);
+        }
+    }
+
     /// The decoration of the texts in a box: one of its own, or that around it.
     fn decorate(&mut self, laid: Laid<'_>, around: Option<u32>, shown: ShownId) -> Option<u32> {
         let style = &laid.boxes.shown(shown).style;

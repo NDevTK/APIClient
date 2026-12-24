@@ -164,6 +164,7 @@ pub fn laid_out<R>(
         run: &run,
         style: &style,
         scrolled: &|_| Default::default(),
+        is_resting: false,
     };
     let elements = page.elements();
     let is_body =

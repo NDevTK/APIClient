@@ -2,16 +2,17 @@
 //! once, their widths or a layout of each in a space, and begins again when they are there. So it keeps nothing meanwhile, and goes
 //! through the items a few times however many there are.
 //!
-//! Residual. Not covered: `visibility: collapse`, and the place that a positioned child would have. The next diffs build: §9.4 step 10, and
-//! positioned boxes. Absence shows as: a folded part of a menu that keeps its place.
+//! Residual. Not covered: `visibility: collapse`. The next diff builds: §9.4 step 10. Absence shows as: a folded part of a menu that keeps
+//! its place.
 
 use crate::flow::{
     Frame, Layouter, Set, Space, State, bordered, edges, reach, said_height, shifted,
 };
-use crate::fragment::{FragmentId, Point};
+use crate::fragment::{Edge, FragmentId, Loose, Point, Stand, Way};
 use crate::store::{BoxId, Contents};
 use crate::style::{
-    Align, Aligned, BOTTOM, Basis, BoxStyle, Flex, LEFT, Overflow, RIGHT, Sides, Size, TOP,
+    Align, Aligned, BOTTOM, Basis, BoxStyle, Flex, LEFT, Overflow, Position, RIGHT, Sides, Size,
+    TOP,
 };
 use crate::tree::Content;
 use crate::unit::LayoutUnit;
@@ -133,6 +134,17 @@ fn distributed(
         Align::SpaceAround if !is_over => at(free / count / 2.0, free / count),
         Align::SpaceEvenly if !is_over => at(free / (count + 1.0), free / (count + 1.0)),
         _ => Shifts::default(),
+    }
+}
+
+/// The edge that something alone on an axis stands at, as `distributed` places it.
+fn edge(align: Align, is_reversed: bool, is_left: bool) -> Edge {
+    let free = LayoutUnit::whole(2);
+    let shift = distributed((align, false), free, 1, is_reversed, is_left).first;
+    match () {
+        () if shift == 0.0 => Edge::Start,
+        () if shift < 2.0 => Edge::Center,
+        () => Edge::End,
     }
 }
 
@@ -296,12 +308,7 @@ impl Layouter {
         for (at, id) in kids.iter().enumerate() {
             let style = &contents.get(*id).style;
             if style.is_out_of_flow() {
-                let space = Space {
-                    fits: true,
-                    is_item: false,
-                    ..axes.space
-                };
-                aside.extend(self.wanted(&mut waits, *id, space).map(|id| (at, id)));
+                aside.push((at, *id, style));
                 continue;
             }
             items.extend(self.item(contents, &mut waits, axes, at, *id));
@@ -515,13 +522,46 @@ impl Layouter {
             }
             down += *size + gaps[cross];
         }
-        for (at, id) in aside {
-            places[at] = (STARTS.map(|side| state.edges[side]), Some(id));
+        // §4.1 Absolutely-Positioned Flex Children: each as if it were the only item, as large as it is.
+        for (at, id, style) in aside {
+            let corner = STARTS.map(|side| state.edges[side]);
+            let align = style.item.align.unwrap_or(flex.items).0;
+            let mut ends = [Edge::Start; 2];
+            let is_left = main == 1 || !is_turned[0];
+            ends[main] = edge(flex.justify.0, flex.is_reversed, is_left);
+            ends[cross] = edge(align, flex.is_wrap_reversed, true);
+            for axis in 0..2 {
+                if is_turned[axis] {
+                    ends[axis] = match ends[axis] {
+                        Edge::Start => Edge::End,
+                        Edge::Center => Edge::Center,
+                        Edge::End => Edge::Start,
+                    };
+                }
+            }
+            places[at].0 = corner;
+            state.loose.push(Loose {
+                way: Way::default().behind(at as u32),
+                id,
+                is_fixed: style.position == Position::Fixed,
+                stand: Stand {
+                    at: corner,
+                    size: extent,
+                    ends,
+                },
+            });
         }
-        let kids = places
-            .into_iter()
-            .map(|(at, id)| (at, id.expect("each child has a place")));
-        state.kids = kids.collect();
+        for (at, place) in places.iter().enumerate() {
+            let (by, Some(id)) = place else {
+                continue;
+            };
+            let fragment = self.get(*id);
+            let loose = fragment.loose.iter();
+            state
+                .loose
+                .extend(loose.map(|loose| loose.within(at as u32, *by)));
+        }
+        state.kids = places;
         state.baselines = self.baselines(state, &items, &lines);
         let content = if main == 1 { whole } else { over };
         Ok(state.edges[TOP] + content)
@@ -628,7 +668,7 @@ impl Layouter {
                 line.last()
             })?;
             let (at, id) = &state.kids[item.at];
-            let fragment = self.get(*id);
+            let fragment = self.get(id.expect("an item is in the flow"));
             Some(at[1] + fragment.baselines[which].unwrap_or(fragment.size[1]))
         };
         let line = |line: Option<&Range<usize>>| line.map_or(&[][..], |line| &items[line.clone()]);

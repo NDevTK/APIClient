@@ -127,7 +127,7 @@ pub struct Shown {
 }
 
 /// The name of a `Shown`: an element, and which of those that are made with its box, its own the first.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ShownId {
     pub of: Ref<Node>,
     pub part: u32,
