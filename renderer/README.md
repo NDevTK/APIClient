@@ -6,6 +6,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
     node engine/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
+    node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns, each as Chrome judges it
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
 
@@ -15,8 +16,9 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `unicode` | Unicode's properties and case mappings, as ECMAScript names them | nothing |
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
 | `js` | objects, shapes, unknowns, the interpreter; for now also the store, lexer, parser and compiler | `base`, `heap` |
+| `regexp` | a pattern's syntax and early errors, resumable; the program and the matcher follow | `base`, `unicode` |
 
-To come: `content` (the store of names and code, with `code.rs`), `compile` (lexer, parser, compiler), `regexp`, `string_domain`,
+To come: `content` (the store of names and code, with `code.rs`), `compile` (lexer, parser, compiler), `string_domain`,
 `html`, `dom`. A crate of its own for each part that can be tested alone.
 
 ## The shared pieces

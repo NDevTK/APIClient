@@ -19,5 +19,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-regexp"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-unicode",
+]
+
+[[package]]
 name = "renderer-unicode"
 version = "0.0.0"

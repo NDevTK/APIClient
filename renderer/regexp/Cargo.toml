@@ -1,0 +1,13 @@
+# ECMAScript's regular expressions: the pattern's syntax, its program and the matcher.
+[package]
+name = "renderer-regexp"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+renderer-base = { workspace = true }
+renderer-unicode = { workspace = true }
+
+[lints]
+workspace = true
