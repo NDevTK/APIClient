@@ -12,6 +12,7 @@
 #include "core/css/css_property_consumer.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_style_declaration.h"
+#include "core/svg/svg_structure.h"
 
 typedef struct {
     const char *name;
@@ -302,10 +303,7 @@ CssPropertyReach css_property_effect_reach(const char *name, const lxb_dom_eleme
     if (strcmp(name, "box-shadow") == 0 && n->ns == LXB_NS_HTML &&
         (n->local_name == LXB_TAG_INPUT || n->local_name == LXB_TAG_TEXTAREA || n->local_name == LXB_TAG_SELECT))
         return CSS_REACH_LAYOUT;
-    /* What an SVG element's transform moves may be drawn elsewhere: a mask, a pattern, a `use`. */
-    if (reach == CSS_REACH_PLANE && n->parent != NULL && n->parent->type == LXB_DOM_NODE_TYPE_ELEMENT && n->parent->ns == LXB_NS_SVG)
-        return CSS_REACH_LAYOUT;
-    return reach;
+    return n->ns == LXB_NS_SVG && reach != CSS_REACH_NOTHING && !svg_structure_is_in_place(el) ? CSS_REACH_LAYOUT : reach;
 }
 
 void css_property_consumer_assert(const char *const *names, unsigned count)
