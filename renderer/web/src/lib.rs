@@ -5,6 +5,8 @@ pub mod abort;
 pub mod activation;
 pub mod address;
 pub mod ambient;
+pub mod base64;
+pub mod blob;
 pub mod body;
 pub mod channel;
 pub mod character_data;
@@ -16,6 +18,7 @@ pub mod convert;
 pub mod cookie;
 pub mod crypto;
 pub mod css;
+pub mod details;
 pub mod document;
 pub mod element;
 pub mod encoding;
@@ -23,6 +26,8 @@ pub mod event;
 pub mod exception;
 pub mod exchange;
 pub mod fetch;
+pub mod file_reader;
+pub mod form_data;
 pub mod forms;
 pub mod given;
 pub mod handler;
@@ -54,6 +59,7 @@ pub mod sheets;
 pub mod state;
 pub mod storage;
 pub mod style;
+pub mod submission;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
@@ -62,6 +68,7 @@ pub mod traversal;
 pub mod tree;
 pub mod url;
 pub mod url_record;
+pub mod validity;
 pub mod visit;
 pub mod window;
 
@@ -93,6 +100,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<url::Of>(),
     Kind::of::<search_params::Params>(),
     Kind::of::<exchange::Exchange>(),
+    Kind::of::<blob::Blob>(),
+    Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
     Kind::of::<cookie::Cookies>(),
@@ -104,6 +113,7 @@ pub const KINDS: &[Kind] = &[
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
+        (Home::Blob, &[blob::BLOB]),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
@@ -145,28 +155,32 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     ]),
     (Home::Event, &[event::MEMBERS]),
     (Home::EventTarget, &[target::MEMBERS]),
+        (Home::File, &[blob::FILE]),
+    (Home::FileList, &[blob::LIST]),
+    (Home::FileReader, &[file_reader::MEMBERS]),
+    (Home::FormData, &[form_data::FORM_DATA]),
     (Home::Headers, &[headers::MEMBERS]),
     (Home::History, &[history::HISTORY]),
     (Home::HTMLBaseElement, &[address::BASE]),
-    (Home::HTMLButtonElement, &[forms::BUTTON]),
+    (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),
     (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT]),
-    (Home::HTMLFieldSetElement, &[forms::FIELD_SET]),
+    (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
-    (Home::HTMLFormElement, &[forms::FORM]),
+    (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
     (Home::HTMLImageElement, &[script::IMAGE]),
-    (Home::HTMLInputElement, &[forms::INPUT]),
+    (Home::HTMLInputElement, &[forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),
     (Home::HTMLOptionElement, &[forms::OPTION]),
     (Home::HTMLOptionsCollection, &[forms::OPTIONS]),
-    (Home::HTMLOutputElement, &[forms::OUTPUT]),
+    (Home::HTMLOutputElement, &[forms::OUTPUT, validity::CONTROL]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
-    (Home::HTMLSelectElement, &[forms::SELECT]),
+    (Home::HTMLSelectElement, &[forms::SELECT, validity::CONTROL]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
-        (Home::HTMLTextAreaElement, &[forms::TEXT_AREA]),
+        (Home::HTMLTextAreaElement, &[forms::TEXT_AREA, validity::CONTROL]),
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
@@ -204,14 +218,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::TextEncoder, &[encoding::ENCODER]),
     (Home::TreeWalker, &[traversal::WALKER]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
-    (Home::URL, &[url::URL]),
+        (Home::URL, &[url::URL, blob::URL]),
     (Home::URLSearchParams, &[search_params::PARAMS]),
+        (Home::ValidityState, &[validity::STATE]),
     (Home::Window, &[
         window::MEMBERS,
         storage::WINDOW,
         fetch::WINDOW,
         tasks::TIMERS,
-        crypto::WINDOW,
+                crypto::WINDOW,
+        base64::WINDOW,
         ambient::WINDOW,
         channel::WINDOW,
         media::WINDOW,

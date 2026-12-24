@@ -2,7 +2,7 @@
 
 use crate::store::Store;
 use crate::text::{self, View};
-use renderer_base::Work;
+use renderer_base::{Text, Work};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_regexp::{Match, Matcher, Outcome, Program, Space};
 
@@ -108,15 +108,14 @@ pub fn group(mem: &Mem, matching: Ref<Matching>, group: u32) -> Option<(u32, u32
 }
 
 /// Whether the pattern numbered so matches the text from there on, found in one go: the solver's own work on an example, which
-/// no path is charged for or rests in.
-pub(crate) fn at_once(store: &Store, mem: &Mem, pattern: u32, v: Value, at: u32) -> bool {
+/// no path is charged for or rests in, and the patterns of HTML's own.
+pub fn at_once(store: &Store, pattern: u32, text: &Text, at: u32) -> bool {
     let Some(program) = program(store, pattern) else {
         return false;
     };
-    let text = text::whole(store, mem, v);
     let mut search = Match::new(at);
     loop {
-        match search.step(program, &text, &mut Work::new(1 << 20)) {
+        match search.step(program, text, &mut Work::new(1 << 20)) {
             Outcome::More => {}
             outcome => return outcome == Outcome::Found,
         }

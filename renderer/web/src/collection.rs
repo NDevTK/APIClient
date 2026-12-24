@@ -5,6 +5,7 @@
 //! diff that lets the [[Get]] of an exotic object be a machine cuts it into pieces; until then one read of a list over a million
 //! nodes takes one step.
 
+use crate::blob;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
@@ -475,6 +476,15 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    if home == Home::FileList
+        && let Key::Index(index) = key
+    {
+        return blob::file(mem, r, index).map(|value| Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
     let is_control = matches!(home, Home::HTMLSelectElement | Home::HTMLFormElement);
     if is_control && let Key::Index(index) = key {
         let found = control_at(store, mem, r, index)?;
@@ -588,6 +598,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
             all.len() as u32
         }
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
+        Some(Home::FileList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
         _ => 0,
     }

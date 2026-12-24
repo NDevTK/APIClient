@@ -7,6 +7,7 @@
 //! XML parser and the Blob class bring them; until then a path that reads one ends by that name.
 
 use crate::address::{self, Resolved};
+use crate::blob;
 use crate::body::{self, Response, extracted};
 use crate::encoding;
 use crate::event;
@@ -579,7 +580,7 @@ fn need(s: &mut Step<'_, '_>, given: Value, r: Ref<Exchange>) -> Result<Value, S
         }
         (None, Some(kind)) => {
             // Chrome 159 writes the parameter of a text's type as `fetch()` does.
-            body::typed(store, s.mem, headers, kind);
+            body::typed(store, s.mem, headers, &kind);
         }
         (_, None) => {}
     }
@@ -890,6 +891,23 @@ fn response(s: &mut Step<'_, '_>) -> Next {
             }
             Next::Return(s.mem.get(r).kept)
         }
-        _ => Next::Gap("a Blob"),
+        _ => {
+            if s.mem.get(r).kept == Value::HOLE {
+                let headers = body::headers(s.mem, reply);
+                let kind = match s.mem.get(r).mime {
+                    Value::HOLE => Headers::get(store, s.mem, headers, "content-type"),
+                    kind => Some(kind),
+                };
+                let kind = kind.unwrap_or(empty());
+                let kind = blob::kind_of(store, s.mem, kind);
+                let bytes = match body {
+                    Value::NULL => empty(),
+                    body => body,
+                };
+                let made = blob::make(s.interpreter, s.mem, [bytes, kind, Value::HOLE], 0.0);
+                s.mem.edit(r).kept = Value::object(made);
+            }
+            Next::Return(s.mem.get(r).kept)
+        }
     }
 }

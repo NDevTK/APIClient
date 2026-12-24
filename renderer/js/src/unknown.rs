@@ -148,7 +148,10 @@ impl Question {
             Question::Truth(v) => Ok(operate::truthy(store, mem, v)),
             Question::Nullish(v) => Ok(v == Value::UNDEFINED || v == Value::NULL),
             Question::Compare(compare, a, b) => operate::compare(store, mem, compare, a, b),
-            Question::Match(pattern, v, at) => Ok(matching::at_once(store, mem, pattern, v, at)),
+            Question::Match(pattern, v, at) => {
+                let text = text::whole(store, mem, v);
+                Ok(matching::at_once(store, pattern, &text, at))
+            }
             Question::Json(v) => Ok(json::is_json(text::whole(store, mem, v).units())),
         }
     }

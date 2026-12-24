@@ -31,6 +31,7 @@ const INTERFACES = `
   AbstractRange
   Attr
   BeforeUnloadEvent
+  Blob
   CDATASection
   CharacterData
   Comment
@@ -50,7 +51,12 @@ const INTERFACES = `
   ErrorEvent
   Event
   EventTarget
+  File
+  FileList
+  FileReader
   FocusEvent
+  FormData
+  FormDataEvent
   HashChangeEvent
   Headers
   History
@@ -111,6 +117,7 @@ const INTERFACES = `
   UIEvent
   URL
   URLSearchParams
+  ValidityState
   WheelEvent
   Window
   XMLDocument

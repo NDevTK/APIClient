@@ -15,7 +15,6 @@ use crate::window;
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
-use renderer_html::Parser;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
@@ -345,27 +344,14 @@ pub fn update_image(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Nod
     if trimmed(store, mem, src).is_empty() {
         let error = Value::name(store.name("error").0);
         let fire = web(store).fire;
-        return tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
+        tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
+        return;
     }
     let loading = attribute_of(interpreter, mem, r, "loading");
     let is_lazy = loading.is_some_and(|v| trimmed(store, mem, v) == "lazy");
     let purpose = if is_lazy { Use::LazyImage } else { Use::Image };
     if let Some(new) = ask(interpreter, mem, purpose, r, src) {
         platform::keep(interpreter, mem, r, key, request::value(new));
-    }
-}
-
-/// Asks for the images and the style sheets that a parser met.
-pub fn loads(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parser: Ref<Parser>) {
-    for r in Parser::take_loads(mem, parser) {
-        if sheets::may_load(mem, r) {
-            // One that a script took away meanwhile loads where it goes in again.
-            if is_connected(mem, r) {
-                sheets::load(interpreter, mem, r, true);
-            }
-        } else {
-            update_image(interpreter, mem, r);
-        }
     }
 }
 

@@ -179,7 +179,7 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         let (bytes, kind) = extracted(call.interpreter, call.mem, given)?;
         call.mem.edit(r).body = bytes;
         if let Some(kind) = kind {
-            body::typed(store, call.mem, headers, kind);
+            body::typed(store, call.mem, headers, &kind);
         }
     } else if let Some(from) = from.filter(|_| old != Value::NULL) {
         if call.mem.get(from).is_used != 0 {

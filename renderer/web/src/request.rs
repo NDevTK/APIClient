@@ -2,10 +2,13 @@
 //! page (`tasks::untold`) and waits for its answer, and what it was for goes on then.
 
 use crate::address::{self, Resolved};
+use crate::base64;
+use crate::blob;
 use crate::body;
 use crate::exchange;
 use crate::headers::{Guard, Headers};
 use crate::member::web;
+use crate::mime::Mime;
 use crate::module;
 use crate::script;
 use crate::sheets;
@@ -14,9 +17,11 @@ use renderer_dom::Tree;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text;
+use url::percent;
 
 record! {
     pub struct Request = 49 {
@@ -38,6 +43,9 @@ record! {
         pub headers_object: Value,
         /// Null, or the bytes: see `body`.
         pub body: Value,
+                /// 1 for one that the browser answers itself: `here`.
+        is_here: u32,
+        gap: u32,
         /// `How`, packed.
         how: u32,
         /// 1 once its body was read.
@@ -299,10 +307,89 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     mem.edit(r).id = id;
     let me = value(r);
     let requests = requests.push(mem, me);
+    if let Some(answer) = here(interpreter, mem, r) {
+        mem.edit(r).is_here = 1;
+        let machine = web(interpreter.store).answers;
+        tasks::queue(
+            interpreter,
+            mem,
+            machine,
+            [Value::number(id.into()), answer],
+        );
+    }
     let of = mem.edit(all);
     // Nothing of the page hears of what a navigation brings.
     let waits = u32::from(is_heard);
     (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// Whether who runs the page is told of it.
+pub fn is_told(mem: &Mem, r: Ref<Request>) -> bool {
+    mem.get(r).is_here == 0
+}
+
+/// Fetch §4.3 "scheme fetch" of what the browser has itself: the answer to a request for a `blob:` or a `data:` address, null for a
+/// network error, or none for another scheme.
+///
+/// Residual: an image, whose size a decoder outside of the renderer says, is asked of who runs the page by its `data:` address, and
+/// one of a `blob:` address fails. The message that takes the bytes of an image to the decoder brings both.
+fn here(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Option<Value> {
+    let of = mem.get(r);
+    let (purpose, method) = (of.purpose(), of.method);
+    let address = text::whole(interpreter.store, mem, of.address).to_string();
+    let (is_blob, is_data) = (address.starts_with("blob:"), address.starts_with("data:"));
+    let is_image = matches!(purpose, Use::Image | Use::LazyImage);
+    if !(is_blob || is_data) || purpose == Use::Navigation || is_image && is_data {
+        return None;
+    }
+    let is_get = text::whole(interpreter.store, mem, method).to_string() == "GET";
+    let reply = match is_blob {
+        true => blob::reply(interpreter, mem, &address).filter(|_| is_get && !is_image),
+        false => of_data(&address),
+    };
+    Some(match reply {
+        Some(reply) => body::reply(interpreter, mem, &reply),
+        None => Value::NULL,
+    })
+}
+
+/// Fetch §6 "data: URL processor" and what "scheme fetch" makes of it.
+fn of_data(address: &str) -> Option<Reply> {
+    let bare = address.split('#').next().expect("a first part");
+    let (kind, body) = bare.strip_prefix("data:")?.split_once(',')?;
+    let mut kind = kind.trim_matches(' ');
+    let mut body = percent::decode(body.as_bytes(), false);
+    let word = kind.len().checked_sub("base64".len());
+    if let Some(at) = word.filter(|at| kind.is_char_boundary(*at))
+        && kind[at..].eq_ignore_ascii_case("base64")
+        && let Some(before) = kind[..at].trim_end_matches(' ').strip_suffix(';')
+    {
+        body = base64::decoded(body.into_iter().map(u16::from))?;
+        kind = before;
+    }
+    let whole = match kind.starts_with(';') {
+        true => format!("text/plain{kind}"),
+        false => kind.to_owned(),
+    };
+    let kind = match Mime::parse(&whole) {
+        Some(_) => whole,
+        None => "text/plain;charset=US-ASCII".to_owned(),
+    };
+    Some(Reply {
+        url: address.to_owned(),
+        status: 200,
+        status_text: "OK".to_owned(),
+        headers: vec![("content-type".to_owned(), kind)],
+        body,
+        ..Reply::default()
+    })
+}
+
+/// The task that answers such a request: its number and the answer.
+pub fn answers(s: &mut Step<'_, '_>) -> Next {
+    let (id, given) = (s.number(A) as u32, s.at(B));
+    answer(s.interpreter, s.mem, id, given);
+    Next::Return(Value::UNDEFINED)
 }
 
 pub fn request(v: Value) -> Ref<Request> {

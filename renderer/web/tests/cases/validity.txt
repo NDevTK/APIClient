@@ -1,0 +1,178 @@
+# Google Chrome for Testing 159.0.8154.112
+<input> | true true  "" true true false
+<input required> | true false valueMissing "Please fill out this field." false false true
+<input required value=a> | true true  "" true true false
+<input required disabled> | false true  "" true false false
+<input required readonly> | false true  "" true false false
+<input required type=hidden> | false true  "" true false false
+<input required type=checkbox> | true false valueMissing "Please check this box if you want to proceed." false false true
+<input required type=checkbox checked> | true true  "" true true false
+<input required type=radio> | true true  "" true true false
+<input type=radio name=r><input id=one type=radio name=r required> | true false valueMissing "Please select one of these options." false false true
+<input type=radio name=r checked><input id=one type=radio name=r required> | true true  "" true true false
+<input id=one type=radio name=r><input type=radio name=r required> | true false valueMissing "Please select one of these options." false false true
+<input required type=file> | true false valueMissing "Please select a file." false false true
+<input required type=color> | true true  "" true true false
+<input required type=range> | true true  "" true true false
+<input required type=number> | true false valueMissing "Please fill out this field." false false true
+<input required type=date> | true false valueMissing "Please fill out this field." false false true
+<input required type=button> | false true  "" true false false
+<input required type=submit> | true true  "" true true false
+<input required type=image> | false true  "" true false false
+<input required type=reset> | false true  "" true false false
+<input required type=password> | true false valueMissing "Please fill out this field." false false true
+<textarea required></textarea> | true false valueMissing "Please fill out this field." false false true
+<textarea required>a</textarea> | true true  "" true true false
+<textarea readonly required></textarea> | false true  "" true false false
+<select required></select> | true false valueMissing "Please select an item in the list." false false true
+<select required><option></select> | true false valueMissing "Please select an item in the list." false false true
+<select required><option value=''>a<option>b</select> | true false valueMissing "Please select an item in the list." false false true
+<select required><option value='' selected>a<option>b</select> | true false valueMissing "Please select an item in the list." false false true
+<select required><option>b<option value='' selected>a</select> | true true  "" true true false
+<select required multiple><option>b</select> | true false valueMissing "Please select an item in the list." false false true
+<select required size=2><option value='' selected>b</select> | true true  "" true true false
+<select required><optgroup><option value=''>b</select> | true true  "" true true false
+<select required multiple><option value='' selected>b</select> | true true  "" true true false
+<button>b</button> | true true  "" true true false
+<button type=button>b</button> | false true  "" true false false
+<button type=reset>b</button> | false true  "" true false false
+<fieldset></fieldset> | false true  "" true true false
+<output></output> | false true  "" true false false
+<datalist><input id=one required></datalist> | false false valueMissing "" true false false
+<fieldset disabled><input id=one required></fieldset> | false true  "" true false false
+<input required title='why not'> | true false valueMissing "Please fill out this field." false false true
+<input pattern=[a-z]+ value=ab> | true true  "" true true false
+<input pattern=[a-z]+ value=A title=small> | true false patternMismatch "Please match the requested format." false false true
+<input pattern=[a-z]+ value=A> | true false patternMismatch "Please match the requested format." false false true
+<input pattern=[a-z]+> | true true  "" true true false
+<input pattern='[' value=a> | true true  "" true true false
+<input pattern='a|b' value=ab> | true false patternMismatch "Please match the requested format." false false true
+<input pattern='\p{L}' value=é> | true true  "" true true false
+<input type=number pattern=a value=1> | true true  "" true true false
+<input type=password pattern=a value=b> | true false patternMismatch "Please match the requested format." false false true
+<input maxlength=2 value=abc> | true true  "" true true false
+<input minlength=5 value=abc> | true true  "" true true false
+<textarea maxlength=1>abc</textarea> | true true  "" true true false
+<input type=number min=5 value=4> | true false rangeUnderflow "Value must be greater than or equal to 5." false false true
+<input type=number max=5 value=6> | true false rangeOverflow "Value must be less than or equal to 5." false false true
+<input type=number min=5 max=3 value=4> | true false rangeUnderflow,rangeOverflow "Minimum value (5) must be less than the maximum value (3)." false false true
+<input type=number value=1.5> | true true  "" true true false
+<input type=number step=0.5 value=1.5> | true true  "" true true false
+<input type=number step=3 min=1 value=5> | true false stepMismatch "Please enter a valid value. The two nearest valid values are 4 and 7." false false true
+<input type=number step=3 value=5> | true true  "" true true false
+<input type=number step=any value=1.234> | true true  "" true true false
+<input type=number step=0.1 value=0.3> | true true  "" true true false
+<input type=number value=x> | true true  "" true true false
+<input type=number max=1.5 value=2> | true false rangeOverflow "Value must be less than or equal to 1.5." false false true
+<input type=date min=2020-01-02 value=2020-01-01> | true false rangeUnderflow "Value must be 01/02/2020 or later." false false true
+<input type=date max=2020-01-02 value=2020-01-03> | true false rangeOverflow "Value must be 01/02/2020 or earlier." false false true
+<input type=date step=2 value=2020-01-02> | true true  "" true true false
+<input type=date min=2020-01-01 step=7 value=2020-01-04> | true false stepMismatch "Please enter a valid value. The two nearest valid values are 01/01/2020 and 01/08/2020." false false true
+<input type=time min=10:00 max=09:00 value=09:30> | true false rangeUnderflow,rangeOverflow "Value must be between 10:00 AM and 9:00 AM." false false true
+<input type=time min=10:00 value=09:30> | true false rangeUnderflow "Value must be 10:00 AM or later." false false true
+<input type=time step=60 value=09:30:30> | true true  "" true true false
+<input type=time value=09:30:30> | true true  "" true true false
+<input type=month min=2020-02 value=2020-01> | true false rangeUnderflow "Value must be February 2020 or later." false false true
+<input type=week max=2020-W02 value=2020-W03> | true false rangeOverflow "Value must be Week 02, 2020 or earlier." false false true
+<input type=datetime-local max=2020-01-01T00:00 value=2020-01-01T00:01> | true false rangeOverflow "Value must be 01/01/2020, 12:00 AM or earlier." false false true
+<input type=range min=1 max=0> | true true  "" true true false
+a
+<input type=email> | true false typeMismatch "Please include an '@' in the email address. 'a' is missing an '@'." false false true
+a@b
+<input type=email> | true true  "" true true false
+a@b.c
+<input type=email> | true true  "" true true false
+a b@c
+<input type=email> | true false typeMismatch "A part followed by '@' should not contain the symbol ' '." false false true
+a@b c
+<input type=email> | true false typeMismatch "A part following '@' should not contain the symbol ' '." false false true
+@b
+<input type=email> | true false typeMismatch "Please enter a part followed by '@'. '@b' is incomplete." false false true
+a@
+<input type=email> | true false typeMismatch "Please enter a part following '@'. 'a@' is incomplete." false false true
+a@-b
+<input type=email> | true false typeMismatch "Please enter an email address." false false true
+a@b-
+<input type=email> | true false typeMismatch "Please enter an email address." false false true
+a@b..c
+<input type=email> | true false typeMismatch "'.' is used at a wrong position in 'b..c'." false false true
+a.@b
+<input type=email> | true true  "" true true false
+é@b
+<input type=email> | true false typeMismatch "A part followed by '@' should not contain the symbol 'é'." false false true
+a@é
+<input type=email> | true false typeMismatch "A part following '@' should not contain the symbol 'é'." false false true
+ a@b 
+<input type=email> | true true  "" true true false
+a@b@c
+<input type=email> | true false typeMismatch "A part following '@' should not contain the symbol '@'." false false true
+a,b@c
+<input type=email> | true false typeMismatch "A part followed by '@' should not contain the symbol ','." false false true
+a@b_c
+<input type=email> | true false typeMismatch "A part following '@' should not contain the symbol '_'." false false true
+"a"@b
+<input type=email> | true false typeMismatch "A part followed by '@' should not contain the symbol '\"'." false false true
+a+b!#$%&'*/=?^_`{|}~-@b.c
+<input type=email> | true true  "" true true false
+a@b,c@d
+<input type=email multiple required> | true true  "" true true false
+a@b, c
+<input type=email multiple required> | true false typeMismatch "Please include an '@' in the email address. 'c' is missing an '@'." false false true
+a@b,
+<input type=email multiple required> | true false typeMismatch "Please enter a non-empty email address." false false true
+,
+<input type=email multiple required> | true false typeMismatch "Please enter a non-empty email address." false false true
+ a@b , c@d 
+<input type=email multiple required> | true true  "" true true false
+
+<input type=email multiple required> | true false valueMissing "Please fill out this field." false false true
+a
+<input type=url> | true false typeMismatch "Please enter a URL." false false true
+/a
+<input type=url> | true false typeMismatch "Please enter a URL." false false true
+a:b
+<input type=url> | true true  "" true true false
+http:
+<input type=url> | true false typeMismatch "Please enter a URL." false false true
+http://a
+<input type=url> | true true  "" true true false
+ http://a 
+<input type=url> | true true  "" true true false
+http://a b
+<input type=url> | true true  "" true true false
+javascript:1
+<input type=url> | true true  "" true true false
+//a
+<input type=url> | true false typeMismatch "Please enter a URL." false false true
+http://[
+<input type=url> | true false typeMismatch "Please enter a URL." false false true
+mailto:x
+<input type=url> | true true  "" true true false
+a:
+<input type=url> | true true  "" true true false
+<input type=date required> | true false valueMissing "Please fill out this field." false false true
+<input type=date required> | true false valueMissing "Please fill out this field." false false true
+<input> | true false customError "mine" false false true
+<input required> | true false valueMissing,customError "mine" false false true
+<input disabled> | false false customError "" true false false
+<input> | true true  "" true true false
+<fieldset></fieldset> | false false customError "" true true false
+<output></output> | false false customError "" true false false
+<button type=button></button> | false false customError "" true false false
+<select></select> | true false customError "a\nb" false false true
+false a false true true c false true true d false true true
+false a false true true c false true true d false true true
+false a false true true
+false a false true true c false true true d false true true
+false a false true true
+true  false true true 4 2
+true  true 0
+true [object ValidityState] true
+false true
+<input type=number min=1 max=2 value=3> false true
+<input type=number min=1 value=2> true false
+<input type=number value=2> false false
+<input type=number min=1> true false
+<input min=1> false false
+<input type=range> true false
+<input type=date max=2020-01-01 value=2020-01-01> true false

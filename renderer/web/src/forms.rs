@@ -1,6 +1,7 @@
 //! HTML §4.10 Forms: the members of controls, of the lists of options and controls, and of a form but for its submission.
 
 use crate::address::{self, Resolved};
+use crate::blob;
 use crate::collection::{self, Filter};
 use crate::control::{self, Mode, choose, mode, set_value, stepped, to_number};
 use crate::element;
@@ -192,6 +193,30 @@ pub const INPUT: &[Built] = &[
         }
         Ok(Value::UNDEFINED)
     }),
+    // §4.10.5.4 "files": of a control of files its list, which stays one object until another is set.
+    attribute(
+        "files",
+        |call| {
+            let this = call.this_node();
+            if !states(call).is_input(this, &["file"]) {
+                return Ok(Value::NULL);
+            }
+            let kept = node::control(call.mem, this).map(|held| held.value);
+            if let Some(kept) = kept.filter(|kept| *kept != Value::HOLE) {
+                return Ok(kept);
+            }
+            let made = blob::list(call.interpreter, call.mem, &[]);
+            node::control_mut(call.mem, this).value = made;
+            Ok(made)
+        },
+        |call| {
+            let (this, given) = (call.this_node(), call.given(0));
+            if states(call).is_input(this, &["file"]) && given != Value::NULL {
+                node::control_mut(call.mem, this).value = given;
+            }
+            Ok(Value::UNDEFINED)
+        },
+    ),
     attribute(
         "checked",
         |call| {

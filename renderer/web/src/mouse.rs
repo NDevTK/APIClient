@@ -189,6 +189,17 @@ pub const POINTER: &[Built] = &[
     does("getPredictedEvents", |call| events(call, "predictedEvents")),
 ];
 
+/// Gives a click that another event made the place and the keys of that one, as Chrome 159 does for the control of a label.
+pub fn follow(mem: &mut Mem, click: Ref<Object>, other: Ref<Object>) {
+    let names = [
+        "screenX", "screenY", "clientX", "clientY", "ctrlKey", "shiftKey", "altKey", "metaKey",
+    ];
+    for name in names {
+        let value = member(mem, other, Home::MouseEvent, name);
+        event::set_member(mem, click, Home::PointerEvent, name, value);
+    }
+}
+
 /// HTML §8.1.8.3 "fire a synthetic pointer event" named `click` with the not trusted flag: the event.
 pub fn click(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {
     use event::flag;

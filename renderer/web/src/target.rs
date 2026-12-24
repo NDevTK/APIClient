@@ -341,8 +341,9 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
     const BEFORE: usize = OWN + 4;
     /// What a callback came to.
     const GOT: usize = OWN + 5;
-    /// The "activation target", or a hole.
+    /// The "activation target", or a hole, and what its "legacy-pre-activation behavior" found.
     const ACTIVE: usize = OWN + 6;
+    const FOUND_THERE: usize = OWN + 7;
 
     const WALK: i32 = 1;
     const ITEMS: i32 = 2;
@@ -371,8 +372,9 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             let of = s.mem.edit(event);
             of.flags |= event_flag::DISPATCHED;
             of.path = path;
+            let of = s.object(B);
             let is_active = activation::is_click(store, s.mem, object)
-                && activation::is_active(store, s.mem, s.object(B));
+                && activation::is_active(s.interpreter, s.mem, of, of);
             s.set(ACTIVE, if is_active { target } else { Value::HOLE });
             s.give(AT, target, WALK)
         }
@@ -382,6 +384,10 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             for _ in 0..PIECE {
                 let Some(next) = parent(s.interpreter, s.mem, event, at).some() else {
                     s.mem.edit(event).path = path;
+                    if let Some(active) = s.at(ACTIVE).as_object() {
+                        let found = activation::before(s.interpreter, s.mem, active);
+                        s.set(FOUND_THERE, found);
+                    }
                     s.set_number(TURN, 0.0);
                     s.set(LISTENERS, Value::HOLE);
                     return s.to(ITEMS);
@@ -400,7 +406,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                 if hears
                     && s.at(ACTIVE) == Value::HOLE
                     && activation::is_click(store, s.mem, object)
-                    && activation::is_active(store, s.mem, next)
+                    && activation::is_active(s.interpreter, s.mem, next, s.object(B))
                 {
                     s.set(ACTIVE, Value::object(next));
                 }
@@ -421,11 +427,16 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                     finish(s.mem, event);
                     let is_canceled = s.mem.get(event).flags & event_flag::CANCELED != 0;
                     let active = s.at(ACTIVE);
-                    if is_canceled || active == Value::HOLE {
+                    let Some(element) = active.as_object() else {
                         return s.return_boolean(!is_canceled);
+                    };
+                    let found = s.at(FOUND_THERE);
+                    if is_canceled {
+                        activation::undo(s.interpreter, s.mem, element, found);
+                        return s.return_boolean(false);
                     }
-                    let activate = web(store).activate;
-                    return s.run(activate, [active, Value::object(object)], GOT, ACTIVATED);
+                    let given = [active, Value::object(object), found, s.at(B)];
+                    return s.run(web(store).activate, given, GOT, ACTIVATED);
                 }
                 let is_down = turn < count;
                 let item = if is_down {

@@ -18,6 +18,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step, operands};
+use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm};
@@ -58,7 +59,9 @@ record! {
         pub location: Value,
         /// Of each `storage::Kind`: a hole, its area, or the object that a script found it by.
         pub areas: [Value; 2],
-        pub cookies: Ref<Cookies>,
+                pub cookies: Ref<Cookies>,
+        /// File API §8 "blob URL store", once a script made an address: see `blob`.
+        pub blobs: Ref<Map>,
     }
 }
 

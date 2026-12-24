@@ -1,0 +1,38 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body><div id=at></div>
+<script>
+// A form goes to the frame `f`, which prints what the server was asked: the test of this crate does so where the page leaves.
+var at = document.getElementById("at"), frame = document.createElement("iframe"); frame.name = "f"; frame.onload = function () { var text = frame.contentDocument.body.textContent; if (text[0] === "{") { var said = JSON.parse(text), type = said.headers["content-type"] || "", mark = /boundary=(.*)$/.exec(type); text = said.method + " " + said.url + " " + type + " " + JSON.stringify(said.body); print("sent", mark ? text.split(mark[1]).join("MARK") : text); } };
+document.body.append(frame);
+function get(id) { return document.getElementById(id); }
+function form(attributes, inside) { at.innerHTML = "<form id=form target=f action='echo?1' " + attributes + ">" + inside + "</form>"; return get("form"); }
+function tries(name, run) { try { print(name, run()); } catch (error) { print(name, "throws", error.name, error.message); } }
+at.addEventListener("submit", function (event) { print("submit", event.constructor.name, event.isTrusted, event.bubbles, event.cancelable, event.composed, event.submitter && event.submitter.id); });
+// Chrome 159 makes the list of a POST once more in a task of its own.
+var is_now; at.addEventListener("formdata", function (event) { is_now && print("formdata", Array.from(event.formData.keys()).join()); });
+at.addEventListener("invalid", function (event) { print("invalid", event.target.name, event.bubbles, event.cancelable); }, true);
+var steps = [
+  function () { form("", "<input name=a value='1 &\u00e9'><input name=b value='x\ny'>").submit(); print("behind"); },
+  function () { form("method=post", "<input name=a value='1 &\u00e9'><textarea name=b>x\ny</textarea><input type=file name=c>").submit(); },
+  function () { form("method=post enctype=multipart/form-data", "<input name=a value='1 &\u00e9'><textarea name=b>x\ny</textarea><input type=file name=c>").submit(); },
+  function () { form("method=post enctype=text/plain", "<input name=a value='1 &\u00e9'><textarea name=b>x\ny</textarea><input type=file name=c>").submit(); },
+  function () { form("method=get enctype=multipart/form-data action='echo?1&old=1#frag'", "<input name=a value=1>").submit(); }, function () { var one = form("", "<input name=a value=2>"); one.action = "echo?1&old=1#frag"; one.submit(); }, function () { var one = form("method=post", "<input name=a value=1>"); one.action = "echo?1&old=1#frag"; one.submit(); },
+  function () { form("", "<input name=a value=1><button id=b name=b value=2>b</button>"); get("b").click(); print("behind"); },
+  function () { form("method=post", "<input name=a value=1><input type=submit id=b name=b value=2 formaction='echo?1&own' formmethod=post formenctype=text/plain>"); get("b").click(); },
+  function () { form("", "<input name=a value=1><input type=image id=b name=b value=2>"); get("b").click(); },
+  function () { form("", "<input name=a value=1><button id=b>b</button>").addEventListener("submit", function (event) { event.preventDefault(); }); get("b").click(); print("canceled"); get("form").submit(); print("submit() asks nobody"); },
+  function () { var one = form("", "<input name=a value=1><button id=b name=b>b</button><button id=c type=button>c</button>"); one.requestSubmit(); one.requestSubmit(get("b")); tries("no submit button", function () { one.requestSubmit(get("c")); }); tries("another's", function () { one.requestSubmit(document.createElement("button")); }); tries("null", function () { return one.requestSubmit(null); }); },
+  function () { var one = form("", "<input name=a required><button id=b>b</button>"); get("b").click(); print("held"); one.requestSubmit(); one.noValidate = true; one.requestSubmit(); }, function () { form("", "<input name=a required><button id=b formnovalidate>b</button>"); get("b").click(); }, function () { form("", "<input name=a required>").submit(); },
+  function () { var one = form("", "<input name=a value=1><button id=b>b</button>"); one.remove(); one.submit(); print("out of the tree"); one.requestSubmit(); get("b") || print("none"); },
+  function () { var one = form("", "<input name=a value=1><button id=b name=b value=2>b</button>"); one.addEventListener("submit", function () { print("nested"); one.requestSubmit(); one.submit(); }, { once: true }); get("b").click(); },
+  function () { var one = form("", "<input name=a value=1><button id=b>b</button>"); one.addEventListener("submit", function () { one.elements.a.value = "changed"; one.action = "echo?1&changed"; setTimeout(function () { one.elements.a.value = "too late"; }, 0); }, { once: true }); get("b").click(); },
+  function () { var one = form("", "<input name=a value=1>"); one.submit(); one.elements.a.value = 2; one.submit(); one.action = "echo?1&last"; one.submit(); },
+  function () { form("", "<label id=l>x<button id=b>b</button></label>"); get("l").click(); }, function () { form("", "<input name=a value=1><button id=b><i id=i>b</i></button>"); get("i").click(); get("b").disabled = true; get("i").click(); }, function () { form("", "<input name=a value=1><button id=b>b</button>"); get("b").addEventListener("click", function (event) { event.preventDefault(); }); get("b").click(); print("not clicked"); },
+  function () { form("", "<input name=a value=1><button id=b>b</button>"); get("b").addEventListener("click", function () { get("form").remove(); }); get("b").click(); print("removed"); }, function () { form("", "<input name=a value=1><button id=b>b</button>"); get("b").addEventListener("click", function () { get("b").type = "button"; }); get("b").click(); print("another type"); },
+  function () { form("action='javascript:void print(1)' target=''", "<input name=a value=1>"); var one = get("form"); one.target = ""; one.action = "javascript:void print('a script', location.hash === '')"; one.submit(); print("asked"); },
+  function () { var one = form("", "<input name=a value='1 2'>"); one.target = ""; one.action = "#frag"; one.method = "post"; print(one.method, one.action.split("/").pop()); one.action = ""; print(one.action === document.URL, one.getAttribute("action")); one.removeAttribute("action"); print(one.action === document.URL); },
+  function () { var one = form("method=dialog", "<input name=a value=1>"); one.submit(); print("no dialog", one.method); }, function () { form("", "<input name=a value=1><input name=a value=2><input name='b[]' value='*-._~!()'><select name=s><option value='x y'>z</select>").submit(); },
+];
+addEventListener("load", function () { setTimeout(function next() { var step = steps.shift(); if (step) { print("-", steps.length); is_now = true; step(); is_now = false; setTimeout(next, 120); } }, 100); });
+</script></body>

@@ -55,6 +55,7 @@ const SCRIPT: QName = QName::html(Name::SCRIPT);
 const SVG_SCRIPT: QName = QName::svg(Name::SCRIPT);
 const IMAGE: QName = QName::html(Name::IMG);
 const LINK: QName = QName::html(Name::LINK);
+const DETAILS: QName = QName::html(Name::DETAILS);
 
 impl Step<'_> {
     /// HTML §13.2.6 "tree construction dispatcher", for a token that is no character.
@@ -658,8 +659,8 @@ impl Step<'_> {
 
     /// HTML §13.2.6.1 "create an element for a token", for a node that goes into `parent`.
     ///
-    /// Residual: no custom element is made and no form owner set, since neither has its record yet. The next diffs of the DOM
-    /// build them; until then an element of a registered name is a plain one, and a control outside its form has no owner.
+    /// Residual: no custom element is made, since none has its record yet. The next diffs of the DOM build them; until then an
+    /// element of a registered name is a plain one.
     pub fn create(
         &mut self,
         name: QName,
@@ -678,10 +679,37 @@ impl Step<'_> {
         let count = Attributes::len(self.mem, attributes);
         self.mem.lives(ATTRIBUTE_PLACES * count as usize);
         self.walked += NODE + u64::from(count) * 2;
-        if (name == IMAGE || name == LINK) && count > 0 {
-            self.loads = self.loads.push(self.mem, Value::object(node));
+        if matches!(name, IMAGE | LINK | DETAILS) && count > 0 {
+            self.made = self.made.push(self.mem, Value::object(node));
         }
+        self.give_form(node, parent);
         node
+    }
+
+    /// Step 14: a control that does not lie in the form that is open now is of that form all the same. Chrome 159 gives a control
+    /// of a fragment none. One that lies in the form needs no word of it.
+    fn give_form(&mut self, node: Ref<Node>, parent: Ref<Node>) {
+        const CONTROLS: [QName; 8] = [
+            QName::html(Name::BUTTON),
+            QName::html(Name::FIELDSET),
+            QName::html(Name::INPUT),
+            QName::html(Name::OBJECT),
+            QName::html(Name::OUTPUT),
+            QName::html(Name::SELECT),
+            QName::html(Name::TEXTAREA),
+            IMAGE,
+        ];
+        let Some(form) = self.form.some().filter(|_| self.context.is_none()) else {
+            return;
+        };
+        if !CONTROLS.contains(&self.mem.get(node).name()) || self.has_template() {
+            return;
+        }
+        let above = |r: &Ref<Node>| self.mem.get(*r).parent().some();
+        if !std::iter::successors(Some(parent), above).any(|r| r == form) {
+            node::control_mut(self.mem, node).form = form;
+            node::control_mut(self.mem, form).set(renderer_dom::control::flag::GIVES, true);
+        }
     }
 
     /// HTML §13.2.6.1 "insert an element at the adjusted insertion location".

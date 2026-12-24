@@ -23,7 +23,7 @@ use renderer_web::script::{self, Prepared};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Entry, Happened, How, Visit};
-use renderer_web::{body, document, exchange, history, javascript, markup, window};
+use renderer_web::{body, document, element, exchange, history, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -559,7 +559,9 @@ impl<'s> Pages<'s> {
         let parser = Self::parser(world);
         let html = markup::html(&mut self.interpreter);
         let rest = html.parse(self.store, &mut world.mem, parser, work);
-        script::loads(&mut self.interpreter, &mut world.mem, parser);
+        for new in Parser::take_made(&mut world.mem, parser) {
+            element::made(&mut self.interpreter, &mut world.mem, new);
+        }
         match rest {
             renderer_html::Rest::Quantum => Some(Rest::Quantum),
             renderer_html::Rest::Full => Some(Rest::Full),

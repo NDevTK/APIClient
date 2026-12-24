@@ -269,6 +269,11 @@ fn a_text_becomes_a_document_as_in_chrome() {
 }
 
 #[test]
+fn controls_are_valid_as_in_chrome() {
+    check("validity");
+}
+
+#[test]
 fn controls_have_the_values_of_chrome() {
     check("controls");
 }

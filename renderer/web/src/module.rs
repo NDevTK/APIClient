@@ -309,7 +309,8 @@ fn deliver(interpreter: &mut Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>, 
     let to = mem.get(graph).to;
     if to.as_object().is_some() {
         let given = import_ends(interpreter, mem, graph, done);
-        return tasks::queue(interpreter, mem, Machine::EndImport, given);
+        tasks::queue(interpreter, mem, Machine::EndImport, given);
+        return;
     }
     let answer = match done {
         Done::Failed => Value::NULL,

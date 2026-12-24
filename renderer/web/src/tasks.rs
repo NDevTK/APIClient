@@ -287,14 +287,21 @@ fn wait_at(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f6
     push(mem, all, Value::handle::<{ tag::STATE }, _>(r));
 }
 
-/// "Queue a global task", which runs the machine on these operands.
+/// "Queue a global task", which runs the machine on these operands, and what stands for it: `cancel` takes it back.
 pub fn queue<const N: usize>(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     machine: Machine,
     given: [Value; N],
-) {
-    queue_later(interpreter, mem, machine, given, 0.0);
+) -> Value {
+    queue_later(interpreter, mem, machine, given, 0.0)
+}
+
+/// Takes a task back that did not run yet, and says which operand it had at this place. `None` for a hole, which is no task.
+pub fn cancel(mem: &mut Mem, task: Value, place: u32) -> Option<Value> {
+    let r = task.as_handle::<{ tag::STATE }, Task>()?;
+    mem.edit(r).machine = Value::HOLE;
+    mem.get(mem.get(r).given).cells.get(mem, place)
 }
 
 /// The same after so many milliseconds.
@@ -304,9 +311,10 @@ pub fn queue_later<const N: usize>(
     machine: Machine,
     given: [Value; N],
     delay: f64,
-) {
+) -> Value {
     let r = make(mem, machine, given);
     wait(interpreter, mem, r, delay);
+    Value::handle::<{ tag::STATE }, _>(r)
 }
 
 fn make<const N: usize>(mem: &mut Mem, machine: Machine, given: [Value; N]) -> Ref<Task> {
@@ -612,6 +620,11 @@ pub fn fire(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(s.interpreter.store).dispatch, given)
 }
 
+/// HTML §7.4.6 "completely loaded": the load event was fired.
+pub fn is_loaded(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    times(interpreter, mem).at(LOAD as usize + 1).is_some()
+}
+
 /// The page goes so many entries on in the session history, to one of another document, or loads its own again where it is none.
 pub fn leave(interpreter: &Interpreter<'_>, mem: &mut Mem, delta: i32) {
     let r = of(interpreter, mem);
@@ -635,10 +648,14 @@ pub fn left(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<i32> {
 /// The next request that nobody was told of, which now is.
 pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Request>> {
     let r = of(interpreter, mem);
-    let told = mem.get(r).told;
-    let next = mem.get(r).requests.get(mem, told)?;
-    mem.edit(r).told = told + 1;
-    next.as_handle::<{ tag::STATE }, _>()
+    loop {
+        let told = mem.get(r).told;
+        let next = request::request(mem.get(r).requests.get(mem, told)?);
+        mem.edit(r).told = told + 1;
+        if request::is_told(mem, next) {
+            return Some(next);
+        }
+    }
 }
 
 /// HTML §13.2.7 The end, one step of it at a time: what `A` says, a `Ready`. The document gets readiness and its events.

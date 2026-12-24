@@ -1,0 +1,269 @@
+# Google Chrome for Testing 159.0.8154.112
+- 41
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+true
+click one false false PointerEvent false true true true 0
+input one false false Event true true false true undefined
+change one false false Event true true false false undefined
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+true false
+- 40
+in false false
+click one false false PointerEvent false true true true 0
+true true
+- 39
+click one false false Event false true false false undefined
+true false
+click one true false MouseEvent false true true false 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+true true
+true true
+true true
+- 38
+out true
+true
+- 37
+click one true false PointerEvent false true true true 0
+true false
+- 36
+set
+click one false false PointerEvent false true true true 0
+input one false false Event true true false true undefined
+change one false false Event true true false false undefined
+false
+click one false false PointerEvent false true true true 0
+false
+- 35
+click one true false PointerEvent false true true true 0
+true text 
+- 34
+click one true false MouseEvent false true false false 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+true true
+- 33
+click a true false PointerEvent false true true true 0
+input a true false Event true true false true undefined
+change a true false Event true true false false undefined
+true,false,false
+click a true false PointerEvent false true true true 0
+true,false,false
+false,false,true
+click c true false PointerEvent false true true true 0
+true,false,false
+false,false,true
+click c true false PointerEvent false true true true 0
+false,false,false
+click b false false PointerEvent false true true true 0
+false,false,true
+- 32
+click b true false PointerEvent false true true true 0
+true
+- 31
+click l  undefined PointerEvent false true true true 0
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+click b  undefined PointerEvent false true true true 0
+click one false false PointerEvent false true true true 0
+input one false false Event true true false true undefined
+change one false false Event true true false false undefined
+click b  undefined MouseEvent false true false false 0
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+true
+- 30
+-- l
+click l  undefined PointerEvent false true true true 0
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+-- s
+click s  undefined PointerEvent false true true true 0
+click one false false PointerEvent false true true true 0
+input one false false Event true true false true undefined
+change one false false Event true true false false undefined
+-- one
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+-- a
+click a  undefined PointerEvent false true true true 0
+click one false false PointerEvent false true true true 0
+input one false false Event true true false true undefined
+change one false false Event true true false false undefined
+-- k
+click k  undefined PointerEvent false true true true 0
+-- t
+click t  undefined PointerEvent false true true true 0
+-- i
+click i false false PointerEvent false true true true 0
+link
+- 29
+click l  undefined PointerEvent false true true true 0
+false
+click l  undefined PointerEvent false true true true 0
+click one true false PointerEvent false true true true 0
+false
+click l  undefined MouseEvent false true false false 3
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+- 28
+click l  undefined PointerEvent false true true true 0
+click m  undefined PointerEvent false true true true 0
+click n  undefined PointerEvent false true true true 0
+click o  undefined PointerEvent false true true true 0
+click t false false PointerEvent false true true true 0
+- 27
+-- i
+click i  undefined PointerEvent false true true true 0
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+-- v
+click v  undefined PointerEvent false true true true 0
+-- u
+click u  undefined PointerEvent false true true true 0
+click one false false PointerEvent false true true true 0
+input one false false Event true true false true undefined
+change one false false Event true true false false undefined
+-- g
+click g  undefined PointerEvent false true true true 0
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+- 26
+true 5 6 0 true -1  false true
+click one true false PointerEvent false true true true 0
+input one true false Event true true false true undefined
+change one true false Event true true false false undefined
+click l  undefined PointerEvent false true true true 0
+true 0 0 0 false -1  false true
+click one false false PointerEvent false true true true 0
+input one false false Event true true false true undefined
+change one false false Event true true false false undefined
+- 25
+click one  undefined PointerEvent false true true true 0
+reset f  undefined Event true true true false undefined
+a true x
+click r false false PointerEvent false true true true 0
+in b
+reset f  undefined Event true true true false undefined
+b
+click r false false PointerEvent false true true true 0
+reset f  undefined Event true true true false undefined
+a
+click p  undefined PointerEvent false true true true 0
+- 24
+click one  undefined PointerEvent false true true true 0
+b
+in b
+click one  undefined PointerEvent false true true true 0
+reset f  undefined Event true true true false undefined
+a
+in b
+b
+- 23
+out reset
+a
+out reset
+a
+- 22
+- 21
+-- t
+the link around
+- 20
+-- u
+the link around
+- 19
+-- b
+the link around
+- 18
+-- i
+the link around
+- 17
+-- s
+the link around
+- 16
+-- e
+the link around
+- 15
+-- x
+the link around
+- 14
+-- c
+- 13
+-- h
+the link around
+- 12
+-- d
+- 11
+-- o
+the link around
+- 10
+-- y
+- 9
+- 8
+click one  undefined PointerEvent false true true true 0
+true
+click b  undefined PointerEvent false true true true 0
+false
+click b  undefined PointerEvent false true true true 0
+click two  undefined PointerEvent false true true true 0
+true <details id="d" open="">
+toggle d ToggleEvent closed open true false
+- 7
+click one  undefined PointerEvent false true true true 0
+true
+toggle d ToggleEvent open open true false
+- 6
+toggle d ToggleEvent open closed true false
+- 5
+toggle d ToggleEvent closed open true false
+- 4
+out toggle open
+- 3
+true,false,false,true
+false,true,false,true
+toggle c ToggleEvent closed closed true false
+toggle e ToggleEvent closed open true false
+toggle b ToggleEvent closed open true false
+toggle a ToggleEvent closed closed true false
+- 2
+false true
+false true
+toggle e ToggleEvent open closed true false
+toggle late ToggleEvent closed closed true false
+- 1
+click t  undefined PointerEvent false true true true 0
+t false
+click k  undefined PointerEvent false true true true 0
+k false
+click i true false PointerEvent false true true true 0
+input i true false Event true true false true undefined
+change i true false Event true true false false undefined
+i false
+click l  undefined PointerEvent false true true true 0
+l false
+click lone  undefined PointerEvent false true true true 0
+lone false
+link
+- 0
+outer,outer,outer, null 3 0
+a
+outer,outer,, null 2 0
+null outer
+outer,outer,, null 2 0
+2 null
+outer,outer,, null 2 0
+outer,outer,, null 2 0
+,outer,, null 1 0
+outer,outer,, null 2 0
+,outer,, null 1 0

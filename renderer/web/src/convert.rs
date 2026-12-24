@@ -156,7 +156,9 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_) | Type::Record(..) => {
             match v.as_object() {
                 Some(_) => Now::Runs,
-                None => Now::Wrong("cannot be converted to a sequence.".to_owned()),
+                None => {
+                    Now::Wrong("The provided value cannot be converted to a sequence.".to_owned())
+                }
             }
         }
         Type::Nullable(_) | Type::Union(_) => unreachable!("it is one of those inside"),
@@ -456,6 +458,8 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     const NEXT: usize = OWN + 4;
     /// Whether a key of a record became another as a text, which may be one that is there.
     const REMADE: usize = OWN + 5;
+    /// The stage behind the read of a sequence's method.
+    const METHOD: i32 = 20;
     let to = s.number(B) as TypeId;
     let stage = s.stage();
     if stage == 0 {
@@ -540,7 +544,20 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             1 => {
                 let out = Row::value(Row::of(s.mem, List::default()));
                 s.set(OUT, out);
-                s.run(Machine::GetIterator, [s.at(A), Value::FALSE], ITERATOR, 2)
+                if as_unknown(s.at(A)).is_some() {
+                    return s.run(Machine::GetIterator, [s.at(A), Value::FALSE], ITERATOR, 2);
+                }
+                s.get_name(s.at(A), Name::ITERATOR, ITERATOR, METHOD)
+            }
+            METHOD => {
+                let (from, method) = (s.at(A), s.at(ITERATOR));
+                if !operate::is_callable(s.mem, method) {
+                    return wrong(s, "The object must have a callable @@iterator property.");
+                }
+                s.call(method, from, &[], ITERATOR, 2)
+            }
+            2 if s.at(ITERATOR).as_object().is_none() => {
+                s.type_error("Result of the Symbol.iterator method is not an object")
             }
             2 => s.get_name(s.at(ITERATOR), Name::NEXT, NEXT, 3),
             3 => s.run(Machine::StepIterator, [s.at(ITERATOR), s.at(NEXT)], NOW, 4),

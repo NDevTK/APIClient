@@ -104,8 +104,8 @@ fn a_visit_finds_what_it_is_given_and_nothing_of_it_is_unknown() {
 #[test]
 fn what_a_page_does_is_noted_in_its_order() {
     let sources = [("location.href", ADDRESS)];
-    let script = "<title> a\n b </title><script>document.cookie = 'c=\u{e9}; path=/'; localStorage.x = 1; localStorage.removeItem('x'); localStorage.removeItem('x');
-        sessionStorage.setItem('y', ''); sessionStorage.clear(); history.pushState(null, '', 'two'); history.replaceState([1], ''); location.hash = 'h';
+    let script = "<title> a\n b </title><a id=l href='#h'></a><script>document.cookie = 'c=\u{e9}; path=/'; localStorage.x = 1; localStorage.removeItem('x'); localStorage.removeItem('x');
+        sessionStorage.setItem('y', ''); sessionStorage.clear(); history.pushState(null, '', 'two'); history.replaceState([1], ''); document.getElementById('l').click();
         onload = function () { history.back(); setTimeout(function () { document.title = 'c'; }, 5); };</script>";
     let entry = |address: &str, state: &[u8], how| Happened::Entry {
         address: format!("https://a.test/one/{address}"),
@@ -210,7 +210,14 @@ fn what_leaves_the_page_is_told() {
         ..Aim::default()
     };
     let expected = [
-        to("one/n", Aim::default()),
+        // HTML §7.2.4: a document that is still loading is not kept.
+        to(
+            "one/n",
+            Aim {
+                replaces: true,
+                ..Aim::default()
+            },
+        ),
         to(
             "r",
             Aim {
@@ -251,9 +258,11 @@ fn what_leaves_the_page_is_told() {
         ),
         Err(0),
         Err(0),
-        // The script's own way back began behind the fragment's entry, and that entry took the place of the one that was behind:
-        // of what the buttons ask for, the first alone leads to another document.
+        // The script's way back, and those that the buttons ask for: a step of two on either side leads to nothing.
         Err(-1),
+        Err(-1),
+        Err(1),
+        Err(1),
     ];
     let (mut left, mut wanted) = (came.left, expected.to_vec());
     let key = |of: &Result<(String, Aim), i32>| format!("{of:?}");
