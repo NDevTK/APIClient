@@ -864,6 +864,7 @@ impl<'s> Explorer<'s> {
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         let mut gap = None;
         let mut counted = 0;
+        let mut asked = HashSet::new();
         let thrown = loop {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
@@ -925,9 +926,20 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Fork {
                     question, likely, ..
                 }) => {
-                    if !self.fork(&mut here, question, likely) {
-                        drop(self.leave());
-                        return;
+                    match self.fork(&mut here, question, likely) {
+                        Forked::Repeats => {
+                            drop(self.leave());
+                            return;
+                        }
+                        Forked::Settled => {}
+                        // The next round of a loop. What it asked in this turn already it asks behind the arms that it left there: a loop
+                        // over what nobody knows leaves one with each round, and would take the memory that all others need.
+                        Forked::Parted if !asked.insert(self.calls()) => {
+                            here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
+                            let root = self.leave();
+                            return self.rest(root, here, work);
+                        }
+                        Forked::Parted => {}
                     }
                 }
                 Rest::Script(Script::Source { source, example }) => {
@@ -1163,8 +1175,8 @@ impl<'s> Explorer<'s> {
     }
 
     /// Nothing on the path has settled the question. It goes on with the answer of its examples, and what leads to the other
-    /// is sought. Whether the path goes on: it does not where it only repeats the one it was led away from.
-    fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> bool {
+    /// is sought.
+    fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> Forked {
         self.assumes(here);
         let number = here.way.questions();
         // The browser's own code asks some, outside of any script.
@@ -1188,7 +1200,7 @@ impl<'s> Explorer<'s> {
                 here.way = here.way.with(answer, likely, fact(answer));
                 let path = Pages::path(&self.world);
                 self.world.mem.edit(path).answer(answer);
-                return true;
+                return Forked::Settled;
             }
             here.replay = None;
         }
@@ -1226,7 +1238,7 @@ impl<'s> Explorer<'s> {
             let known = aim.free || aim.led > 1;
             self.seek_again((&here.way, &arm, other.as_ref()), aim);
             if known {
-                return false;
+                return Forked::Repeats;
             }
         }
         if number >= here.from {
@@ -1238,7 +1250,10 @@ impl<'s> Explorer<'s> {
         here.way = here.way.with(answer, likely, mine);
         let path = Pages::path(&self.world);
         self.world.mem.edit(path).answer(answer);
-        true
+        match number >= here.from {
+            true => Forked::Parted,
+            false => Forked::Settled,
+        }
     }
 
     /// The side of a question that the path `from` does not take: with its answer it is `way`.
@@ -1366,6 +1381,16 @@ fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
         Some(attack) => search.with_payload(attack.payload.clone()),
         None => search,
     }
+}
+
+/// What came of a question that nothing on the path had settled.
+enum Forked {
+    /// It has its answer, and the other is another path's or was before.
+    Settled,
+    /// It has its answer, and the other is a path of its own now.
+    Parted,
+    /// The path only repeats the one that it was led away from.
+    Repeats,
 }
 
 /// The path that runs.

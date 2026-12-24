@@ -424,7 +424,7 @@ impl Explorer<'_> {
         (place, calls)
     }
 
-    fn calls(&self) -> Vec<(u32, u32)> {
+    pub(crate) fn calls(&self) -> Vec<(u32, u32)> {
         let mut seen = HashSet::new();
         let calls = interpret::calls(&self.world.mem, &self.world.stack);
         calls.filter(|call| seen.insert(*call)).collect()
