@@ -1,6 +1,6 @@
 # The renderer: page engine, JavaScript engine and solver on one heap made for many worlds (docs/renderer-design.md).
 # A workspace of its own beside host/, because it runs untrusted pages inside the sandbox and links nothing of the
-# trusted zone. It has no dependency outside this directory. README.md says what lies where.
+# trusted zone. Its one dependency outside of this directory is `cookies`, which the zone's store shares. README.md says what lies where.
 [workspace]
 members = ["base", "compile", "content", "css", "dom", "heap", "html", "idl", "js", "page", "regexp", "solver", "string_domain", "unicode", "url", "web"]
 resolver = "3"
@@ -11,6 +11,7 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+cookies = { path = "../cookies" }
 renderer-base = { path = "base" }
 renderer-compile = { path = "compile" }
 renderer-content = { path = "content" }

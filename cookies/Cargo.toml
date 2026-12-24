@@ -1,0 +1,9 @@
+# What a cookie that is set says, by RFC 6265bis: read and judged once for the zone's store (host/modules/cookie_jar) and for
+# `document.cookie` (renderer/web), which must agree. Both take it by path; it has no dependency.
+[package]
+name = "cookies"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]

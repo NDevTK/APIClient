@@ -25,20 +25,22 @@ pub(crate) struct Attributes {
     pub path: Option<Option<Vec<u8>>>,
     pub secure: bool,
     pub http_only: bool,
+    /// CHIPS §2.1 The Partitioned attribute.
+    pub partitioned: bool,
     /// §5.6.7's enforcement of the last SameSite attribute.
     pub same_site: Option<SameSite>,
 }
 
 /// A set-cookie-string as §5.6 leaves it, for §5.7 to receive.
 #[derive(Debug)]
-pub(crate) struct Parsed {
-    pub name: Vec<u8>,
-    pub value: Vec<u8>,
+pub(crate) struct Parsed<'s> {
+    pub name: &'s [u8],
+    pub value: &'s [u8],
     pub attrs: Attributes,
 }
 
-/// §5.6 step 1's and §5.7 step 3's CTL characters, which exclude HTAB.
-pub(crate) fn has_ctl(s: &[u8]) -> bool {
+/// §5.6 step 1's CTL characters, which exclude HTAB.
+fn has_ctl(s: &[u8]) -> bool {
     s.iter()
         .any(|&b| b <= 0x08 || (0x0a..=0x1f).contains(&b) || b == 0x7f)
 }
@@ -62,7 +64,7 @@ fn split_once(s: &[u8], c: u8) -> Option<(&[u8], &[u8])> {
 
 /// §5.6's two algorithms over `s`, with `now` for Max-Age (§5.6.2 step 7). None is "ignore the
 /// set-cookie-string entirely".
-pub(crate) fn set_cookie_string(s: &[u8], now: i64) -> Option<Parsed> {
+pub(crate) fn set_cookie_string(s: &[u8], now: i64) -> Option<Parsed<'_>> {
     // Step 1.
     if has_ctl(s) {
         return None;
@@ -77,8 +79,8 @@ pub(crate) fn set_cookie_string(s: &[u8], now: i64) -> Option<Parsed> {
         Some((n, v)) => (trim_wsp(n), trim_wsp(v)),
         None => (&pair[..0], trim_wsp(pair)),
     };
-    // Step 5.
-    if name.len() + value.len() > 4096 {
+    // Step 5, and a tab inside of either, which the draft lets be and Chrome 159 does not (renderer/web/tests/cases/cookie.js).
+    if name.len() + value.len() > 4096 || name.contains(&b'\t') || value.contains(&b'\t') {
         return None;
     }
     let mut attrs = Attributes::default();
@@ -99,11 +101,7 @@ pub(crate) fn set_cookie_string(s: &[u8], now: i64) -> Option<Parsed> {
         }
         attribute(&mut attrs, an, avalue, now);
     }
-    Some(Parsed {
-        name: name.to_vec(),
-        value: value.to_vec(),
-        attrs,
-    })
+    Some(Parsed { name, value, attrs })
 }
 
 /// §5.6.1 to §5.6.7: one cookie-av into the list; an unrecognized attribute-name is ignored.
@@ -146,6 +144,8 @@ fn attribute(a: &mut Attributes, name: &[u8], value: &[u8], now: i64) {
         a.secure = true;
     } else if is("httponly") {
         a.http_only = true;
+    } else if is("partitioned") {
+        a.partitioned = true;
     } else if is("samesite") {
         // §5.6.7 The SameSite Attribute.
         let v = |s: &str| value.eq_ignore_ascii_case(s.as_bytes());
