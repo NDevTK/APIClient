@@ -194,6 +194,7 @@ DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx)
     if (whole != NULL && whole->walked && whole->serial == kept->serial && viewport_canvas_region(ctx, region) &&
         display_px(region[2]).px == whole->rect[2].px && display_px(region[3]).px == whole->rect[3].px &&
         viewport_device_pixel_ratio(ctx) == whole->dpr && kept->bars == flow_running_bar_moves() &&
+        !(whole->dl.draws_in_two_places && kept_paint_written_in_svg(kept)) &&
         kept_paint_order_stands(kept, flow_running_ink_writes()) &&
         (scroll = document_paint_scroll_ask(whole, ctx, &n)) != NULL &&
         (!kept_paint_written_on_plane(kept) || display_list_lays_beside(&whole->dl, (const double (*)[2])scroll))) {
