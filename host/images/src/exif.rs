@@ -25,6 +25,29 @@ pub struct Exif {
     pub pixel_y_dimension: Option<u32>,
 }
 
+impl Exif {
+    /// Blink's ExtractDensityCorrectedSize, the size an image of `width` by `height` samples is to be shown at: the pixel dimensions,
+    /// where the resolution in inches gives the same at 72 to an inch.
+    pub fn density_corrected(&self, width: u32, height: u32) -> Option<(u32, u32)> {
+        /* gfx::SizeF's sides and gfx::Size's. */
+        let side = |v: f32| if v > 8.0 * f32::EPSILON { v } else { 0.0 };
+        let whole = |v: u32| i32::try_from(v).ok().filter(|v| *v > 0);
+        let fits = |samples: u32, resolution: Option<f32>, dimension: i32| {
+            let resolution = side(resolution.unwrap_or_default());
+            let shown = side(samples.wrapping_mul(72) as f32 / resolution).round();
+            resolution != 0.0 && shown as i32 == dimension
+        };
+        let (x, y) = (
+            whole(self.pixel_x_dimension?)?,
+            whole(self.pixel_y_dimension?)?,
+        );
+        let agree = self.resolution_unit == Some(2)
+            && fits(width, self.x_resolution, x)
+            && fits(height, self.y_resolution, y);
+        agree.then_some((x as u32, y as u32))
+    }
+}
+
 struct Tiff<'a> {
     data: &'a [u8],
     big: bool,
