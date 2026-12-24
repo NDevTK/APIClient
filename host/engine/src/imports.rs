@@ -503,11 +503,6 @@ const HOST_TURN_WAIT: &str = "qjs_host_turn_wait is unbuilt: build the host's in
 const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating system's local time, which the \
                          engine answers from INTL_SYSTEM_TIME_ZONE and never from the host (ICU's default zone is \
                          adopted in intl_host_init before any service opens)";
-/// `exit` from inside the engine, which only the host may end. Its one caller is libjpeg-turbo's default
-/// error_exit (jerror.c), which jpeg_std_error installs and jpeg_image_decoder.c replaces before any libjpeg call
-/// can raise an error; the import exists because jpeg_std_error takes the default's address.
-const EXIT: &str = "exit was called inside the engine: libjpeg-turbo's default error_exit ran, so a decompressor \
-                    raised an error before jpeg_image_decoder.c installed its own handler; install it first";
 /// The C library's tzset, which gmtime_r, localtime_r, mktime and timegm call first and ICU's host zone detection
 /// calls, answers a zone of its own; the engine's one system time zone is Date's, which ICU adopts before any
 /// service opens.
@@ -554,7 +549,6 @@ pub const IMPORTS: &[&str] = &[
     "wasi_snapshot_preview1.fd_write i32(i32,i64,i64,i64)",
     "wasi_snapshot_preview1.random_get i32(i64,i64)",
     "wasi_snapshot_preview1.fd_seek i32(i32,i64,i32,i64)",
-    "env.exit (i32)",
     "env._tzset_js (i64,i64,i64,i64)",
     "env._localtime_js i32(i64,i64)",
     "wasi_snapshot_preview1.environ_sizes_get i32(i64,i64)",
@@ -774,11 +768,6 @@ pub fn define(l: &mut Linker<Host>) {
         l.func_wrap(WASI, "fd_seek", |_: i32, _: i64, _: i32, _: i64| WASI_SPIPE),
         WASI,
         "fd_seek",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "exit", |_: i32| unbuilt::<()>(EXIT)),
-        ENV,
-        "exit",
     );
     define_or_die(
         l.func_wrap(ENV, "_tzset_js", |_: i64, _: i64, _: i64, _: i64| {

@@ -21,7 +21,6 @@ import { objStore, toolIdentity } from "./obj_store.mjs";
 import { nativeHostLibs } from "./native_libs.mjs";
 import { icuWasm64, ICU_NATIVE } from "./icu.mjs";
 import { icuLinked } from "./icu_binding.mjs";
-import { libjpegTurbo } from "./libjpeg_turbo.mjs";
 import { importDifferences, wasmImports } from "./abi_imports.mjs";
 import { libwebp } from "./libwebp.mjs";
 import { wuffs } from "./wuffs.mjs";
@@ -597,15 +596,6 @@ async function harfbuzzTree(target, icu) {
   symlinkSync(dirname(tree.include), harfbuzzHome(target.name));
   return tree;
 }
-/* The pinned libjpeg-turbo the image decoder links for JPEG (engine/libjpeg_turbo.mjs), read through
-   `.work/libjpeg-turbo-<target>`. */
-const jpegHome = (name) => join(WORK, "libjpeg-turbo-" + name);
-function jpegTree(target) {
-  const tree = libjpegTurbo(OBJ_STORE, target);
-  rmSync(jpegHome(target.name), { force: true });
-  symlinkSync(dirname(tree.include), jpegHome(target.name));
-  return tree;
-}
 /* The pinned Chromium zlib core/fonts/woff_decoder.c inflates a WOFF table with (engine/zlib.mjs), read through
    `.work/zlib-<target>`. */
 const zlibHome = (name) => join(WORK, "zlib-" + name);
@@ -1118,7 +1108,6 @@ async function nativeProgram(kind, dev, instrument) {
   const wuffsNative = wuffsTree(ICU_NATIVE);
   const webpNative = webpTree(ICU_NATIVE);
   const harfbuzzNative = await harfbuzzTree(ICU_NATIVE, icuNative);
-  const jpegNative = jpegTree(ICU_NATIVE);
   const zlibNative = zlibTree(ICU_NATIVE);
   const NATIVE_DIALECT = [
     ...quiet,
@@ -1140,7 +1129,6 @@ async function nativeProgram(kind, dev, instrument) {
     "-isystem", join(wuffsHome(ICU_NATIVE.name), "include"),
     "-isystem", join(webpHome(ICU_NATIVE.name), "include"),
     "-isystem", join(harfbuzzHome(ICU_NATIVE.name), "include"),
-    "-isystem", join(jpegHome(ICU_NATIVE.name), "include"),
     "-isystem", join(zlibHome(ICU_NATIVE.name), "include"),
   ];
   /* THE WORD THIS PROGRAM'S STAMP WILL NAME, READ OFF THE FLAG LIST THAT IS ABOUT TO COMPILE IT AND NOT OFF
@@ -1337,7 +1325,7 @@ async function nativeProgram(kind, dev, instrument) {
     ...(recorder === null ? [] : [mustObj(recorder.objs, REACH_RECORDER)]),
     ...san.libs, "-o", bin,
     hostStaticLib(ROOT, OBJ_STORE, "apiclient-images-native", dev !== "release"),
-    ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative, zlibNative),
+    ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, zlibNative),
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
      An exit is a door in front of every stage behind it - this file's own recorded lesson, and the reason
@@ -1479,7 +1467,6 @@ const ICU_WASM = await icuTree(ICU_WASM_TARGET);
 const WUFFS_WASM = wuffsTree(ICU_WASM_TARGET);
 const WEBP_WASM = webpTree(ICU_WASM_TARGET);
 const HARFBUZZ_WASM = await harfbuzzTree(ICU_WASM_TARGET, ICU_WASM);
-const JPEG_WASM = jpegTree(ICU_WASM_TARGET);
 const ZLIB_WASM = zlibTree(ICU_WASM_TARGET);
 
 /* The exports the host calls — and the previous sentence here ("emscripten drops anything not named") is
@@ -1610,7 +1597,6 @@ const CFLAGS = [
   "-isystem", join(wuffsHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(webpHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(harfbuzzHome(ICU_WASM_TARGET.name), "include"),
-  "-isystem", join(jpegHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(zlibHome(ICU_WASM_TARGET.name), "include"),
   "-D_GNU_SOURCE", "-DENABLE_DUMPS",
   /* `__FILE__` IS REPO-RELATIVE, AND THAT IS A CORRECTNESS FLAG AND NOT A TIDINESS ONE. Every source reaches
@@ -1675,9 +1661,8 @@ const WASM_REGIME = regimeOf(CFLAGS, "the wasm artifact");
 const LDFLAGS_COMMON = [
   ...HARFBUZZ_WASM.libs,      // the pinned HarfBuzz, which the text shaper answers from, before the ICU it reads,
   ...ICU_WASM.libs,           // and the pinned ICU4C with its data, which the Intl host answers from,
-  ...WUFFS_WASM.libs,         // the pinned Wuffs, libwebp and libjpeg-turbo,
+  ...WUFFS_WASM.libs,         // the pinned Wuffs and libwebp,
   ...WEBP_WASM.libs,          // which the image decoder answers from,
-  ...JPEG_WASM.libs,
   ...ZLIB_WASM.libs,          // and zlib, which the WOFF decoder does,
   "-lc++", "-lc++abi",        // with the C++ runtime it is compiled against (emcc links it only as em++)
   // Opt-in `assert` build: emscripten ASSERTIONS=2 turns a bare terse `Aborted()` into an INFORMATIVE crash

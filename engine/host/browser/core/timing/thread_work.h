@@ -84,7 +84,7 @@
    record's later serves charge nothing, as a layout memo hit does. */
 #define THREAD_WORK_UNITS_PER_KI_STYLE_ASKS (300 * 1024)
 /* An image decode in C, per KiB of the encoded bytes revealed to its decoder (core/image/image_decoder.c). Named residual.
-   Not covered: the decoder's work follows the pixels it writes as well as the bytes it reads, so a small JPEG, WebP, GIF or
+   Not covered: the decoder's work follows the pixels it writes as well as the bytes it reads, so a small WebP, GIF or
    BMP naming a large image is undercharged. Next diff builds: that format's decoder in host/images, charged as the next
    rate. Absence shows as: a step whose `stepUs` is large against its `stepWork` while twImageDecodeBytes moved by little. */
 #define THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE 181

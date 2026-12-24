@@ -102,6 +102,8 @@ impl Reader {
             width: ihdr.width,
             height: ihdr.height,
             exif: self.chunks.exif.unwrap_or_default(),
+            // Skia's PNG codec takes the orientation alone.
+            density_corrected: None,
             frames: self.left,
             plays: self.chunks.plays,
         }))
