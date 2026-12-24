@@ -80,6 +80,24 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             }
             s.to(if wanted & TEXTS == 0 { 5 } else { 1 })
         }
+        // §10.4.6.11 [[OwnPropertyKeys]] ( ) of a module's namespace: the exports in their order.
+        1 if s.mem.get(r).is(Class::Namespace) => {
+            let map = crate::modules::exports_of(s.mem, r);
+            let store = s.interpreter.store;
+            let name = |position| Map::entry(s.mem, map, position).and_then(|e| e.key.as_name());
+            let names = (0..s.mem.get(map).end()).filter_map(name);
+            let keys: Vec<_> = names.map(|name| Key::of(store, Name(name))).collect();
+            // Whether a key is shown is asked of its property.
+            for key in keys.iter().filter(|_| wanted & VISIBLE != 0) {
+                if s.interpreter.is_early(s.mem, r, *key) {
+                    let name = key.value(s.mem);
+                    return Next::Throw(s.interpreter.early(s.mem, name));
+                }
+            }
+            let keys: Vec<_> = keys.into_iter().map(Key::kept).collect();
+            push(s, &keys);
+            s.to(5)
+        }
         // What the class computes.
         1 => {
             let end = computed(s, r);

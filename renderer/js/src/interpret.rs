@@ -1,7 +1,9 @@
 //! The interpreter. It keeps nothing between two instructions but the frame: a rest writes where the function goes on
 //! into it, and any world of the instance can be run from there, by any thread.
 
-use crate::access::{Decided, above, compared, decide, plain, takes_key, wants_primitive};
+use crate::access::{
+    Decided, above, compared, decide, imported, plain, takes_key, wants_primitive,
+};
 use crate::bigint;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
@@ -201,8 +203,21 @@ impl<'s> Interpreter<'s> {
 
     /// Puts the frame of the script `code` on an empty stack, where `run` finds it.
     pub fn enter(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>, code: u32) {
+        self.enter_script(mem, stack, path, code, Value::UNDEFINED);
+    }
+
+    /// The same of a script that was loaded as this text says, which is the base of its `import()`s.
+    pub fn enter_script(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        path: Ref<Path>,
+        code: u32,
+        script: Value,
+    ) {
         self.stand(mem, path);
-        let function = self.closure(mem, code, Ref::NONE, renderer_content::code::Form::Plain);
+        let root = self.root(mem, script, Value::HOLE);
+        let function = self.closure(mem, code, root, renderer_content::code::Form::Plain);
         let global = Value::object(mem.get(self.realm).global);
         let code = self.store.code(code);
         self.push_function(mem, stack, code, function, global, Value::UNDEFINED, &[]);
@@ -292,7 +307,8 @@ impl<'s> Interpreter<'s> {
                 return Got::Proxy(at);
             }
             let above = object.prototype;
-            remembers &= object.shape() != DICTIONARY && !object.is(Class::TypedArray);
+            remembers &= object.shape() != DICTIONARY
+                && !matches!(object.class(), Class::TypedArray | Class::Namespace);
             if depth == 1 {
                 first = (at, object.shape());
             }
@@ -1020,6 +1036,18 @@ impl<'s> Interpreter<'s> {
                     }
                     at!(to) = value;
                 }
+                Op::GetImport { to, up, index } => {
+                    let mut r = environment_of(at!(cell::ENVIRONMENT));
+                    for _ in 0..up {
+                        r = mem.get(r).outer;
+                    }
+                    let value = imported(mem, Environment::get(mem, r, index));
+                    if value == Value::HOLE {
+                        let name = self.name_at(running(mem, frame), pc as u32 - 1);
+                        throw!(self.early(mem, name));
+                    }
+                    at!(to) = value;
+                }
                 Op::GetCellOrHole { to, up, index } => {
                     let mut r = environment_of(at!(cell::ENVIRONMENT));
                     for _ in 0..up {
@@ -1634,7 +1662,8 @@ impl<'s> Interpreter<'s> {
                 | Op::Await { .. }
                 | Op::Finish { .. }
                 | Op::Import { .. }
-                | Op::ImportMeta { .. }) => break Ok(Leave::Suspend(op)),
+                | Op::ImportMeta { .. }
+                | Op::Linked) => break Ok(Leave::Suspend(op)),
             }
         };
         let leave = why.unwrap_or_else(|before| {

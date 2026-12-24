@@ -732,7 +732,9 @@ fn has_own(s: &mut Step<'_, '_>) -> Next {
 fn has_own_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
     let r = call.this.as_object()?;
     let key = call.argument(0);
-    if call.mem.get(r).is(Class::Proxy)
+    let of = call.mem.get(r);
+    if of.is(Class::Proxy)
+        || of.is(Class::Namespace)
         || matches!(operate::kind(key), Kind::Object(_) | Kind::Unknown(_))
     {
         return None;

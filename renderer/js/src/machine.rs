@@ -10,6 +10,7 @@ use crate::generator;
 use crate::interpret::Interpreter;
 use crate::iterate;
 use crate::keys;
+use crate::modules;
 use crate::object::{Object, ObjectValue, Row, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Put};
@@ -176,6 +177,16 @@ machines! {
     In = convert::is_in, 0;
     /// ECMAScript §13.10.2 InstanceofOperator ( V, target ).
     InstanceOf = convert::instance_of, 2;
+    RunModule = modules::run, 1;
+    LinkModule = modules::link, 5;
+    EvaluateModule = modules::evaluate, 5;
+    ResumeModule = modules::resume, 0;
+    RunAsyncModule = modules::run_async, 1;
+    FinishModule = modules::fulfilled, 3;
+    FailModule = modules::failed, 1;
+    Import = modules::import, 5;
+    EndImport = modules::end_import, 1;
+    SettleImport = modules::settle_import, 0;
     /// ECMAScript §7.4.5 GetIteratorFlattenable ( obj, primitiveHandling ).
     Flattenable = builtins::helper::flattenable, 2;
     /// ECMAScript §7.4.15 IteratorCloseAll ( iters, completion ).

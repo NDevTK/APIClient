@@ -2,10 +2,10 @@
 //! `Function.prototype.toString` is a slice of it.
 
 use crate::store::Name;
-use crate::tree::Tree;
+use crate::tree::{Export, Tree};
 use renderer_base::{Text, Work};
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// What stands around the text of a direct `eval`: ECMAScript §19.2.1.1 PerformEval ( source, strictCaller, direct ).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -68,6 +68,44 @@ pub struct Source {
     pub plan: Plan,
     /// The number of its top level's code. Those of its functions follow in the tree's order.
     pub first_code: u32,
+    /// Of a module: the bindings and the exports by their names, once someone asks.
+    bound: OnceLock<HashMap<Name, u32>>,
+    exported: OnceLock<HashMap<Name, usize>>,
+}
+
+impl Source {
+    pub fn new(text: Arc<Text>, entry: Entry, tree: Tree, plan: Plan, first_code: u32) -> Source {
+        Source {
+            text,
+            entry,
+            tree,
+            plan,
+            first_code,
+            bound: OnceLock::new(),
+            exported: OnceLock::new(),
+        }
+    }
+
+    /// The binding of a name at the top of a module.
+    pub fn module_binding(&self, name: Name) -> Option<u32> {
+        let names = self.bound.get_or_init(|| {
+            let bindings = self.tree.scopes[0].bindings.iter();
+            let name = |at: &u32| (self.tree.bindings[*at as usize].name, *at);
+            bindings.map(name).collect()
+        });
+        names.get(&name).copied()
+    }
+
+    /// The export of a name, among those that name one.
+    pub fn export(&self, name: Name) -> Option<&Export> {
+        let names = self.exported.get_or_init(|| {
+            let exports = self.tree.module.exports.iter().enumerate();
+            exports
+                .filter_map(|(i, export)| Some((export.name?, i)))
+                .collect()
+        });
+        names.get(&name).map(|i| &self.tree.module.exports[*i])
+    }
 }
 
 /// Units of a text looked at between two looks at the work left, and those a unit of work pays for.

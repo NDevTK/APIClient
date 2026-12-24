@@ -94,6 +94,39 @@ pub const NATIVES: &[Native] = &[
         Ok(call.interpreter.iterator_result(call.mem, value, done))
     })
     .role(Role::Loose),
+    steps(Global, "module fulfilled", 0, 0, |s| {
+        let module = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::FinishModule, [module])
+    })
+    .role(Role::Loose),
+    steps(Global, "module rejected", 1, 0, |s| {
+        let module = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::FailModule, [module, s.at(A)])
+    })
+    .role(Role::Loose),
+    steps(Global, "import fulfilled", 0, 0, |s| {
+        let of = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::SettleImport, [of])
+    })
+    .role(Role::Loose),
+    steps(Global, "import rejected", 1, 0, |s| {
+        let of = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::SettleImport, [of, s.at(A)])
+    })
+    .role(Role::Loose),
+    // The getter of a namespace's property whose binding has no value yet.
+    steps(Global, "early", 0, 0, |s| {
+        let name = s.mem.get(s.object(CALLEE)).own_cell(1);
+        // Chrome 159's words, whose namespaces are read through the binding layer's getters.
+        let name = s.interpreter.show(s.mem, name);
+        let text = format!(
+            "Failed to read the '{name}' property from 'Module': Cannot access '{name}' before initialization"
+        );
+        let of = Intrinsic::ReferenceErrorPrototype;
+        let error = s.interpreter.error(s.mem, of, &text);
+        Next::Throw(error)
+    })
+    .role(Role::Loose),
     steps(Global, "close iterator", 1, 1, |s| match s.stage() {
         0 => {
             let with = s.mem.get(s.object(CALLEE)).own_cell(1);

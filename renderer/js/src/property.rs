@@ -84,6 +84,30 @@ pub struct Property {
 }
 
 impl Property {
+    /// §10.4.6.5 [[GetOwnProperty]] ( P ) of a module's export. Where the binding has no value yet, reading the property throws.
+    pub fn of_export(
+        interpreter: &Interpreter<'_>,
+        mem: &mut Mem,
+        name: Name,
+        value: Value,
+    ) -> Property {
+        let place = Place::Computed;
+        if value != Value::HOLE {
+            let attributes = WRITABLE | ENUMERABLE;
+            return Property {
+                value,
+                attributes,
+                place,
+            };
+        }
+        let get = interpreter.loose(mem, "early", Value::name(name.0));
+        Property {
+            value: Accessor::of(mem, get, Value::UNDEFINED),
+            attributes: ACCESSOR | ENUMERABLE,
+            place,
+        }
+    }
+
     pub fn is_accessor(&self) -> bool {
         self.attributes & ACCESSOR != 0
     }
@@ -157,10 +181,14 @@ pub enum Refusal {
     NoSetter,
     /// A new key of an object that takes none.
     Fixed,
+    /// The same of a definition.
+    Closed,
     /// A proxy's handler said no.
     ByProxy,
     /// A property that is not configurable is to become another.
     Redefined,
+    /// ECMAScript §10.4.6.10 [[Set]] ( P, V, Receiver ): nobody writes what a module exports.
+    OfModule,
     /// ECMAScript §10.4.5.3 [[DefineOwnProperty]] ( P, Desc ): a typed array has no such element.
     NoIndex,
     /// A named property of the web is to be an accessor.
@@ -290,6 +318,15 @@ impl Interpreter<'_> {
                 let own = self.store.tables.exotic.own;
                 if let Some(found) = own(self, mem, r, key) {
                     return Some(found);
+                }
+            }
+            Class::Namespace => {
+                let name = match key {
+                    Key::Index(index) => self.store.name(&index.to_string()),
+                    Key::Name(name) => name,
+                };
+                if !name.is_symbol() {
+                    return self.exported(mem, r, name);
                 }
             }
             Class::TypedArray => {
@@ -504,6 +541,10 @@ impl Interpreter<'_> {
             if object.is(Class::Proxy) {
                 return Put::Proxy(at);
             }
+            // §10.4.6.10 [[Set]] ( P, V, Receiver ).
+            if object.is(Class::Namespace) {
+                return Put::Refused(Refusal::OfModule);
+            }
             let above = object.prototype;
             if object.is(Class::TypedArray)
                 && let Some(index) = typed_array::index(self.store, key)
@@ -544,10 +585,11 @@ impl Interpreter<'_> {
             return Put::Refused(Refusal::ReadOnly);
         };
         if r != into || found.is_some() {
-            if mem.get(r).is(Class::Proxy) {
+            let to = mem.get(r);
+            if to.is(Class::Proxy) || to.is(Class::Namespace) {
                 return Put::Proxy(r);
             }
-            if mem.get(r).is(Class::TypedArray)
+            if to.is(Class::TypedArray)
                 && let Some(index) = typed_array::index(self.store, key)
             {
                 // §10.4.5.3 [[DefineOwnProperty]] ( P, Desc ) refuses an element that is not there.
@@ -809,6 +851,25 @@ impl Interpreter<'_> {
                 Put::Setter(setter)
             };
         }
+        // §10.4.6.7 [[DefineOwnProperty]] ( P, Desc ).
+        if mem.get(r).is(Class::Namespace)
+            && let Some(old) = self
+                .own(mem, r, key)
+                .filter(|old| old.place == Place::Computed)
+        {
+            let differs = to.is_accessor()
+                || to.configurable == Some(true)
+                || to.enumerable == Some(false)
+                || to.writable == Some(false)
+                || to
+                    .value
+                    .is_some_and(|v| !operate::same_value(self.store, mem, v, old.value));
+            return if differs {
+                Put::Refused(Refusal::Redefined)
+            } else {
+                Put::Done
+            };
+        }
         let flag = |given: Option<bool>, attribute| {
             if given == Some(true) { attribute } else { 0 }
         };
@@ -822,7 +883,18 @@ impl Interpreter<'_> {
                 let value = to.value.unwrap_or(Value::UNDEFINED);
                 (value, shared | flag(to.writable, WRITABLE))
             };
-            return self.add(mem, r, key, value, attributes);
+            return match self.add(mem, r, key, value, attributes) {
+                Put::Refused(Refusal::Fixed) => {
+                    let export = mem.get(r).is(Class::Namespace)
+                        && !matches!(key, Key::Name(name) if name.is_symbol());
+                    Put::Refused(if export {
+                        Refusal::Redefined
+                    } else {
+                        Refusal::Closed
+                    })
+                }
+                put => put,
+            };
         };
         let refused = Put::Refused(Refusal::Redefined);
         if !old.has(CONFIGURABLE) {

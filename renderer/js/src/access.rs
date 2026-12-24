@@ -29,6 +29,28 @@ record! {
     }
 }
 
+impl Lexical {
+    /// Of a binding that another module exports, for the cell of the name that imports it.
+    pub fn of(mem: &mut Mem, home: Ref<Environment>, index: u16) -> Value {
+        let (r, new) = mem.make::<Lexical>(0);
+        (new.constant, new.index, new.home) = (1, index.into(), home);
+        Value::handle::<{ tag::STATE }, _>(r)
+    }
+}
+
+/// What the cell of an imported name says: the value of the binding, or a hole where it has none yet. A module's namespace is
+/// the cell's own value.
+#[inline]
+pub fn imported(mem: &Mem, cell: Value) -> Value {
+    match cell.as_handle::<{ tag::STATE }, Lexical>() {
+        Some(r) => {
+            let of = mem.get(r);
+            Environment::get(mem, of.home, of.index as u16)
+        }
+        None => cell,
+    }
+}
+
 type Slow<T> = Result<T, Leave>;
 
 fn gap<T>(what: &'static str) -> Slow<T> {

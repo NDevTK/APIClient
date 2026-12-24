@@ -600,6 +600,14 @@ pub enum Op {
     ImportMeta {
         to: Reg,
     },
+    /// The end of what a module does before its first statement: its environment is made and its functions are in it.
+    Linked,
+    /// `GetCell` of a name that a module imports.
+    GetImport {
+        to: Reg,
+        up: u16,
+        index: u16,
+    },
 }
 
 /// What a member of a literal or a class is defined as.

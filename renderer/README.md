@@ -100,6 +100,12 @@ at most 256; what does not fit lives in an environment.
   its operands in cells, driven by the interpreter's loop. An instruction that starts one gets its result as its own.
 - A function that rests in its middle, a generator or an asynchronous one, is taken off the stack into a `Row` of its cells
   (`js/src/generator.rs`), and a job of a promise is a machine that the path's list of jobs names.
+- A module (`js/src/modules.rs`) is code whose first part makes its bindings and its hoisted functions and rests at `Linked`; its
+  record holds what it asks for, how far it is, and its environment, and an import reads the cell of the module that exports.
+  Whoever loads makes it (`new_module`), answers each of its requests with another module (`requests_of`, `answer_request`), and
+  runs it (`enter_module`); `outcome` says how it ended once the jobs are done. `kept_module` and `keep_module` are the path's
+  map of modules by a name the loader chooses. After each run `take_import` gives an `import()` that waits for its module, and
+  `enter_import` answers it. A script that may use `import()` is entered with its address (`enter_script`).
 - What is not built is refused by its name with `Rest::Gap`, at the function that needs it and not at the script's text.
 - An instruction that makes a record ends with it: the interpreter may rest for a trace right behind it.
 

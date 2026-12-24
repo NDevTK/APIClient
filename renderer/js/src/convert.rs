@@ -485,8 +485,8 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                 }
                 Put::Setter(setter) => s.call(setter, receiver, &[s.frame[C]], OWN, 9),
                 Put::Proxy(proxy) if Value::object(proxy) == receiver && on != proxy => {
-                    // The property is defined on a receiver that is a proxy: §10.1.9.2, steps 2.c to 2.e.
-                    s.run(Machine::ProxyGetOwn, [receiver, key.kept()], OWN, 6)
+                    // The property is defined on a receiver that has its own ways: §10.1.9.2, steps 2.c to 2.e.
+                    crate::proxy::own_of(s, receiver, key.kept(), OWN, 6)
                 }
                 Put::Proxy(proxy) => {
                     let given = [Value::object(proxy), key.kept(), s.at(C), receiver];
@@ -539,7 +539,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             s.interpreter
                 .refusal(s.mem, Refusal::ByProxy, key, receiver, strict)
         }
-        // The own property of the receiver that is a proxy.
+        // The own property of the receiver that is a proxy or a namespace.
         6 => {
             let to = match s.at(OWN) {
                 Value::UNDEFINED => Descriptor::data(s.at(C), crate::store::PLAIN),
@@ -557,7 +557,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             };
             let to = descriptor_row(s.mem, &to);
             let key = s.key(B).kept();
-            s.run(Machine::ProxyDefine, [receiver, key, to], OWN, 8)
+            s.run(Machine::Define, [receiver, key, to, Value::TRUE], OWN, 8)
         }
         _ => Next::Return(Value::TRUE),
     }
@@ -1032,7 +1032,9 @@ impl Interpreter<'_> {
                 format!("Cannot set property {key} of {of} which has only a getter")
             }
             Refusal::Fixed => format!("Cannot add property {key}, object is not extensible"),
+            Refusal::Closed => format!("Cannot define property {key}, object is not extensible"),
             Refusal::Redefined => format!("Cannot redefine property: {key}"),
+            Refusal::OfModule => format!("Cannot assign to property '{key}' of {of}"),
             Refusal::NoIndex => "Invalid typed array index".to_owned(),
             Refusal::Named => format!(
                 "Failed to set a named property '{key}': Accessor properties are not allowed."
@@ -1095,7 +1097,8 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
     let (frozen, tests) = (s.at(B) == Value::int(2), s.at(C) == Value::TRUE);
     let proxy = s.mem.get(r).is(Class::Proxy);
-    if !proxy && !tests {
+    let ordinary = !proxy && !s.mem.get(r).is(Class::Namespace);
+    if ordinary && !tests {
         if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
             return Next::Return(Value::FALSE);
         }
@@ -1133,12 +1136,7 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
                 s.set_number(AT, f64::from(at + 1));
                 return s.define(r, key, to, 2);
             }
-            if proxy {
-                return s.run(Machine::ProxyGetOwn, [s.at(A), key], NOW, 3);
-            }
-            let own = s.interpreter.own_descriptor(s.mem, r, Key::from_kept(key));
-            let own = own.map_or(Value::UNDEFINED, |own| descriptor_row(s.mem, &own));
-            s.give(NOW, own, 3)
+            crate::proxy::own_of(s, s.at(A), key, NOW, 3)
         }
         _ => {
             let at = s.number(AT) as u32;

@@ -110,7 +110,10 @@ impl Step<'_, '_> {
         };
         // The function is the only one of the text's top level.
         let (code, form) = (code as u32 + 1, Form::Normal);
-        Ok(self.interpreter.closure(self.mem, code, Ref::NONE, form))
+        let root = self
+            .interpreter
+            .root(self.mem, Value::UNDEFINED, Value::HOLE);
+        Ok(self.interpreter.closure(self.mem, code, root, form))
     }
 }
 
@@ -123,9 +126,10 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
                 let why = s.show(s.at(OWN));
                 return s.error(Intrinsic::SyntaxErrorPrototype, &why);
             };
-            let function = s
-                .interpreter
-                .closure(s.mem, code as u32, Ref::NONE, Form::Plain);
+            // Residual: what an evaluated text imports is looked for from the document, and not from the script that evaluates
+            // it. The diff that captures the calls of an error's stack knows that script.
+            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let function = s.interpreter.closure(s.mem, code as u32, root, Form::Plain);
             let global = Value::object(s.mem.get(s.interpreter.realm).global);
             tail(Value::object(function), global, Args::NONE)
         }
@@ -207,7 +211,8 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
         _ => {
             // The function is the only one of the text's top level.
             let code = s.at(END).as_int().expect("the number of its code") as u32 + 1;
-            let r = s.interpreter.closure(s.mem, code, Ref::NONE, form);
+            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let r = s.interpreter.closure(s.mem, code, root, form);
             if let Some(above) = s.at(NOW).as_object() {
                 s.mem.edit(r).prototype = above;
             }

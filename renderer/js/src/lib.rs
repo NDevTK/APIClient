@@ -16,6 +16,7 @@ pub mod machine;
 pub mod map;
 pub mod matching;
 pub mod measure;
+pub mod modules;
 pub mod number;
 pub mod object;
 pub mod operate;
@@ -65,6 +66,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<access::Lexical>(),
     Kind::of::<bigint::BigInt>(),
     Kind::of::<bytes::Bytes>(),
+    Kind::of::<modules::Module>(),
 ];
 
 /// A heap of the records of this crate, of so many bytes at most.
