@@ -8,6 +8,7 @@ mod requests;
 pub use conversation::{Broken, Conversation, Heard};
 pub use requests::{Answer, Asked, Reply};
 
+use apiclient_messages::fonts::File;
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Opens;
 use apiclient_messages::{Bytes, Document, Request, ToHost, ToRenderer, frame};
@@ -85,6 +86,15 @@ impl Renderer {
         });
         self.pieces(body, |bytes, last| ToRenderer::Body {
             document,
+            bytes,
+            last,
+        });
+    }
+
+    /// Gives the bytes of a font file that it asked for, none of one that is there no more.
+    pub fn font(&mut self, file: File, bytes: &[u8]) {
+        self.pieces(bytes, |bytes, last| ToRenderer::FontBytes {
+            file,
             bytes,
             last,
         });

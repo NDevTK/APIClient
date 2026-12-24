@@ -28,6 +28,8 @@ if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)"
 fi
 [ "$part" = all ] && step "test" cargo test "${PROFILE[@]}" --workspace --no-fail-fast
 step "sandbox probe" cargo run "${PROFILE[@]}" -p apiclient-sandbox --features probe --example sandbox_probe
+# The other process that reads a stranger's files, and the zone's side of it. Under `test` where all runs.
+[ "$part" = all ] || step "font process" cargo test "${PROFILE[@]}" -p apiclient-fonts --no-fail-fast
 # A program in an engine's place that tries what native code could.
 step "hostile engine" cargo run "${PROFILE[@]}" -p apiclient-sandbox --example hostile_engine
 # The Rust renderer in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.

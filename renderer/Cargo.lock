@@ -67,6 +67,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-faces"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-layout",
+]
+
+[[package]]
 name = "renderer-heap"
 version = "0.0.0"
 

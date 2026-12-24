@@ -2,6 +2,7 @@
 //! origin, which the host takes from its own record of the document.
 
 use crate::field::{choice, record};
+use crate::fonts::{File, Font, Question};
 use crate::requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
 use crate::{Bytes, Field, List, Piece, Str, Wrong};
 
@@ -77,6 +78,17 @@ choice! {
             /// How many milliseconds it took from the first of its messages on.
             took: u32,
         } = 7,
+        /// The answer to the `AskFace` of this number: none where the machine has no such font.
+        Face {
+            ask: u32,
+            font: Option<Font>,
+        } = 9,
+        /// The next bytes of a font file that was asked for, and whether they are its last. One that is there no more has none.
+        FontBytes {
+            file: File,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 10,
     }
 }
 
@@ -145,6 +157,16 @@ choice! {
             request: Request,
             bytes: Bytes<{ ToRenderer::BODY }>,
         } = 8,
+        /// The renderer asks the machine's fonts something, by a number that is greater than those before it. The answer holds for all
+        /// its paths, whenever they ask the same.
+        AskFace {
+            ask: u32,
+            question: Question,
+        } = 10,
+        /// It asks for the bytes of a file that a `Face` named, once of each.
+        AskFont {
+            file: File,
+        } = 11,
         /// The next bytes of a `records::Long` about the document, and whether they are its last. Nothing else comes between them.
         Part {
             document: Document,

@@ -4,11 +4,15 @@
 //! components/services/font/fontconfig_matching.cc for a face's own name.
 
 use std::collections::HashMap;
+use std::path::Path;
 
+use apiclient_messages::fonts::Generic;
+
+use crate::face::FontFace;
 use crate::pattern::{Item, Object, Pattern, Truth, Value};
-use crate::question::Style;
 use crate::rules::{add_languages, language_distance, substitute};
 use crate::settings::{Settings, lists};
+use crate::style::{SLANTS, Style, WEIGHTS, WIDTHS, map_ranges};
 use crate::text::glob;
 
 /// What a font is compared by, the first before all behind it (fcmatch.c's FcMatcherPriority). A family asked for weakly stands
@@ -198,64 +202,9 @@ pub struct Machine {
 /// The locales character fallback keeps sorted at once. A page names its languages, so past these they are sorted anew.
 const LOCALES_KEPT: usize = 64;
 
-/// Skia's weightRanges: fontconfig's FC_WEIGHT_* and the CSS weight of each.
-const WEIGHTS: [(f32, f32); 12] = [
-    (0.0, 100.0),
-    (40.0, 200.0),
-    (50.0, 300.0),
-    (55.0, 350.0),
-    (75.0, 380.0),
-    (80.0, 400.0),
-    (100.0, 500.0),
-    (180.0, 600.0),
-    (200.0, 700.0),
-    (205.0, 800.0),
-    (210.0, 900.0),
-    (215.0, 1000.0),
-];
-
-/// Its widthRanges: FC_WIDTH_* and SkFontStyle's nine widths.
-const WIDTHS: [(f32, f32); 9] = [
-    (50.0, 1.0),
-    (63.0, 2.0),
-    (75.0, 3.0),
-    (87.0, 4.0),
-    (100.0, 5.0),
-    (113.0, 6.0),
-    (125.0, 7.0),
-    (150.0, 8.0),
-    (200.0, 9.0),
-];
-
-/// Its FC_SLANT_* of the three slants.
-const SLANTS: [i32; 3] = [0, 100, 110];
-
-/// Skia's map_ranges, whose map_range answers an int: linear between two rows of `ranges`, and its ends past them.
-fn map_ranges(v: f32, ranges: impl Iterator<Item = (f32, f32)>) -> i32 {
-    let mut low: Option<(f32, f32)> = None;
-    for (at, to) in ranges {
-        if v < at {
-            return match low {
-                None => to as i32,
-                Some((a, b)) => (b + (v - a) * (to - b) / (at - a)) as i32,
-            };
-        }
-        low = Some((at, to));
-    }
-    low.expect("a range has rows").1 as i32
-}
-
-/// FcPatternGetInteger answers a double as an integer, so a weight between two of fontconfig's is cut to the one below.
-fn of_fontconfig(v: Option<f64>, none: i32, rows: &[(f32, f32)]) -> i32 {
-    let v = v.map_or(none, |v| v as i32);
-    map_ranges(v as f32, rows.iter().copied())
-}
-
-fn to_fontconfig(v: i32, rows: &[(f32, f32)]) -> Value {
-    Value::Integer(map_ranges(
-        v as f32,
-        rows.iter().map(|&(fc, css)| (css, fc)),
-    ))
+/// Fontconfig's number of a CSS weight or width.
+fn to_fontconfig(v: i32, rows: &[(f32, f32)]) -> i32 {
+    map_ranges(v as f32, rows.iter().map(|&(fc, css)| (css, fc)))
 }
 
 /// Skia's kFontEquivMap: the families whose metrics are each other's.
@@ -342,8 +291,16 @@ fn equivalence_class(name: &str) -> Option<usize> {
 const SFNT_EXTENSIONS: [&str; 6] = [".ttf", ".otc", ".TTF", ".ttc", ".otf", ".OTF"];
 
 impl Machine {
+    /// The machine of the fonts in these files.
+    pub fn new<'a>(
+        settings: Settings,
+        faces: impl Iterator<Item = (&'a Path, &'a FontFace)>,
+    ) -> Machine {
+        Machine::of(settings, faces.flat_map(|(path, face)| face.patterns(path)))
+    }
+
     /// The fonts `patterns` are, of what the settings take: each as it is after the settings' rules on fonts (FcConfigAddCache).
-    pub fn new(settings: Settings, patterns: impl Iterator<Item = Pattern>) -> Machine {
+    pub fn of(settings: Settings, patterns: impl Iterator<Item = Pattern>) -> Machine {
         let fonts = patterns
             .map(|mut p| {
                 substitute(&settings.scanned, &mut p);
@@ -358,6 +315,37 @@ impl Machine {
         }
     }
 
+    pub fn count(&self) -> usize {
+        self.fonts.len()
+    }
+
+    /// The file a font is in, its place there, and its named instance or 0.
+    pub fn at(&self, font: usize) -> (&Path, u16, u32) {
+        let of = &self.fonts[font];
+        let path = of.first(Object::FILE).and_then(Value::as_str);
+        let Some(&Value::Integer(index)) = of.first(Object::INDEX) else {
+            unreachable!("a font has its place in its file")
+        };
+        let path = Path::new(path.expect("a font has its file"));
+        (path, index as u16, index as u32 >> 16)
+    }
+
+    /// The font that Chrome 159 has for a generic family on Linux (chrome/app/resources/locale_settings_linux.grd), and for the
+    /// system's own what the settings give for no name at all.
+    pub fn generic(&self, kind: Generic, style: Style) -> Option<usize> {
+        let name = match kind {
+            Generic::Standard | Generic::Serif => "Times New Roman",
+            Generic::SansSerif => "Arial",
+            Generic::Monospace => "Monospace",
+            Generic::Cursive => "Comic Sans MS",
+            Generic::Fantasy => "Impact",
+            Generic::Math => "Latin Modern Math",
+            Generic::SystemUi => "sans",
+        };
+        self.family(name, style)
+    }
+
+    #[cfg(test)]
     pub fn fonts(&self) -> &[Pattern] {
         &self.fonts
     }
@@ -436,8 +424,14 @@ impl Machine {
     pub fn family(&self, name: &str, style: Style) -> Option<usize> {
         let mut p = Pattern::default();
         p.add(Object::FAMILY, Value::text(name));
-        p.add(Object::WEIGHT, to_fontconfig(style.weight, &WEIGHTS));
-        p.add(Object::WIDTH, to_fontconfig(style.width, &WIDTHS));
+        p.add(
+            Object::WEIGHT,
+            Value::Integer(to_fontconfig(style.weight, &WEIGHTS)),
+        );
+        p.add(
+            Object::WIDTH,
+            Value::Integer(to_fontconfig(style.width, &WIDTHS)),
+        );
         let slant = SLANTS[style.slant as usize];
         p.add(Object::SLANT, Value::Integer(slant));
         p.add(Object::SCALABLE, Value::Bool(Truth::True));
@@ -508,10 +502,7 @@ impl Machine {
     pub fn style(&self, font: usize) -> Style {
         let font = &self.fonts[font];
         let slant = font.number(Object::SLANT).unwrap_or(0.0) as i32;
-        Style {
-            weight: of_fontconfig(font.number(Object::WEIGHT), 80, &WEIGHTS).clamp(1, 1000),
-            width: of_fontconfig(font.number(Object::WIDTH), 100, &WIDTHS).clamp(1, 9),
-            slant: SLANTS.iter().position(|&s| s == slant).unwrap_or(0) as i32,
-        }
+        let (weight, width) = (font.number(Object::WEIGHT), font.number(Object::WIDTH));
+        Style::of_fontconfig(weight, width, slant)
     }
 }

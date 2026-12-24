@@ -24,6 +24,7 @@ use url::Url;
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, SentBy, ZoneFetch, serialized_origin, site_of_origin,
 };
+use crate::font_service::FontService;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within};
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_state::Solver;
@@ -80,6 +81,7 @@ pub struct Session {
     net: NetProcess,
     zone: ZoneFetch,
     store: RecordStore,
+    fonts: FontService,
     solving: Solving,
     /// The page that the person has before them.
     solved: Option<solving::PageId>,
@@ -96,12 +98,19 @@ pub struct Session {
 }
 
 impl Session {
-    pub fn new(pump: Pump, net: NetProcess, zone: ZoneFetch, store: RecordStore) -> Session {
+    pub fn new(
+        pump: Pump,
+        net: NetProcess,
+        zone: ZoneFetch,
+        store: RecordStore,
+        fonts: FontService,
+    ) -> Session {
         Session {
             pump,
             net,
             zone,
             store,
+            fonts,
             solving: Solving::default(),
             solved: None,
             history: NavigationController::default(),
@@ -429,6 +438,9 @@ impl Session {
         for (fetch, owed) in heard.owed {
             self.waiting.insert(fetch, Then::Solving(owed));
         }
+        for asked in heard.fonts {
+            self.fonts.ask(page, asked);
+        }
         if let Some(why) = heard.gone {
             eprintln!(
                 "[host] @SOLVERGONE {}",
@@ -540,6 +552,15 @@ impl Session {
             let next_send = self.zone.start_due(&mut self.net, Instant::now());
             let due = next_act.into_iter().chain(next_send).min();
             self.settle();
+            for (page, answer) in self.fonts.answers() {
+                if let Some(why) = self.solving.give_font(page, answer) {
+                    let url = &self.solving.document(page).url;
+                    eprintln!(
+                        "[host] @SOLVERGONE {}",
+                        serde_json::json!({"url": url, "why": why})
+                    );
+                }
+            }
             self.fold();
             self.take_person();
             self.give_work();
@@ -557,7 +578,7 @@ impl Session {
             };
             match next {
                 Next::Stop | Next::Due => {}
-                // The person did something, or the zone made a connection that the network process waits on.
+                // The person did something, a font is there, or the zone made a connection that the network process waits on.
                 Next::Woken => self.net.connected(),
                 Next::Peer(peer, event) => self.hear(peer, event),
             }
