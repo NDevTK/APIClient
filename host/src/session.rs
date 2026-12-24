@@ -415,6 +415,7 @@ fn navigation_request(
         actor: Actor::Page,
         unsafe_request: false,
         use_cors_preflight: false,
+        integrity: String::new(),
         cache_mode: CacheMode::Default,
         not_before,
         client: Some(client.record.clone()),

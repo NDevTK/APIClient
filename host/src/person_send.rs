@@ -94,6 +94,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         actor: Actor::Tool,
         unsafe_request: false,
         use_cors_preflight: false,
+        integrity: String::new(),
         cache_mode: CacheMode::Default,
         not_before: Instant::now(),
         client: Some(s.record.clone()),
