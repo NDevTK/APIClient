@@ -28,6 +28,10 @@ record! {
         pub is_told: u32,
         /// How many changes the document had at the last frame.
         seen: u32,
+        /// The same where the targets of the IntersectionObservers were looked at last, and one more. 0 where something else has them
+        /// looked at again: a scroll, or an observer that watches another.
+        crossed: u32,
+        gap: u32,
         /// The number of the last callback.
         pub last: u32,
         /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
@@ -49,6 +53,27 @@ const LEFT: u32 = 1;
 const TOP: u32 = 2;
 const PROMISE: u32 = 3;
 
+/// Has the targets of the IntersectionObservers looked at at the next frame, though the document may not have changed.
+pub fn cross_again(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let r = of(interpreter, mem);
+    if mem.get(r).crossed != 0 {
+        mem.edit(r).crossed = 0;
+    }
+}
+
+/// Whether the targets were looked at with the document as it is now.
+pub fn is_crossed(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    mem.get(of(interpreter, mem)).crossed == count.wrapping_add(1).max(1)
+}
+
+/// They were.
+pub fn has_crossed(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let count = Changes::count(mem, window::document(interpreter, mem));
+    let r = of(interpreter, mem);
+    mem.edit(r).crossed = count.wrapping_add(1).max(1);
+}
+
 /// Has the next frame come.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     let r = of(interpreter, mem);
@@ -57,7 +82,10 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     }
     mem.edit(r).is_framed = 1;
     let shown = tasks::now(interpreter, mem);
-    let delay = ((shown / FRAME).floor() + 1.0) * FRAME - shown;
+    // One that runs at its time is at a whole number of frames but for what the numbers lose, and the next is a frame later.
+    let last = (shown / FRAME + 0.01).floor();
+    let delay = (last + 1.0) * FRAME - shown;
+    debug_assert!(delay > FRAME / 2.0, "frames stand apart");
     tasks::queue_later(interpreter, mem, web(interpreter.store).frame, [], delay);
 }
 

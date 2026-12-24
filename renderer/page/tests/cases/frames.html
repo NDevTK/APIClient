@@ -1,0 +1,14 @@
+<script>/*print*/
+// A page that asks for each frame has them one after the other, as many as the time that goes by has.
+const from = performance.now();
+let frames = 0, last = 0, isApart = true;
+const next = now => {
+  frames++;
+  isApart &&= now > last;
+  last = now;
+  if (now - from < 1000) requestAnimationFrame(next);
+  else print(frames > 40 && frames < 65, isApart);
+};
+requestAnimationFrame(next);
+setTimeout(() => print("a second", frames > 40 && frames < 65), 1100);
+</script>

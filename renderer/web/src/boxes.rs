@@ -10,7 +10,7 @@ use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::tree::is_connected;
-use crate::{ambient, platform, script, window};
+use crate::{ambient, platform, rendering, script, window};
 use renderer_base::Work;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
@@ -469,6 +469,7 @@ pub fn is_scrolled(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Node>) -
 /// Has the box of an element be scrolled so far, or the window for the document.
 pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: Point) {
     let to = to.map(|side| Value::number(side.pixels()));
+    rendering::cross_again(interpreter, mem);
     let key = thread(interpreter).scrolled;
     if let Some(kept) = property::kept(interpreter.store, mem, r, key) {
         let cells = mem.get(Row::at(kept)).cells;
