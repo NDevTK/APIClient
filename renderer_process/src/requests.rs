@@ -5,7 +5,7 @@ use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, End, Filter, Mode, Redirect, Request, Str,
     ToHost, ToRenderer, Way,
 };
-use renderer_solver::{Answer, Ask, Came, Filter as Seen, Reply, Sent};
+use renderer_solver::{Answer, Ask, Came, Destination as For, Filter as Seen, Reply, Sent};
 use std::collections::HashMap;
 
 /// A request that has no answer yet.
@@ -35,7 +35,7 @@ impl Requests {
         let open = Open {
             document,
             number: ask.number,
-            is_image: ask.sent.destination == "image",
+            is_image: ask.sent.destination == For::Image,
             reply: Reply::default(),
         };
         self.open.insert(request, open);
@@ -179,10 +179,13 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             redirect => unreachable!("no redirect mode is {redirect}"),
         },
         destination: match *destination {
-            "" => Destination::None,
-            "script" => Destination::Script,
-            "image" => Destination::Image,
-            destination => unreachable!("nothing is asked for a {destination}"),
+            For::None => Destination::None,
+            For::Script => Destination::Script,
+            For::Image => Destination::Image,
+            For::Style => Destination::Style,
+            For::Json => Destination::Json,
+            For::Text => Destination::Text,
+            For::Document => unreachable!("a page leaves for a document"),
         },
         integrity: Str::new(integrity)?,
         headers: u32::try_from(headers.len()).ok()?,

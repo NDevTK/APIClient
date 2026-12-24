@@ -400,7 +400,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
             RecordClass::PlainApi
         },
         kind: match asked.map(|asked| asked.destination) {
-            Some("script" | "image") => RequestKind::Asset,
+            Some(destination) if !destination.is_empty() => RequestKind::Asset,
             _ if resolved.is_none() => RequestKind::Undetermined,
             _ => RequestKind::Call,
         },

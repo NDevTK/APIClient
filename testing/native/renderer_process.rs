@@ -456,6 +456,59 @@ fn requests_are_asked_and_answered() {
     assert_eq!(said.findings.len(), 3, "{:?}", said.findings);
 }
 
+/// Each element and import asks with the destination of its own, and what comes back is used as that.
+fn each_destination_crosses() {
+    let page = b"<link rel=stylesheet href=/s.css><img src=/a.png><p id=p></p><script src=/s.js></script>
+        <script type=module>
+        import json from '/j.json' with { type: 'json' };
+        import text from '/t.txt' with { type: 'text' };
+        await fetch('/f');
+        if (json.is && text == 'text' && getComputedStyle(p).display == 'inline') document.body.innerHTML = name;
+        </script>";
+    let server = |asked: &Asked| {
+        if asked.way.forced || asked.way.pinned {
+            return Answer::Unsent;
+        }
+        let made = |kind: &str, body: &[u8]| {
+            Answer::Reply(Reply {
+                headers: vec![("Content-Type".to_owned(), kind.as_bytes().to_vec())],
+                ..reply(&asked.address, 200, body.to_vec())
+            })
+        };
+        match &asked.address[..] {
+            "http://a.test/s.css" => made("text/css", b"p { display: inline }"),
+            "http://a.test/a.png" => made("image/png", PNG),
+            "http://a.test/j.json" => made("application/json", b"{\"is\":true}"),
+            "http://a.test/t.txt" => made("text/plain", b"text"),
+            _ => made("text/javascript", b""),
+        }
+    };
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    heard.commit(1, "http://a.test/", "", page);
+    let said = solve_with(&mut heard, 1, server);
+    heard.end();
+    let asked: BTreeMap<_, _> = said
+        .asked
+        .iter()
+        .map(|of| {
+            (
+                of.address.rsplit('/').next().expect("a name"),
+                of.destination.name(),
+            )
+        })
+        .collect();
+    let stated = [
+        ("a.png", "image"),
+        ("f", ""),
+        ("j.json", "json"),
+        ("s.css", "style"),
+        ("s.js", "script"),
+        ("t.txt", "text"),
+    ];
+    assert_eq!(asked, BTreeMap::from(stated));
+    assert_eq!(said.findings.len(), 1, "{:?}", said.findings);
+}
+
 /// An image of 3 by 2.
 const PNG: &[u8] = b"\x89PNG\x0D\x0A\x1A\x0A\x00\x00\x00\x0DIHDR\x00\x00\x00\x03\x00\x00\x00\x02\x08\x00\x00\x00\x00\xB8\x1F9\xC6\x00\x00\x00\x0BIDATx\xDAc`\x80\x00\x00\x00\x08\x00\x01\x24\xFC\x04r\x00\x00\x00\x00IEND\xAEB`\x82";
 
@@ -703,6 +756,7 @@ fn main() {
     two_documents_are_solved_beside_each_other();
     a_long_document_is_whole();
     requests_are_asked_and_answered();
+    each_destination_crosses();
     a_renderer_that_breaks_the_conversation_is_ended();
     a_crash_is_stated();
     println!("renderer_process: every test passed");

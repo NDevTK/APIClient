@@ -62,12 +62,7 @@ pub fn request(
     Ok(FetchRequest {
         method: asked.method.clone(),
         url: asked.address.clone(),
-        destination: match asked.destination {
-            Destination::None => "",
-            Destination::Script => "script",
-            Destination::Image => "image",
-        }
-        .to_owned(),
+        destination: asked.destination.name().to_owned(),
         mode: match asked.mode {
             Mode::SameOrigin => fetch_metadata::Mode::SameOrigin,
             Mode::NoCors => fetch_metadata::Mode::NoCors,

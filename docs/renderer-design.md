@@ -497,6 +497,7 @@ on. A row leaves this list in the commit that brings it back.
 | "Leave site?", a page's last requests as it ends, and closing over a page that hangs | `confirmation.rs`, `quit_watch.rs` | leaving a page |
 | The tab strip and toolbar in real type, with the title, the loading mark and the counts | `chrome.rs`, `chrome_document.rs` | the renderer's drawing |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
+| What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
 | Solving that goes on in a later session | `park_store.rs` | parks |
 | Events that others can cause, what an input reached without a proof, the acts that lead to a request | `record_row.rs`, `record_detail.rs` | the solver's records of each |
 
