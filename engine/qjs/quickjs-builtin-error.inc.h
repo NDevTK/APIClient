@@ -668,8 +668,6 @@ static const JSCFunctionListEntry js_error_proto_funcs[] = {
 static JSValue js_error_isError(JSContext *ctx, JSValueConst this_val,
                                 int argc, JSValueConst *argv)
 {
-    if (js_value_is_concolic(argv[0]))
-        return js_class_question(ctx, argv[0], "Error.isError", (JS_IsError));
     return js_bool(JS_IsError(argv[0]));
 }
 

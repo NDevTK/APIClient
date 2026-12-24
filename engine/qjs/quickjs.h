@@ -3761,29 +3761,6 @@ JS_EXTERN void JS_SetConcolicHooks(const JSConcolicHooks *hooks);
 /* The concolic value kind, JS_CLASS_CONCOLIC: an unknown carrying its provenance, domain and example in a record
    the solver owns. The engine tells the kind by its class, never by asking the solver. */
 JS_EXTERN bool JS_IsConcolic(JSValueConst v);
-/* A class test (JS_IsArray, JS_IsError and those below) asks which algorithm made a value, and nothing says it of an unknown:
-   its cell's class is this engine's own. So each is asked of a known value alone, and a dev build aborts at the site that
-   asks one of an unknown, which owes the page a question of its own (Array.isArray's is g_concolic.is_array). A brand,
-   JS_GetOpaque's or JS_GetClassID's, may be asked: no unknown is a platform object this engine made.
-   Answers `v`. */
-JS_EXTERN JSValueConst JS_ClassAskedAt(JSValueConst v, const char *test, const char *file, int line);
-#if APICLIENT_DEV
-#define JS_IsAsyncFunction(v) JS_IsAsyncFunction(JS_ClassAskedAt((v), "JS_IsAsyncFunction", __FILE__, __LINE__))
-#define JS_IsRegExp(v) JS_IsRegExp(JS_ClassAskedAt((v), "JS_IsRegExp", __FILE__, __LINE__))
-#define JS_IsMap(v) JS_IsMap(JS_ClassAskedAt((v), "JS_IsMap", __FILE__, __LINE__))
-#define JS_IsSet(v) JS_IsSet(JS_ClassAskedAt((v), "JS_IsSet", __FILE__, __LINE__))
-#define JS_IsWeakRef(v) JS_IsWeakRef(JS_ClassAskedAt((v), "JS_IsWeakRef", __FILE__, __LINE__))
-#define JS_IsWeakSet(v) JS_IsWeakSet(JS_ClassAskedAt((v), "JS_IsWeakSet", __FILE__, __LINE__))
-#define JS_IsWeakMap(v) JS_IsWeakMap(JS_ClassAskedAt((v), "JS_IsWeakMap", __FILE__, __LINE__))
-#define JS_IsDataView(v) JS_IsDataView(JS_ClassAskedAt((v), "JS_IsDataView", __FILE__, __LINE__))
-#define JS_IsArray(v) JS_IsArray(JS_ClassAskedAt((v), "JS_IsArray", __FILE__, __LINE__))
-#define JS_IsProxy(v) JS_IsProxy(JS_ClassAskedAt((v), "JS_IsProxy", __FILE__, __LINE__))
-#define JS_IsDate(v) JS_IsDate(JS_ClassAskedAt((v), "JS_IsDate", __FILE__, __LINE__))
-#define JS_IsError(v) JS_IsError(JS_ClassAskedAt((v), "JS_IsError", __FILE__, __LINE__))
-#define JS_IsPromise(v) JS_IsPromise(JS_ClassAskedAt((v), "JS_IsPromise", __FILE__, __LINE__))
-#define JS_IsArrayBuffer(v) JS_IsArrayBuffer(JS_ClassAskedAt((v), "JS_IsArrayBuffer", __FILE__, __LINE__))
-#define JS_GetTypedArrayType(v) JS_GetTypedArrayType(JS_ClassAskedAt((v), "JS_GetTypedArrayType", __FILE__, __LINE__))
-#endif
 /* A new concolic value owning `record`, which the record layout the solver registers on JS_CLASS_CONCOLIC frees
    and marks from then on. Refused unless the installed hooks carry the members asked of an unknown. */
 JS_EXTERN JSValue JS_NewConcolic(JSContext *ctx, void *record);

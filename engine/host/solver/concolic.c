@@ -18,6 +18,7 @@
 #include "solver/source_cut.h" /* the attacker-source mint records the read on the flow's history */
 #include "core/timing/thread_work.h"   /* a constraint probe is priced by the bytes it hashes */
 #include "core/timing/hr_time.h"       /* the current time the engine asks for (`.clock`) */
+#include "core/crypto/random_source.h" /* Math.random's example */
 #include "core/crypto/secure_hash.h"   /* a long identity is the digest of its spelling */
 #include "core/url/url.h"              /* a host name is the domain the URL parser reads it as */
 #include "core/platform_object_name.h"  /* a DOM node or a realm's singleton as an operand */
@@ -1249,7 +1250,7 @@ static char *regexp_value_name(JSContext *ctx, JSValueConst v)
    taking an arm its example contradicts with no fork, on a key naming an `ob@` or `ar@` operand. */
 static void derived_operand_name(JSContext *ctx, JSValueConst v, char **ident, char **shape)
 {
-    char *vn = !concolic_is(v) && JS_IsRegExp(v) ? regexp_value_name(ctx, v) : NULL;
+    char *vn = JS_IsRegExp(v) ? regexp_value_name(ctx, v) : NULL;
 
     if (vn) {
         const char *f[1] = { vn };
@@ -3147,9 +3148,9 @@ void concolic_mint_rewind(MintCount *mark) {
 }
 /* ECMAScript §21.3.2.28 Math.random ( ) (JSConcolicHooks.random): an environment value, named by its API and
    its call, the count of this path's earlier calls (`Math.random()#k`), so a replay and a later build name it
-   again; the address shape (`{Math.random()}`) is one for every call. The example is a function of the name,
-   SplitMix64 over the call scaled onto [+0, 1) by its high 53 bits, so every instance answers a call alike and
-   the environment record holds nothing for it. A host that does not explore answers the example itself. */
+   again; the address shape (`{Math.random()}`) is one for every call. The example is the random source's draw of
+   that call (core/crypto/random_source.h), scaled onto [+0, 1) by 53 of its bits, so every instance stated the
+   same key answers a call alike. A host that does not explore answers the example itself. */
 uint32_t concolic_env_call(ConcolicEnvCall api) {
     DCHECK((unsigned)api < CONCOLIC_ENV_CALL_N, "an environment call was counted for an API outside the list");
     DCHECKF(g_env_calls[api] != UINT32_MAX, "a flow's call count of environment API %d reached its last value, so "
@@ -3159,16 +3160,14 @@ uint32_t concolic_env_call(ConcolicEnvCall api) {
 
 static JSValue concolic_random_hook(JSContext *ctx) {
     uint32_t call;
-    uint64_t z;
+    uint64_t z = 0;
+    uint8_t b[8];
     char src[32];
     int w;
     double ex;
 
-    call = concolic_env_call(CONCOLIC_ENV_CALL_MATH_RANDOM);
-    z = (uint64_t)call * 0x9E3779B97F4A7C15ull;
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-    z ^= z >> 31;
+    call = random_source_draw(CONCOLIC_ENV_CALL_MATH_RANDOM, b, sizeof b);
+    for (int i = 0; i < 8; i++) z = z << 8 | b[i];
     ex = (double)(z >> 11) * 0x1p-53;
     DCHECK(ex >= 0.0 && ex < 1.0, "Math.random's example left [+0, 1)");
     if (!concolic_is_exploring())

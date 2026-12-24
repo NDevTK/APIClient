@@ -10,7 +10,23 @@
 //! session. Next diff builds the jar as a store in the profile directory. Its absence shows as a second session's
 //! request carrying none of the persistent cookies Chrome would send.
 
+use std::io;
 use std::path::{Path, PathBuf};
+
+/// The directory `dir` entered by its owner alone, as Chromium makes a profile's (mode 0700).
+#[cfg(unix)]
+fn owner_only(dir: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+}
+
+/// Windows gives a directory its parent's access list, which under a person's own profile folder names that person,
+/// the administrators and the system.
+#[cfg(not(unix))]
+fn owner_only(_: &Path) -> io::Result<()> {
+    Ok(())
+}
 
 pub struct Profile {
     /// The profile directory inside the user data directory.
@@ -18,10 +34,12 @@ pub struct Profile {
 }
 
 impl Profile {
-    /// The profile `Default` of the user data directory `user_data_dir`, made if it does not exist.
+    /// The profile `Default` of the user data directory `user_data_dir`, made if it does not exist. No other user of the
+    /// machine enters it: its stores hold what the person's pages did and the random keys their paths drew from.
     pub fn open(user_data_dir: &Path) -> Profile {
         let dir = user_data_dir.join("Default");
         std::fs::create_dir_all(&dir)
+            .and_then(|()| owner_only(&dir))
             .unwrap_or_else(|e| panic!("the profile {} cannot be made: {e}", dir.display()));
         Profile { dir }
     }
