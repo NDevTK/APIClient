@@ -53,7 +53,7 @@ pub(super) fn of(role: Role, program: &Path) -> Option<AppContainer> {
             package: package_sid(program),
             capabilities: vec![named_capability("registryRead")],
         }),
-        Role::Engine | Role::Chrome | Role::Renderer => None,
+        Role::Renderer => None,
     }
 }
 

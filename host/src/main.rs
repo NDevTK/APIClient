@@ -266,7 +266,6 @@ fn network_selftest(net: &Path) -> bool {
         args: &argv,
         env: &[],
         read: &[net],
-        code: None,
         channel: child,
         priority: apiclient_sandbox::Priority::UserBlocking,
     })

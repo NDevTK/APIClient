@@ -54,7 +54,6 @@ impl Renderer {
             args: &args,
             env: &[],
             read: &[],
-            code: None,
             channel: theirs,
             priority,
         })?;

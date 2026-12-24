@@ -655,7 +655,6 @@ fn a_crash_is_stated() {
         args: &[program.as_os_str()],
         env: &[],
         read: &[],
-        code: None,
         channel: theirs,
         priority: Priority::UserBlocking,
     });

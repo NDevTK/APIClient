@@ -43,7 +43,7 @@ fn common() -> Filter {
         f.allow(nr);
     }
     // Rust's OwnedFd drop checks the descriptor is open with F_GETFD before it closes it where debug
-    // assertions are armed (the host-dev regime), which the probe's sealed engine role measured.
+    // assertions are armed (the host-dev regime), which the probe's sealed renderer role measured.
     f.allow_if(
         libc::SYS_mmap,
         &[read_write, ArgMask::clear(3, !mapped as u64)],
@@ -137,14 +137,11 @@ fn network_filter() -> Filter {
     f
 }
 
-/// The engine process, traced over the native-host fixture after its instance existed (recvfrom, sendto,
-/// mprotect, munmap, madvise, sigaltstack, getrandom, rt_sigprocmask, close, exit, exit_group): its channel,
-/// which Rust's UnixStream reads and writes with recvfrom and sendto, on descriptor 3 alone, and memory.
+/// The renderer: its channel, which Rust's UnixStream reads and writes with recvfrom and sendto, on descriptor 3 alone, and memory.
 /// openat is answered EPERM, as Chromium's baseline policy answers a filesystem call (baseline_policy.cc's
 /// fs_denied_errno): glibc's check_may_shrink_heap (malloc-sysdep.h) opens /proc/sys/vm/overcommit_memory
-/// the first time a thread arena's heap shrinks, traced at teardown after a park, and reads a refusal as
-/// overcommit allowed, which madvise serves.
-fn engine_filter() -> Filter {
+/// the first time a thread arena's heap shrinks, and reads a refusal as overcommit allowed, which madvise serves.
+fn renderer_filter() -> Filter {
     let mut f = common();
     let channel = [ArgMask::eq(0, super::CHANNEL_FD as u64)];
     f.allow_if(libc::SYS_sendto, &channel)
@@ -153,11 +150,11 @@ fn engine_filter() -> Filter {
     f
 }
 
-/// The font process: the engine's calls, and those that take a font file off its channel (recvmsg) and read it at places
+/// The font process: the renderer's calls, and those that take a font file off its channel (recvmsg) and read it at places
 /// (pread64, which Rust's read_exact_at is). It opens no file: what a page's fonts are is decided from what it answers, so it
 /// reads what the zone handed it and nothing else.
 fn fonts_filter() -> Filter {
-    let mut f = engine_filter();
+    let mut f = renderer_filter();
     f.allow_if(
         libc::SYS_recvmsg,
         &[ArgMask::eq(0, super::CHANNEL_FD as u64)],
@@ -170,9 +167,7 @@ pub(super) fn filter(role: Role) -> Filter {
     match role {
         Role::Fonts => fonts_filter(),
         Role::Network => network_filter(),
-        // The chrome process is an engine instance over the chrome's own document, so it makes the engine's
-        // calls and no other.
-        Role::Engine | Role::Chrome | Role::Renderer => engine_filter(),
+        Role::Renderer => renderer_filter(),
     }
 }
 

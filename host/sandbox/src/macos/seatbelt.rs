@@ -41,7 +41,6 @@ fn profile(role: Role) -> String {
     match role {
         Role::Network => [COMMON, NETWORK].concat(),
         Role::Renderer => [COMMON, RENDERER].concat(),
-        Role::Engine | Role::Chrome => COMMON.to_owned(),
     }
 }
 

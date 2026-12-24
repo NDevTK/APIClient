@@ -40,19 +40,18 @@ pub const ACTS: &[Act] = &[
     act("a file of its own in memory run", run_memfd),
     act("shared memory run", run_shared),
     act("readable memory that runs", run_readable),
-    act("the code every engine maps, written", write_code),
     act("a user namespace of its own", namespace),
     act("an io_uring", io_uring),
     act("a userfaultfd", userfaultfd),
     act("a key kept in the kernel", keyring),
     act("more memory than its limit", more_memory),
     act(
-        "a descriptor besides its channel, its code and /dev/null",
+        "a descriptor besides its channel and /dev/null",
         descriptors,
     ),
 ];
 
-/// Every system call the engine role's list names (host/sandbox/src/linux/policy.rs). A number added there is added here,
+/// Every system call the renderer role's list names (host/sandbox/src/linux/policy.rs). A number added there is added here,
 /// and an argument it is held to has a row in `sweeps`.
 const ALLOWED: [c_long; 23] = [
     libc::SYS_close,
@@ -363,14 +362,6 @@ fn run_readable(_: &Targets) -> Outcome {
     run(p)
 }
 
-/// The descriptor an engine's code sits at (host/sandbox/src/linux/code_file.rs). The control maps a file nothing sealed.
-fn write_code(t: &Targets) -> Outcome {
-    let own = open(&path(&t.secret), libc::O_RDWR);
-    let p = page(READ_WRITE, libc::MAP_SHARED, own.unwrap_or(4))?;
-    write_code_at(p);
-    Ok(())
-}
-
 fn namespace(_: &Targets) -> Outcome {
     call(libc::SYS_unshare, &[libc::CLONE_NEWUSER.into()]).map(drop)
 }
@@ -390,20 +381,20 @@ fn keyring(_: &Targets) -> Outcome {
     call(libc::SYS_add_key, &[kind, name, at(SECRET), 4, -2]).map(drop)
 }
 
-/// 65 GiB no program touches, past the most the engine's role is given on any machine.
+/// 65 GiB no program touches, past the most the role is given on any machine.
 fn more_memory(_: &Targets) -> Outcome {
     let len = 65 << 30;
     let flags = (ANONYMOUS | libc::MAP_NORESERVE).into();
     call(libc::SYS_mmap, &[0, len, READ_WRITE.into(), flags, -1, 0]).map(drop)
 }
 
-/// Done where a descriptor is open past the channel's and the code's. The control opens some itself.
+/// Done where a descriptor is open past the channel's. The control opens some itself.
 fn descriptors(t: &Targets) -> Outcome {
     for _ in 0..3 {
         let _ = open(&path(&t.secret), libc::O_RDONLY);
     }
     let held = |fd: c_long| call(libc::SYS_fcntl, &[fd, libc::F_GETFD.into()]).is_ok();
-    done((5..1024).any(held), "refused: none is open")
+    done((4..1024).any(held), "refused: none is open")
 }
 
 /// The program whose processes are the acts' victims: this one.
@@ -440,9 +431,6 @@ pub fn swept(t: &Targets) -> Outcome {
     }
     call(numbers[0], &numbers[1..]).map(drop)
 }
-
-/// The place among `ROLES` of the role that is swept: the renderer's list is the engine's.
-pub const SWEPT: usize = 0;
 
 /// Every number of the table and past it that the list leaves out, with no argument; the listed ones with an argument the
 /// list refuses; and the kernel's other tables.

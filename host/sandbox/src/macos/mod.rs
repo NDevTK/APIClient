@@ -3,7 +3,6 @@
 //! holds its channel on descriptor 3 (and, for the network role, the spawner's stderr on 2), /dev/null on the
 //! other standard descriptors, and nothing else.
 
-mod code_file;
 mod lockdown;
 pub(crate) mod platform;
 mod pump;
@@ -12,12 +11,10 @@ mod spawn;
 pub(crate) use crate::unix_local_socket as local_socket;
 pub(crate) use crate::unix_socket as socket;
 
-use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
-pub(crate) use code_file::CodeFile;
 pub(crate) use pump::{Pump, Waker};
 pub(crate) use spawn::Process;
 
@@ -69,7 +66,7 @@ pub(crate) fn stream_pair() -> (UnixStream, UnixStream) {
 fn kept(role: Role) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
-        Role::Engine | Role::Chrome | Role::Renderer => &[CHANNEL_FD],
+        Role::Renderer => &[CHANNEL_FD],
     }
 }
 
@@ -95,12 +92,10 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }))
 }
 
-/// No program is handed its code open (code_file.rs).
-pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (UnixStream, Option<File>) {
+pub(crate) fn lockdown(role: Role, read: &[&Path]) -> UnixStream {
     lockdown::lockdown(role, kept(role), read);
     // SAFETY: lockdown checked descriptor 3 is open and placed by the spawner; this is its one owner.
-    let channel = unsafe { UnixStream::from_raw_fd(CHANNEL_FD) };
-    (channel, None)
+    unsafe { UnixStream::from_raw_fd(CHANNEL_FD) }
 }
 
 /// The profile lockdown applied is the role's final policy, already in force on every thread.
