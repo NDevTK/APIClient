@@ -3,6 +3,7 @@
 use crate::control;
 use crate::details;
 use crate::exception;
+use crate::focus;
 use crate::links;
 use crate::member::web;
 use crate::node::name_of;
@@ -10,11 +11,14 @@ use crate::refresh;
 use crate::script::{self, Prepared};
 use crate::window;
 use renderer_dom::custom::{self, Registry, Walk};
+use renderer_dom::focus as kept;
 pub use renderer_dom::node::is_connected;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree, observe, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
-use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::machine::{A, B, C, D, Next, OWN, Step, operands};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::store::Store;
 
@@ -160,6 +164,58 @@ fn check(
     }
 }
 
+/// The node that `insert` is about to take from its place with the element that has the focus in it.
+fn loses(
+    mem: &Mem,
+    new: Ref<Node>,
+    parent: Ref<Node>,
+    child: Ref<Node>,
+    mode: i32,
+) -> Option<Ref<Node>> {
+    let found = kept::focused(mem, mem.get(parent).owner())?;
+    let is = |of: Mode| mode == of as i32;
+    if is(Mode::Move) {
+        return None;
+    }
+    if is(Mode::ReplaceAll) || is(Mode::ReplaceAllUnchecked) {
+        let above = |r: &Ref<Node>| above(mem, *r, false).some();
+        let mut path = std::iter::successors(Some(found), above);
+        return path.find(|r| mem.get(*r).parent() == parent);
+    }
+    let replaced = child.some().filter(|_| is(Mode::Replace));
+    let mut going = [new.some(), replaced].into_iter().flatten();
+    going.find(|r| kept::leaves_with(mem, *r))
+}
+
+/// Removes the node in `A` from the parent in `B`, which gives `C`, for the member whose `context` is in `D`: first it loses the focus, and
+/// a listener of that may take it away itself.
+pub fn removes(s: &mut Step<'_, '_>) -> Next {
+    let (r, parent) = (s.object(A), s.object(B));
+    if s.stage() == 0 {
+        need!(focus::lose(s, r, OWN, 1));
+    }
+    if s.mem.get(r).parent() != parent {
+        let context = s.at(D).as_int().expect("a number");
+        let why = "The node to be removed is no longer a child of this node. Perhaps it was moved in a 'blur' event handler?";
+        return exception::next_of(s, context, "NotFoundError", why);
+    }
+    remove(s.interpreter.store, s.mem, r);
+    Next::Return(s.at(C))
+}
+
+/// remove() and removeChild() of a node that has a parent, which give `result`.
+pub fn remove_for(call: &mut Call<'_, '_>, r: Ref<Node>, result: Value) -> Result<Value, Stop> {
+    let store = call.interpreter.store;
+    if kept::leaves_with(call.mem, r) {
+        let context = web(store).context_of(store, call.mem, call.callee);
+        let parent = Value::object(call.mem.get(r).parent());
+        let given = operands([Value::object(r), parent, result, Value::int(context)]);
+        return Err(Stop::Run(web(store).removes, given));
+    }
+    remove(store, call.mem, r);
+    Ok(result)
+}
+
 /// The value of a node, or null.
 pub fn or_null(r: Ref<Node>) -> Value {
     r.some().map_or(Value::NULL, Value::object)
@@ -240,6 +296,10 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 && let Err((name, why)) = check(store, s.mem, new, parent, child, replaced, without)
             {
                 return exception::next_of(s, context, name, &why);
+            }
+            if let Some(going) = loses(s.mem, new, parent, child, mode) {
+                // A listener may change the tree, so all is looked at again.
+                need!(focus::lose(s, going, AT, 0));
             }
             if is(Mode::ReplaceAll) || is(Mode::ReplaceAllUnchecked) {
                 node::children_leave(s.mem, parent);
@@ -380,6 +440,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                             s.set(AT, Value::object(next));
                             continue;
                         }
+                        kept::register(s.mem, next);
                         if refresh::is_meta(s.mem, next) {
                             refresh::meta(s.interpreter, s.mem, next);
                         }

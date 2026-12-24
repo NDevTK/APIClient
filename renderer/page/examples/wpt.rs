@@ -5,6 +5,9 @@
 //! Residual: a test that asks a server to compute an answer, as `.py` files do, finds none, and one for a worker or another window does
 //! not run. The runner over the messages serves them; until then a directory's count leaves those out.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
@@ -54,6 +57,7 @@ fn markup(root: &Path, path: &str) -> String {
 fn run(root: &Path, path: &str) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(ahem::Ahem::read()));
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);
     let address = format!(

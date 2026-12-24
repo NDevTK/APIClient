@@ -534,7 +534,7 @@ impl<'s> Pages<'s> {
         let of = world.mem.edit(page);
         let (parser, running) = (of.parser, of.running);
         (of.parses, of.running, of.pauses) = (0, Ref::NONE, Ref::NONE);
-                // A script whose turn is next keeps its insertion point.
+        // A script whose turn is next keeps its insertion point.
         let waits = !world.mem.get(page).ended.is_none();
         while !waits && Parser::has_insertion_point(&world.mem, parser) {
             Parser::script_ran(&mut world.mem, parser);
@@ -550,7 +550,7 @@ impl<'s> Pages<'s> {
     /// Takes up what comes next, with nothing on the stack.
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let page = world.anchor::<Page>();
-                if let Some(ended) = world.mem.get(page).ended.some() {
+        if let Some(ended) = world.mem.get(page).ended.some() {
             world.mem.edit(page).ended = Ref::NONE;
             return self.prepare(world, ended);
         }
@@ -786,7 +786,7 @@ impl<'s> Pages<'s> {
         machine::answer(&mut world.stack, Value::UNDEFINED);
     }
 
-        /// The parser met the end of a script element, whose text runs now, later or not at all. HTML §13.2.6.4.8 The "text" insertion
+    /// The parser met the end of a script element, whose text runs now, later or not at all. HTML §13.2.6.4.8 The "text" insertion
     /// mode: microtasks come first, unless a script writes it.
     fn prepare(&mut self, world: &mut World, node: Ref<Node>) -> Option<Rest> {
         let page = world.anchor::<Page>();

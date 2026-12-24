@@ -7,6 +7,7 @@ use crate::event;
 use crate::member::web;
 use crate::tasks::{self, FRAME};
 use crate::window;
+use renderer_dom::focus as kept;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -60,14 +61,21 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     tasks::queue_later(interpreter, mem, web(interpreter.store).frame, [], delay);
 }
 
-/// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes.
+/// Before a task is taken up: a document that has changed since the last frame has one more, where somebody watches its boxes or an element
+/// has the focus, and one where an element asks for it and no sheet is waited for.
 pub fn wake(interpreter: &Interpreter<'_>, mem: &mut Mem) {
+    let (all, document) = (
+        tasks::of(interpreter, mem),
+        window::document(interpreter, mem),
+    );
     let of = mem.get(of(interpreter, mem));
-    if of.sizes.is_empty() && of.crossings.is_empty() || of.is_framed != 0 {
+    if of.is_framed != 0 {
         return;
     }
-    let seen = of.seen;
-    if Changes::count(mem, window::document(interpreter, mem)) != seen {
+    let is_watched = !of.sizes.is_empty() || !of.crossings.is_empty();
+    let is_changed = is_watched && Changes::count(mem, document) != of.seen;
+    let is_asked = kept::has_candidates(mem, document) && mem.get(all).blocking == 0;
+    if is_changed || is_asked || kept::is_unseen(mem, document) {
         ask(interpreter, mem);
     }
 }
@@ -119,12 +127,22 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
     const SIZES: i32 = 4;
     const CROSSES: i32 = 5;
     const SETTLES: i32 = 6;
+    const BEGINS: i32 = 7;
+    const FOCUSES: i32 = 8;
     let all = of(s.interpreter, s.mem);
     let nth = |s: &Step<'_, '_>, i: u32| s.mem.get(s.row(SCROLLS)).cells.get(s.mem, i);
     match s.stage() {
+        // "Flush autofocus candidates".
         0 => {
+            s.mem.edit(all).is_framed = 0;
+            let document = window::document(s.interpreter, s.mem);
+            match kept::has_candidates(s.mem, document) {
+                true => s.run(web(s.interpreter.store).framed, [Value::TRUE], GOT, BEGINS),
+                false => s.to(BEGINS),
+            }
+        }
+        BEGINS => {
             let of = s.mem.edit(all);
-            of.is_framed = 0;
             let scrolls = std::mem::take(&mut of.scrolls);
             for i in 0..scrolls.len() {
                 let of = scrolls.get(s.mem, i).expect("inside the list");
@@ -171,9 +189,22 @@ pub fn frame(s: &mut Step<'_, '_>) -> Next {
         }
         CALLS => s.run(web(s.interpreter.store).callbacks, [], GOT, SIZES),
         SIZES => match s.mem.get(all).sizes.is_empty() {
-            true => s.to(CROSSES),
-            false => s.run(web(s.interpreter.store).resized, [], GOT, CROSSES),
+            true => s.to(FOCUSES),
+            false => s.run(web(s.interpreter.store).resized, [], GOT, FOCUSES),
         },
+        // "Focus fixup".
+        FOCUSES => {
+            let document = window::document(s.interpreter, s.mem);
+            match kept::is_unseen(s.mem, document) {
+                true => s.run(
+                    web(s.interpreter.store).framed,
+                    [Value::FALSE],
+                    GOT,
+                    CROSSES,
+                ),
+                false => s.to(CROSSES),
+            }
+        }
         CROSSES => {
             // What the observers see is what the document is now.
             let document = window::document(s.interpreter, s.mem);

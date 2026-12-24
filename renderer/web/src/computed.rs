@@ -22,13 +22,12 @@ use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{Next, Step};
+use renderer_js::machine::{Early, Next, Step};
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
 use std::sync::Arc;
-use std::task::Poll;
 
 pub const WINDOW: &[Built] = &[steps("getComputedStyle", 1, get)];
 
@@ -58,40 +57,41 @@ fn pseudo(name: &str) -> Option<Option<Pseudo>> {
 /// The work of one step, which the question paid for: see `Work::rest`.
 const PIECE: u32 = 1 << 15;
 
+/// Has the style of an element of the page's document made, or what the machine is to do before it asks again.
+pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
+    let document = window::document(s.interpreter, s.mem);
+    let count = Changes::count(s.mem, document);
+    let styled = sheets::styled(s.interpreter, s.mem);
+    if node::styled(s.mem, document) != count {
+        node::set_styled(s.mem, document, count);
+        s.work.charge(styled.nodes.into());
+    }
+    let answers = Answers::new(s.interpreter.store, s.mem);
+    let style = styled.style(&answers, element, None, &mut Work::new(PIECE));
+    // Behind a question the styles are made again, by what the path has for an answer then.
+    if let Err(question) = answers.settled() {
+        s.mem.forget_derived();
+        return Err(Next::Ask(question));
+    }
+    if style.is_pending() {
+        s.work.rest();
+        return Err(Next::More);
+    }
+    Ok(styled)
+}
+
 /// The state of the object: the element, the names of its attributes, and the pseudo-element's text or null.
 fn get(s: &mut Step<'_, '_>) -> Next {
     let element = s.given(0).as_object().expect("an element");
     if s.stage() == 0 {
         let document = window::document(s.interpreter, s.mem);
         if s.mem.get(element).owner() == document && is_connected(s.mem, element) {
-            let count = Changes::count(s.mem, document);
-            let styled = sheets::styled(s.interpreter, s.mem);
-            if node::styled(s.mem, document) != count {
-                node::set_styled(s.mem, document, count);
-                s.work.charge(styled.nodes.into());
-            }
+            need!(ready(s, element));
             return s.to(1);
         }
         return s.to(2);
     }
     if s.stage() == 1 {
-        let styled = sheets::styled(s.interpreter, s.mem);
-        let answers = Answers::new(s.interpreter.store, s.mem);
-        let style = styled.style(&answers, element, None, &mut Work::new(PIECE));
-        // Behind a question the styles are made again, by what the path has for an answer then.
-        if let Err(question) = answers.settled() {
-            s.mem.forget_derived();
-            return Next::Ask(question);
-        }
-        return match style {
-            Poll::Ready(_) => s.to(3),
-            Poll::Pending => {
-                s.work.rest();
-                Next::More
-            }
-        };
-    }
-    if s.stage() == 3 {
         need!(boxes::faces_come(s));
         return s.to(2);
     }

@@ -215,6 +215,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 }
                 return pages.interpreter.printed;
             }
+            // The case prints no place of what layout does not build.
+            Rest::Missed(_) if name == "focus" => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
         let other = world.fork();
@@ -240,7 +242,7 @@ fn check(name: &str) {
             let found = found.get(i).map_or("nothing", |line| line);
             (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
         });
-        let wrong: String = wrong.take(12).collect();
+        let wrong: String = wrong.take(40).collect();
         assert!(
             wrong.is_empty(),
             "lines of {name}, {quantum} units a turn, parked: {parks}\n{wrong}"
@@ -287,6 +289,11 @@ fn attributes_are_nodes_as_in_chrome() {
 #[test]
 fn svg_reflects_as_in_chrome() {
     check("svg");
+}
+
+#[test]
+fn the_focus_moves_as_in_chrome() {
+    check("focus");
 }
 
 #[test]

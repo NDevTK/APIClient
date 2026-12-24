@@ -364,7 +364,8 @@ known! {
     FACE = "face",
     SIZE = "size",
     XMLNS = "xmlns",
-    SHADOWROOTMODE = "shadowrootmode",
+        SHADOWROOTMODE = "shadowrootmode",
+    AUTOFOCUS = "autofocus",
     // The other elements that HTML gives an interface of their own, or HTMLElement.
     AUDIO = "audio",
     Q = "q",

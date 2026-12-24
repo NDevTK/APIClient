@@ -8,6 +8,7 @@ use crate::element::{
 };
 use crate::event;
 use crate::exception;
+use crate::focus;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, NEW, does, steps};
 use crate::node::{clone, document_element, name_of};
@@ -23,6 +24,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
@@ -539,6 +541,7 @@ fn adopt(s: &mut Step<'_, '_>) -> Next {
                 crate::element::change_of(s.interpreter, s.mem, element, name, None);
             }
         } else if !node.parent().is_none() {
+            need!(focus::lose(s, root, OWN, 0));
             tree::remove(s.interpreter.store, s.mem, root);
         }
         if s.mem.get(root).owner() == document {

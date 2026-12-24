@@ -141,7 +141,10 @@ pub const DOCUMENT: &[Built] = &[
         let state = if is_hidden(call) { "hidden" } else { "visible" };
         Ok(Value::name(call.store().name(state).0))
     }),
-    does("hasFocus", |_| Ok(Value::TRUE)),
+    does("hasFocus", |call| {
+        let page = crate::window::document(call.interpreter, call.mem);
+        Ok(Value::boolean(call.this == Value::object(page)))
+    }),
     crate::member::steps("referrer", 1, |s| {
         let this = s.object(renderer_js::machine::B);
         if this == crate::window::document(s.interpreter, s.mem) {

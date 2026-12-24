@@ -13,7 +13,7 @@ use crate::{document, geometry, node, rendering, window};
 use renderer_dom::Node;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{Mem, Ref, Value};
-use renderer_js::machine::{Early, Machine, Next, Step};
+use renderer_js::machine::{A, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Name;
@@ -332,6 +332,9 @@ fn aligned(how: &str, own: [f64; 2], seen: [f64; 2]) -> f64 {
         "start" => from,
         "end" => to,
         "center" => (from + to) / 2.0,
+        // What is not seen at all goes to the middle, and else as little as it takes is scrolled: what Chrome 159 does with the
+        // element that gets the focus.
+        "if-needed" if own[1] <= seen[0] || own[0] >= seen[1] => (from + to) / 2.0,
         _ if from < 0.0 && to > 0.0 || from >= 0.0 && to <= 0.0 => 0.0,
         _ if (from < 0.0) == (size < room) => from,
         _ => to,
@@ -340,9 +343,6 @@ fn aligned(how: &str, own: [f64; 2], seen: [f64; 2]) -> f64 {
 
 /// §6 scrollIntoView ( arg ).
 fn into_view(s: &mut Step<'_, '_>) -> Next {
-    /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
-    const NEXT: usize = renderer_js::machine::OWN;
-    const PROMISE: usize = NEXT + 1;
     let (r, given) = (s.this_node(), s.given(0));
     let (behavior, block, inline, is_nearest) = match given {
         Value::TRUE | Value::FALSE => {
@@ -359,6 +359,26 @@ fn into_view(s: &mut Step<'_, '_>) -> Next {
             (behavior, block, inline, container == "nearest")
         }
     };
+    bring(s, r, &behavior, [&inline, &block], is_nearest)
+}
+
+/// Scrolls the element in `A` into view, as one that gets the focus is.
+pub fn show(s: &mut Step<'_, '_>) -> Next {
+    let r = s.object(A);
+    bring(s, r, "auto", ["if-needed"; 2], false)
+}
+
+/// §6.1 "scroll a target into view": how along each axis, and whether only the nearest box that scrolls does. The machine has two cells for it.
+fn bring(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    behavior: &str,
+    how: [&str; 2],
+    is_nearest: bool,
+) -> Next {
+    /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
+    const NEXT: usize = OWN;
+    const PROMISE: usize = NEXT + 1;
     if s.stage() == 0 {
         let next = need!(asked(s, r, |view| {
             view.is_shown(r).then(|| around(view, r))
@@ -390,13 +410,13 @@ fn into_view(s: &mut Step<'_, '_>) -> Next {
     let (own, corner) = found.expect("it had a box");
     let goal = |port: &Port| {
         [0, 1].map(|axis: usize| {
-            let how = [&inline, &block][axis];
+            let how = how[axis];
             let own = [own[axis], own[axis] + own[axis + 2]];
             let seen = [corner[axis], corner[axis] + port.size[axis].pixels()];
             Some(port.at[axis].pixels() + aligned(how, own, seen))
         })
     };
-    if let Some(promise) = need!(scroll(s, scroller, goal, &behavior)) {
+    if let Some(promise) = need!(scroll(s, scroller, goal, behavior)) {
         s.set(PROMISE, promise);
     }
     let next = match scroller == document || is_nearest {

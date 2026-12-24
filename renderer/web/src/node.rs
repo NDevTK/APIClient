@@ -188,8 +188,7 @@ pub const MEMBERS: &[Built] = &[
             let why = "The node to be removed is not a child of this node.";
             return Err(exception::throw(call, "NotFoundError", why));
         }
-        tree::remove(call.interpreter.store, call.mem, child);
-        Ok(Value::object(child))
+        tree::remove_for(call, child, Value::object(child))
     }),
 ];
 

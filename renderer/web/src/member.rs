@@ -182,6 +182,12 @@ pub struct Web {
     pub settled: Machine,
     /// That of `shadow`.
     pub slots_change: Machine,
+    /// Those of `focus`, and what of `view` and `tree` goes with them.
+    pub area: Machine,
+    pub refocus: Machine,
+    pub framed: Machine,
+    pub show: Machine,
+    pub removes: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -744,7 +750,7 @@ pub fn tables() -> Tables {
     let answers = machine(&mut tables, "answers", 0, crate::request::answers);
     let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
-    let validate = machine(&mut tables, "validate", 2, crate::validity::validate);
+    let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
     let hide = machine(&mut tables, "hide", 1, crate::unload::hide);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
@@ -785,6 +791,11 @@ pub fn tables() -> Tables {
     let construct = machine(&mut tables, "construct", 1, custom_elements::construct_with);
     let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
+    let area = machine(&mut tables, "area", 1, crate::focus::area);
+    let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
+    let show = machine(&mut tables, "show", 2, crate::view::show);
+    let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
@@ -891,6 +902,11 @@ pub fn tables() -> Tables {
         parsed,
         settled,
         slots_change,
+        area,
+        refocus,
+        framed,
+        show,
+        removes,
         streams,
         settings,
         idle,

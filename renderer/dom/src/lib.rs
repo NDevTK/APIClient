@@ -4,6 +4,7 @@
 pub mod attributes;
 pub mod control;
 pub mod custom;
+pub mod focus;
 pub mod interface;
 pub mod iterators;
 pub mod name;
@@ -26,6 +27,7 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<custom::Registry>(),
     renderer_heap::Kind::of::<custom::Definition>(),
     renderer_heap::Kind::of::<custom::Custom>(),
+    renderer_heap::Kind::of::<focus::Focus>(),
     renderer_heap::Kind::of::<shadow::Root>(),
     renderer_heap::Kind::of::<shadow::Slot>(),
     renderer_heap::Kind::of::<Changes>(),

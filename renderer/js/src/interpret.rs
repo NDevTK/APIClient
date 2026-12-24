@@ -258,7 +258,7 @@ impl<'s> Interpreter<'s> {
         self.push_machine(mem, stack, machine, given);
     }
 
-        /// Whether a microtask waits.
+    /// Whether a microtask waits.
     pub fn has_jobs(&self, mem: &Mem) -> bool {
         let path = mem.get(self.path);
         mem.get(path.jobs).cells.len() > path.jobs_run as u32

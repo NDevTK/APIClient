@@ -5,6 +5,7 @@
 use crate::attributes::Attributes;
 use crate::control::Control;
 use crate::custom::{Custom, Registry};
+use crate::focus::Focus;
 use crate::interface::element_interface;
 use crate::iterators;
 use crate::name::QName;
@@ -74,8 +75,10 @@ record! {
                 has_registry: u32,
         /// Whether a slot element was ever made in it or came into it, and whether an element with a shadow root.
         has_slots: u32,
-        has_shadows: u32,
+                has_shadows: u32,
         gap: u32,
+        /// HTML §6.6: see `focus`.
+        focus: Ref<Focus>,
     }
 }
 
@@ -600,6 +603,17 @@ fn note_shadows(mem: &mut Mem, document: Ref<Node>, slots: bool, shadows: bool) 
         of.has_slots |= u32::from(slots);
         of.has_shadows |= u32::from(shadows);
     }
+}
+
+/// What the document has for `focus`, or none.
+pub(crate) fn focus(mem: &Mem, document: Ref<Node>) -> Ref<Focus> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).focus
+}
+
+pub(crate) fn set_focus(mem: &mut Mem, document: Ref<Node>, focus: Ref<Focus>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).focus = focus;
 }
 
 /// What a shadow root has beside its tree.

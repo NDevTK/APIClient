@@ -23,4 +23,5 @@ renderer-layout.workspace = true
 url.workspace = true
 
 [dev-dependencies]
+fonts = { path = "../../fonts" }
 renderer-compile.workspace = true

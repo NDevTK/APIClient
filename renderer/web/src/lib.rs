@@ -30,6 +30,7 @@ pub mod exception;
 pub mod exchange;
 pub mod fetch;
 pub mod file_reader;
+pub mod focus;
 pub mod form_data;
 pub mod forms;
 pub mod geometry;
@@ -142,7 +143,7 @@ pub const KINDS: &[Kind] = &[
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-        (Home::Attr, &[attr::ATTR]),
+    (Home::Attr, &[attr::ATTR]),
     (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
     (Home::Blob, &[blob::BLOB]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
@@ -155,10 +156,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CustomElementRegistry, &[custom_elements::REGISTRY]),
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
     (Home::Document, &[
-                document::MEMBERS,
+        document::MEMBERS,
         attr::DOCUMENT,
         markup::DOCUMENT,
-        ambient::DOCUMENT,
+                ambient::DOCUMENT,
+        focus::SCOPE,
         view::DOCUMENT,
         traversal::DOCUMENT,
         document::LOADING,
@@ -185,7 +187,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Element, &[
-                element::MEMBERS,
+        element::MEMBERS,
         attr::ELEMENT,
         view::ELEMENT,
         shadow::ELEMENT,
@@ -213,7 +215,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, view::HTML]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, view::HTML]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
@@ -235,7 +237,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::IntersectionObserver, &[intersection::OBSERVER]),
     (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
     (Home::Location, &[history::LOCATION]),
-    (Home::MathMLElement, &[named::DATASET, style::INLINE]),
+    (Home::MathMLElement, &[named::DATASET, style::INLINE, focus::ELEMENT]),
     (Home::MediaQueryList, &[media::LIST]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
@@ -243,7 +245,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
-        (Home::NamedNodeMap, &[attr::MAP]),
+    (Home::NamedNodeMap, &[attr::MAP]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, fetch::BEACON]),
     (Home::Node, &[node::MEMBERS]),
     (Home::NodeFilter, &[]),
@@ -271,11 +273,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ResizeObserverEntry, &[resize::ENTRY]),
     (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
-    (Home::ShadowRoot, &[shadow::ROOT, markup::INNER]),
+    (Home::ShadowRoot, &[shadow::ROOT, focus::SCOPE, markup::INNER]),
     (Home::Screen, &[ambient::SCREEN]),
     (Home::Storage, &[storage::MEMBERS]),
     (Home::StorageEvent, &[event::NEW_ONE, event::STORAGE]),
-        (Home::SVGAElement, &[svg::LINK]),
+    (Home::SVGAElement, &[svg::LINK]),
     (Home::SVGAngle, &[svg::QUANTITY]),
     (Home::SVGAnimatedAngle, &[svg::ANIMATED_OBJECT]),
     (Home::SVGAnimatedBoolean, &[svg::ANIMATED]),
@@ -289,7 +291,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGAnimatedRect, &[svg::ANIMATED_OBJECT]),
     (Home::SVGAnimatedString, &[svg::ANIMATED]),
     (Home::SVGAnimatedTransformList, &[svg::ANIMATED_OBJECT]),
-    (Home::SVGElement, &[named::DATASET, style::INLINE, svg::ELEMENT]),
+    (Home::SVGElement, &[named::DATASET, style::INLINE, focus::ELEMENT, svg::ELEMENT]),
     (Home::SVGGraphicsElement, &[svg::GRAPHICS]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),
@@ -331,7 +333,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
-        ambient::VIEWS,
+                ambient::VIEWS,
+        focus::WINDOW,
         view::WINDOW,
     ]),
     (Home::WritableStream, &[streams::WRITABLE]),

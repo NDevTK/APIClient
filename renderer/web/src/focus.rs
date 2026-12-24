@@ -1,0 +1,570 @@
+//! HTML §6.6 Focus: what can have the focus, what a script moves it with, and the events of that. `renderer_dom::focus` keeps who has it.
+//!
+//! The order of the events, and what one of their listeners may do to the rest of them, are Chrome 159's: `focusout` comes right behind
+//! `blur` and `focusin` behind `focus`, each with the older name behind it, and an element that is about to leave the document loses the
+//! focus while it is still there.
+//!
+//! Residual. Not covered: what a person does, which is the change of a field that is left (§6.6.4 "focus update steps", step 2) and
+//! sequential focus navigation (§6.6.5); an address with a fragment, which moves the focus to its target (§7.4.2.3.3); and a tabindex that is
+//! taken away, which Chrome looks at at once and this with the next frame. The next diffs build: the first two with the messages of a
+//! person's keys, the third with `:target`. Absence shows as: no `change` from a field that was typed in, and `document.activeElement`
+//! that is still the body behind a link to a part of the page.
+
+use crate::computed;
+use crate::event;
+use crate::given::Given;
+use crate::member::{Built, does, steps, web};
+use crate::reflect::parse_integer;
+use crate::select::Answers;
+use crate::state::States;
+use crate::tasks;
+use crate::tree::is_connected;
+use crate::{boxes, document, window};
+use renderer_content::store::Name;
+use renderer_css::style::Style;
+use renderer_dom::focus as kept;
+use renderer_dom::node::{self, Node};
+use renderer_dom::{Kind, QName, Space, Tree, attributes, shadow};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::machine::{A, B, C, Early, Next, OWN, Step};
+use renderer_js::need;
+use renderer_js::object::{ObjectValue, Row};
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::Store;
+use renderer_js::text;
+use renderer_layout::fragment::Point;
+use renderer_layout::style::word;
+use std::sync::Arc;
+
+/// §6.6.6 The mixin HTMLOrSVGOrMathMLElement.
+pub const ELEMENT: &[Built] = &[
+    steps("focus", 1, focus),
+    steps("blur", 0, |s| {
+        let this = s.this_node();
+        let scope = shadow::root_of(s.mem, this);
+        if kept::active(s.mem, scope) != Some(this) {
+            return Next::Return(Value::UNDEFINED);
+        }
+        s.run_last(
+            web(s.interpreter.store).refocus,
+            [Value::HOLE, Value::int(0)],
+        )
+    }),
+    does("tabIndex", |call| {
+        let states = States {
+            store: call.interpreter.store,
+            mem: call.mem,
+        };
+        let r = call.this_node();
+        let default = if states.is_reached(r) { 0 } else { -1 };
+        Ok(Value::int(states.tab_index(r).unwrap_or(default)))
+    }),
+];
+
+/// The mixin DocumentOrShadowRoot.
+pub const SCOPE: &[Built] = &[does("activeElement", |call| {
+    let this = call.this_node();
+    let found = kept::active(call.mem, this).or_else(|| {
+        let is_document = call.mem.get(this).is_a(Kind::Document);
+        let parts = [document::body, crate::node::document_element];
+        let mut parts = parts.iter().map(|part| part(call.mem, this));
+        parts.find_map(Ref::some).filter(|_| is_document)
+    });
+    Ok(found.map_or(Value::NULL, Value::object))
+})];
+
+/// The window of a page that a person looks at has the focus, so focus() has nothing to move; blur() does nothing by the standard.
+pub const WINDOW: &[Built] = &[
+    does("focus", |_| Ok(Value::UNDEFINED)),
+    does("blur", |_| Ok(Value::UNDEFINED)),
+];
+
+/// What an element has to be beside its own kind to have the focus.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Able {
+    No,
+    Shown,
+    /// It is the area of an image, which this one shows.
+    ByImage(Ref<Node>),
+    /// §6.6.2 "scrollable regions": it has more than it shows.
+    Scrolls,
+}
+
+impl States<'_> {
+    /// §6.6.3 "tabindex value".
+    fn tab_index(self, r: Ref<Node>) -> Option<i32> {
+        let value = self.value(r, "tabindex")?;
+        let read = parse_integer(&text::units(self.store, self.mem, value))?;
+        let fits = (f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&read);
+        fits.then_some(read as i32)
+    }
+
+    fn is_svg_link(self, r: Ref<Node>) -> bool {
+        self.mem.get(r).name() == QName::svg(self.store.name("a"))
+    }
+
+    /// Whether `tabIndex` is 0 without the attribute. Chrome 159 has it so of audio and video too, and of any `a`.
+    fn is_reached(self, r: Ref<Node>) -> bool {
+        const NAMES: [&str; 12] = [
+            "a",
+            "area",
+            "audio",
+            "button",
+            "frame",
+            "iframe",
+            "input",
+            "object",
+            "select",
+            "textarea",
+            "video",
+            "fencedframe",
+        ];
+        self.is_one(r, &NAMES) || self.is_svg_link(r) || self.is_summary(r)
+    }
+
+    /// §4.11.2 "summary for its parent details".
+    fn is_summary(self, r: Ref<Node>) -> bool {
+        let is_one = |r: &Ref<Node>| self.is_one(*r, &["summary"]);
+        let details = self.parent(r).filter(|r| self.is_one(*r, &["details"]));
+        is_one(&r) && details.is_some_and(|of| node::children(self.mem, of).find(is_one) == Some(r))
+    }
+
+    /// Whether the kind of the element, or its tabindex, lets it have the focus: the first column of §6.6.2's table and what §6.6.3
+    /// suggests, as Chrome 159 has it.
+    fn able(self, r: Ref<Node>) -> Able {
+        let has = |name| self.has(r, name);
+        let is = |names: &[&str]| self.is_one(r, names);
+        if is(&["button", "input", "select", "textarea"]) {
+            let is_off = self.is_disabled(r) || self.is_input(r, &["hidden"]);
+            return if is_off { Able::No } else { Able::Shown };
+        }
+        if is(&["area"]) && has("href") {
+            return self.image_of(r).map_or(Able::No, Able::ByImage);
+        }
+        let xlink = QName::new(Space::XLink, self.store.name("href"));
+        let leads = has("href") || attributes::get(self.mem, r, xlink).is_some();
+        let is_able = self.tab_index(r).is_some()
+            || is(&["a"]) && has("href")
+            || self.is_svg_link(r) && leads
+            || is(&["iframe"])
+            || is(&["object"]) && self.mem.get(r).first().is_none()
+            || is(&["embed"]) && (has("src") || has("type"))
+            || is(&["audio", "video"]) && has("controls")
+            || self.is_summary(r)
+            || self.is_host_of_edits(r);
+        if is_able { Able::Shown } else { Able::Scrolls }
+    }
+
+    /// The first image that uses the map that the area is in.
+    fn image_of(self, area: Ref<Node>) -> Option<Ref<Node>> {
+        let map = self.ancestors(area).find(|r| self.is_one(*r, &["map"]))?;
+        let name = self.text(map, "name").filter(|name| !name.is_empty())?;
+        let is_one = |r: &Ref<Node>| {
+            self.mem.get(*r).is_a(Kind::Element)
+                && self.is_one(*r, &["img"])
+                && self
+                    .text(*r, "usemap")
+                    .is_some_and(|of| of.strip_prefix('#') == Some(&name))
+        };
+        self.tree(self.root(area)).find(is_one)
+    }
+
+    /// Whether the element is shown so that it can have the focus, by the styles of itself and of what is around it.
+    fn is_shown(self, r: Ref<Node>, style: &dyn Fn(Ref<Node>) -> Arc<Style>) -> bool {
+        const KEEPS: [&str; 9] = [
+            "clipPath",
+            "defs",
+            "linearGradient",
+            "marker",
+            "mask",
+            "pattern",
+            "radialGradient",
+            "symbol",
+            "filter",
+        ];
+        // Chrome 159 makes no box for one whatever its style says.
+        let is_silent = |r| self.is_one(r, &["noscript"]);
+        let own = style(r);
+        if is_silent(r)
+            || word(&own, "visibility") != "visible"
+            || word(&own, "display") == "contents"
+        {
+            return false;
+        }
+        let mut at = r;
+        loop {
+            if word(&style(at), "display") == "none" {
+                return false;
+            }
+            let Some(above) = shadow::flat_parent(self.store, self.mem, at) else {
+                return false;
+            };
+            if self.mem.get(above).is_a(Kind::Document) {
+                return true;
+            }
+            if !self.mem.get(above).is_a(Kind::Element) {
+                return false;
+            }
+            let name = self.mem.get(above).name();
+            let local = self.store.text(name.local()).to_string();
+            let is_folded = self.is_one(above, &["details"])
+                && !self.has(above, "open")
+                && !self.is_summary(at);
+            if is_folded
+                || self.is_one(above, &["select"])
+                || name.space() == Space::Svg && KEEPS.contains(&&local[..])
+                || word(&style(above), "content-visibility") == "hidden"
+            {
+                return false;
+            }
+            at = above;
+        }
+    }
+
+    /// §6.3 "inert", as far as attributes say it.
+    fn is_inert(self, r: Ref<Node>) -> bool {
+        let above = |r: &Ref<Node>| shadow::flat_parent(self.store, self.mem, *r);
+        let mut path = std::iter::successors(Some(r), above);
+        path.any(|r| self.mem.get(r).is_a(Kind::Element) && self.has(r, "inert"))
+    }
+}
+
+/// Whether an element of the page is a "focusable area" that is not inert: §6.6.2.
+pub fn is_focusable(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<bool> {
+    let page = window::document(s.interpreter, s.mem);
+    if s.mem.get(r).owner() != page || !is_connected(s.mem, r) {
+        return Ok(false);
+    }
+    let store: &Store = s.interpreter.store;
+    let states = States { store, mem: s.mem };
+    let able = states.able(r);
+    let shown = match able {
+        Able::No => return Ok(false),
+        Able::ByImage(image) => image,
+        Able::Shown | Able::Scrolls => r,
+    };
+    if states.is_inert(r) {
+        return Ok(false);
+    }
+    let styled = computed::ready(s, shown)?;
+    let answers = Answers::new(store, s.mem);
+    let style = |r| styled.whole_style(&answers, r, None);
+    let mut is_able = States { store, mem: s.mem }.is_shown(shown, &style);
+    if able == Able::Scrolls {
+        let own = style(r);
+        let scrolls = |axis| matches!(word(&own, axis), "scroll" | "auto");
+        is_able &= scrolls("overflow-x") || scrolls("overflow-y");
+    }
+    if let Err(question) = answers.settled() {
+        s.mem.forget_derived();
+        return Err(Next::Ask(question));
+    }
+    if !is_able || able != Able::Scrolls {
+        return Ok(is_able);
+    }
+    let styled = boxes::ready(s)?;
+    let found = boxes::view(s.interpreter, s.mem, &styled, |view| {
+        let port = view.and_then(|view| view.scroller(r));
+        port.is_some_and(|port| port.most() != Point::default())
+    });
+    Ok(found)
+}
+
+/// How far the search for a focusable area in a shadow root and in those within it is: for each of them the node that was looked at last,
+/// and whether only elements with an `autofocus` count.
+struct Search(Ref<Row>);
+
+impl Search {
+    fn push(s: &mut Step<'_, '_>, cell: usize, at: Ref<Node>, by_attribute: bool) {
+        let row = Row::at(s.at(cell));
+        Row::push(s.mem, row, Value::object(at));
+        Row::push(s.mem, row, Value::boolean(by_attribute));
+    }
+
+    fn last(&self, mem: &Mem) -> Option<(u32, Ref<Node>, bool)> {
+        let cells = mem.get(self.0).cells;
+        let place = cells.len().checked_sub(2)?;
+        let of = |i| cells.get(mem, place + i).expect("two for each root");
+        Some((place, node::of_value(of(0)), of(1) == Value::TRUE))
+    }
+}
+
+/// §6.6.4 "get the focusable area" for the element in `A`, itself if it is one: the element or null. A shadow host that delegates its focus
+/// gives the first in its shadow tree, one with an `autofocus` before the others ("focus delegate"), and Chrome 159 has a label
+/// give its control.
+pub fn area(s: &mut Step<'_, '_>) -> Next {
+    const LOOKED: usize = OWN;
+    let r = s.object(A);
+    if s.stage() == 0 {
+        if need!(is_focusable(s, r)) {
+            return Next::Return(Value::object(r));
+        }
+        let states = States {
+            store: s.interpreter.store,
+            mem: s.mem,
+        };
+        if states.is_one(r, &["label"]) {
+            let Some(control) = states.labeled(r) else {
+                return Next::Return(Value::NULL);
+            };
+            let is_one = need!(is_focusable(s, control));
+            return Next::Return(if is_one {
+                Value::object(control)
+            } else {
+                Value::NULL
+            });
+        }
+        let Some(root) = kept::delegates(s.mem, r).filter(|_| !states.is_inert(r)) else {
+            return Next::Return(Value::NULL);
+        };
+        // What has the focus in there keeps it.
+        let page = s.mem.get(r).owner();
+        if let Some(found) = kept::focused(s.mem, page).filter(|of| shadow::includes(s.mem, r, *of))
+        {
+            return Next::Return(Value::object(found));
+        }
+        let looked = Row::value(Row::of(s.mem, List::default()));
+        s.set(LOOKED, looked);
+        Search::push(s, LOOKED, root, true);
+        return s.to(1);
+    }
+    let looked = Search(s.row(LOOKED));
+    let Some((place, at, by_attribute)) = looked.last(s.mem) else {
+        return Next::Return(Value::NULL);
+    };
+    let store: &Store = s.interpreter.store;
+    let name = QName::plain(Name::AUTOFOCUS);
+    let counts = |mem: &Mem, r: Ref<Node>| {
+        let is_one = mem.get(r).is_a(Kind::Element);
+        is_one && (!by_attribute || attributes::get(mem, r, name).is_some())
+    };
+    let root = shadow::root_of(s.mem, at);
+    let mut next = Some(at);
+    while let Some(from) = next {
+        next = node::after(s.mem, root, from).map(|found| found.0);
+        s.work.charge(1);
+        if next.is_some_and(|r| counts(s.mem, r)) {
+            break;
+        }
+    }
+    let cells = s.mem.get(looked.0).cells;
+    let Some(next) = next else {
+        if by_attribute {
+            cells.set(s.mem, place, Value::object(root));
+            cells.set(s.mem, place + 1, Value::FALSE);
+        } else {
+            let rest = cells.cut(s.mem, place);
+            s.mem.edit(looked.0).cells = rest;
+        }
+        return Next::More;
+    };
+    if need!(is_focusable(s, next)) {
+        return Next::Return(Value::object(next));
+    }
+    cells.set(s.mem, place, Value::object(next));
+    let inside = kept::delegates(s.mem, next);
+    let states = States { store, mem: s.mem };
+    if let Some(inside) = inside.filter(|_| !states.is_inert(next)) {
+        Search::push(s, LOOKED, inside, true);
+    }
+    Next::More
+}
+
+/// What `refocus` is asked beside the element, a bit each: that the focus is not to be shown, and that the element is scrolled into view.
+pub const UNSEEN: i32 = 1;
+pub const SCROLLS: i32 = 2;
+
+/// §6.6.6 focus ( options ), whose members lie in the order of their names.
+fn focus(s: &mut Step<'_, '_>) -> Next {
+    const FOUND: usize = OWN;
+    match s.stage() {
+        0 => {
+            let given = [s.at(B)];
+            s.run(web(s.interpreter.store).area, given, FOUND, 1)
+        }
+        _ => {
+            let found = s.at(FOUND);
+            if found == Value::NULL {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let mut flags = 0;
+            flags |= if s.given_field(0, 0) == Value::FALSE {
+                UNSEEN
+            } else {
+                0
+            };
+            flags |= if s.given_field(0, 1) == Value::TRUE {
+                0
+            } else {
+                SCROLLS
+            };
+            let given = [found, Value::int(flags)];
+            s.run_last(web(s.interpreter.store).refocus, given)
+        }
+    }
+}
+
+/// §6.6.4 "focus update steps", with the element in `A`, a focusable area of the page, or with the viewport for a hole. `B` has the bits
+/// above, and `C` the node that leaves the document by which the focus is lost, or a hole.
+pub fn refocus(s: &mut Step<'_, '_>) -> Next {
+    /// The element that had the focus.
+    const OLD: usize = OWN;
+    const GOT: usize = OWN + 1;
+    const LOST: i32 = 1;
+    const LOST_OLD: i32 = 2;
+    const TAKES: i32 = 3;
+    const SHOWS: i32 = 4;
+    const HAS: i32 = 5;
+    const HAS_OLD: i32 = 6;
+    const LAST: i32 = 7;
+    let page = window::document(s.interpreter, s.mem);
+    let (new, old) = (node::of_value(s.at(A)), node::of_value(s.at(OLD)));
+    let flags = s.at(B).as_int().expect("what `refocus` is asked");
+    let going = node::of_value(s.at(C)).some();
+    let now = kept::focused(s.mem, page);
+    let end = |s: &mut Step<'_, '_>| {
+        if going.is_some() {
+            kept::set_going(s.mem, page, Ref::NONE);
+        }
+        Next::Return(Value::UNDEFINED)
+    };
+    // A listener of `blur` that moved the focus has it stay there.
+    let related = if now.is_some() { Ref::NONE } else { new };
+    match s.stage() {
+        0 => {
+            if now == new.some() || new.some().is_some_and(|new| kept::is_going(s.mem, new)) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            if let Some(going) = going {
+                kept::set_going(s.mem, page, going);
+            }
+            let Some(old) = now else {
+                return s.to(TAKES);
+            };
+            s.set(OLD, Value::object(old));
+            kept::set(s.mem, page, Ref::NONE, false);
+            tell(s, old, "blur", new, GOT, LOST)
+        }
+        LOST => tell(s, old_of(s, OLD), "focusout", related, GOT, LOST_OLD),
+        LOST_OLD => tell(s, old_of(s, OLD), "DOMFocusOut", related, GOT, TAKES),
+        TAKES => {
+            let Some(new) = new.some().filter(|_| now.is_none()) else {
+                return end(s);
+            };
+            if !need!(is_focusable(s, new)) {
+                return end(s);
+            }
+            kept::set(s.mem, page, new, flags & UNSEEN == 0);
+            kept::see(s.mem, page);
+            if flags & SCROLLS == 0 {
+                return s.to(SHOWS);
+            }
+            s.run(
+                web(s.interpreter.store).show,
+                [Value::object(new)],
+                GOT,
+                SHOWS,
+            )
+        }
+        _ if now != new.some() => end(s),
+        SHOWS => tell(s, new, "focus", old, GOT, HAS),
+        HAS => tell(s, new, "focusin", old, GOT, HAS_OLD),
+        HAS_OLD => tell(s, new, "DOMFocusIn", old, GOT, LAST),
+        _ => end(s),
+    }
+}
+
+fn old_of(s: &Step<'_, '_>, cell: usize) -> Ref<Node> {
+    s.object(cell)
+}
+
+/// §6.6.4 "fire a focus event" at an element.
+fn tell(
+    s: &mut Step<'_, '_>,
+    at: Ref<Node>,
+    kind: &str,
+    related: Ref<Node>,
+    into: usize,
+    then: i32,
+) -> Next {
+    let bubbles = match kind {
+        "focus" | "blur" => 0,
+        _ => event::flag::BUBBLES,
+    };
+    let related = related.some().map_or(Value::NULL, Value::object);
+    let view = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+    let given = [("relatedTarget", related), ("view", Value::object(view))];
+    let flags = event::flag::COMPOSED | bubbles;
+    let new = event::create(s.interpreter, s.mem, Home::FocusEvent, kind, flags, &given);
+    let given = [Value::object(new), Value::object(at), Value::int(0)];
+    s.run(web(s.interpreter.store).dispatch, given, into, then)
+}
+
+/// Has the focus lost by who has it in a node that is about to leave the document, or what the machine is to do before it asks again,
+/// which it does at the stage `then`.
+pub fn lose(s: &mut Step<'_, '_>, going: Ref<Node>, into: usize, then: i32) -> Early<()> {
+    if !kept::leaves_with(s.mem, going) {
+        return Ok(());
+    }
+    let given = [Value::HOLE, Value::int(0), Value::object(going)];
+    Err(s.run(web(s.interpreter.store).refocus, given, into, then))
+}
+
+/// What a frame does about the focus, given in `A` whether it begins: §6.6.7 "flush autofocus candidates", and else §8.1.7.3 "focus
+/// fixup", by which an element that cannot have the focus any more loses it. Chrome 159 fires the events of that.
+pub fn framed(s: &mut Step<'_, '_>) -> Next {
+    const FOUND: usize = OWN;
+    let page = window::document(s.interpreter, s.mem);
+    let ends = Next::Return(Value::UNDEFINED);
+    if s.at(A) != Value::TRUE {
+        let Some(found) = kept::focused(s.mem, page) else {
+            return ends;
+        };
+        let is_able = need!(is_focusable(s, found));
+        kept::see(s.mem, page);
+        if is_able {
+            return ends;
+        }
+        return s.run_last(
+            web(s.interpreter.store).refocus,
+            [Value::HOLE, Value::int(0)],
+        );
+    }
+    match s.stage() {
+        0 => {
+            let Some(next) = kept::candidate(s.mem, page) else {
+                return ends;
+            };
+            if kept::focused(s.mem, page).is_some() {
+                kept::end_candidates(s.mem, page);
+                return ends;
+            }
+            if s.mem.get(next).owner() != page || !is_connected(s.mem, next) {
+                kept::pass(s.mem, page);
+                return Next::More;
+            }
+            // A sheet that a script waits for may change who can have it.
+            let of = tasks::of(s.interpreter, s.mem);
+            if s.mem.get(of).blocking > 0 {
+                return ends;
+            }
+            kept::pass(s.mem, page);
+            s.run(
+                web(s.interpreter.store).area,
+                [Value::object(next)],
+                FOUND,
+                1,
+            )
+        }
+        _ => {
+            let found = s.at(FOUND);
+            if found == Value::NULL {
+                return s.to(0);
+            }
+            kept::end_candidates(s.mem, page);
+            let given = [found, Value::int(SCROLLS)];
+            s.run_last(web(s.interpreter.store).refocus, given)
+        }
+    }
+}
