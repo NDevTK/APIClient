@@ -85,12 +85,12 @@ typedef struct DocumentPaintFrame DocumentPaintFrame;
 DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc);
 /* The same for a document whose ink alone was written since its last frame (core/paint/kept_paint.h): a frame that paints what was
    written and takes every other mark from the last one painted whole. NULL where the document is painted whole: something else
-   changed, the ink of anything may have, or a box is on a plane of its own and the page is scrolled from where that paint found
-   it.
+   changed, the ink of anything may have, or something in a box on a plane of its own was written and the page is scrolled from
+   where that paint found it.
    Named residual. Not covered: what is laid again is every offer of a written element, of what is above it and of what is below;
    and a plane's marks are of the scroll position they were painted at (display_list_lays_beside). Next: the offers a property
    that is not inherited reaches, its element's alone, and a plane's coordinates taken from its box's corner. Its absence shows as
-   `_paintFramesPatched` standing for a hover over a scrolled page with a transformed box. */
+   `_paintFramesPatched` standing for a hover inside a transformed box over a page that scrolls. */
 DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx);
 bool document_paint_is_patched(const DocumentPaintFrame *f);
 /* Whether the marks a finished patched frame took stand where the document lays them now, asked once the layout it was painted on
