@@ -40,10 +40,8 @@ fn check(source: &str, expected: &[&str]) {
     let store = Store::new();
     let (mut world, _) = begin(&store, source);
     let mut interpreter = Interpreter::new(&store);
-    assert!(matches!(
-        finish(&mut interpreter, &mut world, 1000),
-        Rest::Done(_)
-    ));
+    let rest = finish(&mut interpreter, &mut world, 1000);
+    assert!(matches!(rest, Rest::Done(_)), "{rest:?}");
     assert_eq!(lines(&interpreter), expected, "in one go");
 
     let (mut world, _) = begin(&store, source);
@@ -122,6 +120,13 @@ fn an_order_that_the_table_has_not_is_refused_by_name() {
         matches!(&rest, Rest::Gap(gap) if gap.contains("by their radicals")),
         "{rest:?}"
     );
+}
+
+/// As `a_locale_says_what_chrome_says_of_it`.
+#[test]
+fn a_text_is_segmented_as_in_chrome() {
+    let expected: Vec<&str> = include_str!("texts/segmenter.txt").lines().collect();
+    check(include_str!("texts/segmenter.js"), &expected);
 }
 
 /// Made by Chrome 159, which printed the lines of `texts/locale.txt`.

@@ -7,6 +7,7 @@ pub mod locale;
 pub mod number;
 pub mod plural;
 pub mod relative;
+pub mod segmenter;
 pub mod settings;
 
 use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag};
@@ -156,6 +157,15 @@ pub const NATIVES: &[Native] = &[
     }),
     now(LocalePrototype, "getTextInfo", 0, locale::text_info),
     now(LocalePrototype, "getWeekInfo", 0, locale::week_info),
+    constructor("Segmenter", Service::Segmenter)
+        .constructor(SegmenterConstructor, SegmenterPrototype),
+    supported(SegmenterConstructor, Service::Segmenter),
+    now(SegmenterPrototype, "resolvedOptions", 0, resolved).data(Service::Segmenter as u16),
+    steps(SegmenterPrototype, "segment", 1, 0, segmenter::segment),
+    steps(SegmentsPrototype, "containing", 1, 2, segmenter::containing),
+    now(SegmentsPrototype, "@@iterator", 0, segmenter::iterator),
+    steps(SegmentIteratorPrototype, "next", 0, 1, segmenter::next),
+    steps(Global, "intl segment", 3, 3, segmenter::segment_at).role(Role::Loose),
     supported(DateTimeFormatConstructor, Service::DateTimeFormat),
     supported(NumberFormatConstructor, Service::NumberFormat),
     supported(PluralRulesConstructor, Service::PluralRules),
@@ -211,7 +221,6 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "intl number", 1, 1, number::format).role(Role::Loose),
     absent("DisplayNames"),
     absent("DurationFormat"),
-    absent("Segmenter"),
     range(DateTimeFormatPrototype, "formatRange"),
     range(DateTimeFormatPrototype, "formatRangeToParts"),
     range(NumberFormatPrototype, "formatRange"),
@@ -230,6 +239,8 @@ pub const CONSTANTS: &[ConstantOf] = &[
     tag(ListFormatPrototype, "Intl.ListFormat"),
     tag(RelativeTimeFormatPrototype, "Intl.RelativeTimeFormat"),
     tag(LocalePrototype, "Intl.Locale"),
+    tag(SegmenterPrototype, "Intl.Segmenter"),
+    tag(SegmentIteratorPrototype, "Segmenter String Iterator"),
 ];
 
 const fn constructor(name: &'static str, service: Service) -> Native {
@@ -372,6 +383,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         Service::PluralRules => PluralRulesPrototype,
         Service::Collator => CollatorPrototype,
         Service::ListFormat => ListFormatPrototype,
+        Service::Segmenter => SegmenterPrototype,
         Service::RelativeTimeFormat => RelativeTimeFormatPrototype,
         _ => DateTimeFormatPrototype,
     };
@@ -381,7 +393,10 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         }
         0 if matches!(
             service,
-            Service::PluralRules | Service::ListFormat | Service::RelativeTimeFormat
+            Service::PluralRules
+                | Service::ListFormat
+                | Service::RelativeTimeFormat
+                | Service::Segmenter
         ) =>
         {
             s.type_error(&format!("Constructor {} requires 'new'", service.name()))

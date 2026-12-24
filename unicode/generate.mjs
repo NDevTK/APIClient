@@ -1,7 +1,8 @@
 // Writes src/tables.bin and src/names.rs from the Unicode Character Database: the properties ECMA-262 §22.2.2.9.7
 // UnicodeMatchProperty names, the two case mappings of §22.2.2.7.3 Canonicalize, the full ones of The Unicode Standard §3.13
 // Default Case Algorithms, the data of UAX #15 Unicode Normalization Forms, and that of UTS #46 Unicode IDNA Compatibility
-// Processing, and the line breaking classes of UAX #14 Unicode Line Breaking Algorithm.
+// Processing, the line breaking classes of UAX #14 Unicode Line Breaking Algorithm, and the classes of UAX #29 Unicode Text
+// Segmentation.
 //
 // Every set of code points is Chrome 159.0.8154.112's own, compared by asking it `\p{…}` of every code point.
 //
@@ -30,6 +31,9 @@ const INPUTS = {
   'ucd/extracted/DerivedJoiningType.txt': 'f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d',
   'ucd/LineBreak.txt': 'e6a18fa91f8f6a6f8e534b1d3f128c21ada45bfe152eb6b1bcc5e15fd8ac92e6',
   'ucd/EastAsianWidth.txt': 'ea7ce50f3444a050333448dffef1cadd9325af55cbb764b4a2280faf52170a33',
+  'ucd/auxiliary/GraphemeBreakProperty.txt': 'd6b51d1d2ae5c33b451b7ed994b48f1f4dc62b2272a5831e7fd418514a6bae89',
+  'ucd/auxiliary/WordBreakProperty.txt': '72274cac1e6b919507db35655c3e175aa27274668a1ece95c28d2069f2ad9852',
+  'ucd/auxiliary/SentenceBreakProperty.txt': '871c0c985ad95125e25b302414065a10839d068970bceb383ecec138f22a0a18',
   'idna/IdnaMappingTable.txt': '87f05505dc026fdb2bff16132bdc68a8014675836882a9a2b1844540ad3be382',
   'emoji/emoji-sequences.txt': '12cc8267dc33cbd11ed32bcf6fc5dc2ad9c7a77bae1bdfba2f41b1b9b3ead8dd',
   'emoji/emoji-zwj-sequences.txt': '5b25441daed2322b068c5e70cda522946a4f0274df864445a1965a92e5fc5cad',
@@ -183,12 +187,55 @@ const breaks = (c) => {
   if (own === 'SA') return gc === 'Mn' || gc === 'Mc' ? 'CM' : 'AL';
   return { AI: 'AL', SG: 'AL', XX: 'AL', CJ: 'NS' }[own] ?? own;
 };
-const lines = [];
-for (let c = 0; c < END; c++) {
-  const of = BREAKS.indexOf(breaks(c)) * 2 + ('FWH'.includes(width[c]) ? 1 : 0);
-  if (of < 0) throw new Error(`the class of U+${c.toString(16)} is ${breaks(c)}`);
-  if (lines.at(-1)?.[0] === of) lines.at(-1)[1]++; else lines.push([of, 1]);
+const runs = (names, name, more = (c, of) => of) => {
+  const all = [];
+  for (let c = 0; c < END; c++) {
+    const of = names.indexOf(name(c));
+    if (of < 0) throw new Error(`the class of U+${c.toString(16)} is ${name(c)}`);
+    const row = more(c, of);
+    if (all.at(-1)?.[0] === row) all.at(-1)[1]++; else all.push([row, 1]);
+  }
+  return all;
+};
+const lines = runs(BREAKS, breaks, (c, of) => of * 2 + ('FWH'.includes(width[c]) ? 1 : 0));
+
+// UAX #29: the classes of each of its three algorithms, in the order of segment.rs.
+const propertyOf = (file) => {
+  const own = new Array(END).fill('Other');
+  for (const [codes, name] of files[file]) own.fill(name, range(codes)[0], range(codes)[1] + 1);
+  return own;
+};
+const [cluster, word, sentence] = ['GraphemeBreakProperty', 'WordBreakProperty', 'SentenceBreakProperty'].map(propertyOf);
+const conjunct = new Array(END).fill('None');
+for (const [codes, property, value] of files.DerivedCoreProperties) {
+  if (property === 'InCB') conjunct.fill(value, range(codes)[0], range(codes)[1] + 1);
 }
+const GRAPHEMES = ['Other', 'CR', 'LF', 'Control', 'Extend', 'ZWJ', 'Regional_Indicator', 'Prepend', 'SpacingMark', 'L', 'V', 'T', 'LV', 'LVT',
+  'Pictographic', 'Consonant', 'Linker', 'Mark'];
+const graphemes = runs(GRAPHEMES, (c) => {
+  const own = cluster[c], of = conjunct[c];
+  if (own === 'Extend') return { Extend: 'Extend', Linker: 'Linker', None: 'Mark' }[of];
+  if (of !== 'None' && !(own === 'Other' && of === 'Consonant') && own !== 'ZWJ') throw new Error(`U+${c.toString(16)} is ${own} and ${of}`);
+  if (own !== 'Other') return own;
+  return of === 'Consonant' ? of : setOf('b:Extended_Pictographic')[c] ? 'Pictographic' : own;
+});
+const WORDS = ['Other', 'CR', 'LF', 'Newline', 'Extend', 'ZWJ', 'Format', 'Regional_Indicator', 'WSegSpace', 'ALetter', 'Hebrew_Letter',
+  'Numeric', 'ExtendNumLet', 'Single_Quote', 'Double_Quote', 'MidNumLet', 'MidLetter', 'MidNum', 'Katakana', 'Ideograph', 'Complex',
+  'Pictographic', 'PictographicLetter', 'Iteration', 'Sign'];
+const words = runs(WORDS, (c) => {
+  const own = word[c], isPicture = setOf('b:Extended_Pictographic')[c];
+  if (own === 'ALetter' && isPicture) return 'PictographicLetter';
+  const isIdeograph = setOf('b:Ideographic')[c];
+  if (script[c] === 'Han') return isIdeograph ? 'Ideograph' : 'Iteration';
+  if (own !== 'Other') return own;
+  if (script[c] === 'Hiragana') return 'Ideograph';
+  if (isIdeograph) return 'Sign';
+  if (line[c] === 'SA') return 'Complex';
+  return isPicture ? 'Pictographic' : own;
+});
+const SENTENCES = ['Other', 'CR', 'LF', 'Sep', 'Extend', 'Format', 'Sp', 'Lower', 'Upper', 'OLetter', 'Numeric', 'ATerm', 'SContinue', 'STerm',
+  'Close'];
+const sentences = runs(SENTENCES, (c) => sentence[c]);
 
 const sequences = new Map(STRINGS.map((n) => [n, []]));
 for (const [codes, kind] of [...files['emoji-sequences'], ...files['emoji-zwj-sequences']]) {
@@ -230,6 +277,9 @@ place('COMPATIBILITY', () => texts(compatibility));
 place('CLASSES', () => texts(classes));
 place('IDNA', () => texts(idna));
 place('BREAKS', () => { number(lines.length); for (const run of lines) run.forEach(number); });
+for (const [name, all] of Object.entries({ GRAPHEMES: graphemes, WORDS: words, SENTENCES: sentences })) {
+  place(name, () => { number(all.length); for (const run of all) run.forEach(number); });
+}
 place('PAIRS', () => { number(pairs.length); for (const pair of pairs) pair.forEach(number); });
 for (const [name, list] of sequences) place(name, () => { number(list.length); for (const s of list) { number(s.length); s.forEach(number); } });
 
@@ -258,6 +308,10 @@ pub(crate) const IDNA: u32 = ${places.get('IDNA')};
 pub(crate) const PAIRS: u32 = ${places.get('PAIRS')};
 /// Runs of code points: twice the number of a line breaking class, one more for East Asian ones, and how many.
 pub(crate) const BREAKS: u32 = ${places.get('BREAKS')};
+/// Runs of the classes of UAX #29, and how many code points each has.
+pub(crate) const GRAPHEMES: u32 = ${places.get('GRAPHEMES')};
+pub(crate) const WORDS: u32 = ${places.get('WORDS')};
+pub(crate) const SENTENCES: u32 = ${places.get('SENTENCES')};
 /// Sets.
 pub(crate) const DISALLOWED: u32 = ${places.get('idna:disallowed')};
 ${Object.keys(directions).map((n) => `pub(crate) const BIDI_${n}: u32 = ${places.get(`bidi:${n}`)};\n`).join('')}${

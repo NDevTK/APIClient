@@ -6,6 +6,7 @@ pub mod idna;
 pub mod line_break;
 mod names;
 pub mod normal;
+pub mod segment;
 pub mod texts;
 
 use std::sync::OnceLock;
@@ -40,6 +41,28 @@ impl Numbers {
             }
         }
         number
+    }
+}
+
+/// Runs of code points of one class: the first of each and the number of the class.
+struct Runs(Vec<(u32, u8)>);
+
+impl Runs {
+    fn of(at: u32) -> Runs {
+        let mut numbers = Numbers(at as usize);
+        let count = numbers.next();
+        let mut at = 0;
+        let run = |_| {
+            let (of, start) = (numbers.next() as u8, at);
+            at += numbers.next();
+            (start, of)
+        };
+        Runs((0..count).map(run).collect())
+    }
+
+    fn class(&self, code_point: u32) -> u8 {
+        let at = self.0.partition_point(|run| run.0 <= code_point) - 1;
+        self.0[at].1
     }
 }
 

@@ -31,6 +31,7 @@ pub enum Service {
     ListFormat,
     RelativeTimeFormat,
     Locale,
+    Segmenter,
     /// ECMA-402 §20.4 Properties of the Date Prototype Object: toLocaleString, toLocaleDateString and toLocaleTimeString.
     Date,
     Day,
@@ -38,7 +39,7 @@ pub enum Service {
 }
 
 impl Service {
-    const ALL: [Service; 10] = [
+    const ALL: [Service; 11] = [
         Service::NumberFormat,
         Service::PluralRules,
         Service::DateTimeFormat,
@@ -46,6 +47,7 @@ impl Service {
         Service::ListFormat,
         Service::RelativeTimeFormat,
         Service::Locale,
+        Service::Segmenter,
         Service::Date,
         Service::Day,
         Service::Time,
@@ -67,6 +69,7 @@ impl Service {
             Service::ListFormat => "Intl.ListFormat",
             Service::RelativeTimeFormat => "Intl.RelativeTimeFormat",
             Service::Locale => "Intl.Locale",
+            Service::Segmenter => "Intl.Segmenter",
             _ => "Intl.DateTimeFormat",
         }
     }
@@ -79,6 +82,7 @@ impl Service {
             Service::ListFormat => LIST,
             Service::RelativeTimeFormat => RELATIVE,
             Service::Locale => LOCALE,
+            Service::Segmenter => SEGMENTER,
             _ => DATE,
         }
     }
@@ -273,6 +277,11 @@ const LIST: &[Read] = &[
     MATCHER,
     read("type", Want::Word(&["conjunction", "disjunction", "unit"])),
     read("style", STYLE),
+];
+
+const SEGMENTER: &[Read] = &[
+    MATCHER,
+    read("granularity", Want::Word(&["grapheme", "word", "sentence"])),
 ];
 
 const RELATIVE: &[Read] = &[
@@ -546,7 +555,9 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
         }
         1 if s.at(B) == Value::UNDEFINED => s.to(9),
         // ECMA-402 §9.2.11 GetOptionsObject ( options ).
-        1 if service == Service::ListFormat && s.at(B).as_object().is_none() => {
+        1 if matches!(service, Service::ListFormat | Service::Segmenter)
+            && s.at(B).as_object().is_none() =>
+        {
             s.type_error("invalid_argument")
         }
         1 => {
@@ -650,6 +661,7 @@ pub fn settled(
         Service::Collator => super::collator::settled(tags, person, read),
         Service::ListFormat => super::list::settled(tags, person, read),
         Service::RelativeTimeFormat => super::relative::settled(tags, person, read),
+        Service::Segmenter => super::segmenter::settled(tags, person, read),
         Service::Locale => super::locale::settled(tags[0], read),
         _ => super::date::settled(tags, person, read, service),
     }

@@ -1,6 +1,6 @@
 //! UAX #14 Unicode Line Breaking Algorithm §6: where a line of a text may end.
 
-use crate::{Numbers, names};
+use crate::{Runs, names};
 use std::sync::OnceLock;
 
 /// The classes of §5 as rule LB1 leaves them, in the order of tables.bin. Behind them quotation marks by their categories, characters to
@@ -22,20 +22,10 @@ const CLASSES: [Class; 49] = [
 
 /// The class of a code point, and whether its East_Asian_Width is F, W or H.
 fn class(code_point: u32) -> (Class, bool) {
-    static RUNS: OnceLock<Vec<(u32, u8)>> = OnceLock::new();
-    let runs = RUNS.get_or_init(|| {
-        let mut numbers = Numbers(names::BREAKS as usize);
-        let count = numbers.next();
-        let mut at = 0;
-        let run = |_| {
-            let (of, start) = (numbers.next() as u8, at);
-            at += numbers.next();
-            (start, of)
-        };
-        (0..count).map(run).collect()
-    });
-    let at = runs.partition_point(|run| run.0 <= code_point) - 1;
-    let of = runs[at].1;
+    static RUNS: OnceLock<Runs> = OnceLock::new();
+    let of = RUNS
+        .get_or_init(|| Runs::of(names::BREAKS))
+        .class(code_point);
     (CLASSES[usize::from(of / 2)], of % 2 == 1)
 }
 
