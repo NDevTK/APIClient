@@ -153,8 +153,8 @@ const TURNS: u32 = 20;
 fn changes(html: &str, css: &str, faces: &mut dyn Faces) {
     let mut page = Page::parse(html);
     let rules = common::rules(&page, css);
-    let mut maker = Maker::new(&page.store, &rules, Environment::default());
-    let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+    let mut resolver = Resolver::new(&page.heap, &page.store);
     let (mut contents, mut layouter) = (Contents::default(), Layouter::default());
     let mut boxes: Option<Boxes> = None;
     let elements = page.elements();
@@ -213,7 +213,7 @@ fn changes(html: &str, css: &str, faces: &mut dyn Faces) {
             let begun = Instant::now();
             let mem = &page.world.mem;
             let old = boxes.take().zip(told).map(|(mut boxes, told)| {
-                boxes.changed(mem, &told);
+                boxes.changed(&page.store, mem, &told);
                 boxes
             });
             let root = root(mem, page.document).expect("a document has a root");

@@ -157,11 +157,7 @@ fn offset_parent(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
         return Ref::NONE;
     }
     let is_static = position(r) == "static";
-    let above = |r: &Ref<Node>| {
-        let above = mem.get(*r).parent().some();
-        above.filter(|r| mem.get(*r).is_a(Kind::Element))
-    };
-    let mut around = std::iter::successors(above(&r), above);
+    let mut around = view.around(r);
     let is_one = |r: &Ref<Node>| {
         let name = mem.get(*r).name();
         let is_cell = [Name::TD, Name::TH, Name::TABLE]
@@ -567,12 +563,7 @@ fn check_visibility(s: &mut Step<'_, '_>) -> Next {
     let asks_visibility = is(s, 1) || is(s, 4);
     let asks_auto = is(s, 2);
     let seen = need!(asked(s, r, |view| {
-        let mem = view.mem();
-        let above = |r: &Ref<Node>| {
-            let above = mem.get(*r).parent().some();
-            above.filter(|r| mem.get(*r).is_a(Kind::Element))
-        };
-        let mut around = std::iter::successors(Some(r), above);
+        let mut around = std::iter::once(r).chain(view.around(r));
         let is_hidden = |of: Ref<Node>| {
             let style = view.style(of);
             let contents = word(&style, "content-visibility");
@@ -701,7 +692,6 @@ pub fn image_at<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
 /// between the two boxes.
 pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
     let found = asked(s, r, |view| {
-        let mem = view.mem();
         if !view.is_shown(r) {
             return None;
         }
@@ -709,8 +699,7 @@ pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 
             let (at, border) = (view.rect(r), corner(own.style));
             return Some([0, 1].map(|axis| at[axis] + border[axis].pixels()));
         }
-        let above = |r: &Ref<Node>| mem.get(*r).parent().some();
-        let mut around = std::iter::successors(above(&r), above);
+        let mut around = view.around(r);
         let around = around.find(|r| view.own(*r).is_some())?;
         let at = view.rect(around);
         Some([at[0], at[1]])

@@ -68,8 +68,8 @@ fn boxes_follow_changes() {
             .collect();
         let mut page = Page::parse(&change::html());
         let rules = rules(&page, &css);
-        let mut maker = Maker::new(&page.store, &rules, Environment::default());
-        let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+        let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+        let mut resolver = Resolver::new(&page.heap, &page.store);
         let mut contents = Contents::default();
         let mut boxes: Option<Boxes> = None;
         let mut seen = Changes::count(&page.world.mem, page.document);
@@ -97,7 +97,7 @@ fn boxes_follow_changes() {
             let told = source.resolver.take_told();
             let mem = &page.world.mem;
             let old = boxes.take().zip(told).map(|(mut boxes, told)| {
-                boxes.changed(mem, &told);
+                boxes.changed(&page.store, mem, &told);
                 boxes
             });
             // One that is let go of before it is done leaves what it began with as it was.
@@ -110,7 +110,7 @@ fn boxes_follow_changes() {
             }
             let piece = random.of(&[1, 7, u32::MAX]);
             let (ours, some) = build(&mut source, &mut contents, old, piece);
-            let new = Resolver::new(&page.heap, &page.store, &rules);
+            let new = Resolver::new(&page.heap, &page.store);
             resolver = std::mem::replace(&mut source.resolver, new);
             let (theirs, all) = build(&mut source, &mut contents, None, u32::MAX);
             made = [made[0] + some, made[1] + all];

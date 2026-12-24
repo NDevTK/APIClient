@@ -11,6 +11,7 @@ use renderer_css::media::Machine;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
+use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
@@ -43,7 +44,7 @@ pub struct Found {
 }
 
 /// The rules of a sheet, behind the browser's own.
-pub fn rules(page: &Page, css: &str) -> Rules {
+pub fn rules(page: &Page, css: &str) -> Scopes {
     let mut reader = Reader::new(false);
     let css: Vec<u16> = css.encode_utf16().collect();
     let Poll::Ready(sheet) = reader.step(&css, &page.store, &mut Work::new(u32::MAX)) else {
@@ -65,7 +66,7 @@ pub fn rules(page: &Page, css: &str) -> Rules {
         words: words.to_vec(),
         ..Machine::default()
     };
-    Rules::new(sheets, &machine)
+    Scopes::new(Arc::new(Rules::new(sheets, &machine)))
 }
 
 /// Lays out a page with one sheet, resting after `piece` units of work each.
@@ -115,8 +116,8 @@ pub fn laid_out<R>(
         page: &page,
         rules: &rules,
         plain: &plain,
-        maker: Maker::new(&page.store, &rules, Environment::default()),
-        resolver: Resolver::new(&page.heap, &page.store, &rules),
+        maker: Maker::new(&page.store, rules.document(), Environment::default()),
+        resolver: Resolver::new(&page.heap, &page.store),
     };
     let mem = &page.world.mem;
     let root = root(mem, page.document).expect("a document has a root");
@@ -154,6 +155,7 @@ pub fn laid_out<R>(
         }
     };
     let laid = Laid {
+        store: &page.store,
         mem,
         contents: &contents,
         boxes: &boxes,
@@ -177,7 +179,7 @@ pub fn laid_out<R>(
 /// The document with its styles.
 pub struct Styled<'a> {
     pub page: &'a Page,
-    pub rules: &'a Rules,
+    pub rules: &'a Scopes,
     pub plain: &'a Plain<'a>,
     pub maker: Maker,
     pub resolver: Resolver,

@@ -14,6 +14,7 @@ use renderer_css::media::Machine;
 use renderer_css::pseudo::Element;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
+use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
@@ -106,7 +107,7 @@ type Own = [Arc<Style>; 2];
 
 fn styles(
     page: &Page,
-    rules: &Rules,
+    rules: &Scopes,
     (maker, resolver): (&mut Maker, &mut Resolver),
     elements: &[Ref<Node>],
     piece: u32,
@@ -158,9 +159,9 @@ fn styles_follow_changes() {
             ),
             used(Origin::Author, Arc::new(sheet)),
         ];
-        let rules = Rules::new(sheets, &Machine::default());
-        let mut maker = Maker::new(&page.store, &rules, Environment::default());
-        let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+        let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+        let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+        let mut resolver = Resolver::new(&page.heap, &page.store);
         let mut seen = Changes::count(&page.world.mem, page.document);
         let mut outside = Vec::new();
         for turn in 0..40 {
@@ -188,7 +189,7 @@ fn styles_follow_changes() {
             }
             let piece = random.of(&[1, 7, u32::MAX]);
             let ours = styles(&page, &rules, (&mut maker, &mut resolver), &elements, piece);
-            let mut fresh = Resolver::new(&page.heap, &page.store, &rules);
+            let mut fresh = Resolver::new(&page.heap, &page.store);
             let theirs = styles(&page, &rules, (&mut maker, &mut fresh), &elements, u32::MAX);
             for (i, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
                 for (part, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
@@ -224,9 +225,9 @@ fn a_change_costs_what_it_reaches() {
         sheet: Arc::new(sheet),
         base: None,
     }];
-    let rules = Rules::new(sheets, &Machine::default());
-    let mut maker = Maker::new(&page.store, &rules, Environment::default());
-    let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+    let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
+    let mut maker = Maker::new(&page.store, rules.document(), Environment::default());
+    let mut resolver = Resolver::new(&page.heap, &page.store);
     let elements = page.elements();
     let row = (&mut maker, &mut resolver);
     styles(&page, &rules, row, &elements, u32::MAX);

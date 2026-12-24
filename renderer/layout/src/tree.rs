@@ -20,7 +20,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Space, Tree, attributes, flag};
+use renderer_dom::{Kind, QName, Space, Tree, attributes, flag, shadow};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -209,11 +209,11 @@ impl Boxes {
     }
 
     /// Lets go of what a change of these elements reaches: see `Resolver::take_told`.
-    pub fn changed(&mut self, mem: &Mem, told: &[Ref<Node>]) {
+    pub fn changed(&mut self, store: &Store, mem: &Mem, told: &[Ref<Node>]) {
         let mut seen: HashSet<Ref<Node>, Seeded> = HashSet::default();
         for r in told {
             self.clear(*r);
-            let above = std::iter::successors(Some(*r), |r| mem.get(*r).parent().some());
+            let above = std::iter::successors(Some(*r), |r| shadow::around(store, mem, *r));
             for r in above.take_while(|r| seen.insert(*r)) {
                 self.kept.remove(r);
             }
@@ -285,8 +285,19 @@ struct Open {
     style: Arc<Style>,
     /// The child that is next; none once all are done, when `::after` comes.
     next: Option<Ref<Node>>,
+    /// Those behind that, the last one first, where they are no siblings: what a slot shows.
+    listed: Option<Vec<Ref<Node>>>,
     how: How,
     shown: ShownId,
+}
+
+impl Open {
+    fn passes(&mut self, behind: Option<Ref<Node>>) {
+        self.next = behind;
+        if let Some(listed) = &mut self.listed {
+            listed.pop();
+        }
+    }
 }
 
 /// What an element's children go into.
@@ -450,7 +461,10 @@ impl Builder {
                 continue;
             };
             let node = source.mem().get(next);
-            let behind = node.next().some();
+            let behind = match &open.listed {
+                Some(listed) => listed.last().copied(),
+                None => node.next().some(),
+            };
             match node.kind() {
                 Kind::Element => {
                     // The element may be open above this one behind the call.
@@ -458,7 +472,7 @@ impl Builder {
                     if self.element(source, contents, next, work).is_pending() {
                         return Poll::Pending;
                     }
-                    self.stack[at].next = behind;
+                    self.stack[at].passes(behind);
                     // Behind the style, which needs what work is left to come any further.
                     work.charge(1);
                 }
@@ -467,7 +481,7 @@ impl Builder {
                     work.charge(1 + units.len() as u64 / 16);
                     let style = contents.styles.of(source.store(), &open.style).text;
                     let shown = open.shown;
-                    self.stack.last_mut().expect("it is open").next = behind;
+                    self.stack.last_mut().expect("it is open").passes(behind);
                     let run = self.run();
                     let first = run.lines.items.len() as u32;
                     run.put_text(&transformed(&units, &style), &style, shown);
@@ -476,7 +490,7 @@ impl Builder {
                         run.of.push(((first, last), next));
                     }
                 }
-                _ => self.stack.last_mut().expect("it is open").next = behind,
+                _ => self.stack.last_mut().expect("it is open").passes(behind),
             }
         }
         Poll::Ready(())
@@ -559,7 +573,7 @@ impl Builder {
             contents.styles.filling(&mut styled);
         }
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
-        let first = source.mem().get(r).first().some();
+        let (first, listed) = flat(source.store(), source.mem(), r);
         let name = source.mem().get(r).name();
         let tag = source.store().text(name.local()).to_string();
         let how = match styled.own.outer {
@@ -598,6 +612,7 @@ impl Builder {
             element: r,
             style,
             next: first,
+            listed,
             how,
             shown,
         });
@@ -931,12 +946,29 @@ fn transformed(units: &[u16], style: &TextStyle) -> Vec<u16> {
 }
 
 /// The elements around one, the nearest first.
-pub fn around(mem: &Mem, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + '_ {
-    let parent = |r: Ref<Node>| {
-        let parent = mem.get(r).parent().some();
-        parent.filter(|r| mem.get(*r).is_a(Kind::Element))
-    };
+pub fn around(store: &Store, mem: &Mem, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> {
+    let parent = |r| shadow::around(store, mem, r);
     std::iter::successors(parent(r), move |r| parent(*r))
+}
+
+/// The first child of an element in the flat tree, and those behind it as in `Open::listed`.
+fn flat(store: &Store, mem: &Mem, r: Ref<Node>) -> (Option<Ref<Node>>, Option<Vec<Ref<Node>>>) {
+    let own = mem.get(r).first().some();
+    if !node::has_shadows(mem, mem.get(r).owner()) {
+        return (own, None);
+    }
+    if let Some(root) = node::shadow(mem, r).some() {
+        return (mem.get(root).first().some(), None);
+    }
+    if !shadow::is_slot(mem.get(r)) {
+        return (own, None);
+    }
+    let mut listed = shadow::assigned(store, mem, r);
+    listed.reverse();
+    match listed.pop() {
+        Some(first) => (Some(first), Some(listed)),
+        None => (own, None),
+    }
 }
 
 /// The root element of a document.

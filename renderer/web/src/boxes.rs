@@ -16,7 +16,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, flag};
+use renderer_dom::{QName, Tree, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
@@ -114,7 +114,8 @@ impl Making {
     /// where the faces are there.
     fn step(&self, source: &mut Sized<'_>, faces: &mut dyn Faces, work: &mut Work) -> Poll<There> {
         let mut stage = held(&self.stage);
-        let (mem, document) = (source.answers.states.mem, source.document);
+        let States { store, mem } = source.answers.states;
+        let document = source.document;
         let mut now = stage.take().unwrap_or(Stage::Begins);
         let layouts = &mut *held(&self.layouts);
         let done = loop {
@@ -126,7 +127,7 @@ impl Making {
                     };
                     let mut before = held(&self.before);
                     *before = before.take().zip(told).map(|(mut boxes, told)| {
-                        boxes.changed(mem, &told);
+                        boxes.changed(store, mem, &told);
                         boxes
                     });
                     match tree::root(mem, document) {
@@ -504,6 +505,7 @@ pub fn view<R>(
     let kept = |r| kept(store, mem, scrolled, r);
     let view = View {
         laid: Laid {
+            store,
             mem,
             contents,
             boxes,
@@ -599,6 +601,11 @@ impl<'a> View<'a> {
         self.resting().rects(r, Point::default())
     }
 
+    /// The elements around one in the flat tree, the nearest first.
+    pub fn around(&self, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + 'a {
+        tree::around(self.laid.store, self.laid.mem, r)
+    }
+
     pub fn mem(&self) -> &'a Mem {
         self.laid.mem
     }
@@ -618,12 +625,7 @@ impl<'a> View<'a> {
 
     /// The element whose box is the containing block of another's, or none for the window.
     pub fn container(&self, r: Ref<Node>) -> Option<Ref<Node>> {
-        let mem = self.laid.mem;
-        let above = |r: &Ref<Node>| {
-            let above = mem.get(*r).parent().some();
-            above.filter(|r| mem.get(*r).is_a(Kind::Element))
-        };
-        let mut around = std::iter::successors(above(&r), above);
+        let mut around = self.around(r);
         match word(&self.style(r), "position") {
             "fixed" => around.find(|r| self.holds(*r) == Holds::All),
             "absolute" => around.find(|r| self.contains_positioned(*r)),

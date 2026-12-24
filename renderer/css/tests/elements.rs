@@ -13,6 +13,7 @@ use renderer_css::pseudo::Element;
 use renderer_css::resolved::Resolved;
 use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
+use renderer_css::scopes::Scopes;
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_dom::{Attributes, QName, node};
@@ -50,7 +51,7 @@ fn elements_are_as_in_chrome() {
             ),
             used(Origin::Author, Arc::new(sheet)),
         ];
-        let rules = Rules::new(sheets, &Machine::default());
+        let rules = Scopes::new(Arc::new(Rules::new(sheets, &Machine::default())));
         let (plain, none) = (page.plain(), Selectors::default());
         let of = page.matching(&none, &plain);
         let mem = &page.world.mem;
@@ -66,8 +67,8 @@ fn elements_are_as_in_chrome() {
             .expect("an element with the id");
         for piece in [1, u32::MAX] {
             let environment = Environment::default();
-            let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
-            let mut maker = Maker::new(&page.store, &rules, environment);
+            let mut resolver = Resolver::new(&page.heap, &page.store);
+            let mut maker = Maker::new(&page.store, rules.document(), environment);
             let style = loop {
                 let step = resolver.style(&mut maker, &rules, of, element, &mut Work::new(piece));
                 if let Poll::Ready(style) = step {
@@ -87,7 +88,7 @@ fn elements_are_as_in_chrome() {
                 let resolved = Resolved {
                     store: &page.store,
                     style: &style,
-                    registered: &rules.registered,
+                    registered: &rules.document().registered,
                     is_item: false,
                     has_box: false,
                     used: None,

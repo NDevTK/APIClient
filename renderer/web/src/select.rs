@@ -29,6 +29,7 @@ use renderer_dom::{Kind, QName, Tree, attributes, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::object::Class;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{self, Question};
@@ -315,6 +316,8 @@ struct Asking<'a> {
     store: &'a Store,
     mem: &'a Mem,
     answers: Answers<'a>,
+    /// The host of the shadow tree that is asked, or none.
+    host: Ref<Node>,
     scope: Ref<Node>,
     html: bool,
     quirks: bool,
@@ -325,7 +328,13 @@ struct Asking<'a> {
 impl<'a> Asking<'a> {
     fn new(store: &'a Store, mem: &'a Mem, query: &'a Query, this: Ref<Node>) -> Asking<'a> {
         let owner = mem.get(this).owner();
+        let up = |r: &Ref<Node>| mem.get(*r).parent().some();
+        let root = node::has_shadows(mem, owner)
+            .then(|| std::iter::successors(Some(this), up).last())
+            .flatten();
+        let root = root.filter(|root| mem.get(*root).is(Class::ShadowRoot));
         Asking {
+            host: root.map_or(Ref::NONE, |root| mem.get(root).host()),
             query,
             store,
             mem,
@@ -357,6 +366,7 @@ impl<'a> Asking<'a> {
             selectors: &self.query.selectors,
             sheet: 0,
             elements: &self.answers,
+            host: self.host,
             scope: self.scope,
             html: self.html,
             quirks: self.quirks,

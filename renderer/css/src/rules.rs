@@ -61,7 +61,7 @@ impl Key {
             Simple::Tag(tag) => Key::Tag(tag),
             Simple::CasedTag(tag) => Key::Tag(low(tag)),
             Simple::State(state) if is_rare(state) => Key::State(state),
-            Simple::Host | Simple::HostIs(_) => Key::Host,
+            Simple::Host | Simple::HostIs(_) | Simple::HostContext(_) => Key::Host,
             _ => return None,
         })
     }
@@ -209,6 +209,9 @@ pub struct Rules {
     /// The names of attributes, in lower case, that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
     pub(crate) invalidation: Invalidation,
+    /// Some selector asks of the host more than whether it is that, or of what is around it.
+    pub(crate) asks_host: bool,
+    pub(crate) asks_context: bool,
 }
 
 /// Selectors by their keys, while they are gathered.
@@ -387,6 +390,11 @@ impl Rules {
         let mut registered = Registry::default();
         for (number, Used { origin, sheet, .. }) in sheets.iter().enumerate() {
             let lists = Wants::of_lists(&sheet.selectors);
+            let parts = &sheet.selectors.parts;
+            let is_asked = parts.iter().any(|part| matches!(part, Simple::HostIs(_)));
+            let is_context = |part: &Simple| matches!(part, Simple::HostContext(_));
+            rules.asks_context |= parts.iter().any(is_context);
+            rules.asks_host |= is_asked;
             let mut at = 0;
             layers.around.clear();
             while let Some(rule) = sheet.rules.get(at as usize) {
@@ -512,14 +520,6 @@ impl Rules {
         self.rules.get(rule as usize).copied()
     }
 
-    /// css-cascade-6 §3.1: puts rules that match an element in their order in the cascade, the strongest last.
-    pub fn sort(&self, found: &mut [Found]) {
-        found.sort_by_key(|found| {
-            let of = &self.rules[found.rule as usize];
-            (of.origin, of.layer, found.specificity, found.rule)
-        });
-    }
-
     pub(crate) fn asked_around(&self) -> &HashSet<Name, Seeded> {
         &self.asked_around
     }
@@ -541,6 +541,23 @@ pub struct Found {
     pub pseudo: Option<(Element, u32)>,
     pub rule: u32,
     pub specificity: Specificity,
+    /// The number of the `Rules` that it is one of, in `Scopes`.
+    pub set: u16,
+    /// Its tree seen from the element: see `context`.
+    pub context: u8,
+}
+
+/// css-cascade-6 §3.1 "Context": where the tree of a rule stands to that of the element, the weakest of the normal ones first, in the order
+/// of Chrome 159.
+pub mod context {
+    /// The shadow tree of the element itself, by `:host`.
+    pub const HOST: u8 = 0;
+    /// The one that has the slot it is in, by `::slotted()`; of slots in slots the outer ones stand below this.
+    pub const SLOT: u8 = 99;
+    /// Its own.
+    pub const OWN: u8 = 100;
+    /// That of its host, by `::part()`, and above this those around.
+    pub const PART: u8 = 101;
 }
 
 /// The rules for the elements of one chain.
@@ -576,6 +593,8 @@ pub struct Finding {
     making: Row,
     matcher: Matcher,
     asked: Asked,
+    /// The element is the host of the tree that the rules are of.
+    is_host: bool,
     found: Vec<Found>,
     /// Selectors that were followed past the index, for measurements.
     pub tried: u32,
@@ -588,6 +607,7 @@ impl Finding {
         self.runs.clear();
         (self.asked, self.done) = (Asked::Nothing, 0);
         self.making = Row::default();
+        self.is_host = false;
         let run = |key: Key| rules.keys.get(&key).cloned();
         // An element is told apart from others of its chain by its attributes and what it is.
         if rules.attributes {
@@ -620,6 +640,15 @@ impl Finding {
         }
     }
 
+    /// Begins with the host of the tree that the rules are of, which only those with `:host` match.
+    pub fn begin_host(&mut self, rules: &Rules) {
+        self.found.clear();
+        self.runs.clear();
+        (self.asked, self.done) = (Asked::Nothing, 0);
+        self.runs.extend(rules.keys.get(&Key::Host).cloned());
+        (self.row, self.is_host) = (Some(Arc::default()), true);
+    }
+
     /// The entry that is next.
     fn next(&mut self) -> Option<u32> {
         while let Some(run) = self.runs.last() {
@@ -640,8 +669,12 @@ impl Finding {
         element: Ref<Node>,
         work: &mut Work,
     ) -> Poll<&[Found]> {
-        let chain = memo.chain(of, element);
-        let (above, open) = (memo.get(chain).above, memo.get(chain).open);
+        let (chain, above, open) = if self.is_host {
+            (None, Filter::ALL, true)
+        } else {
+            let chain = memo.chain(of, element);
+            (Some(chain), memo.get(chain).above, memo.get(chain).open)
+        };
         while let Some(number) = self.next() {
             if work.is_done() {
                 return Poll::Pending;
@@ -694,6 +727,8 @@ impl Finding {
                 pseudo,
                 rule: entry.rule,
                 specificity: complex.specificity,
+                set: 0,
+                context: context::OWN,
             };
             if of_chain && beyond {
                 self.making.rest.push(number);
@@ -708,7 +743,7 @@ impl Finding {
                 None => self.done += 1,
             }
         }
-        if self.row.is_none() {
+        if let Some(chain) = chain.filter(|_| self.row.is_none()) {
             let mut row = std::mem::take(&mut self.making);
             settle(&mut row.found);
             let row = Arc::new(row);

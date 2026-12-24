@@ -9,6 +9,7 @@ use crate::given::Given;
 use crate::member::{Built, steps};
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
+use crate::state::States;
 use crate::tree::is_connected;
 use crate::{boxes, platform, style, window};
 use renderer_base::Work;
@@ -17,7 +18,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, Tree};
+use renderer_dom::{Tree, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
@@ -135,7 +136,10 @@ fn with<R>(
 ) -> Option<R> {
     let Subject { element, pseudo } = of;
     let document = window::document(interpreter, mem);
-    if mem.get(element).owner() != document || !is_connected(mem, element) || pseudo == Some(None) {
+    let is_shown = mem.get(element).owner() == document
+        && is_connected(mem, element)
+        && shadow::is_flat(interpreter.store, mem, element);
+    if !is_shown || pseudo == Some(None) {
         return None;
     }
     let styled = sheets::styled(interpreter, mem);
@@ -177,11 +181,8 @@ impl Asked<'_> {
 
     /// The styles of the elements around the subject's own box, the nearest first.
     fn around(&self) -> impl Iterator<Item = Arc<Style>> {
-        let mem = self.answers.states.mem;
-        let parent = move |r: Ref<Node>| {
-            let parent = mem.get(r).parent().some();
-            parent.filter(|r| mem.get(*r).is_a(Kind::Element))
-        };
+        let States { store, mem } = self.answers.states;
+        let parent = move |r: Ref<Node>| shadow::around(store, mem, r);
         let Subject { element, pseudo } = self.subject;
         let first = match pseudo {
             Some(_) => Some(element),

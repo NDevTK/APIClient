@@ -407,6 +407,11 @@ compared whole on a hit. Its digest only says where to look.
   siblings) says with its combinators where the subject can stand: at the node itself, below it, behind it, or, in `:has()`,
   above it. So each fact has its ways to the subjects, each with what the subject must have, and a changed node marks what
   stands on them. Nothing else is matched again. A document whose last changes are no longer known is matched whole.
+- **Shadow trees.** Each row of sheets has an index of its own: the document's, the browser's alone, and one for every
+  different row that shadow trees use, however many trees use it. An element asks the index of its tree and the browser's, and
+  then what other trees say of it: its own shadow tree by `:host`, the trees whose slots show it by `::slotted()`, those around
+  its tree by `::part()`. The last two are read from the entries of its slot and of its host, which are made before its own, since
+  an element inherits from the one around it in the flat tree.
 - **The charge.** A document's record says which change its styles were asked at last. It is a write that a read makes, and it
   stays: the charge is what the path changed since then, so it follows from the path alone, where the work done depends on which
   world ran before.

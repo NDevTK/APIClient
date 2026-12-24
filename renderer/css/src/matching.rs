@@ -1,9 +1,8 @@
 //! selectors-4 §17.3 Match a Selector Against an Element. A selector is followed from its subject to the left. The lists in one, and
 //! the elements that `:has()` and `:nth-child()` look through, stand in a row of frames, and the machine rests at any part.
 //!
-//! Residual. Not covered: `:host`, `::slotted()` and `::part()`, and a tree scope other than the element's own. The next diff builds:
-//! matching for the rules of a shadow tree, its host featureless. Absence shows as: a shadow tree's host without the styles its
-//! sheet gives `:host`.
+//! For the rules of a shadow tree the tree stands on its host, which is featureless there (css-scoping-1 §3.2.1): nothing matches it but
+//! `:host`, `:host()` and `:host-context()`. What `::slotted()` and `::part()` ask is in `resolver`.
 
 use crate::memo::{Chain, ChainId, Memo};
 use crate::pseudo::State;
@@ -14,6 +13,7 @@ use renderer_base::{Text, Work};
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node};
 use renderer_heap::{Mem, Ref, Value};
+use renderer_js::object::Class;
 use renderer_js::store::Store;
 use renderer_js::{text, unknown};
 use std::collections::HashMap;
@@ -57,6 +57,8 @@ pub struct Matching<'a> {
     pub selectors: &'a Selectors,
     pub sheet: u32,
     pub elements: &'a dyn Elements,
+    /// The host of the shadow tree whose rules they are, or none.
+    pub host: Ref<Node>,
     /// selectors-4 §3.3 Scoped Selectors: what `:scope` is, none for the root element.
     pub scope: Ref<Node>,
     /// The document is one of HTML, and in quirks mode.
@@ -148,6 +150,32 @@ impl Matching<'_> {
 
     pub(crate) fn parent(self, r: Ref<Node>) -> Option<Ref<Node>> {
         self.element(self.mem.get(r).parent())
+    }
+
+    fn is_host(self, r: Ref<Node>) -> bool {
+        self.host.some() == Some(r)
+    }
+
+    /// The element that a selector finds above this one: for the rules of a shadow tree its host is above the outermost.
+    fn above(self, r: Ref<Node>) -> Option<Ref<Node>> {
+        let parent = self.mem.get(r).parent().some()?;
+        if self.is_host(r) {
+            return None;
+        }
+        let of = self.mem.get(parent);
+        let is_top = of.is(Class::ShadowRoot) && self.host.some() == Some(of.host());
+        self.element(parent).or(is_top.then_some(self.host))
+    }
+
+    /// The element around this one, be it the host of its tree.
+    fn around(self, r: Ref<Node>) -> Option<Ref<Node>> {
+        let parent = self.mem.get(r).parent().some()?;
+        let of = self.mem.get(parent);
+        self.element(if of.is(Class::ShadowRoot) {
+            of.host()
+        } else {
+            parent
+        })
     }
 
     fn sibling(self, r: Ref<Node>, step: impl Fn(&Node) -> Ref<Node>) -> Option<Ref<Node>> {
@@ -299,14 +327,21 @@ impl Here {
     }
 
     fn parent(self, of: Matching<'_>, memo: &Memo) -> Option<Here> {
-        of.parent(self.element).map(|element| Here {
+        of.above(self.element).map(|element| Here {
             element,
-            chain: self.chain.and_then(|chain| memo.get(chain).around),
+            // The chain of a host is not one of the tree's.
+            chain: self
+                .chain
+                .filter(|_| !of.is_host(element))
+                .and_then(|chain| memo.get(chain).around),
         })
     }
 
     fn previous(self, of: Matching<'_>) -> Option<Here> {
-        of.previous(self.element).map(Here::at)
+        let previous = of
+            .previous(self.element)
+            .filter(|_| !of.is_host(self.element));
+        previous.map(Here::at)
     }
 
     fn link<'m>(&mut self, of: Matching<'_>, memo: &'m mut Memo) -> &'m Chain {
@@ -325,6 +360,8 @@ struct Select {
     subject: Here,
     /// The element whose `:has()` it is.
     anchor: Ref<Node>,
+    /// It is the list of a `:host()` or a `:host-context()`, to which a host is an element like others.
+    plain: bool,
     /// How a question is answered that goes beyond the element's chain: as it is, or as this for a selector that could match.
     assume: Option<bool>,
     /// The part that is next, and the element it is asked of.
@@ -368,6 +405,14 @@ enum Frame {
     Places(Places),
     Has(Has),
     Count(Count),
+    Context(Context),
+}
+
+/// `:host-context()`: the host and what is around it, one behind the other.
+#[derive(Debug)]
+struct Context {
+    list: ListId,
+    at: Option<Ref<Node>>,
 }
 
 /// One question: whether an element matches a selector or a list. A plain value, which rests between any two parts.
@@ -422,6 +467,13 @@ impl Matcher {
         matcher
     }
 
+    /// The frame on top takes a host as it is.
+    fn is_plain(&mut self) {
+        if let Some(Frame::Select(select)) = self.frames.last_mut() {
+            select.plain = true;
+        }
+    }
+
     /// Asks another question: whether the element matches the selector `complex` from its part `part` on, or, with `any`, whether some
     /// element of its chain could.
     pub fn ask(&mut self, complex: u32, part: u32, element: Ref<Node>, any: bool) {
@@ -432,6 +484,7 @@ impl Matcher {
             end: complex + 1,
             subject: Here::at(element),
             anchor: Ref::NONE,
+            plain: false,
             assume: any.then_some(true),
             part,
             at: Here::at(element),
@@ -457,6 +510,7 @@ impl Matcher {
             end,
             subject,
             anchor,
+            plain: false,
             assume,
             part: of.parts_of(start).start,
             at: subject,
@@ -498,8 +552,12 @@ impl Matcher {
                                 let (at, anchor) = (select.at, select.anchor);
                                 let negated = matches!(part, Simple::Not(_));
                                 let assume = select.assume.map(|assume| assume != negated);
+                                let is_plain = select.plain || matches!(part, Simple::HostIs(_));
                                 let list = of.selectors.list(list);
                                 self.select(of, (list.start, list.end), at, anchor, assume);
+                                if is_plain {
+                                    self.is_plain();
+                                }
                                 continue;
                             }
                             Asked::Frame(frame) => {
@@ -513,6 +571,24 @@ impl Matcher {
                     } else if !select.again(of, memo) {
                         self.end(false);
                     }
+                }
+                Frame::Context(context) => {
+                    let at = match (found, context.at) {
+                        (Some(true), _) => {
+                            self.end(true);
+                            continue;
+                        }
+                        (Some(false), Some(at)) => of.around(at),
+                        (_, at) => at,
+                    };
+                    context.at = at;
+                    let Some(at) = at else {
+                        self.end(false);
+                        continue;
+                    };
+                    let list = of.selectors.list(context.list);
+                    self.select(of, (list.start, list.end), Here::at(at), Ref::NONE, None);
+                    self.is_plain();
                 }
                 Frame::Places(places) => {
                     if !places.next(of, memo) {
@@ -597,7 +673,7 @@ impl Simple {
     /// Whether it asks of an element what its chain does not say.
     fn asks_beyond(self, of: Matching<'_>, memo: &Memo) -> bool {
         match self {
-            Simple::State(State::Root) | Simple::Host | Simple::HostIs(_) => false,
+            Simple::State(State::Root) | Simple::Host => false,
             Simple::Attribute(at) => {
                 let name = of.selectors.attributes[at as usize].lower;
                 !memo.attributes.contains(&name)
@@ -623,7 +699,21 @@ impl Simple {
 impl Select {
     fn part(&mut self, of: Matching<'_>, memo: &mut Memo, part: Simple) -> Asked {
         let r = self.at.element;
-
+        if of.is_host(r) && !self.plain {
+            return match part {
+                Simple::Host => Asked::Is(true),
+                Simple::HostIs(list) => Asked::List(list),
+                Simple::HostContext(list) => {
+                    Asked::Frame(Frame::Context(Context { list, at: Some(r) }))
+                }
+                Simple::Is(list)
+                | Simple::Where(list)
+                | Simple::WebkitAny(list)
+                | Simple::Nesting(list) => Asked::List(list),
+                Simple::Combinator(combinator) => Asked::Is(self.follow(of, memo, combinator)),
+                _ => Asked::Is(false),
+            };
+        }
         let holds = match part {
             Simple::Universal => true,
             Simple::Tag(tag) => {
@@ -647,7 +737,7 @@ impl Select {
                     Simple::Id(id) => id,
                     _ => unreachable!("one of the two"),
                 };
-                if memo.chained && !self.at.link(of, memo).open {
+                if memo.chained && !self.plain && !self.at.link(of, memo).open {
                     self.at.link(of, memo).id == Some(id)
                 } else {
                     of.has_id(r, memo.id, id)
@@ -659,7 +749,7 @@ impl Select {
                     Simple::Class(class) => class,
                     _ => unreachable!("one of the two"),
                 };
-                if memo.chained && !self.at.link(of, memo).open {
+                if memo.chained && !self.plain && !self.at.link(of, memo).open {
                     self.at.link(of, memo).classes.contains(&class)
                 } else {
                     of.has_class(r, class)

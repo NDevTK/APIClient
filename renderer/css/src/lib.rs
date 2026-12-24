@@ -32,6 +32,7 @@ pub mod resolved;
 pub mod resolver;
 pub mod rule_text;
 pub mod rules;
+pub mod scopes;
 pub mod selector;
 pub mod selector_parser;
 pub mod serialize;

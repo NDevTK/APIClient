@@ -578,3 +578,8 @@ fn an_image_is_asked_for_once_a_script_is_done_with_it() {
 fn a_point_finds_what_is_on_top_as_in_chrome() {
     check("points");
 }
+
+#[test]
+fn a_shadow_tree_is_styled_as_in_chrome() {
+    check("shadow-styles");
+}
