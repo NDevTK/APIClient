@@ -485,37 +485,29 @@ impl Calculation {
         Some(())
     }
 
+    /// A number so many times.
+    fn times(&mut self, leaf: u32, by: f64) -> Option<u32> {
+        let (value, unit) = self.leaf(leaf)?;
+        let kind = self.node(leaf).kind;
+        Some(self.put(Op::Leaf(value * by, unit), kind, &[]))
+    }
+
     fn scaled(&mut self, node: u32, by: f64) -> Option<u32> {
-        let Node {
-            op,
-            kind,
-            count: node_count,
-            ..
-        } = self.node(node);
-        match op {
-            Op::Leaf(value, unit) => Some(self.put(Op::Leaf(value * by, unit), kind, &[])),
+        let Node { op, kind, .. } = self.node(node);
+        let kids = match (op, self.kids(node)) {
+            (Op::Leaf(..), _) => return self.times(node, by),
             // A sum of two numbers; Chrome 159 leaves a longer one as it is.
-            Op::Sum
-                if node_count == 2
-                    && self.kids(node).iter().all(|kid| self.leaf(*kid).is_some()) =>
-            {
-                let kids = self.kids(node).to_vec();
-                let kids: Option<Vec<u32>> = kids.iter().map(|kid| self.scaled(*kid, by)).collect();
-                Some(self.put(Op::Sum, kind, &kids?))
+            (Op::Sum, &[a, b]) if self.leaf(a).is_some() && self.leaf(b).is_some() => {
+                [self.times(a, by)?, self.times(b, by)?]
             }
-            Op::Product => match *self.kids(node) {
-                [first, second]
-                    if self
-                        .leaf(first)
-                        .is_some_and(|(_, unit)| unit == Unit::Number) =>
-                {
-                    let first = self.scaled(first, by)?;
-                    Some(self.put(Op::Product, kind, &[first, second]))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
+            (Op::Product, &[a, b])
+                if self.leaf(a).is_some_and(|(_, unit)| unit == Unit::Number) =>
+            {
+                [self.times(a, by)?, b]
+            }
+            _ => return None,
+        };
+        Some(self.put(op, kind, &kids))
     }
 
     fn negated(&mut self, node: u32) -> u32 {
@@ -646,7 +638,23 @@ impl Calculation {
 
     /// §10.2 to §10.7: a function of its arguments, or its value where they are numbers.
     fn call(&mut self, call: Keyword, args: Vec<u32>) -> Option<u32> {
-        let mut args = args;
+        let is_word =
+            |calculation: &Calculation, at: u32| matches!(calculation.node(at).op, Op::Word(_));
+        let (mut call, mut args) = (call, args);
+        // An end that is `none` bounds nothing, and `nearest` is how a number is rounded without a word.
+        if call == kw::CLAMP && args.len() == 3 {
+            call = match (is_word(self, args[0]), is_word(self, args[2])) {
+                (false, false) => kw::CLAMP,
+                (_, false) => kw::MIN,
+                _ => kw::MAX,
+            };
+            args.retain(|arg| !is_word(self, *arg));
+        } else if call == kw::ROUND
+            && args.len() > 1
+            && self.node(args[0]).op == Op::Word(kw::NEAREST)
+        {
+            args.remove(0);
+        }
         let leaves: Option<Vec<(f64, Unit)>> = args.iter().map(|arg| self.leaf(*arg)).collect();
         // Percentages are compared once what they are of is known.
         let leaves = leaves.filter(|leaves| {
@@ -666,43 +674,19 @@ impl Calculation {
         };
         let count = |from: usize, to: usize| (from..=to).contains(&args.len()).then_some(());
         let number = Type::default();
-        let is_word =
-            |calculation: &Calculation, at: u32| matches!(calculation.node(at).op, Op::Word(_));
         let kind = match call {
             kw::MIN | kw::MAX if args.len() == 1 => return Some(args[0]),
             kw::MIN | kw::MAX | kw::HYPOT => same(&kinds)?,
             kw::CLAMP => {
                 count(3, 3)?;
-                let none = [is_word(self, args[0]), is_word(self, args[2])];
-                let of: Vec<Type> = (0..3)
-                    .filter(|i| *i == 1 || !none[*i / 2])
-                    .map(|i| kinds[i])
-                    .collect();
-                let kind = same(&of)?;
-                if none[0] || none[1] {
-                    let rest: Vec<u32> = (0..3)
-                        .filter(|i| *i == 1 || !none[*i / 2])
-                        .map(|i| args[i])
-                        .collect();
-                    return match (none[0], none[1]) {
-                        (true, true) => Some(args[1]),
-                        (true, false) => self.call(kw::MIN, rest),
-                        _ => self.call(kw::MAX, rest),
-                    };
-                }
-                kind
+                same(&kinds)?
             }
             kw::ROUND => {
                 count(1, 3)?;
-                let word = is_word(self, args[0]);
-                let of = &kinds[usize::from(word)..];
+                let of = &kinds[usize::from(is_word(self, args[0]))..];
                 let kind = same(of)?;
                 if of.len() > 2 || of.len() == 1 && kind != number {
                     return None;
-                }
-                if word && self.node(args[0]).op == Op::Word(kw::NEAREST) {
-                    args.remove(0);
-                    return self.call(kw::ROUND, args);
                 }
                 kind
             }
