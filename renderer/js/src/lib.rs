@@ -1,14 +1,9 @@
-//! JavaScript (ECMA-262) on the renderer's heap: a parser and a compiler whose result is a content of the store, and an
-//! interpreter whose whole state is the world's records and frames.
+//! JavaScript (ECMA-262) on the renderer's heap: objects, and an interpreter whose whole state is the world's records and frames.
 #![forbid(unsafe_code)]
 
-pub mod code;
-pub mod compiler;
 pub mod interpret;
-pub mod lexer;
 pub mod object;
 pub mod operate;
-pub mod parser;
 pub mod store;
 pub mod unknown;
 

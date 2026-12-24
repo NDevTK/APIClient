@@ -1,52 +1,13 @@
-//! The store of an instance: what a content names (docs/renderer-design.md §1). Names, compiled code and shapes are
-//! written once, found by what they are, and read by every world and thread without a lock.
-//!
-//! A number the store gives out depends on what other worlds stored first. It may therefore decide no order and no
-//! result that a path can see: equality of numbers is equality of contents, and nothing else about a number is asked.
+//! The store of an instance as the JavaScript engine needs it: the names and code of renderer-content, and the shapes of
+//! objects, which are contents too.
 
-use crate::code::Code;
 use renderer_base::Shelf;
+use renderer_content::store as content;
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
-/// The number of a name.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Name(pub u32);
-
-macro_rules! known {
-    ($($id:ident = $text:literal,)*) => {
-        /// Names the engine itself asks for, numbered by their order here.
-        #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
-        enum Known { $($id,)* }
-        impl Name { $(pub const $id: Name = Name(Known::$id as u32);)* }
-        const KNOWN: &[&str] = &[$($text,)*];
-    };
-}
-known! {
-    EMPTY = "",
-    LENGTH = "length",
-    NAME = "name",
-    PROTOTYPE = "prototype",
-    CONSTRUCTOR = "constructor",
-    MESSAGE = "message",
-    PRINT = "print",
-    UNKNOWN = "unknown",
-    UNDEFINED = "undefined",
-    NULL = "null",
-    TRUE = "true",
-    FALSE = "false",
-    OBJECT = "object",
-    FUNCTION = "function",
-    NUMBER = "number",
-    STRING = "string",
-    BOOLEAN = "boolean",
-    PROTO = "__proto__",
-    // The binding `this` has in a function, under a text no identifier has.
-    THIS = " this",
-    TYPE_ERROR = "TypeError",
-    REFERENCE_ERROR = "ReferenceError",
-    ERROR = "Error",
-}
+pub use renderer_content::store::Name;
 
 /// The number of a shape: the keys of an object in the order they were added, and so the cell each lies in. The prototype is
 /// the object's own: a shape is a content, and a handle is none.
@@ -75,62 +36,34 @@ const WALK: u32 = 8;
 
 #[derive(Default)]
 struct Indexes {
-    names: HashMap<Box<str>, Name>,
     roots: HashMap<u32, ShapeId>,
     shapes: HashMap<(ShapeId, Name, u8), ShapeId>,
-    shape_count: u32,
-    codes: u32,
-    sites: u32,
+    count: u32,
 }
 
+#[derive(Default)]
 pub struct Store {
-    names: Shelf<Box<str>>,
+    /// What the compiler reads and writes.
+    pub content: content::Store,
     shapes: Shelf<Shape>,
-    codes: Shelf<Code>,
     indexes: Mutex<Indexes>,
 }
 
-impl Default for Store {
-    fn default() -> Store {
-        Store::new()
+impl Deref for Store {
+    type Target = content::Store;
+
+    fn deref(&self) -> &content::Store {
+        &self.content
     }
 }
 
 impl Store {
     pub fn new() -> Store {
-        let store = Store {
-            names: Shelf::new(),
-            shapes: Shelf::new(),
-            codes: Shelf::new(),
-            indexes: Mutex::default(),
-        };
-        for (i, text) in KNOWN.iter().enumerate() {
-            assert_eq!(
-                store.name(text),
-                Name(i as u32),
-                "two known names have one text"
-            );
-        }
-        store
+        Store::default()
     }
 
     fn indexes(&self) -> MutexGuard<'_, Indexes> {
         self.indexes.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub fn name(&self, text: &str) -> Name {
-        let mut indexes = self.indexes();
-        if let Some(&name) = indexes.names.get(text) {
-            return name;
-        }
-        let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
-        self.names.put(name.0, text.into());
-        indexes.names.insert(text.into(), name);
-        name
-    }
-
-    pub fn text(&self, name: Name) -> &str {
-        self.names.get(name.0)
     }
 
     pub fn shape(&self, id: ShapeId) -> &Shape {
@@ -179,8 +112,8 @@ impl Store {
     }
 
     fn add(&self, indexes: &mut Indexes, shape: Shape) -> ShapeId {
-        let id = ShapeId(indexes.shape_count);
-        indexes.shape_count = id.0.checked_add(1).expect("2^32 shapes");
+        let id = ShapeId(indexes.count);
+        indexes.count = id.0.checked_add(1).expect("2^32 shapes");
         self.shapes.put(id.0, shape);
         id
     }
@@ -211,34 +144,5 @@ impl Store {
                 .collect()
         });
         index.get(&name).copied()
-    }
-
-    /// Numbers `count` property sites, which a thread's caches are indexed by.
-    pub fn sites(&self, count: u32) -> u32 {
-        let mut indexes = self.indexes();
-        let first = indexes.sites;
-        indexes.sites = first.checked_add(count).expect("2^32 property sites");
-        first
-    }
-
-    pub fn site_count(&self) -> usize {
-        self.indexes().sites as usize
-    }
-
-    /// Reserves `count` numbers for the functions of one source.
-    pub fn code_numbers(&self, count: u32) -> u32 {
-        let mut indexes = self.indexes();
-        let first = indexes.codes;
-        indexes.codes = first.checked_add(count).expect("2^32 functions");
-        first
-    }
-
-    pub fn put_code(&self, id: u32, code: Code) {
-        self.codes.put(id, code);
-    }
-
-    #[inline]
-    pub fn code(&self, id: u32) -> &Code {
-        self.codes.get(id)
     }
 }

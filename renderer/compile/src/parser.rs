@@ -3,9 +3,9 @@
 //! goals. It also finds which binding each identifier names (§9.1.2.1 GetIdentifierReference, answered before the code
 //! runs), and which bindings a function inside their scope uses.
 
-use crate::code::{Compare, Math};
 use crate::lexer::{Lexer, SyntaxError, Token, mark};
-use crate::store::{Name, Store};
+use renderer_content::code::{Compare, Math};
+use renderer_content::store::{Name, Store};
 use std::collections::{HashMap, HashSet};
 
 /// The number of a node. Node 0 is `Node::Nothing`.

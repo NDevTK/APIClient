@@ -1,12 +1,12 @@
 //! The interpreter. It keeps nothing between two instructions but the frame: a rest writes where the function goes on
 //! into it, and any world of the instance can be run from there, by any thread.
 
-use crate::code::{Code, Compare, Math, Op, Reg, cell};
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
 use crate::operate::{self, Kind};
 use crate::store::{ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE};
 use crate::unknown::{self, Path, Question, as_unknown, ask};
 use renderer_base::Work;
+use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
 use std::cmp::Ordering;
 

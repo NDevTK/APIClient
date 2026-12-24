@@ -1,0 +1,14 @@
+# From the text of a script to its code: lexer, parser and compiler, one machine that rests at the quantum.
+[package]
+name = "renderer-compile"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true
+renderer-content.workspace = true
+renderer-heap.workspace = true

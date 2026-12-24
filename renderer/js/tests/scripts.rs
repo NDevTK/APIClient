@@ -3,11 +3,12 @@
 //! turn. Every expected line is what the C engine prints, but for the wording of an error, which is V8's.
 
 use renderer_base::Work;
+use renderer_compile::compiler;
 use renderer_heap::World;
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
 use renderer_js::unknown::Path;
-use renderer_js::{compiler, finish, heap};
+use renderer_js::{finish, heap};
 
 fn begin(store: &Store, source: &str) -> (World, u32) {
     let code = compiler::compile(store, source).expect("a script that is read");

@@ -10,4 +10,8 @@ workspace = true
 
 [dependencies]
 renderer-base.workspace = true
+renderer-content.workspace = true
 renderer-heap.workspace = true
+
+[dev-dependencies]
+renderer-compile.workspace = true

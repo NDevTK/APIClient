@@ -15,11 +15,12 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
 | `unicode` | Unicode's properties and case mappings, as ECMAScript names them | nothing |
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
-| `js` | objects, shapes, unknowns, the interpreter; for now also the store, lexer, parser and compiler | `base`, `heap` |
+| `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
+| `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
+| `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap` |
 | `regexp` | a pattern's syntax and early errors, resumable; the program and the matcher follow | `base`, `unicode` |
 
-To come: `content` (the store of names and code, with `code.rs`), `compile` (lexer, parser, compiler), `string_domain`,
-`html`, `dom`. A crate of its own for each part that can be tested alone.
+To come: `string_domain`, `html`, `dom`. A crate of its own for each part that can be tested alone.
 
 ## The shared pieces
 
@@ -35,7 +36,7 @@ To come: `content` (the store of names and code, with `code.rs`), `compile` (lex
 
 ## The bytecode, not fixed yet
 
-One instruction is eight bytes and one unit of work (`js/src/code.rs`). It names cells of the frame by a byte, so a frame has
+One instruction is eight bytes and one unit of work (`content/src/code.rs`). It names cells of the frame by a byte, so a frame has
 at most 256; what does not fit lives in an environment.
 
 | Cell | Holds |

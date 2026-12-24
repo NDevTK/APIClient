@@ -2,10 +2,10 @@
 //! goals. Every binding has a cell of the frame, unless a function inside its scope uses it: then it has one of an
 //! environment, which the scope's entry makes.
 
-use crate::code::{Code, Compare, Handler, Literal, Math, Op, Reg, Site, cell};
 use crate::lexer::SyntaxError;
 use crate::parser::{At, Declared, List, Logical, Node, Parser, Script, UNBOUND, Unary};
-use crate::store::{Name, Store};
+use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Reg, Site, cell};
+use renderer_content::store::{Name, Store};
 use renderer_heap::{FRAME, Value};
 
 /// A place in the code whose number is known once it is reached.

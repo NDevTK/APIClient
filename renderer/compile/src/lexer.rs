@@ -1,6 +1,6 @@
 //! ECMAScript §12 Lexical Grammar over UTF-8 source text.
 
-use crate::store::{Name, Store};
+use renderer_content::store::{Name, Store};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Token {

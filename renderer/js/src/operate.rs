@@ -2,10 +2,10 @@
 //! conversions they use, on values that are known. An operation matches the kind of its value here, and the match does
 //! not compile without the unknown.
 
-use crate::code::{Compare, Math};
 use crate::object::{Object, tag};
 use crate::store::Name;
 use crate::unknown::Unknown;
+use renderer_content::code::{Compare, Math};
 use renderer_heap::{Mem, Ref, Value};
 use std::cmp::Ordering;
 
