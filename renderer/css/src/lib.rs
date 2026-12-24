@@ -3,16 +3,28 @@
 #![forbid(unsafe_code)]
 
 pub mod an_plus_b;
+pub mod calc;
+pub mod color;
+pub mod declaration;
+pub mod easing;
+pub mod grammar;
+pub mod keywords;
 pub mod matching;
 pub mod memo;
+pub mod numeric;
 pub mod parser;
-pub mod property_names;
+pub mod properties;
 pub mod pseudo;
+pub mod reader;
 pub mod rules;
 pub mod selector;
 pub mod selector_parser;
 pub mod serialize;
 pub mod sheet;
+pub mod svg_path;
 pub mod token;
 pub mod tokenizer;
+pub mod types;
 pub mod unit;
+pub mod value;
+pub mod value_text;

@@ -23,6 +23,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | fontconfig | 2.15.0 | `host/fonts/src/{face,font_list,languages,matching,pattern,rules,settings,sfnt,text}.rs`, from `src/{fccfg,fcdefault,fcdir,fcfreetype,fclang,fclist,fcmatch,fcname,fcstr,fcweight,fcxml}.c`; `host/fonts/src/orthographies.txt`, made from `fc-lang/*.orth` | fontconfig's, below |
 | Chromium `url/third_party/mozilla` | 159.0.8154.112 | `host/net_stack/src/url/third_party/mozilla` | BSD-3-Clause; `url_parse` MPL-1.1 / GPL-2.0-or-later / LGPL-2.1-or-later |
 | The Web IDL files of the web's standards, as W3C's `@webref/idl` extracts them | 3.81.3 | `renderer/idl/src/table.rs`, which `renderer/idl/idl.mjs` writes from them | WHATWG's: BSD-3-Clause for code; W3C's: the W3C Software and Document License, both under the texts below |
+| The definitions of properties of the CSS Working Group's and other W3C groups' drafts, as W3C's `@webref/css` extracts them | 8.8.4 | `renderer/css/src/properties.rs` and `renderer/css/src/types.rs`, whose syntaxes begin from theirs | the W3C Software and Document License, whose text is below |
 | css-parsing-tests (Simon Sapin) | 203ce36bffd617db7f118c551e32794561fb273d | `renderer/css/tests/css-parsing-tests` | CC0-1.0, its `LICENSE` beside it |
 | web-platform-tests, as Chromium vendors it | 159.0.8154.112 | `host/net_stack/src/url/testdata/urltestdata.json` | BSD-3-Clause |
 | quiche | ac027f3065b8dcdf268386040785a5dc759f79a9 | `host/net_stack/src/quiche` | BSD-3-Clause |

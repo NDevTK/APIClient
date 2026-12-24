@@ -6,7 +6,7 @@
 //! as: no rule is refused for its values, and none of a condition that does not hold is left out.
 
 use crate::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
-use crate::property_names::is_property;
+use crate::properties::Property;
 use crate::selector::{ListId, Namespaces, Selectors, Simple};
 use crate::selector_parser::{Reading, Relative, SelectorParser};
 use crate::token::{Kind, Source, Token, flag};
@@ -442,7 +442,7 @@ impl<U: Unit> Grammar<U> for Making<'_> {
                 .for_each(|unit| *unit = crate::unit::lower(*unit));
         }
         let name = renderer_base::Text::from_units(&name);
-        if styles && !custom && !is_property(&name.to_string()) {
+        if styles && !custom && Property::of(&name.to_string()).is_none() {
             return Poll::Ready(false);
         }
         // Of what holds rules only a style rule and a page have declarations of their own, and those behind a rule are a rule.
