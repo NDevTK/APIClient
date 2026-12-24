@@ -192,8 +192,12 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
 /// `left` and `right` as one text: ECMAScript §6.1.4 "string-concatenation".
 pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
     let ((a, some), (b, other)) = (head(store, mem, left), head(store, mem, right));
-    if a == 0 || b == 0 {
-        return if a == 0 { right } else { left };
+    // An empty part stays: it says where the units would be that another text of its source has.
+    if a == 0 && some & PARTS == 0 {
+        return right;
+    }
+    if b == 0 && other & PARTS == 0 {
+        return left;
     }
     let marks = some | other;
     let len = a
@@ -220,7 +224,7 @@ pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Valu
     if len == all {
         return v;
     }
-    if len == 0 {
+    if len == 0 && marks & PARTS == 0 {
         return Value::name(Name::EMPTY.0);
     }
     if len <= SHORT && marks & PARTS == 0 {
@@ -392,6 +396,9 @@ pub fn same_rows(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
 /// Reads the units from `start` on into `into`, at most `PIECE` of them. A short text is built of few pieces, since a
 /// join of short ones is a row, and one of a long text's pieces is found from its flat form: `lay_flat` comes first.
 pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
+    if into.is_empty() {
+        return;
+    }
     let mut whole = Piece {
         of: v,
         start,
@@ -422,7 +429,46 @@ fn read_pieces(store: &Store, mem: &Mem, whole: Piece, into: &mut [u16]) {
     }
 }
 
-/// Where the units from `start` on, `len` of them, came from an unknown, in order; every other unit is known.
+/// The pieces of `piece`, a piece of `left` with `right` behind it, that may hold a run, each with where it begins: as in
+/// [`halves`], and an empty part that stands in it or at its end. An empty piece where the two meet lies in the one that
+/// has a part.
+fn with_runs(
+    store: &Store,
+    mem: &Mem,
+    piece: Piece,
+    (left, right): (Value, Value),
+) -> [Option<(Piece, u32)>; 2] {
+    let Piece { start, len, .. } = piece;
+    let end = start + len;
+    let ((first, some), (second, other)) = (head(store, mem, left), head(store, mem, right));
+    let (some, other) = (some & PARTS != 0, other & PARTS != 0);
+    let (in_left, in_right) = if len == 0 {
+        let in_left = start < first || start == first && some;
+        (in_left, !in_left)
+    } else {
+        (
+            start < first || start == 0 && first == 0,
+            end > first || end == first && second == 0,
+        )
+    };
+    let one = Piece {
+        of: left,
+        start,
+        len: end.min(first).saturating_sub(start),
+    };
+    let two = Piece {
+        of: right,
+        start: start.saturating_sub(first),
+        len: len - one.len,
+    };
+    [
+        (in_left && some).then_some((one, 0)),
+        (in_right && other).then_some((two, one.len)),
+    ]
+}
+
+/// Where the units from `start` on, `len` of them, came from an unknown, in order; every other unit is known. A run without
+/// units says where some would be that another text of the unknown has.
 ///
 /// Residual: the walk is one step, however many pieces the text has. The solver's own work on a path rests like any
 /// other once it has a driver; until then a text of a million joins with a part in it is walked in one go.
@@ -438,15 +484,12 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
             let pieces = pieces
                 .as_handle::<{ tag::STATE }, Pieces>()
                 .expect("a join with a part keeps its pieces");
-            let (one, two) = halves(
-                store,
-                mem,
-                piece,
-                mem.get(pieces).left,
-                mem.get(pieces).right,
-            );
-            left.extend(two.map(|two| (two, at + one.len)));
-            left.push((one, at));
+            let both = (mem.get(pieces).left, mem.get(pieces).right);
+            let halves = with_runs(store, mem, piece, both).into_iter().rev();
+            left.extend(halves.flatten().map(|(half, by)| (half, at + by)));
+        } else if let Form::Join(one, two) = form(mem, piece.of) {
+            let halves = with_runs(store, mem, piece, (one, two)).into_iter().rev();
+            left.extend(halves.flatten().map(|(half, by)| (half, at + by)));
         } else if let Form::Part(r) = form(mem, piece.of) {
             let part = mem.get(r);
             let made = part.made != 0;
@@ -464,8 +507,7 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
                 from_len,
                 made,
             });
-        } else if let Some((one, two)) = piece.apart(store, mem) {
-            left.extend(two.map(|two| (two, at + one.len)));
+        } else if let Some((one, _)) = piece.apart(store, mem) {
             left.push((one, at));
         }
     }

@@ -32,8 +32,12 @@ pub enum Rest {
     Fork {
         code: u32,
         at: u32,
+        question: Question,
         likely: Option<bool>,
     },
+    /// The path reads `source`, for a driver that asked for it with [`Interpreter::asks_sources`]. The read goes on with
+    /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place.
+    Source { source: Name, example: Value },
 }
 
 /// Why an instruction did nothing yet, so that it runs again.
@@ -96,6 +100,8 @@ pub struct Interpreter<'s> {
     roots: [ShapeId; 4],
     /// What `print` was given.
     pub printed: Vec<String>,
+    /// Whether a run rests at each read of a source.
+    pub asks_sources: bool,
 }
 
 /// What a native function comes to: its result, or a machine that finds it.
@@ -124,23 +130,10 @@ const NATIVES: &[(Home, Name, Native)] = &[
         Answer::Now(Value::UNDEFINED)
     }),
     // `unknown(source, example)`: what a page would read from outside, for a script that has no page.
-    (
-        Home::Global,
-        Name::UNKNOWN,
-        |interpreter, mem, arguments| {
-            let source = arguments
-                .get(1)
-                .and_then(|v| v.as_name())
-                .expect("a source is named by a text");
-            let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
-            Answer::Now(unknown::from_outside(
-                interpreter.store,
-                mem,
-                Name(source),
-                example,
-            ))
-        },
-    ),
+    (Home::Global, Name::UNKNOWN, |_, _, arguments| {
+        let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
+        Answer::Run(Machine::ReadSource, [arguments[1], example, Value::HOLE])
+    }),
     // ECMAScript §22.1.3.3 String.prototype.charCodeAt ( pos ).
     (
         Home::StringPrototype,
@@ -210,6 +203,7 @@ impl<'s> Interpreter<'s> {
             seen: Vec::new(),
             roots: [ordinary, function, array, prototype],
             printed: Vec::new(),
+            asks_sources: false,
         }
     }
 
@@ -575,6 +569,9 @@ impl<'s> Interpreter<'s> {
                 Next::More => {}
                 Next::Return(value) => break value,
                 Next::Call(machine, operands) => return Leave::Call(machine, operands),
+                Next::Source { source, example } => {
+                    return Leave::Rest(Rest::Source { source, example });
+                }
             }
         };
         stack.pop(mem);
@@ -778,8 +775,8 @@ impl<'s> Interpreter<'s> {
                     at!(to) = compared(store, mem, compare, a, b);
                 }
                 Op::Not { to, a } => {
-                    at!(to) = unknown::operate(mem, [at!(a)], |_, [a]| {
-                        Value::boolean(!operate::truthy(a))
+                    at!(to) = unknown::operate(mem, [at!(a)], |mem, [a]| {
+                        Value::boolean(!operate::truthy(store, mem, a))
                     });
                 }
                 Op::Negate { to, a } => {
@@ -1281,6 +1278,7 @@ impl<'s> Interpreter<'s> {
             Leave::Rest(Rest::Fork {
                 code: running(mem, frame),
                 at: pc as u32,
+                question,
                 likely: question.likely(store, mem),
             })
         });
@@ -1427,6 +1425,7 @@ impl<'s> Interpreter<'s> {
             };
             match machine.step(&mut step) {
                 Next::More => {}
+                Next::Source { .. } => unreachable!("an example's function reads no source"),
                 Next::Call(machine, operands) => {
                     frames.push((machine, machine::frame(machine, &operands)))
                 }
@@ -1507,9 +1506,14 @@ impl<'s> Interpreter<'s> {
 /// The operator on values that are not both the numbers its fast form takes.
 #[inline(never)]
 fn apply(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value {
-    unknown::operate(mem, [a, b], |mem, [a, b]| {
+    let v = unknown::operate(mem, [a, b], |mem, [a, b]| {
         operate::math(store, mem, math, a, b)
-    })
+    });
+    if math == Math::Add {
+        // An operand whose text comes from outside makes this a join.
+        unknown::joined(mem, v, a, b);
+    }
+    v
 }
 
 /// What a question came to: an answer, or something to be done first.

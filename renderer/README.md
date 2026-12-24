@@ -33,6 +33,7 @@ To come: `html`, `dom`. A crate of its own for each part that can be tested alon
 - **Where a text came from.** For any range of its units a text of the page's gives runs: a place here and a length, the unknown,
   the place and the length in that unknown's text, and whether the units were made anew from those (decoded, case-mapped). Never
   which operation did it. Joining and cutting move runs and look at no unit; a text no unknown has a part in carries nothing.
+  A run may have no units: another text of the unknown would have some there.
 - **The store.** What a content names is written once and found by what it is. Its numbers depend on what other worlds stored
   first, so a number decides no order and no result that a path can see, and a park for another session writes what it names.
 - **State of a path** is records and nothing else. Declare one with `record!`, make it with `mem.make`, read it with `mem.get`,

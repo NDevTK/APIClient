@@ -5,11 +5,12 @@
 
 use crate::interpret::Interpreter;
 use crate::object::tag;
-use crate::store::Store;
+use crate::store::{Name, Store};
 use crate::text::{self, Laying, PIECE};
+use crate::unknown;
 use renderer_base::Work;
 use renderer_content::code::{Compare, Reg};
-use renderer_heap::{FRAME, Mem, Value};
+use renderer_heap::{FRAME, Mem, Stack, Value};
 use std::cmp::Ordering;
 
 /// The cells of a machine's frame that all machines have; the operands follow.
@@ -31,6 +32,11 @@ pub enum Next {
     Return(Value),
     /// Runs a machine on these operands, whose result this one finds in `RESULT`.
     Call(Machine, [Value; 3]),
+    /// Rests, so that the driver can say what the source holds.
+    Source {
+        source: Name,
+        example: Value,
+    },
 }
 
 /// A step's hands: the world's records, the machine's frame and the work it has left.
@@ -50,6 +56,8 @@ pub enum Machine {
     CompareTexts,
     /// The unit of a text at an index, as `Unit` in the third cell says.
     UnitAt,
+    /// Reads the source named in the first cell, whose example the second holds.
+    ReadSource,
 }
 
 /// The form in which a unit is asked for.
@@ -63,10 +71,11 @@ pub enum Unit {
 }
 
 type Run = fn(&mut Step<'_, '_>) -> Next;
-const MACHINES: [(Machine, Run); 3] = [
+const MACHINES: [(Machine, Run); 4] = [
     (Machine::LayFlat, lay_flat),
     (Machine::CompareTexts, compare_texts),
     (Machine::UnitAt, unit_at),
+    (Machine::ReadSource, read_source),
 ];
 
 impl Machine {
@@ -190,6 +199,39 @@ fn compare_texts(step: &mut Step<'_, '_>) -> Next {
     };
     let how = step.frame[HOW].as_int().expect("a comparison's number");
     Next::Return(Value::boolean(holds(how, order)))
+}
+
+/// What comes from outside of the page. A driver that asked for it is asked first, and keeps the world as it stands then: the
+/// same read goes on from there with another example.
+fn read_source(step: &mut Step<'_, '_>) -> Next {
+    let source = step.frame[A]
+        .as_name()
+        .expect("a source is named by a text");
+    let source = Name(source);
+    if stage(step) == 0 && step.interpreter.asks_sources {
+        enter(step, 1);
+        return Next::Source {
+            source,
+            example: step.frame[B],
+        };
+    }
+    Next::Return(unknown::from_outside(
+        step.interpreter.store,
+        step.mem,
+        source,
+        step.frame[B],
+    ))
+}
+
+/// Gives the read of a source that rests on top of the stack another example.
+pub fn give(stack: &mut Stack, example: Value) {
+    let frame = stack.frame();
+    assert_eq!(
+        frame[cell::MACHINE as usize],
+        Value::int(Machine::ReadSource as i32),
+        "an example is given to a read of a source that rests"
+    );
+    frame[B] = example;
 }
 
 fn unit_at(step: &mut Step<'_, '_>) -> Next {

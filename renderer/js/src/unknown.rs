@@ -15,7 +15,10 @@ record! {
     pub struct Unknown = 5 {
         /// Whether the path has settled that it is falsy (1) or truthy (2); 0 while it has not.
         truth: u16,
-        gap: u32,
+        /// Whether it is its source's text, or joined of known texts and such, whatever that text is. Any other unknown may
+        /// have been made another way from another text: a cut, say, that took all there was.
+        whole: u16,
+        gap: u16,
         /// The value a question has settled it to be, or a hole.
         settled: Value,
         /// A value it may have, or a hole where none is computed.
@@ -57,7 +60,7 @@ record! {
 }
 
 /// A question an instruction asks of a value.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Question {
     /// Is it truthy?
     Truth(Value),
@@ -69,7 +72,7 @@ pub enum Question {
 impl Question {
     fn of_known(self, store: &Store, mem: &Mem) -> bool {
         match self {
-            Question::Truth(v) => operate::truthy(v),
+            Question::Truth(v) => operate::truthy(store, mem, v),
             Question::Nullish(v) => v == Value::UNDEFINED || v == Value::NULL,
             Question::Compare(compare, a, b) => operate::compare(store, mem, compare, a, b),
         }
@@ -116,7 +119,9 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
     if text::is_text(example) {
         // Whatever is made of this text says so of each unit.
         let part = text::part(store, mem, r, example);
-        mem.edit(r).example = part;
+        let unknown = mem.edit(r);
+        unknown.example = part;
+        unknown.whole = 1;
     }
     Value::handle::<{ tag::UNKNOWN }, _>(r)
 }
@@ -151,6 +156,21 @@ pub fn operate<const N: usize>(
     unknown.first = first;
     unknown.second = second;
     Value::handle::<{ tag::UNKNOWN }, _>(r)
+}
+
+/// Whether a value is the same text, or the same but for its source's units, whatever its source holds.
+pub fn is_whole(mem: &Mem, v: Value) -> bool {
+    known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).whole != 0)
+}
+
+/// Says of `joined`, the text `a` with `b` behind it, that it is as whole as they are.
+pub fn joined(mem: &mut Mem, joined: Value, a: Value, b: Value) {
+    if is_whole(mem, a)
+        && is_whole(mem, b)
+        && let Some(r) = as_unknown(joined)
+    {
+        mem.edit(r).whole = 1;
+    }
 }
 
 /// The answer to `question` on this path, if its values or an earlier answer fix it, or the driver just gave one, which
