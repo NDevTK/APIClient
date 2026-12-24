@@ -1983,8 +1983,8 @@ static const IdlStepDecl XK_DECL = {
     0
 };
 
-/* §14.3.6 "The generateKey method". The key material comes from this realm's Crypto (crypto_random_bytes), the
-   one stream that getRandomValues draws from.
+/* §14.3.6 "The generateKey method". The key material comes from random_source.h, as
+   getRandomValues' bytes do.
 
    AES-GCM is the one registered algorithm. The asymmetric ones, which return a CryptoKeyPair, need bignum or
    curve arithmetic that the engine does not have. An unregistered name is a NotSupportedError. */

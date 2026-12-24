@@ -804,10 +804,8 @@ static const PlatformComponent PLATFORM[] = {
        so `crypto.subtle` is never another realm's object or missing. No document half: §3.7 gives every realm its
        own interface prototype, and `crypto` and `crypto.subtle` are `[SameObject]` per realm, so both install
        through core/realm.h.
-       It precedes `performance_entry` and `navigator` as a dependency, not a grouping: PERFORMANCE TIMELINE §2's
-       current navigation id and Web Locks §3.2.2's clientId (declared under `navigator`) are drawn at install
-       from this realm's §10.1 stream, so both installs read the per-realm value `crypto_install_realm` writes,
-       and core/realm.h runs per-realm installs in declaration order. Its own install needs
+       It precedes `performance_entry`, `navigator` and `session_history`, whose installs draw from the random
+       source this row derives the keys of (core/crypto/random_source.h asserts it). Its own install needs
        `worker_global_scope` above it, for `crypto`'s §3.7.3 placement. core/realm.h does not refuse an order in which an install reads a later-declared writer's value, so
        this position is the only thing that keeps the slot written before it is read. */
     { "crypto",              d_crypto,              NULL,        r_crypto },
