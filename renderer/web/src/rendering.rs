@@ -82,7 +82,10 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem) {
     }
     mem.edit(r).is_framed = 1;
     let shown = tasks::now(interpreter, mem);
-    let delay = ((shown / FRAME).floor() + 1.0) * FRAME - shown;
+    // One that runs at its time is at a whole number of frames but for what the numbers lose, and the next is a frame later.
+    let last = (shown / FRAME + 0.01).floor();
+    let delay = (last + 1.0) * FRAME - shown;
+    debug_assert!(delay > FRAME / 2.0, "frames stand apart");
     tasks::queue_later(interpreter, mem, web(interpreter.store).frame, [], delay);
 }
 

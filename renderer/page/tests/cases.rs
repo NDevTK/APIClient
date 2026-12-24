@@ -438,6 +438,11 @@ fn boxes_are_where_chrome_has_them() {
 }
 
 #[test]
+fn a_second_has_sixty_frames() {
+    check("frames");
+}
+
+#[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
 }
