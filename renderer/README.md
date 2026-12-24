@@ -8,6 +8,8 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
+    node renderer/html/tests/chrome.mjs <chrome> <out.dat> ...    # Chrome's trees of files and random markup, for `--example trees`
+    node renderer/html/bench/compare.mjs --objects <directory> <page.html>...    # the parser's mark, against Lexbor
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
 
@@ -22,8 +24,10 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `solver` | which worlds run next, and the texts that lead them where a page's questions ask | `base`, `heap`, `content`, `js`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
+| `dom` | nodes and attributes as records, changes to trees, and what a document remembers of them | `content`, `heap`, `js` |
+| `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
 
-To come: `html`, `dom`. A crate of its own for each part that can be tested alone.
+A crate of its own for each part that can be tested alone.
 
 ## The shared pieces
 
@@ -41,6 +45,12 @@ To come: `html`, `dom`. A crate of its own for each part that can be tested alon
 - **State of a path** is records and nothing else. Declare one with `record!`, make it with `mem.make`, read it with `mem.get`,
   write it with `mem.edit`. Handles are only good inside a step: whoever holds one over a rest puts it into a record that the
   world's anchor or a frame leads to, because a trace may run at any rest.
+
+- **Names of elements and attributes** are one number, the store's with the namespace in its top three bits (`dom::QName`), so a
+  name of the store stays below 2^29. The names HTML's rules ask for are known ones, and `html/src/kinds.rs` has what they have in
+  common in a table by number.
+- **A parser** (`html::Parser`) is a record. `Html::parse` goes on with it and says why it rests: its work is done, it wants more input,
+  a script is whole, or the tree is. `Parser::write` puts text at the insertion point while a script runs.
 
 ## The bytecode, not fixed yet
 

@@ -27,8 +27,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-dom"
+version = "0.0.0"
+dependencies = [
+ "renderer-content",
+ "renderer-heap",
+ "renderer-js",
+]
+
+[[package]]
 name = "renderer-heap"
 version = "0.0.0"
+
+[[package]]
+name = "renderer-html"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-js",
+]
 
 [[package]]
 name = "renderer-js"

@@ -186,8 +186,10 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
     let (r, leaf) = mem.make::<Leaf>(units.len().div_ceil(each));
     leaf.wide = u16::from(wide);
     leaf.len = units.len() as u32;
-    for (i, unit) in units.iter().enumerate() {
-        leaf.words[i / each] |= u64::from(*unit) << (i % each * bits);
+    for (word, units) in leaf.words.iter_mut().zip(units.chunks(each)) {
+        for unit in units.iter().rev() {
+            *word = *word << bits | u64::from(*unit);
+        }
     }
     handle(r)
 }
@@ -321,6 +323,16 @@ pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Valu
     };
     let (r, new) = mem.make::<Cut>(0);
     (new.marks, new.len, new.start, new.of) = (marks, len, start, of);
+    handle(r)
+}
+
+/// `len` units of the name `of` from `start` on, which lie inside it: `cut` for who has the units at hand. `wide` says that
+/// the name has units that do not fit a byte.
+#[inline]
+pub fn cut_name(mem: &mut Mem, of: Name, start: u32, len: u32, wide: bool) -> Value {
+    let (r, new) = mem.make::<Cut>(0);
+    new.marks = if wide { WIDE } else { 0 };
+    (new.len, new.start, new.of) = (len, start, Value::name(of.0));
     handle(r)
 }
 
