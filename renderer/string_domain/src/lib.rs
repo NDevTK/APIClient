@@ -21,5 +21,5 @@ mod test;
 pub use alphabet::Alphabet;
 pub use number::Interval;
 pub use search::{Answer, Question, Search};
-pub use stage::{Cut, Stage, is_counted};
+pub use stage::{Cut, Stage};
 pub use test::{Place, Test};

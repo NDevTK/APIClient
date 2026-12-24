@@ -225,16 +225,21 @@ pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) ->
     if marks & PARTS == 0 {
         return cut(store, mem, v, start, len);
     }
-    // A cut of a cut is one of the whole, where that can say its places.
-    let (of, first, places) = match form(mem, v) {
+    // A cut of a cut takes its units from the whole, and is said to be cut from that too where four numbers can say so.
+    let (of, first, window) = match form(mem, v) {
         Form::Cut { of, start: first } => {
             let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
-            let window = mem.get(r).window.some().map(|r| mem.get(r).places());
-            (of, first, window.and_then(|outer| outer.then(places)))
+            let outer = mem.get(r).window.some().map(|r| mem.get(r));
+            (
+                of,
+                first,
+                outer.and_then(|outer| Some((outer.from, outer.places().then(places)?))),
+            )
         }
-        _ => (v, 0, Some(places)),
+        _ => (v, 0, None),
     };
-    let window = places.map_or(Ref::NONE, |places| Window::make(mem, places));
+    let (from, places) = window.unwrap_or((v, places));
+    let window = Window::make(mem, from, places);
     let (r, new) = mem.make::<Cut>(0);
     (new.marks, new.len, new.start, new.of) = (marks, len, first + start, of);
     new.window = window;
@@ -633,15 +638,16 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
         Form::Cut { of, start } => {
             let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
             let cut = mem.get(r);
-            let places = cut.window.some().map(|r| mem.get(r).places());
+            if let Some(window) = cut.window.some().map(|r| mem.get(r)) {
+                return Made::Cut(window.from, window.places());
+            }
             // Where nobody said how it was counted, from the start, and to the end if that is where it ends.
             let to = if start + cut.len == len(store, mem, of) {
                 Bound::End(0)
             } else {
                 Bound::Start(start + cut.len)
             };
-            let counted = Places::between(Bound::Start(start), to);
-            Made::Cut(of, places.unwrap_or(counted))
+            Made::Cut(of, Places::between(Bound::Start(start), to))
         }
     }
 }

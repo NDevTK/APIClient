@@ -27,7 +27,7 @@ pub enum Answer {
 pub struct Question {
     pub test: Test,
     pub yes: bool,
-    /// What lies between the text sought and the string the question was about, from the text on. [`crate::is_counted`] holds of it.
+    /// What lies between the text sought and the string the question was about, from the text on.
     pub stages: Vec<Stage>,
 }
 
@@ -95,11 +95,12 @@ impl Runner {
                     Stage::Cut(cut) => {
                         let at = &mut state[size + i];
                         inside = cut.has(*at, left);
-                        *at = (*at + 1).min(cut.most());
                         if !inside {
+                            *at = (*at + 1).min(cut.most());
                             break;
                         }
-                        left = left.map(|left| left - cut.drop);
+                        left = cut.left(*at, left);
+                        *at = (*at + 1).min(cut.most());
                     }
                 }
             }
@@ -161,10 +162,12 @@ impl Runner {
         let mut lengths = vec![length];
         for stage in &self.stages {
             let length = lengths[lengths.len() - 1];
-            lengths.push(length.map(|length| match stage {
-                Stage::Around(before, after) => length + (before.len() + after.len()) as u32,
+            lengths.push(match stage {
+                Stage::Around(before, after) => {
+                    length.map(|length| length + (before.len() + after.len()) as u32)
+                }
                 Stage::Cut(cut) => cut.length(length),
-            }));
+            });
         }
         // The text around the outermost comes first.
         for i in (0..self.stages.len()).rev() {

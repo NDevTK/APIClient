@@ -5,7 +5,7 @@ use crate::way::Source;
 use renderer_base::Text;
 use renderer_js::origin::{ALL, Places};
 use renderer_js::store::Name;
-use renderer_string_domain::{Cut, Question, Stage, is_counted};
+use renderer_string_domain::{Cut, Question, Stage};
 
 /// Some units of what a source holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -68,12 +68,17 @@ impl Plan {
             return Vec::new();
         };
         let mut parts = vec![sought.run];
-        for fact in source.facts.iter().filter(|fact| fact.given) {
-            let sought = Sought::of(fact, name, whole, &source.held, of);
-            parts.extend(sought.map(|sought| sought.run).filter(|run| {
-                let mut others = parts.iter();
-                others.all(|part| part.is_apart(*run))
-            }));
+        let last = sought.exact;
+        let mut all = true;
+        for fact in source.facts.iter() {
+            // One that says nothing the domain asks leaves more texts, never fewer.
+            let Some(sought) = Sought::of(fact, name, whole, &source.held, of) else {
+                continue;
+            };
+            all &= sought.exact;
+            if fact.given && parts.iter().all(|part| part.is_apart(sought.run)) {
+                parts.push(sought.run);
+            }
         }
         parts.sort_by_key(|part| part.from);
         let plan = |kind, left, proves| Plan {
@@ -82,14 +87,12 @@ impl Plan {
             left,
             proves,
         };
-        let is_exact = |fact: &Fact| is_exact(fact, name);
-        let all = source.facts.iter().all(|fact| is_exact(fact));
         let mut plans = Vec::new();
         if parts != [whole] {
             plans.push(plan(Kind::Parts, parts, false));
         }
         plans.push(plan(Kind::Whole, vec![whole], all));
-        if !all && is_exact(last) {
+        if !all && last {
             plans.push(plan(Kind::Exact, vec![whole], true));
         }
         plans
@@ -101,12 +104,12 @@ impl Plan {
         let source = source(of, self.source);
         let mut questions = Vec::new();
         for fact in source.facts.iter() {
-            if self.kind == Kind::Exact && !is_exact(fact, self.source) {
-                continue;
-            }
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
+            if self.kind == Kind::Exact && !sought.exact {
+                continue;
+            }
             // What the text does not have yet of a part that is found later is not asked.
             let later = self.left.iter().rev().skip(1);
             if fact.given
@@ -146,14 +149,11 @@ fn source(of: &[Source], name: Name) -> &Source {
     source.expect("a text says it came from a source the path has read")
 }
 
-/// Whether the fact asks the same of every text the source may hold, whatever other sources do.
-fn is_exact(fact: &Fact, of: Name) -> bool {
-    fact.exact && fact.sources().all(|source| source == of)
-}
-
 /// How the text of a fact comes from the units that are sought.
 struct Sought {
     stages: Vec<Stage>,
+    /// Whether the fact is about these stages of every text the source may hold, whatever other sources do.
+    exact: bool,
     /// How long it is as the sources stand, and which units of the source it has there, from the unit numbered `at` on.
     length: u32,
     at: u32,
@@ -183,6 +183,7 @@ impl Sought {
                     };
                     let mut sought = Sought {
                         stages: Vec::new(),
+                        exact: fact.exact && fact.sources().all(|source| source == name),
                         length,
                         at: 0,
                         run: Part {
@@ -224,7 +225,7 @@ impl Sought {
             made.push(next);
         }
         match made.pop() {
-            Some(Made::Sought(sought)) if is_counted(&sought.stages) => Some(sought),
+            Some(Made::Sought(sought)) => Some(sought),
             _ => None,
         }
     }

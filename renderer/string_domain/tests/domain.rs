@@ -4,7 +4,7 @@
 use renderer_base::{Text, Work};
 use renderer_regexp::{Compiler, Match, Outcome, Program, Step};
 use renderer_string_domain::{
-    Alphabet, Answer, Cut, Interval, Place, Question, Search, Stage, Test, is_counted,
+    Alphabet, Answer, Cut, Interval, Place, Question, Search, Stage, Test,
 };
 use std::sync::Arc;
 
@@ -797,7 +797,6 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
                     stages,
                 }
             })
-            .filter(|question| is_counted(&question.stages))
             .collect();
         let has = |text: &str| {
             questions.iter().all(|question| {

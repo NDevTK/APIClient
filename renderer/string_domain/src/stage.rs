@@ -29,7 +29,13 @@ impl Cut {
         self.last.is_some() || self.drop > 0
     }
 
-    pub(crate) fn length(&self, of: u32) -> u32 {
+    /// How long the part of a text is that is so long; `None` for longer than any stage asks.
+    pub(crate) fn length(&self, of: Option<u32>) -> Option<u32> {
+        let Some(of) = of else {
+            // It ends where it is counted from the start, and nothing of that is among the last units.
+            let first = self.first?;
+            return Some(self.last.map_or(first.saturating_sub(self.skip), |_| 0));
+        };
         let begin = self
             .skip
             .max(self.last.map_or(0, |last| of.saturating_sub(last)));
@@ -37,7 +43,17 @@ impl Cut {
             .first
             .unwrap_or(u32::MAX)
             .min(of.saturating_sub(self.drop));
-        end.saturating_sub(begin)
+        Some(end.saturating_sub(begin))
+    }
+
+    /// How many units are left of the part, from one on that is inside and has `count` before it, itself included.
+    pub(crate) fn left(&self, count: u32, left: Option<u32>) -> Option<u32> {
+        let by_end = left.map(|left| left - self.drop);
+        let by_start = self.first.map(|first| first - count);
+        match (by_end, by_start) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (left, None) | (None, left) => left,
+        }
     }
 
     /// Whether a unit is inside that has `count` before it and with which `left` are left; `None` for more than any place asks.
@@ -59,31 +75,21 @@ impl Cut {
 /// How many units have to be left at least, for every stage to take them for more than it asks. `None` where no stage counts
 /// from an end.
 ///
-/// A cut that counts from the end knows it only where no earlier one ends at a place counted from the start.
+/// So many are more than each count from an end that a cut asks, and more than the units up to the end that an earlier cut has
+/// at a place counted from the start: that place is then the end, whatever else the text holds.
 pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
-    let (mut reach, mut cut, mut known) = (None, 0_u32, true);
-    for stage in stages {
-        let Stage::Cut(stage) = stage else { continue };
-        if stage.asks_end() {
-            assert!(
-                known,
-                "a cut counted from an end that is not known: see is_counted"
-            );
-            let asks = stage.last.unwrap_or(0).max(stage.drop);
-            reach = reach.max(Some(cut.saturating_add(asks)));
-        }
-        cut = cut.saturating_add(stage.skip).saturating_add(stage.drop);
-        known &= stage.first.is_none();
-    }
-    reach
-}
-
-/// Whether a search can count these stages: none counts from the end of a text that an earlier one ends by its start.
-pub fn is_counted(stages: &[Stage]) -> bool {
-    let mut cuts = stages.iter().filter_map(|stage| match stage {
+    let cuts = stages.iter().filter_map(|stage| match stage {
         Stage::Cut(cut) => Some(cut),
         Stage::Around(..) => None,
     });
-    cuts.by_ref().find(|cut| cut.first.is_some());
-    !cuts.any(Cut::asks_end)
+    let cuts: Vec<&Cut> = cuts.collect();
+    let last = cuts.iter().rposition(|cut| cut.asks_end())?;
+    let (mut reach, mut before) = (0, 0_u32);
+    for cut in &cuts[..=last] {
+        let asks = cut.last.unwrap_or(0).max(cut.drop);
+        let asks = asks.saturating_add(cut.first.unwrap_or(0));
+        reach = reach.max(before.saturating_add(asks));
+        before = before.saturating_add(cut.skip).saturating_add(cut.drop);
+    }
+    Some(reach)
 }

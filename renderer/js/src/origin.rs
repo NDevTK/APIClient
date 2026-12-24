@@ -8,7 +8,7 @@ use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value, record};
 
 record! {
-    /// The units of a text that lie inside each of these places, whatever its length.
+    /// How a text was cut from another: the units that lie inside each of these places, whatever its length.
     pub struct Window = 41 {
         gap: u16,
         /// Not the first units, so many.
@@ -20,6 +20,8 @@ record! {
         /// Not the last units, so many.
         pub drop: u32,
         gap2: u32,
+        /// The text it was cut from.
+        pub from: Value,
     }
 }
 
@@ -96,10 +98,11 @@ impl Window {
         }
     }
 
-    pub fn make(mem: &mut Mem, places: Places) -> Ref<Window> {
+    pub fn make(mem: &mut Mem, from: Value, places: Places) -> Ref<Window> {
         let (r, new) = mem.make::<Window>(0);
         (new.skip, new.last, new.first, new.drop) =
             (places.skip, places.last, places.first, places.drop);
+        new.from = from;
         r
     }
 }

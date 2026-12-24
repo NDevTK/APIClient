@@ -341,6 +341,8 @@ fn no_path_a_page_can_take_is_missing() {
                 "h.slice(1)",
                 "h.slice(-1)",
                 "h.slice(1, 3) + 'c'",
+                "h.slice(0, 3).slice(-1)",
+                "('b' + h.slice(1)).slice(0, 2)",
             ],
         );
         let (only, counts) = only_given(&source, &texts);
@@ -382,10 +384,22 @@ fn no_path_over_two_sources_is_missing() {
                 "k + 'b' + h",
                 "h.slice(1) + k",
                 "k.slice(0, 1)",
+                "(h + k).slice(1)",
             ],
         );
         given += only_given(&source, &pairs).0;
     }
     println!("{given} of {} pages", 100 * pairs.len());
-    assert!(given <= 121, "{given}");
+    assert!(given <= 104, "{given}");
+}
+
+/// The end of a cut is one place of a short text and another of a long one.
+#[test]
+fn the_end_of_a_cut_is_no_place_of_its_text() {
+    check(
+        "var h = unknown('h', 'a'), end = h.slice(0, 2).slice(-1);
+        if (end === 'a') { if (h === 'ba') print('two'); else print('one'); } else print('none');",
+        &[("", "none"), ("a", "one"), ("ba", "two")],
+        2,
+    );
 }
