@@ -3,10 +3,11 @@
 //! filling needs its right edge.
 
 use crate::curve::{
-    halves_of_cubic, halves_of_quadratic, turns_of_cubic, turns_of_quadratic, unit_roots,
+    cut_cubic, halves_of_cubic, halves_of_quadratic, turns_of_cubic, turns_of_quadratic, unit_roots,
 };
 use crate::matrix::NEARLY;
 use crate::path::{Piece, Point, Rect};
+use crate::root;
 
 pub struct Cut<'g> {
     pub to: Rect,
@@ -220,7 +221,11 @@ impl Cut<'_> {
             return;
         }
         if p[0].y < to.top {
-            let q = cubic_cut(p, to.top, |p| p.y);
+            let mut q = cubic_cut(p, to.top, |p| p.y);
+            // One that is large is cut too high up at first.
+            if q[3..6].iter().all(|p| p.y < to.top) {
+                q = cubic_cut([q[3], q[4], q[5], q[6]], to.top, |p| p.y);
+            }
             p = [
                 Point::new(q[3].x, to.top),
                 Point::new(q[4].x, q[4].y.max(to.top)),
@@ -279,24 +284,11 @@ fn root_of_quadratic([a, b, c]: [f32; 3], at: f32) -> Option<f32> {
     (count > 0).then_some(roots[0])
 }
 
-/// A cubic curve that does not turn along an axis, cut where it has the value there. Skia finds the place with the C library's
-/// cosine; here it is halved to until the numbers do not change.
+/// A cubic curve that does not turn along an axis, cut where it has the value there.
 fn cubic_cut(p: [Point; 4], at: f32, axis: fn(&Point) -> f32) -> [Point; 7] {
-    let [a, b, c, d] = p.map(|p| f64::from(axis(&p)));
-    let is_down = a > d;
-    let (mut from, mut to) = (0.0, 1.0);
-    let t = loop {
-        let t = (from + to) * 0.5;
-        if t <= from || t >= to {
-            break t;
-        }
-        let s = 1.0 - t;
-        let v = a * s * s * s + 3.0 * b * s * s * t + 3.0 * c * s * t * t + d * t * t * t;
-        if (v < f64::from(at)) != is_down {
-            from = t;
-        } else {
-            to = t;
-        }
-    };
-    halves_of_cubic(p, t)
+    let values = p.map(|p| axis(&p));
+    match root::of_curve(values, at) {
+        Some(t) => halves_of_cubic(p, t),
+        None => cut_cubic(p, root::near_curve(values, at)),
+    }
 }

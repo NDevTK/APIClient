@@ -1,7 +1,7 @@
 //! A scene as a line of text, which `chrome.mjs` draws on a canvas and this makes a list of. Its words:
 //!
 //! - `size w h`, first; the background is `back r g b a`, or nothing;
-//! - `map a b c d e f` as `setTransform` takes them, for all behind it;
+//! - `map a b c d e f` as `setTransform` takes them, for all behind it; under one without an inverse a canvas neither fills nor clips;
 //! - `clip` with a shape, which stays; `open` ends all clips;
 //! - `color r g b a` of 255 parts; `linear x0 y0 x1 y1`, `radial x y r`, `conic turn x y`, each with `n` and as many `at r g b a`;
 //! - `alpha a` for the gradients;
@@ -74,6 +74,7 @@ pub fn read(text: &str) -> (Area, List) {
     let mut words = Words(text.split_whitespace());
     let (mut area, mut list) = (Area::default(), List::default());
     let (mut transform, mut clip) = (None, None);
+    let mut is_flat = false;
     let mut alpha = 1.0;
     let mut paint = Paint::Color([0, 0, 0, 255]);
     while let Some(word) = words.0.next() {
@@ -97,6 +98,7 @@ pub fn read(text: &str) -> (Area, List) {
             }
             "map" => {
                 let [a, b, c, d, e, f] = words.numbers();
+                is_flat = f64::from(a) * f64::from(d) == f64::from(b) * f64::from(c);
                 list.transforms.push(Transform {
                     parent: None,
                     matrix: Matrix { a, b, c, d, e, f },
@@ -107,6 +109,9 @@ pub fn read(text: &str) -> (Area, List) {
             "clip" => {
                 let word = words.0.next().expect("a shape");
                 let shape = words.shape(word);
+                if is_flat {
+                    continue;
+                }
                 list.clips.push(Clip {
                     parent: clip,
                     transform,
@@ -139,6 +144,9 @@ pub fn read(text: &str) -> (Area, List) {
             }
             word => {
                 let shape = words.shape(word);
+                if is_flat {
+                    continue;
+                }
                 list.items.push(Item {
                     transform,
                     clip,

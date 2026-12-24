@@ -7,6 +7,7 @@ use crate::edge::{ACCURACY, Edge};
 use crate::fixed::{Fixed, MOST, ONE, ceil, ceil_int, floor, floor_int, mul, of_int};
 use crate::path::{Area, Path, Piece, Rect, Rule};
 use crate::rows::{Rows, Sink, Sum, Trapezoid, part_of, whole};
+use crate::sort::sort;
 
 /// The edges in the order in which they are met, linked by their numbers. The first and the last are bounds.
 struct Edges {
@@ -19,7 +20,7 @@ const HEAD: usize = 0;
 
 impl Edges {
     fn new(mut all: Vec<Edge>) -> Edges {
-        all.sort_by_key(|edge| (edge.upper, edge.x, edge.slope));
+        sort(&mut all, |edge| (edge.upper, edge.x, edge.slope));
         all.insert(HEAD, Edge::end(Fixed::MIN));
         all.push(Edge::end(MOST));
         let count = all.len();
@@ -150,11 +151,16 @@ fn edges_of(path: &Path, is_convex: bool, cut: Option<Rect>) -> Vec<Edge> {
     };
     let mut give = |piece: Piece| match piece {
         Piece::Line(p) => add(Edge::line(p)),
-        Piece::Quadratic(p) => turns_of_quadratic(p, |p| add(Edge::quadratic(p))),
-        Piece::Cubic(p) => turns_of_cubic(p, |p| add(Edge::cubic(p))),
+        Piece::Quadratic(p) => add(Edge::quadratic(p)),
+        Piece::Cubic(p) => add(Edge::cubic(p)),
     };
     match cut {
-        None => path.pieces(give),
+        None => path.pieces(|piece| match piece {
+            Piece::Line(_) => give(piece),
+            Piece::Quadratic(p) => turns_of_quadratic(p, |p| give(Piece::Quadratic(p))),
+            Piece::Cubic(p) => turns_of_cubic(p, |p| give(Piece::Cubic(p))),
+        }),
+        // What is cut turns no more in y, though its numbers may say that it does, a little.
         Some(to) => {
             let mut cut = Cut {
                 to,
