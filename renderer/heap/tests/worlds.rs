@@ -248,7 +248,14 @@ fn step(world: &mut World, model: &mut Model, random: &mut Random) {
                 .last()
                 .map_or(vec![], |f| f[..2.min(f.len())].to_vec());
             let World { mem, stack, .. } = world;
-            stack.push(mem, 1 + size, usize::from(!from.is_empty()), from.len(), 2);
+            stack.push(
+                mem,
+                1 + size,
+                Value::HOLE,
+                usize::from(!from.is_empty()),
+                from.len(),
+                2,
+            );
             let mut frame = vec![Value::HOLE; size];
             frame[1..1 + from.len()].copy_from_slice(&from);
             model.frames.push(frame);
@@ -329,6 +336,7 @@ fn a_deep_stack_returns_to_what_every_frame_held() {
         stack.push(
             mem,
             10,
+            Value::HOLE,
             if depth == 0 { 0 } else { 3 },
             usize::from(depth != 0),
             3,

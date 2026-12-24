@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "renderer-base"
+version = "0.0.0"
+
+[[package]]
 name = "renderer-heap"
 version = "0.0.0"
 
@@ -10,5 +14,6 @@ version = "0.0.0"
 name = "renderer-js"
 version = "0.0.0"
 dependencies = [
+ "renderer-base",
  "renderer-heap",
 ]

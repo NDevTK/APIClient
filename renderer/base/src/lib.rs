@@ -1,0 +1,11 @@
+//! What every part of the renderer uses and no part owns.
+#![forbid(unsafe_code)]
+
+pub mod check;
+pub mod shelf;
+pub mod text;
+pub mod work;
+
+pub use shelf::Shelf;
+pub use text::Text;
+pub use work::Work;

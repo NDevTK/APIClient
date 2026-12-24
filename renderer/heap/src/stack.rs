@@ -74,10 +74,18 @@ impl Stack {
         self.cells[self.base + LINK] == Value::int(0)
     }
 
-    /// Calls: puts a frame of `size` cells on the running one, holes but for the `count` cells copied from the running
+    /// Calls: puts a frame of `size` cells on the running one, each `fill` but for the `count` copied from the running
     /// frame's `from` on to the new one's `to` on.
     #[inline(always)]
-    pub fn push(&mut self, mem: &mut Mem, size: usize, from: usize, count: usize, to: usize) {
+    pub fn push(
+        &mut self,
+        mem: &mut Mem,
+        size: usize,
+        fill: Value,
+        from: usize,
+        count: usize,
+        to: usize,
+    ) {
         assert!(
             size <= FRAME && to + count <= size && to > LINK,
             "a frame larger than its place"
@@ -96,7 +104,7 @@ impl Stack {
         // The caller's frame ends where the new one begins, so its size is the link.
         let (below, frame) = self.cells.split_at_mut(base);
         let frame = &mut frame[..size];
-        frame.fill(Value::HOLE);
+        frame.fill(fill);
         frame[to..to + count].copy_from_slice(&below[from..from + count]);
         frame[LINK] = Value::int(link);
         self.base = base;
