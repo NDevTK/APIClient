@@ -50,6 +50,12 @@ pub struct Fragment {
     /// The same for itself, where it is a box that scrolls or cuts off what is in it: nothing of that reaches out of it.
     pub inside: Point,
     pub padding: Sides<LayoutUnit>,
+    /// Where the margins of what is in its flow end.
+    pub ends: Point,
+    /// Its height, or that of something in it, is a share of the height of the space around: another height, another fragment.
+    pub asks_height: bool,
+    /// The height of something in it is a share of its own.
+    pub is_asked: bool,
     /// The margins that stand before it and behind it, its own with those of its children that collapse with them.
     pub before: Strut,
     pub behind: Strut,

@@ -152,6 +152,78 @@ pub struct BoxStyle {
     pub fills: bool,
     /// CSS 2 §9.2.1.1: percentages in it are of the box around it.
     pub is_anonymous: bool,
+    /// How it lays out its items, of a flex container, and what it says as an item itself.
+    pub flex: Option<Flex>,
+    pub item: ItemStyle,
+}
+
+/// css-align-3 §4 to §6: where items or lines go in what is left of an axis.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Align {
+    /// `normal`.
+    Normal,
+    Stretch,
+    Start,
+    End,
+    /// The start and the end of the flex container's own axis.
+    FlexStart,
+    FlexEnd,
+    Center,
+    Left,
+    Right,
+    Baseline,
+    LastBaseline,
+    SpaceBetween,
+    SpaceAround,
+    SpaceEvenly,
+}
+
+/// An alignment, and whether it is `safe`: what is larger than its place begins with it.
+pub type Aligned = (Align, bool);
+
+/// css-flexbox-1 §5 and §8, and css-align-3 §8 Gaps Between Boxes.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Flex {
+    pub is_column: bool,
+    pub is_reversed: bool,
+    pub wraps: bool,
+    /// `wrap-reverse`.
+    pub is_wrap_reversed: bool,
+    pub justify: Aligned,
+    pub items: Aligned,
+    pub lines: Aligned,
+    /// Between columns, and between rows.
+    pub gaps: [Length; 2],
+}
+
+/// css-flexbox-1 §5.4 and §7.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct ItemStyle {
+    pub order: i32,
+    pub grow: Float,
+    pub shrink: Float,
+    pub basis: Basis,
+    /// None for `auto`.
+    pub align: Option<Aligned>,
+}
+
+impl Default for ItemStyle {
+    fn default() -> ItemStyle {
+        ItemStyle {
+            order: 0,
+            grow: Float::of(0.0),
+            shrink: Float::of(1.0),
+            basis: Basis::Of(Size::Auto),
+            align: None,
+        }
+    }
+}
+
+/// `flex-basis`, where `auto` is the item's own size.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Basis {
+    Content,
+    Of(Size),
 }
 
 /// CSS 2 §10.8.1 `vertical-align`.
@@ -433,6 +505,8 @@ impl BoxStyle {
             ratio: ratio(own("aspect-ratio")),
             fills: false,
             is_anonymous: false,
+            flex: (inner == Inner::Flex).then(|| Flex::of(style, &display)),
+            item: ItemStyle::of(style),
             align: vertical_align(own("vertical-align")),
         }
     }
@@ -458,12 +532,26 @@ impl BoxStyle {
             ratio: None,
             fills: false,
             is_anonymous: true,
+            flex: None,
+            item: ItemStyle::default(),
             align: VerticalAlign::Baseline,
         }
     }
 
     pub fn is_floating(&self) -> bool {
         self.float != Side::None && !self.is_out_of_flow()
+    }
+
+    /// Whether a height that it says is a share of what is around it.
+    pub fn asks_height(&self) -> bool {
+        let asks = |size: &Size| match size {
+            Size::Of(length) => length.asks(),
+            size => *size == Size::Stretch,
+        };
+        self.fills
+            || [&self.size[1], &self.least[1], &self.most[1]]
+                .into_iter()
+                .any(asks)
     }
 
     /// Whether it is a scroll container.
@@ -473,6 +561,73 @@ impl BoxStyle {
 
     pub fn is_out_of_flow(&self) -> bool {
         matches!(self.position, Position::Absolute | Position::Fixed)
+    }
+}
+
+fn aligned(style: &Style, name: &str) -> Option<Aligned> {
+    let words = words(style.named(name));
+    let is_safe = words.contains(&"safe");
+    let align = words.iter().find_map(|word| {
+        Some(match *word {
+            "normal" => Align::Normal,
+            "stretch" => Align::Stretch,
+            "start" | "self-start" => Align::Start,
+            "end" | "self-end" => Align::End,
+            "flex-start" | "flow-start" => Align::FlexStart,
+            "flex-end" | "flow-end" => Align::FlexEnd,
+            "center" => Align::Center,
+            "left" => Align::Left,
+            "right" => Align::Right,
+            "baseline" if words.contains(&"last") => Align::LastBaseline,
+            "baseline" => Align::Baseline,
+            "space-between" => Align::SpaceBetween,
+            "space-around" => Align::SpaceAround,
+            "space-evenly" => Align::SpaceEvenly,
+            _ => return None,
+        })
+    });
+    align.map(|align| (align, is_safe))
+}
+
+impl Flex {
+    fn of(style: &Style, display: &[&str]) -> Flex {
+        // compat-1: the older `display: -webkit-box` has a direction of its own.
+        let is_old = display.iter().any(|word| word.ends_with("-box"));
+        let direction = match is_old {
+            true if word(style, "-webkit-box-orient") == "vertical" => "column",
+            true => "row",
+            false => word(style, "flex-direction"),
+        };
+        let normal = (Align::Normal, false);
+        let align = |name: &str| aligned(style, name).unwrap_or(normal);
+        let gap = |name: &str| length(style.named(name)).unwrap_or(Length::ZERO);
+        let wrap = word(style, "flex-wrap");
+        Flex {
+            is_column: direction.starts_with("column"),
+            is_reversed: direction.ends_with("reverse"),
+            wraps: !is_old && wrap != "nowrap",
+            is_wrap_reversed: !is_old && wrap == "wrap-reverse",
+            justify: align("justify-content"),
+            items: align("align-items"),
+            lines: align("align-content"),
+            gaps: ["column-gap", "row-gap"].map(gap),
+        }
+    }
+}
+
+impl ItemStyle {
+    fn of(style: &Style) -> ItemStyle {
+        let number = |name: &str| style.named(name).number().map_or(0.0, |of| of.0);
+        ItemStyle {
+            order: number("order") as i32,
+            grow: Float::of(number("flex-grow")),
+            shrink: Float::of(number("flex-shrink")),
+            basis: match word(style, "flex-basis") {
+                "content" => Basis::Content,
+                _ => Basis::Of(size(style.named("flex-basis"))),
+            },
+            align: aligned(style, "align-self"),
+        }
     }
 }
 

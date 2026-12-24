@@ -143,7 +143,8 @@ fn main() {
     };
     let found = common::places(&String::from_utf8_lossy(&html), &css, &mut faces, 1000);
     let [boxes, layout] = found.times.map(|time| time.as_secs_f64() * 1e3);
-    eprintln!("boxes {boxes:.2} ms, layout {layout:.2} ms");
+    let [nodes, fragments] = found.counts;
+    eprintln!("{nodes} boxes in {boxes:.2} ms, {fragments} fragments in {layout:.2} ms");
     for gap in &found.gaps {
         eprintln!("not built: {gap}");
     }

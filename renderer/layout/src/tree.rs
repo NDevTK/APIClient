@@ -18,7 +18,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Space, Tree, flag};
+use renderer_dom::{Kind, QName, Space, Tree, attributes, flag};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -38,6 +38,8 @@ pub struct BoxNode {
 pub enum Content {
     /// Boxes one below the other, none at all where it is empty.
     Blocks(Vec<BoxId>),
+    /// The items of a flex container, in the order of the document: css-flexbox-1 §4.
+    Flex(Vec<BoxId>),
     /// An inline formatting context: css-inline-3 §2.
     Lines(Inline),
     Replaced(Natural),
@@ -562,11 +564,14 @@ impl Builder {
                 self.flush(&mut filled, open.element, contents, true);
                 let (content, kids) = match filled.run.is_lines() {
                     true => (self.lines(filled.run.lines), filled.run.shown),
+                    false if filled.styled.own.flex.is_some() => {
+                        (Content::Flex(filled.kids), filled.shown)
+                    }
                     false => (Content::Blocks(filled.kids), filled.shown),
                 };
                 let count = match &content {
                     Content::Lines(inline) => inline.items.len(),
-                    Content::Blocks(kids) => kids.len(),
+                    Content::Blocks(kids) | Content::Flex(kids) => kids.len(),
                     Content::Replaced(_) => 0,
                 };
                 debug_assert_eq!(count, kids.len(), "each child says what it shows");
@@ -713,8 +718,7 @@ impl Builder {
 impl Filled {
     fn new(styled: &Styled, gaps: &mut BTreeSet<&'static str>) -> Filled {
         let gap = match styled.own.inner {
-            Inner::Flow | Inner::FlowRoot => None,
-            Inner::Flex => Some("css-flexbox-1 §9 Flex Layout Algorithm"),
+            Inner::Flow | Inner::FlowRoot | Inner::Flex => None,
             Inner::Grid => Some("css-grid-2 §12 Grid Layout Algorithm"),
             Inner::Table | Inner::Part => Some("css-tables-3 §3 Table layout"),
             Inner::Other => Some("MathML layout"),
@@ -727,6 +731,50 @@ impl Filled {
             run: Run::default(),
             is_of_items: matches!(styled.own.inner, Inner::Flex | Inner::Grid),
         }
+    }
+}
+
+/// HTML §4.12.5 The canvas element and SVG 2 §8.6 The viewBox attribute: the size of what an element shows that its attributes say.
+pub fn natural(store: &Store, mem: &Mem, element: Ref<Node>) -> Natural {
+    let of = |name: &str| {
+        let value = attributes::get(mem, element, QName::plain(store.name(name)))?;
+        Some(text::whole(store, mem, value).to_string())
+    };
+    let number = |name: &str| {
+        let given = of(name)?;
+        let given = given.trim_ascii().trim_end_matches("px");
+        let given = given.parse::<f32>().ok()?;
+        (given >= 0.0).then(|| LayoutUnit::of(given))
+    };
+    match store
+        .text(mem.get(element).name().local())
+        .to_string()
+        .as_str()
+    {
+        "canvas" => {
+            let whole = |side| Some(LayoutUnit::whole(side));
+            Natural::of([
+                number("width").or(whole(300)),
+                number("height").or(whole(150)),
+            ])
+        }
+        "svg" => {
+            let view = of("viewBox").unwrap_or_default();
+            let view = view.split(|c: char| c == ',' || c.is_ascii_whitespace());
+            let view = view.filter(|part| !part.is_empty());
+            let view: Vec<f64> = view.filter_map(|part| part.parse().ok()).collect();
+            let ratio = match view[..] {
+                [_, _, width, height] if width > 0.0 && height > 0.0 => {
+                    Some(Float::of(width / height))
+                }
+                _ => None,
+            };
+            Natural {
+                size: [number("width"), number("height")],
+                ratio,
+            }
+        }
+        _ => Natural::default(),
     }
 }
 

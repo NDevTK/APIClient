@@ -16,23 +16,20 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
-use renderer_dom::{Kind, QName, Tree, attributes, flag};
+use renderer_dom::{Kind, QName, Tree, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
 use renderer_js::object::Row;
 use renderer_js::property;
 use renderer_js::store::{Name, Store};
-use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
 use renderer_layout::lines::{Faces, There};
 use renderer_layout::place::{Area, Laid, Own};
 use renderer_layout::store::Contents;
-use renderer_layout::style::{
-    BOTTOM, BoxStyle, Float, LEFT, Outer, Position, RIGHT, TOP, word, words,
-};
+use renderer_layout::style::{BOTTOM, BoxStyle, LEFT, Outer, Position, RIGHT, TOP, word, words};
 use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Source};
 use renderer_layout::unit::LayoutUnit;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -193,48 +190,12 @@ impl Source for Sized<'_> {
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {
         let (store, mem) = (self.store(), self.mem());
-        let of = |name: &str| {
-            let value = attributes::get(mem, element, QName::plain(store.name(name)))?;
-            Some(text::whole(store, mem, value).to_string())
-        };
-        let number = |name: &str| {
-            let given = of(name)?;
-            let given = given.trim_ascii().trim_end_matches("px");
-            let given = given.parse::<f32>().ok()?;
-            (given >= 0.0).then(|| LayoutUnit::of(given))
-        };
-        let tag = store.text(mem.get(element).name().local()).to_string();
-        match tag.as_str() {
-            "img" => {
-                let size = script::size_of(store, mem, element, self.request);
-                let size = size.unwrap_or_default();
-                Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
-            }
-            "canvas" => {
-                let whole = |side| Some(LayoutUnit::whole(side));
-                Natural::of([
-                    number("width").or(whole(300)),
-                    number("height").or(whole(150)),
-                ])
-            }
-            "svg" => {
-                let view = of("viewBox").unwrap_or_default();
-                let view = view.split(|c: char| c == ',' || c.is_ascii_whitespace());
-                let view = view.filter(|part| !part.is_empty());
-                let view: Vec<f64> = view.filter_map(|part| part.parse().ok()).collect();
-                let ratio = match view[..] {
-                    [_, _, width, height] if width > 0.0 && height > 0.0 => {
-                        Some(Float::of(width / height))
-                    }
-                    _ => None,
-                };
-                Natural {
-                    size: [number("width"), number("height")],
-                    ratio,
-                }
-            }
-            _ => Natural::default(),
+        if mem.get(element).name() != QName::html(Name::IMG) {
+            return tree::natural(store, mem, element);
         }
+        let size = script::size_of(store, mem, element, self.request);
+        let size = size.unwrap_or_default();
+        Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
     }
 }
 

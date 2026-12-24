@@ -36,6 +36,7 @@ macro_rules! cases {
 
 cases! {
     aligned,
+    flex,
     lines,
     margins,
     sizes,
