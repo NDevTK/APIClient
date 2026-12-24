@@ -56,6 +56,8 @@ const NODE: u64 = 16;
 const SCRIPT: QName = QName::html(Name::SCRIPT);
 const SVG_SCRIPT: QName = QName::svg(Name::SCRIPT);
 const IMAGE: QName = QName::html(Name::IMG);
+const INPUT: QName = QName::html(Name::INPUT);
+const VIDEO: QName = QName::html(Name::VIDEO);
 const LINK: QName = QName::html(Name::LINK);
 const DETAILS: QName = QName::html(Name::DETAILS);
 const META: QName = QName::html(Name::META);
@@ -726,7 +728,7 @@ impl Step<'_> {
     /// Notes an element for `Parser::take_made`.
     fn is_told(&mut self, node: Ref<Node>, name: QName, count: u32) {
         let is_told = match name {
-            IMAGE | LINK | DETAILS | META => true,
+            IMAGE | INPUT | VIDEO | LINK | DETAILS | META => true,
             BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
             _ => false,
         };

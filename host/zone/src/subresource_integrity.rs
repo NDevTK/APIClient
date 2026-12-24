@@ -10,9 +10,7 @@
 //! the `Signature` and `Signature-Input` fields verified over the reply's `Unencoded-Digest`. Absence shows as: a signed script
 //! named by its key fails to load where Chrome runs it.
 
-use base64::Engine as _;
-use base64::alphabet;
-use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
+use apiclient_net_stack::base::base64::{Base64DecodePolicy, base64_decode};
 use sha::Hash;
 
 /// §3.2 "Cryptographic hash functions", the weakest first, so a later one is a stronger one.
@@ -42,14 +40,6 @@ pub struct Integrity {
     /// Whether an `ed25519` item asks for a signature.
     signature: bool,
 }
-
-/// Base64 with any trailing bits, its padding already taken off.
-const LOOSE: GeneralPurpose = GeneralPurpose::new(
-    &alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-        .with_decode_padding_mode(DecodePaddingMode::RequireNone)
-        .with_decode_allow_trailing_bits(true),
-);
 
 impl Integrity {
     /// §3.3.2 "Parse metadata", as Chrome does it.
@@ -86,7 +76,8 @@ impl Integrity {
                 .replace('-', "+")
                 .replace('_', "/");
             // One that decodes to nothing is still an item, which no bytes match.
-            let digest = LOOSE.decode(standard).unwrap_or_default();
+            let digest = base64_decode(standard.as_bytes(), Base64DecodePolicy::Forgiving)
+                .unwrap_or_default();
             match &mut out.strongest {
                 Some((s, _)) if algorithm < *s => {}
                 Some((s, digests)) if algorithm == *s => digests.push(digest),
@@ -114,6 +105,7 @@ impl Integrity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_net_stack::base::base64::base64_encode;
 
     const BODY: &[u8] = b"window.ran=(window.ran||0)+1;\n";
     const RIGHT: &str = "6M3I6q4cCQuUS13xSyGggnL7c2rYEK22Km/q5o2N7mE=";
@@ -122,9 +114,12 @@ mod tests {
     /// Each value and whether Chrome 159.0.8154.112 loads a script and a fetch() of BODY that states it.
     #[test]
     fn as_chrome_reads_it() {
-        let sha384 = base64::engine::general_purpose::STANDARD.encode(Hash::Sha384.digest(BODY));
-        let sha512 =
-            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Hash::Sha512.digest(BODY));
+        let sha384 = base64_encode(&Hash::Sha384.digest(BODY));
+        // In the other alphabet, without its padding.
+        let sha512 = base64_encode(&Hash::Sha512.digest(BODY))
+            .replace('+', "-")
+            .replace('/', "_");
+        let sha512 = sha512.trim_end_matches('=');
         let (r, w) = (RIGHT, WRONG);
         for (value, loads) in [
             (format!("sha256-{r}"), true),

@@ -254,6 +254,15 @@ choice! {
         Post { data: Text, from: Text, } = 3,
         /// The person clicks the element that this selector names.
         Click { on: Text, } = 4,
+        /// No pointer comes to that element: the person goes to it with Tab and presses the key, which clicks it.
+        Press { on: Text, key: Key, } = 5,
+    }
+}
+
+choice! {
+    pub enum Key {
+        Enter = 1,
+        Space = 2,
     }
 }
 

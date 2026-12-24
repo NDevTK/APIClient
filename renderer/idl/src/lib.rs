@@ -173,6 +173,8 @@ pub struct Special {
     /// The attribute that is its text, or none by name.
     pub stringifier: Option<&'static str>,
     pub iterable: Option<&'static [TypeId]>,
+    /// Web IDL §2.5.12 Setlike declarations: it iterates over single values.
+    pub is_set: bool,
 }
 
 impl Special {
@@ -186,6 +188,7 @@ impl Special {
         names_hidden: false,
         stringifier: None,
         iterable: None,
+        is_set: false,
     };
 }
 

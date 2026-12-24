@@ -747,7 +747,7 @@ fn finding_title(f: &FindingRow) -> String {
     if f.request.is_some() {
         "A request to a site the attacker picks".to_owned()
     } else {
-        format!("The attacker's script runs, by {}", f.sink)
+        format!("The attacker's script runs{}, by {}", after(f), f.sink)
     }
 }
 
@@ -801,13 +801,21 @@ pub fn guesses(row: &Row, columns: usize) -> Vec<DetailLine> {
     l.0
 }
 
+/// That a finding waits for the person, where it does.
+fn after(f: &FindingRow) -> &'static str {
+    match f.acts {
+        Some(_) => " after a click",
+        None => "",
+    }
+}
+
 /// What a finding is, as one sentence.
 pub fn finding_sentence(f: &FindingRow) -> String {
     let from = plain_words::entrance(&f.source, &f.partition);
     if f.request.is_some() {
         format!("A request goes where the attacker says, from {from}")
     } else {
-        format!("The attacker's script runs, from {from}")
+        format!("The attacker's script runs{}, from {from}", after(f))
     }
 }
 

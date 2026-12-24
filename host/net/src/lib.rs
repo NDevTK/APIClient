@@ -99,7 +99,7 @@ pub struct Reply {
 
 /// url::kMaxURLChars (url/url_constants.h at 159.0.8154.112), the longest URL Chromium passes between processes:
 /// url/mojom/url_gurl_mojom_traits.cc sends a longer one as the empty URL. The Fetch standard sets no limit, and
-/// the engine follows Chrome, measured in CfT 155.0.8059.84 (lane net27, 2026-12-19): a fetch() of a URL of
+/// Chrome is followed, measured in CfT 155.0.8059.84: a fetch() of a URL of
 /// 2097152 characters is sent, and one of 2097153 rejects with "TypeError: Failed to fetch", nothing reaching
 /// the server, which is Fetch §4.7 HTTP-network fetch's network error.
 pub const MAX_URL_CHARS: usize = 2 * 1024 * 1024;
@@ -315,7 +315,7 @@ impl NetProcess {
     ///
     /// Named residual. Not covered: an end for a wire that stays silent, and a reply's body before its end; the
     /// zone is answered once the whole reply arrived. Next diff streams the reply's body as it arrives
-    /// (qjs_provide_body) and ends a send whose head has not begun within Firefox's
+    /// and ends a send whose head has not begun within Firefox's
     /// `network.http.response.timeout` (Chrome has none), graded a decline. Its absence shows as a request
     /// whose server holds its response open staying unanswered, its body read by no flow before its end.
     pub fn issue(

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use base64::Engine as _;
+use crate::base::base64::{Base64DecodePolicy, base64_decode};
 
 use super::cert_errors::CertErrors;
 use super::ocsp::{
@@ -229,8 +229,7 @@ fn create_ocsp_get_url_basic() {
             .replace("%2B", "+")
             .replace("%2F", "/")
             .replace("%3D", "=");
-        let decoded = base64::engine::general_purpose::STANDARD
-            .decode(b64)
+        let decoded = base64_decode(b64.as_ref(), Base64DecodePolicy::Strict)
             .expect("the URL's path is base-64");
         assert_eq!(blocks["OCSP REQUEST"], decoded, "{param}");
     }

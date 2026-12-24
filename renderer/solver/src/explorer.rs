@@ -282,6 +282,8 @@ pub struct Explorer<'s> {
     pub(crate) has_posted: bool,
     /// Whether the person clicked.
     pub(crate) has_clicked: bool,
+    /// The elements that do something where they are clicked and that nobody can click.
+    pub(crate) unreached: BTreeSet<String>,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
     pub ended: Vec<End>,
@@ -365,6 +367,7 @@ impl<'s> Explorer<'s> {
             had_later: false,
             has_posted: false,
             has_clicked: false,
+            unreached: BTreeSet::new(),
             outside: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
@@ -422,7 +425,10 @@ impl<'s> Explorer<'s> {
         });
         let mut events: Vec<String> = events.collect();
         events.sort_unstable();
-        sinks.chain(events).collect()
+        let unreached = self.unreached.iter().map(|on| {
+            format!("a click does something at {on}, and neither a pointer nor the keys come to it")
+        });
+        sinks.chain(events).chain(unreached).collect()
     }
 
     /// Takes the next in turn on by as much work. What still waits.
@@ -631,13 +637,13 @@ impl<'s> Explorer<'s> {
         way.later = later.collect();
         way.due = of.all_acts(way.acts.len());
         let known = of.source(source).expect("a plan is for a source");
-        way.sources.push(Source {
+        way.sources.push(Rc::new(Source {
             held,
             facts: self.texts(source),
             asked: 0,
             read,
             ..known.clone()
-        });
+        }));
         Stand::at(root, way)
     }
 
@@ -724,6 +730,7 @@ impl<'s> Explorer<'s> {
                 | Rest::Goes { .. }
                 | Rest::Leaves(_)
                 | Rest::Fired(_)
+                | Rest::Acts(_)
                 | Rest::Missed(_) => {}
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
@@ -857,6 +864,7 @@ impl<'s> Explorer<'s> {
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         let mut gap = None;
         let mut counted = 0;
+        let mut asked = HashSet::new();
         let thrown = loop {
             let is_visit = here.is_visits();
             self.pages.notes = is_visit;
@@ -918,9 +926,20 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Fork {
                     question, likely, ..
                 }) => {
-                    if !self.fork(&mut here, question, likely) {
-                        drop(self.leave());
-                        return;
+                    match self.fork(&mut here, question, likely) {
+                        Forked::Repeats => {
+                            drop(self.leave());
+                            return;
+                        }
+                        Forked::Settled => {}
+                        // The next round of a loop. What it asked in this turn already it asks behind the arms that it left there: a loop
+                        // over what nobody knows leaves one with each round, and would take the memory that all others need.
+                        Forked::Parted if !asked.insert(self.calls()) => {
+                            here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
+                            let root = self.leave();
+                            return self.rest(root, here, work);
+                        }
+                        Forked::Parted => {}
                     }
                 }
                 Rest::Script(Script::Source { source, example }) => {
@@ -957,6 +976,11 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Missed(what) => here.way.missed = Some(what),
+                Rest::Acts(by) => {
+                    if !self.acts_by(&mut here, by) {
+                        return self.loses(here);
+                    }
+                }
                 Rest::Done => {
                     if is_visit {
                         self.visit_rests();
@@ -1078,7 +1102,7 @@ impl<'s> Explorer<'s> {
         };
         let visit = text::whole(self.store, &self.world.mem, example);
         let class = source_of(&self.store.text(source).to_string()).class;
-        here.way.sources.push(Source {
+        here.way.sources.push(Rc::new(Source {
             name: source,
             held,
             visit,
@@ -1087,7 +1111,7 @@ impl<'s> Explorer<'s> {
             asked: 0,
             read,
             within: None,
-        });
+        }));
     }
 
     /// The program of the pattern that all texts of a source match, if not every text is one.
@@ -1151,8 +1175,8 @@ impl<'s> Explorer<'s> {
     }
 
     /// Nothing on the path has settled the question. It goes on with the answer of its examples, and what leads to the other
-    /// is sought. Whether the path goes on: it does not where it only repeats the one it was led away from.
-    fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> bool {
+    /// is sought.
+    fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> Forked {
         self.assumes(here);
         let number = here.way.questions();
         // The browser's own code asks some, outside of any script.
@@ -1176,7 +1200,7 @@ impl<'s> Explorer<'s> {
                 here.way = here.way.with(answer, likely, fact(answer));
                 let path = Pages::path(&self.world);
                 self.world.mem.edit(path).answer(answer);
-                return true;
+                return Forked::Settled;
             }
             here.replay = None;
         }
@@ -1214,7 +1238,7 @@ impl<'s> Explorer<'s> {
             let known = aim.free || aim.led > 1;
             self.seek_again((&here.way, &arm, other.as_ref()), aim);
             if known {
-                return false;
+                return Forked::Repeats;
             }
         }
         if number >= here.from {
@@ -1226,7 +1250,10 @@ impl<'s> Explorer<'s> {
         here.way = here.way.with(answer, likely, mine);
         let path = Pages::path(&self.world);
         self.world.mem.edit(path).answer(answer);
-        true
+        match number >= here.from {
+            true => Forked::Parted,
+            false => Forked::Settled,
+        }
     }
 
     /// The side of a question that the path `from` does not take: with its answer it is `way`.
@@ -1354,6 +1381,16 @@ fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
         Some(attack) => search.with_payload(attack.payload.clone()),
         None => search,
     }
+}
+
+/// What came of a question that nothing on the path had settled.
+enum Forked {
+    /// It has its answer, and the other is another path's or was before.
+    Settled,
+    /// It has its answer, and the other is a path of its own now.
+    Parted,
+    /// The path only repeats the one that it was led away from.
+    Repeats,
 }
 
 /// The path that runs.

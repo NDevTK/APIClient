@@ -3,6 +3,7 @@
 //! its example, or, with none, as a placeholder `<name>` that says it has to be filled in; nothing is made up. The values
 //! are the page's and its servers' bytes, so every format quotes them.
 
+use apiclient_net_stack::base::base64::base64_encode;
 use std::fmt::Write as _;
 
 use apiclient_view::body::{
@@ -60,8 +61,8 @@ pub struct Line {
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Payload {
     Text(String),
-    /// Base64 of bytes that are no text.
-    Bytes(String),
+    /// Bytes that are no text.
+    Bytes(Vec<u8>),
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -389,12 +390,10 @@ impl RequestText {
 
     /// The bytes of a buffer, whose unknown ranges no text can stand in for: known where every range is.
     fn bytes(&mut self, spans: &[ByteSpan]) -> Payload {
-        use base64::Engine as _;
-        let b64 = base64::engine::general_purpose::STANDARD;
         let mut all = Some(Vec::new());
         let mut at = 0u64;
         for s in spans {
-            let bytes = s.base64.as_deref().and_then(|b| b64.decode(b).ok());
+            let bytes = s.bytes.as_deref();
             let end = at.saturating_add(s.length);
             let range = format!("bytes-{at}-{}", end.saturating_sub(1));
             let mark = match (&s.unknown, &bytes) {
@@ -415,7 +414,7 @@ impl RequestText {
                     kind: None,
                     from,
                     attacker: matches!(u.root, Root::Attacker(_)),
-                    example: s.base64.is_some().then(|| hex.trim_end().to_owned()),
+                    example: s.bytes.is_some().then(|| hex.trim_end().to_owned()),
                     domain: s.domain.clone(),
                     others: Vec::new(),
                 });
@@ -427,7 +426,7 @@ impl RequestText {
             at = end;
         }
         match all {
-            Some(v) => Payload::Bytes(b64.encode(v)),
+            Some(v) => Payload::Bytes(v),
             None => Payload::Text(
                 self.body_lines
                     .iter()
@@ -502,12 +501,10 @@ impl RequestText {
                 return;
             }
             (Encoding::Protobuf | Encoding::Grpc | Encoding::GrpcText, _) => {
-                use base64::Engine as _;
                 self.body_lines = self.wire(b);
-                let b64 = base64::engine::general_purpose::STANDARD;
                 self.body = Some(match (wire_body::encode(b), b.encoding) {
-                    (Some(v), Encoding::GrpcText) => Payload::Text(b64.encode(v)),
-                    (Some(v), _) => Payload::Bytes(b64.encode(v)),
+                    (Some(v), Encoding::GrpcText) => Payload::Text(base64_encode(&v)),
+                    (Some(v), _) => Payload::Bytes(v),
                     (None, _) => {
                         let lines = self.body_lines.iter().map(|l| l.text.as_str());
                         Payload::Text(lines.collect::<Vec<_>>().join("\n"))
@@ -764,7 +761,7 @@ impl RequestText {
             BodyContent::Sent(s) => {
                 r.body_lines.push(Line {
                     mark: Some(r.known),
-                    text: format!("base64 {s}"),
+                    text: format!("base64 {}", base64_encode(s)),
                 });
                 r.body = Some(Payload::Bytes(s.clone()));
             }
@@ -804,7 +801,7 @@ impl RequestText {
                 let _ = write!(
                     c,
                     " \\\n  --data-binary @<(printf %s {} | base64 -d)",
-                    shell(b)
+                    shell(&base64_encode(b))
                 );
             }
         }
@@ -833,7 +830,7 @@ impl RequestText {
                 let _ = write!(
                     c,
                     ",\n  body: Uint8Array.from(atob({}), (c) => c.charCodeAt(0))",
-                    script(b)
+                    script(&base64_encode(b))
                 );
             }
         }

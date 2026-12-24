@@ -104,19 +104,18 @@ dependencies = [
  "apiclient-fonts",
  "apiclient-messages",
  "apiclient-net",
+ "apiclient-net-stack",
  "apiclient-renderer",
  "apiclient-sandbox",
  "apiclient-view",
  "apiclient-window",
  "apiclient-zone",
- "base64 0.22.1",
  "cookie_jar",
  "fetch_metadata",
  "http_cache",
  "mime_sniff",
  "public_suffix",
  "serde_json",
- "sfv",
  "sha",
  "url",
 ]
@@ -166,7 +165,6 @@ dependencies = [
  "aes-gcm",
  "apiclient-check",
  "apiclient-compression",
- "base64 0.22.1",
  "chacha20poly1305",
  "ecdsa",
  "elliptic-curve",
@@ -222,7 +220,7 @@ version = "0.0.0"
 dependencies = [
  "apiclient-net-stack",
  "apiclient-view",
- "base64 0.22.1",
+ "fetch_metadata",
  "mime_sniff",
  "serde_json",
  "sha",
@@ -252,18 +250,6 @@ name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd307490d624467aa6f74b0eabb77633d1f758a7b25f12bceb0b22e08d9726f6"
-
-[[package]]
-name = "base64"
-version = "0.22.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
-
-[[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "bitflags"
@@ -1594,26 +1580,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ref-cast"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e440fb4e4b4147295338efb76001ab9e4efc0e5839df2c47fc5ac2381d365c3"
-dependencies = [
- "ref-cast-impl",
-]
-
-[[package]]
-name = "ref-cast-impl"
-version = "1.0.27"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "rfc6979"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1739,17 +1705,6 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
-]
-
-[[package]]
-name = "sfv"
-version = "0.16.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ad2f82c45c83ee1bf0628f2d677a4fd6b08d755c25fad27a9f5600fb2e470b2"
-dependencies = [
- "base64 0.23.1",
- "indexmap",
- "ref-cast",
 ]
 
 [[package]]

@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const show = value => typeof value === "string" ? JSON.stringify(value) : Array.isArray(value) ? "[" + value.map(show).join(", ") + "]" : String(value);
+const tell = async (name, run) => { try { print(name, show(await run())); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const names = object => Object.getOwnPropertyNames(object).sort().join();
+(async () => {
+  const later = (time, value) => new Promise(done => setTimeout(done, time, value));
+  print(String(navigator.locks), names(LockManager.prototype), names(Lock.prototype), navigator.locks === navigator.locks);
+  await tell("request", () => navigator.locks.request("a", async lock => [lock.name, lock.mode, String(lock)]));
+  await tell("query", async () => JSON.stringify(await navigator.locks.request("b", { mode: "shared" }, async () => { navigator.locks.request("b", () => 1); const found = await navigator.locks.query(); for (const lock of [...found.held, ...found.pending]) lock.clientId = lock.clientId.length; return found; })));
+  await tell("in turn", async () => { const seen = []; await Promise.all([navigator.locks.request("t", async () => { seen.push("one"); await later(20); seen.push("one ends"); }), navigator.locks.request("t", { mode: "shared" }, async () => { seen.push("two"); await later(10); seen.push("two ends"); }), navigator.locks.request("t", { mode: "shared" }, async () => { seen.push("three"); await later(5); seen.push("three ends"); }), navigator.locks.request("t", async () => { seen.push("four"); }), navigator.locks.request("u", async () => { seen.push("of another name"); })]); return seen; });
+  await tell("free", () => navigator.locks.request("c", { ifAvailable: true }, lock => lock.name)); await tell("not free", () => navigator.locks.request("c", () => navigator.locks.request("c", { ifAvailable: true }, lock => String(lock))));
+  await tell("dash", () => navigator.locks.request("-c", () => 1)); await tell("steal shared", () => navigator.locks.request("c", { steal: true, mode: "shared" }, () => 1)); await tell("steal if free", () => navigator.locks.request("c", { steal: true, ifAvailable: true }, () => 1)); await tell("signal and steal", () => navigator.locks.request("c", { steal: true, signal: new AbortController().signal }, () => 1)); await tell("signal if free", () => navigator.locks.request("c", { ifAvailable: true, signal: new AbortController().signal }, () => 1));
+  await tell("no callback", () => navigator.locks.request("c")); await tell("no mode", () => navigator.locks.request("c", { mode: "zz" }, () => 1)); await tell("throws", () => navigator.locks.request("c", () => { throw new RangeError("q"); })); await tell("rejects", () => navigator.locks.request("c", async () => { throw new RangeError("r"); }));
+  await tell("stolen", async () => { const first = navigator.locks.request("d", () => new Promise(() => {})); await later(5); const second = navigator.locks.request("d", { steal: true }, () => "thief"); return [await second, await first.catch(error => error.name + ": " + error.message)]; });
+  await tell("aborted", () => navigator.locks.request("e", { signal: AbortSignal.abort() }, () => 1)); await tell("aborted while it waits", async () => { const control = new AbortController; let free; const held = navigator.locks.request("e", () => new Promise(done => { free = done; })); const waits = navigator.locks.request("e", { signal: control.signal }, () => "has it"); const next = navigator.locks.request("e", () => "next"); await later(5); control.abort(); const said = await waits.catch(error => error.name); free(); await held; return [said, await next]; });
+  await tell("aborted while it holds", () => { const control = new AbortController; return navigator.locks.request("e", { signal: control.signal }, async () => { control.abort(); return "kept"; }); });
+})();
+</script>

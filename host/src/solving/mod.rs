@@ -11,7 +11,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use apiclient_messages::picture::{Area, Frame};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Opens};
-use apiclient_messages::{Credentials, Document, Field, On, ToHost, ToRenderer, Waits};
+use apiclient_messages::{Document, Field, On, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_renderer::{Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -631,13 +631,9 @@ impl Solver {
         let request = requests::request(asked, &self.document, self.is_visited, at)?;
         self.open += 1;
         let of = AskedFor {
-            destination: asked.destination.name(),
+            destination: requests::destination(&asked.destination),
             is_prefetch: asked.is_prefetch,
-            credentials: match asked.credentials {
-                Credentials::Omit => "omit",
-                Credentials::SameOrigin => "same-origin",
-                Credentials::Include => "include",
-            },
+            credentials: asked.credentials.clone(),
         };
         self.asked.insert(asked.request.0, of);
         let site = Some(self.top_level_site.clone());

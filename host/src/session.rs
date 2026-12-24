@@ -394,7 +394,9 @@ impl Session {
                     view.changed = true;
                 }
             }
-            Did::ContentLoaded => {}
+            // Residual. Not covered: the icon of a page. The next diff builds: its request by the zone, a sandbox that decodes it, and its
+            // place on the tab. Absence shows as: a tab with a title alone.
+            Did::ContentLoaded | Did::Icon { .. } => {}
             Did::Loaded => eprintln!(
                 "[host] @LOADED {}",
                 serde_json::json!({"url": document.url})
@@ -520,7 +522,7 @@ impl Session {
                 eprintln!(
                     "[host] @FOUND {}",
                     serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "sink": row.sink, "source": row.source,
-                                       "poc": row.poc, "attack": row.attack, "notAsked": !row.not_asked.is_empty()})
+                                       "poc": row.poc, "attack": row.attack, "acts": row.acts, "notAsked": !row.not_asked.is_empty()})
                 );
                 self.store.proven(*row);
             }
@@ -917,7 +919,7 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
                     fetch: w.fetch.number(),
                     leg: w.leg.to_owned(),
                     redirect: w.redirect,
-                    destination: w.destination.clone(),
+                    destination: w.destination.name().to_owned(),
                     requester: w
                         .requester
                         .as_ref()

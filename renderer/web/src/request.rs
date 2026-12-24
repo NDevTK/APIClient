@@ -6,6 +6,7 @@ use crate::base64;
 use crate::blob;
 use crate::body;
 use crate::exchange;
+use crate::fonts;
 use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::links;
@@ -15,7 +16,7 @@ use crate::module;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
-use renderer_dom::node::{Changes, Node};
+use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
@@ -52,8 +53,8 @@ record! {
         is_here: u32,
                 /// 1 while it was asked for ahead of its element: `ask_ahead`.
         is_ahead: u32,
-                /// The one that gets this one's answer too.
-        joined: Ref<Request>,
+        /// Those that get this one's answer too.
+        followers: List<Value>,
         /// The link elements that hear of its answer.
         pub links: List<Value>,
         /// The promises of decode() that an image keeps with its answer.
@@ -64,7 +65,8 @@ record! {
         how: u32,
         /// 1 once its body was read.
         pub is_used: u32,
-        gap: u32,
+        /// 1 for an image that nobody waits for any more: its answer is for others that ask for the same.
+        is_left: u32,
                 pub integrity: Value,
         pub signal: Value,
         /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
@@ -430,10 +432,16 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     mem.edit(r).id = id;
     let me = value(r);
     let requests = requests.push(mem, me);
+    let is_image = matches!(mem.get(r).purpose(), Use::Image | Use::LazyImage);
     let out = joins(interpreter, mem, r);
+    let out = out.or_else(|| is_image.then(|| image::under_way(interpreter, mem, r))?);
+    if is_image && out.is_none() {
+        image::list(interpreter, mem, r, Value::HOLE);
+    }
     let mut is_joined = false;
     if let Some(out) = out {
-        mem.edit(out).joined = r;
+        let followers = mem.get(out).followers.push(mem, me);
+        mem.edit(out).followers = followers;
         is_joined = mem.get(out).answer == Value::HOLE;
         mem.edit(r).is_here = if is_joined { JOINED } else { 1 };
     }
@@ -544,8 +552,11 @@ pub fn value(r: Ref<Request>) -> Value {
 /// Residual: who sends it is not told, so its answer still comes and is let go. It comes with `Cancel` of the messages.
 pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let of = mem.edit(r);
-    if of.answer == Value::HOLE {
-        of.answer = Value::FALSE;
+    if of.answer == Value::HOLE && of.is_left == 0 {
+        match of.purpose() {
+            Use::Image | Use::LazyImage => of.is_left = 1,
+            _ => of.answer = Value::FALSE,
+        }
         if of.id != 0 && of.is_here != JOINED {
             let all = tasks::of(interpreter, mem);
             mem.edit(all).open -= 1;
@@ -564,7 +575,7 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
 
 /// The request of this number was answered: with a `Row` of an image's width and height, with a reply (`body::reply`), or with
 /// null.
-pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
+pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
     let all = tasks::of(interpreter, mem);
     let found = mem.get(all).requests.get(mem, id - 1);
     let me = found.expect("an answer names a request that was made");
@@ -576,7 +587,10 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
         mem.edit(r).answer = answer;
         return;
     }
-    mem.edit(all).open -= 1;
+    mem.edit(all).open -= u32::from(mem.get(r).is_left == 0);
+    if matches!(mem.get(r).purpose(), Use::Image | Use::LazyImage) {
+        image::list(interpreter, mem, r, answer);
+    }
     let links = std::mem::take(&mut mem.edit(r).links);
     if !links.is_empty() {
         let is_good = is_good(mem, r, answer);
@@ -584,14 +598,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     }
     if mem.get(r).is_ahead != 0 {
         mem.edit(r).answer = answer;
-        let joined = mem.get(r).joined.some();
-        if let Some(joined) = joined.filter(|r| mem.get(*r).answer == Value::HOLE) {
-            mem.edit(joined).is_here = 1;
-            mem.edit(all).open += 1;
-            let id = mem.get(joined).id;
-            self::answer(interpreter, mem, id, answer);
-        }
-        return;
+        return answers_all(interpreter, mem, r, answer);
     }
     match mem.get(r).purpose() {
         Use::Fetch => {
@@ -600,6 +607,11 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             tasks::queue(interpreter, mem, fetched, [me]);
         }
         Use::Navigation | Use::Beacon => unreachable!("nothing waits for its answer"),
+        Use::Font if mem.get(r).promise != Value::HOLE => {
+            mem.edit(r).answer = answer;
+            let is_good = is_good(mem, r, answer) && fonts::is_one(interpreter.store, mem, answer);
+            fonts::answered(interpreter, mem, r, is_good);
+        }
         Use::Prefetch | Use::Font | Use::Track => mem.edit(r).answer = answer,
         Use::Pauses => mem.edit(r).answer = answer,
         Use::Exchange => {
@@ -612,11 +624,11 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
         }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
-            // Its size is that of the element's box.
-            let element = mem.get(r).element;
-            Changes::note(mem, element);
-            image::answered(interpreter, mem, r);
-            tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+            if mem.get(r).is_left == 0 {
+                image::answered(interpreter, mem, r);
+                tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+            }
+            answers_all(interpreter, mem, r, answer);
         }
         Use::Style | Use::BlockingStyle => {
             sheets::answered(interpreter, mem, r, answer);
@@ -629,6 +641,23 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             };
             script::answered(interpreter, mem, me);
         }
+    }
+}
+
+/// Gives the answer to those that asked for the same meanwhile.
+fn answers_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
+    let followers = std::mem::take(&mut mem.edit(r).followers);
+    for follower in Vec::from_iter(followers.iter(mem)) {
+        let follower = request(follower);
+        let of = mem.edit(follower);
+        if of.answer != Value::HOLE || of.is_left != 0 {
+            continue;
+        }
+        debug_assert_eq!(of.is_here, JOINED, "it waits for the one it joined");
+        of.is_here = 1;
+        let (id, all) = (of.id, tasks::of(interpreter, mem));
+        mem.edit(all).open += 1;
+        self::answer(interpreter, mem, id, answer);
     }
 }
 

@@ -36,11 +36,11 @@ pub struct Span {
     pub unknown: Option<Unknown>,
 }
 
-/// Part of a buffer, its bytes in base64: None where they are an unknown's that nobody wrote.
+/// Part of a buffer, its bytes None where they are an unknown's that nobody wrote.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ByteSpan {
     pub length: u64,
-    pub base64: Option<String>,
+    pub bytes: Option<Vec<u8>>,
     pub unknown: Option<Unknown>,
     pub domain: Domain,
 }

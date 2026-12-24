@@ -1,23 +1,24 @@
 //! HTML §4.6.7 Link types: what a link element has fetched, by the words of its `rel`: a style sheet (`sheets`), and what `preload`,
 //! `modulepreload` and `prefetch` name. The link hears of its answer; what a preload brought is for who asks for the same later
 //! (`request::ask`).
-//!
-//! Residual. Not covered: `imagesrcset` and `imagesizes`, by which a preload chooses among images. The diff that builds `srcset` of
-//! the img element has them chosen alike. Absence shows as: a preload of images without `href` asks for nothing.
 
 use crate::address::{self, Resolved};
 use crate::member::web;
 use crate::request::{self, How, Request, Use};
 use crate::tree::is_connected;
-use crate::{module, script, sheets, tasks, window};
+use crate::{document, module, script, sheets, source_set, tasks, window};
 use renderer_dom::attributes;
-use renderer_dom::node::Node;
+use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use url::Url;
+
+/// The types of images, behind `image/`, that Chrome 159 knows.
+pub const IMAGES: &str = "avif bmp gif jpeg jpg png svg+xml vnd.microsoft.icon webp x-icon x-png";
 
 /// What a link names, to be asked for.
 pub struct Wanted {
@@ -55,7 +56,7 @@ fn href(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
 
 /// HTML §4.6.7.20 Link type "preload": what is asked for, if the link says what it is and that is of a type that may be used.
 /// Chrome 159 knows these words of `as`, and no others.
-fn preload(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Wanted> {
+fn preload(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Wanted> {
     let store = interpreter.store;
     if !has(store, mem, r, "preload") || !sheets::applies(interpreter, mem, r) {
         return None;
@@ -63,7 +64,6 @@ fn preload(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Wan
     let kind = get(store, mem, r, "type").unwrap_or_default();
     let kind = kind.trim_ascii().to_ascii_lowercase();
     let word = get(store, mem, r, "as")?.to_ascii_lowercase();
-    let images = "avif bmp gif jpeg jpg png svg+xml vnd.microsoft.icon webp x-icon x-png";
     let fonts = "collection opentype otf sfnt truetype ttf woff woff2";
     let is_of = |of: &str, all: &str| {
         kind.strip_prefix(of)
@@ -73,7 +73,7 @@ fn preload(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Wan
         "fetch" => (Use::Fetch, true),
         "script" => (Use::Async, script::is_javascript(&kind)),
         "style" => (Use::Style, kind == "text/css"),
-        "image" => (Use::Image, is_of("image/", images)),
+        "image" => (Use::Image, source_set::is_supported(&kind)),
         "font" => (
             Use::Font,
             is_of("font/", fonts) || is_of("application/", "font-woff"),
@@ -85,7 +85,11 @@ fn preload(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Wan
         return None;
     }
     let how = How::of_element(get(store, mem, r, "crossorigin").as_deref());
-    let href = href(store, mem, r)?;
+    let href = href(store, mem, r);
+    let href = match purpose {
+        Use::Image => source_set::of_link(interpreter, mem, r, href),
+        _ => href,
+    }?;
     Some(Wanted { purpose, href, how })
 }
 
@@ -116,22 +120,83 @@ fn module_preload(
 }
 
 /// What the link asks for that is read ahead: see `scan`.
-pub fn ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Wanted> {
+pub fn ahead(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Wanted> {
     let sheet = sheets::ahead(interpreter, mem, r).map(|(href, how)| Wanted {
         purpose: Use::Style,
         href,
         how,
     });
-    let module = || module_preload(interpreter, mem, r).and_then(Result::ok);
-    sheet
-        .or_else(|| preload(interpreter, mem, r))
-        .or_else(module)
+    if sheet.is_some() {
+        return sheet;
+    }
+    let preload = preload(interpreter, mem, r);
+    preload.or_else(|| module_preload(interpreter, mem, r).and_then(Result::ok))
+}
+
+/// HTML §4.6.7.9 Link type "icon": the address of the icon for who shows the page, where the head is asked alone, as in Chrome 159. Of
+/// several the one is it that is nearest to 32 pixels and not smaller, and of such the last. A page without one has that of its server.
+pub fn icon(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> String {
+    const SIDE: u32 = 32;
+    let store = interpreter.store;
+    let head = document::head(mem, document);
+    let links: Vec<Ref<Node>> = match head.some() {
+        Some(head) => node::children(mem, head)
+            .filter(|r| may_load(mem, *r))
+            .collect(),
+        None => Vec::new(),
+    };
+    let mut best = None;
+    for r in links {
+        let kind = get(store, mem, r, "type").unwrap_or_default();
+        let may = has(store, mem, r, "icon") && sheets::applies(interpreter, mem, r);
+        if !may || !kind.is_empty() && !source_set::is_supported(&kind) {
+            continue;
+        }
+        let Some(address) = href(store, mem, r) else {
+            continue;
+        };
+        let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
+            continue;
+        };
+        // How far it is from the size, where one that is too small comes behind all that are not.
+        let sizes = get(store, mem, r, "sizes")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let far = |word: &str| match word.split_once('x') {
+            _ if word == "any" => Some(0),
+            Some((width, _)) => match width.parse::<u32>().ok()? {
+                width if width < SIDE => Some(u32::MAX / 2 - width),
+                width => Some(width - SIDE),
+            },
+            None => None,
+        };
+        let far = sizes.split_ascii_whitespace().filter_map(far).min();
+        let far = far.unwrap_or(u32::MAX);
+        if best.is_none_or(|(least, _)| far <= least) {
+            best = Some((far, address));
+        }
+    }
+    if let Some((_, address)) = best {
+        return text::whole(store, mem, address).to_string();
+    }
+    let own = window::visited(interpreter, mem, "location.href");
+    let own = Url::parse(&own, None).filter(|own| ["http", "https"].contains(&own.scheme()));
+    let root = own.and_then(|own| Url::parse("/favicon.ico", Some(&own)));
+    root.map_or_else(String::new, |root| root.to_string())
 }
 
 /// The attributes whose change has a link fetch again what it names.
 pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, name: QName) {
     sheets::changed(interpreter, mem, r, name);
-    let names = ["rel", "href", "type", "as", "crossorigin"];
+    let names = [
+        "rel",
+        "href",
+        "type",
+        "as",
+        "crossorigin",
+        "imagesrcset",
+        "imagesizes",
+    ];
     let is = |of: &&str| QName::plain(interpreter.store.name(of)) == name;
     if may_load(mem, r) && names.iter().any(is) && is_connected(mem, r) {
         fetch(interpreter, mem, r);

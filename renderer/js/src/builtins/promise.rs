@@ -316,6 +316,12 @@ impl Interpreter<'_> {
         self.conclude(mem, promise, REJECTED, reason);
     }
 
+    /// Web IDL §3.2.24.1 "mark as handled".
+    pub fn be_quiet(&self, mem: &mut Mem, promise: Value) {
+        let r = promise.as_object().expect("a promise");
+        mem.edit(r).set_own_cell(HANDLED, Value::TRUE);
+    }
+
     /// ECMAScript §27.2.5.4.1 PerformPromiseThen ( promise, onFulfilled, onRejected [ , resultCapability ] ).
     pub fn react(&self, mem: &mut Mem, promise: Value, reaction: &[Value; 4]) {
         let list = List::default().extend(mem, *reaction);

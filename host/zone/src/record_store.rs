@@ -274,6 +274,7 @@ mod tests {
     use apiclient_view::surface::{
         AddressRoot, AttackerPart, PartKind, Provenance, RecordClass, Root, Segment, UrlAuthority,
     };
+    use fetch_metadata::Destination;
     use std::path::PathBuf;
 
     const PAGE: &str = "https://a.test";
@@ -361,7 +362,7 @@ mod tests {
         let mut s = dir.open();
         let u = "https://a.test/api/me";
         s.solved(record(A, &[u]), 0);
-        let x = || observed::tests::exchange("GET", u, "", "application/json");
+        let x = || observed::tests::exchange("GET", u, Destination::None, "application/json");
         assert!(s.observed(x(), Some(4)).len() == 1);
         assert!(s.observed(x(), Some(2)).is_empty());
         let of = |f: fn(&Row) -> bool| s.feed().rows().filter(|r| f(r)).count();
@@ -377,7 +378,12 @@ mod tests {
 
     /// The endpoint of the records that takes what the page sent to `url`, with every observed address its row names.
     fn taken(s: &RecordStore, url: &str) -> Option<(String, Vec<String>)> {
-        let own = observed::tests::key_of(&observed::tests::exchange("GET", url, "", ""));
+        let own = observed::tests::key_of(&observed::tests::exchange(
+            "GET",
+            url,
+            Destination::None,
+            "",
+        ));
         let Some(Row::Observed(o)) = s.feed().get(&RowKey::Observed(own)) else {
             panic!("the page sent a request to {url}")
         };
@@ -396,7 +402,10 @@ mod tests {
         let dir = Scratch::new("join");
         let mut s = dir.open();
         let sent = |s: &mut RecordStore, u: &str| {
-            s.observed(observed::tests::exchange("GET", u, "", ""), None);
+            s.observed(
+                observed::tests::exchange("GET", u, Destination::None, ""),
+                None,
+            );
         };
         let (order, shoe, fresh) = (
             "https://a.test/orders/42",
@@ -484,7 +493,7 @@ mod tests {
         };
         let a = row(&s);
         assert_eq!(a.sent_here, SentHere::default());
-        let mut x = observed::tests::exchange("POST", u, "", "application/json");
+        let mut x = observed::tests::exchange("POST", u, Destination::None, "application/json");
         x.headers = vec![("Client-Id".to_owned(), "k1".to_owned())];
         s.observed(x.clone(), None);
         let here = SentHere {
@@ -504,7 +513,12 @@ mod tests {
         let mut s = dir.open();
         let gql = |body: &str| Exchange {
             body: Some(body.as_bytes().to_vec()),
-            ..observed::tests::exchange("POST", "https://a.test/gql", "", "application/json")
+            ..observed::tests::exchange(
+                "POST",
+                "https://a.test/gql",
+                Destination::None,
+                "application/json",
+            )
         };
         let new = s.observed(
             gql(r#"[{"operationName":"A"},{"operationName":"B"}]"#),
@@ -554,7 +568,7 @@ mod tests {
         let mut s = dir.open();
         let file = "149e9513-01fa-4fb0-aad4-566afd725d1b.jpg.webp";
         let url = format!("https://a.test/1024/live/{file}");
-        let x = observed::tests::exchange("GET", &url, "image", "image/webp");
+        let x = observed::tests::exchange("GET", &url, Destination::Image, "image/webp");
         s.observed(x.clone(), None);
         let key = observed::tests::key_of(&x);
         assert_eq!(
@@ -583,7 +597,9 @@ mod tests {
         let url = |id: u32| format!("https://a.test/y/{id}/wins");
         s.solved(record(A, &[&url(2024)]), 0);
         s.solved(record(B, &[&url(2025)]), 0);
-        let x = |id: u32| observed::tests::exchange("GET", &url(id), "", "application/json");
+        let x = |id: u32| {
+            observed::tests::exchange("GET", &url(id), Destination::None, "application/json")
+        };
         for (id, document) in [(2024, 1), (2025, 2), (2024, 3)] {
             s.observed(x(id), Some(document));
         }

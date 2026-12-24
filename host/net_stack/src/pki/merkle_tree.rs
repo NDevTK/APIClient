@@ -380,8 +380,7 @@ impl MerkleTree for MerkleTreeInMemory {
 
 #[cfg(test)]
 mod tests {
-    use base64::Engine as _;
-    use base64::engine::general_purpose::STANDARD;
+    use crate::base::base64::{Base64DecodePolicy, base64_decode};
 
     use super::*;
     use crate::pki::string_util::hex_encode;
@@ -868,15 +867,14 @@ mod tests {
     }
 
     fn base64_hash(t: &FileTest, key: &str) -> TreeHash {
-        STANDARD
-            .decode(t.get(key))
+        base64_decode(t.get(key).as_ref(), Base64DecodePolicy::Strict)
             .expect("base64")
             .try_into()
             .expect("a SHA-256 hash")
     }
 
     fn base64_bytes(t: &FileTest, key: &str) -> Vec<u8> {
-        STANDARD.decode(t.get(key)).expect("base64")
+        base64_decode(t.get(key).as_ref(), Base64DecodePolicy::Strict).expect("base64")
     }
 
     /// InclusionProofFileTest over one case; a truncated, extended or bit-flipped proof does not compute the

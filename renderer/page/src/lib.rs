@@ -20,6 +20,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 pub use renderer_web::member::Faces;
 use renderer_web::member::{thread, web};
+pub use renderer_web::person::By;
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Use};
@@ -59,6 +60,8 @@ record! {
         deferred: f64,
                 /// The title that who runs the page was told, and the number of the document's change that was the last by then.
         title: Value,
+        /// The address of the icon that it was told, or a hole.
+        icon: Value,
                         titled_at: u32,
         /// What it does before another document takes its place, a `Leaving` whose turn is next, or 0.
         leaving: u32,
@@ -169,6 +172,8 @@ pub enum Rest {
     Left,
     /// The page called `alert` with this text, as the program of an attack does.
     Fired(Value),
+    /// How the person does what [`Pages::click`] asked for, or none where nobody can click that element: it is clicked all the same.
+    Acts(Option<By>),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
     /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`]. It never comes again
@@ -295,6 +300,7 @@ impl<'s> Pages<'s> {
         let (page, new) = world.mem.make::<Page>(0);
         (new.path, new.document, new.parser) = (path, document, parser);
         new.title = Value::name(Name::EMPTY.0);
+        new.icon = Value::HOLE;
         world.set_anchor(page);
     }
 
@@ -327,9 +333,22 @@ impl<'s> Pages<'s> {
         let mut all = std::mem::take(&mut thread(&mut self.interpreter).happened);
         let page = world.anchor::<Page>();
         let of = world.mem.get(page);
-        let (document, before) = (of.document, of.title);
+        let (document, before, icon) = (of.document, of.title, of.icon);
         let changes = Changes::count(&world.mem, document);
-        if self.notes && of.titled_at != changes {
+        let is_other = of.titled_at != changes;
+        // While the document is parsed its icons come one by one.
+        if self.notes
+            && (is_other || icon == Value::HOLE)
+            && tasks::is_parsed(&self.interpreter, &mut world.mem)
+        {
+            let now = renderer_web::links::icon(&mut self.interpreter, &mut world.mem, document);
+            let told = (icon != Value::HOLE).then(|| text::whole(self.store, &world.mem, icon));
+            if told.is_none_or(|told| told.to_string() != now) {
+                world.mem.edit(page).icon = Value::name(self.store.name(&now).0);
+                all.push(Happened::Icon(now));
+            }
+        }
+        if self.notes && is_other {
             world.mem.edit(page).titled_at = changes;
             let now = document::title_of(self.store, &mut world.mem, document);
             let [is, was] = [now, before].map(|v| text::whole(self.store, &world.mem, v));
@@ -408,7 +427,7 @@ impl<'s> Pages<'s> {
         all.into_iter().map(of).collect()
     }
 
-    /// The person clicks the element there. Whether one stands there.
+    /// The person clicks the element there, as [`Rest::Acts`] says once it is laid out. Whether one stands there.
     pub fn click(&mut self, world: &mut World, place: &[u32]) -> bool {
         self.interpreter.stand(&world.mem, Self::path(world));
         let document = window::document(&self.interpreter, &world.mem);
@@ -440,7 +459,7 @@ impl<'s> Pages<'s> {
             Answer::Failed => Value::NULL,
             Answer::Image(width, height) => request::size(mem, width, height),
         };
-        request::answer(&self.interpreter, mem, id, answer);
+        request::answer(&mut self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }
@@ -1009,6 +1028,9 @@ impl<'s> Pages<'s> {
                     return None;
                 }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if let Some(by) = By::told(self.store, call, value) {
+                    return Some(Rest::Acts(by));
+                }
                 if let Some(text) = history::asked(&world.mem, value) {
                     let member = call;
                     return self.asks_writes.then_some(Rest::Goes { member, text });

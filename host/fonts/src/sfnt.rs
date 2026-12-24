@@ -5,7 +5,7 @@
 //!
 //! Named residual. Not covered: Type 1, PCF, WOFF and data-fork suitcase files, which are no font here, and the Unicode characters
 //! FreeType makes of glyph names where an sfnt has no Unicode cmap. Next diff builds: a reader of Type 1's font dictionary beside
-//! this one, once the engine draws its glyphs. Absence shows as: `skipped` in the visit's @FONTTABLE record.
+//! this one, once fonts/ draws its glyphs. Absence shows as: `skipped` in the @FONTS record.
 
 use crate::coverage::Coverage;
 use crate::face::{FontFace, Instance, Table, postscript_of};

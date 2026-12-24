@@ -64,19 +64,14 @@ pub fn request(
     Ok(FetchRequest {
         method: asked.method.clone(),
         url: asked.address.clone(),
-        destination: asked.destination.name().to_owned(),
+        destination: destination(&asked.destination),
         mode: match asked.mode {
             Mode::SameOrigin => fetch_metadata::Mode::SameOrigin,
             Mode::NoCors => fetch_metadata::Mode::NoCors,
             Mode::Cors => fetch_metadata::Mode::Cors,
         },
-        credentials: match asked.credentials {
-            Credentials::Omit => "omit",
-            Credentials::SameOrigin => "same-origin",
-            Credentials::Include => "include",
-        }
-        .to_owned(),
-        referrer: document.url.clone(),
+        credentials: asked.credentials.clone(),
+        referrer: Some(document.url.clone()),
         referrer_policy: document.referrer_policy,
         page_headers: headers
             .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
@@ -112,6 +107,21 @@ pub fn request(
         is_prefetch: asked.is_prefetch,
         keepalive: false,
     })
+}
+
+/// The destinations that a page's own requests have, among the standard's.
+pub fn destination(of: &Destination) -> fetch_metadata::Destination {
+    use fetch_metadata::Destination as To;
+    match of {
+        Destination::None => To::None,
+        Destination::Script => To::Script,
+        Destination::Image => To::Image,
+        Destination::Style => To::Style,
+        Destination::Json => To::Json,
+        Destination::Text => To::Text,
+        Destination::Font => To::Font,
+        Destination::Track => To::Track,
+    }
 }
 
 /// What the renderer is sent of the outcome of the fetch for `asked`: what a script or the element that asked may use, and nothing

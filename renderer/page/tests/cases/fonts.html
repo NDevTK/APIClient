@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+addEventListener("load", async () => {
+await document.fonts.ready;
+const f=document.fonts; const log=(...a)=>print(...a);
+log(Object.prototype.toString.call(f), f===document.fonts, f.status, f.size, Object.getOwnPropertyNames(FontFaceSet.prototype).sort(), Object.getPrototypeOf(FontFaceSet.prototype)===EventTarget.prototype);
+log(Object.getOwnPropertyNames(FontFace.prototype).sort());
+const t=async(n,g)=>{try{const v=await g();log(n,Array.isArray(v)?'['+v.length+']':v)}catch(e){log(n,'threw',e.name+': '+e.message)}};
+log(f.ready===f.ready);
+await t('check',()=>f.check('12px serif')); await t('check none',()=>f.check('12px NoSuch')); await t('check bad',()=>f.check('x')); await t('check empty',()=>f.check('')); await t('check sys',()=>f.check('caption')); await t('check inherit',()=>f.check('inherit')); await t('check text',()=>f.check('12px serif','')); 
+await t('load',()=>f.load('12px serif')); await t('load bad',()=>f.load('nonsense'));await t('load none',()=>f.load('12px NoSuch','a'));
+const show=x=>[x.family,x.style,x.weight,x.stretch,x.unicodeRange,x.variant,x.featureSettings,x.variationSettings,x.display,x.ascentOverride,x.descentOverride,x.lineGapOverride,x.sizeAdjust,x.status].join('|');
+const a=new FontFace('My Font','url(/none.woff2)'); log(show(a), Object.prototype.toString.call(a), a.loaded===a.loaded);
+const b=new FontFace('x','local(Arial)',{weight:'bold',style:'italic',display:'swap',unicodeRange:'U+0-FF, u+4??',stretch:'50%',ascentOverride:'90%'}); log(show(b));
+for(const [n,args] of [['no source',['x']],['empty source',['x','']],['bad source',['x','foo']],['bad family',['','url(a)']],['family list',['a, b','url(a)']],['number family',['5x','url(a)']],['quoted',['"q r"','url(a)']],['bad weight',['x','url(a)',{weight:'heavy'}]],['bad range',['x','url(a)',{unicodeRange:'zz'}]],['bad display',['x','url(a)',{display:'zz'}]],['bad style',['x','url(a)',{style:'zz'}]],['weights',['x','url(a)',{weight:'100 900'}]],['buffer',['x',new ArrayBuffer(3)]],['bytes',['x',new Uint8Array(9)]],['number',['x',5]]])
+ { let x; try{x=new FontFace(...args); log(n,show(x)); const r=await Promise.race([x.loaded.then(()=>'loaded',e=>e.name+': '+e.message),new Promise(r=>setTimeout(r,60,'waits'))]); log('  ',r,x.status);}catch(e){log(n,'threw',e.name+': '+e.message)} }
+log(f.size); log(f.add(a)===f, f.size, f.has(a), f.has(b)); f.add(a); log(f.size, f.delete(b), f.delete(a), f.size); f.add(a).add(b); log([...f].length, [...f.values()][0]===a, [...f.entries()][0].length, [...f.keys()].length); f.forEach((v,k,s)=>log('each',v===k,s===f)); 
+for(const k of ['loading','loadingdone','loadingerror']) f.addEventListener(k,e=>log('event',k,e.constructor.name,e.fontfaces.length,f.status));
+const p=a.load(); log('loading',a.status,f.status,p===a.loaded); const r1=f.ready; await t('a',()=>p); log(a.status,f.status); await new Promise(r=>setTimeout(r,50)); log(f.status, r1===f.ready);
+await t('b',()=>b.load().then(x=>x===b)); log(b.status); await new Promise(r=>setTimeout(r,50));
+f.clear(); log(f.size); try{a.weight='zz'}catch(e){log('set',e.name,e.message)} a.weight='700'; log(a.weight); try{a.family='';log(a.family)}catch(e){log('set',e.name,e.message)}
+await t('load of set',async()=>{f.add(b);return (await f.load('italic bold 12px x','a')).length}); await t('load wrong text',async()=>(await f.load('italic bold 12px x','\u4e00')).length);
+try{f.add(5)}catch(e){log(e.name,e.message)} try{new FontFaceSet([])}catch(e){log(e.name,e.message)}
+});
+</script>

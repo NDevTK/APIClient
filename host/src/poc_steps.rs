@@ -112,6 +112,10 @@ fn act_step(act: &Value) -> Option<Step> {
     match kind.as_str() {
         "message" => None,
         "scroll" => person(format!("Scroll {at}")),
+        "press" => person(format!(
+            "Tab to {at} and press {}",
+            get(o, "key").unwrap_or_default()
+        )),
         "close-request" => person("Press Escape: a close request".to_owned()),
         "activation" => {
             let frames: Vec<String> = match o.get("frames") {
@@ -340,6 +344,7 @@ mod tests {
         let acts = r##"[{"kind":"click","target":"#go","type":"click","handler":"go"},
             {"kind":"message","target":"window","type":"message","route":"opener"},
             {"kind":"scroll","target":"document","type":"scroll"},
+            {"kind":"press","target":"#a","type":"click","key":"Enter"},
             {"kind":"input","target":"#q","type":"change"}]"##;
         let attack = r##"[{"step":"serve","method":"GET","url":"https://a.test/x","body":"b"},
             {"step":"open","address":"https://v.test/#p"},
@@ -360,6 +365,7 @@ mod tests {
                     "The attacker's page posts {\"k\":1} to it in the frame #f, from https://a.test"
                 ),
                 (Actor::Person, "Scroll the page"),
+                (Actor::Person, "Tab to the element #a and press Enter"),
                 (
                     Actor::Person,
                     "Type into the element #q, then move the focus out of it"

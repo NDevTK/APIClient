@@ -192,6 +192,25 @@ pub struct Web {
     pub range_contents: Machine,
     pub range_insert: Machine,
     pub clone_node: Machine,
+    /// `caches::came`.
+    pub cache_came: Machine,
+    /// `cookie::read`.
+    pub cookies_read: Machine,
+    /// `browser::calls_back`.
+    pub calls_back: Machine,
+    /// `broadcast::brings`.
+    pub broadcast: Machine,
+    /// `notification::permission_asked`.
+    pub permission_asked: Machine,
+    /// `scheduler::posted`.
+    pub posted: Machine,
+    /// Those of `locks`.
+    pub lock_granted: Machine,
+    pub lock_released: Machine,
+    pub lock_settles: Machine,
+    /// Those of `fonts`.
+    pub font_ended: Machine,
+    pub fonts_loaded: Machine,
     /// Those of `indexed_db`.
     pub to_key: Machine,
     pub operate: Machine,
@@ -201,6 +220,8 @@ pub struct Web {
     pub fail_request: Machine,
     pub tell_abort: Machine,
     pub proceed: Machine,
+    /// `image::updates`.
+    pub image_updates: Machine,
     /// `image::decode`.
     pub decode: Machine,
     /// `selection::tell`.
@@ -283,6 +304,8 @@ pub struct Thread {
     pub listeners: Name,
     /// The key under which an image keeps its request.
     pub request: Name,
+    /// The key under which an element keeps its `image::Loader`.
+    pub image: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
     /// How large the page's window is.
@@ -758,7 +781,7 @@ pub fn tables() -> Tables {
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
-    let clicked = machine(&mut tables, "clicked", 1, crate::person::click);
+    let clicked = machine(&mut tables, "clicked", 3, crate::person::click);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -829,6 +852,22 @@ pub fn tables() -> Tables {
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let cookies_read = machine(&mut tables, "cookies_read", 1, crate::cookie::read);
+    let calls_back = machine(&mut tables, "calls_back", 1, crate::browser::calls_back);
+    let broadcast = machine(&mut tables, "broadcast", 0, crate::broadcast::brings);
+    let permission_asked = machine(
+        &mut tables,
+        "permission_asked",
+        1,
+        crate::notification::permission_asked,
+    );
+    let posted = machine(&mut tables, "posted", 1, crate::scheduler::posted);
+    let lock_granted = machine(&mut tables, "lock_granted", 2, crate::locks::granted);
+    let lock_released = machine(&mut tables, "lock_released", 0, crate::locks::released);
+    let lock_settles = machine(&mut tables, "lock_settles", 0, crate::locks::settles);
+    let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
+    let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
+    let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
     let to_key = machine(&mut tables, "to_key", 2, crate::indexed_db::key::convert);
     let operate = machine(
         &mut tables,
@@ -867,6 +906,7 @@ pub fn tables() -> Tables {
         crate::indexed_db::transaction::tell_abort,
     );
     let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
+    let image_updates = machine(&mut tables, "image_updates", 0, crate::image::updates);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
@@ -897,6 +937,11 @@ pub fn tables() -> Tables {
     for home in Home::all() {
         let own = members(&mut tables, &mut bound, home);
         unforgeable.extend(own.map(|(object, names)| (home, object, names)));
+    }
+    for (alias, name) in crate::ALIASES {
+        let global = Intrinsic::Global as builtins::Home;
+        let same = Constant::SameAs(global, name);
+        tables.constants.push((global, alias, same, HIDDEN));
     }
     crate::ambient::console(&mut tables);
     crate::css::namespace(&mut tables);
@@ -986,7 +1031,19 @@ pub fn tables() -> Tables {
         range_contents,
         range_insert,
         clone_node,
+        image_updates,
         decode,
+        cache_came,
+        cookies_read,
+        calls_back,
+        broadcast,
+        permission_asked,
+        posted,
+        lock_granted,
+        lock_released,
+        lock_settles,
+        font_ended,
+        fonts_loaded,
         to_key,
         operate,
         perform,
@@ -1051,6 +1108,7 @@ pub fn tables() -> Tables {
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
+            image: platform::own_name(store, "image"),
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
             has_measured: false,

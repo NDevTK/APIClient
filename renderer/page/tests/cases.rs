@@ -181,7 +181,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         .next()
                         .expect("a first part")
                         .to_owned();
-                    let is_image = asked.purpose == Use::Image;
+                    let is_image = matches!(asked.purpose, Use::Image | Use::LazyImage);
                     let answer = match std::fs::read(file(&address)) {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
@@ -199,6 +199,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                             })
                         }
                         Err(_) => Answer::Failed,
+                        Ok(_) if is_image && address.starts_with("wide") => Answer::Image(120, 60),
                         Ok(_) if is_image => Answer::Image(3, 4),
                         Ok(source) => {
                             let url = format!("{origin}/{address}");
@@ -339,6 +340,21 @@ fn stores_have_what_they_have_in_chrome() {
 #[test]
 fn transactions_go_as_in_chrome() {
     check("idb-transactions");
+}
+
+#[test]
+fn faces_are_those_of_chrome() {
+    check("fonts");
+}
+
+#[test]
+fn fonts_are_ready_when_they_are_in_chrome() {
+    check("fonts-ready");
+}
+
+#[test]
+fn caches_keep_what_they_do_in_chrome() {
+    check("caches");
 }
 
 #[test]
@@ -495,4 +511,39 @@ fn a_written_script_from_outside_holds_the_parser_up() {
 #[test]
 fn messages_and_timers_come_in_the_order_of_chrome() {
     check("messages");
+}
+
+#[test]
+fn tasks_have_their_turn_by_their_priority() {
+    check("scheduler");
+}
+
+#[test]
+fn locks_are_held_in_turn() {
+    check("locks");
+}
+
+#[test]
+fn a_channel_reaches_those_of_its_name() {
+    check("broadcast");
+}
+
+#[test]
+fn what_a_machine_at_rest_answers_is_what_chrome_says() {
+    check("small");
+}
+
+#[test]
+fn the_cookie_store_has_the_cookies_of_the_document() {
+    check("cookie-store");
+}
+
+#[test]
+fn a_picture_shows_the_source_that_chrome_chooses() {
+    check("pictures");
+}
+
+#[test]
+fn an_image_is_asked_for_once_a_script_is_done_with_it() {
+    check("sources");
 }

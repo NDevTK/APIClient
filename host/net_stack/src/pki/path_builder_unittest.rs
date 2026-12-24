@@ -41,9 +41,8 @@ use super::verify_certificate_chain::{
 };
 use super::verify_error::StatusCode;
 use super::verify_signed_data::{PublicKey, SignatureVerifyCache};
+use crate::base::base64::{Base64DecodePolicy, base64_decode};
 use crate::ssl::bytestring::{CBS_ASN1_BITSTRING, CBS_ASN1_OBJECT, CBS_ASN1_SEQUENCE, Cbb};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 
 /// CheckPathAfterVerification's override, given the path.
 type CheckPath = Box<dyn FnMut(&mut CertPathBuilderResultPath)>;
@@ -1816,9 +1815,11 @@ struct MtcTest {
 
 impl MtcTest {
     fn set_up() -> Self {
-        let subtree_hash = STANDARD
-            .decode("K/o/0tKQMz/Qdk+F3U9ViXjhYBCgb675l9vH7atcQxQ=")
-            .expect("base64");
+        let subtree_hash = base64_decode(
+            b"K/o/0tKQMz/Qdk+F3U9ViXjhYBCgb675l9vH7atcQxQ=",
+            Base64DecodePolicy::Strict,
+        )
+        .expect("base64");
         let subtrees = |hash: TreeHash| {
             vec![LogTrustedSubtrees {
                 log_number: 1,

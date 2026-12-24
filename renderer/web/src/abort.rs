@@ -9,29 +9,30 @@ use crate::target::{self, Listener, Listeners};
 use crate::tasks;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
-use renderer_js::builtins::{Call, Stop};
+use renderer_js::builtins::{Call, Stop, promise};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
-use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 
 record! {
     /// What an AbortSignal keeps.
     pub struct Signal = 46 {
         /// Whether it hangs on others: "dependent".
         depends: u16,
-        gap: u32,
+        /// Of a TaskSignal, the place of its priority in `scheduler::PRIORITIES`.
+        pub priority: u32,
         /// "Abort reason", a hole while it is not aborted.
         reason: Value,
         /// "Abort algorithms": by turns the list a listener is taken out of, and the listener.
                 removes: List<Value>,
-        /// The same of streams: `Row`s of tasks for `streams::run`.
+        /// The same of streams, `Row`s of tasks for `streams::run`, and promises that are rejected with the reason.
         does: List<Value>,
         sources: List<Value>,
         dependents: List<Value>,
     }
 }
 
-fn of(mem: &Mem, r: Ref<Object>) -> Ref<Signal> {
+pub fn of(mem: &Mem, r: Ref<Object>) -> Ref<Signal> {
     let state = platform::state(mem, r).as_handle::<{ tag::STATE }, _>();
     state.expect("a signal has its state")
 }
@@ -76,6 +77,20 @@ pub fn does_then(mem: &mut Mem, signal: Ref<Object>, tasks: Value) {
     mem.edit(signal).does = does;
 }
 
+/// Has the abort of the signal, if the value is one, reject the promise.
+pub fn rejects(mem: &mut Mem, signal: Value, promise: Value) {
+    if let Some(signal) = signal.as_object() {
+        does_then(mem, signal, promise);
+    }
+}
+
+/// The promise is settled without it.
+pub fn rejects_no_more(mem: &mut Mem, signal: Value, promise: Value) {
+    if let Some(signal) = signal.as_object() {
+        does_not(mem, signal, promise);
+    }
+}
+
 pub fn does_not(mem: &mut Mem, signal: Ref<Object>, tasks: Value) {
     let signal = of(mem, signal);
     let does = cells(mem, mem.get(signal).does).into_iter();
@@ -89,6 +104,18 @@ pub fn make(interpreter: &mut Interpreter<'_>, mem: &mut Mem, reason: Value) -> 
     new.reason = reason;
     let state = Value::handle::<{ tag::STATE }, _>(r);
     platform::make(interpreter, mem, Home::AbortSignal, state)
+}
+
+/// §2.3 The TaskSignal interface of Prioritized Task Scheduling: a signal with a priority.
+pub fn make_of_task(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    priority: u32,
+) -> Ref<Object> {
+    let (r, new) = mem.make::<Signal>(0);
+    (new.reason, new.priority) = (Value::HOLE, priority);
+    let state = Value::handle::<{ tag::STATE }, _>(r);
+    platform::make(interpreter, mem, Home::TaskSignal, state)
 }
 
 /// The reason that is given, or that of who gives none.
@@ -237,6 +264,17 @@ pub fn abort(s: &mut Step<'_, '_>) -> Next {
     let does = s.mem.get(signal).does;
     if let Some(tasks) = does.get(s.mem, 0) {
         does_not(s.mem, object.as_object().expect("a signal"), tasks);
+        if let Some(promise) = tasks.as_object() {
+            if !promise::is_pending(s.mem, tasks) {
+                return s.to(1);
+            }
+            let reason = s.mem.get(signal).reason;
+            debug_assert!(
+                s.mem.get(promise).is(Class::Promise),
+                "what a signal rejects"
+            );
+            return s.run(Machine::Settle, [tasks, reason, Value::TRUE], GOT, 1);
+        }
         let streams = web(s.interpreter.store).streams;
         return s.run(streams, [tasks, Value::UNDEFINED, Value::FALSE], GOT, 1);
     }

@@ -6,17 +6,18 @@
 
 use crate::explorer::{Explorer, Here, Waiting};
 use crate::stand::Stand;
-use crate::step::{ATTACKER, Step};
+use crate::step::{ATTACKER, Key, Step};
 use crate::way::Way;
 use renderer_js::store::{Name, Store};
+use renderer_page::By;
 use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(crate) enum Act {
     /// The attacker's page, which opened this one, posts a message to it. It is the one of this number on its path.
     Post(u32),
-    /// The person clicks an element.
-    Click(Rc<Target>),
+    /// The person clicks an element, with the pointer until it is known where that stands. `None`: nobody can.
+    Click(Rc<Target>, Option<By>),
     /// The act of this number among those that the page takes where it stands.
     Any(u32),
 }
@@ -40,6 +41,11 @@ pub(crate) fn of_any(store: &Store, name: Name) -> Name {
 }
 
 impl Act {
+    /// Whether it is one that somebody can do.
+    pub fn is_done(&self) -> bool {
+        !matches!(self, Act::Click(_, None))
+    }
+
     /// The act as a step of a path on which it was done.
     pub fn step(&self, store: &Store, way: &Way) -> Step {
         match self {
@@ -50,9 +56,20 @@ impl Act {
                 });
                 Step::Post { data, from }
             }
-            Act::Click(target) => Step::Click {
-                on: target.selector.clone(),
-            },
+            Act::Click(target, by) => {
+                let on = target.selector.clone();
+                match by.expect("a finding is made of what somebody can do") {
+                    By::Pointer => Step::Click { on },
+                    By::Enter => Step::Press {
+                        on,
+                        key: Key::Enter,
+                    },
+                    By::Space => Step::Press {
+                        on,
+                        key: Key::Space,
+                    },
+                }
+            }
             Act::Any(_) => unreachable!("a path has the act that was done"),
         }
     }
@@ -92,7 +109,7 @@ impl Explorer<'_> {
                 self.has_posted = true;
                 true
             }
-            Act::Click(target) => {
+            Act::Click(target, _) => {
                 self.has_clicked = true;
                 self.pages.click(&mut self.world, &target.place)
             }
@@ -103,6 +120,20 @@ impl Explorer<'_> {
         }
         here.way.acts.push(act);
         Next::Done
+    }
+
+    /// How the last act is done, now that it is known where its element stands. What the page does at an element that nobody can click is
+    /// of a forced path. Whether the path goes on: an attack does not that way.
+    pub(crate) fn acts_by(&mut self, here: &mut Here, by: Option<By>) -> bool {
+        let Some(Act::Click(target, way)) = here.way.acts.last_mut() else {
+            unreachable!("a click was asked for");
+        };
+        *way = by;
+        if by.is_none() {
+            self.unreached.insert(target.selector.clone());
+            here.way.force();
+        }
+        by.is_some() || here.attack().is_none()
     }
 
     /// What may be done to the page as it stands.
@@ -117,7 +148,10 @@ impl Explorer<'_> {
             all.push(Act::Post(posts.count() as u32 + 1));
         }
         let clicks = self.pages.takes_clicks(&mut self.world).into_iter();
-        all.extend(clicks.map(|(place, selector)| Act::Click(Rc::new(Target { place, selector }))));
+        all.extend(clicks.map(|(place, selector)| {
+            let target = Rc::new(Target { place, selector });
+            Act::Click(target, Some(By::Pointer))
+        }));
         all
     }
 

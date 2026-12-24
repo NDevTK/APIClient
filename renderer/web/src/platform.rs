@@ -8,6 +8,7 @@ use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, D, Next, Step};
 use renderer_js::object::{Class, Object, ObjectValue};
 use renderer_js::property::{Got, Key};
 use renderer_js::realm::Realm;
@@ -190,4 +191,21 @@ pub fn made(call: &mut Call<'_, '_>, r: Ref<Object>) -> Result<Value, Stop> {
         }
     }
     Ok(Value::object(r))
+}
+
+/// `made` of a constructor of several steps.
+pub fn made_by(s: &mut Step<'_, '_>, r: Ref<Object>) -> Next {
+    let mut call = Call {
+        interpreter: s.interpreter,
+        mem: s.mem,
+        this: s.frame[B],
+        arguments: &[],
+        new_target: s.frame[D],
+        callee: s.frame[A].as_object().expect("the member"),
+        with: Value::HOLE,
+    };
+    match made(&mut call, r) {
+        Ok(v) => Next::Return(v),
+        Err(stop) => crate::member::next(stop),
+    }
 }

@@ -2,12 +2,13 @@
 //! speak as, which is the zone's own record of a document the record was seen in. Nothing an engine stated decides whom it
 //! speaks as: an instance's row names no document, and a header only the user agent sets is refused in a field.
 
+use apiclient_messages::Credentials;
 use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
 use apiclient_zone::forbidden_header::forbidden_request_header;
-use fetch_metadata::Mode;
+use fetch_metadata::{Destination, Mode};
 
 use crate::fetch::{DocumentRecord, FetchRequest};
 use crate::send_form::Filled;
@@ -74,10 +75,14 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
     Ok(FetchRequest {
         method: f.method.clone(),
         url: f.address.clone(),
-        destination: String::new(),
+        destination: Destination::None,
         mode: Mode::Cors,
-        credentials: if cookies { "include" } else { "omit" }.to_owned(),
-        referrer: s.record.url.clone(),
+        credentials: if cookies {
+            Credentials::Include
+        } else {
+            Credentials::Omit
+        },
+        referrer: Some(s.record.url.clone()),
         referrer_policy: s.record.referrer_policy,
         page_headers,
         body_class: if f.body.is_some() {
@@ -163,8 +168,8 @@ mod tests {
             );
         }
         let r = request(&filled(&[("X-Key", "k")]), &s, false).expect("a request");
-        assert_eq!(r.credentials, "omit");
-        assert_eq!(r.referrer, "https://app.test/a");
+        assert_eq!(r.credentials, Credentials::Omit);
+        assert_eq!(r.referrer.as_deref(), Some("https://app.test/a"));
         assert_eq!(r.asker, Asker::PersonSend);
         assert!(r.asks_redirects, "one send is one request");
         assert_eq!(

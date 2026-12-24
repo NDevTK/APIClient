@@ -5,6 +5,7 @@
 //! Time is the path's own: it stands still while nothing asks for it, and goes on to the next task when no other is left.
 
 use crate::event;
+use crate::fonts;
 use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
@@ -114,6 +115,12 @@ pub enum Ready {
     Loading = 0,
     Interactive,
     Complete,
+}
+
+/// Whether the page's document has been read to its end.
+pub fn is_parsed(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
+    let all = of(interpreter, mem);
+    mem.get(all).ready != Ready::Loading as u16
 }
 
 impl Ready {
@@ -304,6 +311,35 @@ fn wait_at(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f6
     let new = mem.edit(r);
     (new.due, new.order) = (due, order);
     push(mem, all, Value::handle::<{ tag::STATE }, _>(r));
+}
+
+/// Where a task stands among those that are due at the same time: Prioritized Task Scheduling §2.4 "effective priority".
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Turn {
+    Blocking,
+    /// Behind those, and ahead of the others.
+    Yields,
+    Visible,
+    Background,
+}
+
+/// Queues a task that has its turn by a priority.
+pub fn queue_by<const N: usize>(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    machine: Machine,
+    given: [Value; N],
+    delay: f64,
+    turn: Turn,
+) {
+    let r = make(mem, machine, given);
+    let behind = match turn {
+        Turn::Blocking => -LAST,
+        Turn::Yields => -LAST / 2.0,
+        Turn::Visible => 0.0,
+        Turn::Background => LAST / 2.0,
+    };
+    wait_at(interpreter, mem, r, delay, behind);
 }
 
 /// "Queue a global task", which runs the machine on these operands, and what stands for it: `cancel` takes it back.
@@ -714,6 +750,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
         _ => {
             if is_complete {
                 refresh::loaded(s.interpreter, s.mem);
+                fonts::document_loaded(s.interpreter, s.mem);
             }
             Next::Return(Value::UNDEFINED)
         }

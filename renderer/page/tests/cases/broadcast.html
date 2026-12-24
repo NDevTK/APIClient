@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const show = value => typeof value === "string" ? JSON.stringify(value) : Array.isArray(value) ? "[" + value.map(show).join(", ") + "]" : String(value);
+const tell = async (name, run) => { try { print(name, show(await run())); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const names = object => Object.getOwnPropertyNames(object).sort().join();
+(async () => {
+  const later = time => new Promise(done => setTimeout(done, time)), own = location.origin;
+  { const one = new BroadcastChannel("x"), two = new BroadcastChannel("x"), three = new BroadcastChannel("y"), seen = []; print(String(one), one.name, names(BroadcastChannel.prototype), Object.getPrototypeOf(BroadcastChannel.prototype) === EventTarget.prototype);
+    for (const [name, channel] of Object.entries({ one, two, three })) channel.addEventListener("message", event => seen.push([name, event.data, event.origin === own, event.source, event.ports.length, event.lastEventId, event.isTrusted].join(" ")));
+    one.postMessage(1); two.postMessage(2); seen.push("posted"); await later(40); two.close(); one.postMessage(3); await tell("closed", () => two.postMessage(1)); await tell("a function", () => one.postMessage(() => 1)); await tell("nothing", () => one.postMessage()); await later(40); print(seen.join(", "));
+    two.close(); const four = new BroadcastChannel("x"); four.onmessage = event => { event.data.push(4); print("four", event.data); }; const five = new BroadcastChannel("x"); five.onmessage = event => print("five", event.data); const list = [1]; one.postMessage(list); list.push(2); await later(40);
+    one.postMessage("lost"); four.close(); five.close(); await later(40); three.close(); one.close(); await tell("number", () => new BroadcastChannel(5).name); await tell("no name", () => new BroadcastChannel); }
+})();
+</script>

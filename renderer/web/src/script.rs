@@ -104,10 +104,8 @@ pub fn changed(
 ) {
     const SRC: QName = QName::plain(Name::SRC);
     links::changed(interpreter, mem, r, name);
-    let is_image = mem.get(r).name() == QName::html(Name::IMG);
-    if name == SRC && is_image {
-        image::update(interpreter, mem, r);
-    } else if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
+    image::changed(interpreter, mem, r, name);
+    if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
             let prepared = prepare(interpreter, mem, r, false);
             debug_assert!(
@@ -321,7 +319,7 @@ pub fn ask(
 }
 
 /// Puts a request where the page waits for its kind.
-fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<Request>) {
+pub fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<Request>) {
     let (all, me) = (tasks::of(interpreter, mem), request::value(r));
     let of = mem.edit(all);
     match purpose {
@@ -387,7 +385,7 @@ pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {
 /// The task of an image or a style sheet that was answered: its event, behind which it no longer delays the load event.
 pub fn loaded(s: &mut Step<'_, '_>) -> Next {
     let r = request(s.at(A));
-    if s.stage() == 0 {
+    if s.stage() == 0 && image::is_content(s.interpreter, s.mem, r) {
         let of = s.mem.get(r);
         let (is_good, element) = (of.answer != Value::NULL, Value::object(of.element));
         let kind = if is_good { "load" } else { "error" };

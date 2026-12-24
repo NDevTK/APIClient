@@ -2,13 +2,16 @@
 //! texts from the start, nobody to ask, and nothing but the program itself to say that it ran. The pages are those of
 //! testing/findings, whose check performs the same attacks in Chrome.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::store::Store;
 use renderer_page::{Answer, Pages, Rest, Visit};
-use renderer_solver::{Came, Explorer, Finding, Sink, Step, Waits};
+use renderer_solver::{Came, Explorer, Finding, Key, Sink, Step, Waits};
 
 const VISIT: &[(&str, &str)] = &[
     ("location.hash", "#a"),
@@ -277,8 +280,9 @@ fn what_is_only_assumed_is_said() {
 
 /// The explorer once it rests on a page with this script, of which no request is answered.
 fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) -> Explorer<'s> {
-    let markup = format!("<!doctype html><body><p id=p></p><script>{script}</script>");
+    let markup = format!("<!doctype html><body><p id=p>p</p><script>{script}</script>");
     let mut explorer = Explorer::new(store, &markup, &Visit::of(visit));
+    explorer.measures_with(Box::new(ahem::Ahem::read()));
     for _ in 0..1000 {
         let waits = explorer.turn(1000);
         for ask in explorer.asks() {
@@ -509,42 +513,79 @@ fn a_message_that_a_page_trusts_runs() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// What runs where the person clicks: the listeners of what they click and of what that stands in, and what the element does by itself.
+/// What runs where the person clicks: the listeners of what they click and of what that stands in, and what the element does by itself. What
+/// no pointer comes to is clicked by its key, if it has one.
 #[test]
 fn a_click_of_the_person_runs() {
     let store = renderer_page::store();
     let link = "javascript:alert(1)//";
     let mut wrong = Vec::new();
-    for (script, sink, set, on) in [
+    for (script, sink, set, on, key) in [
+        (
+            "var a = document.createElement('a'); a.href = text; a.append('a'); p.append(a)",
+            Sink::Link,
+            link,
+            "#p > a:nth-of-type(1)",
+            None,
+        ),
         (
             "var a = document.createElement('a'); a.href = text; p.append(a)",
             Sink::Link,
             link,
             "#p > a:nth-of-type(1)",
+            Some(Key::Enter),
+        ),
+        (
+            "p.innerHTML = '<input type=checkbox style=pointer-events:none>'; p.firstChild.onclick = () => eval(text)",
+            Sink::Eval,
+            "alert(1)",
+            "#p > input:nth-of-type(1)",
+            Some(Key::Space),
+        ),
+        (
+            "p.innerHTML = '<div style=overflow:hidden;height:0><button>b</button></div>'; p.onclick = () => eval(text)",
+            Sink::Eval,
+            "alert(1)",
+            "#p > div:nth-of-type(1) > button:nth-of-type(1)",
+            Some(Key::Enter),
+        ),
+        (
+            "p.innerHTML = '<div style=height:9999px></div><b>b</b>'; p.lastChild.onclick = () => eval(text)",
+            Sink::Eval,
+            "alert(1)",
+            "#p > b:nth-of-type(1)",
+            None,
         ),
         (
             "p.innerHTML = '<form id=f><input type=submit></form>'; document.forms[0].action = text",
             Sink::Form,
             link,
             "#f > input:nth-of-type(1)",
+            None,
         ),
         (
             "p.innerHTML = '<b></b><button></button>'; document.onclick = e => { if (e.isTrusted) eval(text) }",
             Sink::Eval,
             "alert(1)",
             "#p > button:nth-of-type(1)",
+            None,
         ),
         (
-            "p.onmousedown = () => { p.innerHTML = '<i></i>'; p.firstChild.onclick = () => eval(text) }",
+            "p.onmousedown = () => { p.innerHTML = '<i>i</i>'; p.firstChild.onclick = () => eval(text) }",
             Sink::Eval,
             "alert(1)",
             "#p > i:nth-of-type(1)",
+            None,
         ),
     ] {
         let script = format!("var text = name; {script}");
         let explorer = solved(&store, &script, VISIT);
         let found: Vec<_> = explorer.findings.iter().collect();
-        let click = Step::Click { on: on.to_owned() };
+        let on = on.to_owned();
+        let click = key.map_or(Step::Click { on: on.clone() }, |key| Step::Press {
+            on,
+            key,
+        });
         let is_as_stated = match &found[..] {
             [one] => one.sink == sink && one.set[0].1 == set && one.steps.last() == Some(&click),
             _ => false,
@@ -559,6 +600,29 @@ fn a_click_of_the_person_runs() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What nobody can click is no finding, and is said.
+#[test]
+fn what_nobody_can_click_is_said() {
+    let store = renderer_page::store();
+    for (script, on) in [
+        ("p.innerHTML = '<div></div>'", "div"),
+        ("p.innerHTML = '<b hidden>b</b>'", "b"),
+        ("p.innerHTML = '<b style=visibility:hidden>b</b>'", "b"),
+        ("p.innerHTML = '<b inert>b</b>'", "b"),
+        ("p.innerHTML = '<a href=x tabindex=-1></a>'", "a"),
+    ] {
+        let script = format!("var text = name; {script}; p.firstChild.onclick = () => eval(text)");
+        let explorer = solved(&store, &script, VISIT);
+        let said = format!(
+            "a click does something at #p > {on}:nth-of-type(1), and neither a pointer nor the keys come to it"
+        );
+        let found = &explorer.findings;
+        assert!(found.is_empty(), "{script}: {found:?}");
+        let unsought = explorer.unsought();
+        assert!(unsought.contains(&said), "{script}: {unsought:?}");
+    }
 }
 
 /// The address of the page that opened this one, which that has sent whole.

@@ -7,8 +7,9 @@
 //! Residual: what a path was asked is shown as whether its texts give all the answers, and not as the questions. The panel's detail
 //! of a record gets them as a list of its own. It shows as a record that says "forced" and not what for.
 
+use apiclient_messages::Credentials;
 use apiclient_messages::records::{
-    Class, Content, Finding, Need, Record, Run, SourceOf, Step, What,
+    Class, Content, Finding, Key, Need, Record, Run, SourceOf, Step, What,
 };
 use apiclient_view::body::Span;
 use apiclient_view::endpoint::{Operation, RequestKind};
@@ -20,6 +21,7 @@ use apiclient_view::surface::{
 };
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{operation, sent_body};
+use fetch_metadata::Destination;
 use sha::Hash;
 use std::collections::BTreeSet;
 
@@ -61,7 +63,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
                 referrer,
             } => {
                 let mut open = serde_json::json!({"step": "open", "address": **address});
-                for (member, text) in [("name", name), ("from", referrer)] {
+                for (member, text) in [("name", name), ("referrer", referrer)] {
                     if let Some(text) = text {
                         open[member] = text.to_string().into();
                     }
@@ -76,11 +78,21 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
                 let data: serde_json::Value =
                     serde_json::from_str(data).unwrap_or_else(|_| data.to_string().into());
                 serde_json::json!({
-                    "step": "post", "data": data, "origin": **from, "after": acts.len()
+                    "step": "post", "route": "opener", "data": data, "origin": **from, "after": acts.len()
                 })
             }
             Step::Click { on } => {
                 acts.push(serde_json::json!({"kind": "click", "target": **on, "type": "click"}));
+                continue;
+            }
+            Step::Press { on, key } => {
+                let key = match key {
+                    Key::Enter => "Enter",
+                    Key::Space => "Space",
+                };
+                acts.push(serde_json::json!({
+                    "kind": "press", "target": **on, "type": "click", "key": key
+                }));
                 continue;
             }
         });
@@ -291,9 +303,18 @@ fn input_class(needs: &[&Need]) -> InputClass {
 /// What the request that a record became was asked for, where it became one.
 pub struct AskedFor {
     /// Fetch §2.2.5 "destination".
-    pub destination: &'static str,
+    pub destination: Destination,
     pub is_prefetch: bool,
-    pub credentials: &'static str,
+    pub credentials: Credentials,
+}
+
+/// Fetch §2.2.5 "credentials mode", as the standard spells it.
+fn credentials(of: &Credentials) -> &'static str {
+    match of {
+        Credentials::Omit => "omit",
+        Credentials::SameOrigin => "same-origin",
+        Credentials::Include => "include",
+    }
 }
 
 pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> ApiRow {
@@ -393,7 +414,9 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
             RecordClass::PlainApi
         },
         kind: match asked {
-            Some(asked) if asked.is_prefetch || !asked.destination.is_empty() => RequestKind::Asset,
+            Some(asked) if asked.is_prefetch || asked.destination != Destination::None => {
+                RequestKind::Asset
+            }
             _ if resolved.is_none() => RequestKind::Undetermined,
             _ => RequestKind::Call,
         },
@@ -417,8 +440,8 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         operations_by_example: !is_known(&body_runs.iter().copied().cloned().collect::<Vec<_>>()),
         provenance,
         door: match asked.map(|asked| asked.destination) {
-            Some("") | None => "fetch".to_owned(),
-            Some(destination) => destination.to_owned(),
+            Some(Destination::None) | None => "fetch".to_owned(),
+            Some(destination) => destination.name().to_owned(),
         },
         address_class: if is_known(&record.address) {
             "concrete"
@@ -427,7 +450,7 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         }
         .to_owned(),
         attacker: is_shaped.then_some(roots),
-        credentials: vec![asked.map(|asked| asked.credentials.to_owned())],
+        credentials: vec![asked.map(|asked| credentials(&asked.credentials).to_owned())],
         destinations: vec![
             match is_same {
                 Some(true) => "same-origin",

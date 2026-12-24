@@ -1,4 +1,4 @@
-//! The engine process's ICC profile reader and its conversion to sRGB. The first byte says what the samples are; the rest is the
+//! The ICC profile reader and its conversion to sRGB. The first byte says what the samples are; the rest is the
 //! profile. Sixty-four pixels of set samples are converted by it.
 //!
 //! Nothing panics, and the alpha is kept, but under a table of four channels, which makes every pixel opaque.

@@ -1,0 +1,67 @@
+# Google Chrome for Testing 159.0.8154.112
+[object CacheStorage] true true
+keys []
+has false
+match none undefined
+delete none false
+[object Cache] false true
+keys ["one", "a b"]
+has one true
+open nothing threw TypeError: Failed to execute 'open' on 'CacheStorage': 1 argument required, but only 0 present.
+put undefined
+match Response 201 default  [["x-a","1"]] "first"
+match again Response 201 default  [["x-a","1"]] "first"
+other search undefined
+ignored search Response 201 default  [["x-a","1"]] "first"
+with a fragment Response 201 default  [["x-a","1"]] "first"
+of a Request Response 201 default  [["x-a","1"]] "first"
+of a POST undefined
+ignored method Response 201 default  [["x-a","1"]] "first"
+a bad address threw TypeError: Failed to execute 'match' on 'Cache': Failed to parse URL from http://[
+in any Response 201 default  [["x-a","1"]] "first"
+in a named undefined
+in one that is not there undefined
+put again undefined
+matchAll [Response 200 default  [] "second"]
+keys of it [Request GET /a?x=1 [] no-cors]
+put another undefined
+vary undefined
+vary with it Response 200 default  [["vary","x-lang"]] "de"
+ignored vary Response 200 default  [["vary","x-lang"]] "de"
+put the other undefined
+both [Response 200 default  [["vary","X-Lang"]] "fr"]
+all [Response 200 default  [] "second", Response 200 default  [["vary","X-Lang"]] "fr"]
+keys [Request GET /a?x=1 [] no-cors, Request GET /a?x=3 [["x-lang","fr"]] no-cors]
+keys of one [Request GET /a?x=1 [] no-cors]
+put a POST threw TypeError: Failed to execute 'put' on 'Cache': Request method 'POST' is unsupported
+put data threw TypeError: Failed to execute 'put' on 'Cache': Request scheme 'data' is unsupported
+put star threw TypeError: Failed to execute 'put' on 'Cache': Vary header contains *
+put 206 threw TypeError: Failed to execute 'put' on 'Cache': Partial response (status code 206) is unsupported
+put nothing threw TypeError: Failed to execute 'put' on 'Cache': 2 arguments required, but only 1 present.
+put no response threw TypeError: Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.
+put used threw TypeError: Failed to execute 'put' on 'Cache': Response body is already used
+true
+put locked threw TypeError: Failed to execute 'put' on 'Cache': Response body is already used
+empty body "null204"
+error undefined
+delete true
+delete again false
+delete all true
+left [Request GET /g [] no-cors, Request GET /e [] no-cors, Request GET /s [] no-cors]
+fetched "text/javascript"
+add undefined
+added true
+add missing threw TypeError: Failed to execute 'add' on 'Cache': Request failed
+add all undefined
+add nothing undefined
+add twice threw InvalidStateError: Failed to execute 'addAll' on 'Cache': Cache.addAll(): duplicate requests (http://127.0.0.1/block.js)
+add a POST threw TypeError: Failed to execute 'add' on 'Cache': Request method 'POST' is unsupported
+add data threw TypeError: Failed to execute 'add' on 'Cache': Request scheme 'data' is unsupported
+all with a missing threw TypeError: Failed to execute 'addAll' on 'Cache': Request failed
+left then [Request GET /g [] no-cors, Request GET /e [] no-cors, Request GET /s [] no-cors, Request GET /block.js [] no-cors, Request GET /image.svg [] no-cors]
+delete the cache true
+keys then ["a b"]
+still there 5
+opened anew 0
+Failed to construct 'Cache': Illegal constructor
+add,addAll,constructor,delete,keys,match,matchAll,put constructor,delete,has,keys,match,open

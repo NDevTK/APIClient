@@ -1,0 +1,37 @@
+# Google Chrome for Testing 159.0.8154.112
+[object PermissionsPolicy] true undefined allowedFeatures,allowsFeature,constructor,features,getAllowlistForFeature true 78 77 unload aria-notify,ch-save-data,ch-ua,ch-ua-high-entropy-values,ch-ua-mobile,ch-ua-platform,deferred-fetch-minimal,focus-without-user-activation,gamepad,media-playback-while-not-visible,picture-in-picture,private-state-token-issuance,private-state-token-redemption,storage-access,sync-xhr
+own [true, false, true, false, false, true, ["*"], []]
+no feature threw TypeError: Failed to execute 'allowsFeature' on 'PermissionsPolicy': 1 argument required, but only 0 present.
+Notification ["default", 2, "length,maxActions,name,permission,prototype,requestPermission", "actions,badge,body,close,constructor,data,dir,icon,image,lang,onclick,onclose,onerror,onshow,renotify,requireInteraction,silent,tag,timestamp,title,vibrate"]
+a new one ["a", "b", "auto", "", "", "", null, false, false, "", "", [], [], false, true, "[object Notification]"]
+vibrates [[200], [], true, true]
+acts threw TypeError: Failed to construct 'Notification': Actions are only supported for persistent notifications shown using ServiceWorkerRegistration.showNotification().
+silent threw TypeError: Failed to construct 'Notification': Silent notifications must not specify vibration patterns.
+renotify threw TypeError: Failed to construct 'Notification': Notifications which set the renotify flag must specify a non-empty tag.
+data [1, false, true, "/i.png"]
+no title threw TypeError: Failed to construct 'Notification': 1 argument required, but only 0 present.
+no data threw DataCloneError: Failed to construct 'Notification': data() {} could not be cloned.
+error true true
+[object Keyboard] constructor,getLayoutMap,lock,unlock constructor,entries,forEach,get,has,keys,size,values entries [object KeyboardLayoutMap Iterator]
+q KeyQ true
+keyboard ["[object KeyboardLayoutMap]", 49, "q", undefined, true, false, 49, ["IntlYen", "¥"], "',-./0123456789;<=[\\]`abcdefghijklmnopqrstuvwxyz¥"]
+lock undefined
+devices ["[object MediaDevices]", "constructor,enumerateDevices,getDisplayMedia,getSupportedConstraints,getUserMedia,ondevicechange,setCaptureHandleConfig", [], "aspectRatio,autoGainControl,brightness,channelCount,colorTemperature,contrast,deviceId,displaySurface,echoCancellation,exposureCompensation,exposureMode,exposureTime,facingMode,focusDistance,focusMode,frameRate,groupId,height,iso,latency,noiseSuppression,pan,pointsOfInterest,resizeMode,restrictOwnAudio,sampleRate,sampleSize,saturation,sharpness,suppressLocalAudioPlayback,tilt,torch,voiceIsolation,whiteBalanceMode,width,zoom"]
+audio threw NotFoundError: Requested device not found
+video threw NotFoundError: Requested device not found
+neither threw TypeError: Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested
+nothing threw TypeError: Failed to execute 'getUserMedia' on 'MediaDevices': At least one of audio and video must be requested
+speech ["[object SpeechSynthesis]", [], false, false, false, "cancel,constructor,getVoices,onvoiceschanged,pause,paused,pending,resume,speak,speaking"]
+utterance ["a", "", null, 1, 1, 1, "", 1, 10, 0, "de", "[object SpeechSynthesisUtterance]", "constructor,lang,onboundary,onend,onerror,onmark,onpause,onresume,onstart,pitch,rate,text,voice,volume"]
+speaks ["error", "[object SpeechSynthesisErrorEvent]", "not-allowed", 0, true, "", true]
+speaks nothing threw TypeError: Failed to execute 'speak' on 'SpeechSynthesis': parameter 1 is not of type 'SpeechSynthesisUtterance'.
+no volume threw TypeError: Failed to set the 'volume' property on 'SpeechSynthesisUtterance': The provided float value is non-finite.
+styleMedia ["[object StyleMedia]", "undefined", "screen", true, false, true, false]
+quota ["[object DeprecatedStorageQuota]", true, "undefined"]
+usage [0, true]
+asked [1000]
+2 true true true {"writable":true,"enumerable":false,"configurable":true}
+fetch that is aborted threw AbortError: signal is aborted without reason
+for a reason threw RangeError: why
+after its answer 200
+timeout threw TimeoutError: signal timed out

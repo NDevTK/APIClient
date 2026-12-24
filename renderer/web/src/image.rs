@@ -1,88 +1,391 @@
 //! HTML §4.8.3 The img element, and §4.8.4 Images: what one asks for and has the answer of. Its pixels are a decoder's outside of the
 //! renderer, whose answer is the size.
 
+use crate::address::{self, Resolved};
 use crate::given::Given;
 use crate::member::{Act, Built, FACTORY, does, steps, thread, web};
-use crate::request::{self, Request, Use, request};
-use crate::script::{ask, attribute_of, trimmed};
+use crate::request::{self, How, Request, Use, request};
+use crate::script::{self, attribute_of, trimmed};
+use crate::source_set::{self, Selected};
 use crate::{element, exception, platform, tasks, view, window};
-use renderer_dom::node::{self, Node};
-use renderer_dom::{QName, Tree, attributes};
-use renderer_heap::{Mem, Ref, Value};
+use renderer_css::hints;
+use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::{Kind, QName, Tree, attributes};
+use renderer_heap::{Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Machine, Next, Step};
+use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row, tag};
-use renderer_js::property;
+use renderer_js::property::{self, Key};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 
-/// HTML §4.8.4.3.5 "update the image data" of an img element whose attribute `src` was set, or that was made with one.
-///
-/// Residual. Not covered: `srcset`, `sizes` and the sources of a picture. The next diff builds: the choice among them by the size
-/// that layout gives the element. Absence shows as: an image that has no `src` asks for nothing.
-pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
-    if mem.get(r).owner() != window::document(interpreter, mem) {
+record! {
+    /// What an element that shows an image keeps of it.
+    pub struct Loader = 124 {
+        gap: u16,
+        /// The number of its last update: the microtask of one before that does nothing.
+        turn: u32,
+        /// "Current request". Chrome 159 has it be the new one as soon as that is asked for.
+        content: Ref<Request>,
+        /// The request whose image is in its box, which is the one before until the answer of the next is there.
+        shown: Ref<Request>,
+        /// "Current pixel density", a number.
+        density: Value,
+        /// Whether an update waits for its microtask that has an address: the image is not "completely available" then.
+        waits: Value,
+    }
+}
+
+fn is_image(purpose: Use) -> bool {
+    matches!(purpose, Use::Image | Use::LazyImage)
+}
+
+fn loader(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<Ref<Loader>> {
+    let key = thread(interpreter).image;
+    let kept = interpreter.own_name(mem, r, key)?;
+    kept.value.as_handle::<{ tag::STATE }, _>()
+}
+
+/// Whether the element may show an image that an attribute names: an img, an `<input type=image>`, or a video by its `poster`.
+pub fn may_show(mem: &Mem, r: Ref<Node>) -> bool {
+    let node = mem.get(r);
+    let names = [Name::IMG, Name::INPUT, Name::VIDEO].map(QName::html);
+    node.is_a(Kind::Element) && names.contains(&node.name())
+}
+
+/// An attribute of the element changed: the "relevant mutations" of an image, and those of a source in a picture.
+pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, name: QName) {
+    let store: &Store = interpreter.store;
+    let names: &[&str] = match mem.get(r).name() {
+        of if of == QName::html(Name::IMG) => &["src", "srcset", "sizes", "crossorigin"],
+        of if of == QName::html(Name::INPUT) => &["src", "type"],
+        of if of == QName::html(Name::VIDEO) => &["poster"],
+        of if of == QName::html(Name::SOURCE) => &["srcset", "sizes", "media", "type"],
+        _ => return,
+    };
+    if !names.iter().any(|of| QName::plain(store.name(of)) == name) {
         return;
     }
-    let key = thread(interpreter).request;
-    // "Abort the image request" for what the element asked before.
-    let old = interpreter
-        .own_name(mem, r, key)
-        .map(|old| request(old.value));
-    if let Some(old) = old.filter(|old| mem.get(*old).answer == Value::HOLE) {
-        let (all, purpose) = (tasks::of(interpreter, mem), mem.get(old).purpose());
-        request::cancel(interpreter, mem, old);
-        let of = mem.edit(all);
-        of.images -= u32::from(purpose == Use::Image);
+    let parent = mem.get(r).parent();
+    if may_show(mem, r) {
+        update(interpreter, mem, r);
+    } else if source_set::is_choice(mem, parent, r) {
+        for image in source_set::images(mem, parent) {
+            update(interpreter, mem, image);
+        }
     }
-    let Some(src) = attribute_of(interpreter, mem, r, "src") else {
+}
+
+/// A node went into a parent, or is to look anew since it left one: a source or an image of a picture.
+pub fn moved(interpreter: &mut Interpreter<'_>, mem: &mut Mem, parent: Ref<Node>, r: Ref<Node>) {
+    if !source_set::is_choice(mem, parent, r) {
+        return;
+    }
+    if may_show(mem, r) {
+        return update(interpreter, mem, r);
+    }
+    for image in source_set::images(mem, parent) {
+        update(interpreter, mem, image);
+    }
+}
+
+/// The address that the element names, and the density of the image there.
+fn selected(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Selected {
+    let store = interpreter.store;
+    let get = |name: &str| attributes::get(mem, r, QName::plain(store.name(name)));
+    let of = |address: Option<Value>| Selected {
+        address: address.unwrap_or(Value::HOLE),
+        density: None,
+        sides: r,
+    };
+    match mem.get(r).name() {
+        name if name == QName::html(Name::IMG) => source_set::select(interpreter, mem, r, None),
+        name if name == QName::html(Name::VIDEO) => of(get("poster")),
+        _ => {
+            let is_one = get("type").is_some_and(|kind| trimmed(store, mem, kind) == "image");
+            of(get("src").filter(|_| is_one))
+        }
+    }
+}
+
+/// The "list of available images", the key of an image in it, and what it has of that: its size, or a hole while it is under way, and who
+/// asked for it first.
+type Listed = (Ref<Map>, Value, Option<(Value, Ref<Request>)>);
+
+fn listed(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value, how: How) -> Listed {
+    let window = window::window(interpreter, mem);
+    let all = match mem.get(window).images.some() {
+        Some(all) => all,
+        None => {
+            let new = Map::new(mem);
+            mem.edit(window).images = new;
+            new
+        }
+    };
+    let address = text::whole(interpreter.store, mem, address);
+    let key = format!("{} {} {address}", how.mode, how.credentials);
+    let key = Value::name(interpreter.store.name(&key).0);
+    let found = Map::get(interpreter.store, mem, all, key);
+    let found = found.map(|entry| (entry.value, request::request(entry.beside)));
+    (all, key, found)
+}
+
+/// Who asked for the image first, if that is under way still: HTML has each ask for itself, and Chrome 159 one for all.
+pub fn under_way(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Request>,
+) -> Option<Ref<Request>> {
+    let (address, how) = (mem.get(r).address, mem.get(r).how());
+    let (_, _, found) = listed(interpreter, mem, address, how);
+    let (_, first) = found?;
+    (mem.get(first).answer == Value::HOLE).then_some(first)
+}
+
+/// Notes that this request is under way, or what its answer is.
+pub fn list(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
+    let (address, how) = (mem.get(r).address, mem.get(r).how());
+    let (all, key, _) = listed(interpreter, mem, address, how);
+    let size = match answer {
+        Value::NULL => Value::HOLE,
+        answer => answer,
+    };
+    match Map::find(interpreter.store, mem, all, key) {
+        Some(at) => Map::set(mem, all, at, size, request::value(r)),
+        None => {
+            Map::add(interpreter.store, mem, all, key, size, request::value(r));
+        }
+    }
+}
+
+/// HTML §4.8.4.3.5 "update the image data" up to its microtask, of an element whose attributes changed or that was made with some.
+///
+/// Residual. Not covered: `sizes=auto`, which asks how wide the image is. The next diff builds: an update behind the layout of a lazy
+/// image. Absence shows as: a lazy image that is chosen by what its `sizes` says behind the word.
+pub fn update(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let store: &Store = interpreter.store;
+    let kept = loader(interpreter, mem, r);
+    let document = window::document(interpreter, mem);
+    if mem.get(r).owner() != document {
+        // It was taken by a document that is not shown.
+        if let Some(kept) = kept {
+            leave(interpreter, mem, kept);
+            let of = mem.edit(kept);
+            of.turn += 1;
+            (of.content, of.shown, of.waits) = (Ref::NONE, Ref::NONE, Value::FALSE);
+        }
+        return;
+    }
+    let to = selected(interpreter, mem, r);
+    let kept = match kept {
+        Some(kept) => kept,
+        None if to.address == Value::HOLE => return,
+        None => {
+            let (new, of) = mem.make::<Loader>(0);
+            (of.density, of.waits) = (Value::int(1), Value::FALSE);
+            let key = thread(interpreter).image;
+            let new_value = Value::handle::<{ tag::STATE }, _>(new);
+            platform::keep(interpreter, mem, r, key, new_value);
+            new
+        }
+    };
+    let density = to.density.map_or(mem.get(kept).density, Value::number);
+    let of = mem.edit(kept);
+    let was = std::mem::replace(&mut of.density, density);
+    (of.turn, of.waits) = (of.turn + 1, Value::FALSE);
+    let turn = of.turn;
+    if set_sides(interpreter, mem, r, to.sides) || was != density {
+        Changes::note(mem, r);
+    }
+    let machine = web(store).image_updates;
+    let given = [Value::object(r), Value::number(turn.into()), to.address];
+    if to.address == Value::HOLE || trimmed(store, mem, to.address).is_empty() {
+        leave(interpreter, mem, kept);
+        let of = mem.edit(kept);
+        of.content = Ref::NONE;
+        if std::mem::replace(&mut of.shown, Ref::NONE).some().is_some() {
+            Changes::note(mem, r);
+        }
+        let is_named = to.address != Value::HOLE;
+        if is_named && attribute_of(interpreter, mem, r, "srcset").is_none() {
+            interpreter.queue_machine(mem, machine, given);
+        }
+        return;
+    }
+    if let Resolved::Is(address) = address::resolve(interpreter, mem, document, to.address) {
+        let how = how(interpreter, mem, r);
+        let (_, _, found) = listed(interpreter, mem, address, how);
+        if let Some((size, _)) = found.filter(|found| found.0 != Value::HOLE) {
+            let new = Request::new(interpreter, mem, address, how);
+            let of = mem.edit(new);
+            of.set_purpose(Use::Image);
+            (of.element, of.answer) = (r, size);
+            leave(interpreter, mem, kept);
+            let of = mem.edit(kept);
+            (of.content, of.shown) = (new, new);
+            Changes::note(mem, r);
+            script::waits(interpreter, mem, Use::Image, new);
+            tasks::queue(interpreter, mem, web(store).loaded, [request::value(new)]);
+            return;
+        }
+    }
+    mem.edit(kept).waits = Value::TRUE;
+    interpreter.queue_machine(mem, machine, given);
+}
+
+/// Has the element take its "dimension attribute source". Whether that is another one than before.
+fn set_sides(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Node>,
+    sides: Ref<Node>,
+) -> bool {
+    let key = hints::sides_key(interpreter.store);
+    let new = Value::object(sides);
+    match interpreter.own_name(mem, r, key) {
+        Some(kept) if kept.value == new => return false,
+        Some(_) => {
+            interpreter.delete(mem, r, Key::Name(key));
+        }
+        None if sides == r => return false,
+        None => {}
+    }
+    platform::keep(interpreter, mem, r, key, new);
+    true
+}
+
+/// "Create a potential-CORS request" by the attribute `crossorigin`.
+fn how(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> How {
+    let crossorigin = attribute_of(interpreter, mem, r, "crossorigin");
+    let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
+    How::of_element(crossorigin.as_deref())
+}
+
+/// "Abort the image request" that the element has. Chrome leaves the promises of decode() pending where nothing takes its place.
+fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kept: Ref<Loader>) {
+    let Some(old) = mem.get(kept).content.some() else {
         return;
     };
-    let store: &Store = interpreter.store;
-    if trimmed(store, mem, src).is_empty() {
-        let error = Value::name(store.name("error").0);
-        let fire = web(store).fire;
-        tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
-        return;
+    if mem.get(old).answer == Value::HOLE {
+        let (all, purpose) = (tasks::of(interpreter, mem), mem.get(old).purpose());
+        request::cancel(interpreter, mem, old);
+        mem.edit(all).images -= u32::from(purpose == Use::Image);
     }
+}
+
+/// The microtask of the update with the number in `B` of the element in `A`, for the address in `C`.
+pub fn updates(s: &mut Step<'_, '_>) -> Next {
+    let (r, to) = (s.object(A), s.at(C));
+    let kept = loader(s.interpreter, s.mem, r).expect("who queued it has one");
+    let is_last = Value::number(s.mem.get(kept).turn.into()) == s.at(B);
+    if !is_last {
+        return Next::Return(Value::UNDEFINED);
+    }
+    s.mem.edit(kept).waits = Value::FALSE;
+    if trimmed(s.interpreter.store, s.mem, to).is_empty() {
+        script::fail(s.interpreter, s.mem, r);
+        return Next::Return(Value::UNDEFINED);
+    }
+    let (interpreter, mem) = (&mut *s.interpreter, &mut *s.mem);
+    let (document, how) = (mem.get(r).owner(), how(interpreter, mem, r));
+    let old = mem.get(kept).content.some();
+    if let (Some(old), Resolved::Is(address)) =
+        (old, address::resolve(interpreter, mem, document, to))
+    {
+        let of = mem.get(old);
+        let whole = |v| text::whole(interpreter.store, mem, v);
+        let is_same = of.how() == how && whole(of.address) == whole(address);
+        if is_same && of.answer == Value::HOLE {
+            return Next::Return(Value::UNDEFINED);
+        }
+    }
+    leave(interpreter, mem, kept);
     if let Some(old) = old {
-        // Chrome leaves them pending where the attribute was removed or is empty.
         let decodes = std::mem::take(&mut mem.edit(old).decodes);
         for promise in Vec::from_iter(decodes.iter(mem)) {
             refuse(interpreter, mem, promise);
         }
     }
     let loading = attribute_of(interpreter, mem, r, "loading");
-    let is_lazy = loading.is_some_and(|v| trimmed(store, mem, v) == "lazy");
+    let is_lazy = loading.is_some_and(|v| trimmed(interpreter.store, mem, v) == "lazy");
     let purpose = if is_lazy { Use::LazyImage } else { Use::Image };
-    if let Some(new) = ask(interpreter, mem, purpose, r, src) {
-        platform::keep(interpreter, mem, r, key, request::value(new));
+    let new = match script::ask(interpreter, mem, purpose, r, to) {
+        Some(new) => new,
+        None => {
+            let new = Request::new(interpreter, mem, to, how);
+            mem.edit(new).answer = Value::NULL;
+            mem.edit(kept).shown = new;
+            Changes::note(mem, r);
+            new
+        }
+    };
+    mem.edit(kept).content = new;
+    Next::Return(Value::UNDEFINED)
+}
+
+/// Whether the request is the one that its element has: else the event of its answer is not fired.
+pub fn is_content(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> bool {
+    let (purpose, element) = (mem.get(r).purpose(), mem.get(r).element);
+    if !is_image(purpose) {
+        return true;
     }
+    let kept = loader(interpreter, mem, element);
+    let is_video = mem.get(element).name() == QName::html(Name::VIDEO);
+    !is_video && kept.is_some_and(|kept| mem.get(kept).content == r)
 }
 
 /// The request that an image waits for or has the answer of, if it asked.
 fn image_request(call: &mut Call<'_, '_>) -> Option<Ref<Request>> {
-    let key = thread(call.interpreter).request;
-    let this = call.this_node();
-    let kept = call.interpreter.own_name(call.mem, this, key)?;
-    Some(request(kept.value))
+    let kept = loader(call.interpreter, call.mem, call.this_node())?;
+    call.mem.get(kept).content.some()
 }
 
-/// The width and the height of the image that came for an element. `key`: `Thread::request`.
-pub fn size_of(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<[f64; 2]> {
-    let answer = mem.get(request(property::kept(store, mem, r, key)?)).answer;
+/// The size that an answer says.
+fn answered_size(mem: &Mem, of: Ref<Request>) -> Option<[f64; 2]> {
+    let answer = mem.get(of.some()?).answer;
     let size = mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
     let side = |i| size.get(mem, i).and_then(Value::as_number);
     Some([side(0)?, side(1)?])
 }
 
+/// HTML §4.8.4.1 "density-corrected natural width and height".
+fn corrected(mem: &Mem, kept: Ref<Loader>, of: Ref<Request>) -> Option<[f64; 2]> {
+    let density = mem.get(kept).density.as_number().expect("a number");
+    Some(answered_size(mem, of)?.map(|side| side / density))
+}
+
+/// The width and the height of the box that the image of an element makes. `key`: `Thread::image`.
+///
+/// Chrome 159 has them in 64ths of a pixel: the width, the height by it, and the width by that.
+pub fn shown_size(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<[f64; 2]> {
+    let kept = property::kept(store, mem, r, key)?;
+    let kept: Ref<Loader> = kept.as_handle::<{ tag::STATE }, _>()?;
+    let [width, height] = answered_size(mem, mem.get(kept).shown)?;
+    let [across, _] = corrected(mem, kept, mem.get(kept).shown)?;
+    if width == 0.0 || height == 0.0 {
+        return Some([0.0; 2]);
+    }
+    let down = ((across * 64.0).round() * height / width).floor();
+    Some([(down * width / height).floor() / 64.0, down / 64.0])
+}
+
+/// What Chrome 159 has for `width` and `height` of an image without a box: the size as it is in the file.
+fn own_size(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[f64; 2]> {
+    let kept = loader(interpreter, mem, r)?;
+    answered_size(mem, mem.get(kept).content)
+}
+
 /// The width or the height of the image that came, or 0.
 fn natural(call: &mut Call<'_, '_>, i: usize) -> f64 {
-    let key = thread(call.interpreter).request;
-    let size = size_of(call.interpreter.store, call.mem, call.this_node(), key);
-    size.map_or(0.0, |size| size[i])
+    let kept = loader(call.interpreter, call.mem, call.this_node());
+    let size = kept.and_then(|kept| {
+        let content = call.mem.get(kept).content;
+        corrected(call.mem, kept, content)
+    });
+    size.map_or(0.0, |size| size[i].trunc())
 }
 
 /// HTML §4.8.3, the getters of `width` and `height`: those of its box, or of an image without one what the attribute says or its own.
@@ -98,9 +401,8 @@ fn side(s: &mut Step<'_, '_>, name: &str, axis: usize) -> Next {
         given[..end.unwrap_or(given.len())].to_owned()
     });
     let given = digits.and_then(|digits| digits.parse::<f64>().ok());
-    let key = thread(s.interpreter).request;
-    let own = || size_of(s.interpreter.store, s.mem, r, key).map_or(0.0, |size| size[axis]);
-    Next::Return(Value::number(given.unwrap_or_else(own)))
+    let own = own_size(s.interpreter, s.mem, r).map_or(0.0, |size| size[axis]);
+    Next::Return(Value::number(given.unwrap_or(own)))
 }
 
 fn set_side(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
@@ -112,14 +414,19 @@ fn set_side(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     Ok(Value::UNDEFINED)
 }
 
-/// The microtask of decode() for the promise in `A`: `B` is the request that the image had when it was asked, or a hole. An image whose
-/// `src` is set behind the call has a request of its own only from then on, and Chrome refuses the promise too. `C` is true for the
-/// task that tells of the answer.
+/// The microtask of decode() for the promise in `A` of the element in `B`. An image whose `src` is set behind the call has a request of
+/// its own only behind this, and Chrome refuses the promise too. `C` is true for the task that tells of the answer to the request in `B`.
 ///
 /// An image of vectors and one of pixels are both decoded where their answer came, so what is left is to tell of it.
 pub fn decode(s: &mut Step<'_, '_>) -> Next {
     let promise = s.at(A);
-    let asked = (s.at(B) != Value::HOLE).then(|| request(s.at(B)));
+    let asked = match s.at(C) == Value::TRUE {
+        true => Some(request(s.at(B))),
+        false => {
+            let kept = loader(s.interpreter, s.mem, s.object(B));
+            kept.and_then(|kept| s.mem.get(kept).content.some())
+        }
+    };
     match asked.map(|asked| (asked, s.mem.get(asked).answer)) {
         Some((asked, Value::HOLE)) => {
             let decodes = s.mem.get(asked).decodes.push(s.mem, promise);
@@ -156,14 +463,44 @@ fn refuse(interpreter: &mut Interpreter<'_>, mem: &mut Mem, promise: Value) {
     interpreter.queue_machine(mem, Machine::Settle, [promise, error, Value::TRUE]);
 }
 
-/// The request was answered: its promises are settled ahead of the event, as Chrome has it.
-pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+/// The request was answered: its image is in the element's box from now on, and the promises of decode() are settled ahead of the event,
+/// as Chrome has it.
+pub fn answered(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let element = mem.get(r).element;
+    let kept = loader(interpreter, mem, element);
+    if let Some(kept) = kept.filter(|kept| mem.get(*kept).content == r) {
+        mem.edit(kept).shown = r;
+        Changes::note(mem, element);
+    }
     let decodes = std::mem::take(&mut mem.edit(r).decodes);
     for promise in Vec::from_iter(decodes.iter(mem)) {
         let given = [promise, request::value(r), Value::TRUE];
         tasks::queue(interpreter, mem, web(interpreter.store).decode, given);
     }
 }
+
+/// HTML §4.10.5.4: `width` and `height` of an input element, which has an image where its type says so.
+fn input_side(s: &mut Step<'_, '_>, name: &str, axis: usize) -> Next {
+    let r = s.this_node();
+    let kind = attribute_of(s.interpreter, s.mem, r, "type");
+    if kind.is_none_or(|kind| trimmed(s.interpreter.store, s.mem, kind) != "image") {
+        return Next::Return(Value::int(0));
+    }
+    side(s, name, axis)
+}
+
+pub const INPUT: &[Built] = &[
+    Built {
+        name: "width",
+        does: Act::Steps(0, |s| input_side(s, "width", 0)),
+        sets: Some(Act::Now(|call| set_side(call, "width"))),
+    },
+    Built {
+        name: "height",
+        does: Act::Steps(0, |s| input_side(s, "height", 1)),
+        sets: Some(Act::Now(|call| set_side(call, "height"))),
+    },
+];
 
 /// The members of an img element that do not reflect, and `Image`.
 pub const MEMBERS: &[Built] = &[
@@ -199,17 +536,24 @@ pub const MEMBERS: &[Built] = &[
     does("naturalHeight", |call| Ok(Value::number(natural(call, 1)))),
     does("decode", |call| {
         let promise = call.interpreter.new_promise(call.mem);
-        let asked = image_request(call).map_or(Value::HOLE, request::value);
         let decode = web(call.interpreter.store).decode;
-        (call.interpreter).queue_machine(call.mem, decode, [promise, asked]);
+        let this = Value::object(call.this_node());
+        (call.interpreter).queue_machine(call.mem, decode, [promise, this]);
         Ok(promise)
     }),
     does("complete", |call| {
-        let this = call.this_node();
-        let src = attribute_of(call.interpreter, call.mem, this, "src");
-        let is_empty = src.is_none_or(|src| text::len(call.interpreter.store, call.mem, src) == 0);
+        let kept = loader(call.interpreter, call.mem, call.this_node());
+        let is_whole = |of: Ref<Request>| call.mem.get(of).answer != Value::HOLE;
+        Ok(Value::boolean(kept.is_none_or(|kept| {
+            let of = call.mem.get(kept);
+            of.waits != Value::TRUE && of.content.some().is_none_or(is_whole)
+        })))
+    }),
+    // "The current request's current URL", which Chrome 159 does not tell before the answer.
+    does("currentSrc", |call| {
         let asked = image_request(call);
-        let is_there = asked.is_some_and(|asked| call.mem.get(asked).answer != Value::HOLE);
-        Ok(Value::boolean(is_empty || is_there))
+        let asked = asked.filter(|asked| call.mem.get(*asked).answer != Value::HOLE);
+        let address = asked.map(|asked| call.mem.get(asked).address);
+        Ok(address.unwrap_or(Value::name(Name::EMPTY.0)))
     }),
 ];

@@ -4,8 +4,8 @@
 //! hooks or menus, switch desktops or change the object, labelled low integrity. One pair per zone process,
 //! made at the first spawn.
 //!
-//! user32.dll is loaded here at run time, never imported: the engine and network roles are this same binary
-//! under win32k lockdown, where an import of user32 fails the process before main.
+//! user32.dll is loaded here at run time, never imported: this crate is in the sandboxed programs too,
+//! which run under win32k lockdown, where an import of user32 fails the process before main.
 //!
 //! A sandboxed process connects to its station and desktop when user32 initializes, which a role that uses
 //! user32 does under its initial token, as Chromium's targets do through their imports: the final token

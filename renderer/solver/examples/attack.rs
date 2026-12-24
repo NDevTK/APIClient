@@ -1,6 +1,9 @@
 //! Seeks attacks on a saved page: `attack <file> <address>` says each finding with its steps, and what was not sought. No request is
 //! answered.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_solver::{Came, Explorer, Visit, Waits};
 
 fn main() {
@@ -13,6 +16,7 @@ fn main() {
     let visit = [("location.href", &address[..])];
     let markup = String::from_utf8_lossy(&markup);
     let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+    explorer.measures_with(Box::new(ahem::Ahem::read()));
     for _ in 0..10_000 {
         let waits = explorer.turn(10_000);
         for ask in explorer.asks() {

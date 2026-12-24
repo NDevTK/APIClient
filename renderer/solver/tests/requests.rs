@@ -204,9 +204,10 @@ fn the_visit_alone_says_what_it_does() {
     let others = happened.iter().copied().filter(|of| !stored(of));
     let others: Vec<&Happened> = others.collect();
     let title = Happened::Title("t".to_owned());
+    let icon = Happened::Icon("https://a.test/favicon.ico".to_owned());
     assert_eq!(
         others,
-        [&title, &Happened::ContentLoaded, &Happened::Loaded]
+        [&title, &Happened::ContentLoaded, &Happened::Loaded, &icon]
     );
     assert_eq!(happened.iter().copied().filter(stored).count(), 300);
     assert_eq!(left, ["next"]);

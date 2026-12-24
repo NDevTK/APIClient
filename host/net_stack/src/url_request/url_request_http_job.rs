@@ -168,7 +168,7 @@ impl UrlRequestHttpJob {
     ///
     /// Named residual. Not covered: a body that fails after its head, which Chrome's URLLoader delivers as the
     /// head and then the error; here the job answers the error alone. Next diff: the response carries the error
-    /// that ended its body, through the zone to the engine's body stream. Its absence shows as a no-cors fetch()
+    /// that ended its body, through the zone to the page's body stream. Its absence shows as a no-cors fetch()
     /// rejecting where Chrome's resolves, as through a tunnel whose 407 no identity answered.
     pub fn take_answer(&self) -> Option<Result<Response, NetError>> {
         let done = self.state.borrow().done?;

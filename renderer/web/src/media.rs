@@ -9,10 +9,12 @@ use crate::member::{Built, does, window_of};
 use crate::style::tokenized;
 use crate::visit::Window;
 use crate::{platform, target};
+use renderer_base::Text;
 use renderer_css::media::{Machine, Media};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
+use renderer_js::interpret::Interpreter;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
 
@@ -24,6 +26,13 @@ pub fn machine(window: Window) -> Machine {
         color: 8.0,
         words: Vec::new(),
     }
+}
+
+/// Whether a list of queries matches.
+pub fn matches(interpreter: &Interpreter<'_>, text: &Text) -> bool {
+    let store = interpreter.store;
+    let media = tokenized(text, |text| Media::read(store, text, 0..text.end()));
+    media.matches(&machine(window_of(interpreter)))
 }
 
 pub const WINDOW: &[Built] = &[does("matchMedia", |call| {

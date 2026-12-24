@@ -53,8 +53,6 @@ sha.workspace = true
 # and eventfd(2) calls, and on macOS MessagePumpKqueue's kevent64 and mach_task_self (base/message_loop): the
 # OS's own interface.
 libc.workspace = true
-# The base-64 of an OCSP GET request's path (RFC 6960 appendix A.1); pki/testdata's PEM files in tests.
-base64.workspace = true
 
 # MessagePumpForIO's completion port, ObjectWatcher's waits and TCPSocketWin's Winsock calls: the OS's own
 # interface, as libc is on Linux. The tests' named pipe reads the file system and pipe bindings.

@@ -228,7 +228,7 @@ pub fn change_of(
 /// What an element that a parser or a clone made does for the attributes that it came with.
 pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     match mem.get(r).name() {
-        name if name == QName::html(Name::IMG) => image::update(interpreter, mem, r),
+        _ if image::may_show(mem, r) => image::update(interpreter, mem, r),
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
         name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
         // One that a script took away meanwhile loads where it goes in again.

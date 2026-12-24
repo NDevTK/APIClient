@@ -2,6 +2,7 @@
 //! (docs/spec/tool-output.md). An endpoint holds one request for each set of names the page sent it, so an exchange that
 //! repeats one changes a count and adds nothing.
 
+use fetch_metadata::Destination;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::egress_url::origin_serialization;
@@ -26,7 +27,7 @@ pub struct Exchange {
     pub method: String,
     /// The URL as the zone's parser serialized it, with no fragment.
     pub url: String,
-    pub destination: String,
+    pub destination: Destination,
     pub is_prefetch: bool,
     pub redirected: bool,
     pub requester: Option<(String, String)>,
@@ -42,15 +43,13 @@ fn kind_of(x: &Exchange) -> RequestKind {
     if x.is_prefetch {
         return RequestKind::Asset;
     }
-    match x.destination.as_str() {
+    match x.destination {
         // A form's POST is composed by the page; a link's address and a form's GET name a document.
-        "document" | "embed" | "frame" | "iframe" | "object" if x.body.is_none() => {
-            RequestKind::Page
-        }
-        "document" | "embed" | "frame" | "iframe" | "object" => RequestKind::Call,
+        of if of.is_navigation() && x.body.is_none() => RequestKind::Page,
+        of if of.is_navigation() => RequestKind::Call,
         // Fetch §2.2.5 Requests: `fetch()`, XMLHttpRequest, sendBeacon() and EventSource have the empty destination. The
         // page's own code reads what they answer, a script's text too, so the reply's type decides nothing.
-        "" | "websocket" => RequestKind::Call,
+        Destination::None => RequestKind::Call,
         _ => RequestKind::Asset,
     }
 }
@@ -156,7 +155,7 @@ fn composed(b: &mut Option<Body>) -> Option<&mut Composed> {
 /// What makes two requests to one endpoint the same one: what they are for and the names they carry.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Shape {
-    destination: String,
+    destination: Destination,
     redirected: bool,
     credentialed: bool,
     headers: BTreeSet<String>,
@@ -310,7 +309,7 @@ impl Endpoint {
         let at = composed(&mut body).map(|c| places(c)).unwrap_or_default();
         let named = |p: &Param| (Place::of(p), vec![p.name.clone()]);
         let shape = Shape {
-            destination: x.destination.clone(),
+            destination: x.destination,
             redirected: x.redirected,
             credentialed: x.credentialed,
             headers: x
@@ -377,7 +376,7 @@ impl Endpoint {
         let request = ObservedRequest {
             kind,
             exchanges: was + new.times,
-            destination: x.destination,
+            destination: x.destination.name().to_owned(),
             redirected: x.redirected,
             requester: x.requester,
             address,
@@ -431,11 +430,11 @@ pub mod tests {
         parts.remove(0).key
     }
 
-    pub fn exchange(method: &str, url: &str, destination: &str, mime: &str) -> Exchange {
+    pub fn exchange(method: &str, url: &str, destination: Destination, mime: &str) -> Exchange {
         Exchange {
             method: method.to_owned(),
             url: url.to_owned(),
-            destination: destination.to_owned(),
+            destination,
             is_prefetch: false,
             redirected: false,
             requester: Some((
@@ -461,7 +460,12 @@ pub mod tests {
                 "text/plain;charset=UTF-8".to_owned(),
             )],
             body: Some(body.as_bytes().to_vec()),
-            ..exchange("POST", "https://gql.a.test/gql", "", "application/json")
+            ..exchange(
+                "POST",
+                "https://gql.a.test/gql",
+                Destination::None,
+                "application/json",
+            )
         }
     }
 
@@ -537,7 +541,7 @@ pub mod tests {
             exchange(
                 "GET",
                 &format!("https://a.test/users/{id}/posts?n=1"),
-                "",
+                Destination::None,
                 "",
             )
         };
@@ -552,7 +556,14 @@ pub mod tests {
 
     #[test]
     fn a_query_keeps_its_spelling() {
-        let at = |q: &str| exchange("GET", &format!("https://a.test/s/?{q}"), "", "text/html");
+        let at = |q: &str| {
+            exchange(
+                "GET",
+                &format!("https://a.test/s/?{q}"),
+                Destination::None,
+                "text/html",
+            )
+        };
         let mut e = Endpoint::new(key_of(&at("")), vec![]);
         add(&mut e, at("q=a%20b&q=c&flag"), None);
         assert!(!add(&mut e, at("q=d&flag&q=c"), None));
@@ -574,14 +585,24 @@ pub mod tests {
     /// What a request is follows from who asks for it, never from its address or its reply's type.
     #[test]
     fn a_kind_is_a_fact_of_the_exchange() {
-        let k = |d: &str, mime: &str| kind_of(&exchange("GET", "https://a.test/api.js", d, mime));
-        assert_eq!(k("", "application/json"), RequestKind::Call);
-        assert_eq!(k("", ""), RequestKind::Call);
-        assert_eq!(k("", "text/javascript"), RequestKind::Call);
-        assert_eq!(k("", "image/svg+xml"), RequestKind::Call);
-        assert_eq!(k("script", "application/json"), RequestKind::Asset);
-        assert_eq!(k("iframe", "text/html"), RequestKind::Page);
-        let mut post = exchange("POST", "https://a.test/login", "document", "text/html");
+        let k = |d: Destination, mime: &str| {
+            kind_of(&exchange("GET", "https://a.test/api.js", d, mime))
+        };
+        assert_eq!(k(Destination::None, "application/json"), RequestKind::Call);
+        assert_eq!(k(Destination::None, ""), RequestKind::Call);
+        assert_eq!(k(Destination::None, "text/javascript"), RequestKind::Call);
+        assert_eq!(k(Destination::None, "image/svg+xml"), RequestKind::Call);
+        assert_eq!(
+            k(Destination::Script, "application/json"),
+            RequestKind::Asset
+        );
+        assert_eq!(k(Destination::IFrame, "text/html"), RequestKind::Page);
+        let mut post = exchange(
+            "POST",
+            "https://a.test/login",
+            Destination::Document,
+            "text/html",
+        );
         post.body = Some(b"a=b".to_vec());
         assert_eq!(kind_of(&post), RequestKind::Call);
         post.outcome = Outcome::NetworkError("refused".to_owned());

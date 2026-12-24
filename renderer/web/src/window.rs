@@ -3,9 +3,11 @@
 
 use crate::address;
 use crate::browser;
+use crate::caches::Caches;
 use crate::convert::given_back;
 use crate::cookie::{self, Cookies};
 use crate::custom_elements;
+use crate::fonts::FaceSet;
 use crate::given::Given;
 use crate::history::{self, Past};
 use crate::indexed_db::Factory;
@@ -23,7 +25,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
-use renderer_js::object::{ObjectValue, tag};
+use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -65,6 +67,16 @@ record! {
                 pub cookies: Ref<Cookies>,
         /// File API §8 "blob URL store", once a script made an address: see `blob`.
                 pub blobs: Ref<Map>,
+        /// `document.fonts`, once a script asked for it.
+        pub fonts: Ref<FaceSet>,
+        /// HTML §4.8.4.3.3 "list of available images", once one was asked for: see `image::listed`.
+        pub images: Ref<Map>,
+        /// See `locks`, once a script asked for one: a `Row` of the requests.
+        pub locks: Ref<Row>,
+        /// The channels of `broadcast` that are open.
+        pub channels: List<Value>,
+        /// See `caches`, once a script asked for them.
+        pub caches: Ref<Caches>,
         /// See `indexed_db`, once a script asked for it.
         pub databases: Ref<Factory>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.

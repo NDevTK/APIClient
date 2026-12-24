@@ -1,6 +1,9 @@
 //! Explores a saved document as the solver does and says how its paths ended: `explore <file> [name=text]... [@<list>] [<turns>]`,
 //! with the sources and the list of `visit`. What the list does not name fails, and what is only a forced path's does not leave.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_page::Visit;
 use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
 use std::collections::{BTreeMap, HashMap};
@@ -31,6 +34,7 @@ fn main() {
         &String::from_utf8_lossy(&markup),
         &Visit::of(&sources),
     );
+    explorer.measures_with(Box::new(ahem::Ahem::read()));
     let mut taken = 0;
     while taken < turns {
         taken += 1;

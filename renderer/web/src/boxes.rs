@@ -197,8 +197,8 @@ struct Sized<'a> {
     styled: &'a Styled,
     answers: &'a Answers<'a>,
     document: Ref<Node>,
-    /// `Thread::request`.
-    request: Name,
+    /// `Thread::image`.
+    image: Name,
     /// The size of the page's window.
     view: [u32; 2],
 }
@@ -226,10 +226,13 @@ impl Source for Sized<'_> {
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {
         let (store, mem) = (self.store(), self.mem());
-        if mem.get(element).name() != QName::html(Name::IMG) {
+        let size = match image::may_show(mem, element) {
+            true => image::shown_size(store, mem, element, self.image),
+            false => None,
+        };
+        if size.is_none() && mem.get(element).name() != QName::html(Name::IMG) {
             return tree::natural(store, mem, element);
         }
-        let size = image::size_of(store, mem, element, self.request);
         let size = size.unwrap_or_default();
         Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
     }
@@ -330,7 +333,7 @@ fn go_on(
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
     let of = thread(interpreter);
-    let (request, view) = (of.request, of.window.view);
+    let (image, view) = (of.image, of.window.view);
     let Some(mut faces) = of.faces.take() else {
         return Ok(Poll::Ready(There::Never));
     };
@@ -339,7 +342,7 @@ fn go_on(
         styled,
         answers: &answers,
         document,
-        request,
+        image,
         view,
     };
     let step = styled.boxes.step(&mut source, &mut *faces, work);

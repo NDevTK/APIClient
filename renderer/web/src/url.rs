@@ -1,6 +1,6 @@
 //! URL §6.1 URL class.
 
-use crate::member::{self, Act, Built, NEW, does, web};
+use crate::member::{Act, Built, NEW, does, web};
 use crate::platform;
 use crate::search_params;
 use crate::url_record::{self, Address, Part, Written};
@@ -9,7 +9,7 @@ use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
+use renderer_js::machine::{B, C, D, Next, OWN, Step};
 use renderer_js::measure::{self, Negative};
 use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, tag};
@@ -150,22 +150,10 @@ pub fn holder(
 fn made(s: &mut Step<'_, '_>, address: Value) -> Next {
     let address = url_record::at(address).expect("an address");
     let r = holder(s.interpreter, s.mem, address);
-    let mut call = Call {
-        interpreter: s.interpreter,
-        mem: s.mem,
-        this: s.frame[B],
-        arguments: &[],
-        new_target: s.frame[D],
-        callee: s.frame[A].as_object().expect("the member"),
-        with: Value::HOLE,
-    };
-    if call.new_target == Value::UNDEFINED {
+    if s.frame[D] == Value::UNDEFINED {
         return Next::Return(Value::object(r));
     }
-    match platform::made(&mut call, r) {
-        Ok(v) => Next::Return(v),
-        Err(stop) => member::next(stop),
-    }
+    platform::made_by(s, r)
 }
 
 fn new(s: &mut Step<'_, '_>) -> Next {

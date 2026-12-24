@@ -9,11 +9,13 @@
 //! Residual: the attribute is a USVString, by HTML's text, and a DOMString in Chrome 159, which gives no text at all while a cookie
 //! has a lone surrogate. Here it has U+FFFD in its place, until the tables of Web IDL say where Chrome's types are others.
 
+use crate::browser;
+use crate::cookie_store;
 use crate::given::Given;
 use crate::member::{Act, Built};
 use crate::visit::{self, Happened};
 use crate::window;
-use cookies::{Host, Source, Uri, path_match};
+use cookies::{Host, SameSite, Source, Uri, path_match};
 use renderer_base::Text;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::builtins::{Call, Stop};
@@ -41,21 +43,75 @@ record! {
 
 /// A cookie, or that one was taken away.
 #[derive(Clone, Copy)]
-struct Row {
-    name: Value,
+pub struct Row {
+    pub name: Value,
     /// A hole where there is none any more.
-    value: Value,
-    /// The names of its host or domain and of its path: two cookies of one name that have both alike are one.
+    pub value: Value,
+    /// The names of its host or domain and of its path: two cookies of one name that have both alike are one. A domain begins with a
+    /// dot.
     domain: Value,
     path: Value,
     order: u32,
-    /// Seconds since 1970.
+    /// Seconds since 1970, or infinity.
     expiry: f64,
+    /// Which of `attribute` it has.
+    attributes: u32,
 }
 
-const EACH: u32 = 6;
+const EACH: u32 = 7;
+
+/// What a cookie is beside its name, its value and where it goes.
+mod attribute {
+    pub const SECURE: u32 = 1;
+    pub const PARTITIONED: u32 = 2;
+    pub const STRICT: u32 = 4;
+    /// `SameSite=None`.
+    pub const EVERYWHERE: u32 = 8;
+}
 
 impl Row {
+    /// Cookie Store API "create a CookieListItem", with the members that Chrome 159 gives it, or those of one that is gone.
+    pub fn item(&self, interpreter: &mut Interpreter<'_>, mem: &mut Mem, is_there: bool) -> Value {
+        let store = interpreter.store;
+        let domain = self
+            .domain
+            .as_name()
+            .map(|name| store.text(Name(name)).to_string());
+        let domain = match domain
+            .as_deref()
+            .and_then(|domain| domain.strip_prefix('.'))
+        {
+            Some(domain) => Value::name(store.name(domain).0),
+            None => Value::NULL,
+        };
+        let has = |attribute| self.attributes & attribute != 0;
+        let same_site = match () {
+            () if has(attribute::STRICT) => "strict",
+            () if has(attribute::EVERYWHERE) => "none",
+            () => "lax",
+        };
+        let expires = match self.expiry.is_finite() {
+            true => Value::number(self.expiry * 1000.0),
+            false => Value::NULL,
+        };
+        let all = [
+            ("domain", domain, true),
+            ("expires", expires, is_there),
+            ("name", self.name, true),
+            (
+                "partitioned",
+                Value::boolean(has(attribute::PARTITIONED)),
+                true,
+            ),
+            ("path", self.path, true),
+            ("sameSite", Value::name(store.name(same_site).0), is_there),
+            ("secure", Value::boolean(has(attribute::SECURE)), true),
+            ("value", self.value, is_there),
+        ];
+        let all = all.into_iter().filter(|of| of.2);
+        browser::object(interpreter, mem, all.map(|of| (of.0, of.1)))
+    }
+
     fn cells(self) -> [Value; EACH as usize] {
         let number = |v: u32| Value::number(v.into());
         [
@@ -65,11 +121,16 @@ impl Row {
             self.path,
             number(self.order),
             Value::number(self.expiry),
+            number(self.attributes),
         ]
     }
 
     fn is_same(&self, other: &Row) -> bool {
         (self.name, self.domain, self.path) == (other.name, other.domain, other.path)
+    }
+
+    fn stands(&self, now: f64) -> bool {
+        self.value != Value::HOLE && self.expiry >= now.floor()
     }
 
     fn all(mem: &Mem, list: List) -> Vec<Row> {
@@ -83,6 +144,7 @@ impl Row {
             path: at(i + 3),
             order: number(i + 4) as u32,
             expiry: number(i + 5),
+            attributes: number(i + 6) as u32,
         })
         .collect()
     }
@@ -221,7 +283,19 @@ fn received(interpreter: &Interpreter<'_>, mem: &mut Mem, cookie: Value) -> Opti
         domain: Value::name(domain.0),
         path: Value::name(store.name(&path).0),
         order: of.count,
-        expiry: set.expiry as f64,
+        expiry: match set.expiry {
+            i64::MAX => f64::INFINITY,
+            expiry => expiry as f64,
+        },
+        attributes: [
+            (set.secure_only, attribute::SECURE),
+            (set.partitioned, attribute::PARTITIONED),
+            (set.same_site == SameSite::Strict, attribute::STRICT),
+            (set.same_site == SameSite::None, attribute::EVERYWHERE),
+        ]
+        .iter()
+        .map(|(is_set, attribute)| if *is_set { *attribute } else { 0 })
+        .sum(),
     })
 }
 
@@ -247,11 +321,16 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if !is_ours {
         return Ok(Value::UNDEFINED);
     }
-    let said = text::whole(call.interpreter.store, call.mem, given);
-    visit::happened(call.interpreter, || Happened::Cookie(said.to_string()));
-    let (interpreter, mem) = (&*call.interpreter, &mut *call.mem);
+    sets(call.interpreter, call.mem, given);
+    Ok(Value::UNDEFINED)
+}
+
+/// Whether the document sets a cookie by this set-cookie-string.
+pub fn sets(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: Value) -> bool {
+    let said = text::whole(interpreter.store, mem, given);
+    visit::happened(interpreter, || Happened::Cookie(said.to_string()));
     let Some(mut row) = received(interpreter, mem, given) else {
-        return Ok(Value::UNDEFINED);
+        return false;
     };
     let r = cookies(interpreter, mem);
     let (found, written) = (mem.get(r).found, mem.get(r).written);
@@ -283,10 +362,37 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             mem.edit(r).written = written;
         }
     }
-    Ok(Value::UNDEFINED)
+    let now = interpreter.now(mem) / 1000.0;
+    let before = before.filter(|before| before.stands(now));
+    let is_new = before.is_none_or(|before| {
+        units(mem, before.value) != units(mem, row.value)
+            || (before.expiry, before.attributes) != (row.expiry, row.attributes)
+    });
+    match (row.value, before) {
+        (Value::HOLE, None) => {}
+        (Value::HOLE, Some(before)) => cookie_store::changed(interpreter, mem, &before, false),
+        _ if is_new => cookie_store::changed(interpreter, mem, &row, true),
+        _ => {}
+    }
+    true
 }
 
-fn read(s: &mut Step<'_, '_>) -> Next {
+/// The cookies of the text that `read` gave the document.
+pub fn listed(
+    store: &Store,
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    whole: Value,
+) -> Vec<Row> {
+    let r = cookies(interpreter, mem);
+    let (found, written) = (mem.get(r).found, mem.get(r).written);
+    let mut known = Row::all(mem, written);
+    known.retain(|row| row.value != Value::HOLE);
+    known.extend(Row::all(mem, found));
+    rows_of(store, mem, whole, known)
+}
+
+pub fn read(s: &mut Step<'_, '_>) -> Next {
     let is_ours = s.this_node() == window::document(s.interpreter, s.mem);
     let Some(address) = Address::of(s.interpreter, s.mem).filter(|_| is_ours) else {
         return Next::Return(Value::name(Name::EMPTY.0));
@@ -313,7 +419,8 @@ fn read(s: &mut Step<'_, '_>) -> Next {
     let Some(outside) = example(s.mem, outside).filter(|v| text::is_text(*v)) else {
         return Next::Gap("the cookies of a page that finds an unknown without an example");
     };
-    let mut rows = rows_of(store, s.mem, outside, r);
+    let known = Row::all(s.mem, s.mem.get(r).found);
+    let mut rows = rows_of(store, s.mem, outside, known);
     let written = Row::all(s.mem, written);
     rows.retain(|row| !written.iter().any(|new| new.is_same(row)));
     rows.extend(written);
@@ -325,9 +432,8 @@ fn read(s: &mut Step<'_, '_>) -> Next {
 
 /// The cookies of a text that the path found. One that the visit found too has its place, and any other is taken for one of the
 /// whole host.
-fn rows_of(store: &Store, mem: &mut Mem, whole: Value, r: Ref<Cookies>) -> Vec<Row> {
+fn rows_of(store: &Store, mem: &mut Mem, whole: Value, mut known: Vec<Row>) -> Vec<Row> {
     let units: Vec<u16> = text::units(store, mem, whole);
-    let mut known = Row::all(mem, mem.get(r).found);
     let mut rows = Vec::new();
     let mut from = 0;
     for part in units.split(|unit| *unit == u16::from(b';')) {
@@ -352,6 +458,7 @@ fn rows_of(store: &Store, mem: &mut Mem, whole: Value, r: Ref<Cookies>) -> Vec<R
             path: Value::name(store.name("/").0),
             order: FOUND,
             expiry: f64::INFINITY,
+            attributes: 0,
         });
         rows.push(Row { value, ..row });
     }
@@ -370,10 +477,7 @@ fn said(
         let path = row.path.as_name().expect("a path is a name");
         store.text(Name(path)).to_string()
     };
-    rows.retain(|row| {
-        let stands = row.value != Value::HOLE && row.expiry >= now.floor();
-        stands && path_match(path.as_bytes(), path_of(row).as_bytes())
-    });
+    rows.retain(|row| row.stands(now) && path_match(path.as_bytes(), path_of(row).as_bytes()));
     rows.sort_by_key(|row| (std::cmp::Reverse(path_of(row).len()), row.order));
     let named = |text: &str| Value::name(store.name(text).0);
     let mut whole = named("");

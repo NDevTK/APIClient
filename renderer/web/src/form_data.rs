@@ -16,7 +16,7 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, D, Next, OWN, Step};
+use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::operate::Fault;
 use renderer_js::store::{Name, Store};
@@ -164,19 +164,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         },
     };
     let made = make(s.interpreter, s.mem, &list);
-    let mut call = Call {
-        interpreter: s.interpreter,
-        mem: s.mem,
-        this: s.frame[B],
-        arguments: &[],
-        new_target: s.frame[D],
-        callee: s.frame[A].as_object().expect("the member"),
-        with: Value::HOLE,
-    };
-    match platform::made(&mut call, made) {
-        Ok(v) => Next::Return(v),
-        Err(stop) => crate::member::next(stop),
-    }
+    platform::made_by(s, made)
 }
 
 /// "Construct the entry list" of the form in `A` with the submitter in `B` or null: a FormData that no script has, or null while the

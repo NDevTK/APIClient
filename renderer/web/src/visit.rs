@@ -160,6 +160,8 @@ impl How {
 pub enum Happened {
     /// `document.title` is another.
     Title(String),
+    /// The page's icon is another: its address, or nothing for a page that has none.
+    Icon(String),
     /// The page's document has this address and state now, without a new document.
     Entry {
         address: String,

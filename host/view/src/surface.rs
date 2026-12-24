@@ -212,8 +212,8 @@ pub struct Param {
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum BodyContent {
-    /// The bytes the request sends, in base64, in a format the engine reads no structure of.
-    Sent(String),
+    /// The bytes the request sends, in a format whose structure is not read.
+    Sent(Vec<u8>),
     Composed(Composed),
 }
 

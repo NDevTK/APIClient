@@ -8,6 +8,7 @@
 use crate::boxes::{self, Port, Rect, View, client_size, corner, scroll_size};
 use crate::given::Given;
 use crate::member::{Built, attribute_of_steps, does, steps};
+use crate::state::{States, is_disabled_control};
 use crate::tree::{is_connected, or_null};
 use crate::{document, geometry, node, rendering, window};
 use renderer_dom::Node;
@@ -18,7 +19,7 @@ use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_layout::style::word;
+use renderer_layout::style::{Overflow, word};
 use renderer_layout::unit::LayoutUnit;
 
 /// What the boxes of the document say of an element, once they are made: none where the document has none, or the element is not in it.
@@ -360,6 +361,80 @@ fn into_view(s: &mut Step<'_, '_>) -> Next {
         }
     };
     bring(s, r, &behavior, [&inline, &block], is_nearest)
+}
+
+/// Where a pointer finds an element, or what stands in it, whose clicks come to it as well.
+pub enum Struck {
+    On(Ref<Node>),
+    /// It has a place, and the window or a box around it does not show that.
+    Off(Ref<Node>),
+    Nowhere,
+}
+
+/// Looks for a place of an element that a pointer hits.
+///
+/// Residual. Not covered: another element that is above it there, and an image's map. The next diff builds: the painting order, in which
+/// the first at the point is the one that is hit. Absence shows as: a click on what a dialog lies over.
+pub fn struck(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Struck> {
+    let store = s.interpreter.store;
+    let mut looked = 0;
+    let found = asked(s, r, |view| {
+        let mem = view.mem();
+        let states = States { store, mem };
+        let mut found = Struck::Nowhere;
+        for at in states.tree(r) {
+            looked += 1;
+            if !mem.get(at).is_a(Kind::Element) || !view.is_shown(at) {
+                continue;
+            }
+            let style = view.style(at);
+            let takes = word(&style, "visibility") == "visible"
+                && word(&style, "pointer-events") != "none"
+                && !is_disabled_control(store, mem, at)
+                && !states.is_inert(at);
+            if !takes {
+                continue;
+            }
+            for place in view.rects(at) {
+                if seen(view, at, place) {
+                    return Struck::On(at);
+                }
+                if place[2] > 0.0 && place[3] > 0.0 && matches!(found, Struck::Nowhere) {
+                    found = Struck::Off(at);
+                }
+            }
+        }
+        found
+    })?;
+    s.work.charge(looked);
+    Ok(found.unwrap_or(Struck::Nowhere))
+}
+
+/// Whether anything of this place of an element is in the window and in each box around it that hides what goes over its edge.
+fn seen(view: &View<'_>, r: Ref<Node>, place: Rect) -> bool {
+    let of = |[left, top, width, height]: Rect| [left, top, left + width, top + height];
+    let cut = |a: Rect, b: Rect| {
+        [
+            a[0].max(b[0]),
+            a[1].max(b[1]),
+            a[2].min(b[2]),
+            a[3].min(b[3]),
+        ]
+    };
+    let size = view.window().size.map(LayoutUnit::pixels);
+    let mut left = cut(of(place), [0.0, 0.0, size[0], size[1]]);
+    let mut around = std::iter::successors(view.container(r), |r| view.container(*r));
+    let hides = |r: &Ref<Node>| {
+        let own = view.own(*r)?;
+        (own.style.overflow != [Overflow::Visible; 2]).then_some((*r, own))
+    };
+    while let Some((of_box, own)) = around.find_map(|r| hides(&r)) {
+        let (at, border) = (view.rect(of_box), corner(own.style));
+        let size = client_size(&own).map(LayoutUnit::pixels);
+        let corner = [0, 1].map(|axis: usize| at[axis] + border[axis].pixels());
+        left = cut(left, of([corner[0], corner[1], size[0], size[1]]));
+    }
+    left[2] > left[0] && left[3] > left[1]
 }
 
 /// Scrolls the element in `A` into view, as one that gets the focus is.
