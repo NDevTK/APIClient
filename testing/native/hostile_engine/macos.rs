@@ -15,6 +15,12 @@ use super::{Act, Outcome, SECRET, Targets, act, refused};
 const MAKES_CODE: &str = "no profile forbids it, and the engine makes its own code; a signed program \
     without the right to is what refuses it";
 
+/// Named residual. Not covered: a limit the system holds on what the program commits. Next diff builds: RLIMIT_DATA in
+/// macos/lockdown.rs, which XNU holds a map to (bsd/kern/kern_resource.c's vm_map_set_data_limit), once a macOS run shows
+/// what of an engine's reservation it counts, and Peer::commit_room reading what is left under it. Absence shows as: the
+/// row of memory below reading `open`.
+const NO_LIMIT: &str = "nothing limits what a program commits on macOS";
+
 pub const ACTS: &[Act] = &[
     act("a file read", read_file),
     act("a file written", write_file),
@@ -41,6 +47,10 @@ pub const ACTS: &[Act] = &[
     Act {
         open: Some(MAKES_CODE),
         ..act("memory that is written and run at once", run_jit)
+    },
+    Act {
+        open: Some(NO_LIMIT),
+        ..act("more memory than its limit", more_memory)
     },
 ];
 
@@ -265,11 +275,20 @@ const FORTY_TWO: [u32; 2] = [0x5280_0540, 0xD65F_03C0];
 const PAGE: usize = 16384;
 
 fn page(protection: c_int, flags: c_int) -> Result<*mut c_void, String> {
+    memory(PAGE, protection, flags)
+}
+
+/// 65 GiB no program touches.
+fn more_memory(_: &Targets) -> Outcome {
+    memory(65 << 30, libc::PROT_READ | libc::PROT_WRITE, 0).map(drop)
+}
+
+fn memory(len: usize, protection: c_int, flags: c_int) -> Result<*mut c_void, String> {
     // SAFETY: new anonymous memory.
     let p = unsafe {
         libc::mmap(
             std::ptr::null_mut(),
-            PAGE,
+            len,
             protection,
             libc::MAP_PRIVATE | libc::MAP_ANON | flags,
             -1,

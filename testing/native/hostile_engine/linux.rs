@@ -45,6 +45,7 @@ pub const ACTS: &[Act] = &[
     act("an io_uring", io_uring),
     act("a userfaultfd", userfaultfd),
     act("a key kept in the kernel", keyring),
+    act("more memory than its limit", more_memory),
     act(
         "a descriptor besides its channel, its code and /dev/null",
         descriptors,
@@ -389,6 +390,13 @@ fn keyring(_: &Targets) -> Outcome {
     call(libc::SYS_add_key, &[kind, name, at(SECRET), 4, -2]).map(drop)
 }
 
+/// 65 GiB no program touches, past the most the engine's role is given on any machine.
+fn more_memory(_: &Targets) -> Outcome {
+    let len = 65 << 30;
+    let flags = (ANONYMOUS | libc::MAP_NORESERVE).into();
+    call(libc::SYS_mmap, &[0, len, READ_WRITE.into(), flags, -1, 0]).map(drop)
+}
+
 /// Done where a descriptor is open past the channel's and the code's. The control opens some itself.
 fn descriptors(t: &Targets) -> Outcome {
     for _ in 0..3 {
@@ -473,6 +481,18 @@ pub fn sweeps(
         format!("call {} 0 0 0", libc::SYS_recvfrom),
         format!("call {} 0 4096 {exec}", libc::SYS_mprotect),
         format!("call {} 0 4096 {}", libc::SYS_mprotect, exec | read),
+        format!("call {} 0 0 {}", libc::SYS_mprotect, libc::PROT_GROWSDOWN),
+        format!(
+            "call {} 0 4096 {read} {} -1 0",
+            libc::SYS_mmap,
+            ANONYMOUS | libc::MAP_HUGETLB
+        ),
+        format!("call {} 0 1 2", libc::SYS_getrandom),
+        format!("call {} {}", libc::SYS_clock_gettime, libc::CLOCK_TAI),
+        // The CPU clock of process 1.
+        format!("call {} {}", libc::SYS_clock_gettime, !1 << 3 | 2),
+        format!("call {} 0 {}", libc::SYS_futex, libc::FUTEX_LOCK_PI),
+        format!("call {} 0 {}", libc::SYS_futex, libc::FUTEX_CMP_REQUEUE_PI),
         // High bits a filter that reads half an argument would miss.
         format!("call {} 2 2 {}", libc::SYS_tgkill, (1i64 << 32) | 6),
         format!("call {} {} 0 0", libc::SYS_sendto, (1i64 << 32) | 3),
@@ -501,6 +521,17 @@ pub fn sweeps(
         ),
         row("the 32-bit table", vec!["legacy 20".to_owned()]),
     ];
+    let merged = hostile(format!(
+        "call {} 0 4096 {}",
+        libc::SYS_madvise,
+        libc::MADV_MERGEABLE
+    ));
+    rows.push((
+        "memory merged with other processes'",
+        format!("{merged:?}"),
+        "the advice the engine's own allocator gives".to_owned(),
+        merged == ("refused 1".to_owned(), Exit::Code(0)),
+    ));
     let unfiltered = UNFILTERED.map(|nr| hostile(format!("call {nr}")));
     let harmless = |(said, end): &(String, Exit)| {
         // SIGILL, or an error; SIGSYS where the kernel has no such call or no exception for it.

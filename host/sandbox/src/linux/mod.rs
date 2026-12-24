@@ -176,6 +176,7 @@ pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (UnixStream, Option<File>)
     let code = role != Role::Network && code_file::is_placed();
     lockdown::lockdown(
         kept(role, code),
+        matches!(role, Role::Engine | Role::Chrome),
         &landlock::Grants {
             read,
             tcp_connect: false,
