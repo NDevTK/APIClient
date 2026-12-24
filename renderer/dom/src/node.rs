@@ -135,8 +135,10 @@ impl Node {
         document: Ref<Node>,
         name: QName,
         attributes: Ref<Attributes>,
+        flags: u8,
     ) -> Ref<Node> {
         let (r, new) = Node::make(mem, Kind::Element, document, name, 3);
+        new.flags = flags;
         if !attributes.is_none() {
             new.row[cell::ATTRIBUTES] = Value::handle::<{ tag::STATE }, _>(attributes);
         }

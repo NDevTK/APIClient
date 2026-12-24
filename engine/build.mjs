@@ -1,6 +1,6 @@
 /* Engine build: compiles, links, stamps and installs, and runs no document. The wasm build of engine/qjs, the
  * host scheduler and Lexbor is the shipped engine; `native` builds the same sources as the native development
- * program. engine/stages.mjs runs what this installs.
+ * program.
  *
  *   node engine/build.mjs                  -> engine/host/out/abi/qjs.mjs + qjs.wasm, the smoke program
  *                                             out/qjs.js, and the dev native program out/qjs-native-none
@@ -33,8 +33,7 @@ import { STAGE_KIND, STAGE_HOST, ACT, onHost, skipped, report } from "./stage_re
 import { OUT, ABI_DIR, ABI_STAGE, SMOKE_JS, EMSDK, SAN_KIND, nativeTarget, nativeProgramPath, AUDIT_CODEGEN,
          AUDIT_PASSES } from "./build_targets.mjs";
 
-/* The words this compile takes. A word that chooses documents to run (`min`, `gates`) is engine/stages.mjs's, so
-   it is refused here rather than ignored: an ignored word answers a request for stages with a compile alone. */
+/* The words this compile takes. Any other is refused rather than ignored. */
 const BUILD_WORDS = ["native", "native-host", "reach", "release", "dev", "audit", "assert", ...Object.keys(SAN_KIND),
                      "--list-sources", "--list-smoke-sources", "--list-include-roots"];
 const STRAY_WORDS = process.argv.slice(2).filter((w) => !BUILD_WORDS.includes(w));
@@ -43,8 +42,7 @@ if (STRAY_WORDS.length || REGIME_WORDS.length > 1) {
   console.error("[build] REFUSED — " + (STRAY_WORDS.length ? "this build does not take " + STRAY_WORDS.join(" ")
                                                            : "`" + REGIME_WORDS.join("` and `") + "` name " +
                                                              REGIME_WORDS.length + " regimes") +
-                ". It compiles, links, stamps and installs (" + BUILD_WORDS.join(" ") + "); the stages that run " +
-                "documents are `node engine/stages.mjs native|native-host|gates [min]`, run after it.");
+                ". It compiles, links, stamps and installs (" + BUILD_WORDS.join(" ") + ") and runs no document.");
   process.exit(2);
 }
 
@@ -117,7 +115,7 @@ const ROOT = resolve(ENGINE, "..");
    shape that has to be rebuilt the moment it rises again. */
 const LIST_SOURCES = process.argv.includes("--list-sources");
 /* `--list-smoke-sources` answers which of those are the smoke program's own: its entry and the units it alone
-   links (SMOKE_UNITS). engine/probegate.mjs audits the probe rows over exactly this list. */
+   links (SMOKE_UNITS). */
 const LIST_SMOKE_SOURCES = process.argv.includes("--list-smoke-sources");
 const LIST_INCLUDE_ROOTS = process.argv.includes("--list-include-roots");
 
@@ -2080,10 +2078,9 @@ if (NATIVE_HOST_MODE) {
   report(STAGES, [], ACT.COMPILE, REVISION, null);
 }
 
-/* The default build's native program, always in the dev regime: it is the gate suite's verdict host, and the
+/* The default build's native program, always in the dev regime: it is the fixtures' verdict host, and the
    DCHECKs are the gate, so `release` here changes the wasm artifact and not the program a verdict comes from. */
 const NATIVE_BUILT = await nativeProgram("none", "dev", "none");
 STAGES.push(onHost(NATIVE_BUILT.stage, STAGE_HOST.NATIVE));
-console.log("[build] compiled, linked, stamped and installed; `node engine/stages.mjs gates` runs the gate suite " +
-            "against what this installed, at a low priority and with no build slot.");
+console.log("[build] compiled, linked, stamped and installed.");
 report(STAGES, [], ACT.COMPILE, REVISION, null);

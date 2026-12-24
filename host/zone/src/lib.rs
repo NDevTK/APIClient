@@ -33,6 +33,5 @@ pub mod sent_body;
 pub mod shape;
 pub mod splits;
 pub mod state_chain;
-pub mod subresource_integrity;
 pub mod template;
 pub mod xhr_send;

@@ -2,18 +2,22 @@
 //! was given no answer is run once more as a page runs: with its texts from the start and nobody to ask.
 
 use renderer_base::Work;
-use renderer_compile::compiler;
-use renderer_heap::World;
-use renderer_js::interpret::{Interpreter, Rest};
+use renderer_heap::{Value, World};
+use renderer_html::Parser;
+use renderer_js::interpret::Rest as Script;
 use renderer_js::machine;
 use renderer_js::store::Store;
-use renderer_js::unknown::Path;
+use renderer_page::{Pages, Rest};
 use renderer_solver::{Counts, End, Explorer, Waits};
+
+/// The document whose only script this is.
+fn document(source: &str) -> String {
+    format!("<script>{source}</script>")
+}
 
 fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
     let store = Store::new();
-    let code = compiler::compile(&store, source).expect("a script that is read");
-    let mut explorer = Explorer::new(&store, code);
+    let mut explorer = Explorer::new(&store, &document(source), &[]);
     // A text has any number of pieces, so a script that splits one has paths without end.
     let most = if source.contains("split") {
         400
@@ -28,42 +32,35 @@ fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
 }
 
 /// What the script prints that finds these texts, its questions answered by its own operations.
-fn page(store: &Store, code: u32, held: &[(String, String)]) -> Vec<String> {
-    let mut world = World::new(&renderer_js::heap());
-    let mut interpreter = Interpreter::new(store);
-    interpreter.asks_sources = true;
-    let path = interpreter.path(&mut world.mem);
-    world.set_anchor(path);
-    interpreter.enter(&mut world.mem, &mut world.stack, path, code);
+fn page(store: &Store, source: &str, held: &[(String, String)]) -> Vec<String> {
+    let mut world = World::new(&renderer_page::heap());
+    let mut pages = Pages::new(store);
+    pages.interpreter.asks_sources = true;
+    pages.open(&mut world, &[]);
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(&document(source)).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
     loop {
-        let path = world.anchor::<Path>();
-        match interpreter.run(
-            &mut world.mem,
-            &mut world.stack,
-            path,
-            &mut Work::new(1 << 20),
-        ) {
-            Rest::Quantum => {}
-            Rest::Full => world.collect(),
-            Rest::Missing(code) => renderer_js::make(store, code, 1 << 20),
-            Rest::Source { source, .. } => {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Quantum | Rest::Script(Script::Quantum) => {}
+            Rest::Full | Rest::Script(Script::Full) => world.collect(),
+            Rest::Script(Script::Missing(code)) => renderer_js::make(store, code, 1 << 20),
+            Rest::Script(Script::Source { source, .. }) => {
                 let source = store.text(source).to_string();
                 let (_, text) = held
                     .iter()
                     .find(|held| held.0 == source)
                     .expect("a source it read before");
-                machine::give(
-                    &mut world.stack,
-                    renderer_heap::Value::name(store.name(text).0),
-                );
+                machine::give(&mut world.stack, Value::name(store.name(text).0));
             }
-            Rest::Fork { likely, .. } => {
-                world
-                    .mem
-                    .edit(path)
-                    .answer(likely.expect("a text answers every question about it"));
+            Rest::Script(Script::Fork { likely, .. }) => {
+                let path = Pages::path(&world);
+                let yes = likely.expect("a text answers every question about it");
+                world.mem.edit(path).answer(yes);
             }
-            Rest::Done(_) | Rest::Thrown(_) => return interpreter.printed,
+            Rest::Done => return pages.interpreter.printed,
+            rest => panic!("a page rests for {rest:?}"),
         }
     }
 }
@@ -84,11 +81,10 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
     }
     let given = ends.iter().filter(|end| end.given > 0).count();
     let store = Store::new();
-    let code = compiler::compile(&store, source).expect("a script that is read");
     let mut free = Vec::new();
     for end in ends.iter().filter(|end| end.given == 0) {
         assert_eq!(
-            page(&store, code, &end.held),
+            page(&store, source, &end.held),
             end.printed,
             "a page that finds {:?}",
             end.held
@@ -148,7 +144,7 @@ fn a_part_is_solved_with_all_that_was_asked_before() {
 #[test]
 fn a_loop_over_a_text_is_solved_unit_by_unit() {
     check(
-        "var h = unknown('location.hash', '?????'), n = 0;
+        "var h = unknown('h', '?????'), n = 0;
         while (n < 3 && h.slice(n, n + 1) === 'key'.slice(n, n + 1)) n++;
         print(n);",
         &[
@@ -384,13 +380,12 @@ fn texts(most: u32) -> Vec<String> {
 fn only_given(source: &str, held: &[Vec<(String, String)>]) -> (usize, Counts) {
     let (ends, counts) = explore(source, 1000);
     let store = Store::new();
-    let code = compiler::compile(&store, source).expect("a script that is read");
     for end in ends.iter().filter(|end| end.given == 0) {
-        let printed = page(&store, code, &end.held);
+        let printed = page(&store, source, &end.held);
         assert_eq!(printed, end.printed, "{end:?}\n{source}");
     }
     let given = held.iter().filter(|held| {
-        let printed = page(&store, code, held);
+        let printed = page(&store, source, held);
         let same = ends.iter().filter(|end| end.printed == printed);
         let least = same.map(|end| end.given).min();
         let least = least.unwrap_or_else(|| {

@@ -9,10 +9,14 @@ publish.workspace = true
 renderer-base = { workspace = true }
 renderer-content = { workspace = true }
 renderer-heap = { workspace = true }
+renderer-html = { workspace = true }
 renderer-js = { workspace = true }
+renderer-page = { workspace = true }
+renderer-regexp = { workspace = true }
 renderer-string-domain = { workspace = true }
 
 [dev-dependencies]
+renderer-dom = { workspace = true }
 renderer-compile = { workspace = true }
 
 [lints]

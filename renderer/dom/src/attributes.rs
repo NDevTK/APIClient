@@ -18,8 +18,9 @@ record! {
 }
 
 impl Attributes {
-    /// The attributes `pairs`, names and values by turns, and behind them those of `more`; none if there is none.
-    pub fn of(mem: &mut Mem, pairs: &[Value], more: List) -> Ref<Attributes> {
+    /// The attributes `pairs`, names and values by turns, and behind them those of `more`; none if there is none. `shared`
+    /// says that the record gets another holder than its element.
+    pub fn of(mem: &mut Mem, pairs: &[Value], more: List, shared: bool) -> Ref<Attributes> {
         debug_assert!(
             pairs.len().is_multiple_of(2) && more.len().is_multiple_of(2),
             "a name without a value"
@@ -30,7 +31,7 @@ impl Attributes {
         let count = pairs.len() as u32 / 2 + more.len() / 2;
         if count as usize <= DIRECT {
             let (r, new) = mem.make::<Attributes>(count as usize * 2);
-            new.count = count;
+            (new.count, new.shared) = (count, u16::from(shared));
             new.row[..pairs.len()].copy_from_slice(pairs);
             for i in 0..more.len() {
                 let value = more.get(mem, i).expect("inside the list");
@@ -38,6 +39,18 @@ impl Attributes {
             }
             return r;
         }
+        Self::many(mem, pairs, more, count, shared)
+    }
+
+    /// `of` for more than a record holds itself.
+    #[inline(never)]
+    fn many(
+        mem: &mut Mem,
+        pairs: &[Value],
+        more: List,
+        count: u32,
+        shared: bool,
+    ) -> Ref<Attributes> {
         let mut all = List::with_room(mem, count * 2);
         for value in pairs {
             all = all.push(mem, *value);
@@ -48,7 +61,7 @@ impl Attributes {
         }
         let all = More::of(mem, all);
         let (r, new) = mem.make::<Attributes>(1);
-        new.count = count;
+        (new.count, new.shared) = (count, u16::from(shared));
         new.row[0] = Value::handle::<{ tag::MORE }, _>(all);
         r
     }
@@ -89,13 +102,6 @@ impl Attributes {
             .flat_map(|(name, value)| [name.value(), value])
             .chain([name.value(), value])
             .collect();
-        Self::of(mem, &pairs, List::default())
-    }
-
-    /// Says that the record has another holder than its element.
-    pub fn share(mem: &mut Mem, r: Ref<Attributes>) {
-        if let Some(r) = r.some() {
-            mem.edit(r).shared = 1;
-        }
+        Self::of(mem, &pairs, List::default(), false)
     }
 }

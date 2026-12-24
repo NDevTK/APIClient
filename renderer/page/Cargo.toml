@@ -1,0 +1,17 @@
+# A document that runs: its parser and its scripts in one world, one at a time.
+[package]
+name = "renderer-page"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true
+renderer-compile.workspace = true
+renderer-dom.workspace = true
+renderer-heap.workspace = true
+renderer-html.workspace = true
+renderer-js.workspace = true

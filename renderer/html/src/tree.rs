@@ -41,8 +41,9 @@ pub struct Place {
 /// are nested. It bounds the tree and no work: the stack of open elements goes on growing.
 const NESTED: u32 = 512;
 
-/// Places of eight bytes that a node takes at least, with its text or its attributes.
-const PLACES: usize = 11;
+/// Places of eight bytes that most nodes take with a text, and that an attribute takes with its value.
+const PLACES: usize = 10;
+const ATTRIBUTE_PLACES: usize = 5;
 
 /// Nodes made cost as much as this many instructions.
 const NODE: u64 = 16;
@@ -419,15 +420,13 @@ impl Step<'_> {
     pub fn push(&mut self, node: Ref<Node>, name: QName) {
         self.open = self.open.push(self.mem, Node::value(node));
         (self.current, self.current_name) = (node, name);
-        self.entered(node, name);
+        self.entered(name);
     }
 
-    /// Notes that an element came onto the stack, wherever.
-    pub fn entered(&mut self, node: Ref<Node>, name: QName) {
+    /// Notes that an element came onto the stack, wherever. That a formatting element is on it stands in the element since
+    /// `create`, which makes none for another place.
+    pub fn entered(&mut self, name: QName) {
         self.paragraphs += u32::from(name == QName::html(Name::P));
-        if kinds::has(name, FORMATTING) {
-            self.mem.edit(node).set(node_flag::OPEN, true);
-        }
     }
 
     /// Notes that an element left the stack: HTML §13.2.4.2 "remove an element from the stack of open elements".
@@ -639,9 +638,11 @@ impl Step<'_> {
                     _ => value,
                 })
                 .collect();
-            return Attributes::of(self.mem, &adjusted, List::default());
+            return Attributes::of(self.mem, &adjusted, List::default(), false);
         }
-        Attributes::of(self.mem, &self.attributes, self.more_attributes)
+        // The list of active formatting elements holds the token's attributes beside the element.
+        let shared = kinds::has(QName::html(self.tag), FORMATTING);
+        Attributes::of(self.mem, &self.attributes, self.more_attributes, shared)
     }
 
     /// HTML §13.2.6.1 "create an element for a token", for a node that goes into `parent`.
@@ -655,8 +656,15 @@ impl Step<'_> {
         parent: Ref<Node>,
     ) -> Ref<Node> {
         let document = self.mem.get(parent).owner();
-        let node = Node::element(self.mem, document, name, attributes);
-        self.walked += NODE + u64::from(Attributes::len(self.mem, attributes)) * 2;
+        let flags = if kinds::has(name, FORMATTING) {
+            node_flag::OPEN
+        } else {
+            0
+        };
+        let node = Node::element(self.mem, document, name, attributes, flags);
+        let count = Attributes::len(self.mem, attributes);
+        self.mem.lives(ATTRIBUTE_PLACES * count as usize);
+        self.walked += NODE + u64::from(count) * 2;
         if name == TEMPLATE {
             // HTML §4.12.3 "appropriate template contents owner document": one document for all of a document's templates.
             let inert = Node::contents(self.mem, document);

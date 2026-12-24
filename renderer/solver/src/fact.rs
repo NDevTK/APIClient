@@ -240,7 +240,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
     })
 }
 
-fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
+pub(crate) fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
     let steps = origin::steps(store, mem, v).into_iter();
     steps
         .map(|step| match step {

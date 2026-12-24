@@ -11,12 +11,14 @@ mod gather;
 mod kinds;
 mod modes;
 mod names;
+mod place;
 mod state;
 mod tokenizer;
 mod tree;
 mod unit;
 
 pub use decode::Decoder;
+pub use place::Place;
 pub use state::{Parser, Start};
 
 use gather::Source;

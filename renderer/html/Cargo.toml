@@ -14,3 +14,6 @@ renderer-content.workspace = true
 renderer-dom.workspace = true
 renderer-heap.workspace = true
 renderer-js.workspace = true
+
+[dev-dependencies]
+renderer-compile.workspace = true

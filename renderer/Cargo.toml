@@ -2,7 +2,7 @@
 # A workspace of its own beside host/, because it runs untrusted pages inside the sandbox and links nothing of the
 # trusted zone. It has no dependency outside this directory. README.md says what lies where.
 [workspace]
-members = ["base", "compile", "content", "dom", "heap", "html", "js", "regexp", "solver", "string_domain", "unicode"]
+members = ["base", "compile", "content", "dom", "heap", "html", "js", "page", "regexp", "solver", "string_domain", "unicode"]
 resolver = "3"
 
 [workspace.package]
@@ -18,6 +18,7 @@ renderer-dom = { path = "dom" }
 renderer-heap = { path = "heap" }
 renderer-html = { path = "html" }
 renderer-js = { path = "js" }
+renderer-page = { path = "page" }
 renderer-regexp = { path = "regexp" }
 renderer-string-domain = { path = "string_domain" }
 renderer-unicode = { path = "unicode" }

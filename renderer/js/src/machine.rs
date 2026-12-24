@@ -35,6 +35,11 @@ pub enum Next {
     Call(Machine, [Value; 3]),
     /// Asks what the path has not settled. The step runs again once it has, and finds it settled.
     Ask(Question),
+    /// Rests, so that the host does what the native function of this name does with the value. `answer` says what it returns.
+    Host {
+        call: Name,
+        value: Value,
+    },
     /// Rests, so that the driver can say what the source holds.
     Source {
         source: Name,
@@ -81,6 +86,8 @@ pub enum Machine {
     Slice,
     /// `reads::split` of the text in the first cell at the unit in the second.
     Split,
+    /// The host's function that the first cell names, on the value in the second. The third is what the host answered.
+    Host,
 }
 
 /// The form in which a unit is asked for.
@@ -94,13 +101,14 @@ pub enum Unit {
 }
 
 type Run = fn(&mut Step<'_, '_>) -> Next;
-const MACHINES: [(Machine, Run); 6] = [
+const MACHINES: [(Machine, Run); 7] = [
     (Machine::LayFlat, lay_flat),
     (Machine::CompareTexts, compare_texts),
     (Machine::UnitAt, unit_at),
     (Machine::ReadSource, read_source),
     (Machine::Slice, reads::slice),
     (Machine::Split, reads::split),
+    (Machine::Host, host),
 ];
 
 impl Machine {
@@ -257,6 +265,33 @@ pub fn give(stack: &mut Stack, example: Value) {
         "an example is given to a read of a source that rests"
     );
     frame[B] = example;
+}
+
+/// It asks once with the value and then, where it runs again without an answer, with a hole: a script that the host ran on top
+/// of it has ended.
+fn host(step: &mut Step<'_, '_>) -> Next {
+    let [call, value, answer] = step.operands();
+    if answer != Value::HOLE {
+        return Next::Return(answer);
+    }
+    step.set_operand(1, Value::HOLE);
+    let call = Name(call.as_name().expect("a function of the host has a name"));
+    Next::Host { call, value }
+}
+
+/// Says what the host's function on top of the stack returns.
+pub fn answer(stack: &mut Stack, value: Value) {
+    let frame = stack.frame();
+    assert!(
+        is_host(frame),
+        "an answer goes to a function of the host that rests"
+    );
+    frame[HOW] = value;
+}
+
+/// Whether the frame is that of a function of the host.
+pub(crate) fn is_host(frame: &[Value; FRAME]) -> bool {
+    frame[cell::MACHINE as usize] == Value::int(Machine::Host as i32)
 }
 
 fn unit_at(step: &mut Step<'_, '_>) -> Next {

@@ -44,6 +44,7 @@ name = "renderer-html"
 version = "0.0.0"
 dependencies = [
  "renderer-base",
+ "renderer-compile",
  "renderer-content",
  "renderer-dom",
  "renderer-heap",
@@ -62,6 +63,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-page"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-compile",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+]
+
+[[package]]
 name = "renderer-regexp"
 version = "0.0.0"
 dependencies = [
@@ -76,8 +89,12 @@ dependencies = [
  "renderer-base",
  "renderer-compile",
  "renderer-content",
+ "renderer-dom",
  "renderer-heap",
+ "renderer-html",
  "renderer-js",
+ "renderer-page",
+ "renderer-regexp",
  "renderer-string-domain",
 ]
 

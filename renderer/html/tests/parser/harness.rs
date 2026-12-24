@@ -102,7 +102,7 @@ impl<'s> Trees<'s> {
                     _ => (Space::Html, context.as_str()),
                 };
                 let name = QName::new(space, self.store.name(name));
-                let context = Node::element(&mut world.mem, document, name, Ref::NONE);
+                let context = Node::element(&mut world.mem, document, name, Ref::NONE, 0);
                 self.html.fragment(&mut world.mem, context, start)
             }
         };

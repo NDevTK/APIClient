@@ -296,6 +296,7 @@ impl Step<'_> {
 
     /// The loop of the start tags "li", "dd" and "dt": closes the last element of `names`, unless another special one stands
     /// before it that is no address, div or p.
+    #[inline(never)]
     fn close_item(&mut self, names: &[Name]) {
         for at in (0..self.open.len()).rev() {
             let name = self.name(at);
@@ -378,6 +379,7 @@ impl Step<'_> {
         is_open
     }
 
+    #[inline(never)]
     fn end_form(&mut self) {
         if self.has_template() {
             // The standard closes the form with what is open in it; Chrome 159 stops at the first special element.
@@ -395,6 +397,7 @@ impl Step<'_> {
     }
 
     /// "Any other end tag".
+    #[inline(never)]
     fn end_any(&mut self, tag: Name) {
         let tag = QName::html(tag);
         for at in (0..self.open.len()).rev() {
@@ -454,7 +457,6 @@ impl Step<'_> {
                 }
             }
         }
-        Attributes::share(self.mem, attributes);
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
         self.formatting = self
             .formatting
@@ -494,6 +496,7 @@ impl Step<'_> {
         true
     }
 
+    #[inline(never)]
     fn remove_formatted(&mut self, at: u32) {
         self.settled = false;
         for i in at + 2..self.formatting.len() {
@@ -505,6 +508,7 @@ impl Step<'_> {
         self.formatting = self.formatting.cut(self.mem, length);
     }
 
+    #[inline(never)]
     fn find_formatted(&mut self, node: Ref<Node>) -> Option<u32> {
         let mut at = self.formatting.len();
         while at > 0 {
@@ -562,6 +566,7 @@ impl Step<'_> {
     }
 
     /// The first part of the rules for the start tag "a": an open link ends.
+    #[inline(never)]
     fn close_link(&mut self) {
         let Some(at) = self.last_formatted(Name::A) else {
             return;
@@ -622,6 +627,7 @@ impl Step<'_> {
 
     /// The outer loop's steps from "Let commonAncestor" on: `at` is the formatting element's entry in the list, `open` its
     /// place on the stack and `block` the furthest block's.
+    #[inline(never)]
     fn adopt_once(&mut self, at: u32, open: u32, block: u32) {
         let (formatting, attributes) = self.formatted(at);
         let ancestor = self.node(open - 1);
@@ -649,7 +655,7 @@ impl Step<'_> {
             self.set_formatted(entry, new);
             self.open.set(self.mem, i, Node::value(new));
             self.left(node, name);
-            self.entered(new, name);
+            self.entered(name);
             if !is_moved {
                 (bookmark, is_moved) = (entry + 2, true);
             }
@@ -715,7 +721,7 @@ impl Step<'_> {
         list.set(self.mem, at, Node::value(node));
         self.walked += u64::from(list.len() - at);
         self.open = list;
-        self.entered(node, name);
+        self.entered(name);
         self.find_current();
     }
 }

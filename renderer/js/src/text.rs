@@ -215,6 +215,12 @@ pub fn of_units(mem: &mut Mem, units: &[u16]) -> Value {
     if units.len() <= PIECE {
         return short(mem, units);
     }
+    long(mem, units)
+}
+
+/// `of_units` past `PIECE`.
+#[inline(never)]
+fn long(mem: &mut Mem, units: &[u16]) -> Value {
     let len = u32::try_from(units.len()).expect("a text has at most 2^32 units");
     let wide = units.iter().any(|unit| *unit > 0xFF);
     let (r, flat) = mem.make::<Flat>(0);

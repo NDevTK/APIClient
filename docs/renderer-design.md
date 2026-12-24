@@ -187,17 +187,61 @@ element fills a selectedcontent element, which is no parser's work. Of the newer
 ten runs differ, for two of the same reasons. Each case of html5lib is also parsed with a rest after every state, a unit at a time,
 out of a text of script, and through forks in the middle of tokens whose other side reads something else. Of 60,000 random documents
 and fragments Chrome 159 builds the same trees. Where Chrome and the standard differ, the parser follows Chrome, and each place says
-so. Against Lexbor, processor time with the decoding of the bytes in it, the ratio of the least of three runs, load 7 to 10:
+so.
+
+Against Lexbor, processor time with the decoding of the bytes in it, the least of three runs, load 5 to 9. Both keep the memory of one
+parse for the next, as an engine in a linear memory does. A first reading let Lexbor give its memory back to the system after each
+parse, and so counted the system's time against it; on a page of 377 KB that is a third.
 
 | page | Lexbor, ms | here, ms | | Lexbor holds, KB | here, KB |
 |---|---|---|---|---|---|
-| 377 KB, 17,287 nodes | 4.43 | 3.54 | 0.81 | 6,321 | 1,820 |
-| 295 KB, 6,451 nodes | 1.53 | 1.92 | 1.20 | 3,469 | 827 |
-| 128 KB, 2,590 nodes | 0.84 | 0.72 | 0.87 | 1,682 | 316 |
-| 139 KB, 2,738 nodes | 1.03 | 0.85 | 0.92 | 1,794 | 341 |
-| 129 KB, 3,177 nodes | 0.97 | 0.88 | 0.86 | 1,778 | 401 |
+| 377 KB, 17,287 nodes | 2.9 | 3.4 | 1.15 | 6,305 | 1,820 |
+| 295 KB, 6,451 nodes | 1.5 | 1.8 | 1.15 | 3,457 | 827 |
+| 128 KB, 2,590 nodes | 0.6 | 0.7 | 1.08 | 1,674 | 316 |
+| 139 KB, 2,738 nodes | 0.6 | 0.8 | 1.26 | 1,786 | 341 |
+| 129 KB, 3,177 nodes | 0.6 | 0.8 | 1.20 | 1,770 | 401 |
 
-The second page, one of MDN's with a link or a code element in most of its nodes, misses the mark.
+The mark is missed by 8 to 26%. A tenth of the time here decodes the bytes and finds the text in the store, which the C engine does
+where a script reads a string, and a tenth takes and gives back blocks.
+
+### The slice's table, read (2026-12-24)
+
+| Question | Reading | |
+|---|---|---|
+| Correct trees | 18 of 3,549 runs of html5lib differ: 10 as Chrome 159 does, 8 for want of the select element, which the C engine has. 60,000 random documents as Chrome's | passed but for those 8 |
+| Parsing the saved pages | 1.08 to 1.26 times Lexbor's processor time, 18 to 29% of its memory | missed natively |
+| Property reads, calls and closures in loops | 0.11 to 0.50 of the C interpreter's in fifteen loops, 0.78 where a text is appended to | passed |
+| The writes of real worlds | a world holds less than half of what the C engine's holds on each site; a switch takes 0.5 to 1 µs whatever the world wrote | passed |
+| A loop that forks once a turn | flat | passed |
+| The same recordings at their end | 1.19 to 1.37 bytes for each byte alive | passed |
+| Parked at every step and resumed | not built | open |
+| A thousand documents in one world | not built: the store is not reclaimed yet | open |
+| Two and four threads | the same work done; 1.84 to 2.02 and 3.05 to 3.90 times as much a second, in five loops and two pages (`html/examples/threads.rs`) | passed |
+| Code | no capture by hand; `unsafe` in 14 blocks of the heap; the DOM and the parser take 6,700 lines, Lexbor's 40,000, tables of data not counted on either side | passed |
+
+The time of a thread is what it ran or waited for another of ours. What it waited for a processor is left out, since the machine runs
+other programs.
+
+**In WebAssembly**, under the host's wasmtime 51 with its settings. The engine ships with 64-bit memory; this renderer's numbers
+for units and blocks are 32 bits wide, so it can do with 32-bit memory as long as one instance holds less than 4 GiB. Milliseconds,
+the least of two runs; a page is 300 parses:
+
+| | here, native | 32-bit memory | 64-bit memory | C engine, 64-bit memory |
+|---|---|---|---|---|
+| the page of 377 KB | 996 | 2147 | 2441 | 2536 |
+| the page of 139 KB | 215 | 527 | 570 | 489 |
+| calls | 964 | 1558 | 2378 | 14507 |
+| fib | 853 | 1421 | 1924 | 8455 |
+| prop_read | 483 | 850 | 1340 | 2700 |
+| prop_write | 451 | 770 | 1221 | 5340 |
+| object_make | 544 | 819 | 1192 | 16793 |
+| graph | 357 | 614 | 1073 | 3985 |
+| text_build | 398 | 679 | 764 | 1580 |
+| exceptions | 146 | 258 | 371 | 2210 |
+| floats | 524 | 840 | 1332 | 2495 |
+
+So 32-bit memory costs 1.5 to 1.8 times the native time in the loops and 64-bit memory 1.9 to 3.0 times: with 32 bits the runtime checks no
+bounds, because the address space around the memory is reserved. As the engine ships, the parser is level with Lexbor.
 
 ## 7. Order after the slice
 
@@ -227,7 +271,6 @@ no workflow, landing check or build calls goes at once.
 | In `engine/` today | At the switch |
 |---|---|
 | `host/`, `qjs/`, `lexbor/`, the C libraries and their build (`build.mjs`, `obj_store.mjs`, `provision.sh`) | deleted; `cargo` builds the renderer and the host |
-| The gate suite (`stages.mjs`) and the gates of C code (layout of records, step machines, capture audits) | deleted; the compiler refuses what they looked for, or a crate's own test does |
 | What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
 | The corpora's runners (`wpt`, `test262`, `test262_browser`), `chrome_roll`, the generators of tables the Rust reads (`pslgen`, `idnagen`) and `idlgen` | moved to `tools/`, and pointed at the new engine |
 | `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
@@ -235,3 +278,24 @@ no workflow, landing check or build calls goes at once.
 
 A script in `testing/` stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command.
 Any other is deleted.
+
+## 11. One sandbox
+
+The new renderer is a native program in the OS sandbox and in no other. WebAssembly was the second wall of an engine written in C,
+where a page's bytes can turn a fault into a write anywhere. Here `unsafe` stays in the heap crate, and the second wall costs 1.5 to
+2.5 times the processor time (section 6), the runtime that compiles it, and a mapping of machine code in each engine process.
+WebAssembly goes in the diff that ships this renderer, with wasmtime; until then the C engine keeps it.
+
+What is lost with it: a fault in the heap crate reads and writes the whole process, and tries the system calls the sandbox still
+allows. So the process holds nothing but its own agent cluster's data, and the sandbox is judged as if the engine were hostile. Each
+row stands before the switch, on Linux, Windows and macOS:
+
+| What holds | How it is shown |
+|---|---|
+| Every layer the OS offers refuses what it names | `testing/native/sandbox_probe.rs`: each row beside a control where the same act succeeds. A control that has nothing to refuse on a test machine is made to have it, never left out |
+| A hostile engine gets nothing | a test program in the engine's place, with machine code of its own: files, the network, other processes and their memory, the person's windows, input and clipboard, devices, new programs, new executable memory |
+| A hostile engine gets nothing from the zone | every message of the host ABI checked by the zone before it is used, and fuzzed from the engine's side: wrong lengths, handles, orders and origins end that engine and nothing else |
+| No machine code but the program's own | Linux: no mapping or protection with PROT_EXEC after the seal. Windows: dynamic code prohibited, and hardware shadow stacks, which wasmtime could not have. macOS: a signed program without the right to make code |
+| A ceiling on memory | the heap refuses its next block at the ceiling the zone gave and the instance ends as a stated result; the OS holds a limit above it where it has one |
+| No other site's data to read, by a fault or by timing | one process for one agent cluster, and no process kept for another after its end |
+| No less than the followed Chrome's renderer | its sandbox policy at the followed version read beside ours for each OS, and each difference where ours allows more is closed or stated with its reason |

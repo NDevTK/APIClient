@@ -415,7 +415,6 @@ fn navigation_request(
         actor: Actor::Page,
         unsafe_request: false,
         use_cors_preflight: false,
-        integrity: String::new(),
         cache_mode: CacheMode::Default,
         not_before,
         client: Some(client.record.clone()),
@@ -8697,7 +8696,7 @@ impl Session {
     /// was filed after the profile was let go of, which no file holds, is counted as `[host] @SURFACEUNWRITTEN <json>`.
     /// An instance gone during the session prints nothing, one failing here goes as it fails (bad_message.rs),
     /// and a session any instance left ends in a failure naming them. Named residual. Not covered: the zone's
-    /// acceptance of a result document by the census row sets the engine declares (engine/census_rows.mjs reads them), so a document is printed as the
+    /// acceptance of a result document by the census row sets the engine declares, so a document is printed as the
     /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
     /// a census row the engine stopped writing read by testing/census as a zero.
     pub fn finish(mut self) -> Result<(), EngineFailure> {
