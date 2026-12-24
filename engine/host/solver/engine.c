@@ -14591,7 +14591,8 @@ static int classic_compile(DynBody *pb, JSContext *realm, const char *name, int 
        [`again`, `again + ownDecode`]. */
     if (dyn_body_is_own_decode(pb)) g_classic_compile_own_decode++;
     if (cr < 0) return -1;
-    dyn_body_parse_hold(pb, realm, name, flags, fn);
+    /* An observed world is one timeline, and runs a program once; its document may be left, whose realm a parse holds. */
+    if (g_sess_forking) dyn_body_parse_hold(pb, realm, name, flags, fn);
     *pfn = fn;
     return 1;
 }
@@ -16688,7 +16689,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                         g_module_compiles++;
                         g_module_compile_bytes += (int64_t)body_n;
                         (void)dyn_body_note_parsed(pb);
-                        dyn_body_parse_hold(pb, prog_ctx, prog_name, src_flags, rec);
+                        if (g_sess_forking) dyn_body_parse_hold(pb, prog_ctx, prog_name, src_flags, rec);
                         have = 1;
                     }
                 }
