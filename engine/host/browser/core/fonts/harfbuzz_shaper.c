@@ -10,6 +10,7 @@
 #include "check.h"
 #include "core/fonts/harfbuzz_shaper.h"
 #include "core/fonts/open_type_metrics.h"
+#include "core/image/image_host.h"
 #include "core/intl/case_map.h"
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
@@ -32,6 +33,10 @@ static int hbs_position(double px)
 /* What hbs_h_advance scales a design-unit advance by: the size FreeType was set to, in 26.6 pixels. */
 typedef struct {
     int32_t size_fdot6;
+    float size;
+    const uint8_t *pictures;   /* font_data_pictures's */
+    size_t len;
+    unsigned index;
 } HbsAdvanceScale;
 
 /* Blink's glyph advance on Linux: Skia's FreeType scaler sets the face to SkScalarToFDot6 of the text size
@@ -45,8 +50,11 @@ static hb_position_t hbs_h_advance(hb_font_t *font, void *data, hb_codepoint_t g
     int64_t units = hb_font_get_glyph_h_advance(parent, glyph), upem = hb_face_get_upem(hb_font_get_face(parent));
     int64_t x_scale = (((int64_t)k->size_fdot6 << 16) + upem / 2) / upem;   /* FT_DivFix */
     int64_t advance = (units * x_scale + 32) / 64;                          /* FT_MulDiv */
+    float picture = -1;
 
     (void)user;
+    if (k->pictures != NULL && k->size > 0) picture = image_host_glyph_advance(k->pictures, k->len, k->index, glyph, k->size);
+    if (picture >= 0) return hbs_position(picture);
     DCHECK(units >= 0 && upem > 0, "a face's horizontal advance is negative, which 'hmtx' cannot state");
     return advance > INT_MAX ? INT_MAX : (hb_position_t)advance;
 }
@@ -133,7 +141,9 @@ size_t harfbuzz_shaper_shape(const HarfBuzzShapeRequest *r, const uint32_t *text
         DCHECKF(text[i] <= 0x10FFFF && !(text[i] >= 0xD800 && text[i] <= 0xDFFF),
                 "code point %u of a shaped text is U+%04X, not a Unicode scalar value", i, (unsigned)text[i]);
     scale = hbs_position(r->font_size_px);
-    advance_scale.size_fdot6 = (int32_t)((float)r->font_size_px * 64.0f);
+    advance_scale.size = (float)r->font_size_px;
+    advance_scale.size_fdot6 = (int32_t)(advance_scale.size * 64.0f);
+    advance_scale.pictures = font_data_pictures(r->face, &advance_scale.len, &advance_scale.index);
     font = hb_font_create_sub_font(font_data_harfbuzz(r->face));
     hb_font_set_scale(font, scale, scale);
     hb_font_set_funcs(font, g_funcs, &advance_scale, NULL);

@@ -42,4 +42,29 @@ void image_host_convert(uint32_t profile, uint8_t *rgba, size_t len);
 
 void image_host_end(uint32_t number);
 
+/* A colour font's picture of a glyph at a size: its place from the pen's whole pixel on the baseline, right and down, and the work
+   of making it, a function of the font and what was asked. */
+typedef struct {
+    int32_t left, top;
+    uint32_t width, height, work;
+} ImageHostGlyph;
+/* The picture 'sbix' or 'CBDT' of the face `index` of `font[0, n)` has of `glyph` at `size` pixels (more than 0), the pen standing
+   `place & 3` quarters of a pixel right of a whole one and the picture slanted where `place` has 4. `id` is the caller's number for
+   the face, no other's. The picture's number, which image_host_glyph_draw ends, or 0 where the font has none. */
+uint32_t image_host_glyph(uint32_t id, const uint8_t *font, size_t n, uint32_t index, uint32_t glyph, float size, uint32_t place,
+                          ImageHostGlyph *out);
+/* Its `width * height * 4` bytes, as a step's, at `alpha` of 255. */
+void image_host_glyph_draw(uint32_t picture, uint32_t alpha, uint8_t *rgba, size_t len);
+/* The advance its strike gives a glyph, in pixels, or a negative number for one that 'hmtx' is to answer. */
+float image_host_glyph_advance(const uint8_t *font, size_t n, uint32_t index, uint32_t glyph, float size);
+
+/* How a character is shown: that of its token, UTS #51's sequences being one token each. */
+typedef enum {
+    IMAGE_HOST_TEXT, IMAGE_HOST_EMOJI,
+    IMAGE_HOST_EMOJI_SELECTED, IMAGE_HOST_TEXT_SELECTED,   /* by a variation selector */
+    IMAGE_HOST_TOKEN = 0x80      /* beside the kind of the first of a token */
+} ImageHostEmoji;
+/* Writes the kinds of `text[0, n)` from the token at `from` on, some thousands at most, and answers where it stopped. */
+size_t image_host_emoji(const uint32_t *text, size_t n, size_t from, uint8_t *kinds);
+
 #endif
