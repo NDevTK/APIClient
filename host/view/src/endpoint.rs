@@ -135,17 +135,6 @@ impl RequestKind {
             RequestKind::Asset => "asset",
         }
     }
-
-    pub fn of_token(t: &str) -> Option<RequestKind> {
-        [
-            RequestKind::Call,
-            RequestKind::Page,
-            RequestKind::Undetermined,
-            RequestKind::Asset,
-        ]
-        .into_iter()
-        .find(|k| k.token() == t)
-    }
 }
 
 /// How the zone answered a request of the person's world.

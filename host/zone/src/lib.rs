@@ -1,12 +1,10 @@
-//! The trusted zone's decisions over one request: whether it may leave (`egress_policy`, over the facts
-//! `egress_url` reads off its address), the Origin and Referer it speaks with (`request_referrer`), the header
-//! list the followed Chromium sends (`chrome_request`), the CORS protocol over it and its reply (`cors`, with the
-//! CORS-preflight fetch's judgement and cache in `cors_preflight`), and the
-//! engine's statement of what it is owed (`pending`, and `xhr_send` for an XMLHttpRequest's fetch); the
-//! what is known of the session's pages (`record_store`, whose records `groups` groups by endpoint); and what the person typed into the address
-//! bar (`omnibox`); and what the person's page sent, by endpoint (`observed`, over the bodies `sent_body` reads and
-//! the path templates `template` makes, the operations `operation` reads and the
-//! splits `splits` keeps).
+//! The trusted zone's decisions over one request, and what it keeps of the session. A request: whether it may leave
+//! (`egress_policy`, over the facts `egress_url` reads off its address), the Origin and Referer it speaks with
+//! (`request_referrer`), the header list the followed Chromium sends (`chrome_request`), and the CORS protocol over it
+//! and its reply (`cors`, with the CORS-preflight fetch's judgement and cache in `cors_preflight`). The session: what is
+//! known of its pages (`record_store`, whose records `groups` groups by endpoint), what the person's page sent, by
+//! endpoint (`observed`, over the bodies `sent_body` reads, the path templates `template` makes, the operations
+//! `operation` reads and the splits `splits` keeps), and what the person typed into the address bar (`omnibox`).
 
 pub mod chrome_request;
 pub mod cors;
