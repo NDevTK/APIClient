@@ -28,8 +28,10 @@ async function attacker(rows, wait) {
   for (const r of rows) {
     const w = open('about:blank');
     for (const s of r.steps) {
-      if (s.open) w.location = s.open;
-      else (s.frame === undefined ? w : w.frames[s.frame]).postMessage(s.post, '*');
+      if (s.open) {
+        if (s.name !== undefined) w.name = s.name;
+        w.location = s.open;
+      } else (s.frame === undefined ? w : w.frames[s.frame]).postMessage(s.post, '*');
       await sleep(wait);
     }
     w.close();

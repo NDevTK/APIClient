@@ -3,10 +3,14 @@
 //! with that text in it: its own operations then decide, and nothing on the path was computed from another text.
 #![forbid(unsafe_code)]
 
+mod attack;
+mod breakout;
 mod explorer;
 mod fact;
 mod plan;
 mod trail;
 mod way;
 
+pub use attack::Finding;
+pub use breakout::breakouts;
 pub use explorer::{Counts, End, Explorer, Waits};

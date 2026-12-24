@@ -227,7 +227,6 @@ no workflow, landing check or build calls goes at once.
 | In `engine/` today | At the switch |
 |---|---|
 | `host/`, `qjs/`, `lexbor/`, the C libraries and their build (`build.mjs`, `obj_store.mjs`, `provision.sh`) | deleted; `cargo` builds the renderer and the host |
-| The gate suite (`stages.mjs`) and the gates of C code (layout of records, step machines, capture audits) | deleted; the compiler refuses what they looked for, or a crate's own test does |
 | What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
 | The corpora's runners (`wpt`, `test262`, `test262_browser`), `chrome_roll`, the generators of tables the Rust reads (`pslgen`, `idnagen`) and `idlgen` | moved to `tools/`, and pointed at the new engine |
 | `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |

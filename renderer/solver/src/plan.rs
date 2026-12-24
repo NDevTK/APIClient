@@ -77,7 +77,8 @@ impl Plan {
                 continue;
             };
             all &= sought.holds == Holds::ForEvery;
-            if fact.given && parts.iter().all(|part| part.is_apart(sought.run)) {
+            let is_new = |part: &Part| part.is_apart(sought.run) && *part != sought.run;
+            if fact.given && parts.iter().all(is_new) {
                 parts.push(sought.run);
             }
         }

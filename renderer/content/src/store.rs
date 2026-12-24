@@ -99,6 +99,8 @@ known! {
     MESSAGE = "message",
     PRINT = "print",
     UNKNOWN = "unknown",
+    WRITE = "write",
+    FIRED = "fired",
     CHAR_CODE_AT = "charCodeAt",
     SLICE = "slice",
     INDEX_OF = "indexOf",

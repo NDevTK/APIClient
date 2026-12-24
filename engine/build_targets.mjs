@@ -1,4 +1,4 @@
-/* The targets engine/build.mjs produces and where it installs them, which engine/stages.mjs runs: the out
+/* The targets engine/build.mjs produces and where it installs them: the out
    directory's layout and the native target vocabulary, stated once for both entry points. */
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

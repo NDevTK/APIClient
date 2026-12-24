@@ -275,9 +275,6 @@ char *css_computed_text(lxb_dom_element_t *el, const char *name);
    computed style record's (core/css/css_computed_style.h), as `css_computed_line_height`'s and
    `css_computed_border_spacing`'s are. */
 CssLength css_computed_length_by(lxb_dom_element_t *el, CssPropertyId id);
-/* The same of an `img` whose image did not come, whose `width` and `height` the entry above answers `auto` for where the box they are for
-   is the fallback's (core/layout/image_fallback.h, its one caller). */
-CssLength css_computed_own_length(lxb_dom_element_t *el, CssPropertyId id);
 #define css_computed_length(el, name) css_computed_length_by((el), CSS_PROPERTY_ID_OF(name))
 
 /* IS THAT COMPUTED LENGTH THE KEYWORD `keyword` — the question CSS 2.1 §10 "Visual formatting model details"'s
