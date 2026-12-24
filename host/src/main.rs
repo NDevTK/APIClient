@@ -821,7 +821,7 @@ fn the_machines_fonts(kept: &Path) -> Option<Arc<FontTable>> {
         Ok(f) => {
             let of = &f.made;
             let record = serde_json::json!({"name": f.name(), "files": of.files, "read": of.read,
-                "skipped": of.skipped, "fonts": of.fonts, "unread": of.unread, "refused": of.refused});
+                "skipped": of.skipped, "colored": of.colored, "fonts": of.fonts, "unread": of.unread, "refused": of.refused});
             (record, Some(Arc::new(f)))
         }
         #[cfg(not(target_os = "linux"))]
