@@ -24,9 +24,8 @@
 
 /* Style rules a resting build of one element's author match tests per rest point, 4096. The floor is the rest's
    cost: a re-entry re-reads the held matches of the box tests' ancestors and finds the sheet's parse by its
-   text. The ceiling is bound (2): a test is 0.67 units by core/timing/thread_work.h's selector rate, so 4096
-   charge under 3000 of the quantum's 54000, and the drive's work allowance stops an activation whose tests
-   cost more. */
+   text. The ceiling is bound (2), by RU_FITS below, and the drive's work allowance stops an activation whose
+   tests cost more. */
 #define REST_UNIT_CASCADE_RULES_N   4096u
 
 /* Rules a resting emission of the author origin writes per rest point, 1024. The floor is the rest's cost: a
@@ -45,8 +44,7 @@
 #define REST_UNIT_PAINT_KEPT_OFFERS_N   4096u
 
 /* Bytes a style sheet parse tokenizes per suspension, 8192. The floor is a suspension's cost, a return out of
-   lexbor's parse and a resume, which a few KiB amortize. The ceiling is bound (2): at core/timing/thread_work.h's
-   490 units per KiB, 8 KiB charge 3920, under a tenth of the quantum and under the drive's work allowance. */
+   lexbor's parse and a resume, which a few KiB amortize. The ceiling is bound (2), by RU_FITS below. */
 #define REST_UNIT_CSS_PARSE_BYTES_N   8192u
 
 /* Engine work a resting drive spends per activation, a quarter of the slice in force (solver/quantum.h's
@@ -61,8 +59,7 @@
 #define REST_UNIT_LAYOUT_WORK_SHARE   4
 
 /* Collector work per step, 4096. The floor is the step's own cost (a stats read and the quantum's two questions),
-   which a few thousand loads amortize. The ceiling is bound (2): at the collector's rate
-   (THREAD_WORK_UNITS_PER_KI_GC) a step is about 950 units of engine work, under 2% of the quantum.
+   which a few thousand loads amortize. The ceiling is bound (2), by RU_FITS below.
    The step is the rest point, and the trial is not: while a collection stands, the slices are the collector's
    and no flow runs. A trial counts only if nothing changed the graph between its first step and its last, so a
    flow between two steps would restart it, and a page that never stops allocating would restart every trial.
@@ -74,14 +71,14 @@
 /* CSSOM build input a sheet's build makes per rest point, 16 KiB: a rule's text plus its fixed per-rule bytes
    (core/timing/thread_work.h's CSSOM build), so a unit's cost follows its rules' size and not their count. The
    floor is a rest's cost, a yield and a re-entry of the process steps, which one rule's few objects do not
-   amortize. The ceiling is bound (2): at the CSSOM build rate 16 KiB charges about 5800 of the quantum's 54000,
+   amortize. The ceiling is bound (2), by RU_FITS below,
    and a unit ends at the rule, or the declaration of a style rule's block, that crosses it, so only an at-rule
    whose own block is longer than the rest of the quantum overruns, and the bracket asserts it. */
 #define REST_UNIT_CSSOM_INPUT_N   16384u
 
 /* Bytes a hook's decode reads per rest point, 16 KiB, the HTML loaders' unit for the same response bytes one
-   stage earlier. The floor is the cost of asking. The ceiling is bound (2): at the decode rate 16 KiB charges
-   656 of the quantum's 54000, and a byte's cost does not depend on the document. */
+   stage earlier. The floor is the cost of asking. The ceiling is bound (2), by RU_FITS
+   below, and a byte's cost does not depend on the document. */
 #define REST_UNIT_DECODE_BYTES_N   16384u
 
 /* Entries and lists an orphan take reads per rest point, 16384. The floor is the cost of asking, which a few
@@ -90,13 +87,12 @@
 #define REST_UNIT_ORPHAN_ENTRIES_N   16384u
 
 /* Nodes a scheduler walk of the document reads per rest point, 4096. The floor is the cost of asking. The
-   ceiling is bound (2): at the DOM walk's rate 4096 nodes charge 4096 units of the quantum's 54000, a node's
-   listener entries add one unit each, and a node's cost does not depend on the document. */
+   ceiling is bound (2), by RU_FITS below; a node's listener entries add one unit each, and a node's cost does not depend on the document. */
 #define REST_UNIT_DOM_NODES_N   4096u
 
 /* Encoded image bytes revealed to a decoder per rest point, 16 KiB, the decode's unit for the same reply bytes.
-   The floor is the cost of asking, a return out of the decoder's coroutine and a resume. The ceiling is bound (2):
-   at core/timing/thread_work.h's image decode rate 16 KiB charges 1472 of the quantum's 54000. */
+   The floor is the cost of asking, a return out of the decoder's coroutine and a resume. The ceiling is bound (2),
+   by RU_FITS below. */
 #define REST_UNIT_IMAGE_DECODE_BYTES_N   16384u
 
 /* Reclaims a pressure batch makes per rest point, 64. The floor is a rest's cost: the slice's return to the host and
@@ -106,6 +102,22 @@
    excalidraw at 9ef52883 took 448 reclaims in one batch, 433 of them banking no residency work; what sets it is a
    batch's thread time per reclaim, read on real sites under pressure. */
 #define REST_UNIT_PRESSURE_RECLAIMS_N   64u
+
+/* Bound (2) at the kinds' rates (core/timing/thread_work.h), so a rate and a unit cannot part: a unit's own charge is at
+   most half the quantum, which leaves the other half for what the bracket's work holds beside it. */
+#define RU_FITS(items, units_per_ki, kind)                                                                      \
+    _Static_assert((int64_t)(items) * (units_per_ki) / 1024 <= ENGINE_QUANTUM_WORK / 2,                          \
+                   "at its rate a rest unit of " kind " charges over half a quantum: lower the unit's number")
+RU_FITS(REST_UNIT_INPUT_BYTES_N, THREAD_WORK_UNITS_PER_KIB_HTML, "HTML input bytes");
+RU_FITS(REST_UNIT_CASCADE_RULES_N * THREAD_WORK_SELECTOR_STEPS_PER_TEST,
+        THREAD_WORK_UNITS_PER_KI_SELECTOR_STEPS, "style rules tested");
+RU_FITS(REST_UNIT_CASCADE_EMITS_N, THREAD_WORK_UNITS_PER_KI_EMITTED_RULES, "rules emitted");
+RU_FITS(REST_UNIT_CSS_PARSE_BYTES_N, THREAD_WORK_UNITS_PER_KIB_CSS, "style sheet bytes");
+RU_FITS(REST_UNIT_GC_WORK_N, THREAD_WORK_UNITS_PER_KI_GC, "collector work");
+RU_FITS(REST_UNIT_CSSOM_INPUT_N, THREAD_WORK_UNITS_PER_KIB_CSSOM, "CSSOM build input");
+RU_FITS(REST_UNIT_DECODE_BYTES_N, THREAD_WORK_UNITS_PER_KIB_DECODE, "decoded bytes");
+RU_FITS(REST_UNIT_DOM_NODES_N, THREAD_WORK_UNITS_PER_KI_DOM_ELEMENTS, "document nodes");
+RU_FITS(REST_UNIT_IMAGE_DECODE_BYTES_N, THREAD_WORK_UNITS_PER_KIB_IMAGE_DECODE, "encoded image bytes");
 
 size_t rest_unit_items(RestUnitKind kind)
 {
