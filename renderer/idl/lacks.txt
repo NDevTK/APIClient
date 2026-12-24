@@ -32,6 +32,9 @@ Element.getRegionFlowRanges
 Element.getSpatialNavigationContainer
 Element.regionOverset
 Element.spatialNavigationSearch
+FontFace.features
+FontFace.palettes
+FontFace.variations
 HTMLAnchorElement.attributionSourceId
 HTMLAreaElement.hreflang
 HTMLAreaElement.type
@@ -65,6 +68,7 @@ HTMLMediaElement.getStartDate
 HTMLMediaElement.videoTracks
 HTMLModelElement
 HTMLPortalElement
+Keyboard.onlayoutchange
 MathMLElement.onfencedtreeclick
 MathMLElement.onsnapchanged
 MathMLElement.onsnapchanging
@@ -72,6 +76,10 @@ MathMLElement.ontouchcancel
 MathMLElement.ontouchend
 MathMLElement.ontouchmove
 MathMLElement.ontouchstart
+MediaDevices.getViewportMedia
+MediaDevices.oncaptureaction
+MediaDevices.selectAudioOutput
+MediaDevices.setSupportedCaptureActions
 MessagePort.onclose
 Navigator.adAuctionComponents
 Navigator.attribution
@@ -92,6 +100,7 @@ Navigator.taintEnabled
 NetworkInformation.downlinkMax
 NetworkInformation.type
 NodeFilter.acceptNode
+Notification.navigate
 Performance.measureUserAgentSpecificMemory
 PerformanceEntry.id
 Permissions.request

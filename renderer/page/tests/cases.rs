@@ -511,3 +511,23 @@ fn a_written_script_from_outside_holds_the_parser_up() {
 fn messages_and_timers_come_in_the_order_of_chrome() {
     check("messages");
 }
+
+#[test]
+fn tasks_have_their_turn_by_their_priority() {
+    check("scheduler");
+}
+
+#[test]
+fn locks_are_held_in_turn() {
+    check("locks");
+}
+
+#[test]
+fn a_channel_reaches_those_of_its_name() {
+    check("broadcast");
+}
+
+#[test]
+fn what_a_machine_at_rest_answers_is_what_chrome_says() {
+    check("small");
+}

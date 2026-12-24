@@ -194,6 +194,18 @@ pub struct Web {
     pub clone_node: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
+    /// `browser::calls_back`.
+    pub calls_back: Machine,
+    /// `broadcast::brings`.
+    pub broadcast: Machine,
+    /// `notification::permission_asked`.
+    pub permission_asked: Machine,
+    /// `scheduler::posted`.
+    pub posted: Machine,
+    /// Those of `locks`.
+    pub lock_granted: Machine,
+    pub lock_released: Machine,
+    pub lock_settles: Machine,
     /// Those of `fonts`.
     pub font_ended: Machine,
     pub fonts_loaded: Machine,
@@ -834,6 +846,18 @@ pub fn tables() -> Tables {
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let calls_back = machine(&mut tables, "calls_back", 1, crate::browser::calls_back);
+    let broadcast = machine(&mut tables, "broadcast", 0, crate::broadcast::brings);
+    let permission_asked = machine(
+        &mut tables,
+        "permission_asked",
+        1,
+        crate::notification::permission_asked,
+    );
+    let posted = machine(&mut tables, "posted", 1, crate::scheduler::posted);
+    let lock_granted = machine(&mut tables, "lock_granted", 2, crate::locks::granted);
+    let lock_released = machine(&mut tables, "lock_released", 0, crate::locks::released);
+    let lock_settles = machine(&mut tables, "lock_settles", 0, crate::locks::settles);
     let cache_came = machine(&mut tables, "cache_came", 0, crate::caches::came);
     let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
     let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
@@ -905,6 +929,11 @@ pub fn tables() -> Tables {
     for home in Home::all() {
         let own = members(&mut tables, &mut bound, home);
         unforgeable.extend(own.map(|(object, names)| (home, object, names)));
+    }
+    for (alias, name) in crate::ALIASES {
+        let global = Intrinsic::Global as builtins::Home;
+        let same = Constant::SameAs(global, name);
+        tables.constants.push((global, alias, same, HIDDEN));
     }
     crate::ambient::console(&mut tables);
     crate::css::namespace(&mut tables);
@@ -996,6 +1025,13 @@ pub fn tables() -> Tables {
         clone_node,
         decode,
         cache_came,
+        calls_back,
+        broadcast,
+        permission_asked,
+        posted,
+        lock_granted,
+        lock_released,
+        lock_settles,
         font_ended,
         fonts_loaded,
         to_key,

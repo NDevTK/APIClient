@@ -10,6 +10,7 @@ pub mod base64;
 pub mod blob;
 pub mod body;
 pub mod boxes;
+pub mod broadcast;
 pub mod browser;
 pub mod caches;
 pub mod channel;
@@ -24,6 +25,7 @@ pub mod crypto;
 pub mod css;
 pub mod custom_elements;
 pub mod details;
+pub mod devices;
 pub mod document;
 pub mod element;
 pub mod encoding;
@@ -53,7 +55,9 @@ pub mod iterable;
 pub mod javascript;
 pub mod kept;
 pub mod keyboard;
+pub mod layout_map;
 pub mod links;
+pub mod locks;
 pub mod markup;
 pub mod media;
 pub mod member;
@@ -63,12 +67,14 @@ pub mod moment;
 pub mod mouse;
 pub mod named;
 pub mod node;
+pub mod notification;
 pub mod observer;
 pub mod parent;
 pub mod performance;
 pub mod person;
 pub mod platform;
 pub mod plugins;
+pub mod policy;
 pub mod range;
 pub mod reflect;
 pub mod refresh;
@@ -77,12 +83,14 @@ pub mod reopen;
 pub mod request;
 pub mod resize;
 pub mod scan;
+pub mod scheduler;
 pub mod script;
 pub mod search_params;
 pub mod select;
 pub mod selection;
 pub mod shadow;
 pub mod sheets;
+pub mod speech;
 pub mod state;
 pub mod storage;
 pub mod streams;
@@ -167,6 +175,13 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<indexed_db::StoreHandle>(),
 ];
 
+/// Web IDL §3.3.11 [LegacyWindowAlias], of what is built, and Chrome 159's own alias.
+const ALIASES: [(&str, &str); 3] = [
+    ("FeaturePolicy", "PermissionsPolicy"),
+    ("WebKitMutationObserver", "MutationObserver"),
+    ("webkitURL", "URL"),
+];
+
 /// The interfaces a page finds in alphabetical order, each with its algorithms: its own and those of the mixins it includes. An HTML
 /// element's needs none where all its attributes reflect.
 #[rustfmt::skip]
@@ -179,6 +194,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::BatteryManager, &[browser::BATTERY]),
     (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
     (Home::Blob, &[blob::BLOB]),
+    (Home::BroadcastChannel, &[broadcast::CHANNEL]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
     (Home::Cache, &[caches::CACHE]),
     (Home::CacheStorage, &[caches::STORAGE]),
@@ -213,6 +229,21 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CSSRuleList, &[stylesheet::RULE_LIST]),
     (Home::CSSScopeRule, &[]),
     (Home::CSSStartingStyleRule, &[]),
+    (Home::DeprecatedStorageQuota, &[browser::STORAGE_QUOTA]),
+    (Home::Keyboard, &[layout_map::KEYBOARD]),
+    (Home::KeyboardLayoutMap, &[layout_map::MAP]),
+    (Home::Lock, &[locks::LOCK]),
+    (Home::LockManager, &[locks::MANAGER]),
+    (Home::MediaDevices, &[devices::DEVICES]),
+    (Home::Notification, &[notification::MEMBERS]),
+    (Home::PermissionsPolicy, &[policy::MEMBERS]),
+    (Home::Scheduler, &[scheduler::SCHEDULER]),
+    (Home::SpeechSynthesis, &[speech::SYNTHESIS]),
+    (Home::SpeechSynthesisErrorEvent, &[event::NEW_ONE]),
+    (Home::SpeechSynthesisEvent, &[event::NEW_ONE]),
+    (Home::SpeechSynthesisUtterance, &[speech::UTTERANCE]),
+    (Home::SpeechSynthesisVoice, &[]),
+    (Home::StyleMedia, &[browser::STYLE_MEDIA]),
     (Home::SubtleCrypto, &[subtle::MEMBERS]),
     (Home::DOMStringList, &[indexed_db::members::STRINGS]),
     (Home::IDBCursor, &[indexed_db::members::CURSOR]),
@@ -243,6 +274,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 html_element::DOCUMENT,
                 range::DOCUMENT,
                 fonts::DOCUMENT,
+                policy::DOCUMENT,
         selection::DOCUMENT,
         focus::SCOPE,
         view::DOCUMENT,
@@ -348,7 +380,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
     (Home::NamedNodeMap, &[attr::MAP]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON, layout_map::NAVIGATOR, locks::NAVIGATOR, devices::NAVIGATOR]),
     (Home::NavigatorUAData, &[browser::HINTS]),
     (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),
@@ -425,6 +457,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGTransform, &[svg::TRANSFORM]),
     (Home::SVGTransformList, &[svg::LIST, svg::TRANSFORMS]),
     (Home::SVGUnitTypes, &[]),
+    (Home::TaskController, &[scheduler::CONTROLLER]),
+    (Home::TaskPriorityChangeEvent, &[event::NEW_ONE]),
+    (Home::TaskSignal, &[scheduler::SIGNAL]),
     (Home::Text, &[character_data::TEXT, shadow::SLOTTABLE]),
     (Home::TextDecoder, &[encoding::DECODER]),
     (Home::TextDecoderStream, &[streams::DECODER]),
@@ -447,6 +482,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         crypto::WINDOW,
         indexed_db::members::WINDOW,
         caches::WINDOW,
+        scheduler::WINDOW,
+        speech::WINDOW,
         custom_elements::WINDOW,
         base64::WINDOW,
                 ambient::WINDOW,

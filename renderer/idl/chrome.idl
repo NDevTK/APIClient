@@ -144,3 +144,32 @@ partial dictionary FontFaceDescriptors {
   DOMString variant = "normal";
   DOMString sizeAdjust = "100%";
 };
+
+partial interface Document {
+  [SameObject] readonly attribute PermissionsPolicy featurePolicy;
+};
+
+partial interface Window {
+  [SameObject] readonly attribute StyleMedia styleMedia;
+};
+
+[Exposed=Window, LegacyNoInterfaceObject]
+interface StyleMedia {
+  readonly attribute DOMString type;
+  boolean matchMedium(optional DOMString? mediaquery = null);
+};
+
+partial interface Navigator {
+  readonly attribute unsigned short cpuPerformance;
+  [SameObject] readonly attribute DeprecatedStorageQuota webkitTemporaryStorage;
+  [SameObject] readonly attribute DeprecatedStorageQuota webkitPersistentStorage;
+};
+
+callback StorageUsageCallback = undefined (unsigned long long usage, unsigned long long quota);
+callback StorageQuotaCallback = undefined (unsigned long long quota);
+
+[Exposed=Window, LegacyNoInterfaceObject]
+interface DeprecatedStorageQuota {
+  undefined queryUsageAndQuota(StorageUsageCallback success, optional StorageQuotaCallback failure);
+  undefined requestQuota(unsigned long long bytes, optional StorageQuotaCallback success, optional StorageQuotaCallback failure);
+};

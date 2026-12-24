@@ -9,29 +9,37 @@
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, next_type_error, steps, web};
-use crate::{ambient, exception, platform, window};
+use crate::{ambient, exception, media, platform, tasks, window};
 use renderer_dom::node;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step, operands};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{Class, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::PLAIN;
 use renderer_js::text;
 
-fn word(call: &Call<'_, '_>, word: &str) -> Value {
+pub fn word(call: &Call<'_, '_>, word: &str) -> Value {
     Value::name(call.interpreter.store.name(word).0)
 }
 
 /// A promise that is kept with the value already.
-fn kept(call: &mut Call<'_, '_>, value: Value) -> Result<Value, Stop> {
+pub fn kept(call: &mut Call<'_, '_>, value: Value) -> Result<Value, Stop> {
     let promise = call.interpreter.new_promise(call.mem);
     let given = operands([promise, value, Value::FALSE, promise]);
     Err(Stop::Run(web(call.interpreter.store).settled, given))
+}
+
+/// A promise that a task keeps with the value, as one of what another process says.
+pub fn told(call: &mut Call<'_, '_>, value: Value) -> Value {
+    let promise = call.interpreter.new_promise(call.mem);
+    let given = [promise, value, Value::FALSE];
+    tasks::queue(call.interpreter, call.mem, Machine::Settle, given);
+    promise
 }
 
 /// A new object of script with these properties.
@@ -124,6 +132,9 @@ pub const WINDOW: &[Built] = &[
     does("originAgentCluster", |_| Ok(Value::TRUE)),
     does("crossOriginIsolated", |_| Ok(Value::FALSE)),
     does("offscreenBuffering", |_| Ok(Value::TRUE)),
+    does("styleMedia", |call| {
+        platform::same(call, "styleMedia", Home::StyleMedia)
+    }),
     does("external", |call| {
         platform::same(call, "external", Home::External)
     }),
@@ -144,6 +155,8 @@ pub const EXTERNAL: &[Built] = &[
 pub const DOCUMENT: &[Built] = &[
     does("prerendering", |_| Ok(Value::FALSE)),
     does("wasDiscarded", |_| Ok(Value::FALSE)),
+    // Picture-in-Picture §5.
+    does("pictureInPictureEnabled", |_| Ok(Value::TRUE)),
     does("webkitHidden", ambient::hidden),
     does("webkitVisibilityState", ambient::visibility),
     // HTML §7.1.1.2: a page of Chrome 159 is in an agent cluster by its origin, where a domain that may be set changes nothing.
@@ -194,6 +207,11 @@ pub const NAVIGATOR: &[Built] = &[
     does("storage", |call| {
         platform::same(call, "storage", Home::StorageManager)
     }),
+    // CPU Performance §3: 2 of 4 tiers, as Chrome 159 says of a machine that it knows nothing of.
+    does("cpuPerformance", |_| Ok(Value::int(2))),
+    // Of an API that is no standard's any more: two objects of a class with no name in script.
+    does("webkitTemporaryStorage", quota),
+    does("webkitPersistentStorage", quota),
     does("getBattery", |call| {
         let this = call.this_node();
         let name = platform::own_name(call.store(), "battery");
@@ -210,6 +228,70 @@ pub const NAVIGATOR: &[Built] = &[
         platform::keep(call.interpreter, call.mem, this, name, promise);
         let given = operands([promise, Value::object(made), Value::FALSE, promise]);
         Err(Stop::Run(web(call.interpreter.store).settled, given))
+    }),
+];
+
+fn quota(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    platform::same(
+        call,
+        "webkitTemporaryStorage",
+        Home::DeprecatedStorageQuota,
+    )
+}
+
+/// What `StorageManager` says too.
+const QUOTA: f64 = 10_737_418_240.0;
+
+/// The callbacks that `queryUsageAndQuota` and `requestQuota` are given.
+pub const STORAGE_QUOTA: &[Built] = &[
+    does("queryUsageAndQuota", |call| {
+        let (callback, given) = (call.given(0), [Value::int(0), Value::number(QUOTA)]);
+        later(call, callback, &given)
+    }),
+    does("requestQuota", |call| {
+        let (asked, callback) = (call.given(0), call.given(1));
+        match callback {
+            Value::HOLE => Ok(Value::UNDEFINED),
+            callback => later(call, callback, &[asked]),
+        }
+    }),
+];
+
+/// Calls a callback of the page in a task of its own.
+fn later(call: &mut Call<'_, '_>, callback: Value, given: &[Value]) -> Result<Value, Stop> {
+    let given = List::default().extend(call.mem, given.iter().copied());
+    let given = Row::value(Row::of(call.mem, given));
+    let calls = web(call.interpreter.store).calls_back;
+    tasks::queue(call.interpreter, call.mem, calls, [callback, given]);
+    Ok(Value::UNDEFINED)
+}
+
+/// The task that calls the callback in `A` with the values of the `Row` in `B`, and reports what it throws.
+pub fn calls_back(s: &mut Step<'_, '_>) -> Next {
+    const THREW: i32 = 2;
+    match s.stage() {
+        0 => {
+            s.catch_at(THREW);
+            let given: Vec<Value> = s.mem.get(s.row(B)).cells.iter(s.mem).collect();
+            s.call(s.at(A), Value::UNDEFINED, &given, OWN, 1)
+        }
+        THREW => {
+            let error = s.caught();
+            s.run_last(web(s.interpreter.store).report, [error])
+        }
+        _ => Next::Return(Value::UNDEFINED),
+    }
+}
+
+/// CSSOM View's `styleMedia`, which no standard has any more.
+pub const STYLE_MEDIA: &[Built] = &[
+    does("type", |call| Ok(word(call, "screen"))),
+    does("matchMedium", |call| {
+        let Some(query) = call.text_of(0) else {
+            return Ok(Value::FALSE);
+        };
+        let matches = media::matches(call.interpreter, &query);
+        Ok(Value::boolean(matches))
     }),
 ];
 
@@ -239,7 +321,7 @@ pub const STORAGE: &[Built] = &[
     does("estimate", |call| {
         let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
         let details = object(interpreter, mem, []);
-        let quota = Value::number(10_737_418_240.0);
+        let quota = Value::number(QUOTA);
         let all = [
             ("quota", quota),
             ("usage", Value::int(0)),

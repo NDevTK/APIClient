@@ -35,6 +35,7 @@ const INTERFACES = `
   BatteryManager
   BeforeUnloadEvent
   Blob
+  BroadcastChannel
   ByteLengthQueuingStrategy
   CDATASection
   Cache
@@ -78,6 +79,7 @@ const INTERFACES = `
   CSSViewTransitionRule
   CustomElementRegistry
   CustomEvent
+  DeprecatedStorageQuota
   Document
   DocumentFragment
   DocumentType
@@ -118,9 +120,14 @@ const INTERFACES = `
   InputEvent
   IntersectionObserver
   IntersectionObserverEntry
+  Keyboard
   KeyboardEvent
+  KeyboardLayoutMap
   Location
+  Lock
+  LockManager
   MathMLElement
+  MediaDevices
   MediaQueryList
   MediaQueryListEvent
   MemoryInfo
@@ -141,6 +148,7 @@ const INTERFACES = `
   NodeIterator
     NodeList
   NodeRange
+  Notification
   PageTransitionEvent
   Performance
   PerformanceEntry
@@ -151,6 +159,7 @@ const INTERFACES = `
   PerformanceObserverEntryList
   PerformanceTiming
   Permissions
+  PermissionsPolicy
   PermissionStatus
   Plugin
   PluginArray
@@ -172,20 +181,30 @@ const INTERFACES = `
   ResizeObserverEntry
   ResizeObserverSize
   Response
+  Scheduler
   Screen
   ScreenOrientation
   SecurityPolicyViolationEvent
   Selection
   ShadowRoot
+  SpeechSynthesis
+  SpeechSynthesisErrorEvent
+  SpeechSynthesisEvent
+  SpeechSynthesisUtterance
+  SpeechSynthesisVoice
   StaticRange
   Storage
   StorageEvent
   StorageManager
+  StyleMedia
   StyleSheet
   StyleSheetList
   SubmitEvent
   SubtleCrypto
   SVG*
+  TaskController
+  TaskPriorityChangeEvent
+  TaskSignal
   Text
   TextDecoder
   TextDecoderStream
@@ -569,6 +588,18 @@ for (const home of homes) {
           const gives = parse("interface X { attribute boolean x; };")[0].members[0].idlType;
           put("size", `Member { name: "size", flags: 0, what: Attribute(&[(${typeNumber(size)}, Required)], Never, None) }`);
           put("has", { bits, signatures: [`Signature { takes: &[(${of}, Required)], gives: ${typeNumber(gives)} }`], isStatic: false });
+          break;
+        }
+        // Web IDL §3.7.11 of Maplike declarations, of one that a script only reads.
+        case "maplike": {
+          const [key, value] = member.idlType.map(type => typeNumber(type));
+          if (!member.readonly) throw new Error(`${home.name} is a map that a script writes`);
+          indexed.push(`iterable: Some(${list("u16", [key, value])})`);
+          const size = parse("interface X { readonly attribute unsigned long size; };")[0].members[0].idlType;
+          const gives = parse("interface X { attribute boolean x; };")[0].members[0].idlType;
+          put("size", `Member { name: "size", flags: 0, what: Attribute(&[(${typeNumber(size)}, Required)], Never, None) }`);
+          for (const [name, type] of [["get", value], ["has", typeNumber(gives)]])
+            put(name, { bits, signatures: [`Signature { takes: &[(${key}, Required)], gives: ${type} }`], isStatic: false });
           break;
         }
         // Web IDL §3.7.11: the operation `values`, which `@@asyncIterator` is too.

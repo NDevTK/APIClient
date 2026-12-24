@@ -1,7 +1,7 @@
 //! Web IDL §3.7.10 Iterable declarations and §3.7.10.2 Default iterator objects, of the interfaces whose declaration has pairs.
 
 use crate::member::web;
-use crate::{fonts, form_data, headers, platform, search_params};
+use crate::{fonts, form_data, headers, layout_map, platform, search_params};
 use renderer_dom::node::prototype_home;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
@@ -34,6 +34,7 @@ fn pair_at(store: &Store, mem: &mut Mem, home: Home, r: Ref<Object>, i: u32) -> 
         Home::URLSearchParams => search_params::pair_at(mem, r, i),
         Home::FormData => form_data::pair_at(mem, r, i),
         Home::FontFaceSet => fonts::pair_at(mem, r, i),
+        Home::KeyboardLayoutMap => layout_map::pair_at(store, i),
         _ => unreachable!("an interface of pairs says here what they are"),
     }
 }
@@ -77,10 +78,11 @@ pub fn members(tables: &mut Tables, home: Home) -> builtins::Home {
 }
 
 /// The names of the iterators' own prototypes.
-const TAGS: [(Home, &str); 4] = [
+const TAGS: [(Home, &str); 5] = [
     (Home::FontFaceSet, "FontFaceSet Iterator"),
     (Home::FormData, "FormData Iterator"),
     (Home::Headers, "Headers Iterator"),
+    (Home::KeyboardLayoutMap, "KeyboardLayoutMap Iterator"),
     (Home::URLSearchParams, "URLSearchParams Iterator"),
 ];
 

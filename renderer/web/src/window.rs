@@ -25,7 +25,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
-use renderer_js::object::{ObjectValue, tag};
+use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -69,6 +69,10 @@ record! {
                 pub blobs: Ref<Map>,
         /// `document.fonts`, once a script asked for it.
         pub fonts: Ref<FaceSet>,
+        /// See `locks`, once a script asked for one: a `Row` of the requests.
+        pub locks: Ref<Row>,
+        /// The channels of `broadcast` that are open.
+        pub channels: List<Value>,
         /// See `caches`, once a script asked for them.
         pub caches: Ref<Caches>,
         /// See `indexed_db`, once a script asked for it.
