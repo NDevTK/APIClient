@@ -201,5 +201,7 @@ choice! {
         Nothing = 3,
         /// The answers to requests that were asked, and no other path.
         Answers = 4,
+        /// Paths that do one more thing to the page from outside, the next of them behind so many.
+        Acts { behind: u32, } = 5,
     }
 }

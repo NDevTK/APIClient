@@ -174,14 +174,15 @@ pub fn of(mem: &Mem, v: Value) -> Option<Ref<Spot>> {
         .then(|| mem.get(r).spot.some())?
 }
 
-/// What a page is asked that takes a value there for one of this sort, where the text at hand has none or no value: whether another
-/// text has one.
+/// What a page is asked that takes a value there for one of this sort, where the text at hand has none or no value, or true or false, which
+/// no page wants for another: whether another text has one.
 pub fn as_sort(store: &Store, mem: &Mem, v: Value, sort: Sort) -> Option<Question> {
     of(mem, v)?;
     let example = unknown::example(mem, v);
     let question = Question::Is(v, sort);
     let is_open = unknown::fixed(store, mem, question).is_none();
-    let is_none = example.is_none_or(|v| v == Value::UNDEFINED || v == Value::NULL);
+    let is_none = example
+        .is_none_or(|v| [Value::UNDEFINED, Value::NULL, Value::TRUE, Value::FALSE].contains(&v));
     (is_none && is_open).then_some(question)
 }
 

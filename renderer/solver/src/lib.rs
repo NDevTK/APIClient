@@ -3,6 +3,7 @@
 //! with that text in it: its own operations then decide, and nothing on the path was computed from another text.
 #![forbid(unsafe_code)]
 
+mod act;
 mod attack;
 mod breakout;
 mod explorer;

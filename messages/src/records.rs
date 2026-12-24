@@ -244,10 +244,16 @@ record! {
 choice! {
     /// What the attacker's page and server do, in their order.
     pub enum Step {
-        /// The page opens the address, in a window of this name where that matters.
-        Open { address: Text, name: Option<Text>, } = 1,
+        /// The page opens the address, in a window of this name where that matters, and from this address of its own, all of which it has
+        /// the browser send.
+        Open { address: Text, name: Option<Text>, referrer: Option<Text>, } = 1,
         /// The server answers the address with this script.
         Serve { address: Text, body: Text, } = 2,
+        /// The page posts to the one that it opened, once that stands, the value that this JSON text spells. `from`: the origin that it
+        /// has to have.
+        Post { data: Text, from: Text, } = 3,
+        /// The person clicks the element that this selector names.
+        Click { on: Text, } = 4,
     }
 }
 
@@ -283,6 +289,7 @@ mod tests {
         let open = Step::Open {
             address: text("http://a.test/"),
             name: Some(text("<b>\u{e9}")),
+            referrer: None,
         };
         let serve = Step::Serve {
             address: text("//b.test/"),

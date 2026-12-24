@@ -361,7 +361,8 @@ impl Interpreter<'_> {
     }
 
     /// Whether `from` stands in a JSON text whose value there has no such property, so that another may be what the page expects.
-    /// Of a text it does not say that: pages look for members of theirs in any value that they are given.
+    /// Of a text it does not say that, as pages look for members of theirs in any value that they are given, unless the text is all of the
+    /// JSON: that is as well one that holds what the page looks for.
     fn may_be_another(
         &mut self,
         mem: &mut Mem,
@@ -369,11 +370,14 @@ impl Interpreter<'_> {
         example: Option<Value>,
         key: Key,
     ) -> bool {
-        if spot::of(mem, from).is_none() {
+        let Some(spot) = spot::of(mem, from) else {
             return false;
-        }
+        };
+        let is_whole = mem.get(spot).above.is_none();
         let example = example.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
-        example.is_none_or(|v| !text::is_text(v) && matches!(self.get_of(mem, v, key), Got::Absent))
+        example.is_none_or(|v| {
+            (is_whole || !text::is_text(v)) && matches!(self.get_of(mem, v, key), Got::Absent)
+        })
     }
 
     /// What a page that reads this property of a value takes it for: an array where arrays have it and texts do not, or both do.

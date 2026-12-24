@@ -106,15 +106,6 @@ impl Wanted {
         hasher.finish()
     }
 
-    /// Whether what has the answer is an object or an array, of which nothing is asked.
-    pub fn makes_container(&self) -> bool {
-        let is = matches!(
-            self.what,
-            Asks::Is(Sort::Object | Sort::List | Sort::Members)
-        );
-        is && self.yes || self.what == Asks::Nullish && !self.yes
-    }
-
     /// A value that has the answer, as JSON, `Some(None)` for none at all; or `None` where nothing of JSON has it.
     pub fn literal(&self) -> Option<Option<Text>> {
         let json = |text: &str| Some(Some(Text::from(text)));

@@ -4,6 +4,7 @@
 //! of the source is sought that brings it there with every answer the path took. Then the page runs with that text, and only
 //! the program itself says that it ran.
 
+use crate::act;
 use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
@@ -372,7 +373,11 @@ impl Explorer<'_> {
             steps: steps
                 .iter()
                 .filter(|step| !is_cut(step))
-                .map(without_text)
+                .map(|step| match step {
+                    // Which of the messages it is says nothing of what the page does with it.
+                    Step::Of(name) => Step::Of(act::of_any(self.store, *name)),
+                    step => without_text(step),
+                })
                 .collect(),
         });
         let tried = Tried {
@@ -495,12 +500,17 @@ impl Explorer<'_> {
         let of = path.attack().filter(|of| !of.is_empty())?;
         let named = |of: &&Source| (self.store.text(of.name).to_string(), of.held.to_string());
         let set: Vec<(String, String)> = of.iter().map(named).collect();
-        let name = set.iter().find(|(source, _)| source == "window.name");
+        let held = |name: &str| {
+            let of = set.iter().find(|(source, _)| source == name);
+            of.map(|(_, text)| text.clone())
+        };
         let mut steps: Vec<step::Step> = path.served().to_vec();
         steps.push(step::Step::Open {
             address: opened(&self.address, &set),
-            name: name.map(|(_, text)| text.clone()),
+            name: held("window.name"),
+            referrer: held("document.referrer"),
         });
+        steps.extend(path.acts(self.store));
         Some(Finding {
             sink,
             not_asked: of.iter().any(|of| of.class == Class::Address),

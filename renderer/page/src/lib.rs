@@ -13,6 +13,7 @@ use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
 use renderer_js::object::{ObjectValue, tag};
+use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
@@ -26,8 +27,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit};
 use renderer_web::{
-    body, custom_elements, document, element, exchange, history, javascript, markup, rendering,
-    reopen, scan, visit, window,
+    body, custom_elements, document, element, exchange, history, javascript, markup, person,
+    rendering, reopen, scan, target, visit, window,
 };
 use std::sync::Arc;
 
@@ -226,6 +227,14 @@ pub struct Pages<'s> {
 /// brings it; until then `Pages::interpreter` can be given another, and every page is loaded on one day.
 const START: f64 = 1_798_070_400_000.0;
 
+/// The names of the sources that the message of this number is and the origin of who posts it.
+pub fn message(number: u32) -> [String; 2] {
+    [
+        format!("message {number}"),
+        format!("message {number} origin"),
+    ]
+}
+
 impl<'s> Pages<'s> {
     pub fn new(store: &'s Store) -> Pages<'s> {
         let mut interpreter = Interpreter::new(store);
@@ -366,6 +375,54 @@ impl<'s> Pages<'s> {
         self.interpreter.stand(&world.mem, Self::path(world));
         history::go_on(&self.interpreter, &mut world.mem, delta.into());
         self.waits_again(world);
+    }
+
+    /// A page of another origin posts a message to this one: that of the number `number`, whose data and whose sender's origin are the
+    /// sources of these names (`message`). `origin`: one that it may have.
+    pub fn post(&mut self, world: &mut World, number: u32, origin: &str) {
+        let [data, from] = message(number);
+        let given = [&data[..], &from, origin].map(|text| Value::name(self.store.name(text).0));
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let machine = web(self.store).message;
+        tasks::queue(&self.interpreter, &mut world.mem, machine, given);
+        self.waits_again(world);
+    }
+
+    /// Whether the page listens for messages of others.
+    pub fn hears_messages(&mut self, world: &mut World) -> bool {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let global = self.interpreter.intrinsic(&world.mem, Intrinsic::Global);
+        let kind = self.store.name("message");
+        target::has(&mut self.interpreter, &mut world.mem, global, kind)
+    }
+
+    /// The elements that a click of the person does something at: where each stands, and a selector for it.
+    pub fn takes_clicks(&mut self, world: &mut World) -> Vec<(Vec<u32>, String)> {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let all = person::takes_clicks(&mut self.interpreter, &mut world.mem);
+        let of = |r| {
+            let selector = person::selector(self.store, &world.mem, r);
+            (person::place(&world.mem, r), selector)
+        };
+        all.into_iter().map(of).collect()
+    }
+
+    /// The person clicks the element there. Whether one stands there.
+    pub fn click(&mut self, world: &mut World, place: &[u32]) -> bool {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let document = window::document(&self.interpreter, &world.mem);
+        let Some(r) = person::at_place(&world.mem, document, place) else {
+            return false;
+        };
+        let machine = web(self.store).clicked;
+        tasks::queue(
+            &self.interpreter,
+            &mut world.mem,
+            machine,
+            [Value::object(r)],
+        );
+        self.waits_again(world);
+        true
     }
 
     /// The texts of what the page asks for, which say where their units came from.

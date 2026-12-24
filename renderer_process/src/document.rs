@@ -217,6 +217,9 @@ impl<'s> Document<'s> {
             renderer_solver::Waits::Again(tried) => Waits::Searches {
                 tried: u32::try_from(tried).expect("texts that were kept in memory"),
             },
+            renderer_solver::Waits::Acts(behind) => Waits::Acts {
+                behind: u32::try_from(behind).expect("acts that were kept in memory"),
+            },
             renderer_solver::Waits::Nothing => Waits::Nothing,
             renderer_solver::Waits::Answers => Waits::Answers,
         };

@@ -14,16 +14,20 @@ use crate::request;
 use crate::state::States;
 use crate::tasks;
 use crate::tree::is_connected;
+use crate::url_record;
 use crate::window;
+use renderer_content::code::Compare;
 use renderer_dom::control::flag;
 use renderer_dom::node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::Value;
 use renderer_idl::Home;
 use renderer_js::machine::{A, B, C, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use renderer_js::unknown::{self, Question};
 
 /// The members of a form.
 pub const FORM: &[Built] = &[
@@ -117,7 +121,17 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
         COLLECTED if s.at(LIST) == Value::NULL || !is_connected(s.mem, form) => {}
         COLLECTED => {
             let action = said(s, "action", "formaction").1;
-            let action = action.filter(|v| text::len(store, s.mem, *v) > 0);
+            let is_empty = match action {
+                Some(v) if text::has_parts(store, s.mem, v) => {
+                    let whole = unknown::whole(store, s.mem, v);
+                    let empty = Value::name(Name::EMPTY.0);
+                    let is_empty = Question::Compare(Compare::StrictEqual, whole, empty);
+                    need!(url_record::answer(s, is_empty))
+                }
+                Some(v) => text::len(store, s.mem, v) == 0,
+                None => true,
+            };
+            let action = action.filter(|_| !is_empty);
             let action = action
                 .unwrap_or_else(|| window::visited_value(s.interpreter, s.mem, "location.href"));
             s.set(TO, action);

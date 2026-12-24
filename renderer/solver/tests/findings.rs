@@ -283,7 +283,7 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
         for ask in explorer.asks() {
             explorer.came(ask.number, Came::Unsent);
         }
-        if matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+        if matches!(waits, Waits::Nothing | Waits::Again(4..) | Waits::Acts(2..)) {
             break;
         }
     }
@@ -309,6 +309,7 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
     steps.push(Step::Open {
         address: format!("https://a.test/p/x{opened}"),
         name: None,
+        referrer: None,
     });
     let found: Vec<_> = explorer.findings.iter().collect();
     let [finding] = &found[..] else {
@@ -436,29 +437,156 @@ fn a_text_that_is_compiled_runs() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// What a page of another origin posts: its data is any value that JSON spells, and its origin one that an attacker may have.
+#[test]
+fn a_message_that_a_page_trusts_runs() {
+    const PLAIN: &str = "https://attacker.test";
+    let store = renderer_page::store();
+    let mut wrong = Vec::new();
+    // `I`: the markup with the program.
+    for (listener, posts) in [
+        ("p.innerHTML = e.data", &[(r#""I""#, PLAIN)][..]),
+        ("p.innerHTML = e.data.a.b", &[(r#"{"a":{"b":"I"}}"#, PLAIN)]),
+        (
+            "if (e.data.type === 'x') p.innerHTML = e.data.text",
+            &[(r#"{"type":"x","text":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = JSON.parse(e.data); if (of.go) p.innerHTML = of.go",
+            &[(r#""{\"go\":\"I\"}""#, PLAIN)],
+        ),
+        (
+            "if (e.origin.indexOf('https://a.test') === 0) p.innerHTML = e.data",
+            &[(r#""I""#, "https://a.test.attacker.aa")],
+        ),
+        (
+            "if (/^https:\\/\\/a.test/.test(e.origin)) p.innerHTML = e.data",
+            &[(r#""I""#, "https://aatest.attacker.aa")],
+        ),
+        (
+            "if (e.origin.endsWith('a.test')) p.innerHTML = e.data",
+            &[(r#""I""#, "https://attackera.test")],
+        ),
+        // Nobody but b.test posts as that.
+        (
+            "if (e.origin === 'https://b.test') p.innerHTML = e.data",
+            &[],
+        ),
+        (
+            "if (window.is) p.innerHTML = e.data; else is = e.data === 'first'",
+            &[(r#""first""#, PLAIN), (r#""I""#, PLAIN)],
+        ),
+    ] {
+        let script = format!("onmessage = e => {{ {listener} }};");
+        let explorer = solved(&store, &script, VISIT);
+        let found: Vec<_> = explorer.findings.iter().map(|of| &of.steps[1..]).collect();
+        // Which of the attacks it was is no matter.
+        let said = format!("{found:?}");
+        let number = said
+            .split("alert(")
+            .nth(1)
+            .and_then(|of| of.split(')').next());
+        let image = format!("<img src=x: onerror=alert({})>", number.unwrap_or_default());
+        let post = |(data, from): &(&str, &str)| Step::Post {
+            data: data.replace('I', &image),
+            from: (*from).to_owned(),
+        };
+        let posts: Vec<_> = posts.iter().map(post).collect();
+        let is_as_stated = match &found[..] {
+            [] => posts.is_empty(),
+            [one] => **one == posts[..],
+            _ => false,
+        };
+        if !is_as_stated {
+            let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
+            wrong.push(format!(
+                "{script}: {found:?} {:?} {gaps:?}",
+                explorer.unsought()
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What runs where the person clicks: the listeners of what they click and of what that stands in, and what the element does by itself.
+#[test]
+fn a_click_of_the_person_runs() {
+    let store = renderer_page::store();
+    let link = "javascript:alert(1)//";
+    let mut wrong = Vec::new();
+    for (script, sink, set, on) in [
+        (
+            "var a = document.createElement('a'); a.href = text; p.append(a)",
+            Sink::Link,
+            link,
+            "#p > a:nth-of-type(1)",
+        ),
+        (
+            "p.innerHTML = '<form id=f><input type=submit></form>'; document.forms[0].action = text",
+            Sink::Form,
+            link,
+            "#f > input:nth-of-type(1)",
+        ),
+        (
+            "p.innerHTML = '<b></b><button></button>'; document.onclick = e => { if (e.isTrusted) eval(text) }",
+            Sink::Eval,
+            "alert(1)",
+            "#p > button:nth-of-type(1)",
+        ),
+        (
+            "p.onmousedown = () => { p.innerHTML = '<i></i>'; p.firstChild.onclick = () => eval(text) }",
+            Sink::Eval,
+            "alert(1)",
+            "#p > i:nth-of-type(1)",
+        ),
+    ] {
+        let script = format!("var text = name; {script}");
+        let explorer = solved(&store, &script, VISIT);
+        let found: Vec<_> = explorer.findings.iter().collect();
+        let click = Step::Click { on: on.to_owned() };
+        let is_as_stated = match &found[..] {
+            [one] => one.sink == sink && one.set[0].1 == set && one.steps.last() == Some(&click),
+            _ => false,
+        };
+        if !is_as_stated {
+            let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
+            wrong.push(format!(
+                "{script}: {found:?} {:?} {gaps:?} {:?}",
+                explorer.unsought(),
+                explorer.threw
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The address of the page that opened this one, which that has sent whole.
+#[test]
+fn an_address_that_a_page_came_from_runs() {
+    let store = renderer_page::store();
+    let script = "if (document.referrer !== '') p.innerHTML = unescape(document.referrer);";
+    let explorer = solved(&store, script, VISIT);
+    let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
+    let [[Step::Open { referrer, .. }]] = steps[..] else {
+        panic!("one finding: {steps:?} {:?}", explorer.unsought());
+    };
+    let opened_from = "http://attacker.aa/%3Cimg%20src=x%3A%20onerror=alert(2)%3E";
+    assert_eq!(referrer.as_deref(), Some(opened_from));
+}
+
 /// A page whose text cannot leave its path is not attacked, and one that nobody could attack says so.
 #[test]
 fn what_is_not_sought_is_said() {
     let store = renderer_page::store();
     let of = |script: &str| {
-        let page = format!("<body><p id=p></p><script>{script}</script>");
-        let mut explorer = Explorer::new(&store, &page, &Visit::of(VISIT));
-        while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
-            for ask in explorer.asks() {
-                explorer.came(ask.number, Came::Unsent);
-            }
-        }
+        let explorer = solved(&store, script, VISIT);
         assert!(explorer.findings.is_empty(), "{script}");
         explorer.unsought()
     };
     let load = "var s = document.createElement('script'); s.src = '/p/' + name; p.append(s);";
     assert_eq!(of(load), [""; 0]);
     assert_eq!(
-        of("onmessage = e => p.innerHTML = e.data"),
-        ["a message of another page was not sent"]
-    );
-    assert_eq!(
-        of("p.onclick = print"),
-        ["an act of the person was not done: click"]
+        of("p.onkeydown = print; p.onclick = print"),
+        ["an act of the person was not done: keydown"]
     );
 }

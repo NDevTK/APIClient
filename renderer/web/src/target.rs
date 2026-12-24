@@ -172,6 +172,13 @@ pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -
     list.is_some_and(|list| all(mem, list).next().is_some())
 }
 
+/// Whether the object has a listener of events of the type.
+pub fn has(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, kind: Name) -> bool {
+    let list = heard(interpreter, mem, r, kind);
+    let kind = Value::name(kind.0);
+    list.is_some_and(|list| all(mem, list).any(|r| mem.get(r).kind == kind))
+}
+
 /// The list of an object that hears events of the type, as far as one that has none would not hear them.
 pub fn heard(
     interpreter: &mut Interpreter<'_>,

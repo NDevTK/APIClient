@@ -37,6 +37,11 @@ const SLICE: u32 = 4_000_000;
 /// A placeholder as well: every row of testing/findings is found within it.
 const TRIES: u32 = 8;
 
+/// How many acts from outside may stand before the next on a path until the page is taken to have none left that leads anywhere.
+///
+/// A placeholder as well: a message that a page needs before it takes the one that matters is found within it.
+const ACTS: u32 = 2;
+
 /// How much that a visit did may wait for its moment before its page gets no more work. A page's own clock runs ahead of the
 /// zone's, so one that does something each second would say without end what is not due for hours.
 ///
@@ -500,6 +505,7 @@ impl Solver {
         match self.state {
             State::Rests(Waits::Paths) => true,
             State::Rests(Waits::Searches { tried }) => tried < TRIES,
+            State::Rests(Waits::Acts { behind }) => behind < ACTS,
             _ => false,
         }
     }

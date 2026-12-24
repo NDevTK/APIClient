@@ -205,14 +205,24 @@ pub fn sighting(of: &solver::Sighting) -> Option<Long> {
 pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
     let step = |of: &renderer_solver::Step| {
         Some(match of {
-            renderer_solver::Step::Open { address, name } => Step::Open {
+            renderer_solver::Step::Open {
+                address,
+                name,
+                referrer,
+            } => Step::Open {
                 address: text(address)?,
                 name: maybe(name.as_ref(), |of| text(of))?,
+                referrer: maybe(referrer.as_ref(), |of| text(of))?,
             },
             renderer_solver::Step::Serve { address, body } => Step::Serve {
                 address: text(address)?,
                 body: text(body)?,
             },
+            renderer_solver::Step::Post { data, from } => Step::Post {
+                data: text(data)?,
+                from: text(from)?,
+            },
+            renderer_solver::Step::Click { on } => Step::Click { on: text(on)? },
         })
     };
     let finding = Finding {

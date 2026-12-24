@@ -27,6 +27,15 @@ pub struct Source {
 const PATH: &str = "^(?:\\/(?:\\.{3,}|\\.*(?:[!$&-,\\-0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))\
 (?:[!$&-.0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))*)?)+$";
 
+/// The origins that an attacker may have: a host whose name before the last dot begins as one that is theirs, so that it is no other's to
+/// register, whatever stands before and behind that.
+const ORIGIN: &str = "^https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}$";
+
+/// What `document.referrer` holds where an attacker's page opened this one: nothing, or its own address, whole where its policy is
+/// `unsafe-url` (Referrer Policy §3.8), as URL §4.5 writes it. A path with a segment that begins with a dot is left out.
+const REFERRER: &str = "^(?:https?:\\/\\/(?:[a-z0-9_\\-]+\\.)*attacker[a-z0-9\\-]*\\.[a-z]{2,}\\/\
+(?:(?:[!$&-\\-0-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})(?:[!$&-;=@A-\\[\\]_a-z~]|%[\\da-fA-F]{2})*)?(?:\\?[!$-&(-;=?-~]*)?)?$";
+
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
     let (class, texts) = match name {
@@ -42,6 +51,12 @@ pub fn source(name: &str) -> Source {
         // Residual: a `%` that is no escape and one that spells a dot are left out, though the parser keeps some of them. The diff
         // that gives a pattern what must not follow says which; until then no text with one is proposed.
         "location.pathname" => (Class::Other, Some(PATH)),
+        "document.referrer" => (Class::Attacker, Some(REFERRER)),
+        // HTML §9.3.3 Posting messages: any data, of whoever has the window.
+        name if name.starts_with("message ") => match name.ends_with(" origin") {
+            true => (Class::Attacker, Some(ORIGIN)),
+            false => (Class::Attacker, None),
+        },
         _ => (Class::Other, None),
     };
     Source { class, texts }

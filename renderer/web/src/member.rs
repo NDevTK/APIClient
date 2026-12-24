@@ -198,6 +198,8 @@ pub struct Web {
     /// Those of `clone` and `channel`.
     pub clone: Machine,
     pub deliver: Machine,
+    pub message: Machine,
+    pub clicked: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -528,7 +530,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             }
             Now::Gap(gap) => return Err(Stop::Gap(gap)),
             // Nothing of the page has run, so the machine begins anew.
-            Now::Runs => {
+            Now::Runs | Now::Asks(_) => {
                 let given = List::default().extend(call.mem, call.arguments.iter().copied());
                 let given = Row::value(Row::of(call.mem, given));
                 let callee = Value::object(call.callee);
@@ -728,6 +730,8 @@ pub fn tables() -> Tables {
     let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
+    let clicked = machine(&mut tables, "clicked", 1, crate::person::click);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -915,6 +919,8 @@ pub fn tables() -> Tables {
         promised,
         clone,
         deliver,
+        message,
+        clicked,
         notify,
         observe,
         arrived,

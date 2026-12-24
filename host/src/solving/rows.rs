@@ -51,26 +51,47 @@ pub fn gap(what: &str) -> Construct {
 pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
     let sink = &*finding.sink;
     let names: Vec<&str> = finding.sources.iter().map(|name| &**name).collect();
-    let attack = finding.steps.iter().map(|step| match step {
-        Step::Open { address, name } => {
-            let mut open = serde_json::json!({"step": "open", "address": **address});
-            if let Some(name) = name {
-                open["name"] = name.to_string().into();
+    // The person's acts stand apart, and each post says how many of them come before it.
+    let (mut attack, mut acts) = (Vec::new(), Vec::new());
+    for step in finding.steps.iter() {
+        attack.push(match step {
+            Step::Open {
+                address,
+                name,
+                referrer,
+            } => {
+                let mut open = serde_json::json!({"step": "open", "address": **address});
+                for (member, text) in [("name", name), ("from", referrer)] {
+                    if let Some(text) = text {
+                        open[member] = text.to_string().into();
+                    }
+                }
+                open
             }
-            open
-        }
-        Step::Serve { address, body } => serde_json::json!({
-            "step": "serve", "method": "GET", "url": **address, "body": **body
-        }),
-    });
-    let attack: Vec<serde_json::Value> = attack.collect();
+            Step::Serve { address, body } => serde_json::json!({
+                "step": "serve", "method": "GET", "url": **address, "body": **body
+            }),
+            Step::Post { data, from } => {
+                // What no reader takes is told as its text.
+                let data: serde_json::Value =
+                    serde_json::from_str(data).unwrap_or_else(|_| data.to_string().into());
+                serde_json::json!({
+                    "step": "post", "data": data, "origin": **from, "after": acts.len()
+                })
+            }
+            Step::Click { on } => {
+                acts.push(serde_json::json!({"kind": "click", "target": **on, "type": "click"}));
+                continue;
+            }
+        });
+    }
     let path = page.address.split(['?', '#']).next().unwrap_or_default();
     let mut fields = vec![path.as_bytes(), sink.as_bytes()];
     fields.extend(names.iter().map(|name| name.as_bytes()));
     // What of the attack a person looks for in the page's address or its window's name.
     let opened = finding.steps.iter().find_map(|step| match step {
-        Step::Open { address, name } => Some(name.as_ref().map_or(&**address, |name| &**name)),
-        Step::Serve { .. } => None,
+        Step::Open { address, name, .. } => Some(name.as_ref().map_or(&**address, |name| &**name)),
+        _ => None,
     });
     FindingRow {
         partition: page.partition.to_owned(),
@@ -79,9 +100,9 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         sink: sink.to_owned(),
         source: names.join(" and "),
         poc: opened.expect("an attack opens the page").to_owned(),
-        fires_on: "load".to_owned(),
+        fires_on: if acts.is_empty() { "load" } else { "click" }.to_owned(),
         request: None,
-        acts: None,
+        acts: (!acts.is_empty()).then(|| serde_json::Value::from(acts).to_string()),
         input_class: names
             .iter()
             .map(|name| SourceInput {

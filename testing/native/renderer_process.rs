@@ -293,11 +293,11 @@ fn rows_are_as_stated() {
             });
             let steps = &finding.steps;
             let opened = steps.iter().find_map(|step| match step {
-                Step::Open { address, name } => {
+                Step::Open { address, name, .. } => {
                     let name = name.as_ref().map(|name| name.to_string());
                     Some((address.to_string(), name))
                 }
-                Step::Serve { .. } => None,
+                _ => None,
             });
             let opened = opened.expect("an attack opens the page");
             match of {
