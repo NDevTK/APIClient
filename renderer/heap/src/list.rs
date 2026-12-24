@@ -211,6 +211,14 @@ impl<T: Item> List<T> {
         list
     }
 
+    /// A list of `len` default items. Only blocks that are written take memory.
+    pub fn of_defaults(mem: &mut Mem, len: u32) -> List<T> {
+        List {
+            len,
+            ..List::with_room(mem, len)
+        }
+    }
+
     /// An empty list with room for at least `room` items.
     pub fn with_room(mem: &mut Mem, room: u32) -> List<T> {
         let words = room.div_ceil(Self::EACH);

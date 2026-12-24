@@ -38,7 +38,7 @@ pub enum Bound {
 }
 
 /// The numbers of a `Window`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Places {
     pub skip: u32,
     pub last: u32,
@@ -92,7 +92,7 @@ impl Places {
 
 /// Two places in a text counted by the units in it that are this one: 0 is the start, 2n - 1 stands before the n-th such unit
 /// and 2n behind it. A text with fewer such units ends before the place, as it does before `ALL`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Split {
     pub unit: u16,
     pub from: u32,
@@ -130,7 +130,7 @@ impl Split {
 }
 
 /// Between which places a text was cut.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cutting {
     Places(Places),
     Split(Split),
@@ -203,6 +203,8 @@ pub enum Step {
     Join,
     /// The units between these places.
     Cut(Cutting),
+    /// The text that it spells with escapes, where a `+` is a space if so.
+    Decode { plus: bool },
 }
 
 /// The steps that make a text.
@@ -231,6 +233,9 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
             text::Made::Other => steps.push(Step::Made(text::len(store, mem, v))),
             text::Made::Join(left, right) => {
                 next.extend([Next::Step(Step::Join), Next::Text(right), Next::Text(left)]);
+            }
+            text::Made::Decoded(from, plus) => {
+                next.extend([Next::Step(Step::Decode { plus }), Next::Text(from)]);
             }
             text::Made::Cut(of, cutting) => {
                 next.extend([Next::Step(Step::Cut(cutting)), Next::Text(of)]);

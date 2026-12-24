@@ -21,7 +21,7 @@ pub enum Place {
 }
 
 /// A question about a string that is answered yes or no.
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Debug)]
 pub enum Test {
     /// It is the text.
     Equal(Text),

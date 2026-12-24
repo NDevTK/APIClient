@@ -909,6 +909,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             req->body ? "a" : "no", (int)req->body_class);
     if (req->body) pending_set_bytes(e, PEND_BODY, req->body, req->body_len);
     pending_set_int(e, PEND_BODY_CLASS, (int)req->body_class);
+    pending_set(e, PEND_METADATA, request_metadata_hold(ctx, &req->metadata));
     recorded = reply_trail_recorded(ctx, f, e, req->method, use_url);
     /* The occurrence completes the identity before the pair keys it; a park its path's record answers is never
        keyed and states none. */
@@ -922,7 +923,6 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        absence shows: a fetch() whose method is an unknown's example is sent with `bytes` graded `concrete`. */
     pending_set_int(e, PEND_METHOD_CLASS, (int)req->method_class);
     pending_set(e, PEND_DESTINATION, JS_NewString(ctx, req->destination));
-    pending_set(e, PEND_METADATA, request_metadata_hold(ctx, &req->metadata));
     /* `fetch_credentials_token` owns the one wire spelling (core/fetch/fetch.h) and is fatal on the unplaced
        zero, the release backstop under the DCHECK above. Written unconditionally, so a record still carrying
        pending.h's JS_NULL is one this door never ran on. */
@@ -1288,6 +1288,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
     /* §4.12.1.1's three metadata members, off the element, so `<script nonce=x src=…>` under
        `script-src 'nonce-x'` is checked by step 7 at the park. */
     ScriptCspMeta meta;
+    char *mapped = NULL;
     JSValue e;
     DCHECK(f != NULL, "a <script src> was parked on outside a running flow");
     DCHECK(url != NULL && *url, "a <script src> was parked on with no URL");
@@ -1296,6 +1297,13 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
            "`importmap` or `speculationrules` element with a `src` and returns without fetching");
     meta = script_csp_meta(ctx, el);
     req.metadata = meta.m;
+    /* §4.12.1.1's `module` step: "If el does not have an integrity attribute, then set options's integrity metadata
+       to the result of resolving a module integrity metadata with url and settings object." */
+    if (stype == SCRIPT_TYPE_MODULE && !lxb_dom_element_has_attribute(el, (const lxb_char_t *)"integrity", 9)) {
+        mapped = import_map_module_integrity(ctx, url);
+        req.metadata.integrity = mapped;
+        req.metadata.integrity_len = strlen(mapped);
+    }
     /* The credentials mode, off the same element by §4.12.1.1's own step (see `script_credentials_mode`), so
        `<script crossorigin=use-credentials src>` is fetched with the mode it names. */
     req.credentials = script_credentials_mode(el);
@@ -1323,6 +1331,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
        its type, document and element. */
     pending_park_request(ctx, f, e, &req);
     script_csp_meta_free(ctx, &meta);
+    free(mapped);
     return e;
 }
 
@@ -6261,6 +6270,22 @@ char *engine_pending_request(JSContext *ctx, const PendRequestKey *key) {
     json_buf_raw(&b, ",");
     json_buf_key(&b, "bodyClass");
     json_buf_str(&b, fetch_body_class_token((FetchBodyClass)cls));
+    json_buf_raw(&b, ",");
+    json_buf_key(&b, "integrity");
+    {
+        JSValue iv = pending_integrity(pe);
+        size_t in = 0;
+        const char *given = JS_ToCStringLen(ctx, &in, iv);
+        char *text = reclaim_malloc(in + 1);
+
+        CHECK(given != NULL && text != NULL, "engine: OOM reading a parked request's integrity metadata");
+        /* A NUL is in no hash expression, nor is what it crosses as. */
+        for (size_t i = 0; i < in; i++) text[i] = given[i] != 0 ? given[i] : 1;
+        json_buf_str_n(&b, text, in);
+        free(text);
+        JS_FreeCString(ctx, given);
+        JS_FreeValue(ctx, iv);
+    }
     json_buf_raw(&b, "}");
     JS_FreeValue(ctx, bv);
     JS_FreeValue(ctx, hl);

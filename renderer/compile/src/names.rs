@@ -4,35 +4,11 @@
 //! since a scope opened stands inside of it, and closing costs what the scope binds and what that settles, whatever the
 //! depth. What depends on the scopes between a binding and its identifier is answered once all are closed.
 
-use renderer_base::Work;
+use renderer_base::{Numbered, Work};
 use renderer_content::store::Name;
 use renderer_content::tree::{
     At, Binding, Declared, Global, Hoist, Meaning, Node, Scope, ScopeKind, Tree,
 };
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
-/// For keys that are numbers this parse was given: a table's order is never read.
-#[derive(Default)]
-pub struct NumberHasher(u64);
-
-impl Hasher for NumberHasher {
-    fn finish(&self) -> u64 {
-        self.0 ^ self.0 >> 32
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            self.write_u32(u32::from(*byte));
-        }
-    }
-
-    fn write_u32(&mut self, number: u32) {
-        self.0 = (self.0.rotate_left(5) ^ u64::from(number)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-}
-
-pub type Numbered<K, V> = HashMap<K, V, BuildHasherDefault<NumberHasher>>;
 
 /// A declaration that may not stand where it does.
 #[derive(Debug)]

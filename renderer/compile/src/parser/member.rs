@@ -4,12 +4,12 @@ use super::function::Head;
 use super::goal::{Ends, Goal, Make, Part};
 use super::{Context, Parser, Step};
 use crate::lexer::{SyntaxError, Token, Unit, mark};
-use crate::names::Numbered;
-use renderer_base::Work;
+use renderer_base::{Numbered, Work};
 use renderer_content::source::Entry;
 use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
-    At, Class, ClassElement, Declared, ElementKind, FunctionKind, Node, PropertyKind, ScopeKind,
+    At, Class, ClassElement, Declared, ElementKind, Function, FunctionKind, List, Node,
+    PropertyKind, Scope, ScopeKind,
 };
 
 /// An object literal that is read.
@@ -222,12 +222,20 @@ impl<U: Unit> Parser<U> {
         if self.is(mark("(")) {
             let kind = self.method_kind(member)?;
             self.declare_private(store, member)?;
+            // §15.4.5 Runtime Semantics: MethodDefinitionEvaluation gives an accessor's function a prefix.
+            let prefixed =
+                |prefix: &str, name| store.name(&format!("{prefix} {}", store.text(name)));
+            let name = member.name.map(|name| match member.kind {
+                PropertyKind::Getter => prefixed("get", name),
+                PropertyKind::Setter => prefixed("set", name),
+                _ => name,
+            });
             self.goals.push(Goal::MethodDone);
             self.begin_function(Head {
                 kind,
                 is_async: member.is_async,
                 generator: member.generator,
-                name: member.name.unwrap_or(Name::EMPTY),
+                name: name.unwrap_or(Name::EMPTY),
                 from: member.from,
             });
             return Ok(());
@@ -660,6 +668,80 @@ impl<U: Unit> Parser<U> {
         Ok(())
     }
 
+    /// Gives a class the functions its text leaves out: ECMAScript §15.7.14 Runtime Semantics: ClassDefinitionEvaluation, step
+    /// 14, the constructor, whose body is missing; and one for fields and private methods that no initializer has a function for.
+    fn finish_class(&mut self, class: u32) {
+        let of = &self.tree.classes[class as usize];
+        let (name, from, to, scope, heritage) = (of.name, of.from, of.to, of.scope, of.heritage);
+        if of.constructor == 0 {
+            let kind = if heritage == 0 {
+                FunctionKind::Constructor
+            } else {
+                FunctionKind::Derived
+            };
+            let function = self.function_without_text(kind, scope, from);
+            let node = self.tree.add(Node::Function(function), from);
+            self.tree.classes[class as usize].constructor = node;
+        }
+        for (is_static, kind) in [(false, FunctionKind::Fields), (true, FunctionKind::Statics)] {
+            let of = &self.tree.classes[class as usize];
+            let own = if is_static { of.statics } else { of.fields };
+            let adds = |element: &ClassElement| {
+                let private = matches!(self.tree.node(element.key), Node::PrivateName { .. });
+                element.is_static == is_static
+                    && (element.kind == ElementKind::Field || private && !is_static)
+            };
+            if own.is_some() || !of.elements.iter().any(adds) {
+                continue;
+            }
+            let function = Some(self.function_without_text(kind, scope, from));
+            let of = &mut self.tree.classes[class as usize];
+            if is_static {
+                of.statics = function;
+            } else {
+                of.fields = function;
+            }
+        }
+        let constructor = self.tree.classes[class as usize].constructor;
+        let Node::Function(function) = self.tree.node(constructor) else {
+            unreachable!("a constructor is a function");
+        };
+        // A class is its constructor, whose text is the class's.
+        let function = &mut self.tree.functions[function as usize];
+        (function.name, function.from, function.to) = (name, from, to);
+    }
+
+    fn function_without_text(&mut self, kind: FunctionKind, outer: u32, at: u32) -> u32 {
+        let function = super::number(self.tree.functions.len());
+        let scope = super::number(self.tree.scopes.len());
+        self.tree.scopes.push(Scope {
+            outer: Some(outer),
+            kind: ScopeKind::Function,
+            function,
+            bindings: Vec::new(),
+            functions: Vec::new(),
+            observed: false,
+            dynamic: false,
+        });
+        self.tree.functions.push(Function {
+            name: Name::EMPTY,
+            kind,
+            is_async: false,
+            generator: false,
+            strict: true,
+            scope,
+            body_scope: scope,
+            parameters: List::default(),
+            simple: true,
+            length: 0,
+            body: 0,
+            from: at,
+            to: at,
+            this_names: Vec::new(),
+        });
+        function
+    }
+
     pub(super) fn class_done(&mut self, store: &Store) -> Step {
         let open = self.classes.pop().expect("a class ends once");
         // The class's text belongs to the function around it, except for its strictness.
@@ -677,6 +759,8 @@ impl<U: Unit> Parser<U> {
             let binding = self.tree.scopes[class.scope as usize].bindings[0];
             self.tree.bindings[binding as usize].ready = ready;
         }
+        self.finish_class(open.class);
+        let class = &mut self.tree.classes[open.class as usize];
         let mut name = class.name;
         if open.part == Part::Default && name == Name::EMPTY {
             class.name = Name::DEFAULT;

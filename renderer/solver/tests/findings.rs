@@ -10,16 +10,25 @@ use renderer_js::store::Store;
 use renderer_page::{Pages, Rest};
 use renderer_solver::{Explorer, Finding, Waits};
 
-const VISIT: &[(&str, &str)] = &[("location.hash", "#a"), ("window.name", "")];
+const VISIT: &[(&str, &str)] = &[
+    ("location.hash", "#a"),
+    ("location.search", "?q=1"),
+    ("window.name", ""),
+];
 
 fn findings(markup: &str) -> Vec<Finding> {
+    explore(markup).0
+}
+
+/// The findings, and how many attacks were made.
+fn explore(markup: &str) -> (Vec<Finding>, i32) {
     let store = Store::new();
     let mut explorer = Explorer::new(&store, markup, VISIT);
     let mut turns = 0;
     while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
         turns += 1;
     }
-    explorer.findings
+    (explorer.findings, explorer.attacks)
 }
 
 /// Whether a page whose sources hold these texts calls `fired`.
@@ -47,7 +56,9 @@ fn fires(markup: &str, finding: &Finding) -> bool {
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
             Rest::Quantum | Rest::Script(Script::Quantum) => {}
             Rest::Full | Rest::Script(Script::Full) => world.collect(),
-            Rest::Script(Script::Missing(code)) => renderer_js::make(&store, code, 1 << 20),
+            Rest::Script(Script::Missing(code)) => {
+                renderer_js::make(&store, code, 1 << 20).expect("built")
+            }
             Rest::Script(Script::Fork { likely, .. }) => {
                 let path = Pages::path(&world);
                 world
@@ -86,7 +97,7 @@ fn check(markup: &str, expected: &[(&str, &str)]) {
 fn a_name_that_is_written_runs() {
     check(
         include_str!("../../../testing/findings/pages/name-write.html"),
-        &[("window.name", "<script>fired(0)</script>")],
+        &[("window.name", "<script>fired(1)</script>")],
     );
 }
 
@@ -95,7 +106,7 @@ fn a_name_that_is_written_runs() {
 fn a_part_leaves_the_place_it_is_written_to() {
     check(
         include_str!("../../../testing/findings/pages/name-attribute.html"),
-        &[("window.name", "go:\"><script>fired(0)</script>")],
+        &[("window.name", "go:\"><script>fired(1)</script>")],
     );
 }
 
@@ -128,4 +139,69 @@ fn a_page_that_refuses_markup_is_no_finding() {
         include_str!("../../../testing/findings/pages/name-refused.html"),
         &[],
     );
+}
+
+/// Decoded, the same is one: the text is sought as the address spells it.
+#[test]
+fn a_decoded_fragment_is_markup() {
+    check(
+        include_str!("../../../testing/findings/pages/hash-decoded.html"),
+        &[("location.hash", "#%3Cscript%3Efired(1)%3C/script%3E")],
+    );
+}
+
+/// A query is read by its parameters. Another query is another document request, so the finding says that the server was not
+/// asked for it.
+#[test]
+fn a_parameter_is_written_decoded() {
+    let page = include_str!("../../../testing/findings/pages/query-decoded.html");
+    check(
+        page,
+        &[("location.search", "?q=%3Cscript%3Efired(1)%3C/script%3E")],
+    );
+    assert!(findings(page)[0].not_asked);
+}
+
+/// One function writes for all of a page. Its callers are told apart, and so are the sources that they take.
+#[test]
+fn callers_of_one_function_are_told_apart() {
+    let program = |n| format!("<script>fired({n})</script>");
+    let (name, hash) = (program(1), "#%3Cscript%3Efired(2)%3C/script%3E");
+    check(
+        include_str!("../../../testing/findings/pages/helper-sources.html"),
+        &[("window.name", &name), ("location.hash", hash)],
+    );
+    // The caller that checks is attacked too, and nothing comes of it.
+    let page = include_str!("../../../testing/findings/pages/helper-checked.html");
+    let (found, attacks) = explore(page);
+    assert_eq!((found.len(), attacks), (1, 2), "{found:?}");
+    check(page, &[("window.name", &name)]);
+    // One call with another cut each time is one use.
+    let page = "<script>var i = 0; while (i < 3) document.write(name.slice(i++))</script>";
+    assert_eq!(explore(page).0.len(), 1);
+    // Of two calls in one function whose cuts differ, each is found by itself.
+    let page = "<script>function html(text) { document.write(text) } html(name.slice(1)); html(name.slice(2))</script>";
+    assert_eq!(explore(page).0.len(), 2);
+}
+
+/// Sixty-four paths come to one write. Where they differ in what no attacker sets, one attack is enough, whether it runs or not;
+/// where they differ in what the attacker's text was asked, none is made once one ran.
+#[test]
+fn a_write_is_attacked_once_for_all_that_differs_in_nothing() {
+    let page = |ask: &str, last: &str| {
+        let asks: String = (0..6).map(|i| ask.replace('?', &i.to_string())).collect();
+        format!(
+            "<script>var s = ''; {asks} {last} document.write('<p title=\"' + s + '\">' + name + '</p>')</script>"
+        )
+    };
+    let other = "if (unknown('u?', '') === 'x') s += '?';";
+    let asked = "if (name.includes('?')) s += '?';";
+    let counts = |ask, last| {
+        let (found, attacks) = explore(&page(ask, last));
+        (found.len(), attacks)
+    };
+    assert_eq!(counts(other, ""), (1, 1));
+    assert_eq!(counts(other, "if (!name.includes('<'))"), (0, 1));
+    let (found, attacks) = counts(asked, "");
+    assert!(found == 1 && attacks < 32, "{found} {attacks}");
 }

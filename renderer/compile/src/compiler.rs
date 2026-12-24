@@ -188,7 +188,7 @@ impl Compiler {
                 let code = *code;
                 if store.made(code).is_none() {
                     let (source, _) = store.source_of(code);
-                    match state.step(source, work) {
+                    match state.step(store, source, work) {
                         Ok(None) => return Ok(None),
                         Ok(Some(made)) => store.put_code(code, made),
                         Err(what) => {

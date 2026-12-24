@@ -63,6 +63,11 @@ static long count(lxb_dom_node_t *root)
 int main(int argc, char **argv)
 {
     lxb_html_template_contents_owner_set(owner);
+    /* The memory of one parse serves the next, as in this crate's heap and in an engine's linear memory: without this a third
+       of the time of some pages is the system's, for pages of memory given back and taken again. */
+    mallopt(M_TRIM_THRESHOLD, 1 << 30);
+    mallopt(M_MMAP_THRESHOLD, 1 << 30);
+    mallopt(M_TOP_PAD, 1 << 26);
     for (int i = 1; i < argc; i++) {
         FILE *f = fopen(argv[i], "rb");
         if (!f)
