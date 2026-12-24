@@ -1,4 +1,5 @@
 /* A CanvasImageSource's pixels — see canvas_image_source.h. */
+#include <stdlib.h>
 #include <string.h>
 
 #include <lexbor/html/html.h>
@@ -27,8 +28,15 @@ bool canvas_image_source_is(JSContext *ctx, JSValueConst v)
     return cis_tag(v, LXB_TAG_IMG) || cis_tag(v, LXB_TAG_CANVAS) || cis_tag(v, LXB_TAG_VIDEO);
 }
 
+static void cis_hint_destroy(JSContext *ctx, void *p)
+{
+    (void)ctx;
+    free(p);
+}
+
 void canvas_image_work_visit(JSContext *ctx, CanvasImageWork *w, JSStepVisit *v)
 {
+    v->cache(ctx, (void **)&w->image, cis_hint_destroy);
     v->cache(ctx, (void **)&w->flush, canvas_flush_destroy);
 }
 
@@ -54,7 +62,7 @@ static void cis_orient(ImageOrientation o, double w, double h, double m[6])
    Named residual. Not covered: an SVG image drawn at the scale of its destination; the frame at its natural size is resampled.
    Next diff builds: core/svg/svg_image.h's raster at the drawn size. Absence shows as: an icon drawn enlarged that is soft
    where Chrome's is sharp. */
-static CanvasImageUsability cis_image(JSContext *ctx, JSValueConst source, CanvasImage *out)
+static CanvasImageUsability cis_image(JSContext *ctx, JSValueConst source, CanvasImageWork *work, CanvasImage *out)
 {
     lxb_dom_element_t *el = lxb_dom_interface_element(node_of(source));
     HtmlImageState state;
@@ -68,7 +76,7 @@ static CanvasImageUsability cis_image(JSContext *ctx, JSValueConst source, Canva
     if (state == HTML_IMAGE_BROKEN) return CANVAS_IMAGE_BROKEN;
     img = html_image_bitmap(ctx, el);
     if (JS_IsUndefined(img)) return CANVAS_IMAGE_BAD;
-    if (!bitmap_image_decode_step(ctx, img)) {
+    if (!bitmap_image_decode_step(ctx, img, &work->image)) {
         JS_FreeValue(ctx, img);
         return CANVAS_IMAGE_NOT_YET;
     }
@@ -133,7 +141,7 @@ CanvasImageUsability canvas_image_source_resolve(JSContext *ctx, JSValueConst so
     memset(out, 0, sizeof *out);
     out->pixels = out->inputs = JS_UNDEFINED;
     out->m[0] = out->m[3] = 1;
-    if (cis_tag(source, LXB_TAG_IMG)) return cis_image(ctx, source, out);
+    if (cis_tag(source, LXB_TAG_IMG)) return cis_image(ctx, source, work, out);
     if (cis_tag(source, LXB_TAG_CANVAS)) return cis_canvas(ctx, source, work, out);
     DCHECK(cis_tag(source, LXB_TAG_VIDEO), "a CanvasImageSource is none of the interfaces canvas_image_source_is answers");
     /* "If image's readyState attribute is either HAVE_NOTHING or HAVE_METADATA, then return bad": no frame is decoded. */

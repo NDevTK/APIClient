@@ -125,14 +125,14 @@ static void bi_check_header(JSContext *ctx, JSValueConst img, const ImageDecodin
            "an image's header and its frame decoded to two orientations over the same bytes");
 }
 
-bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img)
+static bool bi_decode_step(JSContext *ctx, JSValueConst img, ImageDecodingHint **hint)
 {
     const ImageDecoding *d;
     const uint8_t *bytes;
     uint32_t steps;
     size_t n = 0;
 
-    DCHECK(JS_IsObject(img), "an image decode was stepped with no record");
+    DCHECK(JS_IsObject(img) && hint != NULL, "an image decode was stepped with no record or nowhere for its hint");
     if (svg_image_is(ctx, img)) {
         JS_FreeValue(ctx, bi_svg_pixels(ctx, img, true));
         return true;
@@ -140,11 +140,19 @@ bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img)
     if (bi_decoded(ctx, img)) return true;
     bytes = bi_bytes(ctx, img, &n);
     steps = (uint32_t)bi_num(ctx, img, "steps");
-    d = image_decoding_step(bytes, n, IMAGE_DECODE_FIRST_FRAME, &steps);
+    d = image_decoding_step(bytes, n, &steps, hint);
     CHECK(JS_SetPropertyStr(ctx, img, "steps", JS_NewFloat64(ctx, steps)) >= 0, "bitmap image: OOM writing its decode's steps");
     if (d == NULL) return false;
     bi_check_header(ctx, img, d);
     CHECK(JS_SetPropertyStr(ctx, img, "decoded", JS_TRUE) >= 0, "bitmap image: OOM writing its decode's end");
+    return true;
+}
+
+bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecodingHint **hint)
+{
+    if (!bi_decode_step(ctx, img, hint)) return false;
+    free(*hint);
+    *hint = NULL;
     return true;
 }
 
@@ -167,7 +175,7 @@ bool bitmap_image_frame(JSContext *ctx, JSValueConst img, const uint8_t **rgba, 
     }
     if (!bi_decoded(ctx, img)) return false;
     bytes = bi_bytes(ctx, img, &n);
-    d = image_decoding_of(bytes, n, IMAGE_DECODE_FIRST_FRAME);
+    d = image_decoding_of(bytes, n);
     bi_check_header(ctx, img, d);
     *rgba = d->rgba;
     return true;

@@ -11,14 +11,16 @@
 
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/image/image_decoding_store.h"
 
 struct CanvasFlush;
 
 /* Whether `v` is an `img`, `video` or `canvas` element. */
 bool canvas_image_source_is(JSContext *ctx, JSValueConst v);
 
-/* The walk that makes a canvas's pixels, a re-derivable cache. */
+/* The walk that makes the pixels: where an image's decode is, or a canvas's painting, each a re-derivable cache. */
 typedef struct {
+    ImageDecodingHint  *image;
     struct CanvasFlush *flush;
 } CanvasImageWork;
 void canvas_image_work_visit(JSContext *ctx, CanvasImageWork *w, JSStepVisit *v);

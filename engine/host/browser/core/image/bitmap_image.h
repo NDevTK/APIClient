@@ -37,8 +37,9 @@ ImageOrientation bitmap_image_orientation(JSContext *ctx, JSValueConst img);
 ImageOrientation bitmap_image_drawn_orientation(JSContext *ctx, JSValueConst img, bool respect);
 
 /* One rest unit of `img`'s decode, charged and written to the record. True once the path has paid for all of it (at this call or
-   before, when no unit is spent), false when it rests. */
-bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img);
+   before, when no unit is spent), false when it rests. `*hint` is image_decoding_step's, and NULL
+   once this is true. */
+bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecodingHint **hint);
 
 /* The decoded frame, non-premultiplied RGBA8 in its encoded orientation, top row first: false while the decode has not ended;
    true once it has, with `*rgba` valid until the running step rests, or NULL when the decoder produced no frame, and the size. */

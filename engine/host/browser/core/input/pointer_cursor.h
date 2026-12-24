@@ -5,6 +5,7 @@
 
 #include "quickjs.h"
 #include "quickjs-step.h"
+#include "core/image/image_decoding_store.h"
 #include "core/layout/layout_job.h"
 
 /* A cursor being chosen, a part of its machine's state. */
@@ -16,6 +17,7 @@ typedef struct {
     double        dppx;      /* its image pixels a CSS pixel */
     int           bar;       /* the scroll bar it is on (core/input/scrollbar_press.h) */
     JSValue       bitmap;    /* its image data (owned), JS_UNDEFINED for none */
+    ImageDecodingHint *hint; /* where its decode is, a re-derivable cache */
 } PointerCursorRun;
 
 void pointer_cursor_init(PointerCursorRun *r);

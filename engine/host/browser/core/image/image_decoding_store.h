@@ -18,11 +18,16 @@ typedef struct {
     const uint8_t    *rgba;     /* the first frame, width * height * 4 bytes, or NULL where it has none or was not asked for */
 } ImageDecoding;
 
-/* One rest unit of a path's decode of `bytes[0 .. n)`, which it took `*steps` of: charged, and counted there. The decode once the
-   path has paid for all of it, which it then asks for with image_decoding_of alone, and NULL before. */
-const ImageDecoding *image_decoding_step(const uint8_t *bytes, size_t n, ImageDecodeGoal goal, uint32_t *steps);
+/* Where a walk that steps one decode found it, so that its next step compares no bytes: a re-derivable cache of the walk's, which is
+   never copied, freed with free() and dropped where the walk turns to other bytes. */
+typedef struct { uint64_t id; } ImageDecodingHint;
+
+/* One rest unit of a path's decode of the first frame of `bytes[0 .. n)`, which it took `*steps` of: charged, and counted there. The
+   decode once the path has paid for all of it, which it then asks for with image_decoding_of alone, and NULL before. `*hint` is
+   NULL or what an earlier step over the same bytes left, and is written. */
+const ImageDecoding *image_decoding_step(const uint8_t *bytes, size_t n, uint32_t *steps, ImageDecodingHint **hint);
 /* The decode a path has paid for. */
-const ImageDecoding *image_decoding_of(const uint8_t *bytes, size_t n, ImageDecodeGoal goal);
+const ImageDecoding *image_decoding_of(const uint8_t *bytes, size_t n);
 
 typedef enum {
     IMAGE_HEADER_RESTS,          /* a rest unit was spent; step again */
@@ -30,8 +35,8 @@ typedef enum {
     IMAGE_HEADER_NONE            /* MIME Sniffing §6.1 matched no decodable format, or the header does not decode */
 } ImageHeaderAnswer;
 
-/* image_decoding_step of the header, which answers what css-images-3 §4.1 "Object-Sizing Terminology"'s natural width and height
-   derive from. */
+/* The same of the header, which answers what css-images-3 §4.1 "Object-Sizing Terminology"'s natural width and height derive from,
+   and which the store lets go once it is answered. */
 ImageHeaderAnswer image_decoding_header_step(const uint8_t *bytes, size_t n, uint32_t *steps, ImageHeader *hdr);
 
 /* Drops every decode. Called where no step runs. */
