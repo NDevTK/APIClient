@@ -8,6 +8,7 @@ use crate::cookie::{self, Cookies};
 use crate::custom_elements;
 use crate::given::Given;
 use crate::history::{self, Past};
+use crate::indexed_db::Factory;
 use crate::member::{Act, Built, does};
 use crate::platform;
 use crate::tasks::{self, Loop};
@@ -64,6 +65,8 @@ record! {
                 pub cookies: Ref<Cookies>,
         /// File API §8 "blob URL store", once a script made an address: see `blob`.
                 pub blobs: Ref<Map>,
+        /// See `indexed_db`, once a script asked for it.
+        pub databases: Ref<Factory>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.
                 pub browser: [Value; 3],
         /// Of `visit::Hints`: see `browser::hints`.

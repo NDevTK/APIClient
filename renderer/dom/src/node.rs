@@ -10,6 +10,7 @@ use crate::interface::element_interface;
 use crate::iterators;
 use crate::name::QName;
 use crate::observe::{self, Watch};
+use crate::ranges;
 use crate::shadow::{Root, Slot};
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -66,7 +67,9 @@ record! {
         /// so who looks for one asks here before it walks.
         names: Ref<Map>,
         /// See `iterators`: none as long as a script made none.
-        iterators: Ref<Map>,
+                iterators: Ref<Map>,
+        /// See `ranges`: none as long as a script made none.
+        ranges: Ref<Map>,
                 /// §4.5 "URL", a hole for about:blank.
         address: Value,
         /// HTML §4.13 Custom elements: the registry of the window whose elements it has or had, once a script asked for that.
@@ -549,6 +552,22 @@ pub fn iterators_mut(mem: &mut Mem, document: Ref<Node>) -> Ref<Map> {
     new
 }
 
+/// The document's live ranges by the nodes that they begin and end in, or none.
+pub(crate) fn ranges(mem: &Mem, document: Ref<Node>) -> Ref<Map> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).ranges
+}
+
+pub(crate) fn ranges_mut(mem: &mut Mem, document: Ref<Node>) -> Ref<Map> {
+    if let Some(known) = ranges(mem, document).some() {
+        return known;
+    }
+    let new = Map::new(mem);
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).ranges = new;
+    new
+}
+
 /// §4.5 "URL" of a document: a hole for about:blank.
 pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
@@ -872,6 +891,9 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
     if let Some(from) = iterators(mem, mem.get(r).owner()).some() {
         iterators::moves(mem, r, from, document);
     }
+    if let Some(from) = ranges(mem, mem.get(r).owner()).some() {
+        ranges::moves(mem, r, from, document);
+    }
     if has_bases(mem, mem.get(r).owner()) {
         note_base(mem, document);
     }
@@ -992,6 +1014,9 @@ pub fn link(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>, before: Ref<Node>
         None if before.is_none() => {}
         None => mem.edit(parent).set_own_cell(cell::FIRST, value(node)),
     }
+    if !ranges(mem, mem.get(parent).owner()).is_none() {
+        ranges::inserted(mem, parent, node, before);
+    }
 }
 
 pub fn append(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>) {
@@ -1020,6 +1045,9 @@ fn iterators_leave(mem: &mut Mem, child: Ref<Node>) {
 /// `iterators_leave` for all children that go at once. The standard takes each out before it looks at the next; Chrome 159 looks at
 /// all while they stand, so an iterator may be left with one of them.
 pub fn children_leave(mem: &mut Mem, parent: Ref<Node>) {
+    if let Some(all) = ranges(mem, mem.get(parent).owner()).some() {
+        ranges::children_leave(mem, parent, all);
+    }
     if iterators(mem, mem.get(parent).owner()).is_none() {
         return;
     }
@@ -1032,6 +1060,9 @@ pub fn children_leave(mem: &mut Mem, parent: Ref<Node>) {
 
 /// `remove` with "suppressObservers", for who tells the change.
 pub fn unlink(mem: &mut Mem, r: Ref<Node>) {
+    if let Some(all) = ranges(mem, mem.get(r).owner()).some() {
+        ranges::leaves(mem, r, all);
+    }
     iterators_leave(mem, r);
     unlink_told(mem, r);
 }

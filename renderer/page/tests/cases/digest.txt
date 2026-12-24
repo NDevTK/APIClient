@@ -1,0 +1,47 @@
+# Google Chrome for Testing 159.0.8154.112
+[object SubtleCrypto] true 2 true
+SHA-1 [object ArrayBuffer] 20 a9993e364706816aba3e25717850c26c9cd0d89d
+SHA-256 [object ArrayBuffer] 32 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+SHA-384 [object ArrayBuffer] 48 cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7
+SHA-512 [object ArrayBuffer] 64 ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f
+sha-256 [object ArrayBuffer] 32 ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+ SHA-256 threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+SHA256 threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+MD5 threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+ threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+SHA3-256 threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+SHA-224 threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+AES-GCM threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': AES-GCM: Unsupported operation: digest true
+HMAC threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': HMAC: Unsupported operation: digest true
+null threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+undefined threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+5 threw NotSupportedError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: Unrecognized name true
+an object [object ArrayBuffer] 20 a9993e364706816aba3e25717850c26c9cd0d89d
+an object without a name threw TypeError: Failed to execute 'digest' on 'SubtleCrypto': Algorithm: name: Missing or not a string false
+a getter threw RangeError: mine false
+a message of 0 [object ArrayBuffer] 64 cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e
+a message of 1 [object ArrayBuffer] 20 5d1be7e9dda1ee8896be5b7e34a85ee16452a7b4
+a message of 55 [object ArrayBuffer] 20 01ba0487e7eef79b487e75248a7048858ac87c07
+a message of 56 [object ArrayBuffer] 64 ef13117b13f19d6309a907b8639f4b41f535cf67f24d8db3aaa2b238fcca5c340d16014ecde937a11275ec2ef78c84b3775dae633a72f6592a79a67201c3d50f
+a message of 63 [object ArrayBuffer] 20 f0a42ff306a33f3810119c5da473bc360bd792ea
+a message of 64 [object ArrayBuffer] 64 8af79a5b7e537c1fd7645b03df5ee2052e7afeefb07b9e734339f1671d429ffa4bb4cc21fd0f630f6b9f6e374e26f5f33088627c47f498b68af6d06672d43260
+a message of 65 [object ArrayBuffer] 20 d9531402ae808131b12e558d9fefbc991174f708
+a message of 111 [object ArrayBuffer] 20 bfb4f30bccc15aeb9d72a5d050ddcebc4b40c043
+a message of 112 [object ArrayBuffer] 64 9a575c5b522376d98ccf0a6ae515eddc1a77dc7205fe96c4ba253719ed0e82f59d88262a0f4d72dc812fc58769f8871fea534361bf715287dc45cb38130f299a
+a message of 127 [object ArrayBuffer] 20 506b8671e8db3b0e3013073641ffaff6e94e6bce
+a message of 128 [object ArrayBuffer] 64 3ab683d8cd4a34e524a4f74451a25d2694e2d2e6b98a5fc8b4afbf6cf4d78ac6eda727952df6ce101ab6f74a49d52b55aaf6c8be10fcd74c2142cec5f0dd72f6
+a message of 129 [object ArrayBuffer] 20 becc4d07086f4d038b0338bb325d34ab61f2e263
+a message of 1000 [object ArrayBuffer] 64 2dc15ef188f69855026756b1404290abefe4f31bcb2032db12e61dd322b2a9004e310a033f702a61e935e9f7fb5a1c183a35b4d2704b6f43e5816e2dfaf3248d
+a long one [object ArrayBuffer] 32 12e1b9b179b29a4f7e5889b185d7ac71bff0ad1f49a7b391d0911b737a0f5381
+a buffer [object ArrayBuffer] 20 601cc1380c0b9598f8a054c356abc3ebe1bbccdd
+a view [object ArrayBuffer] 20 a9993e364706816aba3e25717850c26c9cd0d89d
+a part [object ArrayBuffer] 20 a9993e364706816aba3e25717850c26c9cd0d89d
+numbers [object ArrayBuffer] 20 13956061322e116317ea11972afb3262b3ef978a
+a text threw TypeError: Failed to execute 'digest' on 'SubtleCrypto': The provided value is not of type '(ArrayBuffer or ArrayBufferView)'. false
+one argument threw TypeError: Failed to execute 'digest' on 'SubtleCrypto': 2 arguments required, but only 1 present. false
+nothing threw TypeError: Failed to execute 'digest' on 'SubtleCrypto': 2 arguments required, but only 0 present. false
+another this threw TypeError: Failed to execute 'digest' on 'SubtleCrypto': Illegal invocation false
+a promise [object Promise]
+changed behind the call [object ArrayBuffer] 20 a9993e364706816aba3e25717850c26c9cd0d89d
+TypeError Failed to construct 'SubtleCrypto': Illegal constructor
+digest,job,timer

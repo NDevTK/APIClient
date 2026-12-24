@@ -9,6 +9,7 @@ mod breakout;
 mod explorer;
 mod fact;
 mod network;
+mod pictures;
 mod plan;
 mod program;
 pub mod record;
@@ -23,8 +24,9 @@ pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
+pub use renderer_page::picture::Picture;
 pub use renderer_page::{
     Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, Hints, How, Reply, Sent,
-    Visit,
+    Visit, Window,
 };
 pub use step::Step;

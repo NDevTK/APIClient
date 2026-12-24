@@ -253,6 +253,7 @@ pub fn own(
 ) -> Option<Property> {
     let (value, attributes) = match key {
         Key::Index(index) => (at(mem, map, index)?, ENUMERABLE | CONFIGURABLE),
+        Key::Open(_) => return None,
         Key::Name(name) if name.is_symbol() => return None,
         Key::Name(name) => {
             let above = mem.get(map).prototype;

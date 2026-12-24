@@ -15,6 +15,7 @@ use std::net::{TcpListener, UdpSocket};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 
+use apiclient_sandbox::region::Region;
 use apiclient_sandbox::{
     END_GRACE, Exit, Priority, Role, Sandboxed, Spec, channel, enter_reaper_if_requested, lockdown,
     policy_kill,
@@ -193,6 +194,8 @@ fn hostile(index: usize, targets: &Targets) -> (String, Exit) {
     args.extend(targets.args());
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
     let (mut zone, child) = channel();
+    // As a renderer has it, for its pictures.
+    let region = Region::new(1 << 20);
     let program = Sandboxed::spawn(Spec {
         role: Role::Renderer,
         program: &me,
@@ -200,6 +203,7 @@ fn hostile(index: usize, targets: &Targets) -> (String, Exit) {
         env: &[],
         read: &[],
         channel: child,
+        region: Some(&region),
         priority: Priority::UserBlocking,
     })
     .unwrap_or_else(|r| panic!("{}", r.0));

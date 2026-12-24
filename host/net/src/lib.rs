@@ -244,6 +244,7 @@ impl NetProcess {
             env: &[],
             read: &[],
             channel: child_end,
+            region: None,
             priority: Priority::UserBlocking,
         })?;
         let peer = pump.add(child, chan);

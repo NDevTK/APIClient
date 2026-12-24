@@ -15,13 +15,18 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use region::Region;
+
 pub mod frame;
 pub mod local_socket;
 pub mod platform;
 pub mod pump;
+pub mod region;
 pub mod socket;
 #[cfg(unix)]
 mod unix_local_socket;
+#[cfg(unix)]
+mod unix_region;
 #[cfg(unix)]
 mod unix_socket;
 #[cfg(unix)]
@@ -144,6 +149,8 @@ pub struct Spec<'a> {
     /// confines itself (Landlock).
     pub read: &'a [&'a Path],
     pub channel: ChildEnd,
+    /// The memory that the program shares with its spawner, which it takes with `Locked::region`.
+    pub region: Option<&'a Region>,
     pub priority: Priority,
 }
 
@@ -288,6 +295,7 @@ impl Sandboxed {
 pub struct Locked {
     role: Role,
     channel: Option<Channel>,
+    region: Option<Region>,
 }
 
 /// Proof that the role's final policy is in force on every thread.
@@ -299,10 +307,13 @@ pub struct Sealed {
 /// beneath, the spawner's `Spec::read`) besides what the role's backend policy grants. Called first in main,
 /// while the process has one thread.
 pub fn lockdown(role: Role, read: &[&Path]) -> Locked {
+    // Before anything confines the process, which has no other object of the kind afterwards.
+    let region = backend::take_region();
     let stream = backend::lockdown(role, read);
     Locked {
         role,
         channel: Some(Channel(stream)),
+        region,
     }
 }
 
@@ -312,6 +323,11 @@ impl Locked {
         self.channel
             .take()
             .expect("a sandboxed process takes its channel once")
+    }
+
+    /// The memory that the spawner shares with it, where it does; taken once.
+    pub fn region(&mut self) -> Option<Region> {
+        self.region.take()
     }
 
     /// Puts the role's final policy in force on every thread; nothing after it leaves the sandbox.

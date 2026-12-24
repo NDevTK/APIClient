@@ -375,6 +375,7 @@ fn visible(
     }
     let name = match key {
         Key::Index(index) => return Some(interpreter.store.name(&index.to_string())),
+        Key::Open(_) => return None,
         Key::Name(name) if name.is_symbol() => return None,
         Key::Name(name) => name,
     };

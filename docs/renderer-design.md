@@ -257,8 +257,8 @@ solver: constraints, domains, scheduler, journal, findings. 4. Fetch, navigation
 paint.
 
 Both steps are done. All pages are solved, and visited, by this renderer: its unforced path is the page's own run, whose requests go out
-as the visit's. It does not draw yet, so for a while the window shows no page and no panel, and a run is read on the command line.
-Frames, then the toolbar and the panel, come back as section 15 is built, judged by pictures of live and saved sites beside Chrome.
+as the visit's. The window shows its pictures of the visit (sections 12 and 15), judged beside Chrome's of live and saved sites. The toolbar
+and the panel are text in cells until the host's own drawing and a renderer for the zone's documents are there.
 
 ## 8. The C engine
 
@@ -337,7 +337,7 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
 | Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are `web_storage.rs` |
 | The machine's fonts | `Face`: which font, or none; `FontBytes`: its tables alone | `AskFace`: a family, a generic one, a face's own name or a character; `AskFont`, once of each font | `host/fonts` chooses, on a thread of `font_service.rs`. The renderer keeps the answers for all its paths in `renderer/faces` |
 | Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
-| Frames | `Shown`, the view and how far beyond it tiles are wanted | `Frame`: number, layers, the last input it includes | the compositor and `scrolled.rs` stay |
+| Frames | `Shown`: which frame the window shows, and which part of the page is wanted | `Drawn`: a frame with its number, the moment of the page's clock, the page's size and its tiles | `page_view.rs` in the window's thread, which scrolls what it has |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | `host/src/solving` makes the panel's rows of the typed values; the record store and the panel stay |
 | Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | the store that keeps them and the division of work by what pages found are written anew |
 | Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock | `registry` and `operations.rs` stay; the text forms of `notice.rs` go |
@@ -349,9 +349,9 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - **Cookies and storage are read without waiting.** A document has its cookie text and its areas at `Commit` and by `Changed`. A write
   takes effect in the renderer at once and is sent; the zone's jar has the last word, and a write it refuses or changes comes back as
   `Changed`.
-- **The renderer rasters.** A thread reads a finished display list and draws its layers into tiles of shared memory. `Frame` names the
-  layers: tiles, transform, clip, opacity, scroll area and damage. The host composes them and nothing more, so no list crosses the edge,
-  and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
+- **The renderer rasters.** A thread reads a finished display list and draws it into tiles of shared memory. `Drawn` names the tiles, of
+  one layer so far; with layers come the transform, clip, opacity, scroll area and damage of each. The host composes them and nothing
+  more, so no list crosses the edge, and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
   The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
   drawing uses too. Were a graphics processor to raster, this is decided again.
 - **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
@@ -488,15 +488,15 @@ on. A row leaves this list in the commit that brings it back.
 
 | What the person had | Its file there | Comes back with |
 |---|---|---|
-| Composing layers and tiles, and scrolling ahead of the page's own frame | `host/compositor`, `scrolled.rs` | `Frame` |
-| The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | `Frame` |
+| Scrolling an area inside of a page, and telling a page how far the person is ahead of its own frame | `scrolled.rs` | input, layers |
+| The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | a renderer for the zone's own documents |
 | Clicks, drags, the wheel, keys and text in the page or the panel, and the pointer's shape | `pointer.rs`, `page_cursor.rs` | input and `Took` |
 | The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
 | Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
 | Back and Forward inside a document without a load, the scroll place of an entry, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
 | "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
 | The tab strip and toolbar in real type | `chrome.rs`, `chrome_document.rs` | the host's own drawing (`docs/spec/host.md`) |
-| The panel in real type | `panel_document.rs` | `Frame` |
+| The panel in real type | `panel_document.rs` | a renderer for the zone's own documents |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
 | What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
 | Solving that goes on in a later session | `park_store.rs` | parks |

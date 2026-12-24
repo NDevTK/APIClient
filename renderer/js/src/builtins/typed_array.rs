@@ -26,6 +26,7 @@ const HERE: Intrinsic = TypedArrayPrototype;
 pub fn index(store: &Store, key: Key) -> Option<f64> {
     let name = match key {
         Key::Index(index) => return Some(f64::from(index)),
+        Key::Open(_) => return None,
         Key::Name(name) if name.is_symbol() => return None,
         Key::Name(name) => name,
     };

@@ -323,6 +323,10 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     } else {
         None
     };
+    let region = spec.region.map(|region| {
+        let section = region.memory.section();
+        inherited(section, super::region::ACCESS, "duplicating the region")
+    });
     // SAFETY: the channel's child end is this function's to mark inheritable.
     check(
         unsafe { SetHandleInformation(chan.handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) },
@@ -331,6 +335,9 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     let mut handles = vec![chan.handle()];
     if let Some(e) = &stderr {
         handles.push(raw(e));
+    }
+    if let Some(region) = &region {
+        handles.push(raw(region));
     }
     let contained = container.as_ref().map(|c| c.creation_attributes());
     let attributes: &[&str] = if contained.is_some() {
@@ -432,7 +439,7 @@ fn spawn_with(spec: crate::Spec<'_>, policy: &Policy) -> Result<Process, crate::
     si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
     si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
     si.StartupInfo.hStdInput = chan.handle();
-    si.StartupInfo.hStdOutput = std::ptr::null_mut();
+    si.StartupInfo.hStdOutput = region.as_ref().map_or(std::ptr::null_mut(), raw);
     si.StartupInfo.hStdError = stderr.as_ref().map_or(std::ptr::null_mut(), raw);
     si.lpAttributeList = list;
     si.StartupInfo.lpDesktop = super::desktop::alternate_desktop().as_ptr().cast_mut();

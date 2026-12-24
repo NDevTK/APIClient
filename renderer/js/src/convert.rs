@@ -13,6 +13,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Place, Put, Refusal};
 use crate::realm::Intrinsic;
+use crate::spot::Sort;
 use crate::store::{CONFIGURABLE, ENUMERABLE, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Made, as_unknown};
@@ -444,6 +445,14 @@ pub fn get_value(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
+/// Whether an object may have a property whose name is unknown: one whose class says nothing of its names.
+pub fn takes_unknown_names(mem: &Mem, r: Ref<Object>) -> bool {
+    matches!(
+        mem.get(r).class(),
+        Class::Ordinary | Class::Json | Class::Function
+    )
+}
+
 /// ECMAScript §6.2.5.6 PutValue ( V, W ): the object, the key, the value, whether a refusal throws, and the receiver, a
 /// hole if that is the object.
 pub fn put_value(s: &mut Step<'_, '_>) -> Next {
@@ -454,7 +463,12 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[A, B], Assumed::Write));
+            let sort = match unknown::known(s.mem, s.at(B)).and_then(Value::as_number) {
+                Some(_) => Sort::List,
+                None => Sort::Members,
+            };
+            need!(s.take_for(A, sort));
+            need!(s.take_sort(A, false, Assumed::Write));
             let into = s.at(A);
             if into == Value::UNDEFINED || into == Value::NULL {
                 let (into, key) = (s.show(into), s.show(s.at(B)));
@@ -462,7 +476,24 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                     "Cannot set properties of {into} (setting '{key}')"
                 ));
             }
+            if unknown::known(s.mem, s.at(B)).is_none()
+                && into
+                    .as_object()
+                    .is_some_and(|r| takes_unknown_names(s.mem, r))
+                && need!(s.ask_sort(s.at(B))) == Some(Sort::Text)
+            {
+                return s.run(Machine::NameIn, [into, s.at(B)], OWN, 10);
+            }
+            need!(s.take_examples(&[B], Assumed::Write));
             s.convert(Unary::Key, B, 1)
+        }
+        // A name of its own, where it is none of the object's.
+        10 => {
+            let name = s.at(OWN);
+            if name != Value::HOLE {
+                s.set(B, name);
+            }
+            s.to(1)
         }
         1 => {
             let key = s.key(B);
@@ -483,6 +514,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                 );
             }
             match s.interpreter.put(s.mem, on, key, s.frame[C], receiver) {
+                Put::Ask(question) => Next::Ask(question),
                 Put::Done => Next::Return(Value::TRUE),
                 Put::Refused(why) => {
                     let strict = s.at(D) == Value::TRUE;
@@ -570,6 +602,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
 
 fn own_of_text(s: &Step<'_, '_>, text: Value, key: Key) -> bool {
     match key {
+        Key::Open(_) => false,
         Key::Name(name) => name == Name::LENGTH,
         Key::Index(index) => index < text::len(s.interpreter.store, s.mem, text),
     }
@@ -580,18 +613,28 @@ fn own_of_text(s: &Step<'_, '_>, text: Value, key: Key) -> bool {
 pub fn delete(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[A, B], Assumed::Delete));
+            need!(s.take_sort(A, true, Assumed::Delete));
             let from = s.at(A);
             if from == Value::UNDEFINED || from == Value::NULL {
                 return s.type_error("Cannot convert undefined or null to object");
             }
-            s.convert(Unary::Key, B, 1)
+            if as_unknown(s.at(B)).is_some() {
+                let r = need!(s.to_object(from, "delete"));
+                s.set(A, Value::object(r));
+            }
+            s.name_among(A, B, Machine::OwnNameIn, Assumed::Delete, 3)
+                .unwrap_or_else(|| s.convert(Unary::Key, B, 1))
         }
+        3 if s.at(B) == Value::HOLE => Next::Return(Value::TRUE),
+        3 => s.to(1),
         1 => {
             let key = s.key(B);
             let r = need!(s.to_object(s.frame[A], "delete"));
             if s.mem.get(r).is(Class::Proxy) {
                 return s.run(Machine::ProxyDelete, [Value::object(r), key.kept()], D, 2);
+            }
+            if let Some(question) = s.interpreter.asks_name(s.mem, r, key) {
+                return Next::Ask(question);
             }
             let done = s.interpreter.delete(s.mem, r, key);
             s.set(D, Value::boolean(done));
@@ -611,18 +654,27 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
 pub fn is_in(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[A, B], Assumed::In));
+            need!(s.take_for(B, Sort::Members));
+            need!(s.take_sort(B, false, Assumed::In));
             let Some(_) = s.at(B).as_object() else {
                 let (key, of) = (s.show(s.at(A)), s.show(s.at(B)));
                 return s.type_error(&format!(
                     "Cannot use 'in' operator to search for '{key}' in {of}"
                 ));
             };
-            s.convert(Unary::Key, A, 1)
+            s.name_among(B, A, Machine::NameIn, Assumed::In, 3)
+                .unwrap_or_else(|| s.convert(Unary::Key, A, 1))
         }
+        3 if s.at(A) == Value::HOLE => Next::Return(Value::FALSE),
+        3 => s.to(1),
         1 => {
             let (of, key) = (s.object(B), s.key(A));
             s.has(of, key, C, 2)
+        }
+        _ if s.at(C) == Value::FALSE => {
+            let (of, key) = (s.object(B), s.key(A));
+            let lacks = need!(s.lacks(of, key));
+            s.return_boolean(!lacks)
         }
         _ => Next::Return(s.at(C)),
     }
@@ -634,10 +686,11 @@ pub fn has(s: &mut Step<'_, '_>) -> Next {
         return Next::Return(s.at(C));
     }
     let key = Key::from_kept(s.at(B));
-    match s
-        .interpreter
-        .has(s.mem, s.frame[A].as_object().expect("an object"), key)
-    {
+    let r = s.object(A);
+    if let Got::Ask(question) = s.interpreter.get(s.mem, r, key) {
+        return Next::Ask(question);
+    }
+    match s.interpreter.has(s.mem, r, key) {
         Ok(has) => s.return_boolean(has),
         Err(proxy) => s.run(Machine::ProxyHas, [Value::object(proxy), key.kept()], C, 1),
     }
@@ -648,7 +701,8 @@ pub fn instance_of(s: &mut Step<'_, '_>) -> Next {
     let (v, target) = (s.at(A), s.at(B));
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[A, B], Assumed::InstanceOf));
+            need!(s.take_sort(A, false, Assumed::InstanceOf));
+            need!(s.take_sort(B, false, Assumed::InstanceOf));
             let target = s.at(B);
             if target.as_object().is_none() {
                 return s.type_error("Right-hand side of 'instanceof' is not an object");
@@ -773,6 +827,7 @@ pub fn descriptor_of(mem: &Mem, row: Value) -> Descriptor {
 /// Whether a definition takes more than one step: of a proxy, of the length of an array and of an element that is converted.
 pub fn needs_machine(mem: &Mem, on: Ref<Object>, key: Key, to: &Descriptor) -> bool {
     match mem.get(on).class() {
+        _ if matches!(key, Key::Open(_)) => true,
         Class::Proxy => true,
         Class::Array => key == Key::Name(Name::LENGTH) && to.value.is_some(),
         Class::TypedArray => to.value.is_some(),
@@ -791,6 +846,15 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
         0 => {
             if s.mem.get(r).is(Class::Proxy) {
                 return s.run(Machine::ProxyDefine, [s.at(A), s.at(B), s.at(C)], OWN, 1);
+            }
+            if matches!(key, Key::Open(_)) {
+                if takes_unknown_names(s.mem, r) {
+                    return s.run(Machine::OwnNameIn, [s.at(A), s.at(B)], OWN, 7);
+                }
+                need!(s.take_examples(&[B], Assumed::Defined));
+                let kept = s.key(B).kept();
+                s.set(B, kept);
+                return Next::More;
             }
             let length = key == Key::Name(Name::LENGTH) && s.mem.get(r).is(Class::Array);
             if let Some(value) = to.value.filter(|_| length) {
@@ -824,6 +888,18 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
             to.value = Some(Value::number(second));
             let row = descriptor_row(s.mem, &to);
             s.give(C, row, 4)
+        }
+        // The name that the unknown one is, or none of the object's.
+        7 => {
+            if s.at(OWN) != Value::HOLE {
+                let kept = s.key(OWN).kept();
+                s.set(B, kept);
+            }
+            s.to(4)
+        }
+        4 if s.interpreter.asks_name(s.mem, r, key).is_some() => {
+            let question = s.interpreter.asks_name(s.mem, r, key);
+            Next::Ask(question.expect("just there"))
         }
         4 => match s.interpreter.define(s.mem, r, key, &to) {
             Put::Done => Next::Return(Value::TRUE),
@@ -992,6 +1068,11 @@ impl Interpreter<'_> {
         })?;
         if as_unknown(v).is_none() {
             return Ok(v);
+        }
+        let sorts = [a, b].map(|v| unknown::sort(mem, v));
+        let is_number = |sort: &Option<Sort>| matches!(sort, Some(sort) if math != Math::Add || *sort != Sort::Text);
+        if sorts.iter().all(is_number) {
+            unknown::always(mem, v, Sort::Number);
         }
         if let Some(by) = b.as_int().filter(|_| matches!(math, Math::Add | Math::Sub)) {
             let by = if math == Math::Add {

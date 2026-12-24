@@ -10,7 +10,7 @@ use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::tree::is_connected;
-use crate::{ambient, platform, rendering, script, window};
+use crate::{image, platform, rendering, window};
 use renderer_base::Work;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
@@ -137,7 +137,7 @@ impl Making {
                         break step;
                     };
                     let window = Window {
-                        size: ambient::VIEW.map(|side| LayoutUnit::whole(side as i32)),
+                        size: source.view.map(|side| LayoutUnit::whole(side as i32)),
                         overflow: boxes.window,
                         is_quirky: mem.get(document).has(flag::QUIRKS),
                         ..Window::default()
@@ -199,6 +199,8 @@ struct Sized<'a> {
     document: Ref<Node>,
     /// `Thread::request`.
     request: Name,
+    /// The size of the page's window.
+    view: [u32; 2],
 }
 
 impl Source for Sized<'_> {
@@ -227,7 +229,7 @@ impl Source for Sized<'_> {
         if mem.get(element).name() != QName::html(Name::IMG) {
             return tree::natural(store, mem, element);
         }
-        let size = script::size_of(store, mem, element, self.request);
+        let size = image::size_of(store, mem, element, self.request);
         let size = size.unwrap_or_default();
         Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
     }
@@ -264,6 +266,30 @@ pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
         Ok(Poll::Ready(There::Comes)) => Err(Next::Outside),
         Ok(Poll::Ready(There::Never)) => Err(Next::Gap(NO_FONT)),
         Ok(Poll::Ready(There::Yes)) => Ok(styled),
+    }
+}
+
+/// Has the boxes of a document made for its picture, in a world that nothing else goes on in: where the path has no answer the example's
+/// holds. Without a face there is no picture.
+pub fn for_picture(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    work: &mut Work,
+) -> Poll<There> {
+    let styled = sheets::styled(interpreter, mem);
+    while !styled.boxes.is_done() {
+        match go_on(interpreter, mem, &styled, work) {
+            Err(_) | Ok(Poll::Ready(There::Yes)) => {}
+            Ok(step) => return step,
+        }
+    }
+    Poll::Ready(There::Yes)
+}
+
+/// Has a world that was forked from another make its own boxes, unless those of that one are made: the other's go on by its answers.
+pub fn part_for_picture(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    if !sheets::styled(interpreter, mem).boxes.is_done() {
+        mem.forget_derived();
     }
 }
 
@@ -304,7 +330,7 @@ fn go_on(
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
     let of = thread(interpreter);
-    let request = of.request;
+    let (request, view) = (of.request, of.window.view);
     let Some(mut faces) = of.faces.take() else {
         return Ok(Poll::Ready(There::Never));
     };
@@ -314,6 +340,7 @@ fn go_on(
         answers: &answers,
         document,
         request,
+        view,
     };
     let step = styled.boxes.step(&mut source, &mut *faces, work);
     let settled = answers.settled();
@@ -517,6 +544,10 @@ impl Port {
 }
 
 impl<'a> View<'a> {
+    pub fn laid(&self) -> Laid<'a> {
+        self.laid
+    }
+
     /// Over the same boxes as if nothing were scrolled.
     pub fn resting(&self) -> Laid<'a> {
         Laid {

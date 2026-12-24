@@ -164,6 +164,12 @@ impl Explorer<'_> {
                 return true;
             }
         }
+        if let Some(pictures) = &mut self.pictures {
+            pictures.let_go();
+            if has_room() {
+                return true;
+            }
+        }
         let visit = self.visit.iter_mut().map(|path| &mut **path);
         let outside = self.outside.iter_mut();
         for path in self.network.paths().chain(outside).chain(visit) {

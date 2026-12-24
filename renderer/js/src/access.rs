@@ -103,7 +103,15 @@ impl Interpreter<'_> {
 
     pub fn unary(&mut self, mem: &mut Mem, how: Unary, a: Value) -> Result<Value, Fault> {
         let store = self.store;
-        unknown::operate(mem, [a], |mem, [a]| convert::at_once(store, mem, how, a))
+        let v = unknown::operate(mem, [a], |mem, [a]| convert::at_once(store, mem, how, a))?;
+        match how {
+            Unary::Text => unknown::always(mem, v, Sort::Text),
+            // What is no BigInt for sure becomes a number.
+            Unary::BigInt | Unary::Key => {}
+            _ if unknown::sort(mem, a).is_some() => unknown::always(mem, v, Sort::Number),
+            _ => {}
+        }
+        Ok(v)
     }
 
     /// ECMAScript §13.4 Update Expressions: the number or the BigInt `a` with `by` added, which is 1 or -1.
@@ -185,6 +193,12 @@ impl Interpreter<'_> {
     #[inline(never)]
     pub fn property(&mut self, mem: &mut Mem, from: Value, name: Name, slot: usize) -> Slow<Value> {
         let got = if let Some(r) = from.as_object() {
+            if name == Name::LENGTH && spot::is_open(mem, r) {
+                return Err(Leave::Call(
+                    Machine::GetValue,
+                    operands([from, Value::name(name.0)]),
+                ));
+            }
             self.get_at(mem, r, name, slot)
         } else if text::is_text(from) {
             if name == Name::LENGTH {
@@ -210,6 +224,11 @@ impl Interpreter<'_> {
     fn reached(&self, mem: &mut Mem, got: Got, receiver: Value, key: Key) -> Slow<Value> {
         match got {
             Got::Value(v) => Ok(v),
+            // The machine asks, and reads again.
+            Got::Ask(_) => {
+                let given = [receiver, key.kept(), receiver];
+                Err(Leave::Call(Machine::GetValue, operands(given)))
+            }
             Got::Absent => {
                 let of = receiver.as_object();
                 let lacks = of.and_then(|r| Spot::lacks(mem, r, key));
@@ -292,7 +311,7 @@ impl Interpreter<'_> {
             Put::Refused(why) if strict => Err(Leave::Throw(self.refused(mem, why, key, into))),
             Put::Refused(_) => Ok(()),
             Put::Setter(setter) => Err(call(setter, into, Args::of_slice(mem, &[value]))),
-            Put::Proxy(_) | Put::Length | Put::Element(..) => {
+            Put::Proxy(_) | Put::Length | Put::Element(..) | Put::Ask(_) => {
                 Err(self.write_by_machine(into, key, value, strict))
             }
         }
@@ -329,7 +348,12 @@ impl Interpreter<'_> {
     }
 
     /// `from[key]` where one of the two is unknown: of those the path has settled the property, and otherwise an unknown.
-    fn item_of_unknown(&mut self, mem: &mut Mem, from: Value, key: Value) -> Slow<Value> {
+    pub(crate) fn item_of_unknown(
+        &mut self,
+        mem: &mut Mem,
+        from: Value,
+        key: Value,
+    ) -> Slow<Value> {
         if let (Some(from), Some(key)) = (unknown::known(mem, from), unknown::known(mem, key)) {
             return Err(Leave::Call(Machine::GetValue, operands([from, key])));
         }
@@ -409,7 +433,7 @@ impl Interpreter<'_> {
             match self.get_of(mem, from, key) {
                 Got::Value(v) => v,
                 Got::Absent => Value::UNDEFINED,
-                Got::Getter(_) | Got::Proxy(_) => Value::HOLE,
+                Got::Getter(_) | Got::Proxy(_) | Got::Ask(_) => Value::HOLE,
             }
         });
         unknown::derived(mem, &[from, key], example)
@@ -443,7 +467,7 @@ impl Interpreter<'_> {
             return false;
         }
         let key = self.key(mem, key);
-        self.delete(mem, r, key)
+        self.asks_name(mem, r, key).is_none() && self.delete(mem, r, key)
     }
 
     /// ECMAScript §13.10.1 Runtime Semantics: Evaluation of `key in of`, or none where a machine finds it.
@@ -453,7 +477,11 @@ impl Interpreter<'_> {
             return None;
         }
         let key = self.key(mem, key);
-        self.has(mem, r, key).ok()
+        let has = match self.get(mem, r, key) {
+            Got::Proxy(_) | Got::Ask(_) => return None,
+            got => !matches!(got, Got::Absent),
+        };
+        (has || !Spot::may_have(mem, r, key)).then_some(has)
     }
 
     /// Whether what a `for`-`in` walks still has a key.
@@ -634,12 +662,20 @@ impl Interpreter<'_> {
         value: Value,
         member: Member,
     ) -> Slow<()> {
-        let Some(key) = Assumed::Member.of(mem, self.path, key) else {
-            return gap(Assumed::Member.words());
-        };
         let r = object
             .as_object()
             .expect("a literal, a class or an instance");
+        let is_open = unknown::known(mem, key).is_none()
+            && unknown::sort(mem, key) == Some(Sort::Text)
+            && convert::takes_unknown_names(mem, r);
+        let key = if is_open {
+            Some(key)
+        } else {
+            Assumed::Member.of(mem, self.path, key)
+        };
+        let Some(key) = key else {
+            return gap(Assumed::Member.words());
+        };
         let key = self.key(mem, key);
         let accessor = |get, set, enumerable| Descriptor {
             get,

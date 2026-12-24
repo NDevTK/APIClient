@@ -1,0 +1,32 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body>
+<script>
+(async()=>{
+const out=[]; const log=(...a)=>out.push(a.join(' '));
+const nm=n=>n===null?'null':n===undefined?'undef':n.nodeType===3?'"'+n.data+'"':n.id?'#'+n.id:n.nodeName;
+document.body.innerHTML='<p id=p>hello <b id=b>bold</b> end</p><p id=q>second</p><input id=i value=abc><div id=h></div>';
+const s=getSelection(); const show=()=>[nm(s.anchorNode),s.anchorOffset,nm(s.focusNode),s.focusOffset,s.isCollapsed,s.rangeCount,s.type,s.direction,JSON.stringify(String(s))].join();
+const t=(n,f)=>{try{const r=f();log(n+': '+show()+(r===undefined?'':' = '+r))}catch(e){log(n+' threw '+e.name+': '+e.message)}};
+let n=0;document.addEventListener('selectionchange',e=>{n++;ev=[e.bubbles,e.cancelable,e.composed,nm(e.target),e.constructor.name].join()});let ev;document.addEventListener('selectstart',()=>log('selectstart'));
+t('start',()=>s===document.getSelection()&&s===getSelection()); const T=p.firstChild;
+t('getRangeAt 0',()=>s.getRangeAt(0));t('collapse',()=>s.collapse(T,2));t('collapse bad',()=>s.collapse(T,99));t('collapse null',()=>s.collapse(null));t('setPosition',()=>s.setPosition(T));t('collapse loose',()=>s.collapse(document.createTextNode('x'),0));
+t('extend',()=>s.extend(b.firstChild,2));t('extend back',()=>s.extend(T,0));t('extend same',()=>{s.collapse(T,3);s.extend(T,1)});t('extend forward',()=>s.extend(q,1));t('extend bad',()=>s.extend(T,77));
+t('sbe',()=>s.setBaseAndExtent(b.firstChild,3,T,1));t('sbe2',()=>s.setBaseAndExtent(T,1,b.firstChild,3));t('sbe bad',()=>s.setBaseAndExtent(T,1,T,99));
+t('toStart',()=>s.collapseToStart());t('all',()=>s.selectAllChildren(p));t('toEnd',()=>s.collapseToEnd());t('all text',()=>s.selectAllChildren(T));
+t('addRange when one',()=>{const r=document.createRange();r.selectNode(q);s.addRange(r);return s.getRangeAt(0)===r});t('removeAll',()=>s.removeAllRanges());t('extend none',()=>s.extend(T,0));t('toStart none',()=>s.collapseToStart());t('toEnd none',()=>s.collapseToEnd());
+const R=document.createRange();t('addRange',()=>{R.selectNodeContents(q);s.addRange(R);return s.getRangeAt(0)===R});t('live',()=>{R.setEnd(q.firstChild,3)});t('live back',()=>{s.collapse(T,1);return [R.startContainer===T,R.collapsed]});t('getRangeAt',()=>s.getRangeAt(0)===s.getRangeAt(0));t('getRangeAt 1',()=>s.getRangeAt(1));
+t('remove other',()=>s.removeRange(document.createRange()));t('remove',()=>{const r=s.getRangeAt(0);s.removeRange(r)});t('empty',()=>{s.collapse(T,1);s.empty()});
+t('contains',()=>{s.setBaseAndExtent(T,2,q.firstChild,1);return [s.containsNode(b),s.containsNode(p),s.containsNode(p,true),s.containsNode(T),s.containsNode(T,true),s.containsNode(q.firstChild),s.containsNode(document.body),s.containsNode(document.body,true),s.containsNode(document.createElement('p'))]});
+t('delete',()=>{s.deleteFromDocument();s.collapse(s.anchorNode,s.anchorOffset);return document.body.innerHTML.slice(0,60)});
+t('removed node',()=>{s.selectAllChildren(q);q.remove()});t('mutate',()=>{s.collapse(p,1);p.prepend('x');});
+t('range moved away',()=>{const r=s.getRangeAt(0);r.selectNodeContents(document.createElement('div'))});
+t('new range out',()=>{s.removeAllRanges();const r=document.createRange();r.selectNodeContents(document.createElement('div'));s.addRange(r)});
+t('invisible',()=>{const d=document.createElement('div');d.innerHTML='a<span style="display:none">b</span><br>c<p>d</p>';document.body.append(d);s.selectAllChildren(d);const r=String(s.getRangeAt(0));return JSON.stringify(r)});
+t('composed',()=>{const r=s.getComposedRanges();return [r.length,Object.prototype.toString.call(r[0])]});
+await new Promise(r=>setTimeout(r,50));log('events',n,ev);n=0;s.collapse(T,0);s.collapse(T,1);log('sync',n);await null;log('micro',n);await new Promise(r=>setTimeout(r,20));log('task',n);n=0;s.collapse(T,1);await new Promise(r=>setTimeout(r,20));log('same',n);
+n=0;const g=s.getRangeAt(0);g.setStart(T,0);await new Promise(r=>setTimeout(r,20));log('by range',n);
+log(Object.getOwnPropertyNames(Selection.prototype).filter(n=>n!=='modify').sort().join());log(new Document().getSelection());log(document.implementation.createHTMLDocument('').getSelection());
+for(const line of out)print(line.split(String.fromCharCode(10)).join("|"));
+})();
+</script>

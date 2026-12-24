@@ -42,8 +42,10 @@ pub mod headers;
 pub mod history;
 pub mod html_element;
 pub mod hyperlink;
+pub mod image;
 pub mod import_map;
-pub mod inner_text;
+mod indexed_db;
+mod inner_text;
 pub mod intersection;
 pub mod iterable;
 pub mod javascript;
@@ -65,6 +67,7 @@ pub mod performance;
 pub mod person;
 pub mod platform;
 pub mod plugins;
+pub mod range;
 pub mod reflect;
 pub mod refresh;
 pub mod rendering;
@@ -75,6 +78,7 @@ pub mod scan;
 pub mod script;
 pub mod search_params;
 pub mod select;
+pub mod selection;
 pub mod shadow;
 pub mod sheets;
 pub mod state;
@@ -83,6 +87,7 @@ pub mod streams;
 pub mod style;
 pub mod stylesheet;
 pub mod submission;
+mod subtle;
 pub mod svg;
 pub mod tables;
 pub mod target;
@@ -144,14 +149,25 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<streams::pipe::Pipe>(),
     Kind::of::<streams::iterate::Iter>(),
     Kind::of::<cookie::Cookies>(),
+    Kind::of::<indexed_db::records::Records>(),
+    Kind::of::<indexed_db::Factory>(),
+    Kind::of::<indexed_db::Database>(),
+    Kind::of::<indexed_db::ObjectStore>(),
+    Kind::of::<indexed_db::Index>(),
+    Kind::of::<indexed_db::Connection>(),
+    Kind::of::<indexed_db::Transaction>(),
+    Kind::of::<indexed_db::Request>(),
+    Kind::of::<indexed_db::Cursor>(),
+    Kind::of::<indexed_db::StoreHandle>(),
 ];
 
 /// The interfaces a page finds in alphabetical order, each with its algorithms: its own and those of the mixins it includes. An HTML
 /// element's needs none where all its attributes reflect.
 #[rustfmt::skip]
 const BUILT: &[(Home, &[&[Built]])] = &[
-    (Home::AbortController, &[abort::CONTROLLER]),
+        (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
+        (Home::AbstractRange, &[range::ABSTRACT]),
     (Home::Attr, &[attr::ATTR]),
         (Home::BarProp, &[browser::BAR]),
     (Home::BatteryManager, &[browser::BATTERY]),
@@ -189,6 +205,20 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CSSRuleList, &[stylesheet::RULE_LIST]),
     (Home::CSSScopeRule, &[]),
     (Home::CSSStartingStyleRule, &[]),
+    (Home::SubtleCrypto, &[subtle::MEMBERS]),
+    (Home::DOMStringList, &[indexed_db::members::STRINGS]),
+    (Home::IDBCursor, &[indexed_db::members::CURSOR]),
+    (Home::IDBCursorWithValue, &[indexed_db::members::CURSOR_VALUE]),
+    (Home::IDBDatabase, &[indexed_db::members::DATABASE]),
+    (Home::IDBFactory, &[indexed_db::members::FACTORY]),
+    (Home::IDBIndex, &[indexed_db::members::INDEX]),
+    (Home::IDBKeyRange, &[indexed_db::members::RANGE]),
+    (Home::IDBObjectStore, &[indexed_db::members::STORE]),
+    (Home::IDBOpenDBRequest, &[]),
+    (Home::IDBRecord, &[indexed_db::members::RECORD]),
+    (Home::IDBRequest, &[indexed_db::members::REQUEST]),
+    (Home::IDBTransaction, &[indexed_db::members::TRANSACTION]),
+    (Home::IDBVersionChangeEvent, &[event::NEW_ONE, indexed_db::members::VERSION_CHANGE]),
     (Home::CSSStyleDeclaration, &[style::MEMBERS]),
     (Home::CSSStyleRule, &[stylesheet::STYLE_RULE, stylesheet::GROUP]),
     (Home::CSSStyleSheet, &[stylesheet::CSS_STYLE_SHEET]),
@@ -202,7 +232,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         markup::DOCUMENT,
                         ambient::DOCUMENT,
                 browser::DOCUMENT,
-        html_element::DOCUMENT,
+                html_element::DOCUMENT,
+                range::DOCUMENT,
+        selection::DOCUMENT,
         focus::SCOPE,
         view::DOCUMENT,
         traversal::DOCUMENT,
@@ -264,7 +296,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
-    (Home::HTMLImageElement, &[script::IMAGE]),
+    (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLInputElement, &[forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),
@@ -310,7 +342,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Node, &[node::MEMBERS]),
     (Home::NodeFilter, &[]),
     (Home::NodeIterator, &[traversal::ITERATOR]),
-    (Home::NodeList, &[collection::NODE_LIST]),
+        (Home::NodeList, &[collection::NODE_LIST]),
+        (Home::NodeRange, &[range::NODES]),
     (Home::Performance, &[performance::PERFORMANCE, browser::PERFORMANCE]),
     (Home::PerformanceEntry, &[performance::ENTRY]),
     (Home::PerformanceMark, &[performance::MARK]),
@@ -327,6 +360,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
     (Home::PromiseRejectionEvent, &[event::NEW_ONE]),
     (Home::RadioNodeList, &[forms::RADIOS]),
+        (Home::Range, &[range::RANGE]),
     (Home::ReadableByteStreamController, &[streams::BYTE_CONTROLLER]),
     (Home::ReadableStream, &[streams::READABLE]),
     (Home::ReadableStreamBYOBReader, &[streams::BYOB_READER]),
@@ -338,10 +372,12 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ResizeObserverEntry, &[resize::ENTRY]),
     (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
+    (Home::Selection, &[selection::MEMBERS]),
     (Home::ShadowRoot, &[shadow::ROOT, focus::SCOPE, markup::INNER, stylesheet::SCOPE]),
         (Home::Screen, &[ambient::SCREEN, browser::SCREEN]),
     (Home::ScreenOrientation, &[browser::ORIENTATION]),
-    (Home::Storage, &[storage::MEMBERS]),
+        (Home::StaticRange, &[range::STATIC]),
+    (Home::Storage,  &[storage::MEMBERS]),
     (Home::StorageManager, &[browser::STORAGE]),
     (Home::StorageEvent, &[event::NEW_ONE, event::STORAGE]),
     (Home::StyleSheet, &[stylesheet::STYLE_SHEET]),
@@ -397,11 +433,13 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         fetch::WINDOW,
         tasks::TIMERS,
         crypto::WINDOW,
+        indexed_db::members::WINDOW,
         custom_elements::WINDOW,
         base64::WINDOW,
                 ambient::WINDOW,
         browser::WINDOW,
-        browser::BARS,
+                browser::BARS,
+        selection::WINDOW,
         channel::WINDOW,
         media::WINDOW,
         computed::WINDOW,

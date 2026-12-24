@@ -1,12 +1,11 @@
 //! ECMAScript §25.5 The JSON Object, with JSON.parse source text access. A text is read and written a piece at a time: what
 //! is open lies in rows of the world.
 
-use crate::assumed::Assumed;
 use crate::builtins::{ConstantOf, Native, now, steps, tag};
 use crate::convert::Unary;
 use crate::keys::{TEXTS, VISIBLE};
 use crate::machine::native::{A, B, C, OWN};
-use crate::machine::{self, Machine, Next, Step, flatten};
+use crate::machine::{self, Early, Machine, Next, Step, flatten};
 use crate::map::Map;
 use crate::need;
 use crate::number;
@@ -136,7 +135,6 @@ pub fn read(s: &mut Step<'_, '_>) -> Next {
         0 => {
             let v = s.at(A);
             if as_unknown(v).is_some() {
-                Assumed::Json.mark(s.mem, s.interpreter.path);
                 let example = unknown::example(s.mem, v);
                 s.set(OF, v);
                 s.set(A, example.expect("a text that was asked about"));
@@ -338,9 +336,9 @@ impl Reader<'_> {
 
     /// The place of the value that is read next, where an unknown holds the text, or a hole.
     ///
-    /// Residual: an object or an array of the text at hand is never taken to be absent or another value, and its keys and its length are the
-    /// example's where a page goes through them. The diff that asks that gives the container an unknown of its own; until then a
-    /// page shows no path that it takes without the object, and says that it assumed the members of a JSON text.
+    /// Residual: an object or an array of the text at hand is never taken to be absent or another value, and an object's keys are the
+    /// example's where a page goes through them. The diff that asks that gives the container an unknown of its own; until then a page
+    /// shows no path that it takes without the object, and says that it assumed the members of a JSON text.
     fn spot(&self, mem: &mut Mem) -> Value {
         let Some(of) = self.of else {
             return Value::HOLE;
@@ -377,7 +375,14 @@ impl Reader<'_> {
         let open = s.mem.get(self.open).cells;
         let last = open.len() - 4;
         let part = |i| open.get(s.mem, last + i).expect("four for each");
-        let (value, beside) = (part(0), part(2));
+        let (value, beside, spot) = (part(0), part(2), part(3));
+        if let Some(spot) = spot.as_handle::<{ tags::STATE }, Spot>()
+            && let Some(r) = value.as_object().filter(|r| s.mem.get(*r).is(Class::Array))
+        {
+            let of = array_elements(s.mem.get(r));
+            s.mem.edit(spot).length = s.mem.get(of).length;
+            s.mem.edit(of).spot = spot;
+        }
         let cut = open.cut(s.mem, last);
         s.mem.edit(self.open).cells = cut;
         self.finish(s, value, beside)
@@ -932,6 +937,12 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             if nothing {
                 units.extend("null".bytes().map(u16::from));
             }
+            let key = (!in_array && depth > 0).then(|| s.at(KEY));
+            let open_key = key.filter(|key| as_unknown(*key).is_some());
+            let quoted_key = match open_key {
+                Some(key) => need!(of_unknown(s, key)),
+                None => None,
+            };
             if depth > 0 {
                 let mut before = Vec::new();
                 if s.at(ANY) == Value::TRUE {
@@ -939,9 +950,15 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 }
                 s.set(ANY, Value::TRUE);
                 line(s, GAP, depth as usize, &mut before);
-                if !in_array {
-                    let key = Key::from_kept(s.at(KEY)).value(s.mem);
-                    quote(&text::units(store, s.mem, key), &mut before);
+                if let Some(key) = key {
+                    if let Some(quoted) = quoted_key {
+                        write(s, OUT, &before);
+                        need!(append(s, OUT, BEFORE, quoted));
+                        before.clear();
+                    } else {
+                        let key = Key::from_kept(key).value(s.mem);
+                        quote(&text::units(store, s.mem, key), &mut before);
+                    }
                     before.push(u16::from(b':'));
                     if s.at(GAP) != Value::UNDEFINED {
                         before.push(0x20);
@@ -952,11 +969,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             }
             write(s, OUT, &units);
             if let Some(piece) = piece {
-                let before = need!(so_far(s, OUT, BEFORE));
-                let before = need!(s.join(before, piece));
-                s.set(BEFORE, before);
-                let out = Flat::begin(s.mem);
-                s.set(OUT, Value::handle::<{ tags::STATE }, _>(out));
+                need!(append(s, OUT, BEFORE, piece));
             }
             if !opens {
                 return s.to(20);
@@ -1051,6 +1064,16 @@ fn so_far(s: &mut Step<'_, '_>, out: usize, before: usize) -> Result<Value, Next
         Value::HOLE => Ok(text),
         before => s.join(before, text),
     }
+}
+
+/// Adds a text that an unknown has part in behind what is written.
+fn append(s: &mut Step<'_, '_>, out: usize, before: usize, piece: Value) -> Early<()> {
+    let so_far = so_far(s, out, before)?;
+    let joined = s.join(so_far, piece)?;
+    s.set(before, joined);
+    let begun = Flat::begin(s.mem);
+    s.set(out, Value::handle::<{ tags::STATE }, _>(begun));
+    Ok(())
 }
 
 /// The texts whose quoted form is themselves between two quotes.

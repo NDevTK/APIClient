@@ -11,7 +11,7 @@ libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 # The AppContainer package name's hash (windows/appcontainer.rs).
-sha2.workspace = true
+sha.workspace = true
 windows-sys = { workspace = true, features = [
     "Wdk_Foundation",
     "Wdk_Storage_FileSystem",

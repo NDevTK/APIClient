@@ -6,7 +6,7 @@
 
 #![no_main]
 
-use apiclient_messages::{Bytes, Document, Request, Str, ToHost, ToRenderer, frame};
+use apiclient_messages::{Bytes, Document, Request, ToHost, ToRenderer, frame};
 use apiclient_renderer::{Broken, Conversation, Heard};
 use libfuzzer_sys::fuzz_target;
 
@@ -15,11 +15,12 @@ fn hear(stream: &[u8], cut: usize) -> (Vec<Heard>, Result<(), Broken>) {
     for number in [1, 2] {
         conversation.say(&ToRenderer::Commit {
             document: Document(number),
-            address: Str::new("http://a.test/").expect("short"),
-            name: Str::new("").expect("short"),
-            time: 0,
-            seed: 0,
             work: 1,
+        });
+        conversation.say(&ToRenderer::Opens {
+            document: Document(number),
+            bytes: Bytes::new(*b"").expect("short"),
+            last: true,
         });
         conversation.say(&ToRenderer::Body {
             document: Document(number),
@@ -52,6 +53,11 @@ fuzz_target!(|input: &[u8]| {
     for heard in &heard {
         let message = match heard {
             Heard::Said(message) => message,
+            Heard::Long(document, _) => {
+                assert!(matches!(document.0, 1 | 2), "{document:?} was not given");
+                again = None;
+                continue;
+            }
             Heard::Asked(asked) => {
                 assert!(asked.request > last, "a number came twice");
                 last = asked.request;
@@ -79,14 +85,18 @@ fuzz_target!(|input: &[u8]| {
             ToHost::Ask { .. } | ToHost::AskHeader { .. } | ToHost::AskBytes { .. } => {
                 panic!("a part of a request is heard alone")
             }
-            ToHost::Crashed { .. } => continue,
+            ToHost::Crashed { .. } | ToHost::AskFace { .. } | ToHost::AskFont { .. } => continue,
+            ToHost::Part { .. } => panic!("a part of what is longer is heard whole"),
+            ToHost::Gap { document, .. } | ToHost::Drawn { document, .. } => {
+                assert!(matches!(document.0, 1 | 2), "{document:?} was not given");
+                continue;
+            }
             ToHost::Resting { document, .. } => {
                 assert_eq!(*document, Document(1), "a document rests without its bytes");
                 assert!(!std::mem::replace(&mut rests, true), "one rests twice");
                 continue;
             }
-            ToHost::Gap { document, .. }
-            | ToHost::Threw { document, .. } => document,
+            ToHost::Threw { document, .. } => document,
         };
         assert!(matches!(document.0, 1 | 2), "{document:?} was not given");
         assert!(document.0 == 2 || !rests, "one that rests goes on");

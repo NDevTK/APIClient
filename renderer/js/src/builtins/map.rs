@@ -2,19 +2,23 @@
 //! added, so that an iterator finds its place whatever was deleted meanwhile.
 
 use crate::assumed::Assumed;
-use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, iterator, now, steps, tag};
+use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, iterator, now, quick, steps, tag};
 use crate::interpret::Interpreter;
 use crate::iterate::next_entry;
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
-use crate::machine::{self, Machine, Next, Step};
+use crate::machine::{self, Early, Machine, Next, Step};
 use crate::map::{self, Entry, Map};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, tag::STATE};
 use crate::operate;
 use crate::property::Key;
+use crate::reads::among;
 use crate::realm::Intrinsic::*;
+use crate::spot::Sort;
 use crate::store::{HIDDEN, Name};
 use crate::text;
+use crate::unknown::{self, Question, as_unknown};
+use renderer_content::code::Compare;
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{List, Mem, Ref, Value};
 
@@ -23,28 +27,49 @@ pub const NATIVES: &[Native] = &[
         .constructor(MapConstructor, MapPrototype),
     steps(MapConstructor, "groupBy", 2, 2, group_by),
     now(MapConstructor, "@@species", 0, |call| Ok(call.this)).getter(),
-    now(MapPrototype, "get", 1, |call| {
-        let found = find(call, Class::Map, "Map.prototype.get")?;
-        Ok(found.map_or(Value::UNDEFINED, |entry| entry.value))
-    }),
-    now(MapPrototype, "set", 2, |call| {
-        let value = call.argument(1);
-        add(call, Class::Map, "Map.prototype.set", value)
-    }),
-    now(MapPrototype, "getOrInsert", 2, |call| {
-        get_or_insert(call, Class::Map)
-    }),
+    quick(
+        MapPrototype,
+        "get",
+        1,
+        |call| quickly(call, Class::Map, Does::Get),
+        1,
+        |s| keyed(s, Class::Map, Does::Get),
+    ),
+    quick(
+        MapPrototype,
+        "set",
+        2,
+        |call| quickly(call, Class::Map, Does::Set),
+        1,
+        |s| keyed(s, Class::Map, Does::Set),
+    ),
+    quick(
+        MapPrototype,
+        "getOrInsert",
+        2,
+        |call| quickly(call, Class::Map, Does::GetOrInsert),
+        1,
+        |s| keyed(s, Class::Map, Does::GetOrInsert),
+    ),
     steps(MapPrototype, "getOrInsertComputed", 2, 1, |s| {
         get_or_insert_computed(s, Class::Map)
     }),
-    now(MapPrototype, "has", 1, |call| {
-        Ok(Value::boolean(
-            find(call, Class::Map, "Map.prototype.has")?.is_some(),
-        ))
-    }),
-    now(MapPrototype, "delete", 1, |call| {
-        remove(call, Class::Map, "Map.prototype.delete")
-    }),
+    quick(
+        MapPrototype,
+        "has",
+        1,
+        |call| quickly(call, Class::Map, Does::Has),
+        1,
+        |s| keyed(s, Class::Map, Does::Has),
+    ),
+    quick(
+        MapPrototype,
+        "delete",
+        1,
+        |call| quickly(call, Class::Map, Does::Delete),
+        1,
+        |s| keyed(s, Class::Map, Does::Delete),
+    ),
     now(MapPrototype, "clear", 0, |call| {
         clear(call, Class::Map, "Map.prototype.clear")
     }),
@@ -70,18 +95,30 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "Set", 0, 3, |s| construct(s, Class::Set))
         .constructor(SetConstructor, SetPrototype),
     now(SetConstructor, "@@species", 0, |call| Ok(call.this)).getter(),
-    now(SetPrototype, "has", 1, |call| {
-        Ok(Value::boolean(
-            find(call, Class::Set, "Set.prototype.has")?.is_some(),
-        ))
-    }),
-    now(SetPrototype, "add", 1, |call| {
-        let value = call.argument(0);
-        add(call, Class::Set, "Set.prototype.add", value)
-    }),
-    now(SetPrototype, "delete", 1, |call| {
-        remove(call, Class::Set, "Set.prototype.delete")
-    }),
+    quick(
+        SetPrototype,
+        "has",
+        1,
+        |call| quickly(call, Class::Set, Does::Has),
+        1,
+        |s| keyed(s, Class::Set, Does::Has),
+    ),
+    quick(
+        SetPrototype,
+        "add",
+        1,
+        |call| quickly(call, Class::Set, Does::Set),
+        1,
+        |s| keyed(s, Class::Set, Does::Set),
+    ),
+    quick(
+        SetPrototype,
+        "delete",
+        1,
+        |call| quickly(call, Class::Set, Does::Delete),
+        1,
+        |s| keyed(s, Class::Set, Does::Delete),
+    ),
     now(SetPrototype, "clear", 0, |call| {
         clear(call, Class::Set, "Set.prototype.clear")
     }),
@@ -103,48 +140,81 @@ pub const NATIVES: &[Native] = &[
     .is(SetIteratorNext),
     steps(Global, "WeakMap", 0, 3, |s| construct(s, Class::WeakMap))
         .constructor(WeakMapConstructor, WeakMapPrototype),
-    now(WeakMapPrototype, "delete", 1, |call| {
-        remove(call, Class::WeakMap, "WeakMap.prototype.delete")
-    }),
-    now(WeakMapPrototype, "get", 1, |call| {
-        let found = find(call, Class::WeakMap, "WeakMap.prototype.get")?;
-        Ok(found.map_or(Value::UNDEFINED, |entry| entry.value))
-    }),
-    now(WeakMapPrototype, "set", 2, |call| {
-        let value = call.argument(1);
-        add(call, Class::WeakMap, "WeakMap.prototype.set", value)
-    }),
-    now(WeakMapPrototype, "getOrInsert", 2, |call| {
-        get_or_insert(call, Class::WeakMap)
-    }),
+    quick(
+        WeakMapPrototype,
+        "delete",
+        1,
+        |call| quickly(call, Class::WeakMap, Does::Delete),
+        1,
+        |s| keyed(s, Class::WeakMap, Does::Delete),
+    ),
+    quick(
+        WeakMapPrototype,
+        "get",
+        1,
+        |call| quickly(call, Class::WeakMap, Does::Get),
+        1,
+        |s| keyed(s, Class::WeakMap, Does::Get),
+    ),
+    quick(
+        WeakMapPrototype,
+        "set",
+        2,
+        |call| quickly(call, Class::WeakMap, Does::Set),
+        1,
+        |s| keyed(s, Class::WeakMap, Does::Set),
+    ),
+    quick(
+        WeakMapPrototype,
+        "getOrInsert",
+        2,
+        |call| quickly(call, Class::WeakMap, Does::GetOrInsert),
+        1,
+        |s| keyed(s, Class::WeakMap, Does::GetOrInsert),
+    ),
     steps(WeakMapPrototype, "getOrInsertComputed", 2, 1, |s| {
         get_or_insert_computed(s, Class::WeakMap)
     }),
-    now(WeakMapPrototype, "has", 1, |call| {
-        Ok(Value::boolean(
-            find(call, Class::WeakMap, "WeakMap.prototype.has")?.is_some(),
-        ))
-    }),
+    quick(
+        WeakMapPrototype,
+        "has",
+        1,
+        |call| quickly(call, Class::WeakMap, Does::Has),
+        1,
+        |s| keyed(s, Class::WeakMap, Does::Has),
+    ),
     steps(Global, "WeakSet", 0, 3, |s| construct(s, Class::WeakSet))
         .constructor(WeakSetConstructor, WeakSetPrototype),
-    now(WeakSetPrototype, "delete", 1, |call| {
-        remove(call, Class::WeakSet, "WeakSet.prototype.delete")
-    }),
-    now(WeakSetPrototype, "has", 1, |call| {
-        Ok(Value::boolean(
-            find(call, Class::WeakSet, "WeakSet.prototype.has")?.is_some(),
-        ))
-    }),
-    now(WeakSetPrototype, "add", 1, |call| {
-        let value = call.argument(0);
-        add(call, Class::WeakSet, "WeakSet.prototype.add", value)
-    }),
+    quick(
+        WeakSetPrototype,
+        "delete",
+        1,
+        |call| quickly(call, Class::WeakSet, Does::Delete),
+        1,
+        |s| keyed(s, Class::WeakSet, Does::Delete),
+    ),
+    quick(
+        WeakSetPrototype,
+        "has",
+        1,
+        |call| quickly(call, Class::WeakSet, Does::Has),
+        1,
+        |s| keyed(s, Class::WeakSet, Does::Has),
+    ),
+    quick(
+        WeakSetPrototype,
+        "add",
+        1,
+        |call| quickly(call, Class::WeakSet, Does::Set),
+        1,
+        |s| keyed(s, Class::WeakSet, Does::Set),
+    ),
     // §26.1.1.1 WeakRef ( target ).
     now(Global, "WeakRef", 1, |call| {
         if !call.constructs() {
             return Err(call.type_error("Constructor WeakRef requires 'new'"));
         }
-        let target = call.known(call.argument(0))?;
+        let target = call.of_sort(call.argument(0))?;
         if !holds_weakly(call.interpreter, target) {
             return Err(call.type_error("WeakRef: target must be an object"));
         }
@@ -162,7 +232,7 @@ pub const NATIVES: &[Native] = &[
         if !call.constructs() {
             return Err(call.type_error("Constructor FinalizationRegistry requires 'new'"));
         }
-        let callback = call.known(call.argument(0))?;
+        let callback = call.of_sort(call.argument(0))?;
         if !operate::is_callable(call.mem, callback) {
             return Err(call.type_error("FinalizationRegistry: cleanup must be callable"));
         }
@@ -312,29 +382,230 @@ impl Interpreter<'_> {
     }
 }
 
-fn find(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Option<Entry>, Stop> {
-    let r = call.this_of(class, method)?;
-    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
-    let key = call.interpreter.table_key(call.mem, v);
-    Ok(Map::get(
+const WEAK_KEY: &str = "Invalid value used as weak map key";
+
+/// What a method does with the entry of a key.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Does {
+    /// §24.1.3.6 Map.prototype.get ( key ).
+    Get,
+    /// §24.1.3.7 Map.prototype.has ( key ).
+    Has,
+    /// §24.1.3.10 Map.prototype.set ( key, value ) and §24.2.4.1 Set.prototype.add ( value ).
+    Set,
+    /// §24.1.3.8 Map.prototype.getOrInsert ( key, value ).
+    GetOrInsert,
+    /// §24.1.3.3 Map.prototype.delete ( key ).
+    Delete,
+}
+
+/// The place of a key in a table, or where it has none the key that an addition takes.
+type Place = Result<u32, Value>;
+
+/// A method of a key that no unknown has part in.
+fn quickly(call: &mut Call<'_, '_>, class: Class, does: Does) -> Option<Value> {
+    let r = call
+        .this
+        .as_object()
+        .filter(|r| call.mem.get(*r).is(class))?;
+    let map = table(call.mem, r);
+    let v = unknown::known(call.mem, call.argument(0))?;
+    let (store, key) = (
         call.interpreter.store,
+        call.interpreter.table_key(call.mem, v),
+    );
+    let place = Map::find(store, call.mem, map, key).ok_or(key);
+    let is_strange =
+        matches!(class, Class::WeakMap | Class::WeakSet) && !holds_weakly(call.interpreter, v);
+    if place.is_err() && (is_strange || call.mem.get(map).has_unknown_key()) {
+        return None;
+    }
+    let (value, this) = (call.argument(1), call.this);
+    let is_set = matches!(class, Class::Set | Class::WeakSet);
+    let given = if does == Does::Set && is_set {
+        call.argument(0)
+    } else {
+        value
+    };
+    Some(done(
+        call.interpreter,
         call.mem,
-        table(call.mem, r),
-        key,
+        map,
+        place,
+        does,
+        given,
+        this,
     ))
 }
 
-const WEAK_KEY: &str = "Invalid value used as weak map key";
-
-/// §24.1.3.8 Map.prototype.getOrInsert ( key, value ) and §24.3.3.4 WeakMap.prototype.getOrInsert ( key, value ).
-fn get_or_insert(call: &mut Call<'_, '_>, class: Class) -> Result<Value, Stop> {
-    let name = format!("{class:?}.prototype.getOrInsert");
-    if let Some(entry) = find(call, class, &name)? {
-        return Ok(entry.value);
+/// The same of any key.
+fn keyed(s: &mut Step<'_, '_>, class: Class, does: Does) -> Next {
+    let r = s.at(THIS).as_object().filter(|r| s.mem.get(*r).is(class));
+    let Some(r) = r else {
+        let name = match does {
+            Does::Get => "get",
+            Does::Has => "has",
+            Does::Set if matches!(class, Class::Set | Class::WeakSet) => "add",
+            Does::Set => "set",
+            Does::GetOrInsert => "getOrInsert",
+            Does::Delete => "delete",
+        };
+        let v = s.show(s.at(THIS));
+        return s.type_error(&format!(
+            "Method {class:?}.prototype.{name} called on incompatible receiver {v}"
+        ));
+    };
+    if matches!(class, Class::WeakMap | Class::WeakSet) {
+        need!(s.take_sort(A, false, Assumed::MapKey));
+        if !holds_weakly(s.interpreter, s.at(A)) {
+            return match does {
+                Does::Get => Next::Return(Value::UNDEFINED),
+                Does::Has | Does::Delete => Next::Return(Value::FALSE),
+                Does::Set | Does::GetOrInsert if class == Class::WeakMap => s.type_error(WEAK_KEY),
+                Does::Set | Does::GetOrInsert => s.type_error("Invalid value used in weak set"),
+            };
+        }
     }
-    let value = call.argument(1);
-    add(call, class, &name, value)?;
-    Ok(value)
+    let map = table(s.mem, r);
+    let place = need!(place(s, map, A));
+    let given = s.at(
+        if does == Does::Set && matches!(class, Class::Set | Class::WeakSet) {
+            A
+        } else {
+            B
+        },
+    );
+    let this = s.at(THIS);
+    Next::Return(done(s.interpreter, s.mem, map, place, does, given, this))
+}
+
+fn done(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    map: Ref<Map>,
+    place: Place,
+    does: Does,
+    given: Value,
+    this: Value,
+) -> Value {
+    let store = interpreter.store;
+    match (does, place) {
+        (Does::Get, Err(_)) => Value::UNDEFINED,
+        (Does::Get | Does::GetOrInsert, Ok(place)) => {
+            Map::entry(mem, map, place).expect("just found").value
+        }
+        (Does::Has, place) => Value::boolean(place.is_ok()),
+        (Does::Delete, place) => {
+            if let Ok(place) = place {
+                Map::remove(store, mem, map, place);
+            }
+            Value::boolean(place.is_ok())
+        }
+        (Does::Set, Ok(place)) => {
+            let entry = Map::entry(mem, map, place).expect("just found");
+            // The value of a set's entry is its key as script first gave it.
+            if mem
+                .get(this.as_object().expect("a collection"))
+                .is(Class::Set)
+            {
+                return this;
+            }
+            Map::set(mem, map, place, given, entry.beside);
+            this
+        }
+        (Does::Set | Does::GetOrInsert, Err(key)) => {
+            let number = Map::number(mem, map);
+            // §24.5.1 CanonicalizeKeyedCollectionKey ( key ): no key is -0, and only a set's value is one.
+            let is_set = mem
+                .get(this.as_object().expect("a collection"))
+                .is(Class::Set);
+            let v = if is_set { map::key(given) } else { given };
+            Map::add(store, mem, map, key, v, number);
+            if does == Does::Set { this } else { given }
+        }
+    }
+}
+
+/// Where the value in a cell stands among the keys of a table. An unknown is asked of the path which of them it is, and where it is none
+/// it is a key of its own, of which each other one is asked whether it is that.
+pub(crate) fn place(s: &mut Step<'_, '_>, map: Ref<Map>, cell: usize) -> Early<Place> {
+    let v = s.at(cell);
+    let mut sort = Sort::of(s.mem, v);
+    if unknown::known(s.mem, v).is_none() {
+        sort = s.ask_sort(v)?;
+        match sort {
+            _ if unknown::known(s.mem, v).is_some() => {}
+            None => s.take_examples(&[cell], Assumed::MapKey)?,
+            Some(Sort::Boolean) => {
+                let is_true = s.ask_whether(Question::Truth(v))?;
+                s.set(cell, Value::boolean(is_true));
+            }
+            Some(Sort::Text | Sort::Number) => {}
+            Some(_) => s.set(
+                cell,
+                unknown::of_sort(s.mem, v).expect("a sort that is known"),
+            ),
+        }
+    }
+    let (store, v) = (s.interpreter.store, s.at(cell));
+    let at = unknown::known(s.mem, v);
+    let key = s.interpreter.table_key(s.mem, at.unwrap_or(v));
+    if let Some(place) = Map::find(store, s.mem, map, key) {
+        return Ok(Ok(place));
+    }
+    let is_other = !matches!(sort, Some(Sort::Text | Sort::Number));
+    if is_other || at.is_some() && !s.mem.get(map).has_unknown_key() {
+        return Ok(Err(key));
+    }
+    let (mut texts, mut numbers) = (Vec::new(), Vec::new());
+    let end = s.mem.get(map).end();
+    s.work.charge(u64::from(end));
+    for i in 0..end {
+        let Some(entry) = Map::entry(s.mem, map, i) else {
+            continue;
+        };
+        if as_unknown(entry.key).is_some() {
+            let same = Question::Compare(Compare::StrictEqual, v, entry.key);
+            if unknown::sort(s.mem, entry.key) == sort && s.ask_whether(same)? {
+                return Ok(Ok(i));
+            }
+        } else if at.is_none() && sort == Some(Sort::Text) && entry.key.as_name().is_some() {
+            texts.push(entry.key);
+        } else if at.is_none() && sort == Some(Sort::Number) {
+            numbers.extend(entry.key.as_number());
+        }
+    }
+    let known = match among(s, v, &texts)? {
+        Some(known) => Some(known),
+        None => among_numbers(s, v, numbers)?,
+    };
+    let known = known.map(|v| s.interpreter.table_key(s.mem, v));
+    let place = known.and_then(|key| Map::find(store, s.mem, map, key));
+    Ok(place.ok_or(known.unwrap_or(key)))
+}
+
+/// Which of the numbers an unknown one is on this path, or none of them.
+fn among_numbers(s: &mut Step<'_, '_>, v: Value, mut numbers: Vec<f64>) -> Early<Option<Value>> {
+    if numbers.iter().any(|number| number.is_nan()) {
+        // No comparison finds NaN.
+        Assumed::MapKey.mark(s.mem, s.interpreter.path);
+        numbers.retain(|number| !number.is_nan());
+    }
+    numbers.sort_by(f64::total_cmp);
+    let mut left = &numbers[..];
+    while left.len() > 1 {
+        let (low, high) = left.split_at(left.len() / 2);
+        let less = Question::Compare(Compare::Less, v, Value::number(high[0]));
+        left = if s.ask_whether(less)? { low } else { high };
+    }
+    if let [number] = left {
+        s.ask_whether(Question::Compare(
+            Compare::StrictEqual,
+            v,
+            Value::number(*number),
+        ))?;
+    }
+    Ok(unknown::known(s.mem, v))
 }
 
 /// §24.1.3.9 Map.prototype.getOrInsertComputed ( key, callback ) and §24.3.3.5 WeakMap.prototype.getOrInsertComputed ( key,
@@ -347,97 +618,41 @@ fn get_or_insert_computed(s: &mut Step<'_, '_>, class: Class) -> Next {
         let text = format!("Method {name} called on incompatible receiver {v}");
         return s.type_error(&text);
     };
-    need!(s.take_examples(&[A], Assumed::MapKey));
-    let mut key = s.at(A);
-    if key.as_number() == Some(0.0) {
-        key = Value::int(0);
+    if class == Class::WeakMap {
+        need!(s.take_sort(A, false, Assumed::MapKey));
     }
     let (store, map) = (s.interpreter.store, table(s.mem, r));
-    let of = s.interpreter.table_key(s.mem, key);
     match s.stage() {
         0 => {
             if !operate::is_callable(s.mem, s.at(B)) {
                 return s.type_error(&format!("{name} is not a function"));
             }
-            if class == Class::WeakMap && !holds_weakly(s.interpreter, key) {
+            if class == Class::WeakMap && !holds_weakly(s.interpreter, s.at(A)) {
                 return s.type_error(WEAK_KEY);
             }
-            if let Some(entry) = Map::get(store, s.mem, map, of) {
+            if let Ok(place) = need!(place(s, map, A)) {
+                let entry = Map::entry(s.mem, map, place).expect("just found");
                 return Next::Return(entry.value);
             }
+            let key = map::key(s.at(A));
             s.call(s.at(B), Value::UNDEFINED, &[key], OWN, 1)
         }
         _ => {
             // The function may have added the key itself.
             let value = s.at(OWN);
-            match Map::find(store, s.mem, map, of) {
-                Some(position) => {
+            match need!(place(s, map, A)) {
+                Ok(position) => {
                     let entry = Map::entry(s.mem, map, position).expect("just found");
                     Map::set(s.mem, map, position, value, entry.beside);
                 }
-                None => {
+                Err(key) => {
                     let number = Map::number(s.mem, map);
-                    Map::add(store, s.mem, map, of, value, number);
+                    Map::add(store, s.mem, map, key, value, number);
                 }
             }
             Next::Return(value)
         }
     }
-}
-
-fn add(call: &mut Call<'_, '_>, class: Class, method: &str, value: Value) -> Result<Value, Stop> {
-    let r = call.this_of(class, method)?;
-    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
-    let weak = matches!(class, Class::WeakMap | Class::WeakSet);
-    if weak && !holds_weakly(call.interpreter, v) {
-        return Err(call.type_error(if class == Class::WeakMap {
-            WEAK_KEY
-        } else {
-            "Invalid value used in weak set"
-        }));
-    }
-    let key = call.interpreter.table_key(call.mem, v);
-    let map = table(call.mem, r);
-    let store = call.interpreter.store;
-    // The key as script gave it is the value of a set's entry; that of a map's is a name or itself.
-    match Map::find(store, call.mem, map, key) {
-        Some(position) => {
-            if matches!(class, Class::Map | Class::WeakMap) {
-                let entry = Map::entry(call.mem, map, position).expect("just found");
-                Map::set(call.mem, map, position, value, entry.beside);
-            }
-        }
-        None => {
-            let number = Map::number(call.mem, map);
-            let zero = |v: Value| {
-                if v.as_number() == Some(0.0) {
-                    Value::int(0)
-                } else {
-                    v
-                }
-            };
-            let value = if matches!(class, Class::Set | Class::WeakSet) {
-                zero(value)
-            } else {
-                value
-            };
-            Map::add(store, call.mem, map, key, value, number);
-        }
-    }
-    Ok(call.this)
-}
-
-fn remove(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Value, Stop> {
-    let r = call.this_of(class, method)?;
-    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
-    let key = call.interpreter.table_key(call.mem, v);
-    let map = table(call.mem, r);
-    let store = call.interpreter.store;
-    let found = Map::find(store, call.mem, map, key);
-    if let Some(position) = found {
-        Map::remove(store, call.mem, map, position);
-    }
-    Ok(Value::boolean(found.is_some()))
 }
 
 fn clear(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Value, Stop> {
@@ -708,21 +923,22 @@ pub fn group(s: &mut Step<'_, '_>) -> Next {
         4 if as_property => s.convert(crate::convert::Unary::Key, KEY, 5),
         4 => s.to(5),
         5 => {
-            let v = s.at(KEY);
-            let key = if as_property {
-                s.key(KEY).kept()
-            } else {
-                s.interpreter.table_key(s.mem, v)
-            };
             let map = s.at(C).as_handle::<STATE, Map>().expect("the groups");
             let store = s.interpreter.store;
+            let place = if as_property {
+                let key = s.key(KEY).kept();
+                Map::find(store, s.mem, map, key).ok_or(key)
+            } else {
+                need!(place(s, map, KEY))
+            };
             let item = s.at(ITEM);
-            match Map::get(store, s.mem, map, key) {
-                Some(entry) => {
+            match place {
+                Ok(place) => {
+                    let entry = Map::entry(s.mem, map, place).expect("just found");
                     let group = entry.value.as_object().expect("a group is an array");
                     s.interpreter.push(s.mem, group, item);
                 }
-                None => {
+                Err(key) => {
                     let list = List::default().extend(s.mem, [item]);
                     let group = s.array(list);
                     let number = Map::number(s.mem, map);

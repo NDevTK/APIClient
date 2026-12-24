@@ -70,7 +70,13 @@ pub fn own_of(s: &mut Step<'_, '_>, of: Value, kept: Value, into: usize, then: i
         let of = crate::realm::Intrinsic::ReferenceErrorPrototype;
         return Next::Throw(s.interpreter.error(s.mem, of, &text));
     }
-    let own = s.interpreter.own_descriptor(s.mem, r, key);
+    if let Some(question) = s.interpreter.asks_name(s.mem, r, key) {
+        return Next::Ask(question);
+    }
+    let mut own = s.interpreter.own_descriptor(s.mem, r, key);
+    if own.is_none() && !need!(s.lacks(r, key)) {
+        own = s.interpreter.own_descriptor(s.mem, r, key);
+    }
     let own = own.map_or(Value::UNDEFINED, |own| descriptor_row(s.mem, &own));
     s.give(into, own, then)
 }

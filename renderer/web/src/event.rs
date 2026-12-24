@@ -25,6 +25,8 @@ pub mod flag {
     pub const TRUSTED: u16 = 1 << 8;
     /// Made by createEvent() and not given a type yet: the "initialized flag" turned round.
     pub const BARE: u16 = 1 << 9;
+    /// DOM §2.10 "legacyOutputDidListenersThrowFlag": a callback threw.
+    pub const THREW: u16 = 1 << 10;
 }
 
 /// The values of one item of an event's path: the invocation target, the shadow-adjusted target or null, the related target or a hole

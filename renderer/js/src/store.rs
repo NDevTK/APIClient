@@ -40,7 +40,7 @@ pub struct Shape {
     pub cells: u32,
     /// Keys in the chain.
     pub keys: u32,
-    /// The keys by name, made when one is first asked for in a long chain.
+    /// The keys by name, made when one is first asked for where the shape has an index.
     index: OnceLock<Numbered<Name, (u32, u8)>>,
 }
 
@@ -64,8 +64,18 @@ impl Default for Store {
     }
 }
 
-/// Keys up to which a chain is walked.
+/// Keys up to which a chain is walked to its beginning.
 const WALK: u32 = 8;
+/// Keys past which only each shape of so many more has an index, and the others walk to it: an object that is given thousands of names one
+/// by one would otherwise leave behind an index for each, as long as it was then.
+const SPARSE: u32 = 128;
+const APART: u32 = 32;
+
+impl Shape {
+    fn has_index(&self) -> bool {
+        self.keys > WALK && (self.keys <= SPARSE || self.keys.is_multiple_of(APART))
+    }
+}
 
 #[derive(Default)]
 struct Indexes {
@@ -207,15 +217,18 @@ impl Store {
 
     /// The cell and the attributes of the key `name`, if the shape has it.
     pub fn find(&self, id: ShapeId, name: Name) -> Option<(u32, u8)> {
-        let shape = self.shape(id);
-        if shape.keys <= WALK {
-            return self
-                .keys(id)
-                .find(|key| key.0 == name)
-                .map(|key| (key.1, key.2));
+        let mut at = id;
+        let mut shape = self.shape(at);
+        while !shape.has_index() {
+            let before = shape.before?;
+            if shape.name == name {
+                return Some((shape.cells - 1, shape.attributes));
+            }
+            at = before;
+            shape = self.shape(at);
         }
         let index = shape.index.get_or_init(|| {
-            self.keys(id)
+            self.keys(at)
                 .map(|(name, cell, attributes)| (name, (cell, attributes)))
                 .collect()
         });

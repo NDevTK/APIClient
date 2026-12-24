@@ -2,10 +2,10 @@
 //! area with the solver panel at its right. It is laid out in cells of one glyph each, and a part of it that the person can act on
 //! keeps what an act on it asks.
 //!
-//! Residual. Not covered: the page's own picture, which the renderer does not draw yet. The next diff that has its pixels gives
-//! them the page's area. Absence shows as an area that says so in words.
+//! The page itself is drawn over its area (page_view.rs), so that here are only the words for a page that there is none of.
 
 use crate::bitmap_font::{self, COLUMNS, ROWS};
+use crate::page_view::Place;
 use crate::panel_state::{
     PanelIntent, PanelState, ROW, Room, RowTone, RowView, Solver, Sort, TABS, Tab,
 };
@@ -136,6 +136,18 @@ impl Grid {
     /// The window pixel at which the panel's edge stands.
     fn edge(self) -> u32 {
         (self.panel as u32 * self.cell().0).saturating_sub(self.px)
+    }
+
+    /// The page's area of a window `width` by `height` pixels.
+    pub fn page(self, width: u32, height: u32, is_panel_open: bool) -> Place {
+        let top = (BAND as u32 * self.cell().1).min(height);
+        let right = if is_panel_open { self.edge() } else { width };
+        Place {
+            left: 0,
+            top,
+            width: right.min(width),
+            height: height - top,
+        }
     }
 
     fn whole(self) -> Area {
@@ -300,14 +312,9 @@ impl Screen {
         self.put(0, at.max(2) + 1, title, INK, None);
     }
 
-    /// Residual. Not covered: the page's picture (see above).
     fn page(&mut self, page: &Page) {
         let (title, said) = match page {
-            Page::None => return,
-            Page::Runs => (
-                "",
-                "This page runs here. The browser does not draw pages yet.".to_owned(),
-            ),
+            Page::None | Page::Runs => return,
             Page::Crashed => (
                 "This page stopped",
                 "The process that ran it ended. Reload to try again.".to_owned(),

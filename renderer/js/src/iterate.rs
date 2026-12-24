@@ -42,7 +42,8 @@ impl Interpreter<'_> {
             )
         } else {
             match v.as_object() {
-                Some(r) if mem.get(r).is(Class::Array) => (
+                // Whether one of a text from outside ends where it does is asked by the iterator.
+                Some(r) if mem.get(r).is(Class::Array) && !spot::is_open(mem, r) => (
                     r,
                     Intrinsic::ArrayValues,
                     Intrinsic::ArrayIteratorPrototype,
@@ -79,7 +80,7 @@ impl Interpreter<'_> {
             _ => match self.get(mem, r, Key::Index(at)) {
                 Got::Value(v) => Taken::Value(v, at + 1),
                 Got::Absent => Taken::Value(Value::UNDEFINED, at + 1),
-                Got::Getter(_) | Got::Proxy(_) => Taken::Read(at),
+                Got::Getter(_) | Got::Proxy(_) | Got::Ask(_) => Taken::Read(at),
             },
         }
     }
@@ -141,10 +142,8 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
     let is_async = s.at(B) == Value::TRUE;
     match s.stage() {
         0 => {
-            if let Some(asks) = spot::as_sort(s.interpreter.store, s.mem, s.at(A), Sort::List) {
-                return Next::Ask(asks);
-            }
-            need!(s.take_examples(&[A], Assumed::Iterated));
+            need!(s.take_for(A, Sort::List));
+            need!(s.take_sort(A, true, Assumed::Iterated));
             let from = s.at(A);
             if from == Value::UNDEFINED || from == Value::NULL {
                 let v = s.show(from);
@@ -238,7 +237,8 @@ pub fn append_all(s: &mut Step<'_, '_>) -> Next {
     let (array, from) = (s.object(A), s.at(B));
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[B], Assumed::Iterated));
+            need!(s.take_for(B, Sort::List));
+            need!(s.take_sort(B, true, Assumed::Iterated));
             let from = s.at(B);
             if s.interpreter.iterates_itself(s.mem, from) {
                 s.set_number(OWN, 0.0);
@@ -267,6 +267,7 @@ pub fn append_all(s: &mut Step<'_, '_>) -> Next {
                         s.work.charge(1);
                     }
                     Taken::Done => return Next::Return(Value::UNDEFINED),
+
                     Taken::Read(at) => {
                         s.set_number(OWN, f64::from(at + 1));
                         return s.get(from, Key::Index(at), NOW, 6);

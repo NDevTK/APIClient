@@ -16,8 +16,11 @@ use crate::proxy;
 use crate::realm::Intrinsic::{
     self, ObjectConstructor as OF, ObjectPrototype as PROTOTYPE, ObjectToText,
 };
+use crate::spot::{Sort, Spot};
 use crate::store::{ENUMERABLE, Name, PLAIN};
 use crate::text;
+use crate::unknown::{self, Question};
+use renderer_content::code::Compare;
 use renderer_heap::{List, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -37,7 +40,39 @@ pub const NATIVES: &[Native] = &[
     steps(OF, "groupBy", 2, 7, group_by),
     steps(OF, "hasOwn", 2, 1, has_own),
     now(OF, "is", 2, |call| {
-        let (a, b) = (call.known(call.argument(0))?, call.known(call.argument(1))?);
+        let (a, b) = (call.argument(0), call.argument(1));
+        let is_open = |v: Value| unknown::known(call.mem, v).is_none();
+        // §7.2.9 SameValue ( x, y ) is another question than === for 0 and NaN alone.
+        let is_plain = |v: Value| match unknown::sort(call.mem, v) {
+            Some(sort) => sort != Sort::Number,
+            None if is_open(v) => false,
+            None => true,
+        };
+        let differs = |v: Value| {
+            let number = unknown::known(call.mem, v).and_then(Value::as_number);
+            number.is_some_and(|v| v == 0.0 || v.is_nan())
+        };
+        if a == b {
+            return Ok(Value::TRUE);
+        }
+        if is_open(a) || is_open(b) {
+            let known = [a, b].into_iter().find(|v| !is_open(*v));
+            let is_same_question = match known {
+                Some(known) => !differs(known),
+                None => is_plain(a) || is_plain(b),
+            };
+            if !is_same_question {
+                Assumed::Compared.mark(call.mem, call.interpreter.path);
+            }
+            let same = Question::Compare(Compare::StrictEqual, a, b);
+            return Ok(unknown::answer(
+                call.interpreter.store,
+                call.mem,
+                same,
+                false,
+            ));
+        }
+        let (a, b) = (call.known(a)?, call.known(b)?);
         Ok(Value::boolean(operate::same_value(
             call.interpreter.store,
             call.mem,
@@ -194,7 +229,7 @@ pub fn assign_keys(s: &mut Step<'_, '_>) -> Next {
 fn create(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[A], Assumed::Prototype));
+            need!(s.take_sort(A, false, Assumed::Prototype));
             let above = s.at(A);
             if above.as_object().is_none() && above != Value::NULL {
                 let v = s.show(above);
@@ -293,7 +328,8 @@ pub fn define_all(s: &mut Step<'_, '_>) -> Next {
 fn define_property(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[A, B], Assumed::Defined));
+            need!(s.take_sort(A, false, Assumed::Defined));
+            need!(s.take_examples(&[B], Assumed::Defined));
             if s.at(A).as_object().is_none() {
                 return s.type_error("Object.defineProperty called on non-object");
             }
@@ -507,8 +543,11 @@ fn own_property(s: &mut Step<'_, '_>) -> Next {
         0 => {
             let r = need!(s.to_object(s.frame[A], "Object.getOwnPropertyDescriptor"));
             s.set(A, Value::object(r));
-            s.convert(Unary::Key, B, 1)
+            s.name_among(A, B, Machine::OwnNameIn, Assumed::In, 3)
+                .unwrap_or_else(|| s.convert(Unary::Key, B, 1))
         }
+        3 if s.at(B) == Value::HOLE => Next::Return(Value::UNDEFINED),
+        3 => s.to(1),
         1 => {
             let kept = s.key(B).kept();
             proxy::own_of(s, s.frame[A], kept, OWN, 2)
@@ -715,8 +754,11 @@ fn has_own(s: &mut Step<'_, '_>) -> Next {
         0 => {
             let r = need!(s.to_object(s.frame[A], "Object.hasOwn"));
             s.set(A, Value::object(r));
-            s.convert(Unary::Key, B, 1)
+            s.name_among(A, B, Machine::OwnNameIn, Assumed::In, 3)
+                .unwrap_or_else(|| s.convert(Unary::Key, B, 1))
         }
+        3 if s.at(B) == Value::HOLE => Next::Return(Value::FALSE),
+        3 => s.to(1),
         1 => {
             let kept = s.key(B).kept();
             proxy::own_of(s, s.frame[A], kept, OWN, 2)
@@ -736,15 +778,26 @@ fn has_own_quickly(call: &mut Call<'_, '_>) -> Option<Value> {
         return None;
     }
     let key = call.interpreter.key(call.mem, key);
-    Some(Value::boolean(
-        call.interpreter.own(call.mem, r, key).is_some(),
-    ))
+    if call.interpreter.asks_name(call.mem, r, key).is_some() {
+        return None;
+    }
+    let has = call.interpreter.own(call.mem, r, key).is_some();
+    (has || !Spot::may_have(call.mem, r, key)).then(|| Value::boolean(has))
 }
 
 /// §20.1.3.2 Object.prototype.hasOwnProperty ( V ).
 fn has_own_property(s: &mut Step<'_, '_>) -> Next {
+    const OF: usize = OWN;
     match s.stage() {
+        0 if unknown::known(s.mem, s.at(A)).is_none() => {
+            let r = need!(s.to_object(s.frame[THIS], "Object.prototype.hasOwnProperty"));
+            s.set(OF, Value::object(r));
+            s.name_among(OF, A, Machine::OwnNameIn, Assumed::In, 3)
+                .unwrap_or_else(|| s.convert(Unary::Key, A, 1))
+        }
         0 => s.convert(Unary::Key, A, 1),
+        3 if s.at(A) == Value::HOLE => Next::Return(Value::FALSE),
+        3 => s.to(1),
         1 => {
             let r = need!(s.to_object(s.frame[THIS], "Object.prototype.hasOwnProperty"));
             let kept = s.key(A).kept();
@@ -756,7 +809,7 @@ fn has_own_property(s: &mut Step<'_, '_>) -> Next {
 
 /// §20.1.3.4 Object.prototype.propertyIsEnumerable ( V ).
 fn is_enumerable(s: &mut Step<'_, '_>) -> Next {
-    if s.stage() < 2 {
+    if s.stage() != 2 {
         return has_own_property(s);
     }
     let own = s.at(OWN);

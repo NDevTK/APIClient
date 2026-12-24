@@ -99,6 +99,16 @@ fn a_throw_ends_its_own_script_alone() {
 }
 
 /// Half a script that is written is read on with the rest of the document.
+/// More names than an object finds by its shape.
+#[test]
+fn a_page_adds_thousands_of_globals() {
+    let page = "<script>for (var i = 0; i < 5000; i++) window['g' + i] = i;
+        print(g4999, Object.keys(window).filter(function (name) { return name.charAt(0) === 'g' && name.charAt(1) <= '9'; }).length);</script>
+        <script>var late = 1; function read() { return late + g1; } print(read(), delete g7, typeof g7, typeof g8, 'g7' in window);</script>";
+    let printed = ["4999 5000", "2 true undefined number false"];
+    assert_eq!(run(page, 1 << 20).0, printed);
+}
+
 #[test]
 fn a_write_ends_anywhere() {
     check(

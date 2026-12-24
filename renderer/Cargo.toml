@@ -26,9 +26,11 @@ renderer-js = { path = "js" }
 renderer-layout = { path = "layout" }
 renderer-locale = { path = "locale" }
 renderer-page = { path = "page" }
+renderer-paint = { path = "paint" }
 renderer-regexp = { path = "regexp" }
 renderer-string-domain = { path = "string_domain" }
 math = { path = "../math" }
+sha = { path = "../sha" }
 unicode = { path = "../unicode" }
 url = { path = "../url" }
 renderer-web = { path = "web" }

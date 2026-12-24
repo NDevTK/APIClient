@@ -7,6 +7,7 @@ use crate::blob;
 use crate::body;
 use crate::exchange;
 use crate::headers::{Guard, Headers};
+use crate::image;
 use crate::links;
 use crate::member::web;
 use crate::mime::Mime;
@@ -55,6 +56,8 @@ record! {
         joined: Ref<Request>,
         /// The link elements that hear of its answer.
         pub links: List<Value>,
+        /// The promises of decode() that an image keeps with its answer.
+        pub decodes: List<Value>,
         /// "Keepalive": 1 for one that goes on where the page ends.
         pub keepalive: u32,
         /// `How`, packed.
@@ -612,6 +615,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             // Its size is that of the element's box.
             let element = mem.get(r).element;
             Changes::note(mem, element);
+            image::answered(interpreter, mem, r);
             tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
         }
         Use::Style | Use::BlockingStyle => {

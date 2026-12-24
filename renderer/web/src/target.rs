@@ -7,6 +7,7 @@ use crate::event::{self, ITEM, Occurrence, flag as event_flag};
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
+use crate::indexed_db;
 use crate::member::{Built, NEW, does, steps, thread, web};
 use crate::module;
 use crate::platform;
@@ -326,7 +327,8 @@ fn parent(
 ) -> Ref<Object> {
     let (of, event) = (mem.get(at), mem.get(event));
     if !of.is_node() {
-        return Ref::NONE;
+        let home = platform::interface_of(interpreter.store, mem, at);
+        return home.map_or(Ref::NONE, |home| indexed_db::parent(mem, at, home));
     }
     if of.is_a(Kind::Document) {
         let goes = event.kind != Value::name(interpreter.store.name("load").0)
@@ -616,7 +618,9 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
         FOUND => {
             let callee = s.at(GOT);
             if !operate::is_callable(s.mem, callee) {
+                // Web IDL §3.12 "call a user object's operation" throws. Chrome 159 keeps that in mind and reports nothing.
                 s.catch_no_more();
+                s.mem.edit(event).flags |= event_flag::THREW;
                 return s.to(if flags & OUTSIDE != 0 {
                     REPORTED
                 } else {
@@ -647,6 +651,7 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
         }
         THREW => {
             let thrown = s.caught();
+            s.mem.edit(event).flags |= event_flag::THREW;
             s.run(web(store).report, [thrown], GOT, REPORTED)
         }
         ACTIVATED => s.return_boolean(true),
@@ -856,6 +861,7 @@ pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
                         tasks::queue(s.interpreter, s.mem, rejections, given);
                     }
                 }
+                indexed_db::cleanup(s.interpreter, s.mem);
                 Next::Return(Value::UNDEFINED)
             }
         },

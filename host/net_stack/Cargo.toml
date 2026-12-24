@@ -47,6 +47,8 @@ public_suffix = { path = "../modules/public_suffix" }
 # Addresses and their hosts, read as the zone reads them, and NFC (HttpAuthHandlerBasic's realm).
 url.workspace = true
 unicode.workspace = true
+# The constants and the portable compressions of crypto/fipsmodule/sha, which the renderer takes too.
+sha.workspace = true
 # The errno names MapSystemError's table reads (base/net_errors_posix.rs); on Linux MessagePumpEpoll's epoll(7)
 # and eventfd(2) calls, and on macOS MessagePumpKqueue's kevent64 and mach_task_self (base/message_loop): the
 # OS's own interface.

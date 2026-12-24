@@ -7,14 +7,16 @@
 //!   cd renderer_process && cargo test
 
 use apiclient_messages::fonts::{File, Font, Question};
+use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile};
 use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Step};
-use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Target};
+use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Size, Target, Window};
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, On, Reader, Redirect,
     Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
+use apiclient_sandbox::region::Region;
 use apiclient_sandbox::{
     Channel, END_GRACE, Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel,
     lockdown,
@@ -82,6 +84,28 @@ impl Heard {
             }
         }
         self.waiting.remove(0)
+    }
+
+    /// Whether it asks for a font. This machine has one.
+    fn gives_font(&mut self, event: &Event) -> bool {
+        match event {
+            Event::Said(ToHost::AskFace { ask, question }) => {
+                let look = match question {
+                    Question::Family { look, .. } | Question::Generic { look, .. } => *look,
+                    _ => panic!("of a text that the font has, a renderer asked for {question:?}"),
+                };
+                let (file, instance) = (File(1), 0);
+                let font = Some(Font {
+                    file,
+                    instance,
+                    look,
+                });
+                self.renderer.say(&ToRenderer::Face { ask: *ask, font });
+            }
+            Event::Said(ToHost::AskFont { file }) => self.renderer.font(*file, AHEM),
+            _ => return false,
+        }
+        true
     }
 
     fn commit(&mut self, number: u32, address: &str, name: &str, bytes: &[u8]) {
@@ -176,22 +200,10 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Finding { finding } => said.findings.push(finding),
                 Long::Sighting { .. } => {}
             },
-            // This machine has one font.
-            Event::Said(ToHost::AskFace { ask, question }) => {
-                let look = match question {
-                    Question::Family { look, .. } | Question::Generic { look, .. } => look,
-                    _ => panic!("of a text that the font has, a renderer asked for {question:?}"),
-                };
-                let (file, instance) = (File(1), 0);
-                let font = Some(Font {
-                    file,
-                    instance,
-                    look,
-                });
-                heard.renderer.say(&ToRenderer::Face { ask, font });
-            }
-            Event::Said(ToHost::AskFont { file }) => heard.renderer.font(file, AHEM),
+            event if heard.gives_font(&event) => {}
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
+            // a_page_is_drawn_where_it_is_wanted has the pictures. A page that rests is still painted, and its picture lacks something.
+            Event::Said(ToHost::Drawn { .. } | ToHost::Gap { .. }) => {}
             event => panic!("document {number} is solved, and there came {event:?}"),
         }
     }
@@ -351,6 +363,7 @@ fn two_documents_are_solved_beside_each_other() {
     let (mut found, mut resting) = (Vec::new(), BTreeSet::new());
     while resting.len() < 2 {
         match heard.next() {
+            Event::Said(ToHost::Drawn { .. }) => {}
             Event::Long(document, long) => {
                 if matches!(*long, Long::Finding { .. }) {
                     found.push(document.0);
@@ -359,6 +372,7 @@ fn two_documents_are_solved_beside_each_other() {
             Event::Said(ToHost::Resting { document, .. }) => {
                 resting.insert(document.0);
             }
+            event if heard.gives_font(&event) => {}
             event => panic!("{event:?}"),
         }
     }
@@ -560,7 +574,8 @@ fn a_visit_finds_what_another_left() {
         if (name === 'other') { document.cookie = 'other=1'; location = '/other'; }
         setTimeout(() => { document.title = 'late'; history.go(-3); location.href = '/next'; }, 2000);</script>";
     const SECOND: &str = "<title></title><a href=/to target=there></a><script>
-        document.title = [document.referrer, document.cookie, localStorage.a, sessionStorage.b, history.state.n, history.length];
+        document.title = [document.referrer, document.cookie, localStorage.a, sessionStorage.b, history.state.n, history.length,
+            innerWidth, outerHeight, screen.width, matchMedia('(width: 700px)').matches];
         document.links[0].click(); location.reload();</script>";
     let text = |of: &str| Str::new(of).expect("short");
     let title = |of: &str| Did::Title { title: text(of) };
@@ -634,7 +649,13 @@ fn a_visit_finds_what_another_left() {
         key: text(key),
         value: text(value),
     };
+    let size = |width, height| Size { width, height };
     let found = Opens {
+        window: Window {
+            page: size(700, 500),
+            whole: size(710, 600),
+            screen: size(1600, 900),
+        },
         referrer: text("https://b.test/"),
         cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),
         local: List::new(vec![item("a", "l")]).expect("short"),
@@ -648,7 +669,7 @@ fn a_visit_finds_what_another_left() {
         .renderer
         .open(Document(2), WORK, &found, SECOND.as_bytes());
     let second = solve(&mut heard, 2);
-    let title = title("https://b.test/,c=1,l,s,8,3");
+    let title = title("https://b.test/,c=1,l,s,8,3,700,600,1600,true");
     let did: Vec<_> = second.did.into_iter().map(|(_, did)| did).collect();
     assert!(
         did.contains(&title) && did.contains(&Did::Reloads),
@@ -667,7 +688,7 @@ fn a_visit_finds_what_another_left() {
 }
 
 /// What breaks the conversation, by how the stand-in does it. `None` where it speaks as it may: the control.
-fn breaks() -> [(&'static str, Option<IsExpected>); 14] {
+fn breaks() -> [(&'static str, Option<IsExpected>); 17] {
     let bytes = |broken: &Broken| matches!(broken, Broken::Bytes(_));
     [
         ("honest", None),
@@ -684,6 +705,9 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 14] {
         ("again", Some(|b| *b == Broken::Request(Request(1)))),
         ("beyond", Some(|b| *b == Broken::Request(Request(2)))),
         ("half", Some(|b| *b == Broken::Cut)),
+        ("jump", Some(|b| *b == Broken::Frame(2))),
+        ("place", Some(|b| *b == Broken::Frame(1))),
+        ("ahead", Some(|b| *b == Broken::Frame(3))),
     ]
 }
 
@@ -758,6 +782,28 @@ fn stand_in(mode: &str) -> ! {
             bytes: Bytes::new(*b"abc").expect("short"),
         })
     };
+    let drawn = |number, place| {
+        let tile = Tile {
+            place,
+            column: 0,
+            row: 0,
+        };
+        let document = Document(1);
+        let frame_of = Frame {
+            number,
+            at: 0,
+            width: 1,
+            height: 1,
+            left: 0,
+            top: 0,
+            ground: 0,
+            tiles: List::new(vec![tile]).expect("short"),
+        };
+        frame(&ToHost::Drawn {
+            document,
+            frame: frame_of,
+        })
+    };
     let changed = |mut bytes: Vec<u8>, at: usize, byte: u8| {
         bytes[at] = byte;
         bytes
@@ -813,6 +859,9 @@ fn stand_in(mode: &str) -> ! {
         ]
         .concat(),
         "half" => [ask(1, 0, Some(6)), bytes_of(1)].concat(),
+        "jump" => drawn(2, 0),
+        "place" => drawn(1, TILES as u32),
+        "ahead" => [drawn(1, 0), drawn(2, 0), drawn(3, 0)].concat(),
         mode => panic!("no stand-in is {mode}"),
     };
     channel.write_all(&said).expect("the zone's channel writes");
@@ -826,6 +875,61 @@ fn stand_in(mode: &str) -> ! {
             Ok(_) => {}
         }
     }
+}
+
+/// The next picture of the page, with its pixel at each of these places, or none where no tile of it is there.
+fn drawn(heard: &mut Heard, places: &[[u32; 2]]) -> (Frame, Vec<Option<[u8; 3]>>) {
+    let frame = loop {
+        if let Event::Said(ToHost::Drawn { frame, .. }) = heard.next() {
+            break frame;
+        }
+    };
+    let pixel = |[x, y]: &[u32; 2]| {
+        let is_there = |tile: &&Tile| [tile.column, tile.row] == [x / TILE, y / TILE];
+        let tile = frame.tiles.iter().find(is_there)?;
+        let at = tile.place * TILE * TILE + y % TILE * TILE + x % TILE;
+        let mut pixel = [[0; 4]];
+        heard.renderer.memory().read(at as usize * 4, &mut pixel);
+        let [[r, g, b, _]] = pixel;
+        Some([r, g, b])
+    };
+    let pixels = places.iter().map(pixel).collect();
+    (frame, pixels)
+}
+
+/// The renderer draws the part of a page that the window shows, and another part or another state of it as soon as there is one, while
+/// it has no more than two pictures that were not shown.
+fn a_page_is_drawn_where_it_is_wanted() {
+    const PAGE: &[u8] = b"<!doctype html><style>body { margin: 0; background: #08f } div { height: 3000px }</style><div></div>
+        <p id=p style='margin: 0; height: 200px; background: #f80'><script>setTimeout(() => p.style.background = '#0a0', 5000)</script>";
+    const BLUE: Option<[u8; 3]> = Some([0, 136, 255]);
+    const GREEN: Option<[u8; 3]> = Some([0, 170, 0]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let shown = |frame, top, bottom| ToRenderer::Shown {
+        document: Document(1),
+        frame,
+        wants: Part {
+            left: 0,
+            top,
+            right: 1280,
+            bottom,
+        },
+    };
+    heard.commit(1, "http://a.test/", "", PAGE);
+    heard.renderer.say(&shown(0, 0, 720));
+    let places = [[10, 10], [1264, 700], [10, 3100]];
+    let (frame, pixels) = drawn(&mut heard, &places);
+    // Beside the scroll bar.
+    assert_eq!([frame.number, frame.width, frame.height], [1, 1265, 3200]);
+    assert_eq!(pixels, [BLUE, BLUE, None]);
+    // The second is of another moment, and nothing comes behind it before one is shown.
+    let (frame, pixels) = drawn(&mut heard, &places);
+    assert_eq!((frame.number, pixels), (2, vec![BLUE, BLUE, None]));
+    assert!(frame.at >= 5000, "{}", frame.at);
+    heard.renderer.say(&shown(2, 2700, 3200));
+    let (frame, pixels) = drawn(&mut heard, &places);
+    assert_eq!((frame.number, pixels), (3, vec![BLUE, BLUE, GREEN]));
+    heard.end();
 }
 
 fn a_renderer_that_breaks_the_conversation_is_ended() {
@@ -964,6 +1068,7 @@ fn a_crash_is_stated() {
         env: &[],
         read: &[],
         channel: theirs,
+        region: Some(&Region::new(MEMORY)),
         priority: Priority::UserBlocking,
     });
     let pump = Pump::new();
@@ -1014,6 +1119,7 @@ fn main() {
     each_destination_crosses();
     a_size_waits_for_its_font();
     a_visit_finds_what_another_left();
+    a_page_is_drawn_where_it_is_wanted();
     a_renderer_that_breaks_the_conversation_is_ended();
     no_renderer_fills_or_holds_the_zone();
     a_crash_is_stated();

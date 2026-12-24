@@ -1,10 +1,11 @@
 //! Where a value stands in a JSON text that an unknown holds. Another text has another value there, or one where this has none: a
 //! member that the text at hand lacks is an unknown too, whose example is undefined.
 
-use crate::object::{Class, Object, tag};
+use crate::interpret::Interpreter;
+use crate::object::{Class, Object, ObjectValue, tag};
 use crate::operate::{self, Kind};
-use crate::property::Key;
-use crate::store::{Name, Store};
+use crate::property::{Key, array_elements};
+use crate::store::{Name, PLAIN, Store};
 use crate::text;
 use crate::unknown::{self, Question, Unknown, as_unknown};
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -13,7 +14,8 @@ record! {
     /// A place: the whole text's, or that of a member of the one above.
     pub struct Spot = 34 {
         gap: u16,
-        gap2: u32,
+        /// How many elements an array there has.
+        pub length: u32,
         /// The key of the member, or of the whole the unknown that holds the text.
         pub key: Value,
         pub above: Ref<Spot>,
@@ -63,6 +65,11 @@ impl Sort {
         }
     }
 
+    /// That of a value which is no unknown, or none for a symbol, a BigInt and a function.
+    pub fn of(mem: &Mem, v: Value) -> Option<Sort> {
+        SORTS.into_iter().find(|sort| sort.is_of(mem, v))
+    }
+
     /// The one that `typeof` has this word for, of those that JSON has.
     pub fn of_word(word: Name) -> Option<Sort> {
         Some(match word {
@@ -72,6 +79,29 @@ impl Sort {
             Name::UNDEFINED => Sort::Nothing,
             Name::OBJECT => Sort::Object,
             _ => return None,
+        })
+    }
+
+    /// The least value of the sort, where a path has none at hand, or none for those of objects.
+    pub fn least(self) -> Option<Value> {
+        Some(match self {
+            Sort::Text => Value::name(Name::EMPTY.0),
+            Sort::Number => Value::int(0),
+            Sort::Boolean => Value::TRUE,
+            Sort::Nothing => Value::UNDEFINED,
+            Sort::Object => Value::NULL,
+            Sort::List | Sort::Members => return None,
+        })
+    }
+
+    /// What `typeof` says of each value of a primitive sort.
+    pub fn word(self) -> Option<Name> {
+        Some(match self {
+            Sort::Text => Name::STRING,
+            Sort::Number => Name::NUMBER,
+            Sort::Boolean => Name::BOOLEAN,
+            Sort::Nothing => Name::UNDEFINED,
+            Sort::Object | Sort::List | Sort::Members => return None,
         })
     }
 
@@ -112,6 +142,7 @@ impl Spot {
             let key = match Key::from_kept(key) {
                 Key::Name(name) => store.text(name).to_string(),
                 Key::Index(index) => index.to_string(),
+                Key::Open(_) => unreachable!("no member of a text has an unknown name"),
             };
             pointer.push('/');
             pointer += &key.replace('~', "~0").replace('/', "~1");
@@ -119,16 +150,34 @@ impl Spot {
         (at.key, pointer)
     }
 
-    /// The member that an object of the text lacks: undefined there, and the same unknown at each read.
-    pub fn lacks(mem: &mut Mem, object: Ref<Object>, key: Key) -> Option<Value> {
+    pub fn may_have(mem: &Mem, object: Ref<Object>, key: Key) -> bool {
+        Spot::with(mem, object, key).is_some()
+    }
+
+    /// The place of an object or an array that may have a member of this key in another text.
+    fn with(mem: &Mem, object: Ref<Object>, key: Key) -> Option<Ref<Spot>> {
         let of = mem.get(object);
-        if !of.is(Class::Json) || matches!(key, Key::Name(name) if name.is_symbol()) {
-            return None;
+        match (of.class(), key) {
+            (Class::Json, Key::Name(name)) if name.is_symbol() => None,
+            (_, Key::Open(_)) => None,
+            (Class::Json, _) => {
+                let r = of.own_cell(0).as_handle::<{ tag::STATE }, Spot>();
+                Some(r.expect("an object of JSON has its place"))
+            }
+            (Class::Array, Key::Index(index)) => {
+                let spot = mem.get(array_elements(of)).spot.some();
+                spot.filter(|spot| index >= mem.get(*spot).length)
+            }
+            _ => None,
         }
-        let r = of.own_cell(0).as_handle::<{ tag::STATE }, Spot>();
-        let r = r.expect("an object of JSON has its place");
+    }
+
+    /// The member that an object or an array of the text lacks: undefined there, and the same unknown at each read.
+    pub fn lacks(mem: &mut Mem, object: Ref<Object>, key: Key) -> Option<Value> {
+        let r = Spot::with(mem, object, key)?;
         let (lacks, key) = (mem.get(r).lacks, key.kept());
-        let mut known = (0..lacks.len()).step_by(2);
+        // The last word on a key is what stands.
+        let mut known = (0..lacks.len()).step_by(2).rev();
         if let Some(at) = known.find(|at| lacks.get(mem, *at) == Some(key)) {
             return lacks.get(mem, at + 1);
         }
@@ -138,6 +187,86 @@ impl Spot {
         mem.edit(r).lacks = lacks;
         Some(v)
     }
+}
+
+impl Spot {
+    /// The page deletes a member: the object lacks it whatever the text is.
+    pub fn forget(mem: &mut Mem, object: Ref<Object>, key: Key) {
+        if mem.get(object).is(Class::Json)
+            && let Some(r) = Spot::with(mem, object, key)
+        {
+            let lacks = mem
+                .get(r)
+                .lacks
+                .push(mem, key.kept())
+                .push(mem, Value::UNDEFINED);
+            mem.edit(r).lacks = lacks;
+        }
+    }
+}
+
+/// Whether an object of the text has no member of this key in any text that the path stands for, which it is asked where nothing says it.
+/// One that it has after all is a property of the object from now on.
+pub fn has_none(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    object: Ref<Object>,
+    key: Key,
+) -> Result<bool, Question> {
+    let Some(member) = Spot::lacks(mem, object, key) else {
+        return Ok(true);
+    };
+    let is_none = Question::Is(member, Sort::Nothing);
+    let is_none = unknown::fixed(interpreter.store, mem, is_none).ok_or(is_none)?;
+    if !is_none {
+        interpreter.define_own(mem, object, key, member, PLAIN);
+    }
+    Ok(is_none)
+}
+
+/// The empty object or array that a path goes on with which was given that a value there is one: each member of it is a question of its own.
+pub fn container(interpreter: &Interpreter<'_>, mem: &mut Mem, v: Value, sort: Sort) -> Value {
+    let (r, spot) = (as_unknown(v), of(mem, v));
+    let (r, spot) = (r.expect("an open value"), spot.expect("in JSON"));
+    let made = if sort == Sort::List {
+        let list = interpreter.array(mem, List::default());
+        let elements = array_elements(mem.get(list.as_object().expect("an array")));
+        mem.edit(elements).spot = spot;
+        list
+    } else {
+        let above = mem.get(interpreter.realm).object_prototype;
+        let place = Value::handle::<{ tag::STATE }, _>(spot);
+        Value::object(interpreter.object_of(mem, Class::Json, above, &[place]))
+    };
+    mem.edit(r).settled = made;
+    made
+}
+
+/// Whether an object is an array of a text of which nobody asked yet whether it ends where it does.
+pub fn is_open(mem: &Mem, r: Ref<Object>) -> bool {
+    let of = mem.get(r);
+    of.is(Class::Array) && !mem.get(array_elements(of)).spot.is_none()
+}
+
+/// Has the path say that an array of the text ends where it does, or how many more elements it has: each is a member that the text lacks.
+/// Whoever reads the length of an array or comes to its end asks it once.
+pub fn end_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    object: Ref<Object>,
+) -> Result<(), Question> {
+    let elements = array_elements(mem.get(object));
+    while let Some(spot) = mem.get(elements).spot.some() {
+        let length = mem.get(spot).length;
+        // A page that added elements of its own did so behind the end, as it stood there.
+        let is_as_read = mem.get(elements).length == length;
+        if !is_as_read || has_none(interpreter, mem, object, Key::Index(length))? {
+            mem.edit(elements).spot = Ref::default();
+        } else {
+            mem.edit(spot).length = length + 1;
+        }
+    }
+    Ok(())
 }
 
 /// The value `v` that stands there, as an unknown.

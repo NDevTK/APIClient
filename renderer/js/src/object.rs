@@ -1,6 +1,7 @@
 //! The records of JavaScript values.
 
 use crate::map::Map;
+use crate::spot::Spot;
 use crate::store::{DICTIONARY, ShapeId, Store};
 use renderer_heap::{List, Mem, Ref, Value, record};
 
@@ -57,15 +58,17 @@ record! {
     /// apart or have attributes of their own a map.
     pub struct Elements = 26 {
         /// The attributes a value of the list has not any more since the object was sealed or frozen.
-        pub lost: u16,
+        pub lost: u8,
+        /// Whether an array's "length" can be written no more.
+        pub fixed_length: u8,
         /// ECMAScript §10.4.2 Array Exotic Objects: "length", which is at least that of the list.
         pub length: u32,
         pub list: List,
         /// Of index to value, with the attributes beside it.
         pub sparse: Ref<Map>,
-        /// Whether an array's "length" can be written no more.
-        pub fixed_length: u32,
-        pub gap: u32,
+        /// The place of an array that was read from a JSON text of an unknown, while nobody asked whether it ends where it does: see
+        /// `spot::end_of`.
+        pub spot: Ref<Spot>,
     }
 }
 

@@ -225,6 +225,22 @@ fn fragment(
     s.run(web(store).parse, given, into, 1)
 }
 
+/// HTML §8.5.7 createContextualFragment(), the steps before its scripts: what the text given makes in the context of an element, or of a body
+/// where there is none, for the document of `r`.
+pub fn contextual(
+    s: &mut Step<'_, '_>,
+    element: Option<Ref<Node>>,
+    r: Ref<Node>,
+    into: usize,
+) -> Next {
+    let element = element.filter(|r| s.mem.get(*r).name() != QName::html(Name::HTML));
+    let context = element.unwrap_or_else(|| {
+        let (document, name) = (s.mem.get(r).owner(), QName::html(Name::BODY));
+        node::element(s.interpreter.store, s.mem, document, name, Ref::NONE, 0)
+    });
+    fragment(s, "createContextualFragment", [context, r], 0, into, false)
+}
+
 /// The body element that stands for a context that markup cannot have.
 fn body(s: &mut Step<'_, '_>) -> Ref<Node> {
     let document = s.mem.get(s.object(B)).owner();

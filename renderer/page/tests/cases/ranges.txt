@@ -1,0 +1,86 @@
+# Google Chrome for Testing 159.0.8154.112
+new: [#document,0 #document,0 c] [#document,0 #document,0 c][object Range]
+set: ["hello ",2 "deep",2] p"llo bold de"
+set end before: ["hello ",1 "hello ",1 c] 
+set start behind: [#u,1 #u,1 c] 
+beside: [#p,1 #u,2] "bold deep tail endonetwo"
+beside 2: [#u,1 #u,2] 
+select: [#u,1 #u,2] 
+contents: ["hello ",0 "hello ",6] 
+contents 2: [#u,0 #u,3] 
+bad offset threw IndexSizeError: Failed to execute 'setStart' on 'Range': The offset 99 is larger than the node's length (6). [#document,0 #document,0 c]
+bad child threw IndexSizeError: Failed to execute 'setStart' on 'Range': There is no child at offset 4. [#document,0 #document,0 c]
+doctype threw InvalidNodeTypeError: Failed to execute 'setStart' on 'Range': The node provided is of type 'html'. [#document,0 #document,0 c]
+no parent threw InvalidNodeTypeError: Failed to execute 'selectNode' on 'Range': the given Node has no parent. [#document,0 #document,0 c]
+no parent 2 threw InvalidNodeTypeError: Failed to execute 'setStartBefore' on 'Range': the given Node has no parent. [#document,0 #document,0 c]
+contents doctype threw InvalidNodeTypeError: Failed to execute 'selectNodeContents' on 'Range': The node provided is of type 'html'. [#document,0 #document,0 c]
+other tree: ["q",1 "q",1 c] true
+compare: [#u,0 #u,1] -1,0,-1,-1 1,1,1,0
+compare bad threw NotSupportedError: Failed to execute 'compareBoundaryPoints' on 'Range': The comparison method provided must be one of 'START_TO_START', 'START_TO_END', 'END_TO_END', or 'END_TO_START'. [#document,0 #document,0 c]
+compare tree threw WrongDocumentError: Failed to execute 'compareBoundaryPoints' on 'Range': The source range is in a different document than this range. [#document,0 #document,0 c]
+point: ["hello ",2 #u,2] -1/false,0/true,0/true,0/true,1/false,-1/false
+point tree: [#document,0 #document,0 c] false
+point tree 2 threw WrongDocumentError: Failed to execute 'comparePoint' on 'Range': The node provided and the Range are not in the same tree. [#document,0 #document,0 c]
+point bad threw IndexSizeError: Failed to execute 'comparePoint' on 'Range': The offset 88 is larger than the node's length (6). [#document,0 #document,0 c]
+intersects: ["hello ",2 #u,1] true,true,true,true,false,true,false
+deleteContents in text: ["hlo ",1 "hlo ",1 c] <p id="p">hlo <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+deleteContents text to deep: [#p,1 #p,1 c] <p id="p">he<b id="b"><i id="i">ep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+deleteContents deep to list: [DIV,1 DIV,1 c] <p id="p">hello <b id="b">bold <i id="i">de</i></b></p><ul id="u"><li id="l2">wo</li><li id="l3">three</li></ul>last
+deleteContents elements: [DIV,1 DIV,1 c] <p id="p">hello </p><ul id="u"><li id="l3">three</li></ul>last
+deleteContents children: [DIV,1 DIV,1 c] <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p>last
+deleteContents down: [DIV,0 DIV,0 c] <ul id="u"><li id="l2">o</li><li id="l3">three</li></ul>last
+deleteContents up: [DIV,1 DIV,1 c] <p id="p">hello <b id="b">bold <i id="i">d</i></b></p>last
+deleteContents none: ["hello ",1 "hello ",1 c] <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+deleteContents comment: [<!--ne>,1 <!--ne>,1 c] <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--ne--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+extractContents in text: ["hlo ",1 "hlo ",1 c] el | <p id="p">hlo <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+extractContents text to deep: [#p,1 #p,1 c] llo <b id="b">bold <i id="i">de</i></b> | <p id="p">he<b id="b"><i id="i">ep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+extractContents deep to list: [DIV,1 DIV,1 c] <p id="p"><b id="b"><i id="i">ep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">t</li></ul> | <p id="p">hello <b id="b">bold <i id="i">de</i></b></p><ul id="u"><li id="l2">wo</li><li id="l3">three</li></ul>last
+extractContents elements: [DIV,1 DIV,1 c] <p id="p"><b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li></ul> | <p id="p">hello </p><ul id="u"><li id="l3">three</li></ul>last
+extractContents children: [DIV,1 DIV,1 c] <!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p>last
+extractContents down: [DIV,0 DIV,0 c] <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">tw</li></ul> | <ul id="u"><li id="l2">o</li><li id="l3">three</li></ul>last
+extractContents up: [DIV,1 DIV,1 c] <p id="p"><b id="b"><i id="i">eep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul> | <p id="p">hello <b id="b">bold <i id="i">d</i></b></p>last
+extractContents none: ["hello ",1 "hello ",1 c]  | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+extractContents comment: [<!--ne>,1 <!--ne>,1 c] <!--ot--> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--ne--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents in text: ["hello ",1 "hello ",3] el | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents text to deep: ["hello ",2 "deep",2] llo <b id="b">bold <i id="i">de</i></b> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents deep to list: ["deep",2 "two",1] <p id="p"><b id="b"><i id="i">ep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">t</li></ul> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents elements: [#p,1 #u,2] <p id="p"><b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li></ul> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents children: [DIV,1 DIV,3] <!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents down: [DIV,0 "two",2] <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">tw</li></ul> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents up: ["deep",1 DIV,3] <p id="p"><b id="b"><i id="i">eep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents none: ["hello ",1 "hello ",1 c]  | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+cloneContents comment: [<!--note>,1 <!--note>,3] <!--ot--> | <p id="p">hello <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+insert: ["he",2 #b,1] <p id="p">he<x></x>llo <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+insert empty: ["he",2 #p,2] <p id="p">he<x></x>llo <b id="b">bold <i id="i">deep</i> tail</b> end</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+insert in element: [#u,1 #u,2] <li id="l1">one</li><x></x><li id="l2">two</li><li id="l3">three</li>
+insert many: [#u,1 #u,3] <li id="l1">one</li>ab<li id="l2">two</li><li id="l3">three</li>
+insert own: [#u,1 #u,3] <li id="l1">one</li><li id="l3">three</li><li id="l2">two</li>
+insert itself threw HierarchyRequestError: Failed to execute 'insertNode' on 'Range': Unable to insert a node into a Range starting from the node itself. ["hello ",0 "hello ",0 c]
+insert around threw HierarchyRequestError: Failed to execute 'insertNode' on 'Range': The new child element contains the parent. ["hello ",0 "hello ",0 c]
+insert in comment threw HierarchyRequestError: Failed to execute 'insertNode' on 'Range': Nodes of type 'X' may not be inserted inside nodes of type '#comment'. [<!--note>,0 <!--note>,0 c]
+insert loose threw HierarchyRequestError: Failed to execute 'insertNode' on 'Range': This operation would split a text node, but there's no parent into which to insert. ["a",0 "a",0 c]
+surround: [#p,1 #p,2] h<x>el</x>lo <b id="b">bold <i id="i">deep</i> tail</b> end
+surround two texts: [#p,1 #p,2] <p id="p">h<x>ello <b id="b">bold <i id="i">deep</i> tail</b> e</x>nd</p><!--note--><ul id="u"><li id="l1">one</li><li id="l2">two</li><li id="l3">three</li></ul>last
+surround bad threw InvalidStateError: Failed to execute 'surroundContents' on 'Range': The Range has partially selected a non-Text node. ["hello ",1 #i,0]
+surround fragment threw InvalidNodeTypeError: Failed to execute 'surroundContents' on 'Range': The node provided is of type '#document-fragment'. [#p,1 #p,2]
+surround text threw HierarchyRequestError: Failed to execute 'surroundContents' on 'Range': This node type does not support this method. [#p,1 #p,2]
+live insert: [#u,2 #u,5] 
+live remove: [#u,0 #u,1] 
+live remove around: [#p,1 DIV,2] 
+live clear: [#u,0 #u,0 c] 
+live html: [#u,0 #u,0 c] 
+live move: [#u,1 #u,1 c] 
+live data: ["q",0 "q",0 c] ["helXXlo ",2 "helXXlo ",7]["Xlo ",0 "Xlo ",3]["Xlongo ",0 "Xlongo ",6]
+live append: ["hello zz",6 "hello zz",6 c] 
+live split: ["hel",2 "lo ",2] 
+live split parent: [#p,2 #p,3] 
+live normalize: ["hello ",3 "hello ",3 c] [#p,1 #p,1 c]
+adopt: [#u,1 #u,1 c] 139
+fragment: [#u,0 #u,3] 1 1
+fragment of document: [#document,0 #document,0 c] x<p>y</p>
+fragment in text: ["hello ",1 "hello ",1 c] <b>x</b>
+static: [#document,0 #document,0 c] ["hello ",1 "hello ",99]truefalse
+static doctype threw InvalidNodeTypeError: Failed to construct 'StaticRange': Neither startContainer nor endContainer can be a DocumentType or Attribute node. [#document,0 #document,0 c]
+static missing threw TypeError: Failed to construct 'StaticRange': Failed to read the 'endContainer' property from 'StaticRangeInit': Required member is undefined. [#document,0 #document,0 c]
+clone: [#p,1 #p,2] [#p,2 #p,2 c]
+detach: [#p,1 #p,2] 

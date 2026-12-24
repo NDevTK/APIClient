@@ -13,7 +13,7 @@
 use base64::Engine as _;
 use base64::alphabet;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
-use sha2::{Digest as _, Sha256, Sha384, Sha512};
+use sha::Hash;
 
 /// §3.2 "Cryptographic hash functions", the weakest first, so a later one is a stronger one.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -25,11 +25,12 @@ enum Algorithm {
 
 impl Algorithm {
     fn digest(self, bytes: &[u8]) -> Vec<u8> {
-        match self {
-            Algorithm::Sha256 => Sha256::digest(bytes).to_vec(),
-            Algorithm::Sha384 => Sha384::digest(bytes).to_vec(),
-            Algorithm::Sha512 => Sha512::digest(bytes).to_vec(),
-        }
+        let hash = match self {
+            Algorithm::Sha256 => Hash::Sha256,
+            Algorithm::Sha384 => Hash::Sha384,
+            Algorithm::Sha512 => Hash::Sha512,
+        };
+        hash.digest(bytes)
     }
 }
 
@@ -121,8 +122,9 @@ mod tests {
     /// Each value and whether Chrome 159.0.8154.112 loads a script and a fetch() of BODY that states it.
     #[test]
     fn as_chrome_reads_it() {
-        let sha384 = base64::engine::general_purpose::STANDARD.encode(Sha384::digest(BODY));
-        let sha512 = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha512::digest(BODY));
+        let sha384 = base64::engine::general_purpose::STANDARD.encode(Hash::Sha384.digest(BODY));
+        let sha512 =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Hash::Sha512.digest(BODY));
         let (r, w) = (RIGHT, WRONG);
         for (value, loads) in [
             (format!("sha256-{r}"), true),

@@ -317,6 +317,41 @@ fn global_attributes_are_read_as_in_chrome() {
 }
 
 #[test]
+fn an_image_keeps_its_promises() {
+    check("decode");
+}
+
+#[test]
+fn a_digest_is_that_of_chrome() {
+    check("digest");
+}
+
+#[test]
+fn keys_are_those_of_chrome() {
+    check("idb-keys");
+}
+
+#[test]
+fn stores_have_what_they_have_in_chrome() {
+    check("idb-stores");
+}
+
+#[test]
+fn transactions_go_as_in_chrome() {
+    check("idb-transactions");
+}
+
+#[test]
+fn ranges_live_as_in_chrome() {
+    check("ranges");
+}
+
+#[test]
+fn a_selection_is_that_of_chrome() {
+    check("selection");
+}
+
+#[test]
 fn the_focus_moves_as_in_chrome() {
     check("focus");
 }

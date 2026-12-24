@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const hex = buffer => Array.from(new Uint8Array(buffer), byte => byte.toString(16).padStart(2, "0")).join("");
+const bytes = text => new TextEncoder().encode(text), subtle = crypto.subtle;
+(async () => {
+  const say = async (name, run) => {
+    try { const got = await run(); print(name, Object.prototype.toString.call(got), got.byteLength, hex(got)); }
+    catch (error) { print(name, "threw", error.name + ": " + error.message, error instanceof DOMException); }
+  };
+  print(Object.prototype.toString.call(subtle), subtle === crypto.subtle, SubtleCrypto.prototype.digest.length, isSecureContext);
+  for (const name of ["SHA-1", "SHA-256", "SHA-384", "SHA-512", "sha-256", " SHA-256", "SHA256", "MD5", "", "SHA3-256", "SHA-224", "AES-GCM", "HMAC", null, undefined, 5])
+    await say(String(name), () => subtle.digest(name, bytes("abc")));
+  await say("an object", () => subtle.digest({ name: "Sha-1" }, bytes("abc")));
+  await say("an object without a name", () => subtle.digest({}, bytes("abc")));
+  await say("a getter", () => subtle.digest({ get name() { throw new RangeError("mine"); } }, bytes("abc")));
+  for (const length of [0, 1, 55, 56, 63, 64, 65, 111, 112, 127, 128, 129, 1000]) await say("a message of " + length, () => subtle.digest(length % 2 ? "SHA-1" : "SHA-512", new Uint8Array(length).fill(7)));
+  await say("a long one", () => subtle.digest("SHA-256", new Uint8Array(300000).fill(97)));
+  const whole = bytes("--abc--");
+  await say("a buffer", () => subtle.digest("SHA-1", whole.buffer));
+  await say("a view", () => subtle.digest("SHA-1", new DataView(whole.buffer, 2, 3)));
+  await say("a part", () => subtle.digest("SHA-1", whole.subarray(2, 5)));
+  await say("numbers", () => subtle.digest("SHA-1", new Uint16Array([1, 2])));
+  await say("a text", () => subtle.digest("SHA-1", "abc"));
+  await say("one argument", () => subtle.digest("SHA-1"));
+  await say("nothing", () => subtle.digest());
+  await say("another this", () => subtle.digest.call({}, "SHA-1", whole));
+  const given = bytes("abc"), promise = subtle.digest("SHA-1", given); given[0] = 0;
+  print("a promise", Object.prototype.toString.call(promise));
+  await say("changed behind the call", () => promise);
+  const order = [];
+  subtle.digest("SHA-1", whole).then(() => order.push("digest")); setTimeout(() => order.push("timer"), 300); Promise.resolve().then(() => order.push("job"));
+  setTimeout(() => print(order), 400);
+  try { new SubtleCrypto; } catch (error) { print(error.name, error.message); }
+})();
+</script>

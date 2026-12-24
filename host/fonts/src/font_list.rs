@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sha2::{Digest, Sha256};
+use sha::Hash;
 
 use crate::face::{self, FORM, FontFace};
 use crate::font_file::{FontFile, Stamp};
@@ -56,7 +56,7 @@ type Kept = HashMap<PathBuf, (Stamp, Vec<u8>)>;
 
 /// What a kept list's form is a function of.
 fn form() -> Vec<u8> {
-    let languages = Sha256::digest(ORTHOGRAPHIES.as_bytes());
+    let languages = Hash::Sha256.digest(ORTHOGRAPHIES.as_bytes());
     [HEADER, &FORM.to_le_bytes(), &languages].concat()
 }
 
@@ -70,7 +70,7 @@ fn read_kept(b: &[u8]) -> Option<Kept> {
     }
     let b = b.strip_prefix(form().as_slice())?;
     let (hash, mut b) = b.split_first_chunk::<32>()?;
-    if *hash != <[u8; 32]>::from(Sha256::digest(b)) {
+    if hash[..] != Hash::Sha256.digest(b) {
         return None;
     }
     let mut kept = Kept::new();
@@ -105,7 +105,7 @@ fn kept_bytes(files: &[Listed]) -> Vec<u8> {
         }
         part(&mut b, &f.record);
     }
-    let hash = Sha256::digest(&b);
+    let hash = Hash::Sha256.digest(&b);
     [form().as_slice(), &hash, &b].concat()
 }
 

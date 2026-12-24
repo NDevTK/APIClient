@@ -145,13 +145,16 @@ name = "renderer-page"
 version = "0.0.0"
 dependencies = [
  "fonts",
+ "raster",
  "renderer-base",
  "renderer-compile",
  "renderer-dom",
+ "renderer-faces",
  "renderer-heap",
  "renderer-html",
  "renderer-js",
  "renderer-layout",
+ "renderer-paint",
  "renderer-web",
 ]
 
@@ -190,6 +193,7 @@ dependencies = [
  "renderer-compile",
  "renderer-content",
  "renderer-dom",
+ "renderer-faces",
  "renderer-heap",
  "renderer-html",
  "renderer-js",
@@ -224,8 +228,14 @@ dependencies = [
  "renderer-idl",
  "renderer-js",
  "renderer-layout",
+ "sha",
+ "unicode",
  "url",
 ]
+
+[[package]]
+name = "sha"
+version = "0.0.0"
 
 [[package]]
 name = "unicode"

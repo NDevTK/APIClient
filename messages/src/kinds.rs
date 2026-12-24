@@ -3,6 +3,7 @@
 
 use crate::field::choice;
 use crate::fonts::{File, Font, Question};
+use crate::picture::{Area, Frame};
 use crate::requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
 use crate::{Bytes, Field, Piece, Str, Wrong};
 
@@ -89,6 +90,13 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 10,
+        /// The window shows this frame, and this part of the page is to be drawn from now on: what is seen, and what lies around it.
+        Shown {
+            document: Document,
+            /// 0 before the first.
+            frame: u32,
+            wants: Area,
+        } = 11,
     }
 }
 
@@ -173,6 +181,12 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 8,
+        /// The document has this picture now. It stands between any two others, those of a request or a `records::Long` too, since it is
+        /// drawn while they are said.
+        Drawn {
+            document: Document,
+            frame: Frame,
+        } = 11,
     }
 }
 

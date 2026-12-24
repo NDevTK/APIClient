@@ -9,7 +9,7 @@ use crate::call::{Args, Invoke};
 use crate::convert;
 use crate::environment;
 use crate::generator;
-use crate::interpret::Interpreter;
+use crate::interpret::{Interpreter, Leave};
 use crate::iterate;
 use crate::keys;
 use crate::modules;
@@ -19,7 +19,7 @@ use crate::property::{Descriptor, Got, Key, Put};
 use crate::proxy;
 use crate::reads;
 use crate::realm::Intrinsic;
-use crate::spot;
+use crate::spot::{self, Sort, Spot};
 use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Laying, PIECE};
 use crate::unknown::{self, Question, as_unknown};
@@ -285,6 +285,8 @@ machines! {
     CallOnFlat = call_on_flat, 0;
     /// `reads::member` of the object in the first cell under the unknown text in the second.
     MemberOf = reads::member, 0;
+    NameIn = reads::name_in, 0;
+    OwnNameIn = reads::own_name_in, 0;
     OfSpot = reads::of_spot, 0;
     /// `reads::decode` of the text in the first cell.
     Decode = reads::decode, 0;
@@ -631,14 +633,40 @@ impl Step<'_, '_> {
         into: usize,
         then: i32,
     ) -> Next {
-        let from = need!(self.assume(from, Assumed::Property));
+        // Which text it is changes nothing but its length and its units.
+        let is_own = matches!(key, Key::Index(_) | Key::Name(Name::LENGTH));
+        let of = unknown::of_sort(self.mem, from).filter(|v| !is_own || !text::is_text(*v));
+        if of.is_none() && unknown::known(self.mem, from).is_none() {
+            let key = key.value(self.mem);
+            return match self.interpreter.item_of_unknown(self.mem, from, key) {
+                Ok(v) => self.give(into, v, then),
+                Err(Leave::Call(machine, given)) => self.run(machine, given, into, then),
+                Err(Leave::Throw(error)) => Next::Throw(error),
+                Err(_) => {
+                    unreachable!("a read of an unknown gives a value or a machine that finds it")
+                }
+            };
+        }
+        let from = match of {
+            Some(from) => from,
+            None => need!(self.assume(from, Assumed::Property)),
+        };
         if from == Value::UNDEFINED || from == Value::NULL {
             let error = self.interpreter.nothing_read(self.mem, from, key);
             return Next::Throw(error);
         }
+        if let Some(r) = from.as_object()
+            && key == Key::Name(Name::LENGTH)
+        {
+            need!(self.ask_end(r));
+        }
         match self.interpreter.get_of(self.mem, from, key) {
             Got::Value(v) => self.give(into, v, then),
-            Got::Absent => self.give(into, Value::UNDEFINED, then),
+            Got::Ask(question) => Next::Ask(question),
+            Got::Absent => {
+                let lacks = from.as_object().and_then(|r| Spot::lacks(self.mem, r, key));
+                self.give(into, lacks.unwrap_or(Value::UNDEFINED), then)
+            }
             Got::Getter(getter) => self.call(getter, receiver, &[], into, then),
             Got::Proxy(proxy) => {
                 let operands = [Value::object(proxy), key.kept(), receiver];
@@ -654,7 +682,12 @@ impl Step<'_, '_> {
     /// ECMAScript §7.3.4 Set ( O, P, V, Throw ) with a throw.
     pub fn put(&mut self, into: Ref<Object>, key: Key, value: Value, then: i32) -> Next {
         let receiver = Value::object(into);
+        if let Key::Open(name) = key {
+            let operands = [receiver, name, value, Value::TRUE, receiver];
+            return self.run(Machine::PutValue, operands, cell::INTO as usize, then);
+        }
         match self.interpreter.put(self.mem, into, key, value, receiver) {
+            Put::Ask(question) => Next::Ask(question),
             Put::Done => self.to(then),
             Put::Setter(setter) => self.call(setter, receiver, &[value], cell::INTO as usize, then),
             Put::Proxy(_) | Put::Length | Put::Element(..) => {
@@ -675,6 +708,9 @@ impl Step<'_, '_> {
 
     /// ECMAScript §7.3.8 DefinePropertyOrThrow ( O, P, desc ).
     pub fn define(&mut self, on: Ref<Object>, key: Key, to: Descriptor, then: i32) -> Next {
+        if let Some(question) = self.interpreter.asks_name(self.mem, on, key) {
+            return Next::Ask(question);
+        }
         if !convert::needs_machine(self.mem, on, key, &to) {
             match self.interpreter.define(self.mem, on, key, &to) {
                 Put::Done => return self.to(then),
@@ -747,7 +783,30 @@ impl Step<'_, '_> {
         if let Some(r) = v.as_object() {
             return Ok(r);
         }
-        v = self.assume(v, Assumed::Object)?;
+        if spot::of(self.mem, v).is_some() {
+            v = self.of_place(v, Sort::Members)?;
+            if let Some(r) = v.as_object() {
+                return Ok(r);
+            }
+        }
+        // The object of an unknown number or truth value has that for its value, and that of a text its units.
+        let of = match self.ask_sort(v)? {
+            Some(Sort::Text) => unknown::of_sort(self.mem, v),
+            Some(_) => {
+                let example = unknown::of_sort(self.mem, v);
+                let wrapper = example.and_then(|v| self.interpreter.wrap(self.mem, v));
+                if let Some(r) = wrapper {
+                    self.mem.edit(r).set_own_cell(0, v);
+                    return Ok(r);
+                }
+                example
+            }
+            None => unknown::known(self.mem, v),
+        };
+        v = match of {
+            Some(v) => v,
+            None => self.assume(v, Assumed::Object)?,
+        };
         if let Some(r) = v.as_object() {
             return Ok(r);
         }
@@ -805,6 +864,85 @@ impl Step<'_, '_> {
         }
     }
 
+    /// The sort of an unknown, for which the path is asked where the value stands in a JSON text; `None` where nothing says it.
+    pub fn ask_sort(&mut self, v: Value) -> Early<Option<Sort>> {
+        let sort = unknown::sort(self.mem, v);
+        if sort.is_some() || spot::of(self.mem, v).is_none() {
+            return Ok(sort);
+        }
+        let example = unknown::example(self.mem, v).unwrap_or(Value::UNDEFINED);
+        if example == Value::NULL {
+            // The one value of its sort, which the path then knows.
+            self.ask_whether(Question::Compare(Compare::StrictEqual, v, example))?;
+            return Ok(None);
+        }
+        let sort = Sort::of(self.mem, example);
+        let sort = sort.expect("every value of JSON is of a sort");
+        self.ask_whether(Question::Is(v, sort))?;
+        Ok(unknown::sort(self.mem, v))
+    }
+
+    /// What stands in a cell that the page takes for an object or an array: where that is in a JSON text whose value there is none, whether
+    /// it is one is asked of the path.
+    pub fn take_for(&mut self, cell: usize, sort: Sort) -> Early<()> {
+        let v = self.at(cell);
+        if spot::of(self.mem, v).is_some() {
+            let v = self.of_place(v, sort)?;
+            self.set(cell, v);
+        }
+        Ok(())
+    }
+
+    /// The same of a value that stands there.
+    fn of_place(&mut self, v: Value, sort: Sort) -> Early<Value> {
+        if let Some(asks) = spot::as_sort(self.interpreter.store, self.mem, v, sort) {
+            return Err(Next::Ask(asks));
+        }
+        let is_none = unknown::example(self.mem, v).is_none();
+        if is_none && self.ask_whether(Question::Is(v, sort))? {
+            return Ok(spot::container(self.interpreter, self.mem, v, sort));
+        }
+        Ok(v)
+    }
+
+    /// See `spot::has_none`.
+    pub fn lacks(&mut self, r: Ref<Object>, key: Key) -> Early<bool> {
+        spot::has_none(self.interpreter, self.mem, r, key).map_err(Next::Ask)
+    }
+
+    /// See `spot::end_of`, of an object that may be an array.
+    pub fn ask_end(&mut self, r: Ref<Object>) -> Early<()> {
+        if !spot::is_open(self.mem, r) {
+            return Ok(());
+        }
+        spot::end_of(self.interpreter, self.mem, r).map_err(Next::Ask)
+    }
+
+    /// The answer of the path to a question, which it is asked where it has none.
+    pub fn ask_whether(&mut self, question: Question) -> Early<bool> {
+        let answer = unknown::fixed(self.interpreter.store, self.mem, question);
+        answer.ok_or(Next::Ask(question))
+    }
+
+    /// Puts a value of the same sort in the place of an unknown, for what does the same with every primitive value of the sort, or where
+    /// `but_texts` with every one but a text. Of a value in a JSON text the path is asked for the sort.
+    pub fn take_sort(&mut self, cell: usize, but_texts: bool, what: Assumed) -> Early<()> {
+        let v = self.at(cell);
+        if unknown::known(self.mem, v).is_none() {
+            let sort = self.ask_sort(v)?;
+            if let Some(known) = unknown::known(self.mem, v) {
+                self.set(cell, known);
+                return Ok(());
+            }
+            if sort.is_some_and(|sort| !but_texts || sort != Sort::Text) {
+                let v = unknown::of_sort(self.mem, v).expect("a sort that is known");
+                self.set(cell, v);
+                return Ok(());
+            }
+        }
+        self.take_examples(&[cell], what)
+    }
+
     /// Puts the examples of the unknowns that stand in the cells there, for what an instruction or a built-in does with an object
     /// or a key and has no question for.
     ///
@@ -839,6 +977,27 @@ impl Step<'_, '_> {
     /// Makes an array of the values.
     pub fn array(&mut self, values: List) -> Value {
         self.interpreter.array(self.mem, values)
+    }
+
+    /// Puts in the place of an unknown text in the cell `key` the name of the property of the object in the cell `of` that it is on this
+    /// path, or a hole for none of `which`; `None` where the cell holds a known key already.
+    pub fn name_among(
+        &mut self,
+        of: usize,
+        key: usize,
+        which: Machine,
+        what: Assumed,
+        then: i32,
+    ) -> Option<Next> {
+        let v = self.at(key);
+        if unknown::known(self.mem, v).is_none() {
+            match self.ask_sort(v) {
+                Ok(Some(Sort::Text)) => return Some(self.run(which, [self.at(of), v], key, then)),
+                Ok(_) => {}
+                Err(next) => return Some(next),
+            }
+        }
+        self.take_examples(&[key], what).err()
     }
 
     /// A key that a cell converted to.

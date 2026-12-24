@@ -30,7 +30,7 @@ pub const NATIVES: &[Native] = &[
     steps(ErrorPrototype, "toString", 0, 2, to_text).is(ErrorToText),
     // Error.isError ( arg ), which Chrome has.
     now(ErrorConstructor, "isError", 1, |call| {
-        let v = call.known(call.argument(0))?;
+        let v = call.of_sort(call.argument(0))?;
         let is = v
             .as_object()
             .is_some_and(|r| call.mem.get(r).is(Class::Error));

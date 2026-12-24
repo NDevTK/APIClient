@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<body>
+<script>
+const said = name => [value => print(name, "kept", String(value)), error => print(name, "refused", error.name + ": " + error.message, error instanceof DOMException)];
+const image = (name, src) => {
+  const image = new Image(); image.onload = () => print(name, "load"); image.onerror = () => print(name, "error");
+  if (src !== undefined) image.src = src;
+  return image;
+};
+const micro = name => Promise.resolve().then(() => print(name));
+image("none").decode().then(...said("none")); micro("a job behind it");
+image("empty", "").decode().then(...said("empty"));
+const good = image("good", "image.svg?100"); good.decode().then(...said("good")); good.decode().then(...said("good again"));
+image("missing", "none.svg?200").decode().then(...said("missing"));
+const late = image("late"); late.decode().then(...said("late")); late.src = "image.svg?300";
+const changed = image("changed", "image.svg?400"); changed.decode().then(...said("changed"));
+setTimeout(() => { changed.src = "image.svg?401"; print("another src"); changed.decode().then(...said("changed later")); }, 50);
+const gone = image("gone", "image.svg?900"); gone.decode().then(...said("gone"));
+setTimeout(() => { gone.removeAttribute("src"); print("no src", gone.complete); }, 60);
+const emptied = image("emptied", "image.svg?910"); emptied.decode().then(...said("emptied"));
+setTimeout(() => { emptied.src = ""; print("an empty src", emptied.complete); }, 70);
+setTimeout(() => { good.decode().then(...said("good at last")); micro("a job"); setTimeout(() => print("a timer"), 20); }, 600);
+setTimeout(() => {
+  const both = image("both", "image.svg?50"); both.addEventListener("load", () => { print("the event"); both.decode().then(...said("within load")); });
+  both.decode().then(...said("both"));
+}, 700);
+const other = document.implementation.createHTMLDocument(""), far = other.createElement("img"); far.src = "image.svg"; far.decode().then(...said("without a window"));
+print(HTMLImageElement.prototype.decode.length, Object.prototype.toString.call(good.decode()));
+try { HTMLImageElement.prototype.decode.call({}).then(...said("not an image")); } catch (error) { print("threw", error); }
+</script>

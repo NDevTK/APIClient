@@ -78,6 +78,7 @@ pub fn own(
     key: Key,
 ) -> Option<Property> {
     let (place, attributes) = match key {
+        Key::Open(_) => return None,
         Key::Index(i) => (i, ENUMERABLE | CONFIGURABLE),
         Key::Name(name) => {
             let place = place_of(interpreter.store, home, name)?;

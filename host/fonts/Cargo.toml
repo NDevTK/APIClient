@@ -11,7 +11,7 @@ build = "../build_revision.rs"
 apiclient-check.workspace = true
 apiclient-messages.workspace = true
 apiclient-sandbox.workspace = true
-sha2.workspace = true
+sha.workspace = true
 unicode = { path = "../../unicode" }
 
 [target.'cfg(unix)'.dependencies]

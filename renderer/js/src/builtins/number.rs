@@ -17,8 +17,10 @@ use crate::number;
 use crate::object::{Class, ObjectValue};
 use crate::operate::{self, Kind};
 use crate::realm::Intrinsic::*;
+use crate::spot::Sort;
 use crate::store::{HIDDEN, Name};
 use crate::text;
+use crate::unknown;
 use renderer_base::decode;
 use renderer_heap::{Mem, Value};
 
@@ -491,7 +493,12 @@ fn is_integer(v: f64) -> bool {
 }
 
 fn is(call: &mut Call<'_, '_>, test: fn(f64) -> bool) -> Result<Value, Stop> {
-    let v = call.known(call.argument(0))?;
+    let v = call.argument(0);
+    // What is no number for sure passes no test of one.
+    if unknown::sort(call.mem, v).is_some_and(|sort| sort != Sort::Number) {
+        return Ok(Value::FALSE);
+    }
+    let v = call.known(v)?;
     Ok(Value::boolean(v.as_number().is_some_and(test)))
 }
 

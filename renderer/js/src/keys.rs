@@ -10,8 +10,10 @@ use crate::map::Map;
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row};
 use crate::property::{Got, Key, elements, names_of, shared, shared_end};
+use crate::spot::Sort;
 use crate::store::{DICTIONARY, ENUMERABLE, Name, PLAIN};
 use crate::text;
+use crate::unknown::as_unknown;
 use renderer_heap::{List, Mem, Ref, Value};
 
 /// Which keys are asked for.
@@ -50,7 +52,13 @@ fn computed(s: &mut Step<'_, '_>, r: Ref<Object>) -> u32 {
             let indices = s.interpreter.store.tables.exotic.indices;
             indices(s.interpreter, s.mem, r)
         }
-        Class::Text => text::len(s.interpreter.store, s.mem, object.own_cell(0)),
+        Class::Text => {
+            let text = object.own_cell(0);
+            if text::has_parts(s.interpreter.store, s.mem, text) {
+                Assumed::Object.mark(s.mem, s.interpreter.path);
+            }
+            text::len(s.interpreter.store, s.mem, text)
+        }
         Class::TypedArray => crate::builtins::typed_array::length(s.mem, r).unwrap_or(0) as u32,
         _ => 0,
     }
@@ -73,6 +81,10 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
+            need!(s.ask_end(r));
+            if s.mem.get(r).is(Class::Json) {
+                Assumed::Json.mark(s.mem, s.interpreter.path);
+            }
             let out = Row::of(s.mem, List::default());
             s.set(OUT, Row::value(out));
             s.set(AT, Value::int(0));
@@ -196,12 +208,20 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
                 let keys: Vec<_> = (at..to)
                     .filter_map(|position| Map::entry(s.mem, map, position))
                     .filter(|entry| {
+                        if as_unknown(entry.key).is_some() {
+                            let attributes = entry.beside.as_int().expect("attributes") as u8;
+                            return !symbols
+                                && (wanted & VISIBLE == 0 || attributes & ENUMERABLE != 0);
+                        }
                         let name = entry.key.as_name().or(entry.key.as_symbol());
                         let name = Name(name.expect("a name's entry"));
                         let attributes = entry.beside.as_int().expect("attributes") as u8;
                         s.interpreter.wants(wanted, name, symbols, attributes)
                     })
-                    .map(|entry| entry.key)
+                    .map(|entry| match as_unknown(entry.key) {
+                        Some(_) => s.interpreter.key(s.mem, entry.key).kept(),
+                        None => entry.key,
+                    })
                     .collect();
                 push(s, &keys);
                 ended = to == end;
@@ -258,7 +278,8 @@ pub fn enumerate(s: &mut Step<'_, '_>) -> Next {
     const ABOVE: usize = OWN + 4;
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[A], Assumed::ForIn));
+            need!(s.take_for(A, Sort::Members));
+            need!(s.take_sort(A, true, Assumed::ForIn));
             let v = s.at(A);
             let out = Row::of(s.mem, List::default());
             s.set(OUT, Row::value(out));
@@ -334,7 +355,8 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
     let target = s.object(A);
     match s.stage() {
         0 => {
-            need!(s.take_examples(&[B], Assumed::Copied));
+            need!(s.take_for(B, Sort::Members));
+            need!(s.take_sort(B, true, Assumed::Copied));
             let from = s.at(B);
             if from == Value::UNDEFINED || from == Value::NULL {
                 return Next::Return(s.at(A));
@@ -379,6 +401,10 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
                     continue;
                 };
                 match crate::property::got(s.mem, own) {
+                    Got::Value(v) if matches!(key, Key::Open(_)) => {
+                        s.set(AT, Value::int(at as i32));
+                        return s.create(target, key, v, 1);
+                    }
                     Got::Value(v) => s.interpreter.define_own(s.mem, target, key, v, PLAIN),
                     Got::Getter(getter) => {
                         s.set(AT, Value::int(at as i32));
@@ -401,8 +427,7 @@ pub fn copy_properties(s: &mut Step<'_, '_>) -> Next {
                 return s.get(s.at(B), key, NOW, 3);
             }
             let v = s.at(NOW);
-            s.interpreter.define_own(s.mem, target, key, v, PLAIN);
-            s.to(1)
+            s.create(target, key, v, 1)
         }
     }
 }

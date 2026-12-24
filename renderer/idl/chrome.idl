@@ -113,3 +113,22 @@ partial interface Screen {
 partial interface Window {
   readonly attribute boolean offscreenBuffering;
 };
+
+// DOM §5.4, which the files do not have yet.
+[Exposed=Window]
+interface NodeRange : AbstractRange {
+  readonly attribute Node startContainer;
+  readonly attribute Node endContainer;
+};
+
+partial interface Selection {
+  readonly attribute Node? baseNode;
+  readonly attribute unsigned long baseOffset;
+  readonly attribute Node? extentNode;
+  readonly attribute unsigned long extentOffset;
+};
+
+partial interface IDBVersionChangeEvent {
+  readonly attribute DOMString dataLoss;
+  readonly attribute DOMString dataLossMessage;
+};

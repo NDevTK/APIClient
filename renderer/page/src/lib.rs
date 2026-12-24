@@ -4,6 +4,7 @@
 //! `run` goes on until the page has to be told something: what a script it asked for holds, or that time passes.
 #![forbid(unsafe_code)]
 
+pub mod picture;
 pub mod source;
 
 use renderer_base::{Text, Work};
@@ -25,7 +26,7 @@ pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Us
 use renderer_web::script::{self, Prepared};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit};
+pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit, Window};
 use renderer_web::{
     body, custom_elements, document, element, exchange, history, javascript, markup, person,
     rendering, reopen, scan, target, visit, window,

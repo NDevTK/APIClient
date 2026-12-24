@@ -4,7 +4,7 @@
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
-use crate::visit::Happened;
+use crate::visit::{Happened, Window};
 use crate::{
     BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
     platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
@@ -188,6 +188,23 @@ pub struct Web {
     pub framed: Machine,
     pub show: Machine,
     pub removes: Machine,
+    /// Those of `range`, and cloneNode().
+    pub range_contents: Machine,
+    pub range_insert: Machine,
+    pub clone_node: Machine,
+    /// Those of `indexed_db`.
+    pub to_key: Machine,
+    pub operate: Machine,
+    pub perform: Machine,
+    pub finish_transaction: Machine,
+    pub abort_transaction: Machine,
+    pub fail_request: Machine,
+    pub tell_abort: Machine,
+    pub proceed: Machine,
+    /// `image::decode`.
+    pub decode: Machine,
+    /// `selection::tell`.
+    pub selection_changed: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -268,6 +285,8 @@ pub struct Thread {
     pub request: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
+    /// How large the page's window is.
+    pub window: Window,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
     /// The faces of a document's texts were there once.
@@ -281,6 +300,14 @@ pub struct Thread {
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     let thread = interpreter.thread.downcast_mut();
     thread.expect("an interpreter of a store with this crate's tables")
+}
+
+/// How large the page's window is, for who does not change anything of the thread.
+pub fn window_of(interpreter: &Interpreter<'_>) -> Window {
+    let thread = interpreter.thread.downcast_ref::<Thread>();
+    thread
+        .expect("an interpreter of a store with this crate's tables")
+        .window
 }
 
 pub fn web(store: &Store) -> &Web {
@@ -800,6 +827,51 @@ pub fn tables() -> Tables {
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
+    let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
+    let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let to_key = machine(&mut tables, "to_key", 2, crate::indexed_db::key::convert);
+    let operate = machine(
+        &mut tables,
+        "operate",
+        4,
+        crate::indexed_db::operations::operate,
+    );
+    let perform = machine(
+        &mut tables,
+        "perform",
+        4,
+        crate::indexed_db::transaction::perform,
+    );
+    let finish_transaction = machine(
+        &mut tables,
+        "finish_transaction",
+        2,
+        crate::indexed_db::transaction::finish,
+    );
+    let abort_transaction = machine(
+        &mut tables,
+        "abort_transaction",
+        0,
+        crate::indexed_db::transaction::abort,
+    );
+    let fail_request = machine(
+        &mut tables,
+        "fail_request",
+        2,
+        crate::indexed_db::transaction::fail,
+    );
+    let tell_abort = machine(
+        &mut tables,
+        "tell_abort",
+        2,
+        crate::indexed_db::transaction::tell_abort,
+    );
+    let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
+    let decode = machine(&mut tables, "decode", 3, crate::image::decode);
+    let clone_node = machine(&mut tables, "clone_node", 3, |s| {
+        crate::node::clone(s, false)
+    });
+    let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
@@ -911,6 +983,19 @@ pub fn tables() -> Tables {
         framed,
         show,
         removes,
+        range_contents,
+        range_insert,
+        clone_node,
+        decode,
+        to_key,
+        operate,
+        perform,
+        finish_transaction,
+        abort_transaction,
+        fail_request,
+        tell_abort,
+        proceed,
+        selection_changed,
         streams,
         settings,
         idle,
@@ -969,6 +1054,7 @@ pub fn tables() -> Tables {
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
             has_measured: false,
+            window: Window::default(),
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             styles: Blocks::default(),

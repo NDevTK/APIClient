@@ -62,9 +62,6 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                 Picked::Iterates => return Now::Runs,
                 Picked::None => {
                     let is_view = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(_));
-                    let is_whole = |of: &TypeId| {
-                        matches!(TYPES[usize::from(*of)], Type::Buffer("ArrayBuffer"))
-                    };
                     let interface = |of: &TypeId| match TYPES[usize::from(*of)] {
                         Type::Is(home) => Some(home.interface().name),
                         _ => None,
@@ -77,7 +74,19 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                             "The provided value is not of type '({names})'."
                         ));
                     }
-                    let what = if members.iter().any(is_whole) {
+                    let takes = |name| {
+                        let is_it = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(of) if of == name);
+                        members.iter().any(is_it)
+                    };
+                    if takes("ArrayBuffer")
+                        && !takes("SharedArrayBuffer")
+                        && members.iter().all(is_view)
+                    {
+                        let why =
+                            "The provided value is not of type '(ArrayBuffer or ArrayBufferView)'.";
+                        return Now::Wrong(why.to_owned());
+                    }
+                    let what = if takes("ArrayBuffer") {
                         "type 'ArrayBuffer'"
                     } else if members.len() > 2 && members.iter().all(is_view) {
                         "type 'ArrayBufferView'"
@@ -261,12 +270,27 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
     };
     let v = match how {
         Integers::Enforced => {
+            let name = match (bits, signed) {
+                (8, true) => "byte",
+                (8, false) => "octet",
+                (16, true) => "short",
+                (16, false) => "unsigned short",
+                (32, true) => "long",
+                (32, false) => "unsigned long",
+                (_, true) => "long long",
+                (_, false) => "unsigned long long",
+            };
             if !v.is_finite() {
-                return Now::Wrong("Value is not a finite number.".to_owned());
+                let is = if v.is_nan() {
+                    "not"
+                } else {
+                    "infinite and not"
+                };
+                return Now::Wrong(format!("Value is {is} of type '{name}'."));
             }
             let v = v.trunc();
             if v < least || v > most {
-                return Now::Wrong("Value is outside the range of the type.".to_owned());
+                return Now::Wrong(format!("Value is outside the '{name}' value range."));
             }
             v
         }

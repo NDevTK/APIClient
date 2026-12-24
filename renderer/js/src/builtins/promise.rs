@@ -239,6 +239,17 @@ impl Interpreter<'_> {
         (mem.get(self.path).jobs, job)
     }
 
+    /// The same, once, with these operands.
+    pub fn queue_machine<const N: usize>(
+        &self,
+        mem: &mut Mem,
+        machine: Machine,
+        given: [Value; N],
+    ) {
+        let job = [Value::int(RUNS), Value::int(machine.number())];
+        self.enqueue(mem, &[&job[..], &given].concat());
+    }
+
     /// A new promise of the realm's own class, pending.
     pub fn new_promise(&self, mem: &mut Mem) -> Value {
         let above = self.intrinsic(mem, PromisePrototype);
@@ -437,7 +448,7 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
         0 if s.at(A) == Value::int(CALLS) => tail(s.at(B), Value::UNDEFINED, Args::NONE),
         0 if s.at(A) == Value::int(RUNS) => {
             let machine = s.at(B).as_int().expect("a machine's number");
-            s.run_last(Machine::of(machine), [])
+            s.run_last(Machine::of(machine), [2, 3, 4].map(|i| s.at(A + i)))
         }
         0 if resolves => {
             let promise = s.at(B);

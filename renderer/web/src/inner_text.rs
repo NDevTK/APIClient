@@ -9,10 +9,12 @@ use crate::member::{Act, Built, attribute_of_steps};
 use crate::select::Answers;
 use crate::state::States;
 use crate::tree::{self, Mode, is_connected};
-use crate::{computed, exception, markup, node as nodes, window};
+use crate::{computed, exception, markup, node as nodes, range, window};
+use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Node};
+use renderer_dom::ranges::Point;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{Mem, Ref};
 use renderer_js::machine::{B, Early, Next, OWN, Step};
@@ -38,15 +40,48 @@ fn read(s: &mut Step<'_, '_>) -> Next {
     if s.mem.get(this).owner() != page || !is_connected(s.mem, this) {
         return nodes::text_content(s);
     }
-    let found = need!(rendered(s, this));
+    let found = need!(rendered(s, this, None));
     match found {
         None => nodes::text_content(s),
         Some(units) => Next::Return(text::of_units(s.mem, &units)),
     }
 }
 
-/// What the element shows, or none for one that is not rendered, once the styles of all in it are there.
-fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>) -> Early<Option<Vec<u16>>> {
+/// What a range that has something in it shows: the stringification of a selection.
+pub fn of_range(s: &mut Step<'_, '_>, [start, end]: [Point; 2]) -> Early<Vec<u16>> {
+    let above = |r: &Ref<Node>| s.mem.get(*r).parent().some();
+    let includes = |r: &Ref<Node>| std::iter::successors(Some(end.0), above).any(|of| of == *r);
+    let is_one = |r: &Ref<Node>| s.mem.get(*r).is_a(Kind::Element) && includes(r);
+    let around = std::iter::successors(Some(start.0), above).find(is_one);
+    let root = nodes::document_element(s.mem, s.mem.get(start.0).owner()).some();
+    let Some(around) = around.or(root) else {
+        return Ok(Vec::new());
+    };
+    let part = Part {
+        start,
+        end,
+        first: match node::has_data(s.mem.get(start.0)) {
+            true => Some(start.0),
+            false => range::from(s.mem, start),
+        },
+        stop: match node::has_data(s.mem.get(end.0)) {
+            true => None,
+            false => range::from(s.mem, end),
+        },
+    };
+    Ok(rendered(s, around, Some(part))?.unwrap_or_default())
+}
+
+/// A part of what an element has: its two ends, the first node of it in the tree's order, and the first behind it, if its end is in no text.
+struct Part {
+    start: Point,
+    end: Point,
+    first: Option<Ref<Node>>,
+    stop: Option<Ref<Node>>,
+}
+
+/// What the element shows, or a part of that, or none for one that is not rendered, once the styles of all in it are there.
+fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>, part: Option<Part>) -> Early<Option<Vec<u16>>> {
     let mut at = Some(this);
     let mut count = 0;
     while let Some(now) = at {
@@ -71,6 +106,8 @@ fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>) -> Early<Option<Vec<u16>>> {
         starts: true,
         spaced: false,
         tasks: vec![Task::Element(this, false)],
+        is_inside: part.is_none(),
+        part,
     };
     let found = states.is_rendered(this, &style).then(|| {
         while let Some(task) = shown.tasks.pop() {
@@ -100,6 +137,9 @@ struct Shown<'a> {
     spaced: bool,
     /// What is still to be done, the last first.
     tasks: Vec<Task>,
+    /// What alone is asked for, and whether the walk is in it.
+    part: Option<Part>,
+    is_inside: bool,
 }
 
 enum Task {
@@ -175,17 +215,42 @@ impl Shown<'_> {
 
     /// A line break or a tab that belongs to the text.
     fn ends_with(&mut self, unit: u16) {
+        if !self.is_inside {
+            return;
+        }
         self.space = false;
         self.put(unit);
         self.starts = true;
     }
 
+    /// The walk comes to a node.
+    fn comes_to(&mut self, r: Ref<Node>) {
+        if let Some(part) = &self.part {
+            self.is_inside |= part.first == Some(r);
+            self.is_inside &= part.stop != Some(r);
+        }
+    }
+
     fn text(&mut self, r: Ref<Node>, flow: Flow) {
-        if !flow.is_seen {
+        self.comes_to(r);
+        let is_inside = self.is_inside;
+        let ends = self.part.as_ref().map(|part| [part.start, part.end]);
+        self.is_inside &= ends.is_none_or(|[_, end]| end.0 != r);
+        if !flow.is_seen || !is_inside {
             return;
         }
         let States { store, mem } = self.states;
-        let given = text::whole(store, mem, mem.get(r).data());
+        let mut given = text::whole(store, mem, mem.get(r).data());
+        if let Some([start, end]) = ends.filter(|ends| ends.iter().any(|end| end.0 == r)) {
+            let from = if start.0 == r { start.1 as usize } else { 0 };
+            let to = if end.0 == r {
+                end.1 as usize
+            } else {
+                usize::MAX
+            };
+            let units: Vec<u16> = given.units().take(to).skip(from).collect();
+            given = Text::from_units(&units);
+        }
         let given = match flow.transform {
             Transform::None => given.units().collect(),
             Transform::Upper => given.to_string().to_uppercase().encode_utf16().collect(),
@@ -267,6 +332,7 @@ impl Shown<'_> {
 
     /// One element, which is a box of a row or a grid with `is_item`.
     fn element(&mut self, r: Ref<Node>, is_item: bool) {
+        self.comes_to(r);
         let states = self.states;
         let is = |names: &[&str]| states.is_one(r, names);
         let own = (self.style)(r);
@@ -307,7 +373,8 @@ impl Shown<'_> {
             && (is_inner || matches!(display, "inline" | "contents" | "ruby" | "ruby-text"));
         let is_flexible = matches!(display, "flex" | "grid" | "inline-flex" | "inline-grid");
         if REPLACED[..11].contains(&&states.html_name(r)[..]) {
-            if is_inline {
+            if !self.is_inside {
+            } else if is_inline {
                 self.settle();
                 (self.starts, self.spaced) = (false, false);
             } else {
@@ -345,9 +412,21 @@ impl Shown<'_> {
             let (starts, spaced) = (self.starts, self.spaced);
             self.tasks.push(Task::Around { starts, spaced });
         }
-        let breaks = if is(&["p"]) { 2 } else { 1 };
-        self.requires(breaks);
-        self.tasks.push(Task::Requires(breaks));
+        // Of a range Chrome says a second line behind a paragraph or a heading alone, where its margin is one.
+        let breaks = match self.part {
+            None if is(&["p"]) => [2, 2],
+            Some(_) if is(&["p", "h1", "h2", "h3", "h4", "h5", "h6"]) => {
+                let size = |name| {
+                    let size = of(name).trim_end_matches("px").parse::<f64>();
+                    size.unwrap_or(0.0)
+                };
+                let has_margin = size("margin-bottom") * 2.0 >= size("font-size");
+                [1, 1 + usize::from(has_margin)]
+            }
+            _ => [1, 1],
+        };
+        self.requires(breaks[0]);
+        self.tasks.push(Task::Requires(breaks[1]));
         if is(&["details"]) {
             self.details(r, flow);
         } else {

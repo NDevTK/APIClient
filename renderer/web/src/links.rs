@@ -55,8 +55,9 @@ fn href(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
 
 /// HTML §4.6.7.20 Link type "preload": what is asked for, if the link says what it is and that is of a type that may be used.
 /// Chrome 159 knows these words of `as`, and no others.
-fn preload(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Wanted> {
-    if !has(store, mem, r, "preload") || !sheets::applies(store, mem, r) {
+fn preload(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Wanted> {
+    let store = interpreter.store;
+    if !has(store, mem, r, "preload") || !sheets::applies(interpreter, mem, r) {
         return None;
     }
     let kind = get(store, mem, r, "type").unwrap_or_default();
@@ -92,8 +93,13 @@ fn preload(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Wanted> {
 /// `None`: nothing is to be done. An error: `as` names what is none, as there also the scripts of workers are.
 ///
 /// Residual: a module of CSS, which no script can import yet, is not asked for.
-fn module_preload(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Result<Wanted, ()>> {
-    let is_one = has(store, mem, r, "modulepreload") && sheets::applies(store, mem, r);
+fn module_preload(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    r: Ref<Node>,
+) -> Option<Result<Wanted, ()>> {
+    let store = interpreter.store;
+    let is_one = has(store, mem, r, "modulepreload") && sheets::applies(interpreter, mem, r);
     let href = href(store, mem, r).filter(|_| is_one)?;
     let word = get(store, mem, r, "as")
         .unwrap_or_default()
@@ -111,14 +117,15 @@ fn module_preload(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Result<Wante
 
 /// What the link asks for that is read ahead: see `scan`.
 pub fn ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<Wanted> {
-    let store = interpreter.store;
     let sheet = sheets::ahead(interpreter, mem, r).map(|(href, how)| Wanted {
         purpose: Use::Style,
         href,
         how,
     });
-    let module = || module_preload(store, mem, r).and_then(Result::ok);
-    sheet.or_else(|| preload(store, mem, r)).or_else(module)
+    let module = || module_preload(interpreter, mem, r).and_then(Result::ok);
+    sheet
+        .or_else(|| preload(interpreter, mem, r))
+        .or_else(module)
 }
 
 /// The attributes whose change has a link fetch again what it names.
@@ -165,7 +172,7 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         Resolved::Bad => None,
     };
     let integrity = attributes::get(mem, r, QName::plain(store.name("integrity")));
-    if let Some(wanted) = preload(store, mem, r)
+    if let Some(wanted) = preload(interpreter, mem, r)
         && let Some(address) = address(interpreter, mem, wanted.href)
     {
         let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
@@ -181,7 +188,7 @@ fn fetch(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
             hear(interpreter, mem, r, out);
         }
     }
-    match module_preload(store, mem, r) {
+    match module_preload(interpreter, mem, r) {
         None => {}
         Some(Err(())) => script::fail(interpreter, mem, r),
         Some(Ok(wanted)) => {

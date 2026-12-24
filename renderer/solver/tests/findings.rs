@@ -258,20 +258,21 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
 #[test]
 fn what_is_only_assumed_is_said() {
     let store = renderer_page::store();
-    let page = "<script>if (new Set(['<img']).has(name.slice(0, 4))) document.write(name)</script>";
+    let page = "<script>var o = Object.defineProperty({}, name.slice(0, 4), { value: 1 });
+        if (o['<img']) document.write(name)</script>";
     let mut explorer = Explorer::new(&store, page, &Visit::of(VISIT));
     while explorer.turn(1000) == Waits::New {}
-    let words = "an unknown as a key of a map or a set";
+    let words = "a property defined by an unknown";
     assert!(explorer.findings.is_empty());
     assert_eq!(explorer.assumed().collect::<Vec<_>>(), [(words, true)]);
     assert_eq!(explorer.ended[0].assumed, [words]);
-    let page = "<script>if (['<img'].includes(name.slice(0, 4))) document.write(name)</script>";
-    let mut explorer = Explorer::new(&store, page, &Visit::of(VISIT));
-    while explorer.turn(1000) == Waits::New {}
-    assert_eq!(
-        (explorer.findings.len(), explorer.assumed().count()),
-        (1, 0)
-    );
+    for has in ["['<img'].includes", "new Set(['<img']).has"] {
+        let page = format!("<script>if ({has}(name.slice(0, 4))) document.write(name)</script>");
+        let mut explorer = Explorer::new(&store, &page, &Visit::of(VISIT));
+        while explorer.turn(1000) == Waits::New {}
+        let assumed = explorer.assumed().count();
+        assert_eq!((explorer.findings.len(), assumed), (1, 0), "{has}");
+    }
 }
 
 /// The explorer once it rests on a page with this script, of which no request is answered.

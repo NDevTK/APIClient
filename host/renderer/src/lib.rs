@@ -9,19 +9,22 @@ pub use conversation::{Broken, Conversation, Heard};
 pub use requests::{Answer, Asked, Reply};
 
 use apiclient_messages::fonts::File;
+use apiclient_messages::picture::MEMORY;
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Opens;
 use apiclient_messages::{Bytes, Document, Request, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
+use apiclient_sandbox::region::Region;
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
 use std::ffi::OsStr;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// What came of a renderer's event.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Event {
-    /// Each names a document that this renderer was given and that was not at rest.
+    /// Each names a document that this renderer was given and that was not at rest, but for a gap and a frame.
     Said(ToHost),
     /// A page asks for something: [`Renderer::answer`] is owed.
     Asked(Box<Asked>),
@@ -35,6 +38,7 @@ pub struct Renderer {
     peer: Peer,
     conversation: Conversation,
     is_broken: bool,
+    memory: Arc<Region>,
 }
 
 impl Renderer {
@@ -45,6 +49,7 @@ impl Renderer {
         args: &[&OsStr],
         priority: Priority,
     ) -> Result<Renderer, Refused> {
+        let memory = Region::new(MEMORY);
         let (ours, theirs) = channel();
         let args: Vec<_> = [program.as_os_str()]
             .into_iter()
@@ -57,13 +62,20 @@ impl Renderer {
             env: &[],
             read: &[],
             channel: theirs,
+            region: Some(&memory),
             priority,
         })?;
         Ok(Renderer {
             peer: pump.add(child, ours),
             conversation: Conversation::default(),
             is_broken: false,
+            memory: Arc::new(memory),
         })
+    }
+
+    /// Where it draws its pages. What a frame names there stays until a later one is said to be shown, or the renderer spoils its own.
+    pub fn memory(&self) -> &Arc<Region> {
+        &self.memory
     }
 
     /// The peer's id, by which the pump names it in what it reports.
