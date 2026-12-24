@@ -82,11 +82,7 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       WHAT WAS THEREFORE NEVER ASKED IS THE ONLY THING IN THIS TREE THAT CAN ASK IT.
                       engine/idlgen.mjs, engine/idl_members.mjs and engine/idl_installed.mjs diff the spec's
                       member NAMES against the names each component installs, so they measure PRESENCE and
-                      nothing else — `grep -c variadic` over all three is zero. TWO LATER TOOLS NARROWED THAT
-                      GAP AND DID NOT CLOSE IT, and saying which is what stops the next reader building a third
-                      copy: engine/argaudit.mjs joins a member's DECLARED argument types against its own BODY,
-                      and engine/argtypegate.mjs joins that declaration against the IDL — both read the
-                      DECLARATION, so neither can see what the engine actually INSTALLED. idlharness.js asserts the
+                      nothing else — `grep -c variadic` over all three is zero. idlharness.js asserts the
                       properties a name cannot carry: a function object's `length` (the interface object's, an
                       operation's minimum argument count, a getter's 0 and a setter's 1), whether a name is an
                       accessor or a data property (attribute vs operation), the interface object's `name`, its

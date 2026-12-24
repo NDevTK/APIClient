@@ -1,43 +1,7 @@
-# Real-site corpus
+# Known-bad libraries
 
-The gate for "does this work on real webapps". The bytes come from THE NETWORK, at the moment of the run.
-
-THIS REPOSITORY CARRIES NO COPY OF ANYBODY ELSE'S SITE, AND THIS FILE USED TO DESCRIBE ONE AT LENGTH. A
-checked-in mirror tree, its `provenance.json` manifest, the fetcher that built it, the server that replayed
-it, and the two instruments whose only input was it are all deleted. What is left is a list of ADDRESSES and
-a driver that visits them.
-
-WHAT THE MIRROR BOUGHT, SAID PLAINLY, BECAUSE THE NEXT READER WILL RE-DERIVE THE ARGUMENT FOR IT. A live site
-changes under you, so two runs against one URL differ by the site AND by the engine, and a committed copy made
-a number BELONG TO A REVISION. That reasoning is sound and it is not what this project is for: a page's
-scripts and styles are computed and fetched at runtime, and an engine measured against a frozen copy is
-measured against a program no visitor is served. The repeatability the mirror bought is bought instead by
-what CLAUDE.md §Testing already prescribes for a moving subject — a run COUNT and a SPREAD rather than a
-single number, and comparison on the things that do not move with reach: a crash's IDENTITY, a conservation
-identity read within one sample, a count that cannot be true.
-
-WHAT WENT WITH IT, so nobody hunts for a file that was deliberately removed: `mirror.mjs` (fetch + freeze),
-`serve-faithful.mjs` (replay one frozen site), `backfill.mjs` (repair a frozen capture's declined resources),
-`reach.mjs` and `composed_diff.mjs` (both took the mirror directory and its manifest as their subject and
-have none without it). `corpus_programs.mjs` SURVIVES unchanged in contract: it takes a corpus DIRECTORY and
-reads the manifest beside it, which a real-network drive that saves what it fetched can supply.
-
-AND `fetch.mjs` IS THAT DRIVE. The sentence above named a thing nothing in the tree produced, and for a while
-nothing did — while the figures `absentrank.mjs` prints went on being quoted. CLAUDE.md
-§A-MEASUREMENT-CAN-OUTLIVE-ITS-INSTRUMENT rates that worse than a stale number: the figure is true, the method
-is sound, and a reader who re-derives it finds nothing, so a measurement nobody made and one whose tool was
-never committed render identically. THE SPLIT IS THE POINT AND IT IS NOT A COMPROMISE: the DRIVER is tracked
-and the CORPUS is not. A fresh clone gets the addresses and the code that visits them; it never gets somebody
-else's site. The output lands under `engine/.work/sitecorpus/`, ignored beside the other corpora this tree
-fetches at run time, and the manifest carries the (url, date, sha256) triple for every response — so a figure
-read out of one run is a fact about the instant that run names and about the sites that answered in it, never
-a property of "real bundles".
-
-    node list.mjs                       # (a module) the one reader of a site list
-    NODE_USE_ENV_PROXY=1 SITES=apps.tsv node testing/corpus/fetch.mjs   # fetch the programs, write the manifest
-    node engine/absentrank.mjs --corpus engine/.work/sitecorpus/mirror  # ... and rank an absence against them
-
-The real-site census is testing/census (testing/README.md), which runs the native host over its own seed list.
+The repository carries no copy of anybody else's site. The real-site census is `testing/census` (testing/README.md), which
+runs the native host over its own seed list.
 
 ## Known-vulnerability corpus
 

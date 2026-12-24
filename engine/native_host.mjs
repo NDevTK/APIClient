@@ -1,6 +1,5 @@
 /* The native host's build (`node engine/build.mjs native-host`): the host crate's lint, format check and
- * compile; and its run over a fixture document against the installed production ABI artifact, which
- * `node engine/stages.mjs native-host` makes.
+ * compile.
  *
  * cargo's target directory caches the compiled dependencies (wasmtime takes minutes) beside the object store,
  * named by a hash of the toolchain alone (CARGO_TARGET_DIR overrides it), and is shared by every checkout:

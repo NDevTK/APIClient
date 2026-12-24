@@ -33,7 +33,7 @@ Several agents share one repository, one object store and one machine.
 
 - Banned: `git reset --hard`, `git checkout -- <paths>`, `git stash`, `git clean`, a private index (`GIT_INDEX_FILE`), `git add -A`, `git add .`. They destroy or sweep other agents' uncommitted work with no record. Restore a tracked file with `git show HEAD:<path> > <path>`.
 - Stage only your own hunks (`git diff -- <files> | git apply --cached -`) and commit in the same uninterrupted operation, bare (a pathspec re-reads the working tree), with `git commit -F <lane-named file>`.
-- Publishing, post-push testing, the gate suite and the standing census are the coordinator's, in `docs/coordination.md`.
+- Publishing, landing tests and the standing census are the coordinator's, in `docs/coordination.md`.
 - Read tree claims at `origin/main` (`git show origin/main:<path>`); a checkout may be behind it.
 - When the stop hook reports uncommitted changes, commit only your own and report the rest.
 - Commit work in progress early in your own worktree: a container restart keeps commits and loses processes and uncommitted files.
@@ -131,7 +131,7 @@ These hold rules that bind one area. Before changing code in an area, read its f
 - `docs/spec/scheduler.md`: flow and document ordering, value, the frontier, acts and jobs.
 - `docs/spec/network-stack.md`: the host's network stack.
 - `docs/spec/host.md`: the host's platform layer, process layout and UI.
-- `docs/coordination.md`: publishing, post-push testing, the gate suite and the census (the coordinator's).
+- `docs/coordination.md`: publishing, landing tests and the census (the coordinator's).
 - `docs/scheduler-policy.md`: the current Level 1 and Level 2 policies.
 
 ## Security → SECURITY.md
@@ -149,7 +149,7 @@ These hold rules that bind one area. Before changing code in an area, read its f
 ## Build and testing
 
 - `node engine/build.mjs` is a compile: it resolves the revision, compiles, links, stamps and installs. No fixture, corpus or gate blocks a push. A range is compiled before it is pushed only when it touches a file that main changed since the range's base; `engine/publish.mjs`'s own checks over the range are the rest.
-- The main agent owns publishing. A lane builds its own commit in a lane-named frozen snapshot (`engine/frozen_snapshot.sh <sha> <lane> node engine/build.mjs`), never in the shared checkout and never around that script's queue, and never runs the gate suite.
+- The main agent owns publishing. A lane builds its own commit in a lane-named frozen snapshot (`engine/frozen_snapshot.sh <sha> <lane> node engine/build.mjs`), never in the shared checkout and never around that script's queue.
 - The DCHECKs are the gate; corpora exercise code so the asserts can fire. test262 runs with features always on, under forced time travel, and reports engagement and coverage with their denominators, an uncollected test counting as an excluded one. `test_forced.c`'s fixture documents are for targeted testing.
 - Verify on the real thing early: a change to layout, style, the scheduler or the network is read on real sites in the release host before more is built on it, because fixtures and dev builds do not show how a release instance fails (testing/README.md names the command; one fresh profile per case). Real Chrome is the oracle for live verify and for spec-versus-Chromium measurements, never a host.
 - Measure work, never wall time; a wall-clock budget is a backstop with a distinct signal. A loaded box corrupts a CPU reading, so quote the load with it.

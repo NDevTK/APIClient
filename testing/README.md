@@ -84,26 +84,6 @@ node testing/poc_chrome.mjs <chrome> <out.json> <result file or directory>...
 `testing/findings/` holds small pages with attacks on them, each attack with its steps and the verdict a solver must give
 it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all in real Chrome against a local server.
 
-## The served fixtures
-
-`testing/fixtures/` holds documents this project wrote, each stating in its own prose what it predicts. They are
-driven by hand: serve the directory and hand the native host a fixture's address.
-
-```
-git ls-files testing/fixtures/                              # the set
-node testing/fixtures_server.cjs &                          # serves the directory; FIX_PORT, default 8765
-engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
-  --user-data-dir <profile directory> --net-process engine/host/out/apiclient-net-process [--additional-trust-anchors <pem>] \
-  --seed http://127.0.0.1:8765/<name>
-```
-
-The oracle for a served fixture is the server's own access log, `testing/fixtures_access.<port>.log`, which
-`fixtures_server.cjs` truncates and stamps at startup and writes before it decides a status. `python3 -m
-http.server` is not interchangeable with it: it writes no access log, serves no `<file>.headers` sidecar and
-honours no `?pipe=status(...)`. A witness path in one of these documents is a constant, since a path composed
-from a computed value is not a concrete string and is never sent. No runner enumerates this directory, so
-nothing in it is collected by a gate.
-
 ## Rules that are not style
 
 * **One targeted minimal test at a time.** Never a bulk sweep against live sites.
@@ -112,17 +92,10 @@ nothing in it is collected by a gate.
   order orphans are reached all move under you. Report a live number with its run count, its
   spread, the ENGINE's revision and the HOUR, or do not report it as a comparison — the
   subject's own revision is not ours to state.
-  This bullet used to answer that with `a before/after belongs on frozen bytes — a mirror, a
-  fixture, a recorded payload replayed`, and the MIRROR half is RETIRED by the project owner:
-  a page's scripts and styles are computed and fetched at runtime, so a frozen copy of somebody
-  else's site is a program no visitor is served, and this repository carries none. The retired
-  wording is kept because a reader who re-derives it from run-to-run variance will re-propose a
-  mirror; `.gitignore`'s `testing/fixtures/*` block records the same retirement and the reason
-  it does NOT reach a fixture this project WROTE, which is an instrument rather than a capture.
-  What replaces the mirror needs no new mechanism: compare on the quantities that do not move
-  with reach — a crash's IDENTITY, a conservation identity read WITHIN one sample, a count that
-  cannot be true, a value that is wrong rather than small.
+  This repository keeps no copy of anybody else's site. Compare what does not move with reach:
+  a crash's identity, an identity read within one sample, a count that cannot be true, a value
+  that is wrong rather than small.
 * **On a site that aborts, the endpoint count beside the crash is noise.** How much a run
   learned before it died is a function of where the crash landed. The crash record is the
   stable fact.
-* Bulk gates (test262, WPT, solvergate) belong to the main agent and are run once, serialized.
+* The corpora (test262, WPT) belong to the main agent and run once a day on GitHub's machines.

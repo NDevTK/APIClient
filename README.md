@@ -123,15 +123,8 @@ node engine/build.mjs native         # the native engine build
 node engine/build.mjs native-host    # the Rust host beside the WASM engine
 ```
 
-`build.mjs` compiles, links, stamps and installs, and runs no document. The stages run afterwards against what it
-installed, each refusing an artifact whose stamp is not this checkout's build:
-
-```
-node engine/stages.mjs native [min]  # the native build's fixture documents and their parity stages
-node engine/stages.mjs native-host   # the Rust host over a fixture, on the WASM engine and, where built, the native one
-node engine/stages.mjs gates [min]   # the gate suite (slow), after the default build
-```
-
+`build.mjs` compiles, links, stamps and installs, and runs no document. The fixture documents, their replays and the
+release build run on GitHub's machines (`.github/workflows/fixtures.yml`), started with `node engine/ghtest.mjs <revision>`.
 A single fixture document runs against a native build: `qjs-native-none --doc <name>`. The document names
 are `TF_DOCS` in `engine/host/test_forced.c`.
 
