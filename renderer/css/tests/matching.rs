@@ -194,3 +194,57 @@ fn by_the_index() {
         assert_ne!(after, expected);
     }
 }
+
+/// 5,000 elements in a row of which no two have one chain, and rules that all have to be followed: no step does more than it was given
+/// and a little, however long the row is.
+#[test]
+fn a_step_is_no_longer_than_its_work() {
+    const COUNT: usize = 5000;
+    const QUANTUM: u32 = 200;
+    let items: String = (0..COUNT)
+        .map(|i| format!("<li class='c c{i}' data-x>{i}</li>"))
+        .collect();
+    let page = Page::parse(&format!("<!doctype html><ul>{items}</ul>"));
+    let rules = [
+        "li:nth-child(5001)",
+        "li:nth-last-of-type(5001)",
+        "li:nth-last-child(5001)",
+        "li:last-of-type.d",
+        ".d ~ .c + .c ~ .c",
+        "ul:has(.d) .c",
+        "ul:has(.c + .d) .c",
+        ":not(.c, .d) ~ .c",
+        "div * * .c",
+        "li:nth-child(3n of .c:not(.d)) > .c",
+    ];
+    let text = rules.join("{left:0}") + "{left:0}";
+    let sheet = Reader::new(false).step(text.as_bytes(), &page.store, &mut Work::new(u32::MAX));
+    let Poll::Ready(sheet) = sheet else {
+        panic!("it rests with work left");
+    };
+    let rules = Rules::new(vec![Arc::new(sheet)], &|_, _| true);
+    let (plain, none) = (page.plain(), Selectors::default());
+    let of = page.matching(&none, &plain);
+    let mut memo = Memo::new(&page.heap, &page.store, &rules);
+    let mut finding = Finding::default();
+    let (mut most, mut steps, mut found) = (0, 0, 0);
+    // The last ones have the most before them.
+    for r in page.elements().iter().rev().take(100) {
+        finding.begin(&rules, of, &mut memo, *r);
+        loop {
+            let mut work = Work::new(QUANTUM);
+            let step = finding.step(&rules, of, &mut memo, *r, &mut work);
+            (most, steps) = (work.charged().max(most), steps + 1);
+            if let Poll::Ready(rules) = step {
+                found += rules.len();
+                break;
+            }
+        }
+    }
+    assert_eq!(found, 0);
+    assert!(steps > 5_000, "{steps} steps");
+    assert!(
+        most <= u64::from(QUANTUM) + 1,
+        "{most} units in a step of {QUANTUM}"
+    );
+}

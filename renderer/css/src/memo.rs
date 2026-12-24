@@ -5,8 +5,8 @@ use crate::rules::{Filter, Key, Row, Rules};
 use crate::selector::ListId;
 use crate::selector_parser::lowered;
 use crate::unit::is_space;
+use renderer_base::Text;
 use renderer_base::hash::Seeded;
-use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
 use renderer_dom::{Attributes, Node, QName, Tree, node};
 use renderer_heap::{Derived, Heap, Ref, Value};
@@ -188,34 +188,13 @@ impl Memo {
         self.get(chain)
     }
 
-    /// The element's place among its siblings, or among those of its type, from 1; `last`: counted from the last.
-    pub(crate) fn place(
-        &mut self,
-        of: Matching<'_>,
-        r: Ref<Node>,
-        last: bool,
-        typed: bool,
-        work: &mut Work,
-    ) -> u32 {
-        if let Some(place) = self.places.get(&(r, last, typed)) {
-            return *place;
-        }
-        // All of them are counted at once, or a long list would be walked for each of its elements.
-        let mut counts: HashMap<Option<QName>, u32, Seeded> = HashMap::default();
-        let ahead = |r: Ref<Node>| if last { of.next(r) } else { of.previous(r) };
-        let mut at = Some(r);
-        while let Some(before) = at.and_then(ahead) {
-            at = Some(before);
-        }
-        while let Some(r) = at {
-            let name = typed.then(|| of.mem.get(r).name());
-            let count = counts.entry(name).or_default();
-            *count += 1;
-            self.places.insert((r, last, typed), *count);
-            at = if last { of.previous(r) } else { of.next(r) };
-            work.charge(1);
-        }
-        self.places[&(r, last, typed)]
+    /// The element's place among its siblings, or among those of its type, from 1, if they were counted; `last`: from the last.
+    pub(crate) fn place(&self, r: Ref<Node>, last: bool, typed: bool) -> Option<u32> {
+        self.places.get(&(r, last, typed)).copied()
+    }
+
+    pub(crate) fn put_place(&mut self, r: Ref<Node>, last: bool, typed: bool, place: u32) {
+        self.places.insert((r, last, typed), place);
     }
 
     /// The class list of the attribute's value.

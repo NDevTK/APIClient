@@ -9,12 +9,14 @@ use crate::memo::{Chain, ChainId, Memo};
 use crate::pseudo::State;
 use crate::selector::{Attribute, Combinator, Complex, ListId, Prefix, Selectors, Simple, Test};
 use crate::unit::{is_space, lower};
+use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
 use renderer_js::text;
+use std::collections::HashMap;
 use std::task::Poll;
 
 /// What an element is beside its place in the tree, its name and its attributes: asked of who holds that.
@@ -305,6 +307,7 @@ struct Count {
 #[derive(Debug)]
 enum Frame {
     Select(Select),
+    Places(Places),
     Has(Has),
     Count(Count),
 }
@@ -315,6 +318,41 @@ pub struct Matcher {
     frames: Vec<Frame>,
     /// What the frame that ended last found.
     found: Option<bool>,
+}
+
+/// Siblings being counted for `Memo::place`, all of them at once, or a long list would be walked for each of its elements. It answers
+/// nothing itself: what asked for a place asks again.
+#[derive(Debug)]
+struct Places {
+    at: Ref<Node>,
+    last: bool,
+    typed: bool,
+    /// It is still on its way to the first of them.
+    back: bool,
+    counts: HashMap<Option<QName>, u32, Seeded>,
+}
+
+impl Places {
+    /// Goes on by one sibling. False behind the last.
+    fn next(&mut self, of: Matching<'_>, memo: &mut Memo) -> bool {
+        let (before, behind) = match self.last {
+            true => (of.next(self.at), of.previous(self.at)),
+            false => (of.previous(self.at), of.next(self.at)),
+        };
+        if self.back
+            && let Some(before) = before
+        {
+            self.at = before;
+            return true;
+        }
+        self.back = false;
+        let name = self.typed.then(|| of.mem.get(self.at).name());
+        let count = self.counts.entry(name).or_default();
+        *count += 1;
+        memo.put_place(self.at, self.last, self.typed, *count);
+        self.at = behind.unwrap_or(self.at);
+        behind.is_some()
+    }
 }
 
 impl Matcher {
@@ -396,7 +434,7 @@ impl Matcher {
                     }
                     let holds = match found {
                         Some(found) => found != matches!(part, Simple::Not(_)),
-                        None => match select.part(of, memo, part, work) {
+                        None => match select.part(of, memo, part) {
                             Asked::Is(holds) => holds,
                             Asked::List(list) => {
                                 let (at, anchor) = (select.at, select.anchor);
@@ -416,6 +454,11 @@ impl Matcher {
                         select.part += 1;
                     } else if !select.again(of, memo) {
                         self.end(false);
+                    }
+                }
+                Frame::Places(places) => {
+                    if !places.next(of, memo) {
+                        self.frames.pop();
                     }
                 }
                 Frame::Has(has) => {
@@ -479,6 +522,19 @@ enum Asked {
     Frame(Frame),
 }
 
+impl Asked {
+    /// First the siblings of `r` have to be counted.
+    fn count(r: Ref<Node>, last: bool, typed: bool) -> Asked {
+        Asked::Frame(Frame::Places(Places {
+            at: r,
+            last,
+            typed,
+            back: true,
+            counts: HashMap::default(),
+        }))
+    }
+}
+
 impl Simple {
     /// Whether it asks of an element what its chain does not say.
     fn asks_beyond(self, of: Matching<'_>, memo: &Memo) -> bool {
@@ -507,10 +563,9 @@ impl Simple {
 }
 
 impl Select {
-    fn part(&mut self, of: Matching<'_>, memo: &mut Memo, part: Simple, work: &mut Work) -> Asked {
+    fn part(&mut self, of: Matching<'_>, memo: &mut Memo, part: Simple) -> Asked {
         let r = self.at.element;
 
-        let mut place = |last, typed| memo.place(of, r, last, typed, work);
         let holds = match part {
             Simple::Universal => true,
             Simple::Tag(tag) => {
@@ -556,9 +611,21 @@ impl Select {
             Simple::State(State::FirstChild) => of.previous(r).is_none(),
             Simple::State(State::LastChild) => of.next(r).is_none(),
             Simple::State(State::OnlyChild) => of.previous(r).is_none() && of.next(r).is_none(),
-            Simple::State(State::FirstOfType) => place(false, true) == 1,
-            Simple::State(State::LastOfType) => place(true, true) == 1,
-            Simple::State(State::OnlyOfType) => place(false, true) == 1 && place(true, true) == 1,
+            Simple::State(State::FirstOfType) => match memo.place(r, false, true) {
+                Some(place) => place == 1,
+                None => return Asked::count(r, false, true),
+            },
+            Simple::State(State::LastOfType) => match memo.place(r, true, true) {
+                Some(place) => place == 1,
+                None => return Asked::count(r, true, true),
+            },
+            Simple::State(State::OnlyOfType) => {
+                match (memo.place(r, false, true), memo.place(r, true, true)) {
+                    (Some(first), Some(last)) => first == 1 && last == 1,
+                    (None, _) => return Asked::count(r, false, true),
+                    (_, None) => return Asked::count(r, true, true),
+                }
+            }
             Simple::State(State::Empty) => of.is_empty(r),
             Simple::State(State::Root) => of.is_root(r),
             Simple::State(State::Scope) | Simple::NestingRoot => of.is_scope(r),
@@ -580,7 +647,10 @@ impl Select {
             Simple::Nth(at) => {
                 let nth = of.selectors.nths[at as usize];
                 let Some(list) = nth.of else {
-                    return Asked::Is(nth.holds(place(nth.last, nth.typed)));
+                    return match memo.place(r, nth.last, nth.typed) {
+                        Some(place) => Asked::Is(nth.holds(place)),
+                        None => Asked::count(r, nth.last, nth.typed),
+                    };
                 };
                 return Asked::Frame(Frame::Count(Count {
                     nth: at,
