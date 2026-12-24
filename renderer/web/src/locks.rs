@@ -32,12 +32,12 @@ fn cell(mem: &Mem, request: Value, i: u32) -> Value {
 
 /// The requests that are not over, those that are held among them, in the order they were made.
 fn all(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Row> {
-    let window = window::window(interpreter, mem);
-    if let Some(known) = mem.get(window).locks.some() {
+    let site = window::site(interpreter, mem);
+    if let Some(known) = mem.get(site).locks.some() {
         return known;
     }
     let new = Row::of(mem, List::default());
-    mem.edit(window).locks = new;
+    mem.edit(site).locks = new;
     new
 }
 

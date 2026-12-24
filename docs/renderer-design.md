@@ -95,6 +95,12 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
 - A member of a web interface is its algorithm and nothing else. What it takes and gives, and how an attribute reflects, stands in
   tables written from the Web IDL files (`renderer/idl`), and one machine does Web IDL's part for all: the check of `this`, the
   conversions, which rest wherever the page's code runs, and the messages. A member without an algorithm is absent.
+- A function runs in the realm that it was made in. One realm runs at a time, and between the frames of two functions of different ones
+  lies a frame that goes back to the caller's.
+- The frames of a page that show documents of its own origin are in its world. Each has a realm, a share of the event loop, a parser
+  and a document. Whoever runs the page lets each document go on with its load, and then takes the task of all of them that is due
+  first, by its time and by its place among all that were queued. The window of a frame is made when something first asks for it. When a
+  frame navigates, the old and the new global object exchange what they are, so the one that others hold is the window that is shown.
 - An unknown is a value like any other: a handle to a record of its source, its domain and its example. An operation that reads
   the kind of a value has to handle the unknown, because the match does not compile without it.
 

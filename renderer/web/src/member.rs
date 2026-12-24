@@ -161,6 +161,10 @@ pub struct Web {
     pub content_loaded: Machine,
     pub execute: Machine,
     pub loaded: Machine,
+    pub frame_opens: Machine,
+    pub frame_opens_blank: Machine,
+    pub frame_loads: Machine,
+    pub frame_told: Machine,
     /// Those of `url_record` and `search_params`.
     pub parse_address: Machine,
     pub encode: Machine,
@@ -325,12 +329,16 @@ pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     thread.expect("an interpreter of a store with this crate's tables")
 }
 
-/// How large the page's window is, for who does not change anything of the thread.
-pub fn window_of(interpreter: &Interpreter<'_>) -> Window {
+/// How large the window of the realm that runs is.
+pub fn window_of(interpreter: &Interpreter<'_>, mem: &Mem) -> Window {
     let thread = interpreter.thread.downcast_ref::<Thread>();
-    thread
+    let page = thread
         .expect("an interpreter of a store with this crate's tables")
-        .window
+        .window;
+    match crate::frames::view(interpreter, mem) {
+        Some(view) => Window { view, ..page },
+        None => page,
+    }
 }
 
 pub fn web(store: &Store) -> &Web {
@@ -850,6 +858,15 @@ pub fn tables() -> Tables {
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let area = machine(&mut tables, "area", 1, crate::focus::area);
     let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let frame_opens = machine(&mut tables, "frame_opens", 0, crate::frames::opens);
+    let frame_opens_blank = machine(
+        &mut tables,
+        "frame_opens_blank",
+        0,
+        crate::frames::opens_blank,
+    );
+    let frame_told = machine(&mut tables, "frame_told", 1, crate::frames::told);
+    let frame_loads = machine(&mut tables, "frame_loads", 1, crate::frames::loads);
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
@@ -985,6 +1002,9 @@ pub fn tables() -> Tables {
             let number = tables.natives.len() as u32;
             let machine = Native::of(0, of.name, 0, Run::Steps(own, run)).role(Role::Loose);
             tables.natives.push(machine);
+            if of.name == "postMessage" && of.home == Home::Window {
+                tables.asks_caller = Some(Machine::native(number));
+            }
             of.does = Does::Machine(number);
         }
     }
@@ -1011,6 +1031,10 @@ pub fn tables() -> Tables {
         content_loaded,
         execute,
         loaded,
+        frame_opens,
+        frame_opens_blank,
+        frame_loads,
+        frame_told,
         parse_address,
         encode,
         divide,

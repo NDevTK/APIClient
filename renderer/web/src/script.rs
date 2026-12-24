@@ -3,6 +3,7 @@
 
 use crate::address::{self, Resolved};
 use crate::element;
+use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::image;
 use crate::links;
@@ -105,6 +106,7 @@ pub fn changed(
     const SRC: QName = QName::plain(Name::SRC);
     links::changed(interpreter, mem, r, name);
     image::changed(interpreter, mem, r, name);
+    frames::changed(interpreter, mem, r, name);
     if is_set && mem.get(r).name() == QName::html(Name::SCRIPT) {
         if name == SRC && may_start(mem, r) && is_connected(mem, r) {
             let prepared = prepare(interpreter, mem, r, false);

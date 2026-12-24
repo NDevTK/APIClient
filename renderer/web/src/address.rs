@@ -31,7 +31,25 @@ fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
 /// The flag: whether a base element gave it, whose text says then what of the address is unknown.
 fn base(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> (Value, bool) {
     let store: &Store = interpreter.store;
-    let own = Value::name(store.intern(of_document(store, mem, document)).0);
+    // §2.4.3 "fallback base URL": of a document that has its origin from the one around it, that one's base URL.
+    let creators =
+        window::showing(mem, document).map_or(Vec::new(), |of| window::creators(mem, of));
+    let last = creators.last().copied().unwrap_or(document);
+    let mut own = Value::name(store.intern(of_document(store, mem, last)).0);
+    for around in creators.into_iter().rev() {
+        own = base_in(interpreter, mem, around, own).0;
+    }
+    base_in(interpreter, mem, document, own)
+}
+
+/// The same of a document whose fallback base URL is `own`.
+fn base_in(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    own: Value,
+) -> (Value, bool) {
+    let store: &Store = interpreter.store;
     if !node::has_bases(mem, document) {
         return (own, false);
     }
@@ -293,7 +311,9 @@ pub fn base_uri(s: &mut Step<'_, '_>) -> Next {
     let this = s.object(B);
     let document = s.mem.get(this).owner();
     let (base, is_given) = base(s.interpreter, s.mem, document);
-    if !is_given && document == window::document(s.interpreter, s.mem) {
+    let own = window::window(s.interpreter, s.mem);
+    let is_own = document == s.mem.get(own).document && window::principal(s.mem, own) == own;
+    if !is_given && is_own {
         return window::href(s);
     }
     Next::Return(base)

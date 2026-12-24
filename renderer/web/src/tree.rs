@@ -4,6 +4,7 @@ use crate::control;
 use crate::details;
 use crate::exception;
 use crate::focus;
+use crate::frames;
 use crate::image;
 use crate::links;
 use crate::member::web;
@@ -483,7 +484,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         if sheets::is_owner(s.mem, next) {
                             stylesheet::forget(s.interpreter.store, s.mem, next);
                         }
-                        if script::may_start(s.mem, next) {
+                        if script::may_start(s.mem, next) || frames::is_container(s.mem, next) {
                             Row::push(s.mem, scripts, Value::object(next));
                         } else if links::may_load(s.mem, next) {
                             links::load(s.interpreter, s.mem, next, false);
@@ -509,6 +510,14 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let next = node::of_value(next);
             if !is_connected(s.mem, next) {
                 return Next::More;
+            }
+            if frames::is_container(s.mem, next) {
+                if !frames::enters(s.interpreter, s.mem, next) {
+                    return Next::More;
+                }
+                let kind = Value::name(s.interpreter.store.name("load").0);
+                let fire = web(s.interpreter.store).fire;
+                return s.run(fire, [Value::object(next), kind], AT, 9);
             }
             match script::prepare(s.interpreter, s.mem, next, false) {
                 Prepared::Nothing => Next::More,

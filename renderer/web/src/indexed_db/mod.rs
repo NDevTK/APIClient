@@ -364,20 +364,20 @@ pub fn names_of_indexes(store: &Store, mem: &mut Mem, of: Ref<ObjectStore>) -> V
 
 /// The factory of the window, which `indexedDB` makes.
 fn factory(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Factory> {
-    let window = window::window(interpreter, mem);
-    if let Some(known) = mem.get(window).databases.some() {
+    let site = window::site(interpreter, mem);
+    if let Some(known) = mem.get(site).databases.some() {
         return known;
     }
     let (new, _) = mem.make::<Factory>(0);
-    mem.edit(window).databases = new;
+    mem.edit(site).databases = new;
     new
 }
 
 /// HTML §8.1.7.3 "perform a microtask checkpoint", its step "cleanup Indexed Database transactions": those that a script made rest
 /// until one of their requests tells of its result.
 pub fn cleanup(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
-    let window = window::window(interpreter, mem);
-    let Some(factory) = mem.get(window).databases.some() else {
+    let site = window::site(interpreter, mem);
+    let Some(factory) = mem.get(site).databases.some() else {
         return;
     };
     let fresh = std::mem::take(&mut mem.edit(factory).fresh);

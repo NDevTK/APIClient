@@ -1768,10 +1768,16 @@ impl ZoneFetch {
         let answerer = decision.answerer;
         let site_fn = |h: &str| public_suffix::registrable_domain(h).map(str::to_owned);
         let url_origins: Vec<Origin> = f.url_list.iter().map(origin_of_url).collect();
+        // The document of a frame at the page's origin is asked for in the mode that keeps it there, and says what every navigation says.
+        let said = if r.destination.is_navigation() {
+            Mode::Navigate
+        } else {
+            r.mode
+        };
         let md_request = fetch_metadata::Request {
             url_list: &url_origins,
             origin: &f.request_origin,
-            mode: r.mode,
+            mode: said,
             destination: r.destination,
             user_activation: r.user_activation,
             user_initiated: r.client.is_none(),
@@ -1783,7 +1789,7 @@ impl ZoneFetch {
             request_origin_header(
                 &serialized_origin,
                 &f.method,
-                mode_word(r.mode),
+                mode_word(said),
                 current.as_str(),
                 f.policy,
                 r.destination == Destination::None && !r.is_prefetch,
@@ -2352,6 +2358,33 @@ pub(crate) mod tests {
         assert_eq!(shown.cookies, ["b"]);
         p.resumable = false;
         assert!(z.preview_next(&p).is_err());
+    }
+
+    /// The document of a frame is asked for in the mode "same-origin", so a redirect to another origin ends before that one is asked:
+    /// the process of the page around it gets nothing of what is there.
+    #[test]
+    fn the_document_of_a_frame_does_not_leave_its_origin() {
+        let mut z = zone_fetch();
+        let seen = Url::parse("https://a.test/", None).expect("a URL");
+        let mut hop = |target| {
+            let mut f = paused_at(target).f;
+            f.r.destination = Destination::IFrame;
+            f.r.mode = Mode::SameOrigin;
+            f.r.client = Some(DocumentRecord {
+                name: "d1".to_owned(),
+                url: seen.to_string(),
+                origin: origin_of_url(&seen),
+                referrer_policy: ReferrerPolicy::default(),
+                record: f.doc,
+            });
+            f.request_origin = origin_of_url(&seen);
+            z.hop_facts(&mut f).map(|_| ())
+        };
+        assert!(hop("https://a.test/frame").is_ok());
+        let Err(Stop::NetworkError { why }) = hop("https://bank.test/") else {
+            panic!("another origin was asked for a frame's document");
+        };
+        assert_eq!(why, "a same-origin request to another origin");
     }
 
     /// The page's request is recorded as it was composed, once: its headers and body, whether it included credentials and

@@ -4,6 +4,7 @@ use crate::address::{self, Resolved};
 use crate::control;
 use crate::details;
 use crate::event;
+use crate::frames;
 use crate::history;
 use crate::member::{Built, steps, web};
 use crate::mouse;
@@ -341,8 +342,6 @@ fn go(s: &mut Step<'_, '_>, this: Ref<Node>, event: Ref<Object>) -> Next {
 
 /// What a link, an area or a form says of its navigation, with the target that a button gave it: §4.2.3 "get an element's target", §7.3.1.7 "choose a navigable",
 /// §4.6.5 "get an element's noopener", §4.6.7.13 and §4.6.7.14, the link types `noopener` and `noreferrer`.
-///
-/// Residual: `_parent` and `_top` are the window itself, since a document is the only one of its window until iframes have theirs.
 pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     let store: &Store = s.interpreter.store;
     let get = |r, name| {
@@ -358,7 +357,8 @@ pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>, target: Option<String>) -> Aim {
     let lowered = window.to_ascii_lowercase();
     if is_dangling || lowered == "_blank" {
         "_blank".clone_into(&mut window);
-    } else if ["_self", "_parent", "_top"].contains(&&lowered[..])
+    } else if lowered == "_self"
+        || frames::is_top(s.interpreter, s.mem) && ["_parent", "_top"].contains(&&lowered[..])
         || window == window::target_name(s.interpreter, s.mem)
     {
         window.clear();

@@ -59,6 +59,7 @@ const IMAGE: QName = QName::html(Name::IMG);
 const INPUT: QName = QName::html(Name::INPUT);
 const VIDEO: QName = QName::html(Name::VIDEO);
 const LINK: QName = QName::html(Name::LINK);
+const IFRAME: QName = QName::html(Name::IFRAME);
 const DETAILS: QName = QName::html(Name::DETAILS);
 const META: QName = QName::html(Name::META);
 const BASE: QName = QName::html(Name::BASE);
@@ -732,7 +733,7 @@ impl Step<'_> {
             BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
             _ => false,
         };
-        if is_told && count > 0 {
+        if is_told && count > 0 || name == IFRAME {
             self.made = self.made.push(self.mem, Value::object(node));
         }
     }

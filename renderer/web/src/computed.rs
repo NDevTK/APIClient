@@ -5,6 +5,7 @@
 //! `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows as: `width` that is `auto`, `::highlight(a)`
 //! without a style, and a page that turns a class and reads a style in a loop taking far longer than its work.
 
+use crate::frames;
 use crate::given::Given;
 use crate::member::{Built, steps};
 use crate::select::Answers;
@@ -61,6 +62,7 @@ const CHANGE: u64 = 16;
 
 /// Has the style of an element of the page's document made, or what the machine is to do before it asks again.
 pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
+    frames::measures(s)?;
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
@@ -87,15 +89,16 @@ pub fn ready(s: &mut Step<'_, '_>, element: Ref<Node>) -> Early<Arc<Styled>> {
 fn get(s: &mut Step<'_, '_>) -> Next {
     let element = s.given(0).as_object().expect("an element");
     if s.stage() == 0 {
-        let document = window::document(s.interpreter, s.mem);
-        if s.mem.get(element).owner() == document && is_connected(s.mem, element) {
-            need!(ready(s, element));
+        let document = s.mem.get(element).owner();
+        if window::showing(s.mem, document).is_some() && is_connected(s.mem, element) {
+            need!(frames::step_in(s, document, |s| ready(s, element)));
             return s.to(1);
         }
         return s.to(2);
     }
     if s.stage() == 1 {
-        need!(boxes::faces_come(s));
+        let document = s.mem.get(element).owner();
+        need!(frames::step_in(s, document, boxes::faces_come));
         return s.to(2);
     }
     let given = s.given(1);
@@ -125,8 +128,7 @@ pub fn subject(store: &Store, mem: &Mem, r: Ref<Object>) -> Option<Subject> {
     })
 }
 
-/// What `ask` finds in the style, or none where there is no style: of an element outside of the page's document, and of a
-/// pseudo-element that there is not.
+/// What `ask` finds in the style, or none where there is no style: of an element of no window, and of a pseudo-element that there is not.
 fn with<R>(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -136,6 +138,11 @@ fn with<R>(
 ) -> Option<R> {
     let Subject { element, pseudo } = of;
     let document = window::document(interpreter, mem);
+    debug_assert!(
+        mem.get(element).owner() == document
+            || window::showing(mem, mem.get(element).owner()).is_none(),
+        "a style is asked for in the window of its element"
+    );
     let is_shown = mem.get(element).owner() == document
         && is_connected(mem, element)
         && shadow::is_flat(interpreter.store, mem, element);
@@ -224,11 +231,14 @@ pub fn text(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject, 
         Of::Property(property) => property.name().to_owned(),
         Of::Custom(name) => store.text(name).to_string(),
     };
-    let laid = match resolved::asks_for_box(&name) {
-        true => boxes::used(interpreter, mem, subject.element),
-        false => None,
-    };
-    let units = with(interpreter, mem, subject, laid, |asked| asked.text(&name));
+    let document = mem.get(subject.element).owner();
+    let units = frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+        let laid = match resolved::asks_for_box(&name) {
+            true => boxes::used(interpreter, mem, subject.element),
+            false => None,
+        };
+        with(interpreter, mem, subject, laid, |asked| asked.text(&name))
+    });
     text::of_units(mem, &units.unwrap_or_default())
 }
 
@@ -236,10 +246,13 @@ pub fn text(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject, 
 pub fn count(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject) -> u32 {
     let names = resolved::names().len();
     let custom = |asked: &mut Asked<'_>| asked.style().custom().len();
-    with(interpreter, mem, subject, None, |asked| {
-        names + custom(asked)
-    })
-    .unwrap_or(0) as u32
+    let document = mem.get(subject.element).owner();
+    let count = frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+        with(interpreter, mem, subject, None, |asked| {
+            names + custom(asked)
+        })
+    });
+    count.unwrap_or(0) as u32
 }
 
 pub fn item(
@@ -249,7 +262,8 @@ pub fn item(
     index: u32,
 ) -> Option<Value> {
     let (store, index) = (interpreter.store, index as usize);
-    let name = with(interpreter, mem, subject, None, |asked| {
+    let document = mem.get(subject.element).owner();
+    let ask = |asked: &mut Asked<'_>| {
         let names = resolved::names();
         if let Some(name) = names.get(index) {
             return Some(store.name(name));
@@ -258,6 +272,9 @@ pub fn item(
         let mut custom = asked.style().custom();
         custom.sort_by_cached_key(|name| store.text(*name).to_string());
         custom.get(index - names.len()).copied()
+    };
+    let name = frames::within_that_of(interpreter, mem, document, |interpreter, mem| {
+        with(interpreter, mem, subject, None, ask)
     });
     Some(Value::name(name??.0))
 }

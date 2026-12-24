@@ -5,7 +5,8 @@
 //! of either. The next diff builds: a fragment that says that an unknown went into it. Absence shows as: a page that takes one arm for
 //! a width that goes by a text it was sent.
 
-use crate::member::thread;
+use crate::frames;
+use crate::member::{thread, window_of};
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::state::States;
@@ -247,6 +248,12 @@ impl Source for Sized<'_> {
 /// face the path goes on no further, since any number would be made up, and a page that caught an error would go a way that no browser
 /// takes.
 pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
+    frames::measures(s)?;
+    ready_as_is(s)
+}
+
+/// The same for the window in the size that it was found in last.
+pub fn ready_as_is(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
@@ -337,8 +344,9 @@ fn go_on(
     work: &mut Work,
 ) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
+    let view = window_of(interpreter, mem).view;
     let of = thread(interpreter);
-    let (image, view) = (of.image, of.window.view);
+    let image = of.image;
     let Some(mut faces) = of.faces.take() else {
         return Ok(Poll::Ready(There::Never));
     };
@@ -389,13 +397,9 @@ pub fn used(
 fn used_of(own: &Own<'_>) -> Used {
     let (style, whole, room, port) = (own.style, own.area[1], own.around[1], own.port);
     let padding = own.fragment.padding;
-    let inner = client_size(own);
     let size = match style.by_border {
         true => whole,
-        false => [
-            (inner[0] - padding[LEFT] - padding[RIGHT]).or_zero(),
-            (inner[1] - padding[TOP] - padding[BOTTOM]).or_zero(),
-        ],
+        false => content_size(own),
     };
     let mut margin = [TOP, RIGHT, BOTTOM, LEFT].map(|side| {
         let own = style.margin[side].as_ref();
@@ -725,6 +729,15 @@ pub fn around(all: &[Rect]) -> Rect {
         ]
     });
     [left, top, right - left, bottom - top]
+}
+
+/// The size of its content box.
+pub fn content_size(own: &Own<'_>) -> Point {
+    let (inner, padding) = (client_size(own), own.fragment.padding);
+    [
+        (inner[0] - padding[LEFT] - padding[RIGHT]).or_zero(),
+        (inner[1] - padding[TOP] - padding[BOTTOM]).or_zero(),
+    ]
 }
 
 /// The padding box without its scroll bars.

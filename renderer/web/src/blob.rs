@@ -252,12 +252,12 @@ pub fn nothing(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
 
 /// §8 "blob URL store" of the window: addresses, and what each stands for.
 fn addresses(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Map> {
-    let window = window::window(interpreter, mem);
-    if let Some(kept) = mem.get(window).blobs.some() {
+    let site = window::site(interpreter, mem);
+    if let Some(kept) = mem.get(site).blobs.some() {
         return kept;
     }
     let made = Map::new(mem);
-    mem.edit(window).blobs = made;
+    mem.edit(site).blobs = made;
     made
 }
 

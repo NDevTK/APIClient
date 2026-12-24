@@ -13,6 +13,7 @@ use crate::select::Answers;
 use crate::state::States;
 use crate::style::tokenized;
 use crate::tree::is_connected;
+use crate::visit::Window;
 use crate::{address, body, media, platform, script, stylesheet, tasks, window};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
@@ -57,9 +58,9 @@ pub struct Read {
     sheets: HashMap<(Text, bool), Arc<Sheet>, Seeded>,
     /// The rows of sheets that were used last.
     sets: Vec<Set>,
-    /// The browser's rules alone, and those of shadow trees by the places of their sheets in memory.
+    /// The browser's rules alone, and those of shadow trees by the places of their sheets in memory and the size of the window.
     browser: Option<Arc<Rules>>,
-    trees: HashMap<Vec<Place>, Arc<Rules>, Seeded>,
+    trees: HashMap<(Vec<Place>, [u32; 2]), Arc<Rules>, Seeded>,
     layouts: Option<Arc<Mutex<Layouts>>>,
 }
 
@@ -71,6 +72,7 @@ const TREES: usize = 1 << 12;
 /// The styles of a world's document, as of one change of it.
 pub struct Styled {
     document: Ref<Node>,
+    window: Window,
     seen: u32,
     rules: Arc<Rules>,
     /// Those with the rules of the shadow trees.
@@ -137,7 +139,7 @@ pub fn applies(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
     };
     let text = text::whole(store, mem, media);
     let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
-    media.matches(&media::machine(window_of(interpreter)))
+    media.matches(&media::machine(window_of(interpreter, mem)))
 }
 
 /// What a link asks for that is read ahead, and how: one whose `media` does not hold is asked for behind it, as in Chrome 159.
@@ -391,7 +393,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let seen = Changes::count(mem, document);
     let adopted = stylesheet::adopted(interpreter.store, mem, document);
     let old = mem.derived::<Styled>();
-    let old = old.filter(|old| old.document == document);
+    let window = window_of(interpreter, mem);
+    let old = old.filter(|old| old.document == document && old.window == window);
     let is_now = |old: &&Arc<Styled>| {
         let is_same = |of: &Within| {
             let adopted = stylesheet::adopted(interpreter.store, mem, of.root);
@@ -425,12 +428,15 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         None => {
             let base = base.map(Arc::new);
             let (used, owners) = sheets(interpreter, mem, document, base.as_ref());
-            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky));
+            let (rules, maker) = set(interpreter, used, (base.clone(), is_quirky), window);
             (rules, maker, base, owners.into())
         }
     };
     let trees = match node::has_shadows(mem, document) {
-        true => within(interpreter, mem, (document, base.as_ref()), old.as_ref()),
+        true => {
+            let from = (document, base.as_ref());
+            within(interpreter, mem, from, window, old.as_ref())
+        }
         false => Vec::new(),
     };
     let layouts = &mut thread(interpreter).sheets.layouts;
@@ -470,6 +476,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     };
     let new = Arc::new(Styled {
         document,
+        window,
         seen,
         rules,
         scopes,
@@ -491,9 +498,9 @@ fn within(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     (document, base): (Ref<Node>, Option<&Arc<Url>>),
+    window: Window,
     old: Option<&(Vec<Ref<Node>>, Arc<Styled>)>,
 ) -> Vec<Within> {
-    let window = window_of(interpreter);
     if thread(interpreter).sheets.browser.is_none() {
         let sheet = renderer_css::browser_sheet::read(interpreter.store);
         let used = Used {
@@ -538,7 +545,7 @@ fn within(
             used.remove(0);
             Within {
                 root,
-                rules: tree_rules(interpreter, used),
+                rules: tree_rules(interpreter, used, window),
                 owners: owners.into(),
                 adopted: stylesheet::adopted(interpreter.store, mem, root),
             }
@@ -553,15 +560,17 @@ fn place(used: &Used) -> Place {
 }
 
 /// The rules of the sheets of a shadow tree, which many trees may share.
-fn tree_rules(interpreter: &mut Interpreter<'_>, used: Vec<Used>) -> Arc<Rules> {
-    let window = window_of(interpreter);
+fn tree_rules(interpreter: &mut Interpreter<'_>, used: Vec<Used>, window: Window) -> Arc<Rules> {
     let trees = &mut thread(interpreter).sheets.trees;
     if trees.len() >= TREES {
         trees.clear();
     }
     let places: Vec<Place> = used.iter().map(place).collect();
     let made = || Arc::new(Rules::new(used, &media::machine(window)));
-    trees.entry(places).or_insert_with(made).clone()
+    trees
+        .entry((places, window.view))
+        .or_insert_with(made)
+        .clone()
 }
 
 /// The rules of some sheets for a document with the base address, in quirks mode or not, and what makes styles of them.
@@ -569,8 +578,8 @@ fn set(
     interpreter: &mut Interpreter<'_>,
     used: Vec<Used>,
     (base, quirks): (Option<Arc<Url>>, bool),
+    window: Window,
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
-    let window = window_of(interpreter);
     let environment = Environment {
         viewport: window.view.map(f64::from),
         quirks,

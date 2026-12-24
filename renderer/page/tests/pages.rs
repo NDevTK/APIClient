@@ -378,6 +378,7 @@ fn an_unknown_that_has_no_example_is_named_where_a_text_is_taken() {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => break rest,
         }
     };
@@ -510,6 +511,7 @@ fn measured(
                 rested += 1;
                 comes.store(rested == 2, Ordering::Relaxed);
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => return (pages.interpreter.printed, rested, rest),
         }
     }

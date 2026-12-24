@@ -55,6 +55,10 @@ pub fn request(
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
     }
+    // What it brings is this renderer's to read, so no other mode may bring it.
+    if asked.destination == Destination::Frame && asked.mode != Mode::SameOrigin {
+        return Err(format!("a frame's document in the mode {:?}", asked.mode));
+    }
     // The visit's own act, by this browser, is the person's; what another path asks is the tool's.
     let own = is_visited && !asked.way.forced && !asked.way.pinned;
     let role = if own { Role::Person } else { Role::Solving };
@@ -121,6 +125,7 @@ pub fn destination(of: &Destination) -> fetch_metadata::Destination {
         Destination::Text => To::Text,
         Destination::Font => To::Font,
         Destination::Track => To::Track,
+        Destination::Frame => To::IFrame,
     }
 }
 
@@ -324,6 +329,11 @@ mod tests {
             method("GET / HTTP/1.1\r\n"),
             method(""),
             method("GET"),
+            Asked {
+                destination: Destination::Frame,
+                mode: Mode::NoCors,
+                ..asked()
+            },
         ] {
             assert!(
                 request(&wrong, &document(), true, Instant::now()).is_err(),

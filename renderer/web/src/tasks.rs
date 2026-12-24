@@ -6,6 +6,7 @@
 
 use crate::event;
 use crate::fonts;
+use crate::frames;
 use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
@@ -48,8 +49,8 @@ record! {
     pub struct Loop = 48 {
         /// The nesting level of the timer that runs, or 0.
         nesting: u16,
-        gap: u32,
-                order: f64,
+        /// How many documents of its frames wait, which delays the load event.
+        pub frames_open: u32,
         /// When the window's time began, in milliseconds since 1970.
         start: f64,
         /// `Task`s as a heap: none is before the one at half its place.
@@ -61,8 +62,6 @@ record! {
         idles: List<Value>,
         /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
         times: List<Value>,
-        /// All `Request`s that were made, by their numbers from 1 on.
-        pub requests: List<Value>,
         /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one.
         pub modules: Ref<Map>,
         /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
@@ -79,9 +78,6 @@ record! {
         pub ordered: List<Value>,
         /// HTML §4.12.1.1 "currentScript object", or null.
         pub script: Value,
-        /// How many requests were told to who runs the page, and how many have no answer.
-        pub told: u32,
-        pub open: u32,
         /// How many scripts will run as soon as they can, and how many images wait: what delays the load event.
         pub scripts: u32,
         pub images: u32,
@@ -101,7 +97,7 @@ record! {
 impl Loop {
     /// HTML §13.2.7 step 8: whether something delays the load event.
     pub fn delays_load(&self) -> bool {
-        self.scripts != 0 || self.images != 0 || self.sheets != 0
+        self.scripts != 0 || self.images != 0 || self.sheets != 0 || self.frames_open != 0
     }
 }
 
@@ -206,20 +202,13 @@ pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     r
 }
 
-/// The loop of a window that takes the place of another: nothing that waited in `old` comes any more, and the numbers of its
-/// requests stay theirs.
-pub fn renew(interpreter: &Interpreter<'_>, mem: &mut Mem, old: Ref<Loop>) -> Ref<Loop> {
-    let requests = mem.get(old).requests;
-    for i in 0..requests.len() {
-        let r = request::request(requests.get(mem, i).expect("inside the list"));
-        if mem.get(r).answer == Value::HOLE {
-            mem.edit(r).answer = Value::FALSE;
-        }
-    }
-    let r = new(interpreter, mem);
+/// The window of this loop shows another document from now on, which is not loaded: nothing of the load of the one before counts.
+pub fn begins_again(mem: &mut Mem, r: Ref<Loop>) {
+    let times = List::default().extend(mem, [Value::HOLE; STEPS.len()]);
     let of = mem.edit(r);
-    (of.requests, of.told) = (requests, requests.len());
-    r
+    (of.times, of.ready, of.opened) = (times, Ready::Loading as u16, 0);
+    (of.deferred, of.ordered) = (List::default(), List::default());
+    (of.modules, of.import_map) = (Ref::NONE, Ref::NONE);
 }
 
 /// Milliseconds since the window's time began.
@@ -305,8 +294,9 @@ const LAST: f64 = 1e15;
 fn wait_at(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f64, behind: f64) {
     let all = of(interpreter, mem);
     let due = time(interpreter, mem) + delay;
-    let order = mem.get(all).order + 1.0;
-    mem.edit(all).order = order;
+    let site = window::site(interpreter, mem);
+    let order = mem.get(site).order + 1.0;
+    mem.edit(site).order = order;
     let order = order + behind;
     let new = mem.edit(r);
     (new.due, new.order) = (due, order);
@@ -382,11 +372,16 @@ fn make<const N: usize>(mem: &mut Mem, machine: Machine, given: [Value; N]) -> R
 
 /// When the next task is due, or none if none waits.
 pub fn due(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<f64> {
+    place(interpreter, mem).map(|(due, _)| due - time(interpreter, mem))
+}
+
+/// When the next task is due by the path's clock, and where it stands among all of that time.
+pub fn place(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<(f64, f64)> {
     let r = of(interpreter, mem);
     loop {
         let first = task(mem.get(r).waiting.get(mem, 0)?);
         if mem.get(first).machine != Value::HOLE {
-            return Some(mem.get(first).due - time(interpreter, mem));
+            return Some((mem.get(first).due, mem.get(first).order));
         }
         pop(mem, r);
     }
@@ -674,7 +669,16 @@ pub fn is_loaded(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
 }
 
 /// The page goes so many entries on in the session history, to one of another document, or loads its own again where it is none.
-pub fn leave(interpreter: &Interpreter<'_>, mem: &mut Mem, delta: i32) {
+///
+/// Residual. Not covered: a frame goes to no other entry than its own, since `Past` has those of one document. The next diff builds
+/// HTML §7.4.1.4's joint session history. Absence shows as: `history.back()` in a frame that went on does nothing.
+pub fn leave(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: i32) {
+    if !frames::is_top(interpreter, mem) {
+        if delta == 0 {
+            frames::reload(interpreter, mem);
+        }
+        return;
+    }
     let r = of(interpreter, mem);
     let leaves = mem.get(r).leaves.push(mem, Value::int(delta));
     mem.edit(r).leaves = leaves;
@@ -695,7 +699,7 @@ pub fn left(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<i32> {
 
 /// The next request that nobody was told of, which now is.
 pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Request>> {
-    let r = of(interpreter, mem);
+    let r = window::site(interpreter, mem);
     loop {
         let told = mem.get(r).told;
         let next = request::request(mem.get(r).requests.get(mem, told)?);
@@ -738,14 +742,21 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             let overrides = crate::target::OVERRIDES;
             send(s, Home::Event, "load", 0, &[], global, overrides, 2)
         }
-        2 => {
+        // HTML §4.8.5 "iframe load event steps", which the standard queues and Chrome 159 has here.
+        2 if frames::container(s.interpreter, s.mem).is_some() => {
+            let frame = frames::container(s.interpreter, s.mem).expect("asked just now");
+            s.run(Machine::InRealm, frame, GOT, 3)
+        }
+        2 | 3 => {
             came(s, LOAD + 1);
-            visit::happened(s.interpreter, || Happened::Loaded);
+            if frames::is_top(s.interpreter, s.mem) {
+                visit::happened(s.interpreter, || Happened::Loaded);
+            }
             let given = [("persisted", Value::FALSE)];
             let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
             let home = Home::PageTransitionEvent;
             let overrides = crate::target::OVERRIDES;
-            send(s, home, "pageshow", flags, &given, global, overrides, 3)
+            send(s, home, "pageshow", flags, &given, global, overrides, 4)
         }
         _ => {
             if is_complete {
@@ -761,7 +772,9 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
 pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         came(s, LOADED + 1);
-        visit::happened(s.interpreter, || Happened::ContentLoaded);
+        if frames::is_top(s.interpreter, s.mem) {
+            visit::happened(s.interpreter, || Happened::ContentLoaded);
+        }
         return Next::Return(Value::UNDEFINED);
     }
     came(s, LOADED);

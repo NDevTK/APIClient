@@ -653,7 +653,7 @@ pub const WINDOW: &[Built] = &[
 fn seen_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
     let document = window::document(s.interpreter, s.mem);
     let side = need!(asked(s, document, |view| view.window().size[AXIS].pixels()));
-    let whole = f64::from(crate::member::window_of(s.interpreter).view[AXIS]);
+    let whole = f64::from(crate::member::window_of(s.interpreter, s.mem).view[AXIS]);
     Next::Return(Value::number(side.unwrap_or(whole)))
 }
 

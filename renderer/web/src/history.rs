@@ -11,6 +11,7 @@ use crate::address::{self, Resolved};
 use crate::clone;
 use crate::event;
 use crate::exception;
+use crate::frames;
 use crate::given::Given;
 use crate::javascript;
 use crate::kept;
@@ -110,7 +111,6 @@ pub const WINDOW: &[Built] = &[
         platform::same(call, "history", Home::History)
     }),
     steps("open", 1, open),
-    does("closed", |_| Ok(Value::FALSE)),
     // Scripts close what scripts opened, and that this window is not.
     does("close", |_| Ok(Value::UNDEFINED)),
 ];
@@ -140,18 +140,21 @@ pub fn open(s: &mut Step<'_, '_>) -> Next {
     };
     let [target, features] = [target, features].map(|v| text::whole(store, s.mem, v).to_string());
     let lowered = target.to_ascii_lowercase();
-    let is_own = ["_self", "_parent", "_top"].contains(&&lowered[..])
-        || !target.is_empty() && target == window::target_name(s.interpreter, s.mem);
-    if is_own {
-        let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+    let frame = match &lowered[..] {
+        "" => None,
+        _ => frames::chosen(s.interpreter, s.mem, &target),
+    };
+    if let Some(frame) = frame {
+        let is_own = frame == frames::current(s.interpreter, s.mem);
         if text::len(store, s.mem, given) > 0 {
             let aim = Aim {
-                replaces: !tasks::is_loaded(s.interpreter, s.mem),
+                replaces: is_own && !tasks::is_loaded(s.interpreter, s.mem),
+                window: if is_own { String::new() } else { target },
                 ..Aim::default()
             };
             depart_now(s, to, aim);
         }
-        return Next::Return(Value::object(global));
+        return Next::Return(frames::global(s.interpreter, s.mem, frame));
     }
     let word = |word: &str| {
         let mut all = features.split([',', ' ']).map(str::trim);
@@ -219,7 +222,7 @@ fn delta(call: &mut Call<'_, '_>, delta: f64) -> Result<Value, Stop> {
 }
 
 /// Goes so many entries on, or loads the document again where it is none.
-pub fn go_on(interpreter: &Interpreter<'_>, mem: &mut Mem, delta: f64) {
+pub fn go_on(interpreter: &mut Interpreter<'_>, mem: &mut Mem, delta: f64) {
     if delta == 0.0 {
         return tasks::leave(interpreter, mem, 0);
     }
@@ -590,6 +593,26 @@ pub fn request(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Value, aim: &Ai
 /// Asks who runs the page for another document.
 fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
     let r = request(s.interpreter, s.mem, to, &aim);
+    send(s, r, &aim);
+}
+
+/// The request of a navigation goes to who runs the page, or to the frame that it is for.
+fn send(s: &mut Step<'_, '_>, r: Ref<Request>, aim: &Aim) {
+    let frame = match aim.download {
+        None => frames::chosen(s.interpreter, s.mem, &aim.window),
+        Some(_) => None,
+    };
+    let Some(frame) = frame else {
+        return request::ask(s.interpreter, s.mem, r);
+    };
+    if frame != frames::top(s.interpreter, s.mem) {
+        return frames::navigate(s.interpreter, s.mem, frame, r);
+    }
+    let own = Aim {
+        window: String::new(),
+        ..aim.clone()
+    };
+    own.give(s.interpreter.store, s.mem, r);
     request::ask(s.interpreter, s.mem, r);
 }
 
@@ -601,7 +624,7 @@ pub fn depart(s: &mut Step<'_, '_>) -> Next {
     if s.mem.get(r).body == Value::NULL {
         return follow(s, to, aim);
     }
-    request::ask(s.interpreter, s.mem, r);
+    send(s, r, &aim);
     Next::Return(Value::UNDEFINED)
 }
 

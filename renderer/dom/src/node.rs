@@ -517,6 +517,12 @@ pub const fn constructor_home(of: Home) -> u16 {
     prototype_home(of) + 1
 }
 
+/// The realm of a document, or none of one that no script runs for.
+pub fn realm_of(mem: &Mem, document: Ref<Node>) -> Option<Ref<Realm>> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).realm.some()
+}
+
 /// A document, which is its own node document, of a realm, or of none where no script runs.
 pub fn document(mem: &mut Mem, interface: Home, realm: Ref<Realm>) -> Ref<Node> {
     let changes = mem.make::<Changes>(REMEMBERED).0;

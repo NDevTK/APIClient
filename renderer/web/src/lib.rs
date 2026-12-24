@@ -39,6 +39,7 @@ pub mod focus;
 pub mod fonts;
 pub mod form_data;
 pub mod forms;
+pub mod frames;
 pub mod gauges;
 pub mod geometry;
 pub mod given;
@@ -127,6 +128,8 @@ use renderer_idl::Home;
 pub const KINDS: &[Kind] = &[
     Kind::of::<collection::Collection>(),
     Kind::of::<window::Window>(),
+    Kind::of::<window::Site>(),
+    Kind::of::<frames::Frame>(),
     Kind::of::<event::Occurrence>(),
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
@@ -347,6 +350,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
+    (Home::HTMLIFrameElement, &[frames::CONTAINER]),
     (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLInputElement, &[image::INPUT, forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
@@ -496,6 +500,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         base64::WINDOW,
                 ambient::WINDOW,
         browser::WINDOW,
+        frames::WINDOW,
                 browser::BARS,
         selection::WINDOW,
         channel::WINDOW,

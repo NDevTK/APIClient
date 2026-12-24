@@ -191,6 +191,7 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             For::Text => Destination::Text,
             For::Font => Destination::Font,
             For::Track => Destination::Track,
+            For::Frame => Destination::Frame,
             For::Document => unreachable!("a page leaves for a document"),
         },
         is_prefetch: *is_prefetch,

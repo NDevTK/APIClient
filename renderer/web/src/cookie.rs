@@ -160,13 +160,13 @@ pub const DOCUMENT: &[Built] = &[Built {
 }];
 
 fn cookies(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Cookies> {
-    let window = window::window(interpreter, mem);
-    if let Some(kept) = mem.get(window).cookies.some() {
+    let site = window::site(interpreter, mem);
+    if let Some(kept) = mem.get(site).cookies.some() {
         return kept;
     }
     let (r, new) = mem.make::<Cookies>(0);
     new.outside = Value::HOLE;
-    mem.edit(window).cookies = r;
+    mem.edit(site).cookies = r;
     r
 }
 
@@ -180,7 +180,7 @@ struct Address {
 
 impl Address {
     fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Address> {
-        let part = |name| window::visited(interpreter, mem, name);
+        let part = |name| window::principal_part(interpreter, mem, name);
         let host = part("location.hostname");
         let is_secure = match &part("location.protocol")[..] {
             "https:" => true,

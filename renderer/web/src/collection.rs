@@ -11,7 +11,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
 use crate::state::States;
-use crate::{forms, plugins, style, stylesheet, svg, tables, tokens};
+use crate::{forms, frames, plugins, style, stylesheet, svg, tables, tokens, window};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -606,6 +606,16 @@ pub fn own(
 ) -> Option<Property> {
     let store = interpreter.store;
     let home = platform::interface_of(store, mem, r)?;
+    if home == Home::Window {
+        let Key::Index(index) = key else { return None };
+        let document = window::showing_in(mem, r)?;
+        let found = frames::by_index(interpreter, mem, document, index)?;
+        return Some(Property {
+            value: found,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
     if home == Home::DOMTokenList
         && let Key::Index(index) = key
     {
@@ -719,9 +729,6 @@ pub fn own(
 
 /// HTML §7.2.2.3 Named access on the Window object: the element of the window's document that goes by the name, or a collection of
 /// them where there are more.
-///
-/// Residual: the name of a child navigable gives its window. The diff that builds navigables adds it; until then `window[name]` of
-/// an iframe is undefined.
 pub fn of_window(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -729,7 +736,14 @@ pub fn of_window(
     name: Name,
 ) -> Option<Value> {
     let store = interpreter.store;
-    if name == Name::EMPTY || !node::has_name(store, mem, document, name) {
+    if name == Name::EMPTY {
+        return None;
+    }
+    // A frame that a script gave another name goes by that.
+    if let Some(window) = frames::by_name(interpreter, mem, document, name) {
+        return Some(window);
+    }
+    if !node::has_name(store, mem, document, name) {
         return None;
     }
     let names = [Value::name(name.0), Value::HOLE];
@@ -776,6 +790,10 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
             let all = States { store, mem }.controls(r, forms::is_shown);
             all.len() as u32
         }
+        Some(Home::Window) => match window::showing_in(mem, r) {
+            Some(document) => frames::count(interpreter, mem, document),
+            None => 0,
+        },
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
         Some(Home::NamedNodeMap) => attr::count(mem, r),
         Some(home) if plugins::is_list(home) => plugins::count(home),

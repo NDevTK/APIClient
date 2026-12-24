@@ -7,6 +7,7 @@ use crate::blob;
 use crate::body;
 use crate::exchange;
 use crate::fonts;
+use crate::frames;
 use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::links;
@@ -16,12 +17,14 @@ use crate::module;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
+use crate::window;
 use renderer_dom::node::Node;
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, Step};
 use renderer_js::object::{Row, tag};
+use renderer_js::realm::Realm;
 use renderer_js::store::Store;
 use renderer_js::text;
 use url::percent;
@@ -32,6 +35,8 @@ record! {
         purpose: u16,
         /// The number that its answer names, or 0 for one that was not sent.
         pub id: u32,
+        /// The realm that asked, in which its answer is taken.
+        pub realm: Ref<Realm>,
         /// The element that asked, or none.
         pub element: Ref<Node>,
         /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
@@ -104,6 +109,8 @@ pub enum Use {
     TextModule,
     /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
     Navigation,
+    /// The same for the place of a document in a frame, which is the request's element.
+    Frame,
     /// Fetch §5.6 fetch(), which nothing waits for but its promise.
     Fetch,
     /// XMLHttpRequest §3.5.6 send(), and one for which its script stands still.
@@ -118,7 +125,7 @@ pub enum Use {
     Track,
 }
 
-const USES: [Use; 19] = [
+const USES: [Use; 20] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -131,6 +138,7 @@ const USES: [Use; 19] = [
     Use::JsonModule,
     Use::TextModule,
     Use::Navigation,
+    Use::Frame,
     Use::Fetch,
     Use::Exchange,
     Use::Pauses,
@@ -254,6 +262,7 @@ impl Request {
         (new.module, new.aim) = (Value::HOLE, Value::HOLE);
         new.method = Value::name(interpreter.store.name("GET").0);
         new.integrity = empty;
+        new.realm = interpreter.realm;
         r
     }
 
@@ -425,8 +434,8 @@ fn joins(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) -> Optio
 
 /// Sends the request.
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
-    let all = tasks::of(interpreter, mem);
-    let requests = mem.get(all).requests;
+    let site = window::site(interpreter, mem);
+    let requests = mem.get(site).requests;
 
     let id = requests.len() + 1;
     mem.edit(r).id = id;
@@ -461,7 +470,7 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     }
     // Nothing of the page hears of what a navigation brings, and one that joined another is counted with that.
     let waits = u32::from(is_heard(mem, r) && !is_joined);
-    let of = mem.edit(all);
+    let of = mem.edit(site);
     (of.requests, of.open) = (requests, of.open + waits);
 }
 
@@ -558,8 +567,8 @@ pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
             _ => of.answer = Value::FALSE,
         }
         if of.id != 0 && of.is_here != JOINED {
-            let all = tasks::of(interpreter, mem);
-            mem.edit(all).open -= 1;
+            let site = window::site(interpreter, mem);
+            mem.edit(site).open -= 1;
         }
     }
 }
@@ -576,10 +585,18 @@ pub fn is_good(mem: &Mem, r: Ref<Request>, answer: Value) -> bool {
 /// The request of this number was answered: with a `Row` of an image's width and height, with a reply (`body::reply`), or with
 /// null.
 pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
-    let all = tasks::of(interpreter, mem);
-    let found = mem.get(all).requests.get(mem, id - 1);
-    let me = found.expect("an answer names a request that was made");
-    let r = request(me);
+    let found = mem.get(window::site(interpreter, mem)).requests;
+    let me = found.get(mem, id - 1);
+    let me = me.expect("an answer names a request that was made");
+    let (home, realm) = (interpreter.realm, mem.get(request(me)).realm);
+    interpreter.enter_realm(mem, realm);
+    take(interpreter, mem, me, answer);
+    interpreter.enter_realm(mem, home);
+}
+
+/// The same in the realm that asked.
+fn take(interpreter: &mut Interpreter<'_>, mem: &mut Mem, me: Value, answer: Value) {
+    let (site, r) = (window::site(interpreter, mem), request(me));
     if mem.get(r).answer != Value::HOLE {
         return;
     }
@@ -587,7 +604,7 @@ pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer:
         mem.edit(r).answer = answer;
         return;
     }
-    mem.edit(all).open -= u32::from(mem.get(r).is_left == 0);
+    mem.edit(site).open -= u32::from(mem.get(r).is_left == 0);
     if matches!(mem.get(r).purpose(), Use::Image | Use::LazyImage) {
         image::list(interpreter, mem, r, answer);
     }
@@ -630,6 +647,10 @@ pub fn answer(interpreter: &mut Interpreter<'_>, mem: &mut Mem, id: u32, answer:
             }
             answers_all(interpreter, mem, r, answer);
         }
+        Use::Frame => {
+            mem.edit(r).answer = answer;
+            frames::answered(interpreter, mem, r);
+        }
         Use::Style | Use::BlockingStyle => {
             sheets::answered(interpreter, mem, r, answer);
             tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
@@ -655,8 +676,8 @@ fn answers_all(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Request>
         }
         debug_assert_eq!(of.is_here, JOINED, "it waits for the one it joined");
         of.is_here = 1;
-        let (id, all) = (of.id, tasks::of(interpreter, mem));
-        mem.edit(all).open += 1;
+        let (id, site) = (of.id, window::site(interpreter, mem));
+        mem.edit(site).open += 1;
         self::answer(interpreter, mem, id, answer);
     }
 }
@@ -674,6 +695,7 @@ pub enum Destination {
     Font,
     Track,
     Document,
+    Frame,
 }
 
 /// The parts of a request as who sends it reads them.
@@ -723,6 +745,7 @@ impl Sent {
                 Use::JsonModule => Destination::Json,
                 Use::TextModule => Destination::Text,
                 Use::Navigation => Destination::Document,
+                Use::Frame => Destination::Frame,
                 _ => Destination::Script,
             },
         }

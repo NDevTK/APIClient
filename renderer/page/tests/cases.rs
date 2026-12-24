@@ -189,7 +189,10 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         Err(_)
                             if asked.purpose == Use::Fetch
                                 || is_own
-                                    && matches!(asked.purpose, Use::Exchange | Use::Pauses) =>
+                                    && matches!(
+                                        asked.purpose,
+                                        Use::Exchange | Use::Pauses | Use::Frame
+                                    ) =>
                         {
                             Answer::Reply(Reply {
                                 url: sent.address,
@@ -552,6 +555,11 @@ fn locks_are_held_in_turn() {
 #[test]
 fn a_channel_reaches_those_of_its_name() {
     check("broadcast");
+}
+
+#[test]
+fn the_documents_of_iframes_are_what_chrome_has() {
+    check("iframes");
 }
 
 #[test]

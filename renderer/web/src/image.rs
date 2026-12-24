@@ -116,12 +116,12 @@ fn selected(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Selec
 type Listed = (Ref<Map>, Value, Option<(Value, Ref<Request>)>);
 
 fn listed(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value, how: How) -> Listed {
-    let window = window::window(interpreter, mem);
-    let all = match mem.get(window).images.some() {
+    let site = window::site(interpreter, mem);
+    let all = match mem.get(site).images.some() {
         Some(all) => all,
         None => {
             let new = Map::new(mem);
-            mem.edit(window).images = new;
+            mem.edit(site).images = new;
             new
         }
     };

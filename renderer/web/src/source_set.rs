@@ -182,7 +182,7 @@ fn chosen(
     let store = interpreter.store;
     let units = text::units(store, mem, srcset);
     let all = parsed(&units);
-    let machine = media::machine(window_of(interpreter));
+    let machine = media::machine(window_of(interpreter, mem));
     let is_wide = |of: &Candidate| matches!(of.is, Descriptor::Width(_));
     let size = match sizes.given {
         Some(sizes_given) if all.iter().any(is_wide) => {

@@ -4,6 +4,7 @@ use crate::collection::{self, Filter};
 use crate::control;
 use crate::details;
 use crate::exception;
+use crate::frames;
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::image;
@@ -15,6 +16,7 @@ use crate::refresh;
 use crate::script;
 use crate::tokens;
 use crate::tree::{self, Mode};
+use crate::window;
 use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom;
@@ -229,6 +231,13 @@ pub fn change_of(
 pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     match mem.get(r).name() {
         _ if image::may_show(mem, r) => image::update(interpreter, mem, r),
+        _ if frames::is_container(mem, r) => {
+            if tree::is_connected(mem, r)
+                && mem.get(r).owner() == window::document(interpreter, mem)
+            {
+                frames::made(interpreter, mem, r);
+            }
+        }
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
         name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
         // One that a script took away meanwhile loads where it goes in again.
