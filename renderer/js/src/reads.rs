@@ -1,9 +1,11 @@
 //! What a page asks of a text from outside with the native functions of a text: each is a cut of it, a place in it, or a
 //! question about one of the two, so that every text answers it by what it holds.
 
+use crate::convert::integer;
 use crate::machine::{A, B, C, D, Machine, Next, Operands, Step, operands};
 use crate::measure::{self, Negative};
 use crate::object::ObjectValue;
+use crate::operate;
 use crate::pattern;
 use crate::realm::Intrinsic;
 use crate::store::{Name, Store};
@@ -29,13 +31,71 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
             .filter(|v| text::is_text(*v))
     };
     let whole = Value::double(f64::INFINITY);
+    let zero = Value::int(0);
+    // A number as `ToIntegerOrInfinity` makes it, where it is known.
+    let known_at = |mem: &Mem, i: usize| match argument(i) {
+        None => Some(0.0),
+        Some(v) => operate::number(store, mem, known(mem, v)?)
+            .ok()
+            .map(integer),
+    };
     match name {
         Name::SLICE => {
-            let (from, to) = (
-                argument(1).unwrap_or(Value::int(0)),
-                argument(2).unwrap_or(whole),
-            );
-            Some(Read::Run(Machine::Slice, operands([this, from, to])))
+            let (from, to) = (argument(1).unwrap_or(zero), argument(2).unwrap_or(whole));
+            Some(run_slice(this, from, to, Negative::FromEnd))
+        }
+        Name::SUBSTRING => {
+            let (from, to) = (argument(1).unwrap_or(zero), argument(2).unwrap_or(whole));
+            Some(run_slice(this, from, to, Negative::Zero))
+        }
+        // ECMAScript §B.2.2.1 String.prototype.substr ( start, length ).
+        //
+        // Residual: of a start that is a place in the text only its rest is cut in a way that holds for every text. The diff
+        // that asks on which side of the start the place is, as `slice` does, says the end too; until then a path behind such
+        // a cut is one whose answer was given.
+        Name::SUBSTR => match (argument(1), argument(2)) {
+            (from, None) => Some(run_slice(
+                this,
+                from.unwrap_or(zero),
+                whole,
+                Negative::FromEnd,
+            )),
+            (_, Some(count)) => {
+                let from = known_at(mem, 1)?;
+                if from == 0.0 {
+                    return Some(run_slice(this, zero, count, Negative::Zero));
+                }
+                let to = from + known_at(mem, 2)?.max(0.0);
+                let [first, last] = [from, to].map(Value::number);
+                match from < 0.0 {
+                    false => Some(run_slice(this, first, last, Negative::Zero)),
+                    true if to >= 0.0 => Some(run_slice(this, first, whole, Negative::FromEnd)),
+                    true => None,
+                }
+            }
+        },
+        // §22.1.3.2 String.prototype.charAt ( pos ): the units from there to the next place, of which there are none before
+        // the start and behind the end.
+        Name::CHAR_AT => {
+            let from = argument(1).unwrap_or(zero);
+            let to = match known_at(mem, 1) {
+                Some(at) => Value::number(at + 1.0),
+                None => {
+                    let at = example(mem, from).and_then(Value::as_number)?;
+                    let to = unknown::derived(mem, &[from], Value::number(at + 1.0));
+                    measure::added(mem, to, from, 1);
+                    to
+                }
+            };
+            Some(run_slice(this, from, to, Negative::Zero))
+        }
+        // §22.1.3.1 String.prototype.at ( index ).
+        Name::AT => {
+            let at = known_at(mem, 1).filter(|at| at.is_finite())?;
+            Some(Read::Run(
+                Machine::UnitOf,
+                operands([this, Value::number(at)]),
+            ))
         }
         // ECMAScript §22.1.3.9 String.prototype.indexOf ( searchString, position ).
         Name::INDEX_OF if argument(2).is_none() => {
@@ -77,6 +137,11 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
     }
 }
 
+fn run_slice(of: Value, from: Value, to: Value, negative: Negative) -> Read {
+    let zero = Value::boolean(negative == Negative::Zero);
+    Read::Run(Machine::Slice, operands([of, from, to, zero]))
+}
+
 /// The first place of a known text in an unknown's.
 ///
 /// Residual: it is looked for in one go, as `measure::cut` does; the diff that gives that a machine gives it to this.
@@ -100,22 +165,55 @@ fn is_cut(store: &Store, mem: &mut Mem, of: Value, places: [Value; 2], sought: V
     unknown::answer(store, mem, same, false)
 }
 
-/// `slice` of an unknown's text: the path is asked on which side of the start each place is, then it is cut.
+/// `slice` or `substring` of an unknown's text: the path is asked on which side of the start each place is, then it is cut.
 pub(crate) fn slice(step: &mut Step<'_, '_>) -> Next {
     let store = step.interpreter.store;
     let [of, from, to] = [step.at(A), step.at(B), step.at(C)];
+    let negative = match step.at(D) == Value::TRUE {
+        true => Negative::Zero,
+        false => Negative::FromEnd,
+    };
     let asks = [from, to]
         .into_iter()
-        .find_map(|v| measure::before_cut(store, step.mem, of, v));
+        .find_map(|v| measure::before_cut(store, step.mem, of, v))
+        .or_else(|| match negative {
+            Negative::Zero => measure::before_order(store, step.mem, of, [from, to]),
+            Negative::FromEnd => None,
+        });
     match asks {
         Some(question) => Next::Ask(question),
-        None => Next::Return(measure::cut(
-            store,
-            step.mem,
-            of,
-            [from, to],
-            Negative::FromEnd,
-        )),
+        None => Next::Return(measure::cut(store, step.mem, of, [from, to], negative)),
+    }
+}
+
+/// The unit of an unknown's text at a known place, counted from the end where that is negative, or `undefined` where the path
+/// says that the text is not so long. The operands are the text, the place, and the text's length once it was read.
+pub(crate) fn unit(step: &mut Step<'_, '_>) -> Next {
+    let store = step.interpreter.store;
+    let [of, at] = [step.at(A), step.at(B)];
+    if step.at(C) == Value::HOLE {
+        let units = example(step.mem, of).map_or(0, |v| text::len(store, step.mem, v));
+        let mut length = Value::number(units.into());
+        if known(step.mem, of).is_none() {
+            length = unknown::derived(step.mem, &[of], length);
+            measure::measure(step.mem, length, of, None);
+        }
+        step.set(C, length);
+    }
+    let place = at.as_number().expect("a place is a number");
+    let least = if place < 0.0 { -place } else { place + 1.0 };
+    let long = Question::Compare(Compare::GreaterEqual, step.at(C), Value::number(least));
+    match unknown::fixed(store, step.mem, long) {
+        None => Next::Ask(long),
+        Some(false) => Next::Return(Value::UNDEFINED),
+        Some(true) => {
+            let to = match place == -1.0 {
+                true => f64::INFINITY,
+                false => place + 1.0,
+            };
+            let places = [at, Value::number(to)];
+            Next::Return(measure::cut(store, step.mem, of, places, Negative::FromEnd))
+        }
     }
 }
 
@@ -171,11 +269,7 @@ const SPELLS: &str = concat!(
 
 /// The pattern of the texts that spell one: whoever is asked it learns that the text has a decoding.
 pub fn spells(store: &Store) -> u32 {
-    let pattern = store.pattern_of(store.name(SPELLS), store.name("i"));
-    if store.pattern(pattern).made().is_none() {
-        pattern::make(store, pattern, u32::MAX >> 1);
-    }
-    pattern
+    pattern::ready(store, SPELLS, "i")
 }
 
 /// ECMAScript §19.2.6.2 decodeURIComponent of a text: whether it spells one is asked of the path, which throws where it does

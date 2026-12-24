@@ -558,10 +558,7 @@ impl<'s> Explorer<'s> {
     /// The program of the pattern that all texts of a source match, if not every text is one.
     fn language(&self, source: Name) -> Option<Arc<Program>> {
         let pattern = source_of(&self.store.text(source).to_string()).texts?;
-        let id = self.store.pattern_of(self.store.name(pattern), Name::EMPTY);
-        if self.store.pattern(id).made().is_none() {
-            pattern::make(self.store, id, u32::MAX >> 1);
-        }
+        let id = pattern::ready(self.store, pattern, "");
         let made = self.store.pattern(id).made().map(|made| &made.program);
         let Some(Ok(program)) = made else {
             panic!("the pattern of a source is one: {pattern}");

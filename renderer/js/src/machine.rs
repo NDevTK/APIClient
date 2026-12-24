@@ -245,8 +245,11 @@ machines! {
     Sort = builtins::array::sort_row, 7;
     /// The host's function that the first cell names, on the value in the second. The third is what the host answered.
     Host = host, 0;
-    /// `reads::slice` of the text in the first cell, between the places in the next two.
+    /// `reads::slice` of the text in the first cell, between the places in the next two, negative ones being 0 where the
+    /// fourth is true.
     Slice = reads::slice, 0;
+    /// `reads::unit` of the text in the first cell at the place in the second.
+    UnitOf = reads::unit, 0;
     /// `reads::split` of the text in the first cell at the unit in the second.
     Split = reads::split, 0;
     /// Calls the built-in in the first cell on the text in the second once that is laid flat, with the `Row` of arguments in

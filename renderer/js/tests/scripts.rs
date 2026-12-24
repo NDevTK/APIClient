@@ -264,8 +264,8 @@ fn a_text_says_which_units_came_from_an_unknown() {
     let (mut world, _) = begin(
         &store,
         "var h = unknown('location.hash', '#name=world&x=1'), known = 'a long text that nobody else gave, ';
-        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known; s[80];
-        out[3]; whole.charCodeAt(75);",
+        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known; s.charCodeAt(80);
+        out.charCodeAt(3); whole.charCodeAt(75);",
     );
     let mut interpreter = Interpreter::new(&store);
     let end = finish(&mut interpreter, &mut world, 1);

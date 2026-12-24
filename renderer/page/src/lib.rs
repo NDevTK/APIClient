@@ -110,7 +110,12 @@ impl<'s> Pages<'s> {
         let (page, new) = world.mem.make::<Page>(0);
         (new.begins, new.path, new.document, new.parser) = (1, path, document, parser);
         world.set_anchor(page);
-        let mut own = "var document = { write: write }, location = {}, name;".to_owned();
+        // HTML §7.2.2.1 Accessing related windows: of a page that is in no other, every name is its own window.
+        //
+        // Residual: they are values that a page can replace. The diff that binds the Window interface makes them getters.
+        let mut own = "var window = this, self = this, frames = this, parent = this, top = this,
+            document = { write: write }, location = {}, name;"
+            .to_owned();
         for (source, text) in sources {
             let place = source.strip_prefix("window.").unwrap_or(source);
             own += &format!("{place} = unknown({source:?}, {text:?});");

@@ -303,6 +303,16 @@ impl Interpreter<'_> {
             return Err(Leave::Call(Machine::GetValue, operands([from, key])));
         }
         let known = unknown::example(mem, from).zip(unknown::example(mem, key));
+        if known.is_some_and(|known| text::is_text(known.0))
+            && let Some(at) = unknown::known(mem, key).and_then(Value::as_int)
+            && at >= 0
+        {
+            // ECMAScript §10.4.3.5 StringGetOwnProperty ( S, P ): a unit, or nothing behind the end.
+            return Err(Leave::Call(
+                Machine::UnitOf,
+                operands([from, Value::int(at)]),
+            ));
+        }
         let known = known.filter(|(from, key)| {
             *from != Value::UNDEFINED
                 && *from != Value::NULL
