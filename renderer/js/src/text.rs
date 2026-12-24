@@ -4,7 +4,7 @@
 //! unknown it came from. A text without such a part pays nothing for that.
 
 use crate::object::tag;
-use crate::origin::{Bound, Places, Window};
+use crate::origin::{Bound, Cutting, Places, Window};
 use crate::store::{Name, Store};
 use crate::unknown::Unknown;
 use renderer_base::Text;
@@ -269,15 +269,22 @@ pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
     handle(r)
 }
 
-/// The units of `v` between two places, which are the same places of any text in its stead.
+/// The units of `v` between two places.
 pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) -> Value {
+    cut_as(store, mem, v, Cutting::Places(Places::between(from, to)))
+}
+
+/// The units of `v` between two places, which are the same places of any text in its stead.
+pub fn cut_as(store: &Store, mem: &mut Mem, v: Value, cutting: Cutting) -> Value {
     let (all, marks) = head(store, mem, v);
-    let places = Places::between(from, to);
-    let (start, len) = places.of(all);
+    let (start, len) = match cutting {
+        Cutting::Places(places) => places.of(all),
+        Cutting::Split(split) => split.of(&whole(store, mem, v).units().collect::<Vec<_>>()),
+    };
     if marks & PARTS == 0 {
         return cut(store, mem, v, start, len);
     }
-    // A cut of a cut takes its units from the whole, and is said to be cut from that too where four numbers can say so.
+    // A cut of a cut takes its units from the whole, and is said to be cut from that too where one cut says so.
     let (of, first, window) = match form(mem, v) {
         Form::Cut { of, start: first } => {
             let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
@@ -285,13 +292,13 @@ pub fn cut_at(store: &Store, mem: &mut Mem, v: Value, from: Bound, to: Bound) ->
             (
                 of,
                 first,
-                outer.and_then(|outer| Some((outer.from, outer.places().then(places)?))),
+                outer.and_then(|outer| Some((outer.from, outer.cutting().then(cutting)?))),
             )
         }
         _ => (v, 0, None),
     };
-    let (from, places) = window.unwrap_or((v, places));
-    let window = Window::make(mem, from, places);
+    let (from, cutting) = window.unwrap_or((v, cutting));
+    let window = Window::make(mem, from, cutting);
     let (r, new) = mem.make::<Cut>(0);
     (new.marks, new.len, new.start, new.of) = (marks, len, first + start, of);
     new.window = window;
@@ -687,7 +694,7 @@ pub enum Made {
     /// Units made of an unknown's, or some of its whole text's.
     Other,
     Join(Value, Value),
-    Cut(Value, Places),
+    Cut(Value, Cutting),
 }
 
 pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
@@ -715,7 +722,7 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
             let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
             let cut = mem.get(r);
             if let Some(window) = cut.window.some().map(|r| mem.get(r)) {
-                return Made::Cut(window.from, window.places());
+                return Made::Cut(window.from, window.cutting());
             }
             // Where nobody said how it was counted, from the start, and to the end if that is where it ends.
             let to = if start + cut.len == len(store, mem, of) {
@@ -723,7 +730,10 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
             } else {
                 Bound::Start(start + cut.len)
             };
-            Made::Cut(of, Places::between(Bound::Start(start), to))
+            Made::Cut(
+                of,
+                Cutting::Places(Places::between(Bound::Start(start), to)),
+            )
         }
     }
 }

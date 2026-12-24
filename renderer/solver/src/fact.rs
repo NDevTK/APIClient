@@ -3,11 +3,12 @@
 use renderer_base::Text;
 use renderer_content::code::Compare;
 use renderer_heap::{Mem, Value};
-use renderer_js::origin::{self, Places};
+use renderer_js::measure::{self, Measured};
+use renderer_js::origin::{self, Cutting};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Holds, Question};
-use renderer_string_domain::{Interval, Test};
+use renderer_string_domain::{Interval, Place, Test};
 
 /// What makes the text a question was about, in the order in which it is put together: see [`origin::Step`].
 #[derive(Clone, Debug)]
@@ -18,7 +19,7 @@ pub(crate) enum Step {
     /// Units made of a source's, which none of them is.
     Made,
     Join,
-    Cut(Places),
+    Cut(Cutting),
 }
 
 /// A question a test of the string domain asks, and its answer.
@@ -83,15 +84,48 @@ fn interval(compare: Compare, k: f64) -> Interval {
     }
 }
 
-/// `b compare a` for `a compare b`.
-fn turned(compare: Compare) -> Compare {
-    match compare {
-        Compare::Less => Compare::Greater,
-        Compare::LessEqual => Compare::GreaterEqual,
-        Compare::Greater => Compare::Less,
-        Compare::GreaterEqual => Compare::LessEqual,
-        same => same,
+/// What it says of a text that a place in it is one of these numbers, and whether that is said by the other answer; or `None`
+/// where no test says it.
+fn placed(
+    store: &Store,
+    mem: &Mem,
+    of: Measured,
+    compare: Compare,
+    k: f64,
+) -> Option<(Test, bool)> {
+    let of_root = k - f64::from(of.plus);
+    let all = (f64::NEG_INFINITY, f64::INFINITY);
+    let ((low, high), yes) = match compare {
+        Compare::Less => ((all.0, of_root.ceil() - 1.0), true),
+        Compare::LessEqual => ((all.0, of_root.floor()), true),
+        Compare::Greater => ((of_root.floor() + 1.0, all.1), true),
+        Compare::GreaterEqual => ((of_root.ceil(), all.1), true),
+        Compare::Equal | Compare::StrictEqual => ((of_root.ceil(), of_root.floor()), true),
+        Compare::NotEqual | Compare::StrictNotEqual => ((of_root.ceil(), of_root.floor()), false),
+    };
+    let Some(sought) = of.sought else {
+        let (least, most) = (low.max(0.0) as u32, high as u32);
+        // None is more than all there are.
+        let (least, most) = if high < 0.0 { (1, 0) } else { (least, most) };
+        return Some((Test::Length { least, most }, yes));
+    };
+    let text = text::whole(store, mem, sought);
+    let first = |least, most| Test::Holds {
+        text: text.clone(),
+        place: Place::First {
+            from: 0,
+            least,
+            most,
+        },
+    };
+    if high < -1.0 {
+        return Some((first(1, 0), yes));
     }
+    if low > -1.0 {
+        return Some((first(low as u32, high as u32), yes));
+    }
+    // Nowhere, or no later than that.
+    Some((first((high + 1.0) as u32, u32::MAX), !yes))
 }
 
 pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> Said {
@@ -118,6 +152,28 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             })
         })
     };
+    if let Question::Compare(compare, a, b) = question {
+        let (compare, of, other) = match (measure::measured(mem, a), measure::measured(mem, b)) {
+            (Some(of), None) => (compare, Some(of), b),
+            (None, Some(of)) => (unknown::turned(compare), Some(of), a),
+            (None, None) => (compare, None, a),
+            (Some(_), Some(_)) => return Said::Untold,
+        };
+        if let Some(of) = of {
+            let k = unknown::known(mem, other).and_then(renderer_heap::Value::as_number);
+            let said = k.and_then(|k| placed(store, mem, of, compare, k));
+            let Some((test, same)) = said else {
+                return Said::Untold;
+            };
+            return match about(of.of, test) {
+                Said::Fact(fact) => Said::Fact(Fact {
+                    yes: yes == same,
+                    ..fact
+                }),
+                other => other,
+            };
+        }
+    }
     let (compare, (steps, holds), other) = match question {
         // ECMAScript §7.1.2 ToBoolean: every text but the empty one is true.
         Question::Truth(v) => {
@@ -138,7 +194,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         }
         Question::Compare(compare, a, b) => match (of_outside(a), of_outside(b)) {
             (Some(of), None) => (compare, of, b),
-            (None, Some(of)) => (turned(compare), of, a),
+            (None, Some(of)) => (unknown::turned(compare), of, a),
             (None, None) => return Said::Nothing,
             (Some(_), Some(_)) => return Said::Untold,
         },

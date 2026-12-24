@@ -1,0 +1,335 @@
+//! Numbers that are a place in an unknown's text: how long it is, or where a text first stands in it, and a whole number added
+//! to that. Every question about such a number is one of the text, and a cut between such places says them.
+//!
+//! The number itself, with nothing added, is the root. All comparisons are asked of it as "is it `k` or more?", or whether it is
+//! `k` where that is another question, so that `i !== -1`, `i > -1` and `i >= 0` are one, asked once.
+
+use crate::object::tag;
+use crate::operate;
+use crate::origin::{self, ALL, Bound, Cutting, Places, Split, Step};
+use crate::store::Store;
+use crate::text;
+use crate::unknown::{self, Holds, Made, Question, Unknown, as_unknown, example, known};
+use renderer_content::code::Compare;
+use renderer_heap::{Mem, Ref, Value, record};
+
+record! {
+    pub struct Measure = 42 {
+        gap: u16,
+        plus: i32,
+        /// The text measured.
+        of: Value,
+        /// The text whose first place it is, -1 where it stands nowhere, or a hole for the length.
+        sought: Value,
+        /// The unknown without what was added, or none in that one's own.
+        root: Ref<Unknown>,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct Measured {
+    pub root: Ref<Unknown>,
+    pub plus: i32,
+    pub of: Value,
+    /// The text whose first place it is; `None` for the length.
+    pub sought: Option<Value>,
+}
+
+/// What the unknown `v` measures, if it does.
+pub fn measured(mem: &Mem, v: Value) -> Option<Measured> {
+    let r = as_unknown(v)?;
+    let measure = mem.get(mem.get(r).measure.some()?);
+    Some(Measured {
+        root: measure.root.some().unwrap_or(r),
+        plus: measure.plus,
+        of: measure.of,
+        sought: Some(measure.sought).filter(|sought| *sought != Value::HOLE),
+    })
+}
+
+/// Says of the unknown `v` that it is the length of the text `of`, or with `sought`, a text, its first place there.
+pub fn measure(mem: &mut Mem, v: Value, of: Value, sought: Option<Value>) {
+    let Some(r) = as_unknown(v).filter(|_| example(mem, of).is_some_and(text::is_text)) else {
+        return;
+    };
+    if sought.is_some_and(|v| !text::is_text(v)) {
+        return;
+    }
+    let (measure, new) = mem.make::<Measure>(0);
+    new.of = of;
+    new.sought = sought.unwrap_or(Value::HOLE);
+    mem.edit(r).measure = measure;
+    let least = if sought.is_some() { -1.0 } else { 0.0 };
+    unknown::at_least(mem, r, least);
+}
+
+/// Says of `v`, which is `a + by`, that it measures what `a` does.
+pub fn added(mem: &mut Mem, v: Value, a: Value, by: i32) {
+    let (Some(r), Some(from)) = (as_unknown(v), measured(mem, a)) else {
+        return;
+    };
+    let Some(plus) = from.plus.checked_add(by) else {
+        return;
+    };
+    let (measure, new) = mem.make::<Measure>(0);
+    (new.plus, new.of, new.root) = (plus, from.of, from.root);
+    new.sought = from.sought.unwrap_or(Value::HOLE);
+    mem.edit(r).measure = measure;
+}
+
+/// The number, where the path has settled the root.
+pub fn settled(mem: &Mem, r: Ref<Unknown>) -> Option<Value> {
+    let measure = mem.get(mem.get(r).measure.some()?);
+    let root = unknown::settled_number(mem, measure.root.some()?)?;
+    Some(Value::number(root + f64::from(measure.plus)))
+}
+
+/// The question about the root, and whether its answer is the other one; or `None` where the question is no comparison of
+/// such a number with a known one.
+pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
+    let (compare, a, b) = match question {
+        Question::Truth(v) => (Compare::StrictNotEqual, v, Value::int(0)),
+        Question::Compare(compare, a, b) => (compare, a, b),
+        Question::Nullish(_) | Question::Match(..) => return None,
+    };
+    let (compare, of, k) = match (measured(mem, a), measured(mem, b)) {
+        (Some(of), None) => (compare, of, known(mem, b)?),
+        (None, Some(of)) => (unknown::turned(compare), of, known(mem, a)?),
+        _ => return None,
+    };
+    let k = k.as_number().filter(|k| !k.is_nan())? - f64::from(of.plus);
+    let root = Value::handle::<{ tag::UNKNOWN }, _>(of.root);
+    let least = |k: f64| Question::Compare(Compare::GreaterEqual, root, Value::number(k));
+    let (low, high) = unknown::ends(mem, of.root);
+    let equal = if k < low || k > high || k.fract() != 0.0 {
+        // More than any place is.
+        (least(f64::INFINITY), false)
+    } else if k == low {
+        (least(k + 1.0), true)
+    } else if k == high {
+        (least(k), false)
+    } else {
+        let k = Value::number(k);
+        (Question::Compare(Compare::StrictEqual, root, k), false)
+    };
+    Some(match compare {
+        Compare::Less => (least(k.ceil()), true),
+        Compare::GreaterEqual => (least(k.ceil()), false),
+        Compare::LessEqual => (least(k.floor() + 1.0), true),
+        Compare::Greater => (least(k.floor() + 1.0), false),
+        Compare::Equal | Compare::StrictEqual => equal,
+        Compare::NotEqual | Compare::StrictNotEqual => (equal.0, !equal.1),
+    })
+}
+
+/// What a native function that cuts a text makes of a number that is less than 0.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Negative {
+    /// ECMAScript §22.1.3.23 String.prototype.slice: it counts from the end.
+    FromEnd,
+    /// ECMAScript §22.1.3.25 String.prototype.substring: it is 0.
+    Zero,
+}
+
+/// Whether the texts are one, whatever their sources hold: the same value, or made the same way, as where a page reads its
+/// address once for the place and once for the cut.
+fn is_same(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
+    if a == b {
+        return true;
+    }
+    let steps = |v| {
+        let text = example(mem, v).filter(|v| text::is_text(*v))?;
+        let every = unknown::holds(mem, v) == Holds::ForEvery;
+        every.then(|| origin::steps(store, mem, text))
+    };
+    let (Some(a), Some(b)) = (steps(a), steps(b)) else {
+        return false;
+    };
+    let source = |r: Ref<Unknown>| mem.get(r).source();
+    let same = |(a, b): (&Step, &Step)| match (a, b) {
+        (Step::Known(a), Step::Known(b)) => a == b,
+        (Step::Of(a), Step::Of(b)) => source(*a).is_some() && source(*a) == source(*b),
+        (Step::Join, Step::Join) => true,
+        (Step::Cut(a), Step::Cut(b)) => a == b,
+        _ => false,
+    };
+    a.len() == b.len() && a.iter().zip(&b).all(same)
+}
+
+/// What has to be asked before the text `of` is cut at the place `v`: whether the text sought stands in it, or whether the
+/// length is as much as was taken from it. Without that nobody knows on which side of the start the place is.
+pub fn before_cut(store: &Store, mem: &Mem, of: Value, v: Value) -> Option<Question> {
+    let place = measured(mem, v).filter(|_| known(mem, v).is_none())?;
+    if !is_same(store, mem, place.of, of) {
+        return None;
+    }
+    let least = match place.sought {
+        Some(_) => 0,
+        None => -place.plus,
+    };
+    let root = Value::handle::<{ tag::UNKNOWN }, _>(place.root);
+    let question = Question::Compare(Compare::GreaterEqual, root, Value::int(least));
+    (unknown::ends(mem, place.root).0 < f64::from(least)).then_some(question)
+}
+
+/// A place as an argument gives it.
+#[derive(Clone, Copy)]
+enum Place {
+    Counted(Bound),
+    /// So many units behind where the first `unit` begins.
+    Behind {
+        unit: u16,
+        by: u32,
+    },
+    /// Of the text at hand alone.
+    AtHand(u32),
+}
+
+impl Place {
+    /// How many units of a text stand before it.
+    fn before(self, units: &[u16]) -> u32 {
+        let length = units.len() as u32;
+        let first = |unit| units.iter().position(|other| *other == unit);
+        match self {
+            Place::Counted(Bound::Start(at)) | Place::AtHand(at) => at.min(length),
+            Place::Counted(Bound::End(left)) => length.saturating_sub(left),
+            Place::Behind { unit, by } => {
+                first(unit).map_or(length, |at| (at as u32 + by).min(length))
+            }
+        }
+    }
+}
+
+fn place(store: &Store, mem: &Mem, of: Value, v: Value, negative: Negative) -> Option<Place> {
+    let bound = |v: Value| {
+        let v = operate::numeric(v)
+            .as_number()
+            .expect("ToNumeric gives a number");
+        // A text has fewer units than an `u32` counts.
+        let v = if v.is_nan() { 0.0 } else { v.trunc() };
+        match negative {
+            _ if v >= 0.0 => Bound::Start(v as u32),
+            Negative::FromEnd => Bound::End(-v as u32),
+            Negative::Zero => Bound::Start(0),
+        }
+    };
+    if let Some(v) = known(mem, v) {
+        return Some(Place::Counted(bound(v)));
+    }
+    if let Some(place) = measured(mem, v).filter(|place| is_same(store, mem, place.of, of)) {
+        let least = unknown::ends(mem, place.root).0;
+        let plus = place.plus.unsigned_abs();
+        match place.sought {
+            None if place.plus >= 0 => return Some(Place::Counted(Bound::End(0))),
+            None if least >= plus.into() || negative == Negative::Zero => {
+                return Some(Place::Counted(Bound::End(plus)));
+            }
+            Some(sought)
+                if least >= 0.0 && place.plus >= 0 && text::len(store, mem, sought) == 1 =>
+            {
+                let mut unit = [0];
+                text::read(store, mem, sought, 0, &mut unit);
+                return Some(Place::Behind {
+                    unit: unit[0],
+                    by: plus,
+                });
+            }
+            _ => {}
+        }
+    }
+    let length = text::len(store, mem, example(mem, of)?);
+    let (start, count) = Places::between(Bound::Start(0), bound(example(mem, v)?)).of(length);
+    Some(Place::AtHand(start + count))
+}
+
+/// The units of the text `of` from one place to another, where one of the three is an unknown. `before_cut` was asked of both
+/// places.
+///
+/// Residual: where a place is behind a unit, that is looked for in one go. The diff that gives the solver's own work a machine
+/// looks at the quantum; until then a cut of a text of megabytes takes one step.
+pub fn cut(
+    store: &Store,
+    mem: &mut Mem,
+    of: Value,
+    places: [Value; 2],
+    negative: Negative,
+) -> Value {
+    let at = |mem: &Mem, v| place(store, mem, of, v, negative);
+    let places_of = |mem: &Mem| Some((example(mem, of)?, at(mem, places[0])?, at(mem, places[1])?));
+    let Some((text, mut from, mut to)) = places_of(mem) else {
+        let known = unknown::operate(mem, places, |_, _| Value::HOLE);
+        return unknown::operate(mem, [of, known], |_, _| Value::HOLE);
+    };
+    let units: Vec<u16> = text::whole(store, mem, text).units().collect();
+    let at_hand = |place: Place| Place::AtHand(place.before(&units));
+    let start = |place: Place| matches!(place, Place::Counted(Bound::Start(0)));
+    let end = |place: Place| matches!(place, Place::Counted(Bound::End(0)));
+    if negative == Negative::Zero && !start(from) && !end(to) {
+        // §22.1.3.25 step 8 and 9: from the lesser to the greater, whichever that is.
+        if from.before(&units) > to.before(&units) {
+            (from, to) = (to, from);
+        }
+        if !matches!((from, to), (Place::Counted(Bound::Start(a)), Place::Counted(Bound::Start(b))) if a <= b)
+        {
+            // Which one that is, another text may say otherwise.
+            (from, to) = (at_hand(from), at_hand(to));
+        }
+    }
+    if let Place::Behind { by: 2.., .. } = to {
+        to = at_hand(to);
+    }
+    if matches!(from, Place::Counted(Bound::End(1..))) && !matches!(to, Place::Counted(_)) {
+        // Counted from an end that is cut off.
+        from = at_hand(from);
+    }
+    let every = ![from, to]
+        .iter()
+        .any(|place| matches!(place, Place::AtHand(_)));
+    let whole = Bound::End(0);
+    // The end first: that moves no place counted from the start.
+    let mut cuts = Vec::new();
+    match (from, to) {
+        (Place::Counted(from), Place::Counted(to)) => {
+            cuts.push(Cutting::Places(Places::between(from, to)));
+        }
+        _ => {
+            cuts.push(match to {
+                Place::Counted(to) => Cutting::Places(Places::between(Bound::Start(0), to)),
+                Place::AtHand(to) => {
+                    Cutting::Places(Places::between(Bound::Start(0), Bound::Start(to)))
+                }
+                Place::Behind { unit, by } => Cutting::Split(Split {
+                    unit,
+                    from: 0,
+                    to: by + 1,
+                }),
+            });
+            match from {
+                Place::Counted(from) => cuts.push(Cutting::Places(Places::between(from, whole))),
+                Place::AtHand(from) => {
+                    cuts.push(Cutting::Places(Places::between(Bound::Start(from), whole)));
+                }
+                Place::Behind { unit, by } => {
+                    let from = by.min(1) + 1;
+                    cuts.push(Cutting::Split(Split {
+                        unit,
+                        from,
+                        to: ALL,
+                    }));
+                    if by > 1 {
+                        cuts.push(Cutting::Places(Places::between(
+                            Bound::Start(by - 1),
+                            whole,
+                        )));
+                    }
+                }
+            }
+        }
+    }
+    let example = cuts
+        .into_iter()
+        .fold(text, |v, cutting| text::cut_as(store, mem, v, cutting));
+    let v = unknown::derived(mem, &[of, places[0], places[1]], example);
+    unknown::made(store, mem, v, Made::Cut(of, every));
+    v
+}

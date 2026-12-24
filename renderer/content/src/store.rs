@@ -101,6 +101,7 @@ known! {
     UNKNOWN = "unknown",
     CHAR_CODE_AT = "charCodeAt",
     SLICE = "slice",
+    INDEX_OF = "indexOf",
     UNDEFINED = "undefined",
     OBJECT = "object",
     NUMBER = "number",

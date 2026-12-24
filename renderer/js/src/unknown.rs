@@ -4,6 +4,7 @@
 //! each answer.
 
 use crate::matching;
+use crate::measure::{self, Measure};
 use crate::object::{Realm, tag};
 use crate::operate;
 use crate::store::{Name, Store};
@@ -32,6 +33,8 @@ record! {
         domain: Ref<Domain>,
         /// The question whose answer it is, for a true or false that a comparison or a `!` gave.
         asked: Ref<Asked>,
+        /// What it measures, for a number that is a place in a text.
+        pub measure: Ref<Measure>,
     }
 }
 
@@ -145,9 +148,12 @@ pub fn as_unknown(v: Value) -> Option<Ref<Unknown>> {
 
 /// The value itself where it is known or the path has settled it.
 pub fn known(mem: &Mem, v: Value) -> Option<Value> {
-    match as_unknown(v) {
-        None => Some(v),
-        Some(r) => Some(mem.get(r).settled).filter(|v| *v != Value::HOLE),
+    let Some(r) = as_unknown(v) else {
+        return Some(v);
+    };
+    match mem.get(r).settled {
+        Value::HOLE => measure::settled(mem, r),
+        settled => Some(settled),
     }
 }
 
@@ -197,9 +203,13 @@ pub fn operate<const N: usize>(
     }
     let examples = all(of.map(|v| example(mem, v)));
     let example = examples.map_or(Value::HOLE, |values| operation(mem, values));
-    let mut from = of
-        .into_iter()
-        .filter_map(|v| as_unknown(v).filter(|_| known(mem, v).is_none()));
+    derived(mem, &of, example)
+}
+
+/// An unknown with this example, made of the values that the path does not know.
+pub fn derived(mem: &mut Mem, of: &[Value], example: Value) -> Value {
+    let from = of.iter().filter(|v| known(mem, **v).is_none());
+    let mut from = from.filter_map(|v| as_unknown(*v));
     let (first, second) = (
         from.next().unwrap_or_default(),
         from.next().unwrap_or_default(),
@@ -222,16 +232,16 @@ pub enum Holds {
 }
 
 /// How a text was made of others, as far as `made` has to know it.
-pub enum Made<'a> {
+pub enum Made {
     Read,
     Joined(Value, Value),
-    /// A cut of the first between places that the others give.
-    Cut(Value, &'a [Value]),
+    /// A cut, and whether `measure::cut` found both places counted the same way in every text.
+    Cut(Value, bool),
 }
 
 /// Finds whether the unknown `v`, whose example was just made so, holds for every text. Nothing else says that it does: what
 /// is not listed here holds for the text at hand alone.
-pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made<'_>) {
+pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made) {
     let holds = |v| holds(mem, v) == Holds::ForEvery;
     let example = example(mem, v).filter(|v| text::is_text(*v));
     let (Some(r), Some(example)) = (as_unknown(v), example) else {
@@ -243,11 +253,7 @@ pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made<'_>) {
         // A join has all units of both, in order.
         Made::Joined(a, b) => holds(a) && holds(b),
         // The same places of a text that is itself so, if the cut says them: the units between them depend on nothing else.
-        Made::Cut(of, places) => {
-            holds(of)
-                && places.iter().all(|v| known(mem, *v).is_some())
-                && text::says_places(store, mem, example)
-        }
+        Made::Cut(of, every) => holds(of) && every && text::says_places(store, mem, example),
     };
     mem.edit(r).for_every = u16::from(every);
 }
@@ -264,6 +270,9 @@ pub fn holds(mem: &Mem, v: Value) -> Holds {
 /// The question to ask for `question`, and whether its answer is the other one: where it is about a true or false that is
 /// itself an answer, the question behind that.
 pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
+    if let Some(behind) = measure::behind(mem, question) {
+        return behind;
+    }
     let (v, negated) = match question {
         Question::Truth(v) => (v, false),
         Question::Compare(compare, a, b) => {
@@ -296,7 +305,9 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
         }
         how => Question::Compare(COMPARES[how as usize - 1], asked.a, asked.b),
     };
-    (behind, negated != (asked.negated != 0))
+    // The path may know more of a place by now than when it was asked.
+    let (behind, turned) = measure::behind(mem, behind).unwrap_or((behind, false));
+    (behind, (negated != (asked.negated != 0)) != turned)
 }
 
 /// The answer to `question` where the path knows its values or was asked it before.
@@ -370,19 +381,46 @@ fn normal(mem: &Mem, question: Question) -> (Ref<Unknown>, Compare, Value, bool)
     if let (Some(r), None) = (as_unknown(a), known(mem, a)) {
         return (r, compare, b, negated);
     }
-    let turned = match compare {
+    (
+        as_unknown(b).expect("a question of known values is answered before"),
+        turned(compare),
+        a,
+        negated,
+    )
+}
+
+/// `b compare a` for `a compare b`.
+pub fn turned(compare: Compare) -> Compare {
+    match compare {
         Compare::Less => Compare::Greater,
         Compare::LessEqual => Compare::GreaterEqual,
         Compare::Greater => Compare::Less,
         Compare::GreaterEqual => Compare::LessEqual,
         same => same,
-    };
-    (
-        as_unknown(b).expect("a question of known values is answered before"),
-        turned,
-        a,
-        negated,
-    )
+    }
+}
+
+/// Between which numbers a place in a text lies, both included.
+pub(crate) fn ends(mem: &Mem, r: Ref<Unknown>) -> (f64, f64) {
+    let unknown = mem.get(r);
+    if let Some(number) = unknown.settled.as_number() {
+        return (number, number);
+    }
+    let domain = unknown.domain.some().map(|r| mem.get(r));
+    let domain = domain.expect("a place begins with its least number");
+    (domain.low, domain.high)
+}
+
+/// Makes the unknown a place in a text, which is `least` or more.
+pub(crate) fn at_least(mem: &mut Mem, r: Ref<Unknown>, least: f64) {
+    let domain = domain(mem, r);
+    let domain = mem.edit(domain);
+    (domain.may_be_nan, domain.low, domain.high) = (0, least, f64::from(u32::MAX));
+}
+
+/// The number that the path has settled the unknown to be.
+pub(crate) fn settled_number(mem: &Mem, r: Ref<Unknown>) -> Option<f64> {
+    mem.get(r).settled.as_number()
 }
 
 /// The number an order compares an unknown with, if the question is one that an interval answers.
@@ -455,6 +493,22 @@ fn settled(mem: &Mem, question: Question) -> Option<bool> {
     Some(found(mem, unknown, compare as u32 + 1, other)? != negated)
 }
 
+/// A place is a whole number, so the ends of what it may be are too, and where they meet it is known.
+fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
+    let d = mem.edit(domain);
+    if std::mem::take(&mut d.high_open) != 0 {
+        d.high -= 1.0;
+    }
+    if std::mem::take(&mut d.low_open) != 0 {
+        d.low += 1.0;
+    }
+    let (low, high) = (d.low, d.high);
+    debug_assert!(low <= high, "a path that no text takes: {low} to {high}");
+    if low == high {
+        mem.edit(r).settled = Value::number(low);
+    }
+}
+
 fn settle(mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Truth(v) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
@@ -491,6 +545,9 @@ fn settle(mem: &mut Mem, question: Question, yes: bool) {
         } else if !from_above && k >= d.low {
             d.low_open = u16::from(open || k == d.low && d.low_open != 0);
             d.low = k;
+        }
+        if mem.get(unknown).measure.some().is_some() {
+            whole_number(mem, unknown, domain);
         }
         return;
     }

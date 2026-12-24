@@ -255,6 +255,48 @@ fn a_comparison_kept_in_a_variable_is_solved() {
     );
 }
 
+/// `location.hash` read as many pages do: a name, what stands behind its first `=`, and up to the next `&`.
+#[test]
+fn a_value_behind_its_name_is_solved() {
+    check(
+        "var h = unknown('h', '#a=1'), at = h.indexOf('='), name = h.slice(1, at), rest = h.slice(at + 1);
+        if (at < 0) print('none'); else if (name === 'id') {
+          var end = rest.indexOf('&'), id = end === -1 ? rest : rest.slice(0, end);
+          print(id === '7' ? 'seven' : 'other', end !== -1);
+        } else print('another');",
+        &[
+            ("", "none"),
+            ("#a=1", "another"),
+            ("#id=&", "other true"),
+            ("#id=1", "other false"),
+            ("#id=7", "seven false"),
+            ("#id=7&", "seven true"),
+        ],
+        5,
+    );
+}
+
+/// A length is a question like any other, and a cut counted by it is one from the end.
+#[test]
+fn a_length_is_solved() {
+    let source = "var h = unknown('h', 'ab');
+        if (h.length > 3) print(h.slice(0, h.length - 1) === 'abcd' ? 'abcd' : 'long'); else print(h.length ? 'short' : 'none');";
+    let (free, counts, given) = solve(source);
+    let free: Vec<_> = free
+        .iter()
+        .map(|(h, printed)| (&h[..], &printed[..]))
+        .collect();
+    let expected = [
+        ("", "none"),
+        ("aaaa", "long"),
+        ("ab", "short"),
+        ("abcda", "abcd"),
+    ];
+    assert_eq!(free, expected);
+    // That the length of a long text is nothing is proven.
+    assert_eq!((counts.solved, counts.proven, given), (3, 1, 0));
+}
+
 /// Chooses by a fixed row of numbers.
 struct Chance(u64);
 
@@ -267,13 +309,17 @@ impl Chance {
     }
 
     /// A script that asks three questions of what it reads.
-    fn script(&mut self, reads: &str, texts: &[&str]) -> String {
+    fn script(&mut self, reads: &str, texts: &[&str], numbers: &[&str]) -> String {
         let mut source = format!("var {reads}, s = '', ok;\n");
         for i in 0..3 {
             let (text, how) = (self.pick(texts), self.pick(&["===", "===", "!=="]));
+            let number = self.pick(numbers);
+            let order = self.pick(&["<", "<=", ">", ">=", "===", "!=="]);
+            let count = self.pick(&["-1", "0", "1", "2", "3"]);
             let other = self.pick(&["''", "'a'", "'b'", "'ab'", "'bc'", "'abc'", "'aab'", "'bb'"]);
-            let asked = match self.pick(&["compare", "compare", "compare", "truth"]) {
+            let asked = match self.pick(&["compare", "compare", "compare", "number", "truth"]) {
                 "truth" => text.to_string(),
+                "number" if !number.is_empty() => format!("{number} {order} {count}"),
                 _ => format!("{text} {how} {other}"),
             };
             let asked = match self.pick(&["asked", "asked", "not", "kept"]) {
@@ -343,6 +389,20 @@ fn no_path_a_page_can_take_is_missing() {
                 "h.slice(1, 3) + 'c'",
                 "h.slice(0, 3).slice(-1)",
                 "('b' + h.slice(1)).slice(0, 2)",
+                "h.slice(h.indexOf('b') + 1)",
+                "h.slice(0, h.indexOf('b'))",
+                "h.slice(h.indexOf('a'), h.indexOf('b'))",
+                "h.slice(h.indexOf('a') + 2)",
+                "h.slice(0, h.length - 1)",
+                "h.slice(h.length - 2)",
+                "h.slice(1).slice(h.slice(1).indexOf('a') + 1)",
+            ],
+            &[
+                "h.length",
+                "h.indexOf('b')",
+                "(h.indexOf('a') + 1)",
+                "h.slice(1).indexOf('c')",
+                "(h.length - 1)",
             ],
         );
         let (only, counts) = only_given(&source, &texts);
@@ -385,12 +445,15 @@ fn no_path_over_two_sources_is_missing() {
                 "h.slice(1) + k",
                 "k.slice(0, 1)",
                 "(h + k).slice(1)",
+                "(h + k).slice((h + k).indexOf('b'))",
+                "k.slice(k.indexOf('a') + 1)",
             ],
+            &["k.length", "h.indexOf('b')", "(h + k).length"],
         );
         given += only_given(&source, &pairs).0;
     }
     println!("{given} of {} pages", 100 * pairs.len());
-    assert!(given <= 104, "{given}");
+    assert!(given <= 91, "{given}");
 }
 
 /// The end of a cut is one place of a short text and another of a long one.

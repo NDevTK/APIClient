@@ -3,10 +3,10 @@
 use crate::fact::{Fact, Step};
 use crate::way::Source;
 use renderer_base::Text;
-use renderer_js::origin::{ALL, Places};
+use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
-use renderer_string_domain::{Cut, Question, Stage, Test};
+use renderer_string_domain::{Cut, Question, Split, Stage, Test, is_counted};
 
 /// Some units of what a source holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -179,8 +179,11 @@ struct Sought {
     stages: Vec<Stage>,
     /// `ForEvery` where the fact asks this of every text the source may hold, whatever other sources do.
     holds: Holds,
-    /// How long it is as the sources stand, and which units of the source it has there, from the unit numbered `at` on.
-    length: u32,
+    /// The text as the sources stand, and which units of the source it has there, from the unit numbered `at` on.
+    ///
+    /// Residual: it is copied whole at each search. The diff that gives the solver's own work a machine does so at the quantum;
+    /// until then a question about a text of megabytes holds the driver up for as long.
+    units: Vec<u16>,
     at: u32,
     run: Part,
 }
@@ -213,7 +216,7 @@ impl Sought {
                         } else {
                             Holds::AtHand
                         },
-                        length,
+                        units: held.units().collect(),
                         at: 0,
                         run: Part {
                             from: 0,
@@ -239,14 +242,14 @@ impl Sought {
                     }
                     (Made::Sought(_), Made::Sought(_)) => return None,
                 },
-                Step::Cut(places) => match made.pop()? {
+                Step::Cut(cutting) => match made.pop()? {
                     Made::Known(units) => {
-                        let (start, count) = places.of(units.len() as u32);
+                        let (start, count) = cutting.of(&units);
                         let from = start as usize;
                         Made::Known(units[from..from + count as usize].to_vec())
                     }
                     Made::Sought(mut sought) => {
-                        sought.cut(*places);
+                        sought.cut(*cutting);
                         Made::Sought(sought)
                     }
                 },
@@ -266,20 +269,21 @@ impl Sought {
     }
 
     fn around(&mut self, before: &[u16], after: &[u16]) {
-        self.length += (before.len() + after.len()) as u32;
+        self.units = [before, &self.units[..], after].concat();
         self.at += before.len() as u32;
         self.stage_around(Text::from_units(before), Text::from_units(after));
     }
 
-    fn cut(&mut self, places: Places) {
-        let (start, count) = places.of(self.length);
-        let count_of = |units: u32| (units != ALL).then_some(units);
-        self.stages.push(Stage::Cut(Cut {
-            skip: places.skip,
-            last: count_of(places.last),
-            first: count_of(places.first),
-            drop: places.drop,
-        }));
+    fn cut(&mut self, cutting: Cutting) {
+        let (start, count) = cutting.of(&self.units);
+        self.stages.push(stage(cutting));
+        if !is_counted(&self.stages) {
+            // It is taken to be counted from the start, as it lies in this text.
+            let at_hand = Places::between(Bound::Start(start), Bound::Start(start + count));
+            self.stages.pop();
+            self.stages.push(stage(Cutting::Places(at_hand)));
+            self.holds = Holds::AtHand;
+        }
         // The units of the source that are inside, or the place between two where they would be.
         let (begin, end) = (self.at, self.at + self.run.to - self.run.from);
         let inside = |at: u32| at.clamp(start, start + count).clamp(begin, end);
@@ -289,6 +293,24 @@ impl Sought {
             to: self.run.from + to - begin,
         };
         self.at = from.saturating_sub(start);
-        self.length = count;
+        let from = start as usize;
+        self.units = self.units[from..from + count as usize].to_vec();
+    }
+}
+
+fn stage(cutting: Cutting) -> Stage {
+    let count_of = |units: u32| (units != ALL).then_some(units);
+    match cutting {
+        Cutting::Places(places) => Stage::Cut(Cut {
+            skip: places.skip,
+            last: count_of(places.last),
+            first: count_of(places.first),
+            drop: places.drop,
+        }),
+        Cutting::Split(split) => Stage::Split(Split {
+            unit: split.unit,
+            from: split.from,
+            to: count_of(split.to),
+        }),
     }
 }

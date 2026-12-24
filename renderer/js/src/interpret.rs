@@ -2,6 +2,7 @@
 //! into it, and any world of the instance can be run from there, by any thread.
 
 use crate::machine::{self, Machine, Next, Step, Unit};
+use crate::measure::{self, Negative};
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
 use crate::operate::{self, Kind};
 use crate::origin::Bound;
@@ -170,6 +171,21 @@ const NATIVES: &[(Home, Name, Native)] = &[
             let from = place(arguments.get(1), Bound::Start(0));
             let to = place(arguments.get(2), Bound::End(0));
             Answer::Now(text::cut_at(store, mem, this, from, to))
+        },
+    ),
+    // ECMAScript §22.1.3.9 String.prototype.indexOf ( searchString, position ), from the start of a text.
+    (
+        Home::StringPrototype,
+        Name::INDEX_OF,
+        |interpreter, mem, arguments| {
+            let units = |v| {
+                let text = text::whole(interpreter.store, mem, v);
+                text.units().collect::<Vec<_>>()
+            };
+            let (this, sought) = (units(arguments[0]), units(arguments[1]));
+            let mut at = 0..(this.len() + 1).saturating_sub(sought.len());
+            let at = at.find(|at| this[*at..].starts_with(&sought));
+            Answer::Now(at.map_or(Value::int(-1), |at| Value::int(at as i32)))
         },
     ),
 ];
@@ -673,6 +689,17 @@ impl<'s> Interpreter<'s> {
                 }
             }};
         }
+        // Asks what a native function's two places leave open, one behind the other.
+        macro_rules! before_native {
+            ($callee:expr, $given:expr) => {
+                if let Some(question) = before_native(store, mem, $callee, $given) {
+                    answer!(question);
+                }
+                if let Some(question) = before_native(store, mem, $callee, $given) {
+                    answer!(question);
+                }
+            };
+        }
         // After an instruction that made records.
         macro_rules! made {
             () => {
@@ -1169,12 +1196,14 @@ impl<'s> Interpreter<'s> {
                             }
                         } else {
                             let given = given.to_vec();
+                            before_native!(callee, &given);
                             at!(to) = self.call_unknown(mem, callee, &given);
                         }
                         made!();
                     } else if as_unknown(callee).is_some() {
                         let first = from as usize + 1;
                         let given = frame[first..first + 1 + count as usize].to_vec();
+                        before_native!(callee, &given);
                         at!(to) = self.call_unknown(mem, callee, &given);
                         made!();
                     } else {
@@ -1458,6 +1487,10 @@ impl<'s> Interpreter<'s> {
         let native = native
             .and_then(|r| mem.get(r).near(0))
             .and_then(Value::as_int);
+        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::SLICE) {
+            let places = cut_places(given);
+            return measure::cut(self.store, mem, given[0], places, Negative::FromEnd);
+        }
         let examples: Option<Vec<_>> = given.iter().map(|v| unknown::example(mem, *v)).collect();
         assert!(
             native.is_some() || unknown::example(mem, callee).is_none(),
@@ -1472,13 +1505,13 @@ impl<'s> Interpreter<'s> {
         let first = from.next().expect("one of them is an unknown");
         let second = from.next().unwrap_or_default();
         let v = unknown::operate(mem, [first, second], |_, _| example);
-        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::SLICE) {
-            unknown::made(
-                self.store,
-                mem,
-                v,
-                unknown::Made::Cut(given[0], &given[1..]),
-            );
+        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::INDEX_OF)
+            && let [this, sought] = *given
+        {
+            let sought = unknown::known(mem, sought);
+            sought
+                .into_iter()
+                .for_each(|sought| measure::measure(mem, v, this, Some(sought)));
         }
         v
     }
@@ -1506,7 +1539,11 @@ impl<'s> Interpreter<'s> {
         let example = found
             .filter(|v| as_unknown(*v).is_none())
             .unwrap_or(Value::HOLE);
-        unknown::operate(mem, [from], |_, _| example)
+        let v = unknown::operate(mem, [from], |_, _| example);
+        if name == Name::LENGTH {
+            measure::measure(mem, v, from, None);
+        }
+        v
     }
 
     #[cold]
@@ -1529,11 +1566,38 @@ fn apply(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value 
     let v = unknown::operate(mem, [a, b], |mem, [a, b]| {
         operate::math(store, mem, math, a, b)
     });
+    if let Some(by) = b.as_int().filter(|_| matches!(math, Math::Add | Math::Sub)) {
+        let by = if math == Math::Add {
+            Some(by)
+        } else {
+            by.checked_neg()
+        };
+        by.into_iter().for_each(|by| measure::added(mem, v, a, by));
+    }
     if math == Math::Add {
         // An operand whose text comes from outside makes this a join.
         unknown::made(store, mem, v, unknown::Made::Joined(a, b));
     }
     v
+}
+
+/// The two places that `slice` was given, or what it takes in their stead.
+fn cut_places(given: &[Value]) -> [Value; 2] {
+    let end = given.get(2).copied().filter(|v| *v != Value::UNDEFINED);
+    [
+        given.get(1).copied().unwrap_or(Value::int(0)),
+        end.unwrap_or(Value::double(f64::INFINITY)),
+    ]
+}
+
+/// What a native function asks of an unknown before it runs.
+fn before_native(store: &Store, mem: &Mem, callee: Value, given: &[Value]) -> Option<Question> {
+    let native = unknown::example(mem, callee)?.as_object()?;
+    let native = Some(mem.get(native)).filter(|native| native.is(Class::Native))?;
+    let native = native.near(0).and_then(Value::as_int)?;
+    let slices = NATIVES[native as usize].1 == Name::SLICE;
+    let mut places = cut_places(given).into_iter().filter(|_| slices);
+    places.find_map(|v| measure::before_cut(store, mem, given[0], v))
 }
 
 /// What a question came to: an answer, or something to be done first.

@@ -4,6 +4,7 @@
 pub mod interpret;
 pub mod machine;
 pub mod matching;
+pub mod measure;
 pub mod object;
 pub mod operate;
 pub mod origin;
@@ -36,6 +37,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<text::Laying>(),
     Kind::of::<origin::Window>(),
     Kind::of::<matching::Matching>(),
+    Kind::of::<measure::Measure>(),
 ];
 
 /// A heap of the records of this crate.
