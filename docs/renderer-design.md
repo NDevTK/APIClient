@@ -62,7 +62,7 @@ Each document remembers which nodes changed last, about thirty, and the number o
 from the tree remembers the number it was derived at, and one that fell behind the row takes the whole document as changed. So the
 first change behind a fork costs a world one block more, however deep the node lies.
 
-A handle means nothing outside its world and its build. The panel, the ABI and any memo key on the world and the handle; a
+A handle means nothing outside its world and its build. The panel, the messages (section 12) and any memo key on the world and the handle; a
 journal entry, a recipe and a finding name things as `docs/spec/time-travel-resume.md` says, never by handle.
 
 ## 2. What the compiler refuses
@@ -307,24 +307,80 @@ row stands before the switch, on Linux, Windows and macOS:
 ## 12. The edge to the host
 
 `qjs_abi.h` is a hundred C functions for a WebAssembly instance that the host steps: it calls in, waits, and copies text out of linear
-memory. None of its reasons outlives that instance, so nothing of it is kept, and no layer translates for it.
+memory. None of its reasons outlives that instance, so nothing of it is kept, and no layer translates for it. The messages below start
+from what a page, egress and the window need, divided as Chromium's Mojo interfaces divide it (`NavigationClient`, `LocalFrameHost`,
+`URLLoaderFactory`, `WidgetInputHandler`, `StorageArea`, `RemoteFrame`).
 
-- **Messages between two processes, both ways, and no calls.** The renderer runs its own loop and sends what it has. The host never
-  waits for an answer to go on with a frame, an input or another renderer, so no solving holds the person's page.
-- **One crate states the types**, and both programs build with it, so a field that one side lacks does not compile. Encoding is a
-  macro over plain structs and enums, as `record!` is; no text formats, and no library.
+- **Messages between two processes, both ways, and no calls.** The renderer runs its own loop and sends what it has. No handler of the
+  host waits for an answer, so no renderer holds a frame, an input, another renderer or the person who quits.
+- **One crate states the types**: `messages/`, at the top of the repository, a workspace of its own without dependencies, which `host/`
+  and `renderer/` take by path, so neither depends on the other. A field that one side lacks does not compile. A macro over plain structs
+  and enums derives writing, reading and the largest size of each kind; no text formats, and no library.
+- **Each kind has its largest size at compile time**, from the limits of its fields: a text, a list or a map without a limit does not
+  compile. None is over 64 KiB. What is larger is shared memory of a length the zone set, made by the zone and counted against the
+  renderer that asked for it.
 - **The host does not trust a message.** Reading one checks its length, each enum, each index and each text's form, and gives a typed
-  value or ends that renderer. Which document asks is taken from the host's record of the channel and never from the message.
-- **A few families, not a function each:** a document to load and its replies; input and the window's size; requests, with all that
-  egress judges; storage; frames of the display list and damage; findings and the API's records; a path's parked bytes; messages to
-  other renderers with the sender's clock; memory's ceiling and its use.
-- **Large bytes travel once.** A reply's body, a decoded picture and a glyph atlas are shared memory that its writer can no longer
-  change when the other side maps it.
+  value or ends that renderer. The number of a document, a request or a frame must stand in the table of that channel. No message
+  states an origin: which document asks is taken from the host's record of the channel.
+- **Neither side fills the other.** The host reads no more ahead of itself than one process may have waiting, and holds back what it
+  sends to a process that does not read.
 - **Time travel sees none of it.** A message in is an input of the paths it reaches, written to the journal; a message out names the
-  world it left and how that world came to be, and egress judges from that whether it goes further than the record.
+  world it left and how that world came to be (forced, driven, pinned), which is the renderer's claim: egress judges from it whether the
+  message goes further than the record, and it permits nothing. An answer reaches every path that asked the same, so the renderer asks
+  once for them.
 
-The crate comes before the page is shown: first the families that loading a page and stating its findings need, so that tests drive
-the renderer as the host will.
+### The families
+
+| Family | To the renderer | To the host | In the host |
+|---|---|---|---|
+| Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` | `navigation_controller`, `registry` and `error_page` stay; what seats a document in `session.rs` is written anew |
+| Requests | `Answered`, `Bytes`, `Ended` | `Ask`: method, address, headers, body, mode, credentials, destination, integrity, due point; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` become one reader. Redirects stay in the zone |
+| Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are new, since the zone keeps none today |
+| Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
+| Frames | `Shown`, the view and how far beyond it tiles are wanted | `Frame`: number, layers, the last input it includes | the compositor and `scrolled.rs` stay |
+| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Reached` | the record store and the panel stay and are given typed values, not JSON; `result_delta` goes |
+| Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | `park_store` and `level1` stay, with new bytes |
+| Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock | `registry` and `operations.rs` stay; the text forms of `notice.rs` go |
+| Memory and life | `Ceiling`, `End` | `Holds`, `Wants`, `Resting` | how the zone divides memory stays |
+
+Three have their place and are built with the feature: a WebSocket and a stream are a request whose bytes go both ways, in pieces each
+side makes room for; a download is a request whose answer the zone keeps for the person and only names to the renderer.
+
+- **Cookies and storage are read without waiting.** A document has its cookie text and its areas at `Commit` and by `Changed`. A write
+  takes effect in the renderer at once and is sent; the zone's jar has the last word, and a write it refuses or changes comes back as
+  `Changed`.
+- **The renderer rasters.** A thread reads a finished display list and draws its layers into tiles of shared memory. `Frame` names the
+  layers: tiles, transform, clip, opacity, scroll area and damage. The host composes them and nothing more, so no list crosses the edge,
+  and pictures and glyphs stay where they are used. A hostile renderer draws what it likes in its own area, as it could by any other way.
+  The host asks for tiles beyond the view, to scroll while the renderer is busy. The rasterizer is one crate in Rust, which the window's own
+  drawing uses too. Were a graphics processor to raster, this is decided again.
+- **Shared memory and its writer.** What the zone parses it reads only once the writer can change it no more: Linux seals the memory; on
+  Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
+  record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
+  area.
+
+### Two loops
+
+- The renderer has one thread for the channel. Its loop takes the person's input first, then a frame that is due, then the page's tasks.
+  Solving runs in processes of its own.
+- The host has one loop over all that arrives, with one handler for each kind, which changes the host's record and sends what follows.
+  Of `session.rs` the loop, the registry, the person's view and history, quitting, grants, the choice of what runs and the parks stay.
+  Stepping an instance goes, with the queue of what is written before its next step, the lines pulled after one, and the calls answered in
+  place.
+- The host draws the last whole frame it has and scrolls it itself. A renderer has at most two frames that were not shown, and `Shown`
+  lets it make the next.
+- The host sends an input and goes on. Moves and wheels that the renderer has not taken are joined into one.
+- How long the oldest input may stay untaken before the window says that the page does not respond is a policy of the window, named and
+  set there, with Chrome's own time as its evidence. Closing works at any time.
+
+### The order
+
+1. The crate with `Commit`, `Body`, `Found`, `Resting` and `End`, and the renderer as a program that seals itself and runs the solver on
+   the document it is sent. Its test starts it in the sandbox, sends the pages of `testing/findings` and compares the findings with
+   `rows.json`, on Linux, Windows and macOS. A fuzz target reads random bytes, and the hostile engine (section 11) sends wrong lengths,
+   numbers, orders and kinds.
+2. Requests, so that a page's own scripts load and WPT runs on it.
+3. The person's page: input, frames, storage and cookies, with the parts of the renderer they need.
 
 ## 13. Style
 
