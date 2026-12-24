@@ -33,8 +33,8 @@ typedef enum {
     CSS_REACH_INK,           /* how boxes are drawn: no layout question (core/layout/layout_question.h) and nothing a layout job
                                 records reads it */
     CSS_REACH_PLANE,         /* where the plane of a transformed box lies: layout asks how far the box reaches, and no box moves but by
-                                a scroll bar that comes or goes. A box that is given a plane or loses it is painted in another order
-                                (core/paint/kept_paint.h) */
+                                a scroll bar that comes or goes. A box that is given a transform or loses it is painted in another
+                                order (core/paint/kept_paint.h) */
     CSS_REACH_LAYOUT         /* where boxes stand, or anything that is not known */
 } CssPropertyReach;
 /* The reach of the longhand `name`. A name with no row reaches layout: a custom property, whose readers are any. */
