@@ -654,8 +654,9 @@ pub fn report(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// Prints what was thrown, for who asks for it.
+/// Tells who runs the page what was thrown, and prints it for who asks for that.
 fn print(s: &mut Step<'_, '_>, known: &str) {
+    thread(s.interpreter).threw.push(known.to_owned());
     if thread(s.interpreter).prints_errors {
         let line = format!("Uncaught {known}");
         s.interpreter.printed.push(line);

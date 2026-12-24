@@ -216,6 +216,11 @@ impl<'s> Explorer<'s> {
         }
     }
 
+    /// See [`Pages::threw`].
+    pub fn threw(&mut self) -> Vec<String> {
+        self.pages.threw()
+    }
+
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         let mut work = Work::new(quantum);
