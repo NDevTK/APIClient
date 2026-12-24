@@ -6,7 +6,7 @@
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
 use crate::fact::{Facts, Said, said};
-use crate::plan::{Part, Plan};
+use crate::plan::{Part, Plan, held};
 use crate::trail::Trail;
 use renderer_base::{Text, Work};
 use renderer_heap::{Root, Value, World};
@@ -35,6 +35,8 @@ struct Way {
     facts: Facts,
     /// What each source it read holds.
     held: Vec<(Name, Text)>,
+    /// What it is to find at the first read of others.
+    later: Vec<(Name, Text)>,
     reads: Vec<Rc<Read>>,
     /// The questions it was asked that nothing on it had settled: how many, and what it answered.
     questions: u32,
@@ -69,10 +71,18 @@ struct Aim {
     /// Whether the path that was asked there was given no answer.
     free: bool,
     /// The texts that were tried for it.
-    tried: Vec<Text>,
+    tried: Vec<(Name, Text)>,
     arm: Option<Box<Waiting>>,
     /// The arm's own mark in [`Way::replaced`].
     replaces: Rc<Cell<bool>>,
+}
+
+impl Aim {
+    fn has_tried(&self, source: Name, text: &Text) -> bool {
+        self.tried
+            .iter()
+            .any(|tried| tried.0 == source && tried.1 == *text)
+    }
 }
 
 /// A search for the text that leads to an arm, a part of it at a time.
@@ -80,13 +90,12 @@ struct Seek {
     /// For the first of the plan's parts, those found being gone.
     search: Search,
     plan: Plan,
-    read: Rc<Read>,
-    /// The path it is for.
-    replaced: Vec<Rc<Cell<bool>>>,
-    /// What the source holds, with the parts that were found.
+    /// What the plan's source holds, with the parts that were found.
     held: Text,
-    /// What is sought where the plan's text is not found, and what the source holds without it.
-    otherwise: Option<(Plan, Text)>,
+    /// What is sought where the plan's text is not found, the last first.
+    otherwise: Vec<Plan>,
+    /// The path it is for.
+    of: Way,
     aim: Aim,
 }
 
@@ -179,7 +188,7 @@ impl<'s> Explorer<'s> {
         match self.queue.pop_front().or_else(again) {
             None => {}
             Some(Item::World(waiting)) if is_replaced(&waiting.way.replaced) => {}
-            Some(Item::Seek(seek)) if is_replaced(&seek.replaced) => {}
+            Some(Item::Seek(seek)) if is_replaced(&seek.of.replaced) => {}
             Some(Item::World(waiting)) => self.run(waiting, &mut work),
             Some(Item::Seek(seek)) => self.search(seek, &mut work),
         }
@@ -214,7 +223,7 @@ impl<'s> Explorer<'s> {
                     seek.search = search(next);
                     return self.wait(seek);
                 }
-                if !seek.aim.tried.contains(&seek.held) {
+                if !seek.aim.has_tried(seek.plan.source, &seek.held) {
                     return self.lead(*seek);
                 }
             }
@@ -224,11 +233,12 @@ impl<'s> Explorer<'s> {
             }
             Answer::None | Answer::Unproven => {}
         }
-        match seek.otherwise.take() {
+        match seek.otherwise.pop() {
             None => self.give(&mut seek.aim),
-            Some((plan, held)) => {
+            Some(plan) => {
                 seek.search = search(&plan.parts[0]);
-                (seek.plan, seek.held) = (plan, held);
+                seek.held = held(&seek.of.held, plan.source).clone();
+                seek.plan = plan;
                 self.wait(seek);
             }
         }
@@ -245,23 +255,27 @@ impl<'s> Explorer<'s> {
     /// Goes back to where the source was read and on with the text that was found.
     fn lead(&mut self, seek: Seek) {
         let Seek {
-            read,
+            plan: Plan { source, .. },
             held,
+            of,
             mut aim,
             ..
         } = seek;
-        aim.tried.push(held.clone());
+        aim.tried.push((source, held.clone()));
+        let read = of.reads.iter().find(|read| read.source == source);
+        let read = read.expect("a source that holds a text was read");
         let kept = read.root.borrow_mut().take();
         self.enter(kept.expect("a read's world is kept as long as a path knows of it"));
         let other = self.world.fork();
-        machine::give(
-            &mut self.world.stack,
-            Value::name(self.store.intern(held.clone()).0),
-        );
+        self.find(held.clone());
         let root = self.leave();
         *read.root.borrow_mut() = Some(other);
         let mut way = read.way.clone();
-        way.held.push((read.source, held));
+        // The sources it read later hold what the path found there, not what they held on the visit.
+        let mut later = of.held;
+        later.retain(|(other, _)| *other != source && way.held.iter().all(|held| held.0 != *other));
+        way.later = later;
+        way.held.push((source, held));
         way.reads.push(read.clone());
         let from = aim.question + 1;
         self.queue.push_back(Item::World(Box::new(Waiting {
@@ -355,10 +369,7 @@ impl<'s> Explorer<'s> {
     /// until then a proof that no text leads to an arm would leave out `null`.
     fn read(&mut self, here: &mut Here, source: Name, example: Value) {
         if let Some((_, text)) = here.way.held.iter().find(|held| held.0 == source) {
-            machine::give(
-                &mut self.world.stack,
-                Value::name(self.store.intern(text.clone()).0),
-            );
+            self.find(text.clone());
             return;
         }
         if !text::is_text(example) {
@@ -370,9 +381,22 @@ impl<'s> Explorer<'s> {
         };
         let root = RefCell::new(Some(self.world.fork()));
         here.way.reads.push(Rc::new(Read { source, root, way }));
-        here.way
-            .held
-            .push((source, text::whole(self.store, &self.world.mem, example)));
+        let later = here.way.later.iter().position(|later| later.0 == source);
+        let held = match later {
+            Some(at) => {
+                let (_, text) = here.way.later.swap_remove(at);
+                self.find(text.clone());
+                text
+            }
+            None => text::whole(self.store, &self.world.mem, example),
+        };
+        here.way.held.push((source, held));
+    }
+
+    /// The read that rests finds this text.
+    fn find(&mut self, text: Text) {
+        let text = Value::name(self.store.intern(text).0);
+        machine::give(&mut self.world.stack, text);
     }
 
     /// Nothing on the path has settled the question. It goes on with the answer of its examples, and what leads to the other
@@ -465,33 +489,21 @@ impl<'s> Explorer<'s> {
 
     /// Seeks a text for the arm, or lets it run with its answer given.
     fn seek(&mut self, here: &Here, facts: &Facts, told: bool, mut aim: Aim) {
-        let held = |source: Name| {
-            let held = here.way.held.iter().find(|held| held.0 == source);
-            held.expect("a text says it came from a source the path has read")
-                .1
-                .clone()
-        };
-        let Some(plan) = told.then(|| Plan::likely(facts, held)).flatten() else {
+        let plans = told.then(|| Plan::all(facts, &here.way.held));
+        let mut otherwise = plans.unwrap_or_default();
+        otherwise.reverse();
+        let Some(plan) = otherwise.pop() else {
             self.give(&mut aim);
             return;
         };
-        let read = here
-            .way
-            .reads
-            .iter()
-            .find(|read| read.source == plan.source);
-        let read = read.expect("a source that holds a text was read").clone();
         let search = search(&plan.parts[0]);
-        let otherwise = Plan::exact(facts, held).filter(|_| !plan.proves);
-        let held = held(plan.source);
-        let otherwise = otherwise.map(|plan| (plan, held.clone()));
+        let held = held(&here.way.held, plan.source).clone();
         self.wait(Box::new(Seek {
             search,
             plan,
-            read,
-            replaced: here.way.replaced.clone(),
             held,
             otherwise,
+            of: here.way.clone(),
             aim,
         }));
     }

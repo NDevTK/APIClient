@@ -240,28 +240,99 @@ fn a_cut_that_took_nothing_is_solved_by_a_second_text() {
     assert_eq!((counts.solved, counts.strayed, given), (1, 1, 0));
 }
 
-/// Small scripts by chance, each run as a page on every short text: what a page can print, some path of the solver prints too,
-/// and one it was given no answer on where it says it left nothing open.
+/// An answer kept as a value is the question where it is asked for.
+#[test]
+fn a_comparison_kept_in_a_variable_is_solved() {
+    check(
+        "var h = unknown('h', 'a'), ok = h === 'b', not = !ok, long = !!h.slice(1);
+        if (!not && ok === true) print('b', h === 'b'); else if (long === false) print('short'); else print('long', not != true);",
+        &[
+            ("a", "short"),
+            ("aa", "long false"),
+            ("b", "b true"),
+        ],
+        2,
+    );
+}
+
+/// Chooses by a fixed row of numbers.
+struct Chance(u64);
+
+impl Chance {
+    fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        of[(self.0 >> 33) as usize % of.len()]
+    }
+
+    /// A script that asks three questions of what it reads.
+    fn script(&mut self, reads: &str, texts: &[&str]) -> String {
+        let mut source = format!("var {reads}, s = '', ok;\n");
+        for i in 0..3 {
+            let (text, how) = (self.pick(texts), self.pick(&["===", "===", "!=="]));
+            let other = self.pick(&["''", "'a'", "'b'", "'ab'", "'bc'", "'abc'", "'aab'", "'bb'"]);
+            let asked = match self.pick(&["compare", "compare", "compare", "truth"]) {
+                "truth" => text.to_string(),
+                _ => format!("{text} {how} {other}"),
+            };
+            let asked = match self.pick(&["asked", "asked", "not", "kept"]) {
+                "not" => format!("!({asked})"),
+                "kept" => format!("(ok = !({asked}), ok === false)"),
+                _ => asked,
+            };
+            let early = self.pick(&["", "", "print(s); "]);
+            source += &format!("if ({asked}) {{ s += '{i}'; {early}}}\n");
+        }
+        source + "print(s);"
+    }
+}
+
+/// Every text of up to `most` of the letters a, b and c.
+fn texts(most: u32) -> Vec<String> {
+    let letters = |(len, n)| (0..len).map(move |i| char::from(b'a' + (n / 3u32.pow(i) % 3) as u8));
+    let numbers = (0..=most).flat_map(|len| (0..3u32.pow(len)).map(move |n| (len, n)));
+    numbers.map(|of| letters(of).collect()).collect()
+}
+
+/// Runs the script as a page on each of these texts, and checks that some path of the solver prints what the page does, and
+/// that a page prints the same as each path that was given no answer. How many pages took a path that was only run with an
+/// answer given.
+fn only_given(source: &str, held: &[Vec<(String, String)>]) -> (usize, Counts) {
+    let (ends, counts) = explore(source, 1000);
+    let store = Store::new();
+    let code = compiler::compile(&store, source).expect("a script that is read");
+    for end in ends.iter().filter(|end| end.given == 0) {
+        let printed = page(&store, code, &end.held);
+        assert_eq!(printed, end.printed, "{end:?}\n{source}");
+    }
+    let given = held.iter().filter(|held| {
+        let printed = page(&store, code, held);
+        let same = ends.iter().filter(|end| end.printed == printed);
+        let least = same.map(|end| end.given).min();
+        let least = least.unwrap_or_else(|| {
+            panic!("a page that finds {held:?} prints {printed:?}: {counts:?} {ends:?}\n{source}")
+        });
+        least > 0
+    });
+    (given.count(), counts)
+}
+
+/// Small scripts by chance, each run as a page on every short text. The number of pages whose text the solver did not find may
+/// only fall.
 #[test]
 fn no_path_a_page_can_take_is_missing() {
-    let mut state = 0x2545_F491_4F6C_DD1D_u64;
-    let mut pick = |of: &[&str]| {
-        state ^= state << 13;
-        state ^= state >> 7;
-        state ^= state << 17;
-        of[(state >> 33) as usize % of.len()].to_string()
-    };
-    let texts: Vec<String> = (0..=4u32)
-        .flat_map(|len| (0..3u32.pow(len)).map(move |n| (len, n)))
-        .map(|(len, n)| (0..len).map(move |i| char::from(b'a' + (n / 3u32.pow(i) % 3) as u8)))
-        .map(Iterator::collect)
-        .collect();
-    let (mut paths, mut proven) = (0, 0);
+    let mut chance = Chance(0x2545_F491_4F6C_DD1D);
+    let texts = texts(4)
+        .into_iter()
+        .map(|text| vec![("h".to_string(), text)]);
+    let texts: Vec<_> = texts.collect();
+    let (mut given, mut proven) = (0, 0);
     for _ in 0..100 {
-        let example = pick(&["", "a", "b", "ab", "abc", "ca"]);
-        let mut source = format!("var h = unknown('h', '{example}'), s = '';\n");
-        for i in 0..3 {
-            let text = pick(&[
+        let example = chance.pick(&["", "a", "b", "ab", "abc", "ca"]);
+        let source = chance.script(
+            &format!("h = unknown('h', '{example}')"),
+            &[
                 "h",
                 "h",
                 "'a' + h",
@@ -270,39 +341,51 @@ fn no_path_a_page_can_take_is_missing() {
                 "h.slice(1)",
                 "h.slice(-1)",
                 "h.slice(1, 3) + 'c'",
-            ]);
-            let other = pick(&["''", "'a'", "'b'", "'ab'", "'bc'", "'abc'", "'aab'", "'bb'"]);
-            let how = pick(&["===", "===", "!=="]);
-            let asked = match &pick(&["compare", "compare", "compare", "truth"])[..] {
-                "truth" => text,
-                _ => format!("{text} {how} {other}"),
-            };
-            let early = pick(&["", "", "print(s); "]);
-            source += &format!("if ({asked}) {{ s += '{i}'; {early}}}\n");
-        }
-        source += "print(s);";
-        let (ends, counts) = explore(&source, 1000);
+            ],
+        );
+        let (only, counts) = only_given(&source, &texts);
+        given += only;
         proven += counts.proven;
-        let store = Store::new();
-        let code = compiler::compile(&store, &source).expect("a script that is read");
-        for text in &texts {
-            let printed = page(&store, code, &[("h".into(), text.clone())]);
-            let found = ends
-                .iter()
-                .any(|end| end.printed == printed && (end.given == 0 || counts.given > 0));
-            assert!(
-                found,
-                "a page that finds {text:?} prints {printed:?}: {counts:?} {ends:?}\n{source}"
-            );
-            paths += 1;
-        }
-        for end in ends.iter().filter(|end| end.given == 0) {
-            assert_eq!(
-                page(&store, code, &end.held),
-                end.printed,
-                "{end:?}\n{source}"
-            );
-        }
     }
-    assert!(paths > 10_000 && proven > 30, "{paths} {proven}");
+    println!(
+        "{given} of {} pages, {proven} arms proven",
+        100 * texts.len()
+    );
+    assert!(given <= 471 && proven > 30, "{given} {proven}");
+}
+
+/// The same with two sources, of whose texts one is sought while the other stays as it is.
+#[test]
+fn no_path_over_two_sources_is_missing() {
+    let mut chance = Chance(0x9E37_79B9_7F4A_7C15);
+    let (one, both) = (texts(2), "h k");
+    let pair = |a: &String, b: &String| {
+        let texts = [a, b].into_iter().cloned();
+        both.split(' ').map(String::from).zip(texts).collect()
+    };
+    let pairs: Vec<Vec<_>> = one
+        .iter()
+        .flat_map(|a| one.iter().map(move |b| pair(a, b)))
+        .collect();
+    let mut given = 0;
+    for _ in 0..100 {
+        let examples = [chance.pick(&["", "a", "ab"]), chance.pick(&["", "b", "ca"])];
+        let source = chance.script(
+            &format!(
+                "h = unknown('h', '{}'), k = unknown('k', '{}')",
+                examples[0], examples[1]
+            ),
+            &[
+                "h",
+                "k",
+                "h + k",
+                "k + 'b' + h",
+                "h.slice(1) + k",
+                "k.slice(0, 1)",
+            ],
+        );
+        given += only_given(&source, &pairs).0;
+    }
+    println!("{given} of {} pages", 100 * pairs.len());
+    assert!(given <= 138, "{given}");
 }

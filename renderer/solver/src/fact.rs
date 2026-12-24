@@ -85,6 +85,8 @@ fn turned(compare: Compare) -> Compare {
 
 /// `given`: the examples do not have this answer.
 pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool, given: bool) -> Said {
+    let (question, negated) = unknown::behind(mem, question);
+    let yes = yes != negated;
     // The text asked about, if the value is a text that some unknown has a part in.
     let of_outside = |v: Value| {
         let example = unknown::example(mem, v).filter(|v| text::is_text(*v))?;
