@@ -31,18 +31,38 @@ fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
     (explorer.ended, explorer.counts)
 }
 
-/// What the script prints that finds these texts, its questions answered by its own operations.
-fn page(store: &Store, source: &str, held: &[(String, String)]) -> Vec<String> {
-    let mut world = World::new(&renderer_page::heap(1 << 32));
-    let mut pages = Pages::new(store);
-    pages.interpreter.asks_sources = true;
-    pages.open(&mut world, &[]);
-    let parser = Pages::parser(&world);
-    let markup = Value::name(store.name(&document(source)).0);
-    Parser::feed(&mut world.mem, parser, markup);
-    Parser::close(&mut world.mem, parser);
+/// The page of a script before its first step, to be visited with any texts.
+struct Page<'s> {
+    pages: Pages<'s>,
+    world: World,
+}
+
+impl<'s> Page<'s> {
+    fn new(store: &'s Store, source: &str) -> Page<'s> {
+        let mut world = World::new(&renderer_page::heap(1 << 32));
+        let mut pages = Pages::new(store);
+        pages.interpreter.asks_sources = true;
+        pages.open(&mut world, &[]);
+        let parser = Pages::parser(&world);
+        let markup = Value::name(store.name(&document(source)).0);
+        Parser::feed(&mut world.mem, parser, markup);
+        Parser::close(&mut world.mem, parser);
+        Page { pages, world }
+    }
+
+    /// What the script prints that finds these texts, its questions answered by its own operations.
+    fn visit(&mut self, held: &[(String, String)]) -> Vec<String> {
+        let first = self.world.fork();
+        run(&mut self.pages, &mut self.world, held);
+        drop(self.world.switch(first));
+        std::mem::take(&mut self.pages.interpreter.printed)
+    }
+}
+
+fn run(pages: &mut Pages<'_>, world: &mut World, held: &[(String, String)]) {
+    let store = pages.store;
     loop {
-        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+        match pages.run(world, &mut Work::new(1 << 20)) {
             Rest::Quantum | Rest::Script(Script::Quantum) => {}
             Rest::Full | Rest::Script(Script::Full) => world.collect(),
             Rest::Script(Script::Missing(code)) => {
@@ -57,11 +77,11 @@ fn page(store: &Store, source: &str, held: &[(String, String)]) -> Vec<String> {
                 machine::give(&mut world.stack, Value::name(store.name(text).0));
             }
             Rest::Script(Script::Fork { likely, .. }) => {
-                let path = Pages::path(&world);
+                let path = Pages::path(world);
                 let yes = likely.expect("a text answers every question about it");
                 world.mem.edit(path).answer(yes);
             }
-            Rest::Done => return pages.interpreter.printed,
+            Rest::Done => return,
             rest => panic!("a page rests for {rest:?}"),
         }
     }
@@ -83,10 +103,11 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
     }
     let given = ends.iter().filter(|end| end.given > 0).count();
     let store = renderer_page::store();
+    let mut page = Page::new(&store, source);
     let mut free = Vec::new();
     for end in ends.iter().filter(|end| end.given == 0) {
         assert_eq!(
-            page(&store, source, &end.held),
+            page.visit(&end.held),
             end.printed,
             "a page that finds {:?}",
             end.held
@@ -325,6 +346,30 @@ fn a_parameter_is_solved() {
     }
 }
 
+/// ECMAScript §23.1.3.16 Array.prototype.includes: whether a text is one of many is one question, and which one it is another
+/// for whoever asks.
+#[test]
+fn a_text_that_is_looked_for_in_a_list_is_solved() {
+    let names: Vec<String> = (0..20).map(|i| format!("'name{i}'")).collect();
+    let source = format!(
+        "var h = unknown('h', '#home'), names = [{}];
+        if (names.includes(h.slice(1))) print('known'); else print('other');
+        if (['a', 'b'].indexOf(h) === 1) print('second');",
+        names.join(",")
+    );
+    let (free, counts, _) = solve(&source);
+    let expected = [
+        ("#home", "other"),
+        ("#name0", "known"),
+        ("a", "other"),
+        ("b", "other / second"),
+    ];
+    let expected = expected.map(|(h, printed)| (h.to_string(), printed.to_string()));
+    assert_eq!(free, expected);
+    // No name of the first list is in the second, whichever of the two it is.
+    assert_eq!((counts.solved, counts.proven), (3, 2));
+}
+
 /// How i18next-browser-languagedetector looks for the language in an address, as saved bundles hold it.
 #[test]
 fn a_library_that_reads_the_address_is_solved() {
@@ -425,12 +470,13 @@ fn texts(most: u32) -> Vec<String> {
 fn only_given(source: &str, held: &[Vec<(String, String)>]) -> (usize, Counts) {
     let (ends, counts) = explore(source, 1000);
     let store = renderer_page::store();
+    let mut page = Page::new(&store, source);
     for end in ends.iter().filter(|end| end.given == 0) {
-        let printed = page(&store, source, &end.held);
+        let printed = page.visit(&end.held);
         assert_eq!(printed, end.printed, "{end:?}\n{source}");
     }
     let given = held.iter().filter(|held| {
-        let printed = page(&store, source, held);
+        let printed = page.visit(held);
         let same = ends.iter().filter(|end| end.printed == printed);
         let least = same.map(|end| end.given).min();
         let least = least.unwrap_or_else(|| {
@@ -492,6 +538,7 @@ fn no_path_a_page_can_take_is_missing() {
                 "h[0]",
                 "h[1]",
                 "(h[1] + h.substring(2))",
+                "(['b', 'ab', ''].includes(h.slice(1)) ? 'a' : h)",
             ],
             &[
                 "h.length",
@@ -499,6 +546,8 @@ fn no_path_a_page_can_take_is_missing() {
                 "(h.indexOf('a') + 1)",
                 "h.slice(1).indexOf('c')",
                 "(h.length - 1)",
+                "['a', 'bc', 'ab', 'a'].indexOf(h)",
+                "['a', 'b', 'c'].indexOf(h.charAt(1))",
             ],
         );
         let (only, counts) = only_given(&source, &texts);

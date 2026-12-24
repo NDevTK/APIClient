@@ -252,6 +252,8 @@ machines! {
     /// `reads::slice` of the text in the first cell, between the places in the next two, negative ones being 0 where the
     /// fourth is true.
     Slice = reads::slice, 0;
+    /// `reads::substr` of the text in the first cell between the places in the next two.
+    Substr = reads::substr, 0;
     /// `reads::unit` of the text in the first cell at the place in the second.
     UnitOf = reads::unit, 0;
     /// `reads::split` of the text in the first cell at the unit in the second.

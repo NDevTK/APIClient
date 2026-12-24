@@ -10,11 +10,13 @@ use crate::machine::{self, Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, flag};
 use crate::operate;
-use crate::property::{Got, Key, array_elements};
+use crate::pattern;
+use crate::property::{self, Got, Key, array_elements};
 use crate::realm::Intrinsic::{
     ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
 };
 use crate::store::{HIDDEN, Name};
+use crate::text;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_content::code::Compare;
 use renderer_heap::{List, Ref, Value};
@@ -882,6 +884,30 @@ pub enum Search {
     Includes,
 }
 
+/// Whether an unknown is one of the texts that an array holds and nothing else: a path that is no such text is asked once, and
+/// not of each. `None` where that is no question about a text.
+fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Option<Question> {
+    let store = s.interpreter.store;
+    let example = unknown::example(s.mem, v).filter(|_| unknown::known(s.mem, v).is_none());
+    example.filter(|v| text::is_text(*v))?;
+    let elements = s.mem.get(property::elements(s.mem, s.at(O).as_object()?)?);
+    if !elements.sparse.is_none() {
+        return None;
+    }
+    let list = elements.list;
+    let mut pattern = "^(?:".to_owned();
+    for index in 0..list.len() {
+        let of = list.get(s.mem, index).filter(|v| text::is_text(*v))?;
+        pattern.push_str(if index == 0 { "" } else { "|" });
+        for unit in text::whole(store, s.mem, of).units() {
+            pattern.push_str(&format!("\\u{unit:04x}"));
+        }
+    }
+    s.work.charge(pattern.len() as u64);
+    pattern.push_str(")$");
+    Some(Question::Match(pattern::ready(store, &pattern, ""), v, 0))
+}
+
 /// §23.1.3.16 Array.prototype.includes ( searchElement [ , fromIndex ] ), §23.1.3.17 indexOf and §23.1.3.20 lastIndexOf.
 pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     let v = s.at(A);
@@ -892,6 +918,14 @@ pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
                 return s.to(6);
             }
             if s.count() < 2 {
+                if let Some(any) = is_one_of(s, v) {
+                    match unknown::fixed(s.interpreter.store, s.mem, any) {
+                        None => return Next::Ask(any),
+                        Some(false) => return s.to(6),
+                        Some(true) if how == Search::Includes => return Next::Return(Value::TRUE),
+                        Some(true) => {}
+                    }
+                }
                 let otherwise = if how == Search::Last {
                     s.number(LENGTH) - 1.0
                 } else {
