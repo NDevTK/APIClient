@@ -169,7 +169,7 @@ pub(super) fn inflate_fast(
                 } else if op & 64 == 0 {
                     // A second-level length code.
                     here = table[lcode + usize::from(here.val) + (hold & ((1 << op) - 1)) as usize];
-                } else if op & 32 != 0 {
+                } else if op & 32 != 0 || state.reserved_code_ends_block() {
                     end_of_block = true;
                     break 'decode;
                 } else {
