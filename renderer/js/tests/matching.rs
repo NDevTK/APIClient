@@ -2,9 +2,11 @@
 
 use renderer_base::{Text, Work};
 use renderer_heap::{Mem, Value, World};
+use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Environment, tag};
 use renderer_js::store::Store;
-use renderer_js::{matching, text};
+use renderer_js::unknown::{self, Question};
+use renderer_js::{matching, pattern, text};
 use renderer_regexp::{Compiler, Match, Outcome, Program, Step};
 
 fn compile(pattern: &str, flags: &str) -> Program {
@@ -92,4 +94,35 @@ fn a_match_in_a_world_is_the_match() {
             }
         }
     }
+}
+
+/// Whether a pattern matches an unknown is a question like a comparison: asked once, and kept as a value that remembers it.
+#[test]
+fn a_match_of_an_unknown_is_a_question() {
+    let store = Store::new();
+    let pattern = store.pattern_of(store.name("^#\\d+$"), store.name(""));
+    pattern::make(&store, pattern, 1);
+    let mut world = World::new(&renderer_js::heap());
+    let path = Interpreter::new(&store).path(&mut world.mem);
+    let mem = &mut world.mem;
+    let example = Value::name(store.name("#12").0);
+    let h = unknown::from_outside(&store, mem, store.name("h"), example);
+    let question = |v| Question::Match(pattern, v, 0);
+    assert_eq!(
+        unknown::answer(&store, mem, question(example), true),
+        Value::FALSE
+    );
+    let kept = unknown::answer(&store, mem, question(h), true);
+    assert_eq!(unknown::example(mem, kept), Some(Value::FALSE));
+    assert_eq!(unknown::ask(&store, mem, path, Question::Truth(kept)), None);
+    mem.edit(path).answer(true);
+    assert_eq!(
+        unknown::ask(&store, mem, path, Question::Truth(kept)),
+        Some(true)
+    );
+    assert_eq!(unknown::ask(&store, mem, path, question(h)), Some(false));
+    assert_eq!(
+        unknown::ask(&store, mem, path, Question::Match(pattern, h, 1)),
+        None
+    );
 }

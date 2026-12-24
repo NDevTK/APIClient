@@ -1,6 +1,5 @@
 //! What a path knows of the texts it read: each question it was asked of one, with the answer it went on with.
 
-use crate::trail::Trail;
 use renderer_base::Text;
 use renderer_content::code::Compare;
 use renderer_heap::{Mem, Value};
@@ -25,7 +24,7 @@ pub(crate) enum Piece {
 pub(crate) struct Fact {
     pub test: Test,
     pub yes: bool,
-    /// Whether the path was given the answer: the texts it holds do not have it.
+    /// Whether the path was given the answer: the texts it holds do not have it. `Way::with` says so.
     pub given: bool,
     /// Whether another text from outside would be asked the same with its own units in the place of these: see
     /// [`unknown::is_whole`]. Of any other fact it is only likely.
@@ -33,7 +32,13 @@ pub(crate) struct Fact {
     pub pieces: Vec<Piece>,
 }
 
-pub(crate) type Facts = Trail<Fact>;
+impl Fact {
+    pub fn is_about(&self, source: Name) -> bool {
+        let of =
+            |piece: &Piece| matches!(piece, Piece::Of { source: other, .. } if *other == source);
+        self.pieces.iter().any(of)
+    }
+}
 
 /// What a question with that answer says of a text from outside.
 pub(crate) enum Said {
@@ -83,8 +88,7 @@ fn turned(compare: Compare) -> Compare {
     }
 }
 
-/// `given`: the examples do not have this answer.
-pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool, given: bool) -> Said {
+pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> Said {
     let (question, negated) = unknown::behind(mem, question);
     let yes = yes != negated;
     // The text asked about, if the value is a text that some unknown has a part in.
@@ -95,6 +99,17 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool, give
         let outside = pieces.iter().any(|piece| !matches!(piece, Piece::Known(_)));
         outside.then_some((pieces, exact))
     };
+    let about = |v, test| {
+        of_outside(v).map_or(Said::Nothing, |(pieces, exact)| {
+            Said::Fact(Fact {
+                test,
+                yes,
+                given: false,
+                exact,
+                pieces,
+            })
+        })
+    };
     let (compare, (pieces, exact), other) = match question {
         // ECMAScript §7.1.2 ToBoolean: every text but the empty one is true.
         Question::Truth(v) => {
@@ -102,17 +117,17 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool, give
                 least: 1,
                 most: u32::MAX,
             };
-            return of_outside(v).map_or(Said::Nothing, |(pieces, exact)| {
-                Said::Fact(Fact {
-                    test,
-                    yes,
-                    given,
-                    exact,
-                    pieces,
-                })
-            });
+            return about(v, test);
         }
         Question::Nullish(_) => return Said::Nothing,
+        Question::Match(_, _, 1..) => return Said::Untold,
+        Question::Match(pattern, v, 0) => {
+            let made = store.pattern(pattern).made().map(|made| &made.program);
+            let Some(Ok(program)) = made else {
+                unreachable!("a match is asked of a pattern that has a program")
+            };
+            return about(v, Test::Pattern(program.clone()));
+        }
         Question::Compare(compare, a, b) => match (of_outside(a), of_outside(b)) {
             (Some(of), None) => (compare, of, b),
             (None, Some(of)) => (turned(compare), of, a),
@@ -135,7 +150,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool, give
         return Said::Fact(Fact {
             test,
             yes: yes == equal,
-            given,
+            given: false,
             exact,
             pieces,
         });
@@ -152,7 +167,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool, give
             nan: false,
         },
         yes: yes != unequal,
-        given,
+        given: false,
         exact,
         pieces,
     })

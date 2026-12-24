@@ -7,5 +7,6 @@ mod explorer;
 mod fact;
 mod plan;
 mod trail;
+mod way;
 
 pub use explorer::{Counts, End, Explorer, Waits};

@@ -6,6 +6,7 @@ pub mod machine;
 pub mod matching;
 pub mod object;
 pub mod operate;
+pub mod pattern;
 pub mod store;
 pub mod text;
 pub mod unknown;

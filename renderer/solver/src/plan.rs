@@ -1,9 +1,12 @@
 //! From the facts of a path to searches for a text: which units of which source are sought, and what every fact says of them.
 
-use crate::fact::{Fact, Facts, Piece};
+use crate::fact::{Fact, Piece};
+use crate::trail::Trail;
+use crate::way::Source;
 use renderer_base::Text;
 use renderer_js::store::Name;
 use renderer_string_domain::Question;
+use std::rc::Rc;
 
 /// The units `from` to `to` of what a source holds are sought, so that every question has its answer.
 #[derive(Debug)]
@@ -33,14 +36,11 @@ fn run(fact: &Fact, of: Name) -> Option<(u32, u32)> {
     runs.next().filter(|_| runs.next().is_none())
 }
 
-/// What the path's sources hold.
-pub(crate) type Held = [(Name, Text)];
-
-pub(crate) fn held(of: &Held, source: Name) -> &Text {
-    let held = of.iter().find(|held| held.0 == source);
-    &held
+fn held(of: &[Source], name: Name) -> &Text {
+    let source = of.iter().find(|source| source.name == name);
+    &source
         .expect("a text says it came from a source the path has read")
-        .1
+        .held
 }
 
 impl Plan {
@@ -49,8 +49,7 @@ impl Plan {
     ///
     /// Residual: a pair of texts that leads there only together is not found, and the arm runs with its answer given. The diff
     /// that seeks the texts of a fact's sources at once finds it; the tests over scripts made by chance count such pages.
-    pub fn all(facts: &Facts, of: &Held) -> Vec<Plan> {
-        let last = facts.iter().next().expect("an arm has its question's fact");
+    pub fn all(last: &Fact, of: &[Source]) -> Vec<Plan> {
         let mut plans: Vec<Plan> = Vec::new();
         for piece in &last.pieces {
             let Piece::Of { source, .. } = *piece else {
@@ -59,6 +58,8 @@ impl Plan {
             if plans.iter().any(|plan| plan.source == source) || run(last, source).is_none() {
                 continue;
             }
+            let facts = of.iter().find(|of| of.name == source);
+            let facts = &facts.expect("a source the path has read").facts;
             let likely = Plan::likely(facts, source, of);
             let exact =
                 (!likely.proves && is_exact(last, source)).then(|| Plan::exact(facts, source, of));
@@ -70,7 +71,7 @@ impl Plan {
 
     /// Seeks the units that the last fact is about, and those of every other fact that the source's text does not have: one
     /// whose answer was given. All other units stay as they are.
-    fn likely(facts: &Facts, source: Name, of: &Held) -> Plan {
+    fn likely(facts: &Trail<Rc<Fact>>, source: Name, of: &[Source]) -> Plan {
         let mut parts: Vec<Part> = Vec::new();
         let given = facts.iter().filter(|fact| fact.given);
         for (from, to) in given.filter_map(|fact| run(fact, source)) {
@@ -103,7 +104,7 @@ impl Plan {
 
     /// Seeks the whole text of the source by the exact facts alone. What the others say of a text of another length, only the
     /// page itself shows.
-    fn exact(facts: &Facts, source: Name, of: &Held) -> Plan {
+    fn exact(facts: &Trail<Rc<Fact>>, source: Name, of: &[Source]) -> Plan {
         let (from, to) = (0, held(of, source).len() as u32);
         let exact = facts.iter().filter(|fact| is_exact(fact, source));
         let questions = exact.filter_map(|fact| question(fact, source, (from, to), of));
@@ -141,7 +142,7 @@ impl Part {
 
 /// What a fact asks of the units sought. `None` where it asks nothing, or nothing that a question of the string domain asks:
 /// a search without it takes more texts, never fewer.
-fn question(fact: &Fact, source: Name, (from, to): (u32, u32), of: &Held) -> Option<Question> {
+fn question(fact: &Fact, source: Name, (from, to): (u32, u32), of: &[Source]) -> Option<Question> {
     let (mut before, mut after): (Vec<u16>, Vec<u16>) = (Vec::new(), Vec::new());
     let mut found = false;
     let own = held(of, source);

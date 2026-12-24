@@ -1,6 +1,7 @@
 //! The store of an instance as the JavaScript engine needs it: the names and code of renderer-content, and the shapes of
 //! objects, which are contents too.
 
+use crate::pattern::Patterns;
 use renderer_base::Shelf;
 use renderer_content::store as content;
 use std::collections::HashMap;
@@ -46,6 +47,7 @@ pub struct Store {
     /// What the compiler reads and writes.
     pub content: content::Store,
     shapes: Shelf<Shape>,
+    pub(crate) patterns: Patterns,
     indexes: Mutex<Indexes>,
 }
 
