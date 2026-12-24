@@ -13,7 +13,7 @@ use crate::{document, geometry, node, rendering, window};
 use renderer_dom::Node;
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{Mem, Ref, Value};
-use renderer_js::machine::{Early, Machine, Next, Step};
+use renderer_js::machine::{A, Early, Machine, Next, OWN, Step};
 use renderer_js::need;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::Name;
@@ -332,6 +332,9 @@ fn aligned(how: &str, own: [f64; 2], seen: [f64; 2]) -> f64 {
         "start" => from,
         "end" => to,
         "center" => (from + to) / 2.0,
+        // What is not seen at all goes to the middle, and else as little as it takes is scrolled: what Chrome 159 does with the
+        // element that gets the focus.
+        "if-needed" if own[1] <= seen[0] || own[0] >= seen[1] => (from + to) / 2.0,
         _ if from < 0.0 && to > 0.0 || from >= 0.0 && to <= 0.0 => 0.0,
         _ if (from < 0.0) == (size < room) => from,
         _ => to,
@@ -340,9 +343,6 @@ fn aligned(how: &str, own: [f64; 2], seen: [f64; 2]) -> f64 {
 
 /// §6 scrollIntoView ( arg ).
 fn into_view(s: &mut Step<'_, '_>) -> Next {
-    /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
-    const NEXT: usize = renderer_js::machine::OWN;
-    const PROMISE: usize = NEXT + 1;
     let (r, given) = (s.this_node(), s.given(0));
     let (behavior, block, inline, is_nearest) = match given {
         Value::TRUE | Value::FALSE => {
@@ -359,6 +359,26 @@ fn into_view(s: &mut Step<'_, '_>) -> Next {
             (behavior, block, inline, container == "nearest")
         }
     };
+    bring(s, r, &behavior, [&inline, &block], is_nearest)
+}
+
+/// Scrolls the element in `A` into view, as one that gets the focus is.
+pub fn show(s: &mut Step<'_, '_>) -> Next {
+    let r = s.object(A);
+    bring(s, r, "auto", ["if-needed"; 2], false)
+}
+
+/// §6.1 "scroll a target into view": how along each axis, and whether only the nearest box that scrolls does. The machine has two cells for it.
+fn bring(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    behavior: &str,
+    how: [&str; 2],
+    is_nearest: bool,
+) -> Next {
+    /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
+    const NEXT: usize = OWN;
+    const PROMISE: usize = NEXT + 1;
     if s.stage() == 0 {
         let next = need!(asked(s, r, |view| {
             view.is_shown(r).then(|| around(view, r))
@@ -390,13 +410,13 @@ fn into_view(s: &mut Step<'_, '_>) -> Next {
     let (own, corner) = found.expect("it had a box");
     let goal = |port: &Port| {
         [0, 1].map(|axis: usize| {
-            let how = [&inline, &block][axis];
+            let how = how[axis];
             let own = [own[axis], own[axis] + own[axis + 2]];
             let seen = [corner[axis], corner[axis] + port.size[axis].pixels()];
             Some(port.at[axis].pixels() + aligned(how, own, seen))
         })
     };
-    if let Some(promise) = need!(scroll(s, scroller, goal, &behavior)) {
+    if let Some(promise) = need!(scroll(s, scroller, goal, behavior)) {
         s.set(PROMISE, promise);
     }
     let next = match scroller == document || is_nearest {
@@ -508,6 +528,25 @@ pub const WINDOW: &[Built] = &[
     steps("scrollBy", 0, scroll_window::<true>),
 ];
 
+/// A side of what the window shows, without its scroll bars.
+fn seen_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let side = need!(asked(s, document, |view| view.window().size[AXIS].pixels()));
+    let whole = f64::from(crate::ambient::VIEW[AXIS]);
+    Next::Return(Value::number(side.unwrap_or(whole)))
+}
+
+/// §11 VisualViewport of a page that nobody has pinched: it is where the window is.
+pub const VIEWPORT: &[Built] = &[
+    does("offsetLeft", |_| Ok(Value::int(0))),
+    does("offsetTop", |_| Ok(Value::int(0))),
+    steps("pageLeft", 0, of_window::<0>),
+    steps("pageTop", 0, of_window::<1>),
+    steps("width", 0, seen_side::<0>),
+    steps("height", 0, seen_side::<1>),
+    does("scale", |_| Ok(Value::int(1))),
+];
+
 pub const DOCUMENT: &[Built] = &[does("scrollingElement", |call| {
     let document = call.this_node();
     let is_quirky = call.mem.get(document).has(renderer_dom::flag::QUIRKS);
@@ -523,6 +562,30 @@ pub fn image_at<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         let first = view.resting_rects(r).first().copied();
         LayoutUnit::of(first.unwrap_or_default()[AXIS] as f32).floor()
     })
+}
+
+/// The corner of an element's padding box in the window, or of the box around the line that an element without one is in.
+///
+/// Residual: not covered are a line beside blocks, which Chrome 159 counts from the anonymous box around it, and the border of an element in a
+/// line. The diff that names anonymous boxes builds both. Absence shows as: an `offsetX` in a line that is greater than Chrome's by what is
+/// between the two boxes.
+pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
+    let found = asked(s, r, |view| {
+        let mem = view.mem();
+        if !view.is_shown(r) {
+            return None;
+        }
+        if let Some(own) = view.own(r) {
+            let (at, border) = (view.rect(r), corner(own.style));
+            return Some([0, 1].map(|axis| at[axis] + border[axis].pixels()));
+        }
+        let above = |r: &Ref<Node>| mem.get(*r).parent().some();
+        let mut around = std::iter::successors(above(&r), above);
+        let around = around.find(|r| view.own(*r).is_some())?;
+        let at = view.rect(around);
+        Some([at[0], at[1]])
+    })?;
+    Ok(found.flatten())
 }
 
 /// How wide or high what an image shows is on the page, if it has a box.

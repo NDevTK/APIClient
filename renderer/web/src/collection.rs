@@ -11,7 +11,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
 use crate::state::States;
-use crate::{forms, style, svg, tokens};
+use crate::{forms, plugins, style, svg, tables, tokens};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -19,7 +19,7 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::object::{Object, ObjectValue, tag};
+use renderer_js::object::{Class, Object, ObjectValue, tag};
 use renderer_js::operate;
 use renderer_js::property::{Got, Key, Place, Property};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store, WRITABLE};
@@ -64,6 +64,9 @@ pub enum Filter {
     ByName,
     /// HTML's elements of either of two local names, that have the attribute of the list if there is one.
     Html,
+    /// The children that are HTML's elements of either of two local names, and HTML §4.9.1 the rows of a table.
+    HtmlChildren,
+    Rows,
     /// HTML §7.2.2.3 "named objects" of a window, by their name.
     Global,
     /// HTML §4.10.7 the options of a select, and those that are selected.
@@ -77,7 +80,7 @@ pub enum Filter {
     Labels,
 }
 
-const FILTERS: [Filter; 16] = [
+const FILTERS: [Filter; 18] = [
     Filter::Static,
     Filter::Children,
     Filter::ChildElements,
@@ -87,6 +90,8 @@ const FILTERS: [Filter; 16] = [
     Filter::Classes,
     Filter::ByName,
     Filter::Html,
+    Filter::HtmlChildren,
+    Filter::Rows,
     Filter::Global,
     Filter::Options,
     Filter::Selected,
@@ -244,8 +249,11 @@ fn state_of(mem: &Mem, r: Ref<Object>) -> Ref<Collection> {
 /// The next node behind `at` that the collection may have, or its first.
 fn step(mem: &Mem, of: &Collection, filter: Filter, at: Ref<Node>) -> Ref<Node> {
     match filter {
-        Filter::Children | Filter::ChildElements if at.is_none() => mem.get(of.root).first(),
-        Filter::Children | Filter::ChildElements => mem.get(at).next(),
+        Filter::Children | Filter::ChildElements | Filter::HtmlChildren => match at.some() {
+            None => mem.get(of.root).first(),
+            Some(at) => mem.get(at).next(),
+        },
+        Filter::Rows => tables::row_after(mem, of.root, at),
         _ => {
             // A control may stand outside of its form, and a label of its control.
             let is_wide = matches!(filter, Filter::Controls | Filter::Radios | Filter::Labels);
@@ -270,7 +278,7 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
     let name = node.name();
     let is = |want: Value, has: Name| want == Value::HOLE || want == Value::name(has.0);
     match filter {
-        Filter::ChildElements | Filter::All => true,
+        Filter::ChildElements | Filter::All | Filter::Rows => true,
         Filter::Qualified => {
             // The second is the first in lower case, for HTML's elements of an HTML document.
             let lowers = name.is_in_html(store) && node::is_html_document(mem, node.owner());
@@ -307,7 +315,7 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
                 && value
                     .is_some_and(|value| operate::strictly_equal(store, mem, value, of.names[0]))
         }
-        Filter::Html => {
+        Filter::Html | Filter::HtmlChildren => {
             let has = |at: Value| {
                 let name = QName::plain(Name(at.as_name().expect("an attribute's name")));
                 Attributes::find(mem, node::attributes(mem, r), name).is_some()
@@ -345,7 +353,12 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
         Filter::Fields => States { store, mem }.is_listed(r),
         Filter::Labels => {
             let states = States { store, mem };
-            states.is_one(r, &["label"]) && states.labeled(r) == Some(of.root)
+            // Chrome 159 finds none in a tree that is neither a document's nor a shadow root's.
+            let is_rooted = || {
+                let root = mem.get(states.root(r));
+                root.is_a(Kind::Document) || root.is(Class::ShadowRoot)
+            };
+            states.is_one(r, &["label"]) && states.labeled(r) == Some(of.root) && is_rooted()
         }
         Filter::Static | Filter::Children => unreachable!("asked of no node"),
     }
@@ -486,6 +499,9 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    if plugins::is_list(home) {
+        return plugins::own(interpreter, mem, r, home, key);
+    }
     if home == Home::NamedNodeMap {
         return attr::own(interpreter, mem, r, key);
     }
@@ -612,6 +628,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
         }
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
         Some(Home::NamedNodeMap) => attr::count(mem, r),
+        Some(home) if plugins::is_list(home) => plugins::count(home),
         Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
         Some(Home::FileList | Home::DOMRectList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),

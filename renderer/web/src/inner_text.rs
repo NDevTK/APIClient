@@ -1,0 +1,455 @@
+//! HTML §3.2.7 The innerText and outerText properties.
+//!
+//! Residual. Not covered: a text that a style adds, a first letter with a transform of its own, and a rest within the walk over the elements
+//! once their styles are there. The next diff builds: the walk over the lines that layout made, which has all three. Absence shows as: a
+//! `text-transform` of `::first-letter` that the text does not have, and one step as long as the element has nodes.
+
+use crate::given::Given;
+use crate::member::{Act, Built, attribute_of_steps};
+use crate::select::Answers;
+use crate::state::States;
+use crate::tree::{self, Mode, is_connected};
+use crate::{computed, exception, markup, node as nodes, window};
+use renderer_content::store::Name;
+use renderer_css::style::Style;
+use renderer_dom::node::{self, Node};
+use renderer_dom::{Kind, QName, Tree};
+use renderer_heap::{Mem, Ref};
+use renderer_js::machine::{B, Early, Next, OWN, Step};
+use renderer_js::need;
+use renderer_js::store::Store;
+use renderer_js::text;
+use renderer_layout::style::word;
+use std::sync::Arc;
+
+pub const HTML: &[Built] = &[
+    attribute_of_steps("innerText", read, |s| write(s, false)),
+    Built {
+        name: "outerText",
+        does: Act::Steps(0, read),
+        sets: Some(Act::Steps(3, |s| write(s, true))),
+    },
+];
+
+/// The "get the text steps".
+fn read(s: &mut Step<'_, '_>) -> Next {
+    let this = s.object(B);
+    let page = window::document(s.interpreter, s.mem);
+    if s.mem.get(this).owner() != page || !is_connected(s.mem, this) {
+        return nodes::text_content(s);
+    }
+    let found = need!(rendered(s, this));
+    match found {
+        None => nodes::text_content(s),
+        Some(units) => Next::Return(text::of_units(s.mem, &units)),
+    }
+}
+
+/// What the element shows, or none for one that is not rendered, once the styles of all in it are there.
+fn rendered(s: &mut Step<'_, '_>, this: Ref<Node>) -> Early<Option<Vec<u16>>> {
+    let mut at = Some(this);
+    let mut count = 0;
+    while let Some(now) = at {
+        if s.mem.get(now).is_a(Kind::Element) {
+            computed::ready(s, now)?;
+        }
+        count += 1;
+        at = node::after(s.mem, this, now).map(|found| found.0);
+    }
+    s.work.charge(count);
+    let store: &Store = s.interpreter.store;
+    let styled = computed::ready(s, this)?;
+    let answers = Answers::new(store, s.mem);
+    let style = |r| styled.whole_style(&answers, r, None);
+    let states = States { store, mem: s.mem };
+    let mut shown = Shown {
+        states,
+        style: &style,
+        units: Vec::new(),
+        breaks: 0,
+        space: false,
+        starts: true,
+        spaced: false,
+        tasks: vec![Task::Element(this, false)],
+    };
+    let found = states.is_rendered(this, &style).then(|| {
+        while let Some(task) = shown.tasks.pop() {
+            shown.go_on(task);
+        }
+        shown.units
+    });
+    if let Err(question) = answers.settled() {
+        s.mem.forget_derived();
+        return Err(Next::Ask(question));
+    }
+    Ok(found)
+}
+
+/// "Rendered text collection steps" with what CSS Text §4.1 does to white space on the way.
+struct Shown<'a> {
+    states: States<'a>,
+    style: &'a dyn Fn(Ref<Node>) -> Arc<Style>,
+    units: Vec<u16>,
+    /// The greatest "required line break count" since the last unit.
+    breaks: usize,
+    /// A space that may collapse waits for what comes behind it.
+    space: bool,
+    /// Nothing is in the line yet.
+    starts: bool,
+    /// The last unit is a space that may collapse with one behind it.
+    spaced: bool,
+    /// What is still to be done, the last first.
+    tasks: Vec<Task>,
+}
+
+enum Task {
+    /// An element, which is a box of a row or a grid if so.
+    Element(Ref<Node>, bool),
+    /// The children of an element from one on.
+    Children(Ref<Node>, Within),
+    Requires(usize),
+    /// Behind an inner box of a line, a cell, a row, and a box that is out of the flow.
+    Inner,
+    Cell(Ref<Node>),
+    Row(Ref<Node>),
+    Around {
+        starts: bool,
+        spaced: bool,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct Within {
+    flow: Flow,
+    /// Its boxes are items, and a text is one by itself.
+    is_flexible: bool,
+    /// A select has options alone.
+    is_select: bool,
+    /// The summary of a details element, which had its turn.
+    without: Ref<Node>,
+}
+
+/// What of a style says how a text goes.
+#[derive(Clone, Copy)]
+struct Flow {
+    is_seen: bool,
+    keeps_spaces: bool,
+    keeps_breaks: bool,
+    transform: Transform,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Transform {
+    None,
+    Upper,
+    Lower,
+    Capitals,
+}
+
+const NEW_LINE: u16 = 0x0A;
+const SPACE: u16 = 0x20;
+
+impl Shown<'_> {
+    fn put(&mut self, unit: u16) {
+        let breaks = std::mem::take(&mut self.breaks);
+        if !self.units.is_empty() {
+            self.units.extend(std::iter::repeat_n(NEW_LINE, breaks));
+        }
+        self.units.push(unit);
+        self.spaced = false;
+    }
+
+    /// Something stands in the line, so that the space before it does not collapse.
+    fn settle(&mut self) {
+        if std::mem::take(&mut self.space) {
+            self.put(SPACE);
+            self.spaced = true;
+        }
+    }
+
+    /// A line ends here, and what is behind it goes that many lines down.
+    fn requires(&mut self, breaks: usize) {
+        self.breaks = self.breaks.max(breaks);
+        (self.space, self.starts, self.spaced) = (false, true, false);
+    }
+
+    /// A line break or a tab that belongs to the text.
+    fn ends_with(&mut self, unit: u16) {
+        self.space = false;
+        self.put(unit);
+        self.starts = true;
+    }
+
+    fn text(&mut self, r: Ref<Node>, flow: Flow) {
+        if !flow.is_seen {
+            return;
+        }
+        let States { store, mem } = self.states;
+        let given = text::whole(store, mem, mem.get(r).data());
+        let given = match flow.transform {
+            Transform::None => given.units().collect(),
+            Transform::Upper => given.to_string().to_uppercase().encode_utf16().collect(),
+            Transform::Lower => given.to_string().to_lowercase().encode_utf16().collect(),
+            Transform::Capitals => capitals(&given.to_string()),
+        };
+        for unit in given {
+            match unit {
+                NEW_LINE if flow.keeps_breaks => {
+                    if !flow.keeps_spaces {
+                        self.space = false;
+                    }
+                    self.ends_with(NEW_LINE);
+                }
+                SPACE | 0x09 | NEW_LINE | 0x0D if !flow.keeps_spaces => {
+                    self.space |= !self.starts && !self.spaced;
+                }
+                _ => {
+                    self.settle();
+                    self.put(unit);
+                    self.starts = false;
+                }
+            }
+        }
+    }
+
+    fn go_on(&mut self, task: Task) {
+        let mem = self.states.mem;
+        match task {
+            Task::Element(r, is_item) => self.element(r, is_item),
+            Task::Children(at, within) => {
+                let Some(at) = at.some() else { return };
+                self.tasks.push(Task::Children(mem.get(at).next(), within));
+                match mem.get(at).kind() {
+                    _ if at == within.without => {}
+                    Kind::Text | Kind::CDataSection if within.is_select => {}
+                    Kind::Text | Kind::CDataSection if within.is_flexible => {
+                        let units = text::units(self.states.store, mem, mem.get(at).data());
+                        if units.iter().any(|unit| !crate::reflect::is_space(*unit)) {
+                            self.requires(1);
+                            self.text(at, within.flow);
+                            self.requires(1);
+                        }
+                    }
+                    Kind::Text | Kind::CDataSection => self.text(at, within.flow),
+                    Kind::Element => self.tasks.push(Task::Element(at, within.is_flexible)),
+                    _ => {}
+                }
+            }
+            Task::Requires(breaks) => self.requires(breaks),
+            Task::Inner => (self.space, self.starts, self.spaced) = (false, false, false),
+            Task::Cell(r) => {
+                self.space = false;
+                if follows(mem, r, |of| {
+                    word(&(self.style)(of), "display") == "table-cell"
+                }) {
+                    self.ends_with(0x09);
+                }
+            }
+            Task::Row(r) => {
+                if self.is_followed_by_a_row(r) {
+                    self.ends_with(NEW_LINE);
+                }
+            }
+            Task::Around { starts, spaced } => (self.starts, self.spaced) = (starts, spaced),
+        }
+    }
+
+    fn inside(&mut self, r: Ref<Node>, flow: Flow, is_flexible: bool) {
+        let within = Within {
+            flow,
+            is_flexible,
+            is_select: self.states.is_one(r, &["select", "optgroup"]),
+            without: Ref::NONE,
+        };
+        let first = self.states.mem.get(r).first();
+        self.tasks.push(Task::Children(first, within));
+    }
+
+    /// One element, which is a box of a row or a grid with `is_item`.
+    fn element(&mut self, r: Ref<Node>, is_item: bool) {
+        let states = self.states;
+        let is = |names: &[&str]| states.is_one(r, names);
+        let own = (self.style)(r);
+        let of = |name| word(&own, name);
+        let display = of("display");
+        if display == "none" || is(&["noscript", "script", "style"]) && display == "inline" {
+            return;
+        }
+        if is(&["br"]) {
+            return self.ends_with(NEW_LINE);
+        }
+        const REPLACED: [&str; 12] = [
+            "audio", "canvas", "embed", "iframe", "img", "input", "meter", "progress", "textarea",
+            "video", "frame", "map",
+        ];
+
+        let collapse = of("white-space-collapse");
+        let flow = Flow {
+            is_seen: of("visibility") == "visible",
+            keeps_spaces: matches!(collapse, "preserve" | "break-spaces"),
+            keeps_breaks: collapse != "collapse",
+            transform: match of("text-transform") {
+                "uppercase" => Transform::Upper,
+                "lowercase" => Transform::Lower,
+                "capitalize" => Transform::Capitals,
+                _ => Transform::None,
+            },
+        };
+        let is_out = matches!(of("position"), "absolute" | "fixed");
+        let is_floating = of("float") != "none" && !is_item;
+        let is_inner = matches!(
+            display,
+            "inline-block" | "inline-flex" | "inline-grid" | "inline-table"
+        );
+        let is_inline = !is_out
+            && !is_floating
+            && !is_item
+            && (is_inner || matches!(display, "inline" | "contents" | "ruby" | "ruby-text"));
+        let is_flexible = matches!(display, "flex" | "grid" | "inline-flex" | "inline-grid");
+        if REPLACED[..11].contains(&&states.html_name(r)[..]) {
+            if is_inline {
+                self.settle();
+                (self.starts, self.spaced) = (false, false);
+            } else {
+                self.requires(1);
+            }
+            return;
+        }
+        if is_inline && !is_inner {
+            return self.inside(r, flow, false);
+        }
+        if is_inline {
+            self.settle();
+            (self.starts, self.spaced) = (true, false);
+            self.tasks.push(Task::Inner);
+            return self.inside(r, flow, is_flexible);
+        }
+        if display == "table-cell" && !is_out && !is_floating {
+            (self.space, self.starts) = (false, true);
+            self.tasks.push(Task::Cell(r));
+            return self.inside(r, flow, false);
+        }
+        if display == "table-row" && !is_out && !is_floating {
+            self.tasks.push(Task::Row(r));
+            return self.inside(r, flow, false);
+        }
+        if matches!(
+            display,
+            "table-row-group" | "table-header-group" | "table-footer-group"
+        ) {
+            return self.inside(r, flow, false);
+        }
+        // The line around a box that is out of the flow goes on behind it.
+        if is_out || is_floating {
+            self.settle();
+            let (starts, spaced) = (self.starts, self.spaced);
+            self.tasks.push(Task::Around { starts, spaced });
+        }
+        let breaks = if is(&["p"]) { 2 } else { 1 };
+        self.requires(breaks);
+        self.tasks.push(Task::Requires(breaks));
+        if is(&["details"]) {
+            self.details(r, flow);
+        } else {
+            self.inside(r, flow, is_flexible);
+        }
+    }
+
+    /// HTML §4.11.1: the summary, and the rest of an open one in a box of its own.
+    fn details(&mut self, r: Ref<Node>, flow: Flow) {
+        let mem = self.states.mem;
+        let is_summary = |child: &Ref<Node>| self.states.is_one(*child, &["summary"]);
+        let summary = node::children(mem, r).find(is_summary);
+        if self.states.has(r, "open") {
+            let within = Within {
+                flow,
+                is_flexible: false,
+                is_select: false,
+                without: summary.unwrap_or(Ref::NONE),
+            };
+            self.tasks.push(Task::Children(mem.get(r).first(), within));
+            self.tasks.push(Task::Requires(1));
+        }
+        if let Some(summary) = summary {
+            self.tasks.push(Task::Element(summary, false));
+        }
+    }
+
+    /// Whether a row of the same table comes behind this one, in it or in a group of rows that follows.
+    fn is_followed_by_a_row(&self, r: Ref<Node>) -> bool {
+        let mem = self.states.mem;
+        let display = |of: Ref<Node>| word(&(self.style)(of), "display").to_owned();
+        if follows(mem, r, |of| display(of) == "table-row") {
+            return true;
+        }
+        let above = mem.get(r).parent();
+        display(above).ends_with("-group")
+            && follows(mem, above, |of| {
+                let shown = display(of);
+                shown == "table-row"
+                    || shown.ends_with("-group")
+                        && node::children(mem, of)
+                            .any(|of| mem.get(of).is_a(Kind::Element) && display(of) == "table-row")
+            })
+    }
+}
+
+/// Whether one of the elements behind this one under its parent is such.
+fn follows(mem: &Mem, r: Ref<Node>, is_one: impl Fn(Ref<Node>) -> bool) -> bool {
+    let mut behind = std::iter::successors(mem.get(r).next().some(), |r| mem.get(*r).next().some());
+    behind.any(|of| mem.get(of).is_a(Kind::Element) && is_one(of))
+}
+
+/// CSS Text §2.1 `capitalize`: the first letter of each word.
+fn capitals(text: &str) -> Vec<u16> {
+    let mut out = String::new();
+    let mut is_inside = false;
+    for c in text.chars() {
+        if c.is_alphanumeric() && !is_inside {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        is_inside = c.is_alphanumeric() || is_inside && matches!(c, '\'' | '\u{2019}');
+    }
+    out.encode_utf16().collect()
+}
+
+/// The setters: the "rendered text fragment" of the text given takes the place of the children, or of the element itself.
+fn write(s: &mut Step<'_, '_>, is_outer: bool) -> Next {
+    let this = s.object(B);
+    let store: &Store = s.interpreter.store;
+    if is_outer && s.stage() != 0 {
+        return markup::join_around(s);
+    }
+    let parent = s.mem.get(this).parent();
+    if is_outer && parent.is_none() {
+        let why = "The element has no parent.";
+        return exception::next(s, "NoModificationAllowedError", why);
+    }
+    let document = s.mem.get(this).owner();
+    let units = text::units(store, s.mem, s.given(0));
+    let name = QName::plain(Name::EMPTY);
+    let fragment = node::fragment(s.mem, document, name);
+    let mut rest = &units[..];
+    loop {
+        let end = rest.iter().position(|unit| matches!(unit, 0x0A | 0x0D));
+        let line = &rest[..end.unwrap_or(rest.len())];
+        if !line.is_empty() || is_outer && units.is_empty() {
+            let line = text::of_units(s.mem, line);
+            let line = node::text(s.mem, document, line);
+            node::link(s.mem, fragment, line, Ref::NONE);
+        }
+        let Some(end) = end else { break };
+        let line = node::element(store, s.mem, document, QName::html(Name::BR), Ref::NONE, 0);
+        node::link(s.mem, fragment, line, Ref::NONE);
+        let is_pair = rest[end..].starts_with(&[0x0D, 0x0A]);
+        rest = &rest[end + if is_pair { 2 } else { 1 }..];
+    }
+    s.work.charge(units.len() as u64);
+    if !is_outer {
+        return tree::replace_all(s, fragment, this);
+    }
+    markup::keep_around(s, this);
+    tree::insert_then(s, fragment, parent, this, Mode::Replace, OWN, 1)
+}

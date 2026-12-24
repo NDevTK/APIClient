@@ -62,3 +62,48 @@ partial interface SVGTextPathElement {
 
 SVGMaskElement includes SVGTests;
 SVGPatternElement includes SVGTests;
+
+partial interface MouseEvent {
+  readonly attribute Node? fromElement;
+  readonly attribute Node? toElement;
+};
+
+partial interface WheelEvent {
+  readonly attribute long wheelDeltaX;
+  readonly attribute long wheelDeltaY;
+  readonly attribute long wheelDelta;
+};
+
+partial dictionary WheelEventInit {
+  long wheelDeltaX = 0;
+  long wheelDeltaY = 0;
+};
+
+partial interface Document {
+  readonly attribute boolean webkitHidden;
+  readonly attribute DOMString webkitVisibilityState;
+};
+
+partial interface Navigator {
+  readonly attribute DOMString? doNotTrack;
+};
+
+partial interface Performance {
+  [SameObject] readonly attribute MemoryInfo memory;
+};
+
+[Exposed=Window, LegacyNoInterfaceObject]
+interface MemoryInfo {
+  readonly attribute unsigned long long totalJSHeapSize;
+  readonly attribute unsigned long long usedJSHeapSize;
+  readonly attribute unsigned long long jsHeapSizeLimit;
+};
+
+partial interface Screen {
+  readonly attribute long availLeft;
+  readonly attribute long availTop;
+};
+
+partial interface Window {
+  readonly attribute boolean offscreenBuffering;
+};

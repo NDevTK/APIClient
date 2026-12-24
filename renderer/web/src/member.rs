@@ -22,7 +22,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OPERANDS, OWN, Step, operands};
 use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 
@@ -182,6 +182,12 @@ pub struct Web {
     pub settled: Machine,
     /// That of `shadow`.
     pub slots_change: Machine,
+    /// Those of `focus`, and what of `view` and `tree` goes with them.
+    pub area: Machine,
+    pub refocus: Machine,
+    pub framed: Machine,
+    pub show: Machine,
+    pub removes: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -744,7 +750,7 @@ pub fn tables() -> Tables {
     let answers = machine(&mut tables, "answers", 0, crate::request::answers);
     let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
-    let validate = machine(&mut tables, "validate", 2, crate::validity::validate);
+    let validate = machine(&mut tables, "validate", 3, crate::validity::validate);
     let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
     let hide = machine(&mut tables, "hide", 1, crate::unload::hide);
     let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
@@ -785,6 +791,11 @@ pub fn tables() -> Tables {
     let construct = machine(&mut tables, "construct", 1, custom_elements::construct_with);
     let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
     let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
+    let area = machine(&mut tables, "area", 1, crate::focus::area);
+    let refocus = machine(&mut tables, "refocus", 2, crate::focus::refocus);
+    let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
+    let show = machine(&mut tables, "show", 2, crate::view::show);
+    let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
@@ -891,6 +902,11 @@ pub fn tables() -> Tables {
         parsed,
         settled,
         slots_change,
+        area,
+        refocus,
+        framed,
+        show,
+        removes,
         streams,
         settings,
         idle,
@@ -956,6 +972,32 @@ pub fn tables() -> Tables {
     tables
 }
 
+/// Web IDL §3.3.17 [SecureContext]: takes the members that a page without a secure context does not find.
+pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let store = interpreter.store;
+    let hidden = web(store)
+        .bound
+        .iter()
+        .filter(|of| of.flags & flag::SECURE != 0);
+    for of in hidden {
+        let home = match of.home {
+            Home::Window => Intrinsic::Global as builtins::Home,
+            home => prototype_home(home),
+        };
+        let r = Realm::home(mem, interpreter.realm, home);
+        interpreter.delete(mem, r, Key::Name(store.name(of.name)));
+    }
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    for home in Home::all() {
+        let members = home.interface().members;
+        let is_secure = |member: &Member| member.flags & flag::SECURE != 0;
+        if !members.is_empty() && members.iter().all(is_secure) {
+            let name = Key::Name(store.name(home.interface().name));
+            interpreter.delete(mem, global, name);
+        }
+    }
+}
+
 /// The algorithms of an interface that a page finds: one of `BUILT`, an event's or an HTML element's.
 pub fn built(home: Home) -> Option<Vec<Built>> {
     if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
@@ -1012,6 +1054,7 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     );
     let prototype = Some(prototype_home(home));
     let mut native = native.role(match of {
+        _ if interface.is_nameless => Role::Abstract(None),
         Some(_) => Role::Constructor(prototype),
         None => Role::Abstract(prototype),
     });

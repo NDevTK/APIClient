@@ -1,0 +1,40 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body>
+<script>
+(()=>{
+const out=[]; const t=(n,f)=>{try{const v=f();out.push(n+': '+(v&&typeof v=='object'&&!Array.isArray(v)?Object.prototype.toString.call(v):Array.isArray(v)?v.map(x=>x&&x.nodeName?x.nodeName+(x.id?'#'+x.id:''):x===null?'null':String(x)).join():String(v)))}catch(e){out.push(n+' threw '+e.name+': '+e.message)}};
+const el=n=>document.createElement(n);
+const T=el('table');
+t('empty',()=>[T.caption,T.tHead,T.tFoot,T.tBodies.length,T.rows.length,T.rows===T.rows,T.tBodies===T.tBodies]);
+t('createCaption',()=>{const a=T.createCaption();return [a===T.createCaption(),T.innerHTML]});
+t('createTHead',()=>{const a=T.createTHead();return [a===T.createTHead(),T.innerHTML]});
+t('createTFoot',()=>{const a=T.createTFoot();return [a===T.createTFoot(),T.innerHTML]});
+t('createTBody',()=>{T.createTBody();T.createTBody();return [T.innerHTML,T.tBodies.length]});
+t('insertRow',()=>{const r=T.insertRow();r.id='a';T.insertRow(0).id='b';T.insertRow(1).id='c';return [T.innerHTML,...T.rows]});
+t('insertRow 9',()=>T.insertRow(9));t('insertRow -2',()=>T.insertRow(-2));t('insertRow 3',()=>{T.insertRow(3).id='d';return [...T.rows]});
+t('head row',()=>{T.tHead.insertRow().id='h';T.tFoot.insertRow().id='f';return [...T.rows]});
+t('insert before foot',()=>{T.insertRow(T.rows.length).id='z';return [T.innerHTML]});
+t('indices',()=>[...T.rows].map(r=>r.id+r.rowIndex+'/'+r.sectionRowIndex));
+t('deleteRow',()=>{T.deleteRow(0);T.deleteRow(-1);return [...T.rows]});t('deleteRow 99',()=>T.deleteRow(99));t('deleteRow -2',()=>T.deleteRow(-2));
+t('empty deleteRow',()=>{const x=el('table');x.deleteRow(-1);return x.outerHTML});t('empty deleteRow 0',()=>el('table').deleteRow(0));t('empty insertRow',()=>{const x=el('table');x.insertRow();return x.outerHTML});t('thead insertRow',()=>{const x=el('table');x.createTHead();x.insertRow();return x.outerHTML});
+t('caption set',()=>{const c=el('caption');c.id='n';T.caption=c;return [T.innerHTML.slice(0,40),T.caption]});t('caption null',()=>{T.caption=null;return [T.caption]});t('caption bad',()=>{T.caption=el('div')});
+t('tHead set',()=>{const c=el('thead');c.id='n';T.tHead=c;return [T.innerHTML.slice(0,60)]});t('tHead bad',()=>{T.tHead=el('tbody')});t('tHead bad2',()=>{T.tHead=el('div')});t('tHead null',()=>{T.tHead=null;return [T.tHead]});
+t('tFoot set',()=>{const c=el('tfoot');c.id='n';T.tFoot=c;return [T.innerHTML.slice(-60)]});t('tFoot null',()=>{T.tFoot=null;return [T.tFoot]});t('tFoot bad',()=>{T.tFoot=el('thead')});
+t('deletes',()=>{T.createCaption();T.createTHead();T.createTFoot();const r=[T.innerHTML];T.deleteCaption();T.deleteTHead();T.deleteTFoot();T.deleteTFoot();r.push(T.innerHTML);return r});
+const B=el('tbody');
+t('section',()=>[B.rows.length,B.insertRow(0).nodeName,B.insertRow(-1).nodeName,B.insertRow(1).id='m',[...B.rows].map(r=>r.id+r.rowIndex+r.sectionRowIndex)]);t('section 9',()=>B.insertRow(9));t('section del',()=>{B.deleteRow(1);B.deleteRow(-1);B.deleteRow(-1);B.deleteRow(-1);return B.innerHTML});t('section del 0',()=>B.deleteRow(0));
+const R=el('tr');
+t('cells',()=>[R.cells.length,R.insertCell(0).nodeName,R.insertCell().nodeName,R.insertCell(1).nodeName,R.append(el('th')),[...R.cells].map(c=>c.nodeName+c.cellIndex)]);t('cells 9',()=>R.insertCell(9));t('del cell',()=>{R.deleteCell(0);R.deleteCell(-1);return R.innerHTML});t('del cell 9',()=>R.deleteCell(9));t('lone',()=>[R.rowIndex,R.sectionRowIndex,el('td').cellIndex]);
+t('nested',()=>{const x=el('div');x.innerHTML='<table id=o><tr id=1><td><table><tr id=i></table><thead><tr id=2></table>';const o=x.firstChild;return [...o.rows,o.rows[0].rowIndex,x.querySelector('#i').rowIndex]});
+t('loose rows',()=>{const x=el('table');const r=el('tr');r.id='q';x.append(r);x.append(el('tfoot'));return [...x.rows,r.rowIndex,r.sectionRowIndex,x.insertRow(1).parentNode,x.outerHTML]});
+const P=(a)=>{const p=el('progress');for(const k in a)p.setAttribute(k,a[k]);return [p.value,p.max,p.position].join('/')};
+t('progress',()=>[P({}),P({value:'.5'}),P({value:5,max:10}),P({value:20,max:10}),P({value:-1}),P({value:'x'}),P({max:0}),P({max:-1,value:.2}),P({value:''})]);
+t('progress set',()=>{const p=el('progress');p.value=3;p.max=9;const r=[p.outerHTML];p.max=0;r.push(p.outerHTML);p.max=-2;r.push(p.outerHTML);return r});t('progress NaN',()=>{el('progress').value=NaN});
+const M=(a)=>{const p=el('meter');for(const k in a)p.setAttribute(k,a[k]);return [p.value,p.min,p.max,p.low,p.high,p.optimum].join('/')};
+t('meter',()=>[M({}),M({value:.5}),M({value:5,min:1,max:10}),M({value:50,max:10}),M({min:5}),M({min:5,max:2,value:3}),M({low:.2,high:.8,optimum:.5}),M({low:5,high:-1}),M({low:.5,high:.2}),M({optimum:9}),M({value:'x',min:'y'})]);
+t('meter set',()=>{const p=el('meter');p.value=3;p.max=9;p.min=1;p.low=2;p.high=5;p.optimum=4;return p.outerHTML});
+t('labels',()=>{const d=el('div');d.innerHTML='<label><meter></meter></label><label><progress></progress></label>';return [d.querySelector('meter').labels.length,d.querySelector('progress').labels.length]});
+for(const line of out)print(line.split(String.fromCharCode(10)).join("|"));
+})();
+</script>

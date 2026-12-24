@@ -6,6 +6,7 @@
 
 use crate::control::{number, of_number, stepped_near, to_number};
 use crate::event;
+use crate::focus;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, web};
 use crate::platform;
@@ -17,6 +18,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::Call;
 use renderer_js::machine::{A, B, Next, OWN, Step};
 use renderer_js::matching;
+use renderer_js::need;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::pattern;
 use renderer_js::text;
@@ -388,8 +390,7 @@ pub const CONTROL: &[Built] = &[
         Ok(text::of_str(call.mem, &message))
     }),
     steps("checkValidity", 1, check),
-    // The person is shown the first problem, by who shows the page: Chrome 159 focuses the control too.
-    steps("reportValidity", 1, check),
+    steps("reportValidity", 1, report),
     does("setCustomValidity", |call| {
         let this = call.this_node();
         let given = call.text_of(0).expect("a DOMString").to_string();
@@ -407,19 +408,30 @@ pub const CONTROL: &[Built] = &[
 /// Those of a form.
 pub const FORM: &[Built] = &[
     steps("checkValidity", 1, check),
-    steps("reportValidity", 1, check),
+    steps("reportValidity", 1, report),
 ];
 
 fn check(s: &mut Step<'_, '_>) -> Next {
     let this = s.at(B);
-    s.run_last(web(s.interpreter.store).validate, [this])
+    s.run_last(web(s.interpreter.store).validate, [this, Value::FALSE])
+}
+
+/// "Report validity steps".
+fn report(s: &mut Step<'_, '_>) -> Next {
+    let this = s.at(B);
+    s.run_last(web(s.interpreter.store).validate, [this, Value::TRUE])
 }
 
 /// "Check validity" of the control in `A`, or "statically validate the constraints" of the form there: `invalid` at each control
-/// that has a problem. Whether none has.
+/// that has a problem, and "interactively validate" with a true `B`: the first that no listener dealt with gets the focus, as in Chrome
+/// 159, if it can have it, and who shows the page may say there what is wrong. Whether none has a problem.
 pub fn validate(s: &mut Step<'_, '_>) -> Next {
     const WRONG: usize = OWN;
     const GOT: usize = OWN + 1;
+    const PLACE: usize = OWN + 2;
+    /// The stages behind those of the events, of which there is one for each control.
+    const SHOWS: i32 = -1;
+    const SHOWN: i32 = -2;
     let r = s.object(A);
     if s.stage() == 0 {
         let states = States {
@@ -439,9 +451,26 @@ pub fn validate(s: &mut Step<'_, '_>) -> Next {
         s.set(WRONG, wrong);
     }
     let wrong = s.mem.get(s.row(WRONG)).cells;
-    let place = s.stage() as u32;
-    let Some(next) = wrong.get(s.mem, place) else {
+    if s.stage() == SHOWS {
+        while let Some(next) = wrong.get(s.mem, s.number(PLACE) as u32) {
+            if next != Value::NULL && need!(focus::is_focusable(s, node::of_value(next))) {
+                let given = [next, Value::int(focus::SCROLLS)];
+                return s.run(web(s.interpreter.store).refocus, given, GOT, SHOWN);
+            }
+            s.set_number(PLACE, s.number(PLACE) + 1.0);
+        }
+        return s.to(SHOWN);
+    }
+    if s.stage() == SHOWN {
         return s.return_boolean(wrong.is_empty());
+    }
+    let place = s.stage() as u32;
+    if place > 0 && s.at(GOT) == Value::FALSE {
+        wrong.set(s.mem, place - 1, Value::NULL);
+    }
+    let Some(next) = wrong.get(s.mem, place) else {
+        s.set_number(PLACE, 0.0);
+        return s.to(if s.at(B) == Value::TRUE { SHOWS } else { SHOWN });
     };
     let (home, flags) = (Home::Event, event::flag::CANCELABLE);
     let event = event::create(s.interpreter, s.mem, home, "invalid", flags, &[]);

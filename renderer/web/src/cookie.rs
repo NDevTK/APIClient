@@ -153,7 +153,7 @@ impl Address {
 }
 
 /// Secure Contexts §3.1 "Is origin potentially trustworthy?" of a host by plain HTTP, whose cookies may be `Secure` in Chrome.
-fn is_local(host: &str) -> bool {
+pub fn is_local(host: &str) -> bool {
     host == "localhost"
         || host.ends_with(".localhost")
         || host == "[::1]"

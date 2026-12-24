@@ -8,8 +8,8 @@ use crate::unit::{LF, REPLACEMENT, Unit, is_space};
 use renderer_content::store::Name;
 use renderer_dom::custom::{self, Definition, Walk};
 use renderer_dom::{
-    Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node, observe,
-    shadow,
+    Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, focus, node,
+    observe, shadow,
 };
 use renderer_heap::{List, Ref, Value};
 use renderer_js::object::ObjectValue;
@@ -405,6 +405,7 @@ impl Step<'_> {
         node::link(self.mem, place.parent, node, place.before);
         shadow::child_changes(self.store, self.mem, node);
         observe::added(self.mem, place.parent, node);
+        focus::register(self.mem, node);
         if !self.began.is_before(place.parent) {
             Changes::note(self.mem, place.parent);
         }

@@ -3,6 +3,9 @@
 //! A script that comes to what is not built ends there, and the page goes on with the next. Any other request fails, and five
 //! seconds of the page's clock are enough.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
@@ -28,6 +31,7 @@ fn main() {
     let markup = std::fs::read(&file).expect("a file that is read");
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
+    pages.measures_with(Box::new(ahem::Ahem::read()));
     pages.prints_errors = true;
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);

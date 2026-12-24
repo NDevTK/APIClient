@@ -8,8 +8,9 @@ use crate::element::{
 };
 use crate::event;
 use crate::exception;
+use crate::focus;
 use crate::given::{Given, GivenText};
-use crate::member::{Act, Built, NEW, does, steps};
+use crate::member::{Act, Built, NEW, attribute, does, steps};
 use crate::node::{clone, document_element, name_of};
 use crate::platform;
 use crate::script::child_text;
@@ -22,7 +23,9 @@ use renderer_dom::{Kind, QName, Space, Tree, flag};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::Call;
+use renderer_js::date;
 use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
@@ -63,6 +66,61 @@ pub const MEMBERS: &[Built] = &[
     does("characterSet", |call| Ok(encoding(call))),
     does("charset", |call| Ok(encoding(call))),
     does("inputEncoding", |call| Ok(encoding(call))),
+    does("contentType", |call| {
+        let this = call.this_node();
+        if node::is_html_document(call.mem, this) {
+            return Ok(name(call, "text/html"));
+        }
+        let key = platform::own_name(call.store(), "type");
+        let kept = call.interpreter.own_name(call.mem, this, key);
+        Ok(kept.map_or_else(|| name(call, "application/xml"), |kept| kept.value))
+    }),
+    // Residual: the time that the reply says the page was changed at. The visit's messages bring it; until then every page is as old as its
+    // visit, as one without that header is.
+    does("lastModified", |call| {
+        let interpreter = &*call.interpreter;
+        let of = tasks::origin(interpreter, call.mem);
+        let of = date::parts(of + interpreter.person.offset(of));
+        let text = format!(
+            "{:02}/{:02}/{:04} {:02}:{:02}:{:02}",
+            of.month + 1,
+            of.date,
+            of.year,
+            of.hour,
+            of.minute,
+            of.second
+        );
+        Ok(text::of_str(call.mem, &text))
+    }),
+    attribute(
+        "designMode",
+        |call| {
+            let is_on = node::is_designed(call.mem, call.this_node());
+            Ok(name(call, if is_on { "on" } else { "off" }))
+        },
+        |call| {
+            let given = call.text_of(0).expect("a DOMString").to_string();
+            let is_on = match &given.to_ascii_lowercase()[..] {
+                "on" => true,
+                "off" => false,
+                _ => return Ok(Value::UNDEFINED),
+            };
+            let this = call.this_node();
+            node::set_designed(call.mem, this, is_on);
+            Changes::note(call.mem, this);
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    does("rootElement", |call| {
+        let root = document_element(call.mem, call.this_node());
+        let is_svg = |root: &Ref<Node>| {
+            call.mem.get(*root).name() == QName::svg(call.interpreter.store.name("svg"))
+        };
+        Ok(root
+            .some()
+            .filter(is_svg)
+            .map_or(Value::NULL, Value::object))
+    }),
     does("doctype", |call| {
         let mut children = node::children(call.mem, call.this_node());
         let found = children.find(|child| call.mem.get(*child).is_a(Kind::Doctype));
@@ -191,6 +249,10 @@ pub const COLLECTIONS: &[Built] = &[
     does("scripts", |call| {
         of_document(call, "scripts", [Name::SCRIPT; 2], None)
     }),
+    // §16.3.3: there are none any more.
+    does("applets", |call| {
+        of_document(call, "applets", [Name::APPLET; 2], Some(Name::EMPTY))
+    }),
     does("anchors", |call| {
         of_document(call, "anchors", [Name::A; 2], Some(Name::NAME))
     }),
@@ -264,6 +326,15 @@ pub const IMPLEMENTATION: &[Built] = &[
         if let Some(name) = name {
             let element = node::element(store, call.mem, document, name, Ref::NONE, 0);
             node::append(call.mem, document, element);
+            let kind = match name.space() {
+                Space::Svg => Some("image/svg+xml"),
+                Space::Html => Some("application/xhtml+xml"),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                let (key, kind) = (platform::own_name(store, "type"), self::name(call, kind));
+                platform::keep(call.interpreter, call.mem, document, key, kind);
+            }
         }
         Ok(Value::object(document))
     }),
@@ -539,6 +610,7 @@ fn adopt(s: &mut Step<'_, '_>) -> Next {
                 crate::element::change_of(s.interpreter, s.mem, element, name, None);
             }
         } else if !node.parent().is_none() {
+            need!(focus::lose(s, root, OWN, 0));
             tree::remove(s.interpreter.store, s.mem, root);
         }
         if s.mem.get(root).owner() == document {

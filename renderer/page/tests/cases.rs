@@ -215,6 +215,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 }
                 return pages.interpreter.printed;
             }
+            // These print no place of what layout does not build.
+            Rest::Missed(_) if ["focus", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
         let other = world.fork();
@@ -240,7 +242,7 @@ fn check(name: &str) {
             let found = found.get(i).map_or("nothing", |line| line);
             (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
         });
-        let wrong: String = wrong.take(12).collect();
+        let wrong: String = wrong.take(40).collect();
         assert!(
             wrong.is_empty(),
             "lines of {name}, {quantum} units a turn, parked: {parks}\n{wrong}"
@@ -287,6 +289,41 @@ fn attributes_are_nodes_as_in_chrome() {
 #[test]
 fn svg_reflects_as_in_chrome() {
     check("svg");
+}
+
+#[test]
+fn a_page_finds_of_its_browser_what_it_does_in_chrome() {
+    check("browser");
+}
+
+#[test]
+fn events_have_the_members_of_chrome() {
+    check("events");
+}
+
+#[test]
+fn tables_and_gauges_are_those_of_chrome() {
+    check("tables");
+}
+
+#[test]
+fn an_element_says_its_text_as_in_chrome() {
+    check("inner-text");
+}
+
+#[test]
+fn global_attributes_are_read_as_in_chrome() {
+    check("html-element");
+}
+
+#[test]
+fn the_focus_moves_as_in_chrome() {
+    check("focus");
+}
+
+#[test]
+fn microtasks_run_before_a_script_of_the_parser_as_in_chrome() {
+    check("script-checkpoint");
 }
 
 #[test]

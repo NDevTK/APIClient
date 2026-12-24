@@ -1,0 +1,37 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body><iframe></iframe>
+<script>
+const show=v=>v===window?'window':v===null?'null':typeof v==='object'?Object.prototype.toString.call(v)+JSON.stringify(v):typeof v+' '+String(v);
+const t=async(n,f)=>{try{print(n+':',show(await f()))}catch(e){print(n,'threw',e.name,e.message)}};
+const names=(o,l)=>l.map(k=>k+'='+(typeof o[k]==='object'&&o[k]!==null?Object.prototype.toString.call(o[k]):String(o[k]))).join();
+(async()=>{
+await t('hints',()=>navigator.userAgentData);
+await t('high',()=>navigator.userAgentData.getHighEntropyValues(['architecture','bitness','brands','fullVersionList','mobile','model','platform','platformVersion','uaFullVersion','wow64','formFactors','x']));
+for(const d of [undefined,'x',5,[],['x'],[1,'model'],{}])await t('high '+JSON.stringify(d),()=>navigator.userAgentData.getHighEntropyValues(d));
+await t('brands',()=>[navigator.userAgentData.brands===navigator.userAgentData.brands,Object.isFrozen(navigator.userAgentData.brands),Object.isFrozen(navigator.userAgentData.brands[0])]);
+await t('window',()=>names(window,['opener','closed','status','toolbar','menubar','statusbar','locationbar','personalbar','scrollbars','visualViewport','external','crossOriginIsolated','originAgentCluster','isSecureContext','frameElement','offscreenBuffering']));
+await t('length',()=>length);
+await t('opener',()=>{const r=[Object.getOwnPropertyDescriptor(window,'opener').enumerable];opener=null;r.push(opener);opener=5;r.push(opener,JSON.stringify(Object.getOwnPropertyDescriptor(window,'opener')));return r});
+await t('replaced',()=>{toolbar=3;status='x';return [toolbar,status]});
+await t('document',()=>names(document,['prerendering','wasDiscarded','webkitHidden','webkitVisibilityState','domain']));
+await t('domain',()=>{document.domain='x.com'});await t('domain',()=>{document.domain=''});await t('domain',()=>{document.domain='127.0.0.1';return document.domain+new Document().domain});
+await t('navigator',()=>names(navigator,['doNotTrack','plugins','mimeTypes','connection','storage','permissions','userActivation','globalPrivacyControl','userAgentData']));
+await t('screen',()=>names(screen,['availTop','availLeft','isExtended','orientation','onchange'])+names(screen.orientation,['type','angle','onchange']));
+await t('lock',()=>screen.orientation.lock('landscape'));await t('lock',()=>screen.orientation.lock('x'));await t('unlock',()=>screen.orientation.unlock());
+await t('performance',()=>[performance.navigation,performance.navigation===performance.navigation,performance.navigation.type,performance.navigation.TYPE_RELOAD,Object.getOwnPropertyNames(Object.getPrototypeOf(performance.memory)),typeof MemoryInfo]);
+await t('battery',()=>navigator.getBattery().then(b=>names(b,['charging','chargingTime','level','onlevelchange'])));await t('battery',()=>navigator.getBattery()===navigator.getBattery());
+await t('storage',()=>navigator.storage.persisted());await t('storage',()=>navigator.storage.persist());await t('estimate',()=>navigator.storage.estimate().then(of=>Object.keys(of)));
+await t('activation',()=>[navigator.userActivation.hasBeenActive,navigator.userActivation.isActive]);
+await t('viewport',()=>{const d=document.body.appendChild(document.createElement('div'));d.style='height:4000px;width:3000px';scrollTo(50,300);const r=names(visualViewport,['offsetLeft','offsetTop','pageLeft','pageTop','width','height','scale','onresize','onscroll','onscrollend']);d.remove();return r});
+await t('bars',()=>[menubar.visible,scrollbars.visible,menubar===menubar,menubar===scrollbars]);
+for(const n of ['geolocation','notifications','push','camera','microphone','persistent-storage','ambient-light-sensor','gyroscope','nfc','clipboard-read','clipboard-write','periodic-background-sync','storage-access','speaker-selection','x'])await t(n,()=>navigator.permissions.query({name:n}).then(p=>[p.name,p.state,p.onchange]));
+for(const d of [undefined,null,5,{},{name:{toString(){return 'camera'}}},{name:'push',userVisibleOnly:true},{get name(){throw new Error('mine')}}])await t('query',()=>navigator.permissions.query(d).then(p=>[p.name,p.state]));
+await t('query',()=>navigator.permissions.query());
+const P=navigator.plugins,M=navigator.mimeTypes;
+await t('plugins',()=>[P.length,...[...P].map(p=>[p.name,p.filename,p.description,p.length,p[0].type,p[1].type].join('|')),...[...M].map(p=>[p.type,p.suffixes,p.description,p.enabledPlugin.name].join('|'))]);
+await t('same',()=>[P===navigator.plugins,P[0]===P[0],P[0][0]===P[0][0],P[0][0]===M[0],M[0]===M[0],P[1][0]===P[0][0],M[0].enabledPlugin===P[0],P[1][0].enabledPlugin===P[1]]);
+await t('named',()=>[P.item(9),P.item(0)===P[0],P.namedItem('x'),P.x===undefined,P[7]===undefined,P.refresh()===undefined,'PDF Viewer' in P,P['PDF Viewer']===P[0],M['text/pdf'].type,P[0]['text/pdf'].type]);
+await t('names',()=>[Object.getOwnPropertyNames(P),Object.getOwnPropertyNames(M),Object.getOwnPropertyNames(P[0]),Object.keys(P),Object.getOwnPropertyDescriptor(P,'PDF Viewer').enumerable,Object.getOwnPropertyDescriptor(P,0).writable]);
+})();
+</script>

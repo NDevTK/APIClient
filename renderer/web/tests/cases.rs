@@ -1,5 +1,8 @@
 //! Runs each script of `cases/` in a document with nothing in it, and expects what Chrome printed: `chrome.mjs` asked it.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
 use renderer_base::Work;
 use renderer_compile::compiler;
 use renderer_heap::{Heap, Value, World};
@@ -35,6 +38,7 @@ fn run_with(
     let mut world = World::new(&Heap::new(&kinds, 1 << 32));
     let mut interpreter = Interpreter::new(&store);
     interpreter.start = 1e12;
+    renderer_web::member::thread(&mut interpreter).faces = Some(Box::new(ahem::Ahem::read()));
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
     renderer_web::open(&mut interpreter, &mut world.mem, &Visit::of(at));

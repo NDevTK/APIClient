@@ -92,10 +92,10 @@ pub const CHILD: &[Built] = &[
     steps("replaceWith", 5, |s| beside(s, Side::Replaces)),
     does("remove", |call| {
         let this = call.this_node();
-        if !call.mem.get(this).parent().is_none() {
-            tree::remove(call.interpreter.store, call.mem, this);
+        if call.mem.get(this).parent().is_none() {
+            return Ok(Value::UNDEFINED);
         }
-        Ok(Value::UNDEFINED)
+        tree::remove_for(call, this, Value::UNDEFINED)
     }),
 ];
 

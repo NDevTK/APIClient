@@ -10,6 +10,7 @@ pub mod base64;
 pub mod blob;
 pub mod body;
 pub mod boxes;
+pub mod browser;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
@@ -30,19 +31,24 @@ pub mod exception;
 pub mod exchange;
 pub mod fetch;
 pub mod file_reader;
+pub mod focus;
 pub mod form_data;
 pub mod forms;
+pub mod gauges;
 pub mod geometry;
 pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
+pub mod html_element;
 pub mod hyperlink;
 pub mod import_map;
+pub mod inner_text;
 pub mod intersection;
 pub mod iterable;
 pub mod javascript;
 pub mod kept;
+pub mod keyboard;
 pub mod links;
 pub mod markup;
 pub mod media;
@@ -57,6 +63,7 @@ pub mod observer;
 pub mod parent;
 pub mod performance;
 pub mod platform;
+pub mod plugins;
 pub mod reflect;
 pub mod refresh;
 pub mod rendering;
@@ -75,6 +82,7 @@ pub mod streams;
 pub mod style;
 pub mod submission;
 pub mod svg;
+pub mod tables;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
@@ -142,23 +150,29 @@ pub const KINDS: &[Kind] = &[
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-        (Home::Attr, &[attr::ATTR]),
+    (Home::Attr, &[attr::ATTR]),
+        (Home::BarProp, &[browser::BAR]),
+    (Home::BatteryManager, &[browser::BATTERY]),
     (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
     (Home::Blob, &[blob::BLOB]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
+        (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CSSStyleDeclaration, &[style::MEMBERS]),
     (Home::CustomElementRegistry, &[custom_elements::REGISTRY]),
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
     (Home::Document, &[
-                document::MEMBERS,
+        document::MEMBERS,
         attr::DOCUMENT,
         markup::DOCUMENT,
-        ambient::DOCUMENT,
+                        ambient::DOCUMENT,
+                browser::DOCUMENT,
+        html_element::DOCUMENT,
+        focus::SCOPE,
         view::DOCUMENT,
         traversal::DOCUMENT,
         document::LOADING,
@@ -185,7 +199,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Element, &[
-                element::MEMBERS,
+        element::MEMBERS,
         attr::ELEMENT,
         view::ELEMENT,
         shadow::ELEMENT,
@@ -200,6 +214,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     ]),
     (Home::Event, &[event::MEMBERS]),
     (Home::EventTarget, &[target::MEMBERS]),
+        (Home::External, &[browser::EXTERNAL]),
     (Home::File, &[blob::FILE]),
     (Home::FileList, &[blob::LIST]),
     (Home::FileReader, &[file_reader::MEMBERS]),
@@ -213,7 +228,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, view::HTML]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
@@ -221,41 +236,59 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLInputElement, &[forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),
+        (Home::HTMLMeterElement, &[gauges::METER]),
     (Home::HTMLOptionElement, &[forms::OPTION]),
     (Home::HTMLOptionsCollection, &[forms::OPTIONS]),
     (Home::HTMLOutputElement, &[forms::OUTPUT, validity::CONTROL]),
+        (Home::HTMLProgressElement, &[gauges::PROGRESS]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLSelectElement, &[forms::SELECT, validity::CONTROL]),
     (Home::HTMLSlotElement, &[shadow::SLOT]),
+        (Home::HTMLTableCellElement, &[tables::CELL]),
+    (Home::HTMLTableElement, &[tables::TABLE]),
+    (Home::HTMLTableRowElement, &[tables::ROW]),
+    (Home::HTMLTableSectionElement, &[tables::SECTION]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
     (Home::HTMLTextAreaElement, &[forms::TEXT_AREA, validity::CONTROL]),
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
+        (Home::InputEvent, &[event::NEW_ONE, keyboard::INPUT]),
     (Home::IntersectionObserver, &[intersection::OBSERVER]),
     (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
+        (Home::KeyboardEvent, &[event::NEW_ONE, keyboard::KEYBOARD]),
     (Home::Location, &[history::LOCATION]),
-    (Home::MathMLElement, &[named::DATASET, style::INLINE]),
+    (Home::MathMLElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE]),
     (Home::MediaQueryList, &[media::LIST]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::MessagePort, &[channel::PORT]),
+        (Home::MemoryInfo, &[browser::MEMORY]),
+    (Home::MimeType, &[plugins::TYPE]),
+    (Home::MimeTypeArray, &[plugins::LIST]),
     (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
-        (Home::NamedNodeMap, &[attr::MAP]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, fetch::BEACON]),
+    (Home::NamedNodeMap, &[attr::MAP]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, browser::NAVIGATOR, plugins::NAVIGATOR, fetch::BEACON]),
+    (Home::NavigatorUAData, &[browser::HINTS]),
+    (Home::NetworkInformation, &[browser::CONNECTION]),
     (Home::Node, &[node::MEMBERS]),
     (Home::NodeFilter, &[]),
     (Home::NodeIterator, &[traversal::ITERATOR]),
     (Home::NodeList, &[collection::NODE_LIST]),
-    (Home::Performance, &[performance::PERFORMANCE]),
+    (Home::Performance, &[performance::PERFORMANCE, browser::PERFORMANCE]),
     (Home::PerformanceEntry, &[performance::ENTRY]),
     (Home::PerformanceMark, &[performance::MARK]),
     (Home::PerformanceMeasure, &[performance::MEASURE]),
+        (Home::PerformanceNavigation, &[browser::NAVIGATION]),
     (Home::PerformanceObserver, &[timeline::OBSERVER]),
     (Home::PerformanceObserverEntryList, &[performance::ENTRIES]),
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
+        (Home::Permissions, &[browser::PERMISSION_LIST]),
+    (Home::PermissionStatus, &[browser::PERMISSION]),
+    (Home::Plugin, &[plugins::LIST, plugins::PLUGIN]),
+    (Home::PluginArray, &[plugins::LIST, plugins::PLUGIN_LIST]),
     (Home::PointerEvent, &[event::NEW_ONE, mouse::POINTER]),
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
     (Home::PromiseRejectionEvent, &[event::NEW_ONE]),
@@ -271,11 +304,13 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ResizeObserverEntry, &[resize::ENTRY]),
     (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
-    (Home::ShadowRoot, &[shadow::ROOT, markup::INNER]),
-    (Home::Screen, &[ambient::SCREEN]),
+    (Home::ShadowRoot, &[shadow::ROOT, focus::SCOPE, markup::INNER]),
+        (Home::Screen, &[ambient::SCREEN, browser::SCREEN]),
+    (Home::ScreenOrientation, &[browser::ORIENTATION]),
     (Home::Storage, &[storage::MEMBERS]),
+    (Home::StorageManager, &[browser::STORAGE]),
     (Home::StorageEvent, &[event::NEW_ONE, event::STORAGE]),
-        (Home::SVGAElement, &[svg::LINK]),
+    (Home::SVGAElement, &[svg::LINK]),
     (Home::SVGAngle, &[svg::QUANTITY]),
     (Home::SVGAnimatedAngle, &[svg::ANIMATED_OBJECT]),
     (Home::SVGAnimatedBoolean, &[svg::ANIMATED]),
@@ -289,7 +324,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGAnimatedRect, &[svg::ANIMATED_OBJECT]),
     (Home::SVGAnimatedString, &[svg::ANIMATED]),
     (Home::SVGAnimatedTransformList, &[svg::ANIMATED_OBJECT]),
-    (Home::SVGElement, &[named::DATASET, style::INLINE, svg::ELEMENT]),
+    (Home::SVGElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE, svg::ELEMENT]),
     (Home::SVGGraphicsElement, &[svg::GRAPHICS]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),
@@ -317,7 +352,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
     (Home::URL, &[url::URL, blob::URL]),
     (Home::URLSearchParams, &[search_params::PARAMS]),
+        (Home::UserActivation, &[browser::ACTIVATION]),
     (Home::ValidityState, &[validity::STATE]),
+        (Home::VisualViewport, &[view::VIEWPORT]),
     (Home::Window, &[
         window::MEMBERS,
         storage::WINDOW,
@@ -326,14 +363,18 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         crypto::WINDOW,
         custom_elements::WINDOW,
         base64::WINDOW,
-        ambient::WINDOW,
+                ambient::WINDOW,
+        browser::WINDOW,
+        browser::BARS,
         channel::WINDOW,
         media::WINDOW,
         computed::WINDOW,
         history::WINDOW,
-        ambient::VIEWS,
+                ambient::VIEWS,
+        focus::WINDOW,
         view::WINDOW,
     ]),
+        (Home::WheelEvent, &[event::NEW_ONE, keyboard::WHEEL]),
     (Home::WritableStream, &[streams::WRITABLE]),
     (Home::WritableStreamDefaultController, &[streams::SINK_CONTROLLER]),
     (Home::WritableStreamDefaultWriter, &[streams::WRITER]),

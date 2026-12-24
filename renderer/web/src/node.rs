@@ -7,6 +7,7 @@ use crate::convert::given_back;
 use crate::element;
 use crate::exception;
 use crate::given::{Given, GivenText};
+use crate::html_element;
 use crate::member::{Built, attribute, does, steps};
 use crate::shadow;
 use crate::tree::{self, Mode, PIECE, or_null};
@@ -188,8 +189,7 @@ pub const MEMBERS: &[Built] = &[
             let why = "The node to be removed is not a child of this node.";
             return Err(exception::throw(call, "NotFoundError", why));
         }
-        tree::remove(call.interpreter.store, call.mem, child);
-        Ok(Value::object(child))
+        tree::remove_for(call, child, Value::object(child))
     }),
 ];
 
@@ -498,6 +498,9 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
 fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
     let new = clone_one(s.interpreter.store, s.mem, of, document);
     element::made(s.interpreter, s.mem, new);
+    if s.mem.get(of).is_a(Kind::Element) {
+        html_element::clone_nonce(s.interpreter, s.mem, of, new);
+    }
     new
 }
 

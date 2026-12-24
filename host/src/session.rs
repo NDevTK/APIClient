@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Area, Browser, Did, How, Opens, Target};
+use apiclient_messages::visit::{Area, Brand, Browser, Did, Hints, How, Opens, Target};
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::platform;
@@ -813,6 +813,29 @@ fn browser() -> Option<Browser> {
         platform: Str::new(&identity.platform[..])?,
         languages: List::new(languages.collect::<Option<_>>()?)?,
         time_zone: Str::new(platform::time_zone())?,
+        hints: hints(&identity.hints)?,
+    })
+}
+
+fn hints(of: &followed_chromium::Hints) -> Option<Hints> {
+    let brands = of.brands.iter().map(|[name, version, full_version]| {
+        Some(Brand {
+            name: Str::new(&name[..])?,
+            version: Str::new(&version[..])?,
+            full_version: Str::new(&full_version[..])?,
+        })
+    });
+    Some(Hints {
+        brands: List::new(brands.collect::<Option<_>>()?)?,
+        full_version: Str::new(&of.full_version[..])?,
+        platform: Str::new(&of.platform[..])?,
+        platform_version: Str::new(&of.platform_version[..])?,
+        architecture: Str::new(&of.architecture[..])?,
+        bitness: Str::new(&of.bitness[..])?,
+        model: Str::new(&of.model[..])?,
+        form_factors: Str::new(of.form_factors.join(" "))?,
+        mobile: of.mobile,
+        wow64: of.wow64,
     })
 }
 

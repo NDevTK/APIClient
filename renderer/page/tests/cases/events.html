@@ -1,0 +1,26 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<body>
+<script>
+const log=(...a)=>print(a.join(' '));
+const own=['timeStamp','isTrusted','srcElement','target','currentTarget','eventPhase','bubbles','cancelable','composed','defaultPrevented','returnValue','cancelBubble','type','sourceCapabilities','pseudoTarget','layerX','layerY','persistentDeviceId'];
+const show=e=>{const r=[];for(let p=e;p&&p!==Object.prototype;p=Object.getPrototypeOf(p))for(const k of Object.getOwnPropertyNames(p)){const d=Object.getOwnPropertyDescriptor(p,k);if(d.get&&!own.includes(k)){const v=e[k];r.push(k+'='+(v===window?'window':v===null?'null':typeof v==='object'?Object.prototype.toString.call(v):v))}}return r.sort().join()};
+for(const n of ['KeyboardEvent','CompositionEvent','InputEvent','AnimationEvent','TransitionEvent','WheelEvent','CloseEvent','SecurityPolicyViolationEvent','CommandEvent','FocusEvent','MouseEvent','UIEvent'])log(n,window[n].length,show(new window[n]('x')));
+const k=new KeyboardEvent('keydown',{key:'a',code:'KeyA',location:1,repeat:true,isComposing:true,ctrlKey:true,shiftKey:true,altKey:true,metaKey:true,charCode:65,keyCode:66,modifierCapsLock:true,modifierAltGraph:true,view:window,detail:3});
+log(show(k));for(const m of ['Control','Shift','Alt','Meta','CapsLock','AltGraph','NumLock','Fn','x','control','Accel'])log(m,k.getModifierState(m));
+for(const [t,i] of [['keypress',{key:'a',charCode:65,keyCode:66}],['keyup',{keyCode:66}],['foo',{charCode:65,keyCode:66,which:9}]])log(show(new KeyboardEvent(t,i)));
+log(Object.getOwnPropertyNames(KeyboardEvent).sort().join(),Object.getOwnPropertyNames(KeyboardEvent.prototype).sort().join());log(Object.getOwnPropertyNames(WheelEvent.prototype).sort().join());
+const kk=document.createEvent('KeyboardEvent');kk.initKeyboardEvent('keydown',true,true,window,'b',2,true,true,true,true);log(show(kk),kk.bubbles);
+const ke=document.createEvent('keyboardevent');ke.initKeyboardEvent('a');log(show(ke),ke.type,ke.bubbles);log(KeyboardEvent.prototype.initKeyboardEvent.length,CompositionEvent.prototype.initCompositionEvent.length);
+log(show(new InputEvent('input',{data:'x',inputType:'insertText',isComposing:true})),new InputEvent('x').getTargetRanges().length);
+const ce=document.createEvent('CompositionEvent');ce.initCompositionEvent('compositionend',true,false,window,'data');log(show(ce));
+log(show(new WheelEvent('wheel',{deltaX:1.5,deltaY:-2,deltaZ:3,deltaMode:1,clientX:5})));
+for(const i of [{deltaX:3,wheelDeltaX:7},{deltaX:3,wheelDeltaY:-7},{wheelDeltaX:5},{deltaY:5},{deltaY:5.9},{deltaY:-5.9},{deltaY:5,deltaMode:1},{wheelDeltaY:240,deltaY:1},{wheelDeltaY:240}]){const w=new WheelEvent('w',i);log(JSON.stringify(i),w.wheelDelta,w.wheelDeltaX,w.wheelDeltaY,w.deltaX,w.deltaY)}
+log(show(new AnimationEvent('a',{animationName:'n',elapsedTime:1.5,pseudoElement:'::before'})),show(new TransitionEvent('a',{propertyName:'n',elapsedTime:1.5,pseudoElement:'::before'})));
+document.body.innerHTML='<div style="height:50px"></div><div id=o style="margin-left:100px;border:5px solid;padding:7px;width:200px;height:3000px"><p id=p style="margin:4px;padding:2px;border:1px solid">hello <b id=b>x</b></p><div id=n style="display:none"></div></div>';
+for(const id of ['o','p','b','n']){const el=document.getElementById(id);el.addEventListener('click',e=>{log(id,e.clientX,e.clientY,e.offsetX,e.offsetY);e.stopPropagation()});el.dispatchEvent(new MouseEvent('click',{clientX:150,clientY:90,bubbles:true}))}
+document.addEventListener('click',e=>log('doc',e.offsetX,e.offsetY,e.fromElement,e.toElement===document),{once:true});document.dispatchEvent(new MouseEvent('click',{clientX:15,clientY:9}));
+window.addEventListener('click',e=>log('win',e.offsetX,e.offsetY,e.toElement,e.fromElement),{once:true});window.dispatchEvent(new MouseEvent('click',{clientX:15,clientY:9}));
+for(const t of ['mouseout','mouseleave','mouseover','mouseenter','mousemove','click','pointerout','dragleave']){p.addEventListener(t,e=>log(t,e.fromElement&&e.fromElement.id,e.toElement&&e.toElement.id),{once:true});p.dispatchEvent(new MouseEvent(t,{relatedTarget:b}))}
+const m=new MouseEvent('x',{ctrlKey:true,modifierNumLock:true});log(m.getModifierState('Accel'),m.getModifierState('OS'),m.getModifierState('NumLock'));
+</script>

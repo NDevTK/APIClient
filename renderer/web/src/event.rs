@@ -184,11 +184,15 @@ pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
     }
 }
 
-/// Puts what an `init` method was given behind its third argument into the members of these names.
+/// Puts what an `init` method was given behind its third argument into the members of these names, but for one of no name.
 pub fn fill(call: &mut Call<'_, '_>, home: Home, names: &[&str]) -> Result<Value, Stop> {
     if initialize(call) {
         let cells = call.mem.get(call.mem.get(this(call)).fields).cells;
-        for (i, name) in names.iter().enumerate() {
+        for (i, name) in names
+            .iter()
+            .enumerate()
+            .filter(|(_, name)| !name.is_empty())
+        {
             let place = field(home, name).expect("a member of its dictionary");
             cells.set(call.mem, place, call.given(i + 3));
         }
@@ -460,7 +464,7 @@ pub const UI: &[Built] = &[
     does("initUIEvent", |call| {
         fill(call, Home::UIEvent, &["view", "detail"])
     }),
-    does("which", crate::mouse::which),
+    does("which", crate::keyboard::which),
 ];
 
 pub const STORAGE: &[Built] = &[does("initStorageEvent", |call| {

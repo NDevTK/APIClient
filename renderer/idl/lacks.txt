@@ -86,9 +86,13 @@ Navigator.preferences
 Navigator.queryHandwritingRecognizer
 Navigator.share
 Navigator.taintEnabled
+NetworkInformation.downlinkMax
+NetworkInformation.type
 NodeFilter.acceptNode
 Performance.measureUserAgentSpecificMemory
 PerformanceEntry.id
+Permissions.request
+Permissions.revoke
 ReadableStream.from
 SVGAElement.hash
 SVGAElement.host

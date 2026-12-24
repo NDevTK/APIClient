@@ -83,7 +83,12 @@ pub fn submit(s: &mut Step<'_, '_>) -> Next {
             if is_free {
                 return s.give(GOT, Value::TRUE, VALID);
             }
-            return s.run(web(store).validate, [Value::object(form)], GOT, VALID);
+            return s.run(
+                web(store).validate,
+                [Value::object(form), Value::TRUE],
+                GOT,
+                VALID,
+            );
         }
         VALID if s.at(GOT) != Value::TRUE => raises(s, false),
         VALID => {

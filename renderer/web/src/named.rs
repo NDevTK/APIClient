@@ -9,6 +9,7 @@ use crate::element;
 use crate::exception;
 use crate::member::{Built, web};
 use crate::platform;
+use crate::plugins;
 use crate::storage;
 use crate::style;
 use crate::svg;
@@ -177,6 +178,10 @@ fn own_of_map(store: &Store, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<
 pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Names> {
     if platform::interface_of(interpreter.store, mem, r) == Some(Home::NamedNodeMap) {
         return Some(Names::Hidden(attr::names(interpreter.store, mem, r)));
+    }
+    let home = platform::interface_of(interpreter.store, mem, r);
+    if let Some(home) = home.filter(|home| plugins::is_list(*home)) {
+        return Some(Names::Hidden(plugins::names(interpreter.store, home)));
     }
     match of(interpreter, mem, r)? {
         Of::Storage => return Some(storage::names(mem, r)),

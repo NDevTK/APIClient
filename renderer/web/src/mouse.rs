@@ -1,18 +1,23 @@
 //! UI Events §3.4 Mouse Events with what CSSOM View §8 Extensions to the MouseEvent Interface adds, and Pointer Events §4.1 the
 //! PointerEvent interface. The other members are those of the dictionaries.
 //!
-//! Residual: `offsetX`, `offsetY`, `layerX` and `layerY` count from the box of the target, and are absent; layout brings them, and a
-//! `pageX` that is another than `clientX` in a page that is scrolled. The coordinates that a script gives a PointerEvent lose their
+//! Residual: `layerX` and `layerY` count from the layer that Chrome paints the target in, and are absent; the diff that builds layers brings
+//! them, and until then a page finds no such member. `pageX` is `clientX` in a page that is scrolled too; the messages of a person's
+//! pointer bring how far it is. The coordinates that a script gives a PointerEvent lose their
 //! fractions as those of a MouseEvent do, where Chrome 159 keeps them; they need a type of their own in the table of the interfaces.
 
 use crate::event::{self, field, fill, member};
-use crate::given::GivenText;
-use crate::member::{Built, does};
-use crate::platform;
+use crate::keyboard;
+use crate::member::{Built, does, steps};
+use crate::view;
+use renderer_content::store::Name;
+use renderer_dom::{Kind, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{B, Next, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue};
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
@@ -38,20 +43,12 @@ pub const MOUSE: &[Built] = &[
     does("movementX", |call| Ok(whole(mouse(call, "movementX")))),
     does("movementY", |call| Ok(whole(mouse(call, "movementY")))),
     does("getModifierState", |call| {
-        let key = call.text_of(0).map_or(String::new(), |key| key.to_string());
-        let place = match &key[..] {
-            "Alt" => "altKey",
-            "Control" => "ctrlKey",
-            "Meta" => "metaKey",
-            "Shift" => "shiftKey",
-            // Chrome 159 knows no other of the names that the dictionary has.
-            "AltGraph" | "CapsLock" | "Fn" | "NumLock" | "ScrollLock" | "Symbol" => {
-                &format!("modifier{key}")
-            }
-            _ => return Ok(Value::FALSE),
-        };
-        Ok(mouse(call, place))
+        keyboard::modifier(call, Home::MouseEvent)
     }),
+    does("fromElement", |call| Ok(beside(call, false))),
+    does("toElement", |call| Ok(beside(call, true))),
+    steps("offsetX", 0, offset::<0>),
+    steps("offsetY", 0, offset::<1>),
     does("initMouseEvent", |call| {
         let names = [
             "view",
@@ -71,17 +68,37 @@ pub const MOUSE: &[Built] = &[
     }),
 ];
 
-/// UI Events §3.2.1's `which`: of a mouse the button, counted from 1. For any other event Chrome 159 says 0, whatever its dictionary
-/// was given.
-pub fn which(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+/// Where a person's pointer comes from, or goes to with `goes`: of an event that leaves, the target is the former.
+fn beside(call: &Call<'_, '_>, goes: bool) -> Value {
+    const LEAVES: [&str; 2] = ["mouseout", "mouseleave"];
     let r = this(call);
-    if platform::implements(call.interpreter.store, call.mem, r, Home::MouseEvent) {
-        let button = mouse(call, "button")
-            .as_number()
-            .expect("a button is a number");
-        return Ok(Value::number(button + 1.0));
-    }
-    Ok(Value::int(0))
+    let store = call.interpreter.store;
+    let of = call.mem.get(event::of(call.mem, r));
+    let kind = Name(of.kind.as_name().expect("a type is a name"));
+    let leaves = LEAVES.iter().any(|name| store.name(name) == kind);
+    let found = if leaves == goes {
+        mouse(call, "relatedTarget")
+    } else {
+        of.target
+    };
+    let node = found.as_object().filter(|r| call.mem.get(*r).is_node());
+    node.map_or(Value::NULL, Value::object)
+}
+
+/// CSSOM View §8 `offsetX` and `offsetY`: from the corner of the target's padding box, without a part of a pixel. In Chrome 159 the content of
+/// a line counts from the box around it.
+fn offset<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    let r = s.object(B);
+    let at = member(s.mem, r, Home::MouseEvent, ["clientX", "clientY"][AXIS]);
+    let at = at.as_number().expect("a coordinate is a number");
+    let target = s.mem.get(event::of(s.mem, r)).target.as_object();
+    let target = target.filter(|r| s.mem.get(*r).is_node() && s.mem.get(*r).is_a(Kind::Element));
+    let corner = match target {
+        Some(target) => need!(view::padding_corner(s, target)),
+        None => None,
+    };
+    let corner = corner.map_or(0.0, |corner| corner[AXIS]);
+    Next::Return(Value::number((at - corner).round() + 0.0))
 }
 
 /// The four angles of a pointer: Pointer Events §4.1.4 and §4.1.5, where the ones that were given say what the others are.

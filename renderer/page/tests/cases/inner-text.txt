@@ -1,0 +1,89 @@
+# Google Chrome for Testing 159.0.8154.112
+<div>abc => "abc"
+<div> abc => "abc"
+<div>abc  => "abc"
+<div>a  b| c => "a b c"
+<pre> a  b| c |</pre> => " a  b\n c \n"
+<div style="white-space:pre-line"> a  b | c  => "a b\nc"
+<div style="white-space:pre-wrap"> a  b | c  => " a  b \n c "
+<div>a<br>b => "a\nb"
+<div>a <br> b => "a\nb"
+<div>a<br> => "a\n"
+<div><br>a => "\na"
+<div><p>a</p><p>b</p></div> => "a\n\nb"
+<div>x<p>a</p>y</div> => "x\n\na\n\ny"
+<div><div>a</div><div>b</div></div> => "a\nb"
+<div><div>a</div><div></div><div>b</div></div> => "a\nb"
+<div>a<div>b</div>c</div> => "a\nb\nc"
+<div>a <b>b</b> <i> c</i></div> => "a b c"
+<div>a <span> </span> b</div> => "a b"
+<div>a<span style="display:none">x</span>b</div> => "ab"
+<div>a<span style="visibility:hidden">x</span>b</div> => "ab"
+<div style="visibility:hidden">a<span style="visibility:visible">x</span>b</div> => "x"
+<div style="display:none">a <b> b</b></div> => "a  b"
+<table><tr><td>a<td>b<tr><td>c<td>d</table> => "a\tb\nc\td"
+<table><caption>q</caption><thead><tr><th>h<tbody><tr><td>c<td>d<tfoot><tr><td>f</table> => "q\nh\nc\td\nf"
+<div>x<table><tr><td>a<td>b</table>y</div> => "x\na\tb\ny"
+<ul><li>a<li>b</ul> => "a\nb"
+<ol><li>a<li>b</ol> => "a\nb"
+<div>a<img>b</div> => "ab"
+<div>a <img> b</div> => "a  b"
+<div>a <span style="display:inline-block"> b </span> c</div> => "a b c"
+<div>a<span style="display:inline-block"><div>b</div></span>c</div> => "a\nb\nc"
+<div>a<span style="float:left">b</span>c</div> => "a\nb\nc"
+<div>a <span style="position:absolute"> b </span> c</div> => "a \nb\nc"
+<div style="text-transform:uppercase">abc ß</div> => "ABC SS"
+<div style="text-transform:capitalize">abc def</div> => "Abc Def"
+<select><option>a<option>b</select> => "a\nb"
+<div>a<select><option>x<option>y</select>b</div> => "a\nx\ny\nb"
+<div>a<input value=q>b</div> => "ab"
+<div>a<textarea>q</textarea>b</div> => "ab"
+<button> a <b>b</b></button> => "a b"
+<div>a<button>b</button>c</div> => "abc"
+<div>a<script>x</script>b<style>y</style>c</div> => "abc"
+<div>a<!--x-->b</div> => "ab"
+<div>&nbsp;a&nbsp; b</div> => " a  b"
+<div style="display:flex"><span>a</span><span>b</span></div> => "a\nb"
+<div style="display:grid"><span>a</span> <span>b</span></div> => "a\nb"
+<div><span style="display:contents">a</span>b</div> => "ab"
+<div style="display:contents">a<p>b</p></div> => "a\n\nb"
+<div><h1>a</h1>b</div> => "a\nb"
+<dl><dt>a<dd>b</dl> => "a\nb"
+<div>a<hr>b</div> => "a\nb"
+<details><summary>s</summary>c</details> => "s"
+<details open><summary>s</summary>c</details> => "s\nc"
+<div>a	b</div> => "a b"
+<pre>a	b</pre> => "a\tb"
+<div>a&shy;b</div> => "a­b"
+<div>a&ZeroWidthSpace;b</div> => "a​b"
+<p>a</p> => "a"
+<div><p>a</p></div> => "a"
+<div><p></p>a</div> => "a"
+<div><p> </p>a</div> => "a"
+<div>a<span>|</span>b</div> => "a b"
+<div>a<wbr>b</div> => "ab"
+<div style="white-space:nowrap">a  b</div> => "a b"
+<video>a</video> => ""
+<iframe>a</iframe> => ""
+<noscript>a</noscript> => "a"
+<canvas>a</canvas> => ""
+<object>a</object> => "a"
+<p>x</p> innerText="a" => <p>a</p> 1 1
+q<p>x</p>r outerText="a" => qar 1 1
+<p>x</p> innerText="a\nb" => <p>a<br>b</p> 1 3
+q<p>x</p>r outerText="a\nb" => qa<br>br 3 1
+<p>x</p> innerText="a\r\nb\rc" => <p>a<br>b<br>c</p> 1 5
+q<p>x</p>r outerText="a\r\nb\rc" => qa<br>b<br>cr 5 1
+<p>x</p> innerText="\n" => <p><br></p> 1 1
+q<p>x</p>r outerText="\n" => q<br>r 3 1
+<p>x</p> innerText="" => <p></p> 1 0
+q<p>x</p>r outerText="" => qr 1 1
+<p>x</p> innerText=null => <p></p> 1 0
+q<p>x</p>r outerText=null => qr 1 1
+<p>x</p> innerText=" a  b" => <p> a  b</p> 1 1
+q<p>x</p>r outerText=" a  b" => q a  br 1 1
+<p>x</p> innerText="a\n\nb" => <p>a<br><br>b</p> 1 4
+q<p>x</p>r outerText="a\n\nb" => qa<br><br>br 4 1
+NoModificationAllowedErrorFailed to set the 'outerText' property on 'HTMLElement': The element has no parent.
+<p>x</p> outerText="a\nb" => a<br>b 3 1
+" a b"" a b"

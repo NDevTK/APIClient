@@ -1,0 +1,48 @@
+# Google Chrome for Testing 159.0.8154.112
+empty: null,null,null,0,0,true,true
+createCaption: true,<caption></caption>
+createTHead: true,<caption></caption><thead></thead>
+createTFoot: true,<caption></caption><thead></thead><tfoot></tfoot>
+createTBody: <caption></caption><thead></thead><tfoot></tfoot><tbody></tbody><tbody></tbody>,2
+insertRow: <caption></caption><thead></thead><tfoot></tfoot><tbody></tbody><tbody><tr id="b"></tr><tr id="c"></tr><tr id="a"></tr></tbody>,TR#b,TR#c,TR#a
+insertRow 9 threw IndexSizeError: Failed to execute 'insertRow' on 'HTMLTableElement': The index provided (9) is greater than the number of rows in the table (3).
+insertRow -2 threw IndexSizeError: Failed to execute 'insertRow' on 'HTMLTableElement': The index provided (-2) is less than the minimum bound (-1).
+insertRow 3: TR#b,TR#c,TR#a,TR#d
+head row: TR#h,TR#b,TR#c,TR#a,TR#d,TR#f
+insert before foot: <caption></caption><thead><tr id="h"></tr></thead><tfoot><tr id="f"></tr><tr id="z"></tr></tfoot><tbody></tbody><tbody><tr id="b"></tr><tr id="c"></tr><tr id="a"></tr><tr id="d"></tr></tbody>
+indices: h0/0,b1/0,c2/1,a3/2,d4/3,f5/0,z6/1
+deleteRow: TR#b,TR#c,TR#a,TR#d,TR#f
+deleteRow 99 threw IndexSizeError: Failed to execute 'deleteRow' on 'HTMLTableElement': The index provided (99) is greater than the number of rows in the table (5).
+deleteRow -2 threw IndexSizeError: Failed to execute 'deleteRow' on 'HTMLTableElement': The index provided (-2) is less than the minimum bound (-1).
+empty deleteRow: <table></table>
+empty deleteRow 0 threw IndexSizeError: Failed to execute 'deleteRow' on 'HTMLTableElement': The index provided (0) is greater than the number of rows in the table (0).
+empty insertRow: <table><tbody><tr></tr></tbody></table>
+thead insertRow: <table><thead></thead><tbody><tr></tr></tbody></table>
+caption set: <caption id="n"></caption><thead></thead,CAPTION#n
+caption null: null
+caption bad threw TypeError: Failed to set the 'caption' property on 'HTMLTableElement': Failed to convert value to 'HTMLTableCaptionElement'.
+tHead set: <thead id="n"></thead><tfoot><tr id="f"></tr></tfoot><tbody>
+tHead bad threw HierarchyRequestError: Failed to set the 'tHead' property on 'HTMLTableElement': Not a thead element.
+tHead bad2 threw TypeError: Failed to set the 'tHead' property on 'HTMLTableElement': Failed to convert value to 'HTMLTableSectionElement'.
+tHead null: null
+tFoot set: r id="a"></tr><tr id="d"></tr></tbody><tfoot id="n"></tfoot>
+tFoot null: null
+tFoot bad threw HierarchyRequestError: Failed to set the 'tFoot' property on 'HTMLTableElement': Not a tfoot element.
+deletes: <caption></caption><thead></thead><tbody></tbody><tbody><tr id="b"></tr><tr id="c"></tr><tr id="a"></tr><tr id="d"></tr></tbody><tfoot></tfoot>,<tbody></tbody><tbody><tr id="b"></tr><tr id="c"></tr><tr id="a"></tr><tr id="d"></tr></tbody>
+section: 0,TR,TR,m,-10,m-11,-12
+section 9 threw IndexSizeError: Failed to execute 'insertRow' on 'HTMLTableSectionElement': The index provided (9) is outside the range [-1, 3].
+section del: 
+section del 0 threw IndexSizeError: Failed to execute 'deleteRow' on 'HTMLTableSectionElement': The index provided (0) is outside the range [-1, 0].
+cells: 0,TD,TD,TD,undefined,TD0,TD1,TD2,TH3
+cells 9 threw IndexSizeError: Failed to execute 'insertCell' on 'HTMLTableRowElement': The value provided (9) is outside the range [-1, 4].
+del cell: <td></td><td></td>
+del cell 9 threw IndexSizeError: Failed to execute 'deleteCell' on 'HTMLTableRowElement': The value provided (9) is outside the range [0, 2).
+lone: -1,-1,-1
+nested: TR#2,TR#1,0,0
+loose rows: TR#q,0,0,TABLE,<table><tr id="q"></tr><tfoot></tfoot><tr></tr></table>
+progress: 0/1/-1,0.5/1/0.5,5/10/0.5,10/10/1,0/1/0,0/1/0,0/1/-1,0.2/1/0.2,0/1/0
+progress set: <progress value="3" max="9"></progress>,<progress value="3" max="9"></progress>,<progress value="3" max="9"></progress>
+progress NaN threw TypeError: Failed to set the 'value' property on 'HTMLProgressElement': The provided double value is non-finite.
+meter: 0/0/1/0/1/0.5,0.5/0/1/0/1/0.5,5/1/10/1/10/5.5,10/0/10/0/10/5,5/5/5/5/5/5,5/5/5/5/5/5,0/0/1/0.2/0.8/0.5,0/0/1/1/1/0.5,0/0/1/0.5/0.5/0.5,0/0/1/0/1/1,0/0/1/0/1/0.5
+meter set: <meter value="3" max="9" min="1" low="2" high="5" optimum="4"></meter>
+labels: 0,0

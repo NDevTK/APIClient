@@ -1,8 +1,8 @@
 //! HTML §4.16.3 Pseudo-classes: what an element is, as selectors ask it.
 //!
-//! Residual. Not covered: what only a person's act or a script's call can change, since no such member is built: focus, the pointer,
-//! popovers, dialogs and full screen. The next diffs build: each with its member, which answers here too. Absence shows as: `:focus`
-//! that does not follow `focus()`.
+//! Residual. Not covered: what only a person's act or a script's call can change, where no such member is built: the pointer, popovers,
+//! modal dialogs and full screen. The next diffs build: each with its member, which answers here too. Absence shows as: `:modal` that
+//! does not follow `showModal()`.
 
 use crate::control;
 use crate::reflect::lower;
@@ -13,6 +13,7 @@ use renderer_css::matching::Elements;
 use renderer_css::pseudo::State;
 use renderer_dom::control::flag;
 use renderer_dom::custom;
+use renderer_dom::focus;
 use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -50,6 +51,15 @@ impl States<'_> {
             .map(|v| text::units(self.store, self.mem, v));
         let units: Vec<u16> = units.unwrap_or_default().into_iter().map(lower).collect();
         String::from_utf16_lossy(&units)
+    }
+
+    /// The name of an element of HTML, and empty for any other.
+    pub fn html_name(self, r: Ref<Node>) -> String {
+        let name = self.mem.get(r).name();
+        let text = name
+            .is_html()
+            .then(|| self.store.text(name.local()).to_string());
+        text.unwrap_or_default()
     }
 
     /// Whether it is an element of HTML with one of these names.
@@ -209,18 +219,29 @@ impl States<'_> {
         if self.is_one(r, &["textarea"]) {
             return mutable();
         }
-        // §6.8.1: the nearest element that says whether it is edited.
-        let says = |r: Ref<Node>| match (
-            self.has(r, "contenteditable"),
-            self.keyword(r, "contenteditable").as_str(),
-        ) {
-            (true, "" | "true" | "plaintext-only") => Some(true),
-            (true, "false") => Some(false),
+        self.is_edited(r)
+    }
+
+    /// §6.8.1 "contenteditable": whether the attribute says that the element is edited, if it says anything.
+    pub fn says_edited(self, r: Ref<Node>) -> Option<bool> {
+        match self.keyword(r, "contenteditable").as_str() {
+            "" => self.has(r, "contenteditable").then_some(true),
+            "true" | "plaintext-only" => Some(true),
+            "false" => Some(false),
             _ => None,
-        };
-        says(r)
-            .or_else(|| self.ancestors(r).find_map(says))
-            .unwrap_or(false)
+        }
+    }
+
+    /// Whether the nearest element that says so has it edited.
+    pub fn is_edited(self, r: Ref<Node>) -> bool {
+        let mut path = [r].into_iter().chain(self.ancestors(r));
+        let said = path.find_map(|r| self.says_edited(r));
+        said.unwrap_or_else(|| node::is_designed(self.mem, self.mem.get(r).owner()))
+    }
+
+    /// §6.8.4 "editing host".
+    pub fn is_host_of_edits(self, r: Ref<Node>) -> bool {
+        self.says_edited(r) == Some(true) && !self.parent(r).is_some_and(|r| self.is_edited(r))
     }
 
     /// Whether a placeholder is shown: there is one, and the value is empty.
@@ -316,6 +337,12 @@ impl Elements for States<'_> {
             State::ReadWrite => self.mem.get(r).name().is_html() && self.is_read_write(r),
             // Chrome 159 counts elements of HTML alone.
             State::ReadOnly => self.mem.get(r).name().is_html() && !self.is_read_write(r),
+            // §4.16.3: a shadow host has the focus of what is in its shadow tree.
+            State::Focus => focus::is(self.mem, r),
+            State::FocusVisible => {
+                focus::is_visible(self.mem, self.mem.get(r).owner()) && focus::is(self.mem, r)
+            }
+            State::FocusWithin => focus::is_within(self.store, self.mem, r),
             State::Open => self.is_one(r, &["details", "dialog"]) && self.has(r, "open"),
             // §4.8.11.8: a media element is paused until something plays it, which nothing can yet.
             State::Paused => self.is_one(r, &["audio", "video"]),

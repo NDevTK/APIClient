@@ -35,6 +35,23 @@ pub struct Identity {
     pub sec_ch_ua_mobile: &'static str,
     /// The platform as a structured-field string: quoted.
     pub sec_ch_ua_platform: String,
+    pub hints: Hints,
+}
+
+/// What a page is told of the browser and the machine beside that: User-Agent Client Hints §3.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Hints {
+    /// Each brand with its version and its full version.
+    pub brands: Vec<[String; 3]>,
+    pub full_version: String,
+    pub platform: String,
+    pub platform_version: String,
+    pub architecture: String,
+    pub bitness: String,
+    pub model: String,
+    pub form_factors: Vec<String>,
+    pub mobile: bool,
+    pub wow64: bool,
 }
 
 /// The identity of `platform` in the followed Chromium's file `text`, or why it has none. The file is this
@@ -80,6 +97,28 @@ fn identity_of(text: &str, platform: &str) -> Result<Identity, String> {
         sec_ch_ua,
         sec_ch_ua_mobile: if mobile { "?1" } else { "?0" },
         sec_ch_ua_platform: format!("\"{}\"", str_of(&row["uaPlatform"], "uaPlatform")),
+        hints: Hints {
+            brands: brands
+                .iter()
+                .map(|of| ["brand", "version", "fullVersion"].map(|name| str_of(&of[name], name)))
+                .collect(),
+            full_version: str_of(&f["fullVersion"], "fullVersion"),
+            platform: str_of(&row["uaPlatform"], "uaPlatform"),
+            platform_version: str_of(&row["platformVersion"], "platformVersion"),
+            architecture: str_of(&row["architecture"], "architecture"),
+            bitness: str_of(&row["bitness"], "bitness"),
+            model: str_of(&row["model"], "model"),
+            form_factors: row["formFactors"]
+                .as_array()
+                .expect("a platform row states `formFactors`")
+                .iter()
+                .map(|of| str_of(of, "form factor"))
+                .collect(),
+            mobile,
+            wow64: row["wow64"]
+                .as_bool()
+                .expect("a platform row states `wow64`"),
+        },
     })
 }
 
@@ -127,17 +166,15 @@ mod tests {
             ),
         ];
         for (platform, user_agent, sec_ch_ua_platform, of_navigator) in want {
-            assert_eq!(
-                identity_of(FOLLOWED, platform),
-                Ok(Identity {
-                    user_agent: user_agent.to_owned(),
-                    platform: of_navigator.to_owned(),
-                    sec_ch_ua: ua.to_owned(),
-                    sec_ch_ua_mobile: "?0",
-                    sec_ch_ua_platform: sec_ch_ua_platform.to_owned(),
-                }),
-                "{platform}"
-            );
+            let found = identity_of(FOLLOWED, platform).expect(platform);
+            assert_eq!(found.user_agent, user_agent, "{platform}");
+            assert_eq!(found.platform, of_navigator, "{platform}");
+            assert_eq!(found.sec_ch_ua, ua, "{platform}");
+            assert_eq!(found.sec_ch_ua_mobile, "?0", "{platform}");
+            assert_eq!(found.sec_ch_ua_platform, sec_ch_ua_platform, "{platform}");
+            // What a page is told is what the requests say.
+            assert_eq!(format!("\"{}\"", found.hints.platform), sec_ch_ua_platform);
+            assert_eq!(found.hints.full_version, found.hints.brands[0][2]);
         }
     }
 

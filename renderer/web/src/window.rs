@@ -2,8 +2,9 @@
 //! outside, so the first read of each on a path asks who holds it (`Machine::ReadSource`), and the later ones find it.
 
 use crate::address;
+use crate::browser;
 use crate::convert::given_back;
-use crate::cookie::Cookies;
+use crate::cookie::{self, Cookies};
 use crate::custom_elements;
 use crate::given::Given;
 use crate::history::{self, Past};
@@ -64,7 +65,9 @@ record! {
         /// File API §8 "blob URL store", once a script made an address: see `blob`.
                 pub blobs: Ref<Map>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.
-        pub browser: [Value; 3],
+                pub browser: [Value; 3],
+        /// Of `visit::Hints`: see `browser::hints`.
+        pub hints: Value,
         /// See `refresh`: a hole, what is planned until the document is loaded, or true.
         pub refresh: Value,
     }
@@ -212,7 +215,7 @@ pub fn open(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     sources: &[(&str, &str)],
-    browser: &Browser<'_>,
+    of: &Browser<'_>,
 ) -> Ref<Node> {
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
     for (name, _) in sources {
@@ -240,9 +243,12 @@ pub fn open(
     let address = held.get(mem, 1).expect("a text for each source");
     let (tasks, past) = (tasks::new(interpreter, mem), history::new(mem, address));
     let window = make(interpreter, mem, document, held, tasks, past);
-    let languages = browser.languages.join(" ");
-    let texts = [browser.user_agent, browser.platform, &languages];
-    mem.edit(window).browser = texts.map(|text| Value::name(interpreter.store.name(text).0));
+    let languages = of.languages.join(" ");
+    let texts = [of.user_agent, of.platform, &languages];
+    let hints = browser::hints(interpreter, mem, &of.hints);
+    let new = mem.edit(window);
+    new.browser = texts.map(|text| Value::name(interpreter.store.name(text).0));
+    new.hints = hints;
     document
 }
 
@@ -251,12 +257,13 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
     let of = mem.get(old);
     let (held, past, cookies, areas, tasks) = (of.held, of.past, of.cookies, of.areas, of.tasks);
-    let browser = of.browser;
+    let (browser, hints) = (of.browser, of.hints);
     let tasks = tasks::renew(interpreter, mem, tasks);
     let areas = areas.map(|kept| kept.as_object().map_or(kept, |r| platform::state(mem, r)));
     let new = make(interpreter, mem, document, held, tasks, past);
     let new = mem.edit(new);
-    (new.cookies, new.areas, new.browser) = (cookies, areas, browser);
+    (new.cookies, new.areas) = (cookies, areas);
+    (new.browser, new.hints) = (browser, hints);
     document
 }
 
@@ -280,7 +287,7 @@ fn make(
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     (new.event, new.address) = (Value::UNDEFINED, Value::HOLE);
     (new.areas, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
-    new.browser = [Value::HOLE; 3];
+    (new.browser, new.hints) = ([Value::HOLE; 3], Value::HOLE);
     platform::unforgeable(interpreter, mem, document, Home::Document);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     platform::set(
@@ -289,6 +296,9 @@ fn make(
         Home::Window,
         Value::handle::<{ tag::STATE }, _>(state),
     );
+    if !is_secure(interpreter, mem) {
+        crate::member::hide_secure(interpreter, mem);
+    }
     state
 }
 
@@ -371,6 +381,16 @@ pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == "location.origin");
     let place = place.expect("a source of the table") as u32;
     held.get(mem, place).expect("a text for each source")
+}
+
+/// HTML §8.1.3.5 "secure context": whether the page came by a way that nobody else reads or writes.
+pub fn is_secure(interpreter: &Interpreter<'_>, mem: &Mem) -> bool {
+    let of = |name| visited(interpreter, mem, name);
+    match &of("location.protocol")[..] {
+        // A page of no address is one of the engine's own.
+        "https:" | "file:" | "about:" => true,
+        _ => cookie::is_local(&of("location.hostname")),
+    }
 }
 
 /// The current global object's associated Document.
