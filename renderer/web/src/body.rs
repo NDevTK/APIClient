@@ -19,6 +19,7 @@ use crate::search_params;
 use crate::streams::body as stream;
 use crate::tasks;
 use crate::window;
+use renderer_base::Text;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_html::Decoder;
 use renderer_idl::Home;
@@ -82,10 +83,14 @@ pub fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
     let bytes = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
     let units = Decoder::default().decode(bytes, true);
     let units: Vec<u16> = units.iter().flat_map(|text| text.units()).collect();
-    text::of_units(mem, &units)
+    match body.as_name() {
+        Some(_) => Value::name(store.intern(Text::from_units(&units)).0),
+        None => text::of_units(mem, &units),
+    }
 }
 
-/// What came over the network, as `request::answer` takes it.
+/// What came over the network, as `request::answer` takes it. Its body is a name of the store, so that all paths which it came to share the
+/// bytes, and the text that they spell.
 pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Value {
     let store = interpreter.store;
     let mut all = Vec::new();
@@ -97,7 +102,8 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Val
         text::of_str(mem, &reply.url),
         text::of_str(mem, &reply.status_text),
     );
-    let body = text::of_latin1(mem, &reply.body);
+    let body = Text::Latin1(reply.body.clone().into());
+    let body = Value::name(store.intern(body).0);
     let (r, new) = mem.make::<Response>(0);
     (new.kind, new.status) = (reply.kind as u16, reply.status.into());
     (new.url, new.status_text, new.body) = (url, status_text, body);
