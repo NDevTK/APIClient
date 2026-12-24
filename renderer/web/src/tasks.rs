@@ -117,6 +117,12 @@ pub enum Ready {
     Complete,
 }
 
+/// Whether the page's document has been read to its end.
+pub fn is_parsed(interpreter: &Interpreter<'_>, mem: &mut Mem) -> bool {
+    let all = of(interpreter, mem);
+    mem.get(all).ready != Ready::Loading as u16
+}
+
 impl Ready {
     pub fn text(of: u32) -> &'static str {
         ["loading", "interactive", "complete"][of as usize]

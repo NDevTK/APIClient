@@ -394,7 +394,9 @@ impl Session {
                     view.changed = true;
                 }
             }
-            Did::ContentLoaded => {}
+            // Residual. Not covered: the icon of a page. The next diff builds: its request by the zone, a sandbox that decodes it, and its
+            // place on the tab. Absence shows as: a tab with a title alone.
+            Did::ContentLoaded | Did::Icon { .. } => {}
             Did::Loaded => eprintln!(
                 "[host] @LOADED {}",
                 serde_json::json!({"url": document.url})

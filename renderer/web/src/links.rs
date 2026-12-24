@@ -6,15 +6,16 @@ use crate::address::{self, Resolved};
 use crate::member::web;
 use crate::request::{self, How, Request, Use};
 use crate::tree::is_connected;
-use crate::{module, script, sheets, source_set, tasks, window};
+use crate::{document, module, script, sheets, source_set, tasks, window};
 use renderer_dom::attributes;
-use renderer_dom::node::Node;
+use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::ObjectValue;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
+use url::Url;
 
 /// The types of images, behind `image/`, that Chrome 159 knows.
 pub const IMAGES: &str = "avif bmp gif jpeg jpg png svg+xml vnd.microsoft.icon webp x-icon x-png";
@@ -130,6 +131,58 @@ pub fn ahead(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Opti
     }
     let preload = preload(interpreter, mem, r);
     preload.or_else(|| module_preload(interpreter, mem, r).and_then(Result::ok))
+}
+
+/// HTML §4.6.7.9 Link type "icon": the address of the icon for who shows the page, where the head is asked alone, as in Chrome 159. Of
+/// several the one is it that is nearest to 32 pixels and not smaller, and of such the last. A page without one has that of its server.
+pub fn icon(interpreter: &mut Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) -> String {
+    const SIDE: u32 = 32;
+    let store = interpreter.store;
+    let head = document::head(mem, document);
+    let links: Vec<Ref<Node>> = match head.some() {
+        Some(head) => node::children(mem, head)
+            .filter(|r| may_load(mem, *r))
+            .collect(),
+        None => Vec::new(),
+    };
+    let mut best = None;
+    for r in links {
+        let kind = get(store, mem, r, "type").unwrap_or_default();
+        let may = has(store, mem, r, "icon") && sheets::applies(interpreter, mem, r);
+        if !may || !kind.is_empty() && !source_set::is_supported(&kind) {
+            continue;
+        }
+        let Some(address) = href(store, mem, r) else {
+            continue;
+        };
+        let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
+            continue;
+        };
+        // How far it is from the size, where one that is too small comes behind all that are not.
+        let sizes = get(store, mem, r, "sizes")
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let far = |word: &str| match word.split_once('x') {
+            _ if word == "any" => Some(0),
+            Some((width, _)) => match width.parse::<u32>().ok()? {
+                width if width < SIDE => Some(u32::MAX / 2 - width),
+                width => Some(width - SIDE),
+            },
+            None => None,
+        };
+        let far = sizes.split_ascii_whitespace().filter_map(far).min();
+        let far = far.unwrap_or(u32::MAX);
+        if best.is_none_or(|(least, _)| far <= least) {
+            best = Some((far, address));
+        }
+    }
+    if let Some((_, address)) = best {
+        return text::whole(store, mem, address).to_string();
+    }
+    let own = window::visited(interpreter, mem, "location.href");
+    let own = Url::parse(&own, None).filter(|own| ["http", "https"].contains(&own.scheme()));
+    let root = own.and_then(|own| Url::parse("/favicon.ico", Some(&own)));
+    root.map_or_else(String::new, |root| root.to_string())
 }
 
 /// The attributes whose change has a link fetch again what it names.

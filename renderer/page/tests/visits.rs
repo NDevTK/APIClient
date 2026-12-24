@@ -40,6 +40,7 @@ fn goes_on(store: &Store, world: &mut World, rest: Rest) {
         Rest::Script(interpret::Rest::Pattern(id)) => {
             renderer_js::pattern::make(store, id, u32::MAX >> 1)
         }
+        Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
         rest => panic!("{rest:?}"),
     }
 }
@@ -156,6 +157,11 @@ fn what_a_page_does_is_noted_in_its_order() {
         entry("page?q=1#f", &[2], How::Went(-1)),
         entry("two#h", &[2], How::Went(2)),
     ];
+    let icon = |of: &&Happened| matches!(of, Happened::Icon(_));
+    let icons: Vec<_> = all.iter().filter(icon).collect();
+    let expected_icon = Happened::Icon("https://a.test/favicon.ico".to_owned());
+    assert_eq!(icons, [&expected_icon]);
+    let all: Vec<_> = all.iter().filter(|of| !icon(of)).cloned().collect();
     let sorted = |all: &[Happened]| {
         let is_title = |of: &&Happened| matches!(of, Happened::Title(_));
         let (titles, others): (Vec<_>, Vec<_>) = all.iter().partition(is_title);
@@ -163,6 +169,34 @@ fn what_a_page_does_is_noted_in_its_order() {
     };
     assert_eq!(sorted(&all), sorted(&expected));
     assert_eq!(came.left, []);
+}
+
+#[test]
+fn the_icon_is_the_one_that_fits_best() {
+    let sources = [("location.href", ADDRESS)];
+    let icons = |head: &str| -> Vec<String> {
+        let all = run(&plain(&sources), head, &[]).happened.into_iter();
+        let icon = |of| match of {
+            Happened::Icon(address) => Some(address.replace("https://a.test/one/", "")),
+            _ => None,
+        };
+        all.filter_map(icon).collect()
+    };
+    let link = |rest: &str| format!("<link rel=icon {rest}>");
+    let all = [
+        link("href=a sizes=16x16"),
+        link("href=b sizes='192x192 48x48'"),
+        link("href=c sizes=64x64"),
+        link("href=d"),
+        link("href=e sizes=any type=image/zz"),
+        link("href=f sizes=any media=print"),
+    ];
+    assert_eq!(icons(&all.concat()), ["b"]);
+    assert_eq!(icons(&(link("href=a") + &link("href=b"))), ["b"]);
+    assert_eq!(icons(&(link("href=a") + "<body>" + &link("href=b"))), ["a"]);
+    let script =
+        "<script>setTimeout(() => { document.querySelector('link').href = 'x'; }, 5)</script>";
+    assert_eq!(icons(&(link("href=a") + script)), ["a", "x"]);
 }
 
 /// HTML §7.4.6.2: the state that an entry kept is the one that the document finds that the entry brings back.

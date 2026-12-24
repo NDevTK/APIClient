@@ -145,6 +145,8 @@ choice! {
         Reloads = 8,
         /// It goes so many entries on, or back, to one of another document.
         Goes { delta: Delta, } = 9,
+        /// The page's icon is another, or it has none where the address is empty.
+        Icon { address: Text, } = 10,
     }
 }
 

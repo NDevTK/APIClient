@@ -152,6 +152,7 @@ fn a_member_that_parses_says_where_its_text_goes() {
                 places.push((store.text(sink).to_string(), place));
             }
             Rest::Done => break,
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
@@ -232,13 +233,15 @@ fn a_request_says_what_of_its_address_is_unknown() {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
     let known = ("http://a.example/r?known".to_owned(), false);
     let part = ("http://a.example/p/r?#b%20c".to_owned(), true);
     let module = ("http://a.example/m?#b%20c".to_owned(), true);
-    assert_eq!(asked, [known, part.clone(), part, module]);
+    // The second image takes the answer of the first.
+    assert_eq!(asked, [known, part, module]);
     let refused = "Failed to resolve module specifier '#b%20c'";
     let printed = ["unknown() http://a.example/p/r?#b%20c", refused];
     assert_eq!(pages.interpreter.printed, printed);
@@ -283,6 +286,7 @@ fn a_navigation_says_what_of_its_address_is_unknown() {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
@@ -339,6 +343,7 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }
@@ -426,6 +431,7 @@ fn bytes_say_what_of_them_is_unknown() {
             Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
+            Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             rest => panic!("{rest:?}"),
         }
     }

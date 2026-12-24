@@ -106,6 +106,9 @@ fn happened(of: Happened) -> Option<Did> {
         Happened::Title(title) => Did::Title {
             title: Str::new(title)?,
         },
+        Happened::Icon(address) => Did::Icon {
+            address: Str::new(address)?,
+        },
         Happened::Entry {
             address,
             state,
