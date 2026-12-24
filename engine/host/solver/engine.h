@@ -40,7 +40,7 @@ struct Flow;
      address with source text and the kind with DYN_PAGE_SCRIPT (flow_deliver_one_reply).
    - DYN_SCRIPT_FAILED: an element whose §4.12.1.1 result is "null (representing an error)": it runs nothing, and
      "execute the script element" step 4 fires `error` at its position. Its body is the address whose load failed.
-   - DYN_VALUE_DUMP: a host instrument's program (testing/render_diff.js's collector); a compile failure is the
+   - DYN_VALUE_DUMP: a host instrument's program (main.c's qjs_request_dump); a compile failure is the
      instrument's bug and the completion is dumped as JSON with unknowns on their examples (solver/value_dump.h). A
      row, not a C evaluation between steps (preempt_hook asserts no slice-less evaluation consults the policy),
      attached to every live timeline, since each flow's DOM answers differently and each record carries its world. */
@@ -118,7 +118,7 @@ void engine_orphan_message_sources(const struct Flow *f, int k, char *data, char
    row of the sequence; that residual is stated at the delivery arm in solver/engine.c. */
 void engine_queue_javascript_url(uint32_t doc, const char *url, size_t url_n, bool initial_insertion);
 /* Run a host instrument's program in every live timeline of the session's document and record its completion
- * value. A driver outside the engine (testing/render_diff.js's collector) needs a JS value computed in a
+ * value. A driver outside the engine needs a JS value computed in a
  * document's realm with unknowns on their concrete examples; the console printer cannot carry one, and the
  * fetch/@H surface is the product's finding surface.
  *   It is a queued row (TASK_SOURCE_NOT_A_TASK), not an evaluation, because the host calls it between steps
