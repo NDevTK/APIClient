@@ -3,7 +3,7 @@
 
 use crate::convert::{self, Now};
 use crate::select::Queries;
-use crate::{BUILT, collection, event, handler, platform, reflect, script, storage, tasks};
+use crate::{BUILT, collection, event, handler, named, platform, reflect, script, storage, tasks};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -70,6 +70,8 @@ static EACH: [Argument; 2] = [
     (renderer_idl::ANY, Given::Required),
     (renderer_idl::ANY, Given::Optional),
 ];
+/// The interface's legacy factory function among its `Built`.
+pub const FACTORY: &str = "factory";
 
 /// What a function of script does for a member.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -217,7 +219,7 @@ impl Web {
             Side::Set => format!("Failed to set the '{name}' property on '{of}'"),
             Side::Get => format!("Failed to read the '{name}' property from '{of}'"),
             Side::Call => format!("Failed to execute '{name}' on '{of}'"),
-            Side::New => format!("Failed to construct '{of}'"),
+            Side::New => format!("Failed to construct '{name}'"),
         };
         format!("{which}: {why}")
     }
@@ -351,7 +353,7 @@ fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let number = call.data();
     let bound = &web.bound[usize::from(number)];
     if bound.side == Side::New {
-        let of = bound.home.interface().name;
+        let of = bound.name;
         if matches!(bound.does, Does::Refuses) {
             return Err(
                 call.type_error(&format!("Failed to construct '{of}': Illegal constructor"))
@@ -474,6 +476,35 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
     gives.map(|v| convert::given_back(store, call.mem, v))
 }
 
+/// Web IDL §3.7.7.1.1 Default toJSON operation: a new object with the attributes of the interface and of those it inherits from, by
+/// their getters, which run no code of the page. An interface that has the operation has no attribute of a type without a JSON form.
+pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let web = web(call.interpreter.store);
+    let mut chain = vec![web.home(call.data())];
+    while let Some(above) = chain[chain.len() - 1].interface().parent {
+        chain.push(above);
+    }
+    let above = call
+        .interpreter
+        .intrinsic(call.mem, Intrinsic::ObjectPrototype);
+    let made = call
+        .interpreter
+        .object_of(call.mem, Class::Ordinary, above, &[]);
+    for home in chain.into_iter().rev() {
+        let getters = web.bound.iter();
+        for bound in getters.filter(|of| of.home == home && of.side == Side::Get) {
+            let value = does_with(call, bound, &[])?;
+            let key = Key::of(
+                call.interpreter.store,
+                call.interpreter.store.name(bound.name),
+            );
+            call.interpreter
+                .define_own(call.mem, made, key, value, PLAIN);
+        }
+    }
+    Ok(Value::object(made))
+}
+
 /// Web IDL §3.7.6 Attributes, the setter of one with [PutForwards]: the attribute of the object in `A` whose name is in `B` is an
 /// object, whose own of the name in `C` gets the value in `D`.
 fn forward(s: &mut Step<'_, '_>) -> Next {
@@ -553,7 +584,7 @@ pub fn tables() -> Tables {
     let frame = machine(&mut tables, "frame", 4, tasks::frame);
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
-    let content_loaded = machine(&mut tables, "content_loaded", 0, tasks::content_loaded);
+    let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
     let execute = machine(&mut tables, "execute", 2, script::execute);
     let loaded = machine(&mut tables, "loaded", 1, script::loaded);
     let idle = machine(&mut tables, "idle", 1, tasks::idle);
@@ -564,15 +595,15 @@ pub fn tables() -> Tables {
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let forward = machine(&mut tables, "forward", 1, forward);
     let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
-    let write_named = machine(&mut tables, "write_named", 0, storage::writes_name);
+    let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
     let mut function = |run| {
         let number = tables.natives.len() as u32;
         let native = Native::of(0, "", 0, Run::Now(run)).role(Role::Loose);
         tables.natives.push(native);
         number
     };
-    let reads_named = function(storage::read_named);
-    let writes_named = function(storage::write_named);
+    let reads_named = function(named::read_named);
+    let writes_named = function(named::write_named);
     for interface in &INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -601,14 +632,14 @@ pub fn tables() -> Tables {
     tables.global = (Class::Platform, prototype_home(Home::Window));
     tables.exotic = Exotic {
         own: |interpreter, mem, r, key| {
-            storage::own(interpreter, mem, r, key)
+            named::own(interpreter, mem, r, key)
                 .or_else(|| collection::own(interpreter, mem, r, key))
         },
         indices: collection::indices,
-        names: storage::names,
-        reads: storage::reads,
-        writes: storage::writes,
-        deletes: storage::deletes,
+        names: named::names,
+        reads: named::reads,
+        writes: named::writes,
+        deletes: named::deletes,
     };
     // A machine of a member has a number of its own beside that of the function that begins it.
     for of in &mut bound {
@@ -727,6 +758,23 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     });
     native.is = Some(constructor_home(home));
     tables.natives.push(native);
+    let factory = of.iter().flatten().find(|built| built.name == FACTORY);
+    if let Some(built) = factory {
+        let (name, takes) = interface.factory.expect("a factory of the interface");
+        let bound_to = Bound {
+            home,
+            name,
+            side: Side::New,
+            flags: 0,
+            does: Does::Built(built.does),
+            takes: vec![takes],
+            promises: false,
+        };
+        let native = self::native(bound, Intrinsic::Global as builtins::Home, bound_to);
+        tables
+            .natives
+            .push(native.role(Role::Factory(prototype_home(home))));
+    }
     let tag = Constant::Text(interface.name);
     tables
         .constants
@@ -754,7 +802,9 @@ fn members(
         let name = built.name.strip_prefix("static ").unwrap_or(built.name);
         let has = interface.members.iter().any(|member| member.name == name);
         assert!(
-            has || built.name == NEW || interface.special.iterable.is_some(),
+            has || built.name == NEW
+                || built.name == FACTORY
+                || interface.special.iterable.is_some(),
             "{} has no member {}",
             interface.name,
             built.name

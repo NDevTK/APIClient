@@ -7,6 +7,7 @@
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
+use crate::named;
 use crate::platform;
 use crate::tokens;
 use renderer_content::store::Name;
@@ -383,6 +384,9 @@ pub fn own(
 ) -> Option<Property> {
     let store = interpreter.store;
     let home = platform::interface_of(store, mem, r)?;
+    if home == Home::DOMStringMap {
+        return named::own(interpreter, mem, r, key);
+    }
     if home == Home::DOMTokenList
         && let Key::Index(index) = key
     {

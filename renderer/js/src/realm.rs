@@ -383,6 +383,11 @@ impl Interpreter<'_> {
                     }
                 }
             }
+            Role::Factory(prototype) => {
+                let prototype = list.get(mem, prototype.into()).expect("made before");
+                self.define_own(mem, r, Key::Name(Name::PROTOTYPE), prototype, 0);
+                self.define_own(mem, home, key, Value::object(r), HIDDEN);
+            }
             Role::Constructor(prototype) | Role::Abstract(prototype) => {
                 if let Some(prototype) = prototype {
                     let prototype = list.get(mem, prototype.into()).expect("made before");

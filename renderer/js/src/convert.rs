@@ -1036,9 +1036,12 @@ impl Interpreter<'_> {
             Refusal::Redefined => format!("Cannot redefine property: {key}"),
             Refusal::OfModule => format!("Cannot assign to property '{key}' of {of}"),
             Refusal::NoIndex => "Invalid typed array index".to_owned(),
-            Refusal::Named => format!(
-                "Failed to set a named property '{key}': Accessor properties are not allowed."
-            ),
+            Refusal::Named => {
+                let of = of.trim_start_matches("#<").trim_end_matches('>');
+                format!(
+                    "Failed to set a named property '{key}' on '{of}': Accessor properties are not allowed."
+                )
+            }
             Refusal::ByProxy => {
                 format!("'set' on proxy: trap returned falsish for property '{key}'")
             }

@@ -20,8 +20,10 @@ pub mod handler;
 pub mod headers;
 pub mod markup;
 pub mod member;
+pub mod named;
 pub mod node;
 pub mod parent;
+pub mod performance;
 pub mod platform;
 pub mod reflect;
 pub mod request;
@@ -78,11 +80,15 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessagePort, &[channel::PORT]),
     (Home::IdleDeadline, &[tasks::IDLE]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
-    (Home::Performance, &[tasks::PERFORMANCE]),
     (Home::Storage, &[storage::MEMBERS]),
     (Home::Headers, &[headers::MEMBERS, headers::ITERATES]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
+    (Home::Performance, &[performance::PERFORMANCE]),
+    (Home::PerformanceEntry, &[performance::ENTRY]),
+    (Home::PerformanceMark, &[performance::MARK]),
+    (Home::PerformanceMeasure, &[performance::MEASURE]),
+    (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
     (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
@@ -99,10 +105,12 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NodeList, &[collection::NODE_LIST]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::HTMLImageElement, &[script::IMAGE]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
-    (Home::HTMLElement, &[]),
+    (Home::DOMStringMap, &[]),
+    (Home::HTMLElement, &[named::DATASET]),
     (Home::HTMLUnknownElement, &[]),
-    (Home::SVGElement, &[]),
-    (Home::MathMLElement, &[]),
+    (Home::SVGElement, &[named::DATASET]),
+    (Home::MathMLElement, &[named::DATASET]),
 ];

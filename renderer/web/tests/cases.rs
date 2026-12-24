@@ -188,3 +188,8 @@ fn selectors_find_what_they_do_in_chrome() {
 fn tokens_and_copies_are_those_of_chrome() {
     check("tokens");
 }
+
+#[test]
+fn times_are_marked_and_measured_as_in_chrome() {
+    check("timing");
+}

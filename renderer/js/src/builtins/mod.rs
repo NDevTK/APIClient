@@ -63,6 +63,8 @@ pub enum Role {
     Setter,
     /// A constructor, which is a property of the global object, and its `prototype`.
     Constructor(Option<Home>),
+    /// A constructor whose `prototype` does not name it: Web IDL §3.7.2 Legacy factory functions.
+    Factory(Home),
     /// One that is no property of its home.
     Abstract(Option<Home>),
     /// Nobody's property.
@@ -178,7 +180,10 @@ impl Native {
     }
 
     pub fn constructs(&self) -> bool {
-        matches!(self.role, Role::Constructor(_) | Role::Abstract(_))
+        matches!(
+            self.role,
+            Role::Constructor(_) | Role::Abstract(_) | Role::Factory(_)
+        )
     }
 
     /// Whether the result follows from what the arguments are converted to and has no effect.
@@ -215,14 +220,22 @@ pub struct Made {
     pub above: Option<Home>,
 }
 
+/// The names of a legacy platform object's properties that script writes.
+pub enum Names {
+    /// The keys of a map.
+    Of(Ref<Map>),
+    /// These few.
+    Are(Vec<Name>),
+}
+
 /// What an object of `Class::Platform` has beside its properties: Web IDL §3.9 Legacy platform objects.
 #[derive(Clone, Copy)]
 pub struct Exotic {
     pub own: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Property>,
     /// How many array indices it has.
     pub indices: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>) -> u32,
-    /// Its named properties, as the names that are the keys of a map, if script may write them.
-    pub names: fn(&Interpreter<'_>, &Mem, Ref<Object>) -> Option<Ref<Map>>,
+    /// Its named properties, if script may write them.
+    pub names: fn(&Interpreter<'_>, &Mem, Ref<Object>) -> Option<Names>,
     /// The function that reads the property of this name, or the one that writes it, given the value: none where the property is
     /// an ordinary one.
     pub reads: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,

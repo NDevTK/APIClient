@@ -52,6 +52,8 @@ record! {
         frames: List<Value>,
         /// The tasks of requestIdleCallback() by their numbers, from 1 on.
         idles: List<Value>,
+        /// HTML §3.1.3 "load timing info": when the steps of the load came, as `STEPS` has them, or holes.
+        times: List<Value>,
         /// All `Request`s that were made, by their numbers from 1 on.
         pub requests: List<Value>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
@@ -90,10 +92,76 @@ impl Ready {
     }
 }
 
+/// The steps of a load whose times a page may ask for: the readiness, and before and behind an event.
+const STEPS: [&str; 6] = [
+    "domInteractive",
+    "domContentLoadedEventStart",
+    "domContentLoadedEventEnd",
+    "domComplete",
+    "loadEventStart",
+    "loadEventEnd",
+];
+const LOADED: u32 = 1;
+const LOAD: u32 = 4;
+
+/// The times of a load, in milliseconds since the page's time began.
+pub struct Times([Option<f64>; STEPS.len()]);
+
+impl Times {
+    /// The names of PerformanceTiming for what was before the document: it had its answer when its time began.
+    const BEFORE: [&str; 10] = [
+        "navigationStart",
+        "fetchStart",
+        "domainLookupStart",
+        "domainLookupEnd",
+        "connectStart",
+        "connectEnd",
+        "requestStart",
+        "responseStart",
+        "responseEnd",
+        "domLoading",
+    ];
+    /// And for what did not come in this load.
+    const NEVER: [&str; 5] = [
+        "unloadEventStart",
+        "unloadEventEnd",
+        "redirectStart",
+        "redirectEnd",
+        "secureConnectionStart",
+    ];
+
+    /// The place of a name of PerformanceTiming, if it is one.
+    pub fn of(name: &str) -> Option<usize> {
+        let mut names = STEPS.iter().chain(&Times::BEFORE).chain(&Times::NEVER);
+        names.position(|of| *of == name)
+    }
+
+    pub fn at(&self, place: usize) -> Option<f64> {
+        match self.0.get(place) {
+            Some(time) => *time,
+            None => (place < STEPS.len() + Times::BEFORE.len()).then_some(0.0),
+        }
+    }
+}
+
+pub fn times(interpreter: &Interpreter<'_>, mem: &Mem) -> Times {
+    let times = mem.get(of(interpreter, mem)).times;
+    let at = |i| times.get(mem, i as u32).and_then(Value::as_number);
+    Times(std::array::from_fn(at))
+}
+
+/// The step of the load is now.
+fn came(s: &mut Step<'_, '_>, step: u32) {
+    let now = Value::number(time(s.interpreter, s.mem) - s.interpreter.start);
+    let times = s.mem.get(of(s.interpreter, s.mem)).times;
+    times.set(s.mem, step, now);
+}
+
 /// The loop of a new window.
 pub fn new(mem: &mut Mem) -> Ref<Loop> {
+    let times = List::default().extend(mem, [Value::HOLE; STEPS.len()]);
     let (r, new) = mem.make::<Loop>(0);
-    new.script = Value::NULL;
+    (new.script, new.times) = (Value::NULL, times);
     r
 }
 
@@ -302,17 +370,6 @@ pub const TIMERS: &[Built] = &[
             frames.set(call.mem, found + 1, Value::HOLE);
         }
         Ok(Value::UNDEFINED)
-    }),
-];
-
-/// High Resolution Time §8 The Performance interface.
-pub const PERFORMANCE: &[Built] = &[
-    does("now", |call| {
-        let now = call.interpreter.now(call.mem) - call.interpreter.start;
-        Ok(Value::number(now))
-    }),
-    does("timeOrigin", |call| {
-        Ok(Value::number(call.interpreter.start))
     }),
 ];
 
@@ -543,14 +600,17 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
             s.mem.edit(all).ready = ready;
+            came(s, if is_complete { LOAD - 1 } else { 0 });
             let target = Value::object(document);
             send(s, Home::Event, "readystatechange", 0, &[], target, 0, 1)
         }
         1 if is_complete => {
+            came(s, LOAD);
             let overrides = crate::target::OVERRIDES;
             send(s, Home::Event, "load", 0, &[], global, overrides, 2)
         }
         2 => {
+            came(s, LOAD + 1);
             let given = [("persisted", Value::FALSE)];
             let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
             let home = Home::PageTransitionEvent;
@@ -563,19 +623,16 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
 
 /// The task that fires DOMContentLoaded.
 pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() == 1 {
+        came(s, LOADED + 1);
+        return Next::Return(Value::UNDEFINED);
+    }
+    came(s, LOADED);
     let document = Value::object(window::document(s.interpreter, s.mem));
-    let bubbles = event::flag::BUBBLES;
-    let new = event::create(
-        s.interpreter,
-        s.mem,
-        Home::Event,
-        "DOMContentLoaded",
-        bubbles,
-        &[],
-    );
+    let (home, bubbles) = (Home::Event, event::flag::BUBBLES);
+    let kind = "DOMContentLoaded";
+    let new = event::create(s.interpreter, s.mem, home, kind, bubbles, &[]);
     let outside = Value::int(crate::target::OUTSIDE);
-    s.run_last(
-        web(s.interpreter.store).dispatch,
-        [Value::object(new), document, outside],
-    )
+    let dispatch = web(s.interpreter.store).dispatch;
+    s.run(dispatch, [Value::object(new), document, outside], OWN, 1)
 }

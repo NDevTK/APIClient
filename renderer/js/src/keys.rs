@@ -1,6 +1,7 @@
 //! The own keys of objects and what walks them: ECMAScript §10.1.11.1 OrdinaryOwnPropertyKeys ( O ), §7.3.25
 //! CopyDataProperties and §14.7.5.9 EnumerateObjectProperties ( O ).
 
+use crate::builtins::Names;
 use crate::convert::descriptor_of;
 use crate::interpret::Interpreter;
 use crate::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -116,8 +117,16 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             let names = s.interpreter.store.tables.exotic.names;
             let is_platform = s.mem.get(r).is(Class::Platform);
             let names = is_platform.then(|| names(s.interpreter, s.mem, r));
-            let Some(map) = names.flatten() else {
-                return s.to(2);
+            let map = match names.flatten() {
+                Some(Names::Of(map)) => map,
+                Some(Names::Are(names)) => {
+                    let store = s.interpreter.store;
+                    let keys = names.into_iter().map(|name| Key::of(store, name).kept());
+                    let keys: Vec<_> = keys.collect();
+                    push(s, &keys);
+                    return s.to(2);
+                }
+                None => return s.to(2),
             };
             let end = s.mem.get(map).end();
             let to = end.min(at + PIECE);

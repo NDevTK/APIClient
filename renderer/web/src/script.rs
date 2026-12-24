@@ -3,7 +3,7 @@
 
 use crate::element;
 use crate::given::{Given, GivenText};
-use crate::member::{Act, Built, attribute, does, thread, web};
+use crate::member::{Act, Built, FACTORY, attribute, does, thread, web};
 use crate::platform;
 use crate::request::{self, How, Request, Use, request};
 use crate::tasks;
@@ -12,9 +12,10 @@ use crate::window;
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
-use renderer_js::object::{Class, ObjectValue};
+use renderer_js::object::{Class, ObjectValue, Row, tag};
 use renderer_js::operate::Fault;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
@@ -288,6 +289,86 @@ pub fn update_image(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Nod
         platform::keep(interpreter, mem, r, key, request::value(new));
     }
 }
+
+/// The request that an image waits for or has the answer of, if it asked.
+fn image_request<'a>(call: &'a mut Call<'_, '_>) -> Option<&'a Request> {
+    let key = thread(call.interpreter).request;
+    let this = call.this_node();
+    let kept = call.interpreter.own_name(call.mem, this, key)?;
+    Some(call.mem.get(request(kept.value)))
+}
+
+/// The width or the height of the image that came, or 0.
+fn natural(call: &mut Call<'_, '_>, i: u32) -> f64 {
+    let answer = image_request(call).map(|request| request.answer);
+    let size = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
+    let side = size.and_then(|size| call.mem.get(size).cells.get(call.mem, i));
+    side.and_then(Value::as_number).unwrap_or(0.0)
+}
+
+/// HTML §4.8.3, the getters of `width` and `height`.
+///
+/// Residual: an image that is rendered has the size of its box, and `x`, `y` and `decode()` say more of it. Layout brings them; until
+/// then every image is one that is not rendered, for which Chrome gives the attribute's number, or the image's own.
+fn side(call: &mut Call<'_, '_>, name: &str, i: u32) -> Result<Value, Stop> {
+    let this = call.this_node();
+    let given = attribute_of(call.interpreter, call.mem, this, name);
+    let given = given.map(|given| trimmed(call.interpreter.store, call.mem, given));
+    let digits = given.map(|given| {
+        let end = given.find(|c: char| !c.is_ascii_digit());
+        given[..end.unwrap_or(given.len())].to_owned()
+    });
+    let given = digits.and_then(|digits| digits.parse::<f64>().ok());
+    Ok(Value::number(given.unwrap_or_else(|| natural(call, i))))
+}
+
+fn set_side(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
+    let (this, given) = (call.this_node(), call.given(0));
+    let given = given.as_number().filter(|given| *given <= 2147483647.0);
+    let text = renderer_js::operate::to_text(call.mem, Value::number(given.unwrap_or(0.0)));
+    let name = QName::plain(call.store().name(name));
+    element::change(call, this, name, Some(text));
+    Ok(Value::UNDEFINED)
+}
+
+/// The members of an img element that do not reflect, and `Image`.
+pub const IMAGE: &[Built] = &[
+    does(FACTORY, |call| {
+        let (store, document) = (
+            call.interpreter.store,
+            window::document(call.interpreter, call.mem),
+        );
+        let name = QName::html(Name::IMG);
+        let r = node::element(store, call.mem, document, name, Ref::NONE, 0);
+        for (i, name) in ["width", "height"].into_iter().enumerate() {
+            if call.given(i) != Value::HOLE {
+                let text = renderer_js::operate::to_text(call.mem, call.given(i));
+                let name = QName::plain(call.store().name(name));
+                attributes::set(call.mem, r, name, text);
+            }
+        }
+        platform::made(call, r)
+    }),
+    attribute(
+        "width",
+        |call| side(call, "width", 0),
+        |call| set_side(call, "width"),
+    ),
+    attribute(
+        "height",
+        |call| side(call, "height", 1),
+        |call| set_side(call, "height"),
+    ),
+    does("naturalWidth", |call| Ok(Value::number(natural(call, 0)))),
+    does("naturalHeight", |call| Ok(Value::number(natural(call, 1)))),
+    does("complete", |call| {
+        let this = call.this_node();
+        let src = attribute_of(call.interpreter, call.mem, this, "src");
+        let is_empty = src.is_none_or(|src| text::len(call.interpreter.store, call.mem, src) == 0);
+        let is_there = image_request(call).is_some_and(|request| request.answer != Value::HOLE);
+        Ok(Value::boolean(is_empty || is_there))
+    }),
+];
 
 /// The request of a script was answered: with its text, or with null.
 pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {

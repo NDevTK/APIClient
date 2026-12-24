@@ -38,7 +38,7 @@ const INTERFACES = `
   HTML*Element SVGElement MathMLElement
   Window Location History Navigator Storage
   Headers Request Response
-  Performance PerformanceEntry PerformanceMark PerformanceMeasure IdleDeadline MessageChannel MessagePort
+  Performance PerformanceEntry PerformanceMark PerformanceMeasure PerformanceTiming IdleDeadline MessageChannel MessagePort
 `.trim().split(/\s+/);
 
 // HTML §2.3.3 Keywords and enumerated attributes, and which IDL attributes are "limited to only known values": the standard
@@ -355,11 +355,13 @@ for (const home of homes) {
   if (attribute(home, "LegacyOverrideBuiltIns")) indexed.push("overrides: true");
   if (attribute(home, "LegacyUnenumerableNamedProperties")) indexed.push("names_hidden: true");
   declaredOf.set(home.name, [...[...members.keys()].map(name => name.trim()), ...constants.map(row => JSON.parse(row.slice(1, row.indexOf(","))))]);
+  const factory = attribute(home, "LegacyFactoryFunction");
+  const made = factory ? `Some((${quote(factory.rhs.value)}, ${argumentsOf(factory)}))` : "None";
   const text = [...members].map(([name, member]) => typeof member === "string" ? member
     : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
   rows.push(`Interface {
     name: ${quote(home.name)}, parent: ${home.inheritance ? `Some(Home::${home.inheritance})` : "None"}, is_callback: ${home.type === "callback interface"},
-    constructors: ${list("", constructors)},
+    constructors: ${list("", constructors)}, factory: ${made},
     constants: ${list("", constants)},
     special: Special { ${[...new Set(indexed), "..Special::NONE"].join(", ")} },
     members: &[\n${text.map(row => `        ${row},\n`).join("")}    ],
