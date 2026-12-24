@@ -16,7 +16,7 @@ use apiclient_messages::{
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{
-    Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel, lockdown,
+    END_GRACE, Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel, lockdown,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -694,9 +694,9 @@ fn stand_in(mode: &str) -> ! {
     let mut reader = Reader::default();
     let mut bytes = [0; 4096];
     let mut heard = 0;
-    while heard < 4 {
+    while heard < 6 {
         let count = channel.read(&mut bytes).expect("the zone's channel reads");
-        assert!(count > 0, "the zone sends four messages");
+        assert!(count > 0, "the zone sends six messages");
         reader.push(&bytes[..count]);
         while let Some(message) = reader.take().expect("the zone sends messages") {
             let _: ToRenderer = message;
@@ -746,6 +746,29 @@ fn stand_in(mode: &str) -> ! {
         bytes[at] = byte;
         bytes
     };
+    match mode {
+        "silent" => loop {
+            std::thread::park();
+        },
+        // Messages that are as they may be, each another one, without end.
+        "gaps" | "records" => {
+            let mut said = Vec::new();
+            for number in 0u64.. {
+                let what = format!("{number:0>200}");
+                match mode {
+                    "gaps" => said.extend(gap(1, &what)),
+                    _ => said.extend(ask(number as u32 + 1, 0, None)),
+                }
+                if said.len() > 1 << 20 {
+                    if channel.write_all(&said).is_err() {
+                        std::process::exit(0);
+                    }
+                    said.clear();
+                }
+            }
+        }
+        _ => {}
+    }
     let said = match mode {
         "honest" => [gap(2, "a"), gap(1, "b"), resting(1)].concat(),
         "long" => u32::MAX.to_le_bytes().to_vec(),
@@ -848,6 +871,61 @@ fn said(event: &Event) -> &ToHost {
     }
 }
 
+/// The bytes that this process holds, where the system says them in a file.
+fn held() -> Option<usize> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))?;
+    let kilobytes = line.trim().trim_end_matches(" kB").parse::<usize>();
+    Some(kilobytes.expect("a number") << 10)
+}
+
+/// A renderer that sends without end is read no further than the zone has room for while nobody takes it, and is ended once it said
+/// more than the zone keeps of one. One that never says anything holds no other, nor whoever ends it for longer than its grace.
+fn no_renderer_fills_or_holds_the_zone() {
+    let start = |mode: &str| {
+        let mut heard = Heard::stand_in(mode);
+        for number in [1, 2] {
+            heard.commit(number, "http://a.test/", "", b"<p>");
+        }
+        heard
+    };
+    // Over what the zone keeps of one, in messages of two hundred bytes.
+    const MOST: u32 = 3_000_000;
+    for mode in ["gaps", "records"] {
+        let before = held();
+        let mut flood = start(mode);
+        let mut silent = start("silent");
+        // Another one is solved meanwhile, on a pump of its own, and nothing of the flood is taken.
+        let mut honest = Heard::start(Path::new(RENDERER), &[]);
+        honest.commit(
+            1,
+            "http://a.test/",
+            "",
+            b"<script>document.write(name)</script>",
+        );
+        assert_eq!(solve(&mut honest, 1).findings.len(), 1);
+        honest.end();
+        let asked = Instant::now();
+        silent.renderer.end();
+        assert_eq!(silent.next(), Event::Ended(Exit::Killed));
+        assert!(asked.elapsed() < 2 * END_GRACE, "{:?}", asked.elapsed());
+        let more = held().unwrap_or(0).saturating_sub(before.unwrap_or(0));
+        assert!(more < 64 << 20, "{more} bytes are held of what nobody took");
+        let mut said = 0;
+        let broken = loop {
+            match flood.next() {
+                Event::Broke(broken) => break broken,
+                _ => said += 1,
+            }
+            assert!(said < MOST, "{mode}: nothing ends it");
+        };
+        assert_eq!(broken, Broken::Much, "{mode}");
+        println!("flood {mode}: ended behind {said} messages");
+    }
+}
+
 /// A check that fails in the sealed renderer is stated with its place, and the process aborts. The zone's side sends nothing out of
 /// order, so the bytes of a document that was not committed go around it.
 fn a_crash_is_stated() {
@@ -911,6 +989,7 @@ fn main() {
     a_size_waits_for_its_font();
     a_visit_finds_what_another_left();
     a_renderer_that_breaks_the_conversation_is_ended();
+    no_renderer_fills_or_holds_the_zone();
     a_crash_is_stated();
     println!("renderer_process: every test passed");
 }

@@ -3,7 +3,7 @@
 use crate::requests::{Asked, Asking};
 use apiclient_messages::fonts::File;
 use apiclient_messages::records::Long;
-use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong};
+use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong, frame};
 use std::collections::{HashMap, HashSet};
 
 /// How a renderer broke the conversation.
@@ -22,6 +22,8 @@ pub enum Broken {
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
     Font(u32),
+    /// It said more than the zone keeps of one renderer.
+    Much,
     /// It ended its stream inside of a message.
     Cut,
 }
@@ -51,9 +53,19 @@ enum Half {
     Long(Document, Vec<u8>),
 }
 
+/// The most bytes of what a renderer says that the zone keeps: its records, gaps, findings and the heads of its requests, which stand
+/// in the store or in a table as long as the page does.
+///
+/// A placeholder: what the pages of a real site say in all was not measured. The records of one are thousands of a few kilobytes.
+const KEPT: usize = 256 << 20;
+/// What one message takes beside its bytes, where it stands in a table.
+const ENTRY: usize = 256;
+
 #[derive(Default)]
 pub struct Conversation {
     reader: Reader<ToHost>,
+    /// How many bytes it said of these.
+    kept: usize,
     documents: HashMap<Document, State>,
     half: Option<Half>,
     /// The number of the last request, and those that have no answer yet.
@@ -130,10 +142,12 @@ impl Conversation {
         loop {
             match self.reader.take().map_err(Broken::Bytes) {
                 Ok(None) => return (said, Ok(())),
-                Ok(Some(message)) => match self.take(message) {
-                    Ok(heard) => said.extend(heard),
-                    Err(broken) => return (said, Err(broken)),
-                },
+                Ok(Some(message)) => {
+                    match self.judge_size(&message).and_then(|()| self.take(message)) {
+                        Ok(heard) => said.extend(heard),
+                        Err(broken) => return (said, Err(broken)),
+                    }
+                }
                 Err(broken) => return (said, Err(broken)),
             }
         }
@@ -143,6 +157,18 @@ impl Conversation {
     pub fn closed(&self) -> Result<(), Broken> {
         let is_between = self.reader.is_between() && self.half.is_none();
         is_between.then_some(()).ok_or(Broken::Cut)
+    }
+
+    /// Counts what the zone keeps of a message: neither a request's body, which goes once it is sent, nor what the page did, which
+    /// goes once it is done.
+    fn judge_size(&mut self, message: &ToHost) -> Result<(), Broken> {
+        let size = match message {
+            ToHost::AskBytes { .. } | ToHost::Resting { .. } => 0,
+            ToHost::Part { bytes, .. } => bytes.len(),
+            message => ENTRY + frame(message).len(),
+        };
+        self.kept += size;
+        (self.kept <= KEPT).then_some(()).ok_or(Broken::Much)
     }
 
     fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
@@ -231,6 +257,9 @@ impl Conversation {
             return Ok(None);
         }
         let long = Long::of(&whole).map_err(Broken::Bytes)?;
+        if matches!(long, Long::Did { .. }) {
+            self.kept = self.kept.saturating_sub(whole.len());
+        }
         Ok(Some(Heard::Long(document, Box::new(long))))
     }
 
@@ -256,7 +285,7 @@ impl Conversation {
 mod tests {
     use super::*;
     use apiclient_messages::{
-        Bytes, Cache, Credentials, Destination, End, Mode, Redirect, Str, Waits, Way, frame,
+        Bytes, Cache, Credentials, Destination, End, Mode, Redirect, Str, Waits, Way,
     };
 
     /// Document 1 has its bytes and document 2 waits for more.
