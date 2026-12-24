@@ -1583,18 +1583,40 @@ void html_image_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *
     html_image_update(ctx, el);
 }
 
+/* Whether the algorithm was ever begun for `el`. */
+static bool img_was_updated(JSContext *ctx, lxb_dom_element_t *el)
+{
+    JSValue wrap = node_wrap(ctx, lxb_dom_interface_node(el)), st = img_state(ctx, wrap);
+    const bool updated = st_int(ctx, st, "gen") > 0;
+
+    JS_FreeValue(ctx, st);
+    JS_FreeValue(ctx, wrap);
+    return updated;
+}
+
+void html_image_adopted(JSContext *ctx, lxb_dom_element_t *el)
+{
+    if (!img_is_node(lxb_dom_interface_node(el))) return;
+    if (lxb_dom_element_has_attribute(el, (const lxb_char_t *)"src", 3) || img_uses_srcset_or_picture(el))
+        html_image_update(ctx, el);
+}
+
 void html_image_inserted(JSContext *ctx, lxb_dom_element_t *el)
 {
     const lxb_dom_node_t *n = lxb_dom_interface_node(el);
 
-    /* "The img or source HTML element insertion steps … count the mutation as a relevant mutation." BOTH
-       halves: an inserted `source` changes which candidates every `img` after it in the same `picture` selects
-       from, and §4.8.4.3.9's walk is what reads it. */
+    /* An inserted `source` changes which candidates every `img` after it in the same `picture` selects from. */
     if (n && n->type == LXB_DOM_NODE_TYPE_ELEMENT && lxb_html_tree_node_is(n, LXB_TAG_SOURCE)) {
         img_source_mutated(ctx, el);
         return;
     }
     if (!img_is_node(n)) return;
+    /* HTML §4.8.3 The img element, the insertion steps: "If insertedNode's parent is a picture element, then, count this as a
+       relevant mutation for insertedNode." Any other place an image is moved to leaves its data as it is. An element a parse created
+       is updated here for the first time, since no attribute change steps ran for it. */
+    if (!(n->parent->type == LXB_DOM_NODE_TYPE_ELEMENT && lxb_html_tree_node_is(n->parent, LXB_TAG_PICTURE)) &&
+        img_was_updated(ctx, el))
+        return;
     html_image_update(ctx, el);
 }
 
