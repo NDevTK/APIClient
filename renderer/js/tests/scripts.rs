@@ -2150,3 +2150,48 @@ fn numbers_and_dates_are_written_as_the_locale_does() {
         ],
     );
 }
+
+#[test]
+fn texts_lists_and_times_are_as_the_locale_has_them() {
+    check(
+        r#"
+            var say = f => { try { var r = f(); print(typeof r === "object" ? JSON.stringify(r) : r); } catch (e) { print(e.name + ": " + e.message); } };
+            say(() => ["z", "\u00E4", "a", "Z", "10", "9", "A"].sort(new Intl.Collator("de").compare));
+            say(() => ["z", "\u00E4", "a", "Z", "10", "9"].sort(new Intl.Collator("sv", { numeric: true }).compare));
+            say(() => ["\u4E00", "\u611B", "a", "\u4E19"].sort((a, b) => a.localeCompare(b, "zh-TW")));
+            say(() => ["a".localeCompare("A", undefined, { sensitivity: "base" }), "r\u00E9sum\u00E9".localeCompare("resume"), "a".localeCompare("b"), "a".localeCompare()]);
+            say(() => new Intl.Collator("de-u-kn", { usage: "sort", caseFirst: "upper", collation: "phonebk" }).resolvedOptions());
+            say(() => Intl.Collator.prototype.compare);
+            say(() => "i\u0131\u0130I".toLocaleUpperCase("tr") + "i\u0131\u0130I".toLocaleLowerCase(["az-AZ", "en"]) + "i".toLocaleUpperCase());
+            say(() => ["en", "es", "he"].map(l => new Intl.ListFormat(l).format(["a", "b", "isla"]) + "|" + new Intl.ListFormat(l, { type: "disjunction", style: "short" }).format(["x", "8"])));
+            say(() => new Intl.ListFormat("en").formatToParts(new Set(["a", "b", "c"])));
+            var ended = 0, items = { *[Symbol.iterator]() { try { yield "a"; yield 1; } finally { ended++; } } };
+            say(() => new Intl.ListFormat("en").format(items)); print(ended);
+            say(() => new Intl.ListFormat("en", null));
+            say(() => ["en", "de", "ar"].map(l => [[1, "day"], [-1, "days"], [0, "day"], [-0, "month"], [3, "week"], [-1234.5678, "years"]].map(([v, u]) => new Intl.RelativeTimeFormat(l, { numeric: "auto" }).format(v, u)).join("|")));
+            say(() => new Intl.RelativeTimeFormat("en", { style: "narrow" }).formatToParts(-1234.5, "day"));
+            say(() => new Intl.RelativeTimeFormat("en").format(1, "eon"));
+            say(() => new Intl.RelativeTimeFormat("en").format(Infinity, "day"));
+            say(() => new Intl.RelativeTimeFormat("ar-EG").resolvedOptions());
+        "#,
+        &[
+            r#"["10","9","a","A","ä","z","Z"]"#,
+            r#"["9","10","a","z","Z","ä"]"#,
+            r#"["一","丙","愛","a"]"#,
+            "[0,1,-1,-1]",
+            r#"{"locale":"de-u-co-phonebk-kn","usage":"sort","sensitivity":"variant","ignorePunctuation":false,"collation":"phonebk","numeric":true,"caseFirst":"upper"}"#,
+            "TypeError: Method get Intl.Collator.prototype.compare called on incompatible receiver #<Collator>",
+            "İIİIiıiıI",
+            r#"["a, b, and isla|x or 8","a, b e isla|x u 8","a, b ו-isla|x או 8"]"#,
+            r#"[{"type":"element","value":"a"},{"type":"literal","value":", "},{"type":"element","value":"b"},{"type":"literal","value":", and "},{"type":"element","value":"c"}]"#,
+            "TypeError: Iterable yielded 1 which is not a string",
+            "1",
+            "TypeError: invalid_argument",
+            r#"["tomorrow|yesterday|today|this month|in 3 weeks|1,234.568 years ago","morgen|gestern|heute|diesen Monat|in 3 Wochen|vor 1.234,568 Jahren","غدًا|أمس|اليوم|هذا الشهر|خلال 3 أسابيع|قبل 1,234.568 سنة"]"#,
+            r#"[{"type":"integer","value":"1","unit":"day"},{"type":"group","value":",","unit":"day"},{"type":"integer","value":"234","unit":"day"},{"type":"decimal","value":".","unit":"day"},{"type":"fraction","value":"5","unit":"day"},{"type":"literal","value":"d ago"}]"#,
+            "RangeError: Invalid unit argument for Intl.RelativeTimeFormat.prototype.format() 'eon'",
+            "RangeError: Value need to be finite number for Intl.RelativeTimeFormat.prototype.format()",
+            r#"{"locale":"ar-EG","style":"long","numeric":"always","numberingSystem":"arab"}"#,
+        ],
+    );
+}

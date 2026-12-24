@@ -263,6 +263,9 @@ dependencies = [
 [[package]]
 name = "renderer-locale"
 version = "0.0.0"
+dependencies = [
+ "unicode",
+]
 
 [[package]]
 name = "renderer-page"

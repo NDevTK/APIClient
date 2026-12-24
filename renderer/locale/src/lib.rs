@@ -8,9 +8,11 @@
 #![forbid(unsafe_code)]
 
 pub mod calendar;
+pub mod collate;
 pub mod data;
 pub mod date;
 pub mod decimal;
+pub mod list;
 pub mod number;
 pub mod pattern;
 pub mod plural;

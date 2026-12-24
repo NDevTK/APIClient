@@ -77,6 +77,12 @@ impl Locale {
         (above != u16::MAX).then_some(Locale(above))
     }
 
+    /// The tag and those of the locales above it, but for the root.
+    pub fn tags(self) -> Vec<&'static str> {
+        let all = std::iter::successors(Some(self), |of| of.above());
+        all.map(Locale::tag).filter(|tag| *tag != "und").collect()
+    }
+
     /// The text of a name, of its own or of those above.
     pub fn text(self, name: &str) -> Option<&'static str> {
         self.nearest(name).map(|(text, _)| text)
