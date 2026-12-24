@@ -160,11 +160,13 @@ pub mod flag {
     pub const KEEP_MODE: u32 = 1 << 13;
     /// HTML §13.2.4.5 "allow declarative shadow roots".
     pub const SHADOW_ROOTS: u32 = 1 << 14;
+    /// It reads ahead of another: `Parser::looks_ahead`.
+    pub const AHEAD: u32 = 1 << 15;
 }
 
 record! {
     /// A parser that rests: its input and its tokenizer. The fields are those of `Step`, which says what they are.
-    pub struct Parser = 24 {
+        pub struct Parser = 24 {
         pub(crate) state: u8,
         pub(crate) back: u8,
         pub(crate) flags: u32,
@@ -192,8 +194,8 @@ record! {
         more_attributes: List<Value>,
         ahead: List<Value>,
         coming: List<Value>,
-        marks: List<u32>,
-        tree: Ref<Tree>,
+                marks: List<u32>,
+                tree: Ref<Tree>,
     }
 }
 
@@ -211,11 +213,14 @@ record! {
         made: List<Value>,
         template_modes: List<u8>,
         open: List<Value>,
-        formatting: List<Value>,
+                formatting: List<Value>,
+        /// HTML §13.2.8 "active speculative HTML parser".
+        scout: Ref<Parser>,
     }
 }
 
 /// How a parser begins.
+#[derive(Clone, Copy)]
 pub struct Start {
     pub document: Ref<Node>,
     /// HTML §13.2.4.5 "parser scripting disabled", turned round.
@@ -243,8 +248,31 @@ impl Parser {
         r
     }
 
+    /// Gives the parser one that reads the same input ahead of it, into a document that nobody sees: HTML §13.2.8 "start the
+    /// speculative HTML parser". What it made is that of [`Parser::take_made`], with the scripts beside the rest.
+    pub fn looks_ahead(mem: &mut Mem, r: Ref<Parser>, ahead: Ref<Parser>) {
+        mem.edit(ahead).flags |= flag::AHEAD;
+        let tree = mem.get(r).tree;
+        mem.edit(tree).scout = ahead;
+    }
+
+    /// The one that reads ahead is at the end of the input: "stop the speculative HTML parser".
+    pub fn looks_no_more(mem: &mut Mem, r: Ref<Parser>) {
+        let tree = mem.get(r).tree;
+        mem.edit(tree).scout = Ref::NONE;
+    }
+
+    /// The one that reads ahead, or none.
+    pub fn scout(mem: &Mem, r: Ref<Parser>) -> Ref<Parser> {
+        mem.get(mem.get(r).tree).scout
+    }
+
     /// Adds `text` to the end of the input, as it comes from the decoder.
     pub fn feed(mem: &mut Mem, r: Ref<Parser>, text: Value) {
+        if let Some(scout) = Parser::scout(mem, r).some() {
+            let coming = mem.get(scout).coming.push(mem, text);
+            mem.edit(scout).coming = coming;
+        }
         debug_assert!(
             mem.get(r).flags & flag::CLOSED == 0,
             "input behind the input's end"
@@ -256,6 +284,9 @@ impl Parser {
     /// No more input comes.
     pub fn close(mem: &mut Mem, r: Ref<Parser>) {
         mem.edit(r).flags |= flag::CLOSED;
+        if let Some(scout) = Parser::scout(mem, r).some() {
+            mem.edit(scout).flags |= flag::CLOSED;
+        }
     }
 
     /// Puts `text` at the insertion point (HTML §13.2.3.5), while the script that `Rest::Script` named runs: before what
@@ -295,8 +326,8 @@ impl Parser {
         !mem.get(r).marks.is_empty()
     }
 
-        /// The img, link, details and meta elements with attributes that were made since this was asked last: `made` of the web's element.rs
-    /// is for each.
+    /// The img, link, details and meta elements with attributes that were made since this was asked last: `made` of the web's element.rs
+    /// is for each. Of a parser that reads ahead the base and script elements too.
     pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
         let made = mem.get(tree).made;

@@ -13,6 +13,7 @@ use crate::refresh;
 use crate::request::{self, Request};
 use crate::visit::{self, Happened};
 use crate::window;
+use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -66,7 +67,12 @@ record! {
         pub modules: Ref<Map>,
         /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
         pub import_map: Ref<ImportMap>,
-                /// Where scripts go that ask for no address, as `leave` has them, and nobody was told yet.
+                        /// Those that were asked for ahead of their elements, and that none has taken yet: see `scan`.
+        pub ahead: List<Value>,
+        /// The document that is read ahead, and the address that its texts are relative to.
+        pub scouted: Ref<Node>,
+        pub scouted_base: Value,
+        /// Where scripts go that ask for no address, as `leave` has them, and nobody was told yet.
         leaves: List<Value>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
         pub deferred: List<Value>,
@@ -178,6 +184,7 @@ pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     let start = time(interpreter, mem);
     let (r, new) = mem.make::<Loop>(0);
     (new.script, new.times, new.start) = (Value::NULL, times, start);
+    new.scouted_base = Value::HOLE;
     r
 }
 

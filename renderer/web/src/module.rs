@@ -132,16 +132,20 @@ fn load(
     let r = make(mem, address);
     Map::add(store, mem, map, key, value(r), Value::HOLE);
     let integrity = integrity.unwrap_or_else(|| import_map::integrity(interpreter, mem, address));
-    let request = Request::new(interpreter, mem, address, how);
-    let of = mem.edit(request);
-    of.set_purpose(match kind {
+    let purpose = match kind {
         Kind::Script => Use::Module,
         Kind::Json => Use::JsonModule,
         Kind::Text => Use::TextModule,
-    });
+    };
+    let out = request::taken(interpreter, mem, purpose, address, how);
+    let request = out.unwrap_or_else(|| Request::new(interpreter, mem, address, how));
+    let of = mem.edit(request);
+    of.set_purpose(purpose);
     of.module = value(r);
     of.integrity = integrity;
-    request::ask(interpreter, mem, request);
+    if out.is_none() {
+        request::ask(interpreter, mem, request);
+    }
     r
 }
 

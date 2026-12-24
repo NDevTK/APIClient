@@ -45,6 +45,9 @@ record! {
         pub body: Value,
                         /// 1 for one that the browser answers itself: `here`.
         is_here: u32,
+                /// 1 while it was asked for ahead of its element: `ask_ahead`.
+        is_ahead: u32,
+        gap: u32,
         /// "Keepalive": 1 for one that goes on where the page ends.
         pub keepalive: u32,
         /// `How`, packed.
@@ -113,6 +116,19 @@ const USES: [Use; 16] = [
     Use::Pauses,
     Use::Beacon,
 ];
+
+impl Use {
+    /// Whether what is asked for the one serves the other: it is of one destination, and is read alike.
+    fn is_like(self, other: Use) -> bool {
+        let sort = |of: Use| match of {
+            Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => 1,
+            Use::Image => 2,
+            Use::Module => 3,
+            _ => 0,
+        };
+        sort(self) == sort(other) && sort(self) != 0
+    }
+}
 
 /// What a request says beside its address, headers and body, each as the place of its word in a list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -295,10 +311,90 @@ pub fn ask_for(
     let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
         return None;
     };
+    if let Some(out) = taken(interpreter, mem, purpose, address, how) {
+        mem.edit(out).element = element;
+        return Some(out);
+    }
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
     ask(interpreter, mem, r);
+    Some(r)
+}
+
+/// Asks for what an element will name, unless that is out already: HTML §13.2.8 "list of speculative fetch URLs".
+pub fn ask_ahead(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    address: Value,
+    how: How,
+) {
+    let whole = text::whole(interpreter.store, mem, address).to_string();
+    let is_sent = whole.starts_with("http:") || whole.starts_with("https:");
+    if !is_sent || place_ahead(interpreter, mem, purpose, &whole, how).is_some() {
+        return;
+    }
+    let r = Request::new(interpreter, mem, address, how);
+    let new = mem.edit(r);
+    (new.purpose, new.is_ahead) = (purpose as u16, 1);
+    ask(interpreter, mem, r);
+    let all = tasks::of(interpreter, mem);
+    let ahead = mem.get(all).ahead.push(mem, value(r));
+    mem.edit(all).ahead = ahead;
+}
+
+/// Where among those that were asked for ahead the one stands that is for this use, address and way to ask.
+fn place_ahead(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    purpose: Use,
+    address: &str,
+    how: How,
+) -> Option<u32> {
+    let ahead = mem.get(tasks::of(interpreter, mem)).ahead;
+    let is_it = |i: &u32| {
+        let of = mem.get(request(ahead.get(mem, *i).expect("inside the list")));
+        of.purpose().is_like(purpose)
+            && of.how() == how
+            && text::whole(interpreter.store, mem, of.address).to_string() == address
+    };
+    (0..ahead.len()).find(is_it)
+}
+
+/// The request that was sent ahead for this, now that of an element. One that was answered gives its answer in a task of its own.
+pub fn taken(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    address: Value,
+    how: How,
+) -> Option<Ref<Request>> {
+    let all = tasks::of(interpreter, mem);
+    let ahead = mem.get(all).ahead;
+    if ahead.is_empty() {
+        return None;
+    }
+    let whole = text::whole(interpreter.store, mem, address).to_string();
+    let place = place_ahead(interpreter, mem, purpose, &whole, how)?;
+    let r = request(ahead.get(mem, place).expect("inside the list"));
+    let rest = (0..ahead.len()).filter(|i| *i != place);
+    let rest: Vec<Value> = rest.filter_map(|i| ahead.get(mem, i)).collect();
+    let rest = List::default().extend(mem, rest);
+    let of = mem.edit(all);
+    (of.ahead, of.open) = (rest, of.open + 1);
+    let of = mem.edit(r);
+    (of.is_ahead, of.purpose, of.address) = (0, purpose as u16, address);
+    let (id, answer) = (of.id, std::mem::replace(&mut of.answer, Value::HOLE));
+    if answer != Value::HOLE {
+        let machine = web(interpreter.store).answers;
+        tasks::queue(
+            interpreter,
+            mem,
+            machine,
+            [Value::number(id.into()), answer],
+        );
+    }
     Some(r)
 }
 
@@ -329,7 +425,8 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
 
 /// Whether anything of the page waits for its answer.
 fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
-    !matches!(mem.get(r).purpose(), Use::Navigation | Use::Beacon)
+    let of = mem.get(r);
+    of.is_ahead == 0 && !matches!(of.purpose(), Use::Navigation | Use::Beacon)
 }
 
 /// Whether who runs the page is told of it.
@@ -430,7 +527,11 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     let found = mem.get(all).requests.get(mem, id - 1);
     let me = found.expect("an answer names a request that was made");
     let r = request(me);
-    if mem.get(r).answer != Value::HOLE || !is_heard(mem, r) {
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    if !is_heard(mem, r) {
+        mem.edit(r).answer = answer;
         return;
     }
     mem.edit(all).open -= 1;

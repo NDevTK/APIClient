@@ -53,6 +53,7 @@ pub mod platform;
 pub mod reflect;
 pub mod refresh;
 pub mod request;
+pub mod scan;
 pub mod script;
 pub mod search_params;
 pub mod select;

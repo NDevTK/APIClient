@@ -12,7 +12,7 @@ use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, Next, Step};
-use renderer_js::object::{ObjectValue, Row};
+use renderer_js::object::Row;
 use renderer_js::store::Name;
 use renderer_js::text;
 

@@ -55,7 +55,7 @@ fn attribute_of(
     attributes::get(mem, r, QName::plain(interpreter.store.name(name)))
 }
 
-fn trimmed(store: &Store, mem: &Mem, v: Value) -> String {
+pub fn trimmed(store: &Store, mem: &Mem, v: Value) -> String {
     let text = text::whole(store, mem, v).to_string();
     let is_space = |c| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');
     text.trim_matches(is_space).to_ascii_lowercase()
@@ -139,34 +139,16 @@ pub fn prepare(
     if by_parser && !is_async {
         mem.edit(r).set_flag(node_flag::NOT_ASYNC, false);
     }
-    // The attribute of an SVG script is `href`, with or without its namespace.
-    let is_svg = mem.get(r).name() == QName::svg(Name::SCRIPT);
-    let src = if is_svg {
-        let xlink = QName::new(renderer_dom::Space::XLink, store.name("href"));
-        of(mem, "href").or_else(|| attributes::get(mem, r, xlink))
-    } else {
-        of(mem, "src")
-    };
+    let src = source_of(store, mem, r);
     let Ok(source) = child_text(store, mem, r) else {
         return Prepared::Nothing;
     };
     if src.is_none() && text::len(store, mem, source) == 0 {
         return Prepared::Nothing;
     }
-    let language = || {
-        let language = of(mem, "language").map(|v| trimmed(store, mem, v));
-        language.filter(|language| !language.is_empty())
-    };
-    let kind = match of(mem, "type").map(|v| (text::len(store, mem, v), trimmed(store, mem, v))) {
-        Some((0, _)) => "text/javascript".to_owned(),
-        Some((_, kind)) => kind,
-        None => match language() {
-            Some(language) => format!("text/{language}"),
-            None => "text/javascript".to_owned(),
-        },
-    };
-    let is_classic = is_javascript(&kind);
-    if !is_classic && !["module", "importmap", "speculationrules"].contains(&kind.as_str()) {
+    let kind = sort_of(store, mem, r);
+    let is_classic = kind == Sort::Classic;
+    if kind == Sort::None {
         return Prepared::Nothing;
     }
     let no_module = of(mem, "nomodule").is_some();
@@ -181,8 +163,8 @@ pub fn prepare(
     if !is_ours || no_module && is_classic {
         return Prepared::Nothing;
     }
-    let is_module = kind == "module";
-    if kind == "importmap" {
+    let is_module = kind == Sort::Module;
+    if kind == Sort::ImportMap {
         // One from outside is not built by anybody: the standard fires `error` for it.
         if src.is_some() {
             fail(interpreter, mem, r);
@@ -227,6 +209,50 @@ pub fn prepare(
     match ask(interpreter, mem, purpose, r, src) {
         Some(request) if purpose == Use::Blocks => Prepared::Blocks(request),
         _ => Prepared::Nothing,
+    }
+}
+
+/// Where the script of an element is, if it is elsewhere. The attribute of an SVG script is `href`, with or without its namespace.
+pub fn source_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+    let of = |name| attributes::get(mem, r, name);
+    if mem.get(r).name() != QName::svg(Name::SCRIPT) {
+        return of(QName::plain(Name::SRC));
+    }
+    let href = store.name("href");
+    of(QName::plain(href)).or_else(|| of(QName::new(renderer_dom::Space::XLink, href)))
+}
+
+/// What a script element's attributes say it is: HTML §4.12.1.1 "prepare the script element", steps 8 to 12.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sort {
+    Classic,
+    Module,
+    ImportMap,
+    SpeculationRules,
+    /// Nothing that runs.
+    None,
+}
+
+pub fn sort_of(store: &Store, mem: &Mem, r: Ref<Node>) -> Sort {
+    let of = |name| attributes::get(mem, r, QName::plain(store.name(name)));
+    let language = || {
+        let language = of("language").map(|v| trimmed(store, mem, v));
+        language.filter(|language| !language.is_empty())
+    };
+    let kind = match of("type").map(|v| (text::len(store, mem, v), trimmed(store, mem, v))) {
+        Some((0, _)) => "text/javascript".to_owned(),
+        Some((_, kind)) => kind,
+        None => match language() {
+            Some(language) => format!("text/{language}"),
+            None => "text/javascript".to_owned(),
+        },
+    };
+    match &kind[..] {
+        kind if is_javascript(kind) => Sort::Classic,
+        "module" => Sort::Module,
+        "importmap" => Sort::ImportMap,
+        "speculationrules" => Sort::SpeculationRules,
+        _ => Sort::None,
     }
 }
 

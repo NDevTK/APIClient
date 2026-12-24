@@ -23,7 +23,9 @@ use renderer_web::script::{self, Prepared};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Changed, Entry, Happened, How, Visit};
-use renderer_web::{body, document, element, exchange, history, javascript, markup, visit, window};
+use renderer_web::{
+    body, document, element, exchange, history, javascript, markup, scan, visit, window,
+};
 use std::sync::Arc;
 
 record! {
@@ -256,15 +258,14 @@ impl<'s> Pages<'s> {
 
     /// Begins to load a document.
     fn load(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
-        let parser = Parser::new(
-            &mut world.mem,
-            Start {
-                document,
-                scripting: true,
-                keeps_mode: false,
-                shadow_roots: true,
-            },
-        );
+        let start = Start {
+            document,
+            scripting: true,
+            keeps_mode: false,
+            shadow_roots: true,
+        };
+        let parser = Parser::new(&mut world.mem, start);
+        scan::begin(&self.interpreter, &mut world.mem, parser, start);
         let (page, new) = world.mem.make::<Page>(0);
         (new.path, new.document, new.parser) = (path, document, parser);
         new.title = Value::name(Name::EMPTY.0);
@@ -609,6 +610,9 @@ impl<'s> Pages<'s> {
     /// The parser goes on, with the script that wrote on the stack if one did.
     fn parse(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let parser = Self::parser(world);
+        if let Some(rest) = self.scout(world, work, parser) {
+            return Some(rest);
+        }
         let html = markup::html(&mut self.interpreter);
         let rest = html.parse(self.store, &mut world.mem, parser, work);
         for new in Parser::take_made(&mut world.mem, parser) {
@@ -636,6 +640,27 @@ impl<'s> Pages<'s> {
                 let given = operands([Value::int(Ready::Interactive as i32)]);
                 self.begin(world, Runs::Task, web(self.store).becomes, &given);
                 None
+            }
+        }
+    }
+
+    /// The parser that reads ahead goes first, and has what it finds asked for. None once it has read what there is.
+    fn scout(&mut self, world: &mut World, work: &mut Work, parser: Ref<Parser>) -> Option<Rest> {
+        let scout = Parser::scout(&world.mem, parser).some()?;
+        loop {
+            let html = markup::html(&mut self.interpreter);
+            let rest = html.parse(self.store, &mut world.mem, scout, work);
+            let made = Parser::take_made(&mut world.mem, scout);
+            scan::found(&mut self.interpreter, &mut world.mem, made);
+            match rest {
+                renderer_html::Rest::Script(_) => Parser::script_ran(&mut world.mem, scout),
+                renderer_html::Rest::Quantum => return Some(Rest::Quantum),
+                renderer_html::Rest::Full => return Some(Rest::Full),
+                renderer_html::Rest::Input => return None,
+                renderer_html::Rest::Done => {
+                    scan::end(&self.interpreter, &mut world.mem, parser);
+                    return None;
+                }
             }
         }
     }

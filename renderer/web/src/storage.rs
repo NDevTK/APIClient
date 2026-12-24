@@ -14,7 +14,7 @@ use crate::visit::{self, Happened};
 use crate::window;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
-use renderer_js::builtins::{Call, Names};
+use renderer_js::builtins::Names;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
