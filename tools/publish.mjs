@@ -16,8 +16,7 @@
  * It does not know which lane has reported. The publishable prefix ends at the oldest unreported commit, which
  * no artifact records, so an --expect that matches is allowed by the pair rule and the count alone. */
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { accessSync, constants } from "node:fs";
 import { join, resolve } from "node:path";
 
 const NET = /could not read from remote|connection (reset|timed out)|early eof|rpc failed|unexpected disconnect|failed to connect|temporary failure in name resolution|operation timed out/i;
@@ -209,19 +208,6 @@ if (prose.length) {
            "blocks it names; history belongs in the commit message.");
 }
 
-/* Every supported CSS property's row names code that applies it, read at the published revision with its own gate. */
-{
-  const at = mkdtempSync(join(tmpdir(), "publish-props-"));
-  const tar = join(at, "t.tar");
-  git(["archive", "-o", tar, sha, "engine/propconsumergate.mjs", "engine/host/browser/core"]);
-  const x = spawnSync("tar", ["-xf", tar, "-C", at], { stdio: "inherit" });
-  const pg = x.status === 0 ? spawnSync(process.execPath, [join(at, "engine/propconsumergate.mjs")], { stdio: "inherit" }) : x;
-  rmSync(at, { recursive: true });
-  if (pg.status !== 0)
-    die(1, `REFUSED by engine/propconsumergate.mjs (exit ${pg.status}) and NOTHING was pushed. Correct the rows it`,
-           "names in core/css/css_property_consumer.c, or the consumer's sources in the gate.");
-}
-
 /* Each push is its own spawn and carries nothing else. A retry is only for a network failure; a refusal is a
    verdict. */
 const moved = [];
@@ -259,8 +245,3 @@ say(`tree at ${sha.slice(0, 7)} holds ${files} file(s) -- the pointer check abov
     "there is a tree under it");
 if (bad) die(1, `${bad} destination(s) do not hold ${sha.slice(0, 7)}. The publication is INCOMPLETE.`);
 say(`published ${n} commit(s) to ${dests.length} ref(s), verified by content.`);
-
-/* The results site shows what main holds, so it is rebuilt here (.github/workflows/pages.yml) and not after each run. */
-const site = spawnSync("gh", ["api", "-X", "POST", "repos/{owner}/{repo}/actions/workflows/pages.yml/dispatches", "-f", "ref=main"],
-                       { encoding: "utf8" });
-say(site.status === 0 ? "the results site is being rebuilt." : `the results site was not rebuilt: ${(site.stderr || String(site.error)).trim()}`);

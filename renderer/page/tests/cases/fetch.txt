@@ -59,4 +59,11 @@ twice true false twice
 what is no JSON throws TypeError Failed to execute 'json' on 'Response': The data is not JSON serializable
 aborted before rejects AbortError signal is aborted without reason
 for mine
+{"method":"POST","url":"/echo","headers":{"content-type":"application/x-www-form-urlencoded;charset=UTF-8"},"body":"a=1&b=%C3%A9+x"}
+{"method":"PUT","url":"/echo","headers":{},"body":"bc"}
+application/x-www-form-urlencoded;charset=UTF-8 q=%26
+xy
+[object ArrayBuffer] 3 104,195,169 true
+read twice rejects TypeError Failed to execute 'arrayBuffer' on 'Response': body stream already read
+0
 fast,between,slow

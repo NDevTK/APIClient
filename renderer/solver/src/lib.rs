@@ -9,8 +9,11 @@ mod explorer;
 mod fact;
 mod network;
 mod plan;
+pub mod record;
+mod recorder;
 mod stand;
 mod trail;
+mod units;
 mod way;
 
 pub use attack::{Finding, Sink};

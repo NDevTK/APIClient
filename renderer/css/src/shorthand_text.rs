@@ -14,6 +14,8 @@ pub struct Longhands<'a> {
     pub values: &'a Values,
     pub shorthand: &'static Shorthand,
     pub items: Vec<&'a [Item]>,
+    /// They are computed values, of which Chrome 159 writes other parts than of specified ones.
+    pub computed: bool,
 }
 
 /// The parts that are there, with a space between.
@@ -114,6 +116,11 @@ impl Longhands<'_> {
             }
         };
         let texts = &texts[..size];
+        if self.computed
+            && let Some(text) = self.whole(texts, own)
+        {
+            return Some(text);
+        }
         match self.shorthand.fill {
             Fill::Sides if size == 4 => Some(sides(texts)),
             Fill::Sides => texts
@@ -133,7 +140,7 @@ impl Longhands<'_> {
             Fill::Layers | Fill::Transition | Fill::Ranges => self.layers(),
             Fill::Background => self.background(),
             Fill::Flex => Some(texts.join(" ")),
-            Fill::Font => self.font(texts, own),
+            Fill::Font => self.font(texts, own, false),
             Fill::Synthesis => {
                 let names = ["weight", "style", "small-caps"];
                 let named: Vec<&str> = (0..3)
@@ -147,9 +154,76 @@ impl Longhands<'_> {
         }
     }
 
+    /// The text of computed values where it says all of them, whatever the initial ones are.
+    fn whole(&self, texts: &[String], own: &[String]) -> Option<String> {
+        let all: Vec<&str> = texts.iter().map(String::as_str).collect();
+        Some(match self.shorthand.name {
+            "border" | "border-top" | "border-right" | "border-bottom" | "border-left"
+            | "border-block" | "border-inline" | "flex-flow" => spaced(&all),
+            "grid" => {
+                // The rows are first.
+                let mut all = all.clone();
+                let at = |name: &str| self.shorthand.longhands.iter().position(|n| *n == name);
+                if let (Some(rows), Some(columns)) = (at("grid-auto-rows"), at("grid-auto-columns"))
+                    && columns < rows
+                {
+                    all.swap(rows, columns);
+                }
+                all.join(" / ")
+            }
+            "offset" => {
+                let [position, path, distance, rotate, anchor] = &all[..] else {
+                    return None;
+                };
+                let position = if *position == "normal" { "" } else { position };
+                let text = spaced(&[position, path, distance, rotate]);
+                match *anchor {
+                    "auto" => text,
+                    anchor => format!("{text} / {anchor}"),
+                }
+            }
+            "border-image" | "-webkit-mask-box-image" | "-webkit-border-image" => {
+                let [source, slice, width, outset, repeat] = &all[..] else {
+                    return None;
+                };
+                if *source == "none" {
+                    return Some("none".into());
+                }
+                format!("{source} {slice} / {width} / {outset} {repeat}")
+            }
+            "font" => {
+                let place = |name: &str| self.shorthand.longhands.iter().position(|n| *n == name);
+                let weight = place("font-weight")?;
+                let mut texts = texts.to_vec();
+                let mut own = own.to_vec();
+                if texts[weight] == "400" {
+                    own[weight].clear();
+                }
+                let stretch = place("font-stretch")?;
+                // Only a share that has a keyword is written.
+                const SHARES: [(&str, &str); 9] = [
+                    ("50%", "ultra-condensed"),
+                    ("62.5%", "extra-condensed"),
+                    ("75%", "condensed"),
+                    ("87.5%", "semi-condensed"),
+                    ("100%", ""),
+                    ("112.5%", "semi-expanded"),
+                    ("125%", "expanded"),
+                    ("150%", "extra-expanded"),
+                    ("200%", "ultra-expanded"),
+                ];
+                let share = SHARES.iter().find(|(share, _)| *share == texts[stretch])?;
+                own[stretch] = share.1.into();
+                texts[stretch] = share.1.into();
+                return self.font(&texts, &own, true);
+            }
+            _ => return None,
+        })
+    }
+
     /// Of these all is written that the value named.
     fn greedy(&self, texts: &[String]) -> Option<String> {
-        if self.shorthand.name == "-webkit-mask-box-image" {
+        if self.shorthand.name == "-webkit-mask-box-image" && !self.computed {
             return None;
         }
         let named = |i: &usize| !is(self.items[*i], kw::INITIAL);
@@ -343,8 +417,10 @@ impl Longhands<'_> {
                     if !self.is_reset(place("timeline")?) {
                         return None;
                     }
-                    let parts: Vec<&str> = (0..8).map(at).collect();
-                    spaced(&parts)
+                    let part = |place| if self.computed { own(place) } else { at(place) };
+                    let parts: Vec<&str> = (0..8).map(part).collect();
+                    let text = spaced(&parts);
+                    if text.is_empty() { "none".into() } else { text }
                 }
                 "transition" => {
                     let parts = [
@@ -453,7 +529,31 @@ impl Longhands<'_> {
                 own("-mode"),
                 &color,
             ];
-            let text = spaced(&parts);
+            let text = if self.computed && self.shorthand.name == "background" {
+                let place = format!(
+                    "{} {} / {}",
+                    at("position-x"),
+                    at("position-y"),
+                    at("-size")
+                );
+                let color = if color.is_empty() && layer + 1 == count {
+                    self.text_of(self.items[of("background-color")?])
+                } else {
+                    color
+                };
+                let parts = [
+                    &color,
+                    at("-image"),
+                    at("-repeat"),
+                    at("-attachment"),
+                    &place,
+                    origin,
+                    clip,
+                ];
+                spaced(&parts)
+            } else {
+                spaced(&parts)
+            };
             layers.push(if text.is_empty() { "none".into() } else { text });
         }
         // A colour that is `initial` by itself is no part of the shorthand's.
@@ -464,7 +564,7 @@ impl Longhands<'_> {
     }
 
     /// css-fonts-4 §2.7.
-    fn font(&self, texts: &[String], own: &[String]) -> Option<String> {
+    fn font(&self, texts: &[String], own: &[String], is_known: bool) -> Option<String> {
         let place = |wanted: &str| {
             self.shorthand
                 .longhands
@@ -494,7 +594,7 @@ impl Longhands<'_> {
         }
         let is_keyword =
             matches!(self.items[stretch], [Item::Keyword(_)]) || own[stretch].is_empty();
-        if !is_keyword || !["", "small-caps"].contains(&own[caps].as_str()) {
+        if !is_keyword && !is_known || !["", "small-caps"].contains(&own[caps].as_str()) {
             return None;
         }
         let stretch = if texts[stretch] == "normal" {

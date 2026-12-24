@@ -73,7 +73,7 @@ impl Way {
         way.answers = self.answers.with(yes);
         way.given += u32::from(given);
         if let Some(mut fact) = fact {
-            fact.given = given;
+            (fact.given, fact.number) = (given, Some(self.questions));
             way.learn(fact);
         }
         way

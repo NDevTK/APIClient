@@ -22,6 +22,8 @@ struct Open {
 pub struct Requests {
     last: u32,
     open: HashMap<Request, Open>,
+    /// Which each request of a document's solver became, by its number there. They stay, since a later record may name one.
+    numbers: HashMap<(Document, u32), Request>,
 }
 
 impl Requests {
@@ -37,7 +39,13 @@ impl Requests {
             reply: Reply::default(),
         };
         self.open.insert(request, open);
+        self.numbers.insert((document, ask.number), request);
         Some(messages)
+    }
+
+    /// The zone's number of a request, or none for one that was never asked for.
+    pub fn number(&self, document: Document, number: u32) -> Option<Request> {
+        self.numbers.get(&(document, number)).copied()
     }
 
     /// Takes a message about a request. With its last one: whose it was, its number there, and what came of it.

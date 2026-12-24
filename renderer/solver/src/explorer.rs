@@ -9,6 +9,8 @@ use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Said, Step, said};
 use crate::network::{Given, Network, Then};
 use crate::plan::Plan;
+use crate::record::{Record, Sighting};
+use crate::recorder::Recorder;
 use crate::stand::{Replay, Stand};
 use crate::trail::Trail;
 use crate::way::{Mark, Read, Source, Way};
@@ -48,6 +50,8 @@ pub(crate) struct Aim {
     /// The texts that were tried for it.
     tried: Vec<(Name, Text)>,
     pub arm: Option<Box<Waiting>>,
+    /// Where it was asked first: the path, its other side, and the fact that tells them apart.
+    first: Option<Rc<(Way, Way, Fact)>>,
     mark: Mark,
     /// The path is to run this program instead of coming to a question.
     attack: Option<Attack>,
@@ -58,9 +62,7 @@ impl Seek {
     pub fn let_go(&mut self) {
         self.of.let_go();
         self.arm.let_go();
-        if let Some(arm) = &mut self.aim.arm {
-            arm.stand.let_go();
-        }
+        self.aim.let_go();
     }
 }
 
@@ -74,8 +76,19 @@ impl Aim {
             free: true,
             tried: Vec::new(),
             arm: None,
+            first: None,
             mark: Mark::default(),
             attack: Some(attack),
+        }
+    }
+
+    /// Lets the worlds go that are kept for it.
+    pub fn let_go(&mut self) {
+        if let Some(arm) = &mut self.arm {
+            arm.stand.let_go();
+        }
+        if let Some(first) = &self.first {
+            first.0.let_go();
         }
     }
 
@@ -175,6 +188,11 @@ pub struct Explorer<'s> {
     pub(crate) sites: Sites,
     assumed: u64,
     pub(crate) network: Network,
+    /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
+    pub records: Vec<Record>,
+    /// Other values that a record's sources held on a path that made it too.
+    pub sightings: Vec<Sighting>,
+    pub(crate) recorder: Recorder,
 }
 
 impl<'s> Explorer<'s> {
@@ -224,6 +242,9 @@ impl<'s> Explorer<'s> {
             sites: Sites::default(),
             assumed: 0,
             network: Network::default(),
+            records: Vec::new(),
+            sightings: Vec::new(),
+            recorder: Recorder::default(),
         }
     }
 
@@ -308,6 +329,11 @@ impl<'s> Explorer<'s> {
             Answer::None | Answer::Unproven => {}
         }
         match seek.otherwise.pop() {
+            // Behind a text that led astray there may be none, and another beside it.
+            None if !seek.aim.tried.len().is_multiple_of(2) && seek.aim.first.is_some() => {
+                let first = seek.aim.first.take().expect("just seen");
+                self.seek(&first.0, &first.1, Some(&first.2), seek.aim);
+            }
             None => self.give(&mut seek.aim),
             Some(plan) => {
                 let source = seek.of.source(plan.source);
@@ -459,7 +485,7 @@ impl<'s> Explorer<'s> {
                     let path = Pages::path(&self.world);
                     self.world.mem.edit(path).answer(answer);
                 }
-                Rest::Write { .. } | Rest::Fired(_) | Rest::Missed(_) => {}
+                Rest::Write { .. } | Rest::Goes { .. } | Rest::Fired(_) | Rest::Missed(_) => {}
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
                         break false;
@@ -604,6 +630,9 @@ impl<'s> Explorer<'s> {
                     self.read(&mut here, source, example);
                 }
                 Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
+                // Residual: no attack is sought through an address yet. The diff that does makes `member` its sink; until then a page
+                // whose link leads where its address says has no finding.
+                Rest::Goes { .. } => {}
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
                         self.assumes(&mut here);
@@ -748,6 +777,8 @@ impl<'s> Explorer<'s> {
             given: false,
             holds: Holds::ForEvery,
             steps: vec![Step::Of(source)],
+            number: None,
+            pattern: None,
         }))
     }
 
@@ -764,7 +795,7 @@ impl<'s> Explorer<'s> {
     }
 
     /// Takes over what the path assumed since it was last asked.
-    fn assumes(&mut self, here: &mut Here) {
+    pub(crate) fn assumes(&mut self, here: &mut Here) {
         let path = Pages::path(&self.world);
         here.way.assumed = self.world.mem.get(path).assumed;
         self.assumed |= here.way.assumed;
@@ -810,13 +841,15 @@ impl<'s> Explorer<'s> {
         let arm = here.way.with(!answer, likely, other.clone());
         if let Some(aim) = again {
             let known = aim.free || aim.tried.len() > 1;
-            self.seek(&here.way, &arm, other.as_ref(), aim);
+            self.seek_again((&here.way, &arm, other.as_ref()), aim);
             if known {
                 return false;
             }
         }
         if number >= here.from {
-            let aim = self.arm(&here.way, arm.clone(), !answer);
+            let mut aim = self.arm(&here.way, arm.clone(), !answer);
+            let first = other.clone();
+            aim.first = first.map(|last| Rc::new((here.way.clone(), arm.clone(), last)));
             self.seek(&here.way, &arm, other.as_ref(), aim);
         }
         here.way = here.way.with(answer, likely, mine);
@@ -847,8 +880,23 @@ impl<'s> Explorer<'s> {
             free: from.given() == 0,
             tried: Vec::new(),
             arm: Some(arm.into()),
+            first: None,
             mark,
             attack: None,
+        }
+    }
+
+    /// Seeks the next text for an aim whose last one led a path astray, by turns from there and from where it was asked first: the
+    /// text found may have moved what the question is about, as `?b=&` has no value left that could be an `&`.
+    fn seek_again(&mut self, here: (&Way, &Way, Option<&Fact>), aim: Aim) {
+        let (from, way, last) = here;
+        match aim
+            .first
+            .clone()
+            .filter(|_| aim.tried.len().is_multiple_of(2))
+        {
+            Some(first) => self.seek(&first.0, &first.1, Some(&first.2), aim),
+            None => self.seek(from, way, last, aim),
         }
     }
 
@@ -880,7 +928,10 @@ impl<'s> Explorer<'s> {
 }
 
 fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
-    let search = Search::new(Alphabet::any(), plan.questions(held, &arm.sources));
+    let search = Search::new(
+        Alphabet::any(),
+        plan.questions(held, &arm.sources, &aim.tried),
+    );
     match &aim.attack {
         Some(attack) => search.with_payload(attack.payload.clone()),
         None => search,

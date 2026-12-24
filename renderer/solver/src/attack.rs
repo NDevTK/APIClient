@@ -271,6 +271,8 @@ impl Explorer<'_> {
             given: true,
             holds: Holds::AtHand,
             steps: of.steps.clone(),
+            number: None,
+            pattern: None,
         };
         let payload = spelled(&payload, &of.steps);
         let aim = Aim::attack(Attack { payload, ..attack });
@@ -316,6 +318,7 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
 fn without_text(step: &Step) -> Step {
     match step {
         Step::Known(_) => Step::Known(Text::from("")),
+        Step::Made(_) => Step::Made(Text::from("")),
         step => step.clone(),
     }
 }

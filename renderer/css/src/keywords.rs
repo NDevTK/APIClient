@@ -38,8 +38,9 @@ keywords! {
     SELF_START "self-start", SELF_END "self-end", CENTER "center",
     WIDTH "width", HEIGHT "height", BLOCK "block", INLINE "inline", SELF_BLOCK "self-block", SELF_INLINE "self-inline",
     WEBKIT_IMAGE_SET "-webkit-image-set", IMAGE_SET "image-set", COLOR_MIX "color-mix", PALETTE_MIX "palette-mix",
+    LIGHT_DARK "light-dark", CONTRAST_COLOR "contrast-color",
     HWB "hwb", LAB "lab", LCH "lch", OKLAB "oklab", OKLCH "oklch", COLOR "color", SRGB "srgb", XYZ "xyz", XYZ_D65 "xyz-d65",
-    LINEAR "linear", CUBIC_BEZIER "cubic-bezier", SPAN_ALL "span-all",
+    INTERNAL_CENTER "-internal-center", LINEAR "linear", CUBIC_BEZIER "cubic-bezier", SPAN_ALL "span-all",
     // The channels of a colour.
     R "r", G "g", B "b", H "h", S "s", L "l", W "w", C "c", A "a", X "x", Y "y", Z "z", ALPHA "alpha",
 }

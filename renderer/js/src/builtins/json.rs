@@ -876,6 +876,10 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                     say(if v.is_finite() { &written } else { "null" });
                     false
                 }
+                Kind::Text(v) if text::has_parts(store, s.mem, v) => {
+                    piece = Some(need!(quoted(s, v, v)));
+                    false
+                }
                 Kind::Text(v) => {
                     quote(&text::units(store, s.mem, v), &mut units);
                     false
@@ -1048,12 +1052,7 @@ fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
         let plain = Question::Match(pattern::ready(store, UNESCAPED, ""), v, 0);
         match unknown::fixed(store, s.mem, plain) {
             None => return Err(Next::Ask(plain)),
-            Some(true) => {
-                let mark = text::of_str(s.mem, "\"");
-                let text = s.join(mark, v)?;
-                return s.join(text, mark).map(Some);
-            }
-            Some(false) => {}
+            Some(_) => return quoted(s, v, example).map(Some),
         }
     }
     let mut units: Vec<u16> = Vec::new();
@@ -1074,6 +1073,22 @@ fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
     }
     let text = text::of_units(s.mem, &units);
     Ok(Some(unknown::derived(s.mem, &[v], text)))
+}
+
+/// The quoted form of `v`, whose units are those of `text`: `v` itself between the quotes where none of them has to be escaped.
+fn quoted(s: &mut Step<'_, '_>, v: Value, text: Value) -> Result<Value, Next> {
+    let store = s.interpreter.store;
+    let mut units = Vec::new();
+    quote(&text::units(store, s.mem, text), &mut units);
+    let mark = text::of_str(s.mem, "\"");
+    let inside = if units.len() as u32 == text::len(store, s.mem, text) + 2 {
+        v
+    } else {
+        let escaped = text::of_units(s.mem, &units[1..units.len() - 1]);
+        unknown::derived(s.mem, &[v], escaped)
+    };
+    let text = s.join(mark, inside)?;
+    s.join(text, mark)
 }
 
 /// The primitive value of a Number, String, Boolean or BigInt object, or the value itself where it is no object.

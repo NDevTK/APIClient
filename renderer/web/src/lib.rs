@@ -19,6 +19,7 @@ pub mod element;
 pub mod encoding;
 pub mod event;
 pub mod exception;
+pub mod exchange;
 pub mod fetch;
 pub mod given;
 pub mod handler;
@@ -30,6 +31,7 @@ pub mod javascript;
 pub mod markup;
 pub mod media;
 pub mod member;
+pub mod mime;
 pub mod module;
 pub mod mouse;
 pub mod named;
@@ -83,6 +85,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<url_record::Address>(),
     Kind::of::<url::Of>(),
     Kind::of::<search_params::Params>(),
+    Kind::of::<exchange::Exchange>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
     Kind::of::<cookie::Cookies>(),
@@ -121,6 +124,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
     (Home::DOMException, &[exception::MEMBERS]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::DOMParser, &[markup::PARSES]),
     (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Element, &[
@@ -194,4 +198,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         ambient::VIEWS,
     ]),
     (Home::XMLDocument, &[]),
+    (Home::XMLHttpRequest, &[exchange::MEMBERS]),
+    (Home::XMLHttpRequestEventTarget, &[]),
+    (Home::XMLHttpRequestUpload, &[]),
 ];

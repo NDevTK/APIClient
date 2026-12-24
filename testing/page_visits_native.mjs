@@ -1,6 +1,6 @@
 // What a session of many pages costs: links between two sites, reloads and Back, thirty visits in one window. Each page
 // answers a press; once it is left it tells the server that it hides, and the process of the person's that ran it is over.
-// The engine processes and their memory stay level: a page come back to goes on with what its last visit left to solve.
+// The processes that run and solve pages, and their memory, stay level.
 //
 //   node testing/page_visits_native.mjs --host <apiclient-host> --engine <qjs.cwasm> [--visits <n>] [--log <file>]
 //
@@ -57,8 +57,8 @@ const until = async (met) => {
   for (const end = Date.now() + 60000; !met() && gone === null && Date.now() < end;) await pause(50);
   return met();
 };
-// The host's engine processes, and the resident memory of each in MiB: every process below it that runs as an engine and
-// has none below itself, since the sandbox's init (spawn.rs's REAPER_SWITCH) is started from the engine's own command.
+// The processes that run or solve a page, and the resident memory of each in MiB: every one below the host that runs as an engine
+// or a renderer and has none below itself, since the sandbox's init (spawn.rs's REAPER_SWITCH) is started from the engine's own command.
 const engines = () => {
   const below = new Set([host.pid]), found = new Map();
   const all = readdirSync('/proc').filter((n) => /^\d+$/.test(n)).map(Number).sort((a, b) => a - b);
@@ -70,7 +70,7 @@ const engines = () => {
       found.delete(parent);
       below.add(pid);
       const line = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0');
-      if (line.includes('--type=engine')) found.set(pid, Math.round(Number(/^VmRSS:\s*(\d+)/m.exec(status)?.[1] ?? 0) / 1024));
+      if (line.includes('--type=engine') || line[0].includes('apiclient-renderer-process')) found.set(pid, Math.round(Number(/^VmRSS:\s*(\d+)/m.exec(status)?.[1] ?? 0) / 1024));
     } catch (e) { if (!['ENOENT', 'ESRCH'].includes(e.code)) throw e; }
   }
   return [...found.values()];
@@ -101,20 +101,18 @@ server.close();
 if (args.log) writeFileSync(args.log, err);
 rmSync(dir, { recursive: true, force: true });
 const lost = err.split('\n').filter((l) => l.includes('@INSTANCEGONE') || l.includes('@E ')).map((l) => l.slice(0, 400));
-// The person's page, the solver of each of the two pages, and one that is written down as its page is come back to.
+// The person's page and the one they left, and the solvers of both, whose work a small page soon has done.
 const MOST = 4;
 // How large a solver is at one visit is how far it came by then, a few times the smallest, so the halves of the session are
 // compared and no visit by itself.
 const mean = (visits) => Math.round(visits.reduce((sum, v) => sum + v.largest, 0) / visits.length);
 const half = seen.length >> 1, [early, late] = [mean(seen.slice(0, half)), mean(seen.slice(half))];
-const again = [...err.matchAll(/^\[host\] @RESIDUE .*\n/gm)].length;
 const rows = [
   [`${VISITS} pages are shown, answer a press and end once left`, seen.length === VISITS && seen.every((v) => v.ok), `${seen.length}`],
   ['each page tells of its hiding once', count('hides') === seen.length && count('hidden') === seen.length,
    `${count('hides')} pagehide, ${count('hidden')} visibilitychange`],
-  [`at most ${MOST} engine processes at any visit`, seen.every((v) => v.engines <= MOST), `${seen.map((v) => v.engines).join(' ')}`],
+  [`at most ${MOST} processes at any visit`, seen.every((v) => v.engines <= MOST), `${seen.map((v) => v.engines).join(' ')}`],
   ['the largest is on average no more than a quarter larger in the later half of the visits', late <= early * 1.25, `${early}, then ${late} MiB`],
-  ['a page come back to goes on with its own frontier', again > 0, `${again} resumed`],
   ['the session ends with status 0 and loses no instance', code === '0' && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`],
 ];
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);

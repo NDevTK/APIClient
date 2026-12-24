@@ -426,7 +426,7 @@ pub fn answer(
         say(req, verb, "", "declined", token);
         return Ok(Asked::Now(decline(req, token)));
     };
-    let role = reg.role(at);
+    let role = Role::Person;
     // A rendezvous's marks answer to the role the zone stamps and to its record of the asking document.
     let contract = |provenance, driven, pinned| {
         let m = Marks {
@@ -493,44 +493,6 @@ pub fn answer(
         ),
     };
     let top_level = (!top_level_navigable).then(|| seated.top_level_site.clone());
-    // The attacker's page of a chain opens the next page: the person's own request for it is made again, so its record answers
-    // and nothing is sent. What the attack's request has otherwise is stated beside the act (`notAsked`).
-    let opened = role == Role::Solving
-        && reg.opens(at, d.url)
-        && top_level_navigable
-        && method == "GET"
-        && d.driven == Driven::Driven
-        // solver/concolic.h's REFERRER_ATTACKER_POLICY
-        && d.referrer_policy == ReferrerPolicy::UnsafeUrl;
-    if let Some(person) = opened
-        .then(|| zone.navigation(d.url).and_then(|n| n.person.clone()))
-        .flatten()
-    {
-        let id = zone.begin(
-            net,
-            FetchRequest {
-                provenance: d.provenance,
-                pinned: d.pinned,
-                driven: d.driven,
-                actor: Actor::Tool,
-                asker: role.into(),
-                asks_redirects: true,
-                keepalive: false,
-                not_before,
-                ..person
-            },
-            None,
-        );
-        return Ok(Asked::Fetching(
-            id,
-            Rendezvous {
-                req,
-                reach,
-                url: d.url.to_owned(),
-                kind: Kind::Document(d.document.to_owned()),
-            },
-        ));
-    }
     let id = zone.begin(
         net,
         FetchRequest {
@@ -925,10 +887,9 @@ mod tests {
         use crate::pay::observed_record;
         use crate::permissions_policy::{DeclaredPolicy, InheritedPolicy};
         use crate::registry::Navigable;
-        use apiclient_zone::egress_policy::Role;
         let u = Url::parse("https://a.test/", None).unwrap();
         let mut r = Registry::new();
-        let g = r.new_group(Role::Solving);
+        let g = r.new_group();
         let k = r.agent_cluster_key(g, &u, true);
         let at = InstanceId(1);
         r.add_instance(at, g, k, crate::fetch::origin_of_url(&u));

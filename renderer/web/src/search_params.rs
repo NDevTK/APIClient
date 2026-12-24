@@ -520,6 +520,29 @@ pub fn ready(store: &Store, mem: &Mem, params: Ref<Object>) -> Option<(Machine, 
     (!is_ready).then(|| (web(store).divide, Value::object(params)))
 }
 
+/// The list as `write` takes it.
+pub fn row(mem: &mut Mem, params: Ref<Object>) -> Value {
+    let list = mem.get(of(mem, params)).list;
+    Row::value(Row::of(mem, list))
+}
+
+/// What `write` makes of a URLSearchParams whose texts are all known.
+pub fn known(store: &Store, mem: &mut Mem, r: Ref<Object>) -> Option<Value> {
+    let is_one = platform::implements(store, mem, r, Home::URLSearchParams);
+    let r = is_one.then(|| of(mem, r))?;
+    let (list, whole) = (mem.get(r).list, mem.get(r).whole);
+    let mut out = String::new();
+    let mut texts = Vec::new();
+    for i in 0..list.len() {
+        let v = list.get(mem, i).expect("inside the list");
+        texts.push(is_known(mem, v).then(|| string(store, mem, v))?);
+    }
+    texts
+        .chunks(2)
+        .for_each(|pair| form::write(&pair[0], &pair[1], &mut out));
+    (whole == Value::HOLE).then(|| text::of_str(mem, &out))
+}
+
 pub fn pair_at(mem: &Mem, params: Ref<Object>, i: u32) -> Option<[Value; 2]> {
     pair(mem, mem.get(of(mem, params)).list, i)
 }

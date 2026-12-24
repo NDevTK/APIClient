@@ -6,6 +6,7 @@
 //   node renderer/idl/idl.mjs --check            # compares, and writes nothing
 //   node renderer/idl/idl.mjs --ask <chrome>     # writes lacks.txt, and names what Chrome has beside the files
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname } from "node:path";
@@ -113,6 +114,9 @@ const INTERFACES = `
   WheelEvent
   Window
   XMLDocument
+  XMLHttpRequest
+  XMLHttpRequestEventTarget
+  XMLHttpRequestUpload
   XMLSerializer
   XPathEvaluator
   XPathExpression
@@ -224,13 +228,23 @@ const INTEGERS = { byte: [8, true], octet: [8, false], short: [16, true], "unsig
   "unsigned long": [32, false], "long long": [64, true], "unsigned long long": [64, false] };
 const BUFFERS = /^(ArrayBuffer|SharedArrayBuffer|DataView|(Int|Uint|Float|BigInt|BigUint)\d+(Clamped)?Array)$/;
 const dictionaries = new Map();
-// Every type once, by how it is written: what a member takes names its number, which a conversion that rests can keep.
+// Every type once, by how it is written, with a name that its own parts say: so one more is one more line of the table and changes
+// no other. What a member takes is the type's place in the table, which a conversion that rests can keep.
 const types = new Map();
+const large = text => text[0].toUpperCase() + text.slice(1);
 const typeNumber = (of, attributes) => {
-  const written = typeOf(of, attributes);
-  if (!types.has(written)) types.set(written, types.size);
-  return types.get(written);
+  const { written, name } = typeOf(of, attributes);
+  return numbered(written, name);
 };
+function numbered(written, name) {
+  if (name.length > 80) name = `${name.slice(0, 60)}${createHash("sha256").update(name).digest("hex").slice(0, 8)}`;
+  const known = types.get(written);
+  if (known && known !== name) throw new Error(`${written} has the names ${known} and ${name}`);
+  if (!known && [...types.values()].includes(name)) throw new Error(`two types have the name ${name}`);
+  types.set(written, name);
+  return `T::${name} as _`;
+}
+const nameOf = number => number.slice(3, -5);
 
 const orNull = (of, nullable) => ({ extAttrs: of.extAttrs, idlType: of.idlType, generic: of.generic, union: of.union, nullable });
 
@@ -244,55 +258,61 @@ function flattened(of) {
   });
 }
 
-// The type as Rust writes it, with the numbers of those inside it. Extended attributes may stand at the type or at what has it.
+// The type as Rust writes it, with the places of those inside it, and its name. Extended attributes may stand at the type or at what
+// has it.
 function typeOf(of, attributes = []) {
   attributes = [...attributes, ...of.extAttrs];
-  if (of.nullable) return `Nullable(${typeNumber(orNull(of, false), attributes)})`;
+  if (of.nullable) {
+    const inner = typeNumber(orNull(of, false), attributes);
+    return { written: `Nullable(${inner})`, name: `${nameOf(inner)}OrNull` };
+  }
   if (of.union) {
     const members = flattened(of);
-    const union = `Union(${list("u16", members.map(type => typeNumber(orNull(type, false))))})`;
+    const numbers = members.map(type => typeNumber(orNull(type, false)));
+    const union = { written: `Union(${list("u16", numbers)})`, name: numbers.map(nameOf).join("Or") };
     if (!members.some(type => type.nullable)) return union;
-    if (!types.has(union)) types.set(union, types.size);
-    return `Nullable(${types.get(union)})`;
+    const inner = numbered(union.written, union.name);
+    return { written: `Nullable(${inner})`, name: `${nameOf(inner)}OrNull` };
   }
   const has = name => attributes.some(attribute => attribute.name === name);
   if (of.generic) {
     const inner = of.idlType.map(type => typeNumber(type));
     const names = { sequence: "Sequence", async_sequence: "AsyncSequence", FrozenArray: "Frozen", ObservableArray: "Observable", Promise: "Promise", record: "Record" };
     if (!names[of.generic]) throw new Error(`the type ${of.generic}`);
-    return `${names[of.generic]}(${inner.join(", ")})`;
+    return { written: `${names[of.generic]}(${inner.join(", ")})`, name: `${names[of.generic]}Of${inner.map(nameOf).join("To")}` };
   }
   const name = of.idlType;
+  const is = (written, name = written) => ({ written, name });
   if (INTEGERS[name]) {
     const how = has("EnforceRange") ? "Enforced" : has("Clamp") ? "Clamped" : "Wrapped";
-    return `Integer(${INTEGERS[name].join(", ")}, ${how})`;
+    const said = name.split(" ").map(large).join("");
+    return is(`Integer(${INTEGERS[name].join(", ")}, ${how})`, how === "Wrapped" ? said : how + said);
   }
   switch (name) {
-    case "any": return "Any";
-    case "undefined": return "Undefined";
-    case "boolean": return "Boolean";
-    case "object": return "Object";
-    case "symbol": return "Symbol";
-    case "bigint": return "BigInt";
-    case "double": case "float": return `Double(${name === "float"}, false)`;
-    case "unrestricted double": case "unrestricted float": return `Double(${name.endsWith("float")}, true)`;
-    case "DOMString": case "CSSOMString": return has("LegacyNullToEmptyString") ? "Text(NullIsEmpty)" : "Text(Plain)";
-    case "USVString": return "Text(Scalar)";
-    case "ByteString": return "Text(Bytes)";
-    case "WindowProxy": return "Window";
+    case "any": case "undefined": case "boolean": case "object": case "symbol": return is(large(name));
+    case "bigint": return is("BigInt");
+    case "double": case "float": return is(`Double(${name === "float"}, false)`, large(name));
+    case "unrestricted double": case "unrestricted float": return is(`Double(${name.endsWith("float")}, true)`, name.split(" ").map(large).join(""));
+    case "DOMString": case "CSSOMString": return has("LegacyNullToEmptyString") ? is("Text(NullIsEmpty)", "NullIsEmptyString") : is("Text(Plain)", "DOMString");
+    case "USVString": return is("Text(Scalar)", name);
+    case "ByteString": return is("Text(Bytes)", name);
+    case "WindowProxy": return is("Window", name);
   }
-  if (BUFFERS.test(name)) return `Buffer(${quote(name)})`;
-  if (isHome(name)) return `Is(Home::${name})`;
+  if (BUFFERS.test(name)) return is(`Buffer(${quote(name)})`, name);
+  if (isHome(name)) return is(`Is(Home::${name})`, name);
   const found = all.find(node => node.name === name && !node.partial);
   if (!found) throw new Error(`no file declares the type ${name}`);
   const { type, node } = found;
   switch (type) {
     case "typedef": return typeOf(node.idlType, attributes);
-    case "enum": return `Enumeration(${quote(name)}, ${list("&str", node.values.map(value => quote(value.value)))})`;
-    case "callback": return attribute(node, "LegacyTreatNonObjectAsNull") ? "Handler" : "Callback";
-    case "callback interface": return `CallbackInterface(${quote(node.members.find(member => member.type === "operation").name)})`;
-    case "interface": return `Unbuilt(${quote(name)})`;
-    case "dictionary": return `Fields(&${dictionaryOf(node)})`;
+    case "enum": return is(`Enumeration(${quote(name)}, ${list("&str", node.values.map(value => quote(value.value)))})`, name);
+    case "callback": return attribute(node, "LegacyTreatNonObjectAsNull") ? is("Handler") : is("Callback");
+    case "callback interface": {
+      const run = node.members.find(member => member.type === "operation").name;
+      return is(`CallbackInterface(${quote(run)})`, `Calls${large(run)}`);
+    }
+    case "interface": return is(`Unbuilt(${quote(name)})`, name);
+    case "dictionary": return is(`Fields(&${dictionaryOf(node)})`, name);
   }
   throw new Error(`the type ${name} is a ${type}`);
 }
@@ -470,11 +490,13 @@ if (asked >= 0) {
     if (more.length && home.name !== "Window") console.log(`${home.name} has beside the files: ${[...new Set(more)].join(" ")}`);
   });
   const version = execFileSync(process.argv[asked + 1], ["--version"], { encoding: "utf8" }).trim();
-  writeFileSync(here("lacks.txt"), `# What ${version} lacks of the Web IDL files: written by idl.mjs --ask.\n${missing.join("\n")}\n`);
+  writeFileSync(here("lacks.txt"), `# What ${version} lacks of the Web IDL files: written by idl.mjs --ask.\n${missing.sort().join("\n")}\n`);
   console.log(`Chrome lacks ${missing.length} interfaces and members`);
   process.exit(0);
 }
 
+const byName = ([a], [b]) => (a < b ? -1 : 1);
+const sorted = [...types].sort(([, a], [, b]) => (a < b ? -1 : 1));
 const written = `//! Written by idl.mjs from the Web IDL files of @webref/idl ${JSON.parse(readFileSync(new URL("../../package.json", import.meta.url))).devDependencies["@webref/idl"]}: not to be changed by hand.
 
 #[rustfmt::skip]
@@ -484,7 +506,7 @@ pub enum Home {
 ${homes.map(home => `    ${home.name},\n`).join("")}}
 
 #[rustfmt::skip]
-pub const HOMES: [Home; ${homes.length}] = [
+pub const HOMES: &[Home] = &[
 ${homes.map(home => `    Home::${home.name},\n`).join("")}];
 
 #[rustfmt::skip]
@@ -492,14 +514,20 @@ mod rows {
 use super::Home;
 use crate::{*, Given::*, Set::*, TextKind::*, Integers::*, Type::*, What::*};
 
-${[...dictionaries.values()].join("")}
-pub static TYPES: [Type; ${types.size}] = [
-${[...types.keys()].map(type => `    ${type},\n`).join("")}];
+/// The names of the types, in the order of \`TYPES\`.
+#[allow(clippy::upper_case_acronyms)]
+#[repr(u16)]
+pub enum T {
+${sorted.map(([, name]) => `    ${name},\n`).join("")}}
 
-pub static INTERFACES: [Interface; ${homes.length}] = [
+pub static TYPES: &[Type] = &[
+${sorted.map(([type]) => `    ${type},\n`).join("")}];
+
+${[...dictionaries].sort(byName).map(([, text]) => text).join("")}
+pub static INTERFACES: &[Interface] = &[
 ${rows.join(",\n")}];
 }
-pub use rows::{INTERFACES, TYPES};
+pub use rows::{INTERFACES, T, TYPES};
 `;
 if (process.argv.includes("--check")) {
   const same = existsSync(FILE) && readFileSync(FILE, "utf8") === written;

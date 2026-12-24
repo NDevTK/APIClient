@@ -1,0 +1,54 @@
+# The host's tests on Linux. host-matrix.yml covers its three systems, by hand. It runs for a landing that touches host/ or a
+# crate that the host builds with. Started by hand:
+#   gh api repos/<owner>/<repo>/actions/workflows/host.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
+name: host
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or full SHA)"
+        required: true
+        default: main
+
+run-name: "host ${{ inputs.ref }}"
+
+# One at a time: a newer revision takes the place of the one that waits.
+concurrency:
+  group: host
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      # What the host compiles of others' code, wasmtime above all. An entry is written once for a lock file.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            host/target
+          key: host-tests-${{ hashFiles('rust-toolchain.toml', 'host/Cargo.lock') }}
+          restore-keys: host-tests-
+      # As testing/ci/host_matrix.sh: a runner that restricts user namespaces gets the profile an install would carry.
+      - name: AppArmor profile
+        run: |
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/host/target/host-dev/**"
+      - name: Tests
+        run: |
+          export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
+          cd host && cargo fmt --check && cargo test --locked --profile host-dev --workspace --no-fail-fast
+      # The host's own crates are compiled anew each time, so the cache is not kept waiting for them.
+      - name: Leave the host's own crates out of the cache
+        if: always()
+        run: cd host && cargo clean --profile host-dev $(cargo metadata --no-deps --format-version 1 | jq -r '.packages[].name | "-p " + .')

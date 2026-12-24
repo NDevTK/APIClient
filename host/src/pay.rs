@@ -17,15 +17,12 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::pending::{Content, PendingLine, forbidden_request_header};
 use apiclient_zone::request_referrer::ReferrerPolicy;
-use apiclient_zone::state_chain::Proposal;
 use fetch_metadata::Mode;
 
 use crate::fetch::{
     DocumentRecord, FetchId, FetchRequest, Outcome, UNASKED_REDIRECT, ZoneFetch, isomorphic,
 };
 use crate::navigation_controller::Source;
-use crate::poc_page::ATTACKER_SITE;
-use crate::random_key::PageSecret;
 use crate::registry::{InstanceId, Registry};
 use crate::requests::Owed;
 
@@ -72,18 +69,10 @@ pub struct SeedDocument {
     pub referrer: Option<String>,
     /// The session history entry it stands at, as the person's traversable has it.
     pub history: Option<String>,
-    /// It was asked for as an attack opens its address (`outside_request`).
-    pub outside: bool,
-    /// The run of a chain across pages it is loaded for (apiclient_zone::state_chain).
-    pub chain: Option<Proposal>,
-    /// What every random value of the page is drawn from, one for each load.
-    pub secret: PageSecret,
 }
 
-/// The root document's name, `d1`, the first of the session's document names: the solving instance's.
-pub const ROOT_NAME: &str = "d1";
-/// The person's own instance's root document's name. Every document name derives from its creator's
-/// (document_name.rs's name_parent), so the person's world and its re-execution never share a name.
+/// The name of the document at the root of the person's page. Every document name derives from its creator's
+/// (document_name.rs's name_parent).
 pub const PERSON_ROOT_NAME: &str = "p1";
 
 /// The navigation to the address a person typed, reloaded or traversed to, under `cache_mode` (a reload's): a GET
@@ -123,51 +112,6 @@ pub fn seed_request(seed: &str, cache_mode: CacheMode, source: Source) -> FetchR
     }
 }
 
-/// The attacker's page, as the client of the requests it makes.
-const ATTACKER_PAGE: &str = "attacker page";
-
-/// The request the attacker's page makes for `address`, opening it (`document`) or framing it (`iframe`), without a
-/// referrer: cross-site, so no `SameSite=Strict` cookie goes with it. The tool's act.
-pub fn outside_request(address: &str, destination: &str) -> FetchRequest {
-    let page = Url::parse(&format!("https://{ATTACKER_SITE}/"), None)
-        .expect("the attacker's page is a URL");
-    FetchRequest {
-        destination: destination.to_owned(),
-        client: Some(DocumentRecord {
-            name: ATTACKER_PAGE.to_owned(),
-            url: page.to_string(),
-            origin: crate::fetch::origin_of_url(&page),
-            record: DocRecord {
-                reach: Reach::Observed,
-                driven: false,
-                pinned: false,
-            },
-        }),
-        provenance: Reach::Derived,
-        driven: Driven::Driven,
-        asker: Role::Solving.into(),
-        ..seed_request(address, CacheMode::Default, Source::default())
-    }
-}
-
-/// Whether `r` is the attacker's page's own (`outside_request`).
-pub fn from_outside(r: &FetchRequest) -> bool {
-    r.client.as_ref().is_some_and(|c| c.name == ATTACKER_PAGE)
-}
-
-/// What the server showed of how it tells a load from an attack's own open, as solver/attack.h's attack_set_seen takes it:
-/// one `name<TAB>sent<TAB>opened<TAB>framed` line for each header, a field not sent empty.
-pub fn seen_text(outside: &[crate::fetch::OutsideHeader]) -> String {
-    let field = |v: &Option<String>| v.as_deref().unwrap_or_default().replace(['\t', '\n'], " ");
-    outside
-        .iter()
-        .map(|h| {
-            let (sent, opened, framed) = (field(&h.sent), field(&h.opened), field(&h.framed));
-            format!("{}\t{sent}\t{opened}\t{framed}\n", h.name)
-        })
-        .collect()
-}
-
 /// The seed's document, from the outcome of its navigation (`seed_request`), which a document `led` to or the person
 /// alone; Err says why there is none.
 pub fn seed_document(seed: &str, led: bool, outcome: Outcome) -> Result<SeedDocument, String> {
@@ -176,7 +120,7 @@ pub fn seed_document(seed: &str, led: bool, outcome: Outcome) -> Result<SeedDocu
         driven: false,
         pinned: false,
     };
-    let mut doc = loaded_document(seed, ROOT_NAME, observed, outcome)?;
+    let mut doc = loaded_document(seed, PERSON_ROOT_NAME, observed, outcome)?;
     if !led {
         doc.referrer = None;
     }
@@ -226,9 +170,6 @@ pub fn loaded_document(
         referrer: Some(r.referrer),
         history: None,
         record: doc_record,
-        outside: false,
-        chain: None,
-        secret: PageSecret::draw(),
     })
 }
 
@@ -340,7 +281,7 @@ pub fn pay_line(
     };
     // The line's marks fold over its askers (engine.c's engine_pending_fetches), so they answer to the zone's
     // records of every one of them and to the role the zone stamps on the instance.
-    let role = reg.role(at);
+    let role = Role::Person;
     let records: Vec<DocRecord> = doc.iter().map(|s| s.record.record).collect();
     let marks = Marks {
         provenance: p.provenance,

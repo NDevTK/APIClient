@@ -160,6 +160,26 @@ impl Digits {
     }
 }
 
+/// A number of a colour or of a path as Chrome 159 writes it: as ECMAScript's toPrecision(6) does, without zeros at the end of a plain one.
+pub fn write_as_script(value: f64, to: &mut String) {
+    let power = if value == 0.0 {
+        0.0
+    } else {
+        value.abs().log10().floor()
+    };
+    if (-4.0..6.0).contains(&power) {
+        return write(value, to);
+    }
+    let text = format!("{value:.5e}");
+    if !(-6.0..6.0).contains(&power) {
+        let text = text.replace('e', if power > 0.0 { "e+" } else { "e" });
+        return to.push_str(&text);
+    }
+    let decimals = (5.0 - power) as usize;
+    let text = format!("{value:.decimals$}");
+    to.push_str(text.trim_end_matches('0'));
+}
+
 /// cssom-1 §6.7.2 Serializing CSS Values has "at most six decimals"; Chrome 159 writes six significant digits, with a power of ten
 /// where C's `%g` does.
 pub fn write(value: f64, to: &mut String) {

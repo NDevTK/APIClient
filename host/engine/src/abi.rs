@@ -52,21 +52,11 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_host_answer_remote", "i32(i32,i64,i64,i64,i64)"),
     ("qjs_host_answers_exhausted", "(i32)"),
     ("qjs_result", "i64()"),
-    ("qjs_surface", "i64()"),
-    ("qjs_novelty_learn", "(i64)"),
-    ("qjs_novelty_take", "i64()"),
-    ("qjs_record_take", "i64()"),
-    ("qjs_level1_account", "i64()"),
     ("qjs_result_next", "i64()"),
-    ("qjs_park_next", "i64()"),
-    ("qjs_park_blob", "i64(i32)"),
-    ("qjs_park_blob_bytes", "i32()"),
-    ("qjs_park_blob_put", "(i64,i32)"),
     ("qjs_set_platform_room", "()"),
     ("qjs_set_spill_store", "()"),
     ("qjs_teardown", "()"),
     ("qjs_request_park", "()"),
-    ("qjs_park_room", "(i64)"),
     ("qjs_paint", "i64()"),
     ("qjs_paint_document", "i64(i64)"),
     ("qjs_paint_serial", "i64(i64)"),
@@ -83,7 +73,6 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_paint_height", "i32()"),
     ("qjs_paint_world", "i64()"),
     ("qjs_paint_forced", "i64()"),
-    ("qjs_request_paint_every_world", "()"),
     ("qjs_set_observed_world", "()"),
     ("qjs_set_presented", "()"),
     ("qjs_pace_clock", "()"),
@@ -101,20 +90,14 @@ pub const EXPORTS: &[(&str, &str)] = &[
     ("qjs_person_command", "(i64)"),
     ("qjs_watch_proof", "(i64)"),
     ("qjs_seat_history_entry", "(i64)"),
-    ("qjs_set_seen", "(i64)"),
-    ("qjs_set_readers", "(i64)"),
     ("qjs_adopt_environment", "i64(i64)"),
     ("qjs_person_resize", "i64(i64)"),
     ("qjs_person_key", "(i32,i64,i64,i64,i32,i32,i32,i32)"),
     ("qjs_person_leave", "(i32)"),
     ("qjs_apply_view_state", "(i64)"),
     ("qjs_person_hit_intent", "i64()"),
-    ("qjs_set_replays_person", "()"),
-    ("qjs_person_act", "i64(i64)"),
     ("qjs_person_navigate", "()"),
     ("qjs_person_quit", "()"),
-    ("qjs_person_ended", "()"),
-    ("qjs_person_display", "i64(i64)"),
 ];
 
 pub struct ExportTable {
@@ -580,59 +563,6 @@ impl EngineInstance {
         self.string_entry("qjs_result_next")
     }
 
-    /// main.c's qjs_park_next: the park document's next page, empty after the last, read from the disk tier.
-    pub fn qjs_park_next(&mut self) -> Vec<u8> {
-        self.string_entry("qjs_park_next")
-    }
-
-    /// main.c's qjs_park_blob: the bytes of the park document's blob `i`, read from the disk tier.
-    pub fn qjs_park_blob(&mut self, i: u32) -> Vec<u8> {
-        let mut r = [Val::I64(0)];
-        self.call("qjs_park_blob", &[Val::I32(i as i32)], &mut r);
-        let at = guest_address(&r[0]);
-        let n = u64::from(self.u32_entry("qjs_park_blob_bytes"));
-        self.bytes_at(at, n)
-    }
-
-    /// main.c's qjs_park_blob_put: a blob of the residue qjs_begin takes, copied within the call.
-    pub fn qjs_park_blob_put(&mut self, bytes: &[u8]) {
-        let len = u32::try_from(bytes.len())
-            .expect("a park blob is shorter than qjs_park_blob_put's length parameter names");
-        let a = [
-            Val::I64(to_guest_i64(self.place(bytes))),
-            Val::I32(len as i32),
-        ];
-        self.call("qjs_park_blob_put", &a, &mut []);
-        self.release_args(&a[..1]);
-    }
-
-    /// main.c's qjs_surface: the result document's surface rows, its first page; qjs_result_next pages it.
-    pub fn qjs_surface(&mut self) -> Vec<u8> {
-        self.string_entry("qjs_surface")
-    }
-
-    /// main.c's qjs_novelty_take: a page of the identities filed since the last take, empty after the last.
-    pub fn qjs_novelty_take(&mut self) -> Vec<u8> {
-        self.string_entry("qjs_novelty_take")
-    }
-
-    /// main.c's qjs_record_take: a page of the surface rows changed since the last take, empty after the last.
-    pub fn qjs_record_take(&mut self) -> Vec<u8> {
-        self.string_entry("qjs_record_take")
-    }
-
-    /// main.c's qjs_level1_account: the instance's Level 1 account record.
-    pub fn qjs_level1_account(&mut self) -> Vec<u8> {
-        self.string_entry("qjs_level1_account")
-    }
-
-    /// qjs_novelty_learn: one set text of the product's known identities for this instance's partition.
-    pub fn qjs_novelty_learn(&mut self, text: &[u8]) {
-        let a = [self.str_arg(text)];
-        self.call("qjs_novelty_learn", &a, &mut []);
-        self.release_args(&a);
-    }
-
     /// main.c's qjs_set_platform_room: the host measures the platform's room (rl_platform_room_js).
     pub fn qjs_set_platform_room(&mut self) {
         self.call("qjs_set_platform_room", &[], &mut []);
@@ -649,17 +579,8 @@ impl EngineInstance {
         self.call("qjs_request_park", &[], &mut []);
     }
 
-    /// main.c's qjs_park_room: how many bytes of this instance's park the store can keep.
-    pub fn qjs_park_room(&mut self, bytes: u64) {
-        self.call("qjs_park_room", &[Val::I64(to_guest_i64(bytes))], &mut []);
-    }
-
     pub fn qjs_teardown(&mut self) {
         self.call("qjs_teardown", &[], &mut []);
-    }
-
-    pub fn qjs_request_paint_every_world(&mut self) {
-        self.call("qjs_request_paint_every_world", &[], &mut []);
     }
 
     pub fn qjs_set_observed_world(&mut self) {
@@ -795,20 +716,6 @@ impl EngineInstance {
         self.release_args(&a);
     }
 
-    /// qjs_set_readers: the pages that use what the root document stores.
-    pub fn qjs_set_readers(&mut self, lines: &[u8]) {
-        let a = [self.str_arg(lines)];
-        self.call("qjs_set_readers", &a, &mut []);
-        self.release_args(&a);
-    }
-
-    /// qjs_set_seen: how the server was `seen` to tell the root document's load from an attack's open of it.
-    pub fn qjs_set_seen(&mut self, seen: &[u8]) {
-        let a = [self.str_arg(seen)];
-        self.call("qjs_set_seen", &a, &mut []);
-        self.release_args(&a);
-    }
-
     /// qjs_person_navigate: the person began a navigation of the presented traversable from the browser UI.
     pub fn qjs_person_navigate(&mut self) {
         self.call("qjs_person_navigate", &[], &mut []);
@@ -847,37 +754,6 @@ impl EngineInstance {
         let a = [self.str_arg(lines)];
         let mut r = [Val::I64(0)];
         self.call("qjs_person_resize", &a, &mut r);
-        let text = self.string(guest_address(&r[0]));
-        self.release_args(&a);
-        text
-    }
-
-    /// qjs_set_replays_person: this solving instance re-executes the person's presented world.
-    pub fn qjs_set_replays_person(&mut self) {
-        self.call("qjs_set_replays_person", &[], &mut []);
-    }
-
-    /// qjs_person_act: the person's act that world stated, relayed; answers the record's refusal, empty when taken.
-    pub fn qjs_person_act(&mut self, record: &[u8]) -> Vec<u8> {
-        let a = [self.str_arg(record)];
-        let mut r = [Val::I64(0)];
-        self.call("qjs_person_act", &a, &mut r);
-        let text = self.string(guest_address(&r[0]));
-        self.release_args(&a);
-        text
-    }
-
-    /// qjs_person_ended: the person's world this instance re-executes ended.
-    pub fn qjs_person_ended(&mut self) {
-        self.call("qjs_person_ended", &[], &mut []);
-    }
-
-    /// qjs_person_display: the display's next reading the person's window stated, adopted by the instance
-    /// re-executing that world; answers the record's refusal, empty when adopted.
-    pub fn qjs_person_display(&mut self, lines: &[u8]) -> Vec<u8> {
-        let a = [self.str_arg(lines)];
-        let mut r = [Val::I64(0)];
-        self.call("qjs_person_display", &a, &mut r);
         let text = self.string(guest_address(&r[0]));
         self.release_args(&a);
         text

@@ -513,6 +513,19 @@ fn a_value_inside_json_is_solved() {
 }
 
 /// `object[key]` with a key from outside, as a page looks up a route: each of the object's keys is a text to seek.
+/// A value that would end the piece it stands in where it is written as itself, so that only its escape leads there: the first text
+/// that has an `&` in the place has no value any more.
+#[test]
+fn a_text_that_moves_its_own_place_is_not_the_last() {
+    let source = "var h = unknown('h', '?b=1'), m = /[?&]b=([^&]*)/.exec(h);
+        if (m && decodeURIComponent(m[1]) === '&') print('found');";
+    let (free, _, _) = solve(source);
+    assert!(
+        free.contains(&("?b=%26".into(), "found".into())),
+        "{free:?}"
+    );
+}
+
 #[test]
 fn a_key_from_outside_is_solved() {
     let source = "var h = unknown('h', ''), routes = { home: () => 'home', edit: () => 'edit', 'a-b': () => 'both' };

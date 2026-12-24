@@ -35,12 +35,15 @@ pub struct Profile {
 
 impl Profile {
     /// The profile `Default` of the user data directory `user_data_dir`, made if it does not exist. No other user of the
-    /// machine enters it: its stores hold what the person's pages did and the random keys their paths drew from.
+    /// machine enters it: its stores hold what the person decided about their pages.
     pub fn open(user_data_dir: &Path) -> Profile {
         let dir = user_data_dir.join("Default");
         std::fs::create_dir_all(&dir)
             .and_then(|()| owner_only(&dir))
             .unwrap_or_else(|e| panic!("the profile {} cannot be made: {e}", dir.display()));
+        // What a build that solved in the C engine kept of the person's pages, which nothing reads any more.
+        let _ = std::fs::remove_dir_all(dir.join("Park Documents"));
+        let _ = std::fs::remove_file(dir.join("Park Documents Lock"));
         Profile { dir }
     }
 
@@ -62,15 +65,5 @@ impl Profile {
     /// What is in the machine's font files, as they were last read (apiclient_fonts).
     pub fn font_list(&self) -> PathBuf {
         self.dir.join("Font List")
-    }
-
-    /// The lock on the park store (process_singleton.rs's StoreLock), beside it, since every file in it is an entry.
-    pub fn park_store_lock(&self) -> PathBuf {
-        self.dir.join("Park Documents Lock")
-    }
-
-    /// The solving root documents' park documents (park_store.rs).
-    pub fn park_store(&self) -> PathBuf {
-        self.dir.join("Park Documents")
     }
 }

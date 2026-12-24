@@ -20,6 +20,8 @@ struct Open {
 enum Between {
     /// White space, and what the items say.
     Items,
+    /// The same, in a colour, whose numbers have more digits.
+    Color,
     /// The arguments of a mathematical function.
     Commas,
     /// Those of `anchor()` and `anchor-size()`: a name and a side stand beside each other.
@@ -35,6 +37,7 @@ struct Writer<'a> {
     values: &'a Values,
     items: &'a [Item],
     to: Vec<u16>,
+    in_color: bool,
 }
 
 /// The value as the CSSOM writes it. Its items name what stands in `values`.
@@ -44,6 +47,7 @@ pub fn write(store: &Store, values: &Values, items: &[Item]) -> Vec<u16> {
         values,
         items,
         to: Vec::new(),
+        in_color: false,
     };
     writer.write();
     writer.to
@@ -91,8 +95,12 @@ impl Writer<'_> {
             if !first {
                 negative = between == Between::Sum && self.is_negative(at);
                 let text = match between {
-                    Between::Items if matches!(item, Item::Comma | Item::Slash) => "",
-                    Between::Items => " ",
+                    Between::Items | Between::Color
+                        if matches!(item, Item::Comma | Item::Slash) =>
+                    {
+                        ""
+                    }
+                    Between::Items | Between::Color => " ",
                     Between::Anchor if self.stands_beside(at) => " ",
                     Between::Commas | Between::Anchor => ", ",
                     Between::Sum if negative => " - ",
@@ -104,6 +112,7 @@ impl Writer<'_> {
                 self.put(text);
             }
             first = false;
+            self.in_color = between == Between::Color;
             let within = matches!(between, Between::Sum | Between::Product | Between::Nothing);
             let end = behind(self.items, at);
             at += 1;
@@ -113,12 +122,19 @@ impl Writer<'_> {
                 close,
             };
             match item {
+                Item::Function(kw::SRGB, len) => {
+                    let end = at + len as usize;
+                    let color = color::rounded(&self.items[at..end], self.values);
+                    self.one(Item::Color(color), false);
+                    at = end;
+                }
                 Item::Function(name, _) => {
                     let grammar = Grammar::get();
                     self.put(grammar.keywords.name(name));
                     self.put("(");
                     let between = match name {
                         kw::ANCHOR | kw::ANCHOR_SIZE => Between::Anchor,
+                        kw::LAB | kw::LCH | kw::OKLAB | kw::OKLCH | kw::COLOR => Between::Color,
                         _ if (kw::CALC..=kw::WEBKIT_CALC).contains(&name) => Between::Commas,
                         _ => Between::Items,
                     };
@@ -232,7 +248,11 @@ impl Writer<'_> {
                 text.push_str(" * 1");
             }
         } else {
-            numeric::write(value, &mut text);
+            if self.in_color {
+                numeric::write_as_script(value, &mut text);
+            } else {
+                numeric::write(value, &mut text);
+            }
         }
         self.put(&text);
         if unit != Unit::Number || value.is_finite() {

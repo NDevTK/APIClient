@@ -16,6 +16,14 @@ struct Part {
 }
 
 impl Part {
+    /// What stands in its place in `text`, where that is `held` but for the part.
+    fn of(self, held: &Text, text: &Text) -> Option<Text> {
+        let (held, text): (Vec<u16>, Vec<u16>) = (held.units().collect(), text.units().collect());
+        let (before, after) = (&held[..self.from as usize], &held[self.to as usize..]);
+        let inside = text.strip_prefix(before)?.strip_suffix(after)?;
+        Some(Text::from_units(inside))
+    }
+
     fn is_apart(self, other: Part) -> bool {
         self.to <= other.from || other.to <= self.from
     }
@@ -100,8 +108,8 @@ impl Plan {
         plans
     }
 
-    /// The questions about the next part to be found, where the source holds this text.
-    pub fn questions(&self, held: &Text, of: &[Source]) -> Vec<Question> {
+    /// The questions about the next part to be found, where the source holds this text. None of the texts that were tried has it.
+    pub fn questions(&self, held: &Text, of: &[Source], tried: &[(Name, Text)]) -> Vec<Question> {
         let part = *self.left.last().expect("a plan that is not at its end");
         let source = source(of, self.source);
         let mut questions = Vec::new();
@@ -125,6 +133,16 @@ impl Plan {
                 yes: fact.yes,
                 stages: sought.stages,
             });
+        }
+        if let [part] = self.left[..] {
+            let tried = tried.iter().filter(|(source, _)| *source == self.source);
+            questions.extend(tried.filter_map(|(_, text)| {
+                Some(Question {
+                    test: Test::Equal(part.of(held, text)?),
+                    yes: false,
+                    stages: Vec::new(),
+                })
+            }));
         }
         questions
     }
@@ -202,7 +220,8 @@ impl Sought {
         let mut made: Vec<Made> = Vec::new();
         for step in &fact.steps {
             let next = match step {
-                Step::Known(text) => Made::Known(text.units().collect()),
+                // Of units that were made the fact holds for the text at hand alone, and so do they.
+                Step::Known(text) | Step::Made(text) => Made::Known(text.units().collect()),
                 Step::Of(other) if *other != name => {
                     Made::Known(source(of, *other).held.units().collect())
                 }
@@ -230,7 +249,6 @@ impl Sought {
                     sought.stage_around(units(0, part.from), units(part.to, length));
                     Made::Sought(sought)
                 }
-                Step::Made => return None,
                 Step::Join => match (made.pop()?, made.pop()?) {
                     (Made::Known(right), Made::Known(mut left)) => {
                         left.extend(right);

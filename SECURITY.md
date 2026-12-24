@@ -14,6 +14,7 @@ either the mechanism or its absence, and an absence is a finding about this file
 |------|-------|------------------|
 | Web page and its bundle | untrusted | attacker code, run only inside an engine instance |
 | Engine instance (the Memory64 WASM build, `host/engine`) | untrusted | one OS-sandboxed process per agent cluster (`host/sandbox`), the WASM sandbox inside it, and no import but the list `host/engine/src/imports.rs` states, checked at the link and at instantiation |
+| Renderer process (`apiclient-renderer-process`, `renderer_process`) | untrusted | solves one page: our own memory-safe Rust, whose one crate with `unsafe` is the heap, in a process of its own under the OS sandbox (`host/sandbox`), handed no file and no connection; it speaks typed messages (`messages/`) that `host/renderer` checks, and a request it asks for is the tool's act, which the default sends nowhere |
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no engine instance reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
 | Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the registry, the cookie jar, the HTTP cache and every document record |
@@ -37,10 +38,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   engine states.
 - Every random value page script reads (`Math.random`, Web Crypto, a UUID, a blob URL) is an HMAC-SHA-256 of the
   draw's name under a key the zone states to the instance (`host/src/random_key.rs`,
-  `core/crypto/random_source.h`). The zone draws a secret from the system for each page load and derives each
-  agent cluster's key from it, so no reload repeats a value and no instance can compute another origin's. The solver
-  is given the key of the page it re-executes, so it knows that page's random values; the key itself is written only
-  to the profile's park store, in a directory its owner alone enters.
+  `core/crypto/random_source.h`). The zone draws that key from the system for each instance, so no reload repeats a value, no
+  instance can compute another's, and nothing keeps it.
 
 ## Every send is judged by one rule
 
@@ -64,8 +63,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## Verdicts
 
 - Only firing proves a PoC, and the PoC is derived from the run (the real sink parse context, byte provenance
-  through the real filter, and the path's value domain), never from a payload table. Absence of a PoC is a
-  parked search, never a "safe" verdict.
+  through the real filter, and the path's value domain), never from a payload table. Absence of a PoC
+  is never a "safe" verdict.
 - An open redirect is not a finding class: a redirect executes nothing, so there is nothing for the one oracle
   to fire (`engine/host/browser/core/frame/location.c`).
 
@@ -75,6 +74,3 @@ Each is a named residual at the site that would close it, stating what is not co
 builds and how its absence shows. `node tools/residuals.mjs host` lists them; among them are credential
 lineage (every request reads `lineage=unknown`), Local Network Access's address-space gate, the destructive-path
 deny list under the tool's own autonomy, and the Windows sandbox's unbuilt parts.
-
-Novelty against the product, the Level 1 order across documents and the acceptance of a result document by
-its census rows are such residuals, in `host/src/session.rs`.

@@ -94,11 +94,7 @@ pub enum Call {
     HostRequests,
     HostNotices,
     Result,
-    /// qjs_surface: the result document's surface rows, paged by `ResultNext`.
-    Surface,
     ResultNext,
-    /// qjs_park_next: the park document's next page, empty after the last.
-    ParkNext,
     Teardown,
     SetAttackerSite(Vec<u8>),
     SetBinaryDigest(Vec<u8>),
@@ -120,19 +116,9 @@ pub enum Call {
         line: Vec<u8>,
         reason: Vec<u8>,
     },
-    /// qjs_novelty_learn: a set text of the product's known identities (solver/novelty.h's grammar).
-    NoveltyLearn(Vec<u8>),
-    /// qjs_novelty_take: one page of the identities the instance filed since the last take, "" after the last.
-    NoveltyTake,
-    /// qjs_record_take: one page of the surface rows that changed since the last take, "" after the last.
-    RecordTake,
-    /// qjs_level1_account: the instance's Level 1 account, its novel value and the pulls it was served.
-    Level1Account,
     /// qjs_request_park: the frontier is written down from the next step boundary, a quantum a step, each answering
     /// PARKING until the last answers DONE.
     RequestPark,
-    /// qjs_park_room: how many bytes the park store can keep of this instance's park, stated before a park begins.
-    ParkRoom(u64),
     /// The answer to the process's `SpillWrite`: the blob's key, 0 for a write the zone refused.
     SpillWritten(u64),
     /// The answer to the process's `SpillRead`: the bytes asked for, None for a read the zone refused.
@@ -219,25 +205,12 @@ pub enum Call {
     PaintSerial(Vec<u8>),
     /// qjs_paint_ahead: the page's document with this many device pixels past the window's edges, main.c's bytes.
     PaintAhead(u64),
-    /// qjs_request_paint_every_world: from the next step on, the engine yields at each world's closing edge
-    /// with that world standing.
-    RequestPaintEveryWorld,
     /// qjs_set_observed_world: this instance runs the person's own world, once and without forking; stated
     /// before Init.
     SetObservedWorld,
     /// qjs_set_presented: a window presents this instance's world to the person, which lives while the window
     /// is open; stated after SetObservedWorld and before Begin.
     SetPresented,
-    /// qjs_set_replays_person: this solving instance re-executes the person's presented world; before Begin.
-    SetReplaysPerson,
-    /// qjs_person_act: the person's act that world stated, relayed as its `person.act` fields; after Begin.
-    PersonAct(Vec<u8>),
-    /// qjs_person_ended: the person's world this instance re-executes ended; after Begin.
-    PersonEnded,
-    /// qjs_person_display: the display's next reading the person's window stated with a resize, as PersonResize's
-    /// lines, adopted by the instance re-executing that world; answers the record's refusal, empty when adopted;
-    /// after Begin.
-    PersonDisplay(Vec<u8>),
     /// qjs_set_popups_allowed: the profile's popups content setting allows popups; stated before Init.
     SetPopupsAllowed,
     /// qjs_person_resize: the person resized the presenting window, the display's next reading as one
@@ -277,10 +250,6 @@ pub enum Call {
     WatchProof(Vec<u8>),
     /// qjs_seat_history_entry: the session history entry the zone seats the root document at.
     SeatHistoryEntry(Vec<u8>),
-    /// qjs_set_seen: how the server was seen to tell the root document's load from an attack's open; after Init, before Begin.
-    SetSeen(Vec<u8>),
-    /// qjs_set_readers: the pages that use what the root document stores; after Init, before Begin.
-    SetReaders(Vec<u8>),
     /// qjs_person_key: the person pressed or released a key in the presented window; after Begin.
     PersonKey(PersonKey),
     /// qjs_person_leave: the person navigated the presented traversable to another instance's document, or
@@ -299,10 +268,6 @@ pub enum Call {
     ApplyViewState(Vec<u8>),
     /// qjs_person_hit_intent: the `data-intent` the person's newest act hit, empty for none; after Begin.
     PersonHitIntent,
-    /// qjs_park_blob: the bytes of the park document's blob `i` (its i-th 'B' record); before Teardown.
-    ParkBlob(u32),
-    /// qjs_park_blob_put: a blob of the residue Begin takes, by its bytes; before Begin.
-    ParkBlobPut(Vec<u8>),
 }
 
 /// A key the person pressed or released, in UI Events §3.5.1 Interface KeyboardEvent's terms: the key and code
@@ -397,22 +362,14 @@ impl Call {
             | Call::HostRequests
             | Call::HostNotices
             | Call::Result
-            | Call::Surface
-            | Call::NoveltyTake
-            | Call::RecordTake
-            | Call::Level1Account
             | Call::ResultNext
-            | Call::ParkNext
             | Call::Request(_)
             | Call::AdoptEnvironment(_)
             | Call::PersonResize(_)
-            | Call::PersonAct(_)
-            | Call::PersonDisplay(_)
             | Call::PersonHitIntent
             | Call::PacedWait
             | Call::PaintSerial(_)
-            | Call::PaintAhead(_)
-            | Call::ParkBlob(_) => AnswerType::Bytes,
+            | Call::PaintAhead(_) => AnswerType::Bytes,
             Call::SetReferenced(_)
             | Call::SetArrival(_)
             | Call::Begin { .. }
@@ -422,20 +379,16 @@ impl Call {
             | Call::ReceiveCookies(_)
             | Call::Provide { .. }
             | Call::Decline { .. }
-            | Call::NoveltyLearn(_)
             | Call::HostReply { .. }
             | Call::HostAnswer { .. }
             | Call::Route { .. }
             | Call::WorldGone(_)
             | Call::Perform { .. }
             | Call::HostAnswersExhausted(_)
-            | Call::RequestPaintEveryWorld
             | Call::SetObservedWorld
             | Call::SetPresented
             | Call::PaceClock
             | Call::PacedReached(_)
-            | Call::SetReplaysPerson
-            | Call::PersonEnded
             | Call::SetPopupsAllowed
             | Call::PersonPointer { .. }
             | Call::PersonWheel { .. }
@@ -444,16 +397,12 @@ impl Call {
             | Call::PersonCommand(_)
             | Call::WatchProof(_)
             | Call::SeatHistoryEntry(_)
-            | Call::SetSeen(_)
-            | Call::SetReaders(_)
             | Call::PersonKey(_)
             | Call::PersonLeave { .. }
             | Call::PersonNavigate
             | Call::PersonQuit
             | Call::ApplyViewState(_)
-            | Call::ParkBlobPut(_)
-            | Call::RequestPark
-            | Call::ParkRoom(_) => AnswerType::Unit,
+            | Call::RequestPark => AnswerType::Unit,
             Call::SpillWritten(_)
             | Call::SpillBytes(_)
             | Call::RoomGrant(_)
@@ -669,14 +618,12 @@ const RECEIVE_COOKIES: u8 = 16;
 const REQUEST: u8 = 17;
 const PROVIDE: u8 = 18;
 const DECLINE: u8 = 19;
-const SURFACE: u8 = 20;
 const SPILL_WRITTEN: u8 = 21;
 const SPILL_BYTES: u8 = 22;
 const HOST_REPLY: u8 = 23;
 const HOST_DECLINE: u8 = 24;
 const HOST_ANSWER: u8 = 25;
 const REQUEST_PARK: u8 = 26;
-const PARK_NEXT: u8 = 27;
 const ROUTE: u8 = 28;
 const WORLD_GONE: u8 = 29;
 const PERFORM: u8 = 30;
@@ -684,30 +631,19 @@ const HOST_ANSWER_REMOTE: u8 = 31;
 const HOST_ANSWERS_EXHAUSTED: u8 = 32;
 const JOIN: u8 = 33;
 const PAINT: u8 = 34;
-const REQUEST_PAINT_EVERY_WORLD: u8 = 35;
 const SET_OBSERVED_WORLD: u8 = 36;
 const SET_PRESENTED: u8 = 37;
-const NOVELTY_LEARN: u8 = 40;
-const NOVELTY_TAKE: u8 = 41;
-const RECORD_TAKE: u8 = 42;
-const LEVEL1_ACCOUNT: u8 = 43;
 const SET_POPUPS_ALLOWED: u8 = 44;
 const ADOPT_ENVIRONMENT: u8 = 45;
 const PERSON_POINTER: u8 = 46;
 const APPLY_VIEW_STATE: u8 = 47;
 const PERSON_HIT_INTENT: u8 = 48;
-const PARK_BLOB: u8 = 49;
-const PARK_BLOB_PUT: u8 = 50;
 const PERSON_TRAVERSE: u8 = 51;
 const PERSON_RESIZE: u8 = 52;
 const PAINT_DOCUMENT: u8 = 53;
 const PERSON_KEY: u8 = 54;
 const PERSON_LEAVE: u8 = 55;
-const SET_REPLAYS_PERSON: u8 = 56;
-const PERSON_ACT: u8 = 57;
-const PERSON_ENDED: u8 = 58;
 const PERSON_NAVIGATE: u8 = 59;
-const PERSON_DISPLAY: u8 = 60;
 const PERSON_QUIT: u8 = 61;
 const PACE_CLOCK: u8 = 62;
 const PACED_WAIT: u8 = 63;
@@ -717,12 +653,9 @@ const PAINT_SERIAL: u8 = 66;
 const PERSON_FRAGMENT: u8 = 67;
 const WATCH_PROOF: u8 = 68;
 const PERSON_GATHERED_WAITING: u8 = 69;
-const PARK_ROOM: u8 = 70;
 const PERSON_COMMAND: u8 = 71;
 const SEAT_HISTORY_ENTRY: u8 = 72;
-const SET_SEEN: u8 = 73;
 const PAINT_AHEAD: u8 = 74;
-const SET_READERS: u8 = 75;
 const ROOM_GRANT: u8 = 76;
 const FONT_ANSWER: u8 = 77;
 const FONT_FILE: u8 = 78;
@@ -943,19 +876,9 @@ impl Call {
             Call::HostRequests => bare(HOST_REQUESTS),
             Call::HostNotices => bare(HOST_NOTICES),
             Call::Result => bare(RESULT),
-            Call::Surface => bare(SURFACE),
-            Call::NoveltyTake => bare(NOVELTY_TAKE),
-            Call::RecordTake => bare(RECORD_TAKE),
-            Call::Level1Account => bare(LEVEL1_ACCOUNT),
             Call::ResultNext => bare(RESULT_NEXT),
-            Call::ParkNext => bare(PARK_NEXT),
             Call::Teardown => bare(TEARDOWN),
             Call::RequestPark => bare(REQUEST_PARK),
-            Call::ParkRoom(bytes) => {
-                let mut w = Writer::new(PARK_ROOM);
-                w.u64(*bytes);
-                w.frame()
-            }
             Call::Paint => bare(PAINT),
             Call::PaintDocument(b) => one(PAINT_DOCUMENT, b),
             Call::PaintSerial(b) => one(PAINT_SERIAL, b),
@@ -964,15 +887,10 @@ impl Call {
                 w.u64(*margin);
                 w.frame()
             }
-            Call::RequestPaintEveryWorld => bare(REQUEST_PAINT_EVERY_WORLD),
             Call::SetObservedWorld => bare(SET_OBSERVED_WORLD),
             Call::SetPresented => bare(SET_PRESENTED),
-            Call::SetReplaysPerson => bare(SET_REPLAYS_PERSON),
-            Call::PersonAct(b) => one(PERSON_ACT, b),
-            Call::PersonEnded => bare(PERSON_ENDED),
             Call::PersonNavigate => bare(PERSON_NAVIGATE),
             Call::PersonQuit => bare(PERSON_QUIT),
-            Call::PersonDisplay(b) => one(PERSON_DISPLAY, b),
             Call::SetPopupsAllowed => bare(SET_POPUPS_ALLOWED),
             Call::AdoptEnvironment(b) => one(ADOPT_ENVIRONMENT, b),
             Call::PersonResize(b) => one(PERSON_RESIZE, b),
@@ -1034,15 +952,7 @@ impl Call {
             Call::PersonCommand(b) => one(PERSON_COMMAND, b),
             Call::WatchProof(b) => one(WATCH_PROOF, b),
             Call::SeatHistoryEntry(b) => one(SEAT_HISTORY_ENTRY, b),
-            Call::SetSeen(b) => one(SET_SEEN, b),
-            Call::SetReaders(b) => one(SET_READERS, b),
             Call::PersonHitIntent => bare(PERSON_HIT_INTENT),
-            Call::ParkBlob(i) => {
-                let mut w = Writer::new(PARK_BLOB);
-                w.u64(u64::from(*i));
-                w.frame()
-            }
-            Call::ParkBlobPut(b) => one(PARK_BLOB_PUT, b),
             Call::SetAttackerSite(b) => one(SET_ATTACKER_SITE, b),
             Call::SetBinaryDigest(b) => one(SET_BINARY_DIGEST, b),
             Call::ReceiveCookies(b) => one(RECEIVE_COOKIES, b),
@@ -1082,11 +992,6 @@ impl Call {
                 let mut w = Writer::new(DECLINE);
                 w.bytes(line);
                 w.bytes(reason);
-                w.frame()
-            }
-            Call::NoveltyLearn(text) => {
-                let mut w = Writer::new(NOVELTY_LEARN);
-                w.bytes(text);
                 w.frame()
             }
             Call::RoomGrant(bytes) => {
@@ -1274,28 +1179,17 @@ impl Call {
             HOST_REQUESTS => Call::HostRequests,
             HOST_NOTICES => Call::HostNotices,
             RESULT => Call::Result,
-            SURFACE => Call::Surface,
-            NOVELTY_TAKE => Call::NoveltyTake,
-            RECORD_TAKE => Call::RecordTake,
-            LEVEL1_ACCOUNT => Call::Level1Account,
             RESULT_NEXT => Call::ResultNext,
-            PARK_NEXT => Call::ParkNext,
             TEARDOWN => Call::Teardown,
             REQUEST_PARK => Call::RequestPark,
-            PARK_ROOM => Call::ParkRoom(r.u64()?),
             PAINT => Call::Paint,
             PAINT_DOCUMENT => Call::PaintDocument(r.bytes()?),
             PAINT_SERIAL => Call::PaintSerial(r.bytes()?),
             PAINT_AHEAD => Call::PaintAhead(r.u64()?),
-            REQUEST_PAINT_EVERY_WORLD => Call::RequestPaintEveryWorld,
             SET_OBSERVED_WORLD => Call::SetObservedWorld,
             SET_PRESENTED => Call::SetPresented,
-            SET_REPLAYS_PERSON => Call::SetReplaysPerson,
-            PERSON_ACT => Call::PersonAct(r.bytes()?),
-            PERSON_ENDED => Call::PersonEnded,
             PERSON_NAVIGATE => Call::PersonNavigate,
             PERSON_QUIT => Call::PersonQuit,
-            PERSON_DISPLAY => Call::PersonDisplay(r.bytes()?),
             SET_POPUPS_ALLOWED => Call::SetPopupsAllowed,
             ADOPT_ENVIRONMENT => Call::AdoptEnvironment(r.bytes()?),
             PERSON_RESIZE => Call::PersonResize(r.bytes()?),
@@ -1400,14 +1294,7 @@ impl Call {
             PERSON_COMMAND => Call::PersonCommand(r.bytes()?),
             WATCH_PROOF => Call::WatchProof(r.bytes()?),
             SEAT_HISTORY_ENTRY => Call::SeatHistoryEntry(r.bytes()?),
-            SET_SEEN => Call::SetSeen(r.bytes()?),
-            SET_READERS => Call::SetReaders(r.bytes()?),
             PERSON_HIT_INTENT => Call::PersonHitIntent,
-            PARK_BLOB => Call::ParkBlob(
-                u32::try_from(r.u64()?)
-                    .map_err(|_| Malformed("a blob ordinal past u32".to_owned()))?,
-            ),
-            PARK_BLOB_PUT => Call::ParkBlobPut(r.bytes()?),
             SET_ATTACKER_SITE => Call::SetAttackerSite(r.bytes()?),
             SET_BINARY_DIGEST => Call::SetBinaryDigest(r.bytes()?),
             RECEIVE_COOKIES => Call::ReceiveCookies(r.bytes()?),
@@ -1428,7 +1315,6 @@ impl Call {
                 line: r.bytes()?,
                 reason: r.bytes()?,
             },
-            NOVELTY_LEARN => Call::NoveltyLearn(r.bytes()?),
             SPILL_WRITTEN => Call::SpillWritten(r.u64()?),
             ROOM_GRANT => Call::RoomGrant(r.u64()?),
             SPILL_BYTES => match r.u8()? {
@@ -1766,7 +1652,6 @@ mod tests {
             Call::HostNotices,
             Call::Result,
             Call::ResultNext,
-            Call::ParkNext,
             Call::Teardown,
             Call::SetAttackerSite(b"attacker.test".to_vec()),
             Call::SetBinaryDigest(vec![b'a'; 64]),
@@ -1794,13 +1679,7 @@ mod tests {
                 line: b"GET".to_vec(),
                 reason: b"blocked-signal:provenance=forced".to_vec(),
             },
-            Call::Surface,
-            Call::NoveltyTake,
-            Call::RecordTake,
-            Call::Level1Account,
-            Call::NoveltyLearn(b"novelty/2\nendpoint 3f3cd10f7581604d87d28e192080bc3b\n".to_vec()),
             Call::RequestPark,
-            Call::ParkRoom(1 << 40),
             Call::PaintAhead(900),
             Call::SpillWritten(9),
             Call::RoomGrant(1 << 30),
@@ -1861,13 +1740,8 @@ mod tests {
                 arrival: b"derived,undriven,unpinned".to_vec(),
             },
             Call::Paint,
-            Call::RequestPaintEveryWorld,
             Call::SetObservedWorld,
             Call::SetPresented,
-            Call::SetReplaysPerson,
-            Call::PersonAct(b"click\t\tparse#4\t{}\tnone\tcomplete".to_vec()),
-            Call::PersonEnded,
-            Call::PersonDisplay(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
             Call::SetPopupsAllowed,
             Call::AdoptEnvironment(b"viewport-size 0 1280,720".to_vec()),
             Call::PersonResize(b"viewport-size 1 800,600\nwindow-rect 1 0,0,800,674\n".to_vec()),
@@ -1916,15 +1790,11 @@ mod tests {
             Call::PersonCommand(b"Copy".to_vec()),
             Call::WatchProof(b"123456789012345".to_vec()),
             Call::SeatHistoryEntry(b"3\t1\tauto\t0\t700\tAA==".to_vec()),
-            Call::SetSeen(b"[{}]".to_vec()),
-            Call::SetReaders(b"R\tk\ta\n".to_vec()),
             Call::PaceClock,
             Call::PacedWait,
             Call::PacedReached(16.5),
             Call::PersonTraverse(2),
             Call::PersonHitIntent,
-            Call::ParkBlob(3),
-            Call::ParkBlobPut(vec![0, 1, 0xff]),
         ];
         for c in calls {
             assert_eq!(Call::decode(&payload(&c.encode())), Ok(c));

@@ -80,8 +80,7 @@ are one frozen revision:
 
 A run ends when the host exits or at the wall-clock backstop, and the row says which (`ended`). Each
 case-variant prints one JSON row, appended to `engine/.work/knownbug/results.jsonl`, and the run ends with a
-table. The four columns are read from the root's last `@RESULT` document on the host's stdout: `reached` is
-`_sinkReached > 0`, `tainted` is `_sinkTainted > 0`, `candidate` is `_candidates > 0` or a search that tried
-a payload, and the verdict is FIRED when `securitySinks` holds an entry with a `poc` and no `search` field —
-the engine's fire-verified PoC. A row with no `@RESULT` at all reports `no-result`, never a zero. The first
+table. Its columns are read from what the solver said (`testing/solver_result.mjs`): `solved` where every page came to have
+nothing left, `records` and `gaps` how many requests it composed and how many things it met that are not built, and the verdict
+is FIRED where it proved a finding. A row whose page was given to no solver reports `no-result`, never a zero. The first
 `@WHY`/`@E` record the engine wrote is the row's `abort`, and the whole transcript is the row's `log`.

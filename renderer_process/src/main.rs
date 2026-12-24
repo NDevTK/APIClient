@@ -2,6 +2,7 @@
 //! thread reads the channel; this one runs the documents and says what comes of them. It ends where the channel does.
 
 mod document;
+mod records;
 mod requests;
 
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
@@ -116,6 +117,18 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                         }
                     }
                 }
+                // Behind the requests, whose numbers they name.
+                let (records, sightings) = of.records();
+                let records = records.iter().map(|of| {
+                    let asked = of
+                        .asked
+                        .and_then(|number| requests.number(document, number));
+                    records::record(of, asked)
+                });
+                let sightings = sightings.iter().map(records::sighting);
+                for long in records.chain(sightings) {
+                    records::said(document, long).iter().for_each(say);
+                }
                 if of.runs {
                     running.push_back(document);
                 } else if of.rests(&waits) {
@@ -127,6 +140,11 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        let revision = option_env!("APICLIENT_REVISION").unwrap_or("unknown");
+        println!("apiclient-renderer-process {revision}");
+        return;
+    }
     let mut locked = lockdown(Role::Renderer, &[]);
     assert!(CHANNEL.set(locked.channel()).is_ok(), "it is set once");
     std::panic::set_hook(Box::new(crashed));

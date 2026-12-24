@@ -8,6 +8,7 @@ mod requests;
 pub use conversation::{Broken, Conversation, Heard};
 pub use requests::{Answer, Asked, Reply};
 
+use apiclient_messages::records::Long;
 use apiclient_messages::{Document, Request, ToHost, ToRenderer, frame};
 use apiclient_sandbox::pump::{Peer, PeerEvent, Pump};
 use apiclient_sandbox::{END_GRACE, Exit, Priority, Refused, Role, Sandboxed, Spec, channel};
@@ -22,6 +23,7 @@ pub enum Event {
     Said(ToHost),
     /// A page asks for something: [`Renderer::answer`] is owed.
     Asked(Box<Asked>),
+    Long(Document, Box<Long>),
     /// It said what it must not. It is being ended, and nothing more that it says is read.
     Broke(Broken),
     Ended(Exit),
@@ -109,6 +111,7 @@ impl Renderer {
         let said = said.into_iter().map(|heard| match heard {
             Heard::Said(message) => Event::Said(message),
             Heard::Asked(asked) => Event::Asked(asked),
+            Heard::Long(document, long) => Event::Long(document, long),
         });
         let mut events: Vec<_> = said.collect();
         if let Err(broken) = broken {

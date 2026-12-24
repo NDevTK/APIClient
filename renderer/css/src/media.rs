@@ -100,6 +100,19 @@ pub struct Machine {
     pub words: Vec<(&'static str, &'static str)>,
 }
 
+impl Default for Machine {
+    /// A window of a machine with a mouse and a screen of its own.
+    fn default() -> Machine {
+        Machine {
+            viewport: [1280.0, 720.0],
+            screen: [1280.0, 720.0],
+            scale: 1.0,
+            color: 8.0,
+            words: Vec::new(),
+        }
+    }
+}
+
 impl Machine {
     fn number(&self, feature: &str) -> f64 {
         let ratio = |[across, down]: [f64; 2]| across / down;

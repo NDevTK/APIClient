@@ -1,6 +1,5 @@
 # The checks of renderer/ (its README.md) and of the workspaces beside it on Linux and Windows: tests, clippy, fmt and the
-# recursion census; and the host's own tests on Linux, whose three systems host-matrix.yml covers. The heap crate under Miri is
-# heap.yml.
+# recursion census. A landing that touches them gets the host's tests (host.yml) and the heap crate under Miri (heap.yml) too.
 # Started by hand, like the others:
 #   gh api repos/<owner>/<repo>/actions/workflows/renderer.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
 # The verdict is the jobs' own; no file is written.
@@ -10,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: "Revision to test (branch, tag or SHA)"
+        description: "Revision to test (branch, tag or full SHA)"
         required: true
         default: main
 
@@ -37,15 +36,9 @@ jobs:
         shell: bash
         working-directory: renderer
     steps:
-      # actions/checkout takes no abbreviated SHA, so git resolves the input, whatever its spelling.
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-      - name: Revision
-        working-directory: .
-        env:
-          REF: ${{ inputs.ref }}
-        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+          ref: ${{ inputs.ref }}
       # The version and its components are rust-toolchain.toml's.
       - name: Toolchain
         run: rustup toolchain install && cargo --version
@@ -81,25 +74,3 @@ jobs:
             echo "::endgroup::"
           done
           exit $failed
-
-  host:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - name: Revision
-        env:
-          REF: ${{ inputs.ref }}
-        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
-      - name: Toolchain
-        run: rustup toolchain install && cargo --version
-      - name: AppArmor profile
-        run: |
-          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
-            || sudo bash host/sandbox/apparmor/install.sh "$PWD/host/target/host-dev/**"
-      - name: Tests
-        run: |
-          export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
-          cd host && cargo fmt --check && cargo test --locked --profile host-dev --workspace --no-fail-fast

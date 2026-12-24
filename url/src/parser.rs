@@ -65,19 +65,21 @@ pub(crate) struct Parser<'a> {
     has_scheme: bool,
 }
 
-/// What removing what the parser does not look at leaves of a text.
-fn cleaned(text: &str, trims: bool) -> String {
-    if !trims {
-        return text.chars().filter(|c| !is_dropped(*c)).collect();
-    }
+/// What removing what the parser does not look at leaves of a text, each character with its place there in UTF-16 units.
+pub(crate) fn cleaned(text: &str, trims: bool) -> impl Iterator<Item = (u32, char)> {
     // In a data address Chrome 159 keeps what the standard drops, if none but such stands before it.
     let begin = text.trim_start_matches(is_dropped).get(..5);
-    let is_data = begin.is_some_and(|begin| begin.eq_ignore_ascii_case("data:"));
-    let text = text.trim_matches(|c| c <= ' ');
-    match is_data {
-        true => text.to_owned(),
-        false => text.chars().filter(|c| !is_dropped(*c)).collect(),
-    }
+    let is_data = trims && begin.is_some_and(|begin| begin.eq_ignore_ascii_case("data:"));
+    let is_trimmed = |c: char| trims && c <= ' ';
+    let behind = text.trim_start_matches(is_trimmed);
+    let from = text[..text.len() - behind.len()].encode_utf16().count() as u32;
+    let kept = behind.trim_end_matches(is_trimmed).chars();
+    let placed = kept.scan(from, |at, c| {
+        let from = *at;
+        *at += c.len_utf16() as u32;
+        Some((from, c))
+    });
+    placed.filter(move |(_, c)| is_data || !is_dropped(*c))
 }
 
 /// An ASCII tab or newline.
@@ -99,7 +101,7 @@ fn starts_with_drive_letter(text: &str) -> bool {
 }
 
 /// §4.1 URL representation: a single-dot and a double-dot URL path segment, and how many dots each has.
-fn dots(segment: &str) -> usize {
+pub(crate) fn dots(segment: &str) -> usize {
     let mut rest = segment;
     let mut count = 0;
     while !rest.is_empty() {
@@ -117,12 +119,22 @@ fn dots(segment: &str) -> usize {
 
 impl<'a> Parser<'a> {
     pub fn new(text: &str, base: Option<&'a Record>) -> Parser<'a> {
-        Parser::with(cleaned(text, true), base, Record::default(), None)
+        Parser::with(
+            cleaned(text, true).map(|(_, c)| c).collect(),
+            base,
+            Record::default(),
+            None,
+        )
     }
 
     /// With a url and a state override.
     pub(crate) fn over(text: &str, url: Record, state: State) -> Parser<'static> {
-        Parser::with(cleaned(text, false), None, url, Some(state))
+        Parser::with(
+            cleaned(text, false).map(|(_, c)| c).collect(),
+            None,
+            url,
+            Some(state),
+        )
     }
 
     fn with(

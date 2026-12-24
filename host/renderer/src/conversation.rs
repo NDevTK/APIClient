@@ -1,6 +1,7 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
 use crate::requests::{Asked, Asking};
+use apiclient_messages::records::{LONGEST, Long};
 use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong};
 use std::collections::{HashMap, HashSet};
 
@@ -11,7 +12,8 @@ pub enum Broken {
     Bytes(Wrong),
     /// It named a document that it was not given.
     Unknown(Document),
-    /// It spoke of a document that was at rest, or let one rest whose bytes it does not have.
+    /// It spoke of a document that was at rest, or let one rest whose bytes it does not have, or broke off what it said of it in
+    /// parts, or said more than there may be.
     Order(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
     /// or more than a request may have.
@@ -34,13 +36,20 @@ pub enum Heard {
     /// Any message but those of a request.
     Said(ToHost),
     Asked(Box<Asked>),
+    Long(Document, Box<Long>),
+}
+
+/// What is being said in more than one message, which nothing else comes between.
+enum Half {
+    Asking(Asking),
+    Long(Document, Vec<u8>),
 }
 
 #[derive(Default)]
 pub struct Conversation {
     reader: Reader<ToHost>,
     documents: HashMap<Document, State>,
-    asking: Option<Asking>,
+    half: Option<Half>,
     /// The number of the last request, and those that have no answer yet.
     last: Request,
     open: HashSet<Request>,
@@ -93,50 +102,82 @@ impl Conversation {
 
     /// The stream ended.
     pub fn closed(&self) -> Result<(), Broken> {
-        let is_between = self.reader.is_between() && self.asking.is_none();
+        let is_between = self.reader.is_between() && self.half.is_none();
         is_between.then_some(()).ok_or(Broken::Cut)
     }
 
     fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
-        let asking = match (self.asking.take(), &message) {
-            (Some(mut asking), message) => {
-                asking.hear(message)?;
-                asking
+        let half = match (self.half.take(), message) {
+            (Some(Half::Asking(mut asking)), message) => {
+                asking.hear(&message)?;
+                Half::Asking(asking)
             }
-            (
-                None,
+            (Some(Half::Long(document, bytes)), message) => match message {
+                ToHost::Part { document: of, .. } if of == document => {
+                    return self.part(document, bytes, &message);
+                }
+                _ => return Err(Broken::Order(document)),
+            },
+            (None, message) => match message {
                 ToHost::Ask {
                     document, request, ..
-                },
-            ) => {
-                self.judge(*document, &message)?;
-                if *request <= self.last {
-                    return Err(Broken::Request(*request));
+                } => {
+                    self.judge(document, &message)?;
+                    if request <= self.last {
+                        return Err(Broken::Request(request));
+                    }
+                    self.last = request;
+                    Half::Asking(Asking::new(message)?)
                 }
-                self.last = *request;
-                Asking::new(message)?
-            }
-            (None, ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. }) => {
-                return Err(Broken::Request(*request));
-            }
-            (None, ToHost::Crashed { .. }) => return Ok(Some(Heard::Said(message))),
-            (
-                None,
+                ToHost::AskHeader { request, .. } | ToHost::AskBytes { request, .. } => {
+                    return Err(Broken::Request(request));
+                }
+                ToHost::Crashed { .. } => return Ok(Some(Heard::Said(message))),
+                ToHost::Part { document, .. } => {
+                    self.judge(document, &message)?;
+                    return self.part(document, Vec::new(), &message);
+                }
                 ToHost::Found { document, .. }
                 | ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
-                | ToHost::Resting { document, .. },
-            ) => {
-                self.judge(*document, &message)?;
-                return Ok(Some(Heard::Said(message)));
-            }
+                | ToHost::Resting { document, .. } => {
+                    self.judge(document, &message)?;
+                    return Ok(Some(Heard::Said(message)));
+                }
+            },
         };
-        if !asking.is_whole() {
-            self.asking = Some(asking);
+        match half {
+            Half::Asking(asking) if asking.is_whole() => {
+                self.open.insert(asking.request());
+                Ok(Some(Heard::Asked(Box::new(asking.whole()))))
+            }
+            half => {
+                self.half = Some(half);
+                Ok(None)
+            }
+        }
+    }
+
+    /// The next part of what is longer than a message, behind these bytes of it.
+    fn part(
+        &mut self,
+        document: Document,
+        mut whole: Vec<u8>,
+        message: &ToHost,
+    ) -> Result<Option<Heard>, Broken> {
+        let ToHost::Part { bytes, last, .. } = message else {
+            unreachable!("only a Part is one");
+        };
+        if bytes.is_empty() || whole.len() + bytes.len() > LONGEST {
+            return Err(Broken::Order(document));
+        }
+        whole.extend_from_slice(bytes);
+        if !last {
+            self.half = Some(Half::Long(document, whole));
             return Ok(None);
         }
-        self.open.insert(asking.request());
-        Ok(Some(Heard::Asked(Box::new(asking.whole()))))
+        let long = Long::of(&whole).map_err(Broken::Bytes)?;
+        Ok(Some(Heard::Long(document, Box::new(long))))
     }
 
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {

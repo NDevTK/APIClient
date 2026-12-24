@@ -144,6 +144,12 @@ choice! {
             request: Request,
             bytes: Bytes<{ ToRenderer::BODY }>,
         } = 8,
+        /// The next bytes of a `records::Long` about the document, and whether they are its last. Nothing else comes between them.
+        Part {
+            document: Document,
+            bytes: Bytes<{ ToRenderer::BODY }>,
+            last: bool,
+        } = 9,
     }
 }
 

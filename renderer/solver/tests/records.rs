@@ -1,0 +1,213 @@
+//! What is said of the requests that a page's paths make.
+
+use renderer_solver::record::{At, Body, Kept, Need, Record, Runs, What};
+use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
+use std::fmt::Write;
+
+const ADDRESS: &str = "https://a.test/p/";
+const VISIT: &[(&str, &str)] = &[
+    ("location.href", ADDRESS),
+    ("location.hash", "#a%20b"),
+    ("location.search", "?q=1"),
+    ("window.name", "n"),
+];
+
+/// The page's own units as they are, and between braces those of a source: which, from where to where, and `%` where they were
+/// decoded, `!` where something was made of them.
+fn spelled(record: &Record, runs: &Runs) -> String {
+    let mut out = String::new();
+    for run in runs {
+        let text = run.text.as_deref().unwrap_or("?");
+        if run.from.is_empty() {
+            out += text;
+            continue;
+        }
+        let from = run.from.iter().map(|of| {
+            let kept = match of.kept {
+                Kept::Same => "",
+                Kept::Decoded => "%",
+                Kept::Made => "!",
+            };
+            let name = &record.sources[of.source as usize].name;
+            let place = of.path.clone().unwrap_or(format!("{}..{}", of.from, of.to));
+            format!("{name} {place}{kept}")
+        });
+        write!(out, "{{{text}: {}}}", from.collect::<Vec<_>>().join(", ")).unwrap();
+    }
+    out
+}
+
+fn need(record: &Record, need: &Need) -> String {
+    let what = match &need.what {
+        What::Equals(text) => format!("is {text:?}"),
+        What::Has { text, at } => match at {
+            At::Somewhere => format!("has {text:?}"),
+            At::Start => format!("starts with {text:?}"),
+            At::End => format!("ends with {text:?}"),
+        },
+        What::Length { least, most } => format!("has {least} to {most} units"),
+        What::Number { least, most, .. } => format!("is {least} to {most}"),
+        What::Matches { pattern, flags } => format!("matches /{pattern}/{flags}"),
+        What::Json => "is JSON".to_owned(),
+        What::Other(words) => words.clone(),
+    };
+    let (yes, given) = (
+        if need.yes { "" } else { "not: " },
+        if need.given { ", given" } else { "" },
+    );
+    format!("{yes}{} {what}{given}", spelled(record, &need.of))
+}
+
+/// The records of a page whose server answers what a visit asks with the text, and the sightings.
+fn records(script: &str, reply: &str) -> (Vec<Record>, Vec<String>) {
+    records_of(script, reply, VISIT)
+}
+
+fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>, Vec<String>) {
+    let store = renderer_page::store();
+    let markup = format!("<!doctype html><script>{script}</script>");
+    let mut explorer = Explorer::new(&store, &markup, visit);
+    for _ in 0..100_000 {
+        let waits = explorer.turn(1000);
+        let asks = explorer.asks();
+        if asks.is_empty() && matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+            break;
+        }
+        for ask in asks {
+            let is_visit = ask.marks == Default::default();
+            let answer = Answer::Reply(Reply {
+                status: 200,
+                body: reply.as_bytes().to_vec(),
+                ..Reply::default()
+            });
+            let came = match is_visit {
+                true => Came::Answer { answer, took: 1.0 },
+                false => Came::Unsent,
+            };
+            explorer.came(ask.number, came);
+        }
+    }
+    let sightings = explorer.sightings.iter().map(|seen| {
+        let held: Vec<_> = seen.held.iter().map(|(_, text)| &text[..]).collect();
+        format!("{}: {}", seen.record, held.join(", "))
+    });
+    (explorer.records, sightings.collect())
+}
+
+/// Method, address, headers and body of each.
+fn requests(script: &str) -> Vec<String> {
+    let (records, _) = records(script, "{}");
+    let all = records.iter().map(|record| {
+        let address = spelled(record, &record.address).replace(ADDRESS, "");
+        let mut out = format!("{} {address}", spelled(record, &record.method));
+        for (name, value) in &record.headers {
+            write!(out, " {name}: {}", spelled(record, value)).unwrap();
+        }
+        match &record.body {
+            None => {}
+            Some(Body::Text { runs, .. }) => write!(out, " = {}", spelled(record, runs)).unwrap(),
+            Some(body) => write!(out, " = {body:?}").unwrap(),
+        }
+        out
+    });
+    all.collect()
+}
+
+#[test]
+fn a_request_says_where_its_units_came_from() {
+    for (script, expected) in [
+        ("fetch('me')", "GET me"),
+        ("fetch('u/' + name)", "GET u/{n: window.name 0..1}"),
+        (
+            "fetch('u?' + location.search.slice(1))",
+            "GET u?{q=1: location.search 1..4}",
+        ),
+        (
+            "fetch('u', { method: 'PUT', headers: { 'X-A': decodeURIComponent(location.hash) } })",
+            "PUT u x-a: {#a b: location.hash 0..6%}",
+        ),
+        (
+            "fetch('u', { method: 'POST', body: JSON.stringify({ a: name, b: 1 }) })",
+            "POST u content-type: text/plain;charset=UTF-8 = {\"a\":\"{n: window.name 0..1}\",\"b\":1}",
+        ),
+        (
+            "fetch('u/' + (parseInt(location.search.slice(3)) + 1))",
+            "GET u/{2: location.search 3..4!}",
+        ),
+        (
+            "fetch('u/' + decodeURIComponent(location.hash.slice(1)).slice(2))",
+            "GET u/{b: location.hash 5..6}",
+        ),
+    ] {
+        assert_eq!(requests(script)[..], [expected], "{script}");
+    }
+}
+
+#[test]
+fn a_request_behind_a_condition_says_what_it_needs() {
+    let script =
+        "if (name === 'admin') { if (location.hash.slice(1) === 'x') fetch('admin/' + name); }";
+    let (records, _) = records(script, "");
+    let [record] = &records[..] else {
+        panic!("one request: {records:?}")
+    };
+    let needs: Vec<_> = record.needs.iter().map(|of| need(record, of)).collect();
+    let expected = [
+        "{admin: window.name 0..5} is \"admin\"",
+        "{x: location.hash 1..2} is \"x\"",
+    ];
+    assert_eq!(
+        (&needs[..], record.unexplained),
+        (&expected.map(str::to_owned)[..], 0)
+    );
+    assert_eq!(
+        spelled(record, &record.address),
+        "https://a.test/p/admin/{admin: window.name 0..5}"
+    );
+}
+
+/// One request, whose key the page compares with two texts.
+#[test]
+fn another_value_that_the_page_asks_for_is_a_sighting() {
+    let script = "var tab = location.hash.slice(1), at = 0;
+        if (tab === 'home') at = 1; else if (tab === 'edit') at = 2; fetch('tab/' + tab + '/x');";
+    let (records, sightings) = records(script, "");
+    assert_eq!(records.len(), 1, "{records:?}");
+    let mut held: Vec<_> = sightings.iter().map(|seen| &seen[..]).collect();
+    held.push(&records[0].sources[0].held);
+    held.sort_unstable();
+    assert_eq!(held, ["#a%20b", "0: #edit", "0: #home"]);
+}
+
+#[test]
+fn what_no_text_leads_to_is_given() {
+    let script = "if (Math.sqrt(name.length * 7) === 7.5) fetch('odd'); fetch('all');";
+    let (records, _) = records(script, "");
+    let odd = records.iter().find(|of| {
+        of.address
+            .iter()
+            .any(|run| run.text.as_deref() == Some("https://a.test/p/odd"))
+    });
+    let odd = odd.expect("the path that nothing leads to asks too");
+    let given = odd.needs.iter().filter(|need| need.given).count() as u32;
+    assert_eq!(given + odd.unexplained, 1, "{odd:?}");
+}
+
+/// A value inside of JSON names its place there, as itself and as what a number was made to.
+#[test]
+fn a_value_of_json_says_which() {
+    let visit = [
+        ("location.href", ADDRESS),
+        ("window.name", r#"{"user": {"id": 7, "tag": "x"}}"#),
+    ];
+    let script = "var me = JSON.parse(name).user; fetch('u/' + me.id + '/' + me.tag);";
+    let (records, _) = records_of(script, "", &visit);
+    let visit = records
+        .iter()
+        .find(|of| of.needs.iter().all(|need| !need.given));
+    let visit = visit.expect("what the visit asks for");
+    assert_eq!(
+        spelled(visit, &visit.address),
+        "https://a.test/p/u/{7: window.name /user/id!}/{x: window.name /user/tag}"
+    );
+}

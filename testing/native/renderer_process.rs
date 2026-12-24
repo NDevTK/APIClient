@@ -6,6 +6,7 @@
 //!
 //!   cd renderer_process && cargo test
 
+use apiclient_messages::records::{Content, Long, Record, Runs};
 use apiclient_messages::{
     Bytes, Cache, Credentials, Destination, Document, Filter, Finding, Mode, Reader, Redirect,
     Request, Sink, Source, Str, ToHost, ToRenderer, Waits, Way, frame,
@@ -141,6 +142,7 @@ struct Said {
     gaps: Vec<String>,
     threw: Vec<String>,
     asked: Vec<Asked>,
+    records: Vec<Record>,
 }
 
 fn solve(heard: &mut Heard, number: u32) -> Said {
@@ -163,6 +165,11 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
             Event::Asked(asked) if asked.document.0 == number => {
                 heard.renderer.answer(asked.request, server(&asked), 5);
                 said.asked.push(*asked);
+            }
+            Event::Long(document, long) if document.0 == number => {
+                if let Long::Record { record } = *long {
+                    said.records.push(record);
+                }
             }
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
             event => panic!("document {number} is solved, and there came {event:?}"),
@@ -401,9 +408,9 @@ fn requests_are_asked_and_answered() {
     assert_eq!(api.body, Some(vec![b'b'; LONG]));
     let header = |name: &str, value: &[u8]| (name.to_owned(), value.to_vec());
     let headers = [
-        header("x-one", b"\xE9"),
+        header("X-One", b"\xE9"),
         header("x-two", b"2"),
-        header("content-type", b"text/plain;charset=UTF-8"),
+        header("Content-Type", b"text/plain;charset=UTF-8"),
     ];
     assert_eq!(api.headers, headers);
     let how = (&api.mode, &api.credentials, &api.cache, &api.redirect);
@@ -418,6 +425,32 @@ fn requests_are_asked_and_answered() {
     let (mode, destination) = (&script.mode, &script.destination);
     assert_eq!((mode, destination), (&Mode::NoCors, &Destination::Script));
     assert!(asked("http://a.test/other").way.pinned, "{said:?}");
+    // Each request has its record, which names it by the zone's number and holds its body whole.
+    for of in &said.asked {
+        let record = said
+            .records
+            .iter()
+            .find(|record| record.asked == Some(of.request.0));
+        let record = record.unwrap_or_else(|| panic!("{} has no record", of.address));
+        let whole = |runs: &Runs| -> String {
+            runs.iter()
+                .map(|run| run.text.as_deref().expect("it left"))
+                .collect()
+        };
+        assert_eq!(
+            (whole(&record.method), whole(&record.address)),
+            (of.method.clone(), of.address.clone())
+        );
+        match (&record.body, &of.body) {
+            (Some(Content::Text { runs, .. }), Some(sent)) => {
+                assert_eq!(whole(runs).as_bytes(), sent)
+            }
+            (record, sent) => assert!(
+                record.is_none() && sent.is_none(),
+                "{record:?} and {sent:?}"
+            ),
+        }
+    }
     assert_eq!(said.findings.len(), 3, "{:?}", said.findings);
 }
 

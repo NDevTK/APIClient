@@ -1049,7 +1049,7 @@ fn arguments(items: &[Item]) -> usize {
 }
 
 /// The unit of a function's value, whose arguments have this one.
-fn unit_after(call: Keyword, unit: Unit) -> Unit {
+pub(crate) fn unit_after(call: Keyword, unit: Unit) -> Unit {
     match call {
         kw::ASIN | kw::ACOS | kw::ATAN | kw::ATAN2 => Unit::Deg,
         kw::MIN | kw::MAX | kw::CLAMP | kw::ROUND | kw::MOD | kw::REM | kw::HYPOT | kw::ABS => unit,

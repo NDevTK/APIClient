@@ -20,8 +20,8 @@ use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, Next, OWN, Step};
-use renderer_js::object::ObjectValue;
+use renderer_js::machine::{A, Machine, Next, OWN, Step};
+use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -315,7 +315,7 @@ const fn part(
     Built {
         name,
         does: Act::Steps(1, run),
-        sets: Some(Act::Steps(1, set)),
+        sets: Some(Act::Steps(2, set)),
     }
 }
 
@@ -362,8 +362,8 @@ pub const LOCATION: &[Built] = &[
         })
     }),
     steps("origin", 1, window::read::<9>),
-    steps("assign", 0, |s| go(s, false)),
-    steps("replace", 0, |s| go(s, true)),
+    steps("assign", 1, |s| go(s, false)),
+    steps("replace", 1, |s| go(s, true)),
     does("reload", |_| {
         Err(Stop::Gap("history: a reload of the document"))
     }),
@@ -372,6 +372,9 @@ pub const LOCATION: &[Built] = &[
 /// The setter of `window.location`, assign(), replace() and the setter of `href`: §7.2.4 "location-object navigate" to what is given.
 pub fn go(s: &mut Step<'_, '_>, replaces: bool) -> Next {
     let (given, document) = (s.given(0), window::document(s.interpreter, s.mem));
+    if s.stage() == 0 && text::has_parts(s.interpreter.store, s.mem, given) {
+        return tell_host(s, "location", given, OWN, 1);
+    }
     let Resolved::Is(to) = address::resolve(s.interpreter, s.mem, document, given) else {
         let given = text::whole(s.interpreter.store, s.mem, given);
         let why = format!("'{given}' is not a valid URL.");
@@ -385,14 +388,38 @@ pub fn follow(s: &mut Step<'_, '_>, to: Value) -> Next {
     leave(s, to, false)
 }
 
+/// Shows the host an address that holds something unknown, and the member that navigates to it, before it is parsed (`asked`).
+pub fn tell_host(s: &mut Step<'_, '_>, member: &str, text: Value, into: usize, then: i32) -> Next {
+    let cells = List::default().extend(s.mem, [text]);
+    let given = Row::value(Row::of(s.mem, cells));
+    let member = Value::name(s.store().name(member).0);
+    s.run(Machine::Host, [member, given], into, then)
+}
+
+/// The address that a `Rest::Host` shows with this value, if it shows one.
+pub fn asked(mem: &Mem, value: Value) -> Option<Value> {
+    let row = value.as_handle::<{ tag::STATE }, Row>()?;
+    let cells = mem.get(row).cells;
+    cells.get(mem, 0).filter(|_| cells.len() == 1)
+}
+
 /// The setter of a part.
 fn change(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
+    const TO: usize = OWN + 1;
+    if s.stage() != 0 {
+        let to = s.at(TO);
+        return leave(s, to, false);
+    }
     let (given, store) = (s.given(0), s.interpreter.store);
     let (from, value) = (now(s), text::whole(store, s.mem, given).to_string());
     let mut to = from.clone();
     set(&mut to, &value);
 
     let to = address::written(s.interpreter, s.mem, to.as_str(), given);
+    if text::has_parts(store, s.mem, to) {
+        s.set(TO, to);
+        return tell_host(s, "location", to, OWN, 1);
+    }
     leave(s, to, false)
 }
 

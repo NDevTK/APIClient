@@ -2,7 +2,6 @@
 //! record store keys every record by, the rows its feed carries to the browser's chrome (`surface`), what an endpoint is
 //! and the requests the person's page sent to one (`endpoint`), and a request body's structure (`body`).
 
-pub mod assumptions;
 pub mod body;
 pub mod endpoint;
 pub mod identity;

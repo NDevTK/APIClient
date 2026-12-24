@@ -982,7 +982,12 @@ impl Interpreter<'_> {
     /// The operator, on values of which some may be unknown but none is an object.
     pub fn math(&mut self, mem: &mut Mem, math: Math, a: Value, b: Value) -> Result<Value, Fault> {
         let store = self.store;
-        let v = unknown::operate(mem, [a, b], |mem, [a, b]| {
+        let of = [a, b];
+        let v = unknown::operate(mem, of, |mem, [a, b]| {
+            if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
+                let [a, b] = [(of[0], a), (of[1], b)].map(|(of, is)| said_of(store, mem, of, is));
+                return text::join(store, mem, a?, b?);
+            }
             operate::math(store, mem, math, a, b)
         })?;
         if as_unknown(v).is_none() {
@@ -1170,5 +1175,16 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
             };
             s.define(r, Key::from_kept(key), to, 2)
         }
+    }
+}
+
+/// The text of the value `is` that `of` has, whose units say that they came from an unknown if it is one.
+fn said_of(store: &Store, mem: &mut Mem, of: Value, is: Value) -> Result<Value, Fault> {
+    let text = operate::text_of(mem, is)?;
+    match as_unknown(of).filter(|_| unknown::known(mem, of).is_none()) {
+        Some(of) if !text::has_parts(store, mem, text) => {
+            Ok(text::in_place_of(store, mem, of, text))
+        }
+        _ => Ok(text),
     }
 }

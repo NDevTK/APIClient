@@ -263,6 +263,11 @@ fn events_of_a_mouse_are_those_of_chrome() {
 }
 
 #[test]
+fn a_text_becomes_a_document_as_in_chrome() {
+    check("parser");
+}
+
+#[test]
 fn trees_are_walked_as_in_chrome() {
     check("traversal");
 }

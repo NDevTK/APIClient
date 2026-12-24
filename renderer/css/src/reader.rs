@@ -823,7 +823,11 @@ impl Making {
                                     items.insert(0, Item::Function(name, items.len() as u32));
                                     items
                                 }),
-                            _ => color::simplified(name, arguments, values),
+                            _ => {
+                                let is_color = |open: &Opened| matches!(open.event, Event::Function(name) if color::is_of_colors(name));
+                                let within = self.open.iter().any(is_color);
+                                color::simplified(name, arguments, values, within)
+                            }
                         };
                         if let Some(other) = other {
                             self.found.items.truncate(start);

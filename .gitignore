@@ -6,6 +6,9 @@ node_modules
 /renderer_process/target/
 /messages/target/
 /cookies/target/
+/raster/target/
+/unicode/target/
+/url/target/
 /engine/host/out
 /engine/.work
 

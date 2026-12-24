@@ -6,9 +6,11 @@ mod page;
 
 use page::Page;
 use renderer_base::Work;
+use renderer_css::cascade::Origin;
 use renderer_css::matching::{Matcher, Matching};
+use renderer_css::media::Machine;
 use renderer_css::memo::Memo;
-use renderer_css::rules::{Finding, Found, Rules};
+use renderer_css::rules::{Finding, Found, Rules, Used};
 use renderer_css::selector::{Combinator, Selectors, Simple};
 use renderer_css::sheet::{Reader, RuleKind, Sheet};
 use std::sync::Arc;
@@ -24,10 +26,7 @@ fn all(
 ) -> Vec<(u32, u32, bool)> {
     let mut found = Vec::new();
     for number in 0.. {
-        let Some(rule) = rules
-            .get(number)
-            .map(|(_, rule)| &sheet.rules[rule as usize])
-        else {
+        let Some(rule) = rules.get(number).map(|of| &sheet.rules[of.rule as usize]) else {
             break;
         };
         let (RuleKind::Style(list) | RuleKind::NestedDeclarations(list)) = rule.kind else {
@@ -80,7 +79,14 @@ fn main() {
     let read = processor() - begun;
     let sheet = Arc::new(sheet);
     let begun = processor();
-    let rules = Rules::new(vec![sheet.clone()], &|_, _| true);
+    let rules = Rules::new(
+        vec![Used {
+            origin: Origin::Author,
+            sheet: sheet.clone(),
+            base: None,
+        }],
+        &Machine::default(),
+    );
     let made = processor() - begun;
     let plain = page.plain();
     let none = Selectors::default();

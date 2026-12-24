@@ -164,7 +164,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/built"; o=engine/host/out
           sudo bash host/sandbox/apparmor/install.sh "$PWD/$o/**"
           node engine/build.mjs release native-host
-          cp $o/apiclient-host $o/apiclient-net-process $o/abi/qjs.*wasm $o/abi/qjs.mjs.build.json "$RUNNER_TEMP/built/"
+          cp $o/apiclient-host $o/apiclient-net-process $o/apiclient-renderer-process $o/abi/qjs.*wasm $o/abi/qjs.mjs.build.json "$RUNNER_TEMP/built/"
           git rev-parse HEAD > "$RUNNER_TEMP/built/REVISION"
           echo "ARTIFACT=release-host-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4

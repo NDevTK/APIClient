@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# A Windows or macOS runner's build of what its package holds: the release host and its network process. The
-# binaries are checked as belonging to this revision, the host's engine role is started under this
+# A Windows or macOS runner's build of what its package holds: the release host, its network process and its renderer
+# process. The binaries are checked as belonging to this revision, the host's engine role is started under this
 # OS's sandbox, and both are copied to the directory $2 with the engine module of $3 (qjs.wasm, the same file on every
 # OS) compiled for this one, which the host is built to run; the result file is $1 (testing/ci/report.sh).
 set -u
@@ -27,7 +27,13 @@ step "build" cargo build --locked --release -p apiclient-host -p apiclient-net-p
 # The shipped binaries' graph enables no probe control (host/sandbox/Cargo.toml's `probe` feature).
 step "no probe feature" bash -c 't="$(cargo tree --locked -e features -p apiclient-host -p apiclient-net-process \
   -i apiclient-sandbox)" && ! grep -F "feature \"probe\"" <<< "$t"'
-step "copy" cp "target/release/apiclient-host$exe" "target/release/apiclient-net-process$exe" "$dest/"
+# A workspace of its own, whose lock a crate of renderer/ may change.
+RENDERER_REVISION="$(node ../engine/native_host.mjs --revision renderer)" || exit 2
+step "build of the renderer process" env -C ../renderer_process APICLIENT_REVISION="$RENDERER_REVISION" cargo build --release
+step "copy" cp "target/release/apiclient-host$exe" "target/release/apiclient-net-process$exe" \
+  "../renderer_process/target/release/apiclient-renderer-process$exe" "$dest/"
+step "apiclient-renderer-process --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "apiclient-renderer-process $2" ]' - \
+  "$dest/apiclient-renderer-process$exe" "$RENDERER_REVISION"
 for b in apiclient-host apiclient-net-process; do
   step "$b --version" bash -c '[ "$("$1" --version | tr -d "\r")" = "$2 $3" ]' - "$dest/$b$exe" "$b" \
     "$APICLIENT_REVISION"

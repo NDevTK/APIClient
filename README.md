@@ -72,7 +72,7 @@ black sign, a box or a gap stands in their place, as the font of the text has it
 
 The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 on x64. It holds
 `apiclient-host.exe` (the browser and its window), `apiclient-net-process.exe` (the network process),
-`qjs.cwasm` and `qjs.mjs.build.json` (the compiled engine and its build stamp), `run.cmd` and `SHA256SUMS`.
+`apiclient-renderer-process.exe` (the solver's engine), `qjs.cwasm` and `qjs.mjs.build.json` (the compiled engine and its build stamp), `run.cmd` and `SHA256SUMS`.
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-windows-x64.md` names the artifact and
    its download address, which GitHub serves to a signed-in account until the repository's artifact retention
@@ -95,7 +95,8 @@ The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 o
 ### macOS
 
 The package `apiclient-macos-arm64-<revision>` runs on Apple silicon Macs. It holds `apiclient-host` (the
-browser and its window), `apiclient-net-process` (the network process), `qjs.cwasm` and `qjs.mjs.build.json` (the
+browser and its window), `apiclient-net-process` (the network process),
+`apiclient-renderer-process` (the solver's engine), `qjs.cwasm` and `qjs.mjs.build.json` (the
 compiled engine and its build stamp), `run.sh` and `SHA256SUMS`.
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-macos-arm64.md` names the artifact and
@@ -132,7 +133,7 @@ are `TF_DOCS` in `engine/host/test_forced.c`.
 ### Running it
 
 `node engine/build.mjs` installs the WASM engine at `engine/host/out/abi/qjs.wasm`, and `node engine/build.mjs
-native-host` compiles it for this platform (`qjs.cwasm`) and builds the host that runs it, and its network process, in
+native-host` compiles it for this platform (`qjs.cwasm`) and builds the host that runs it, its network process and its renderer process, in
 `engine/host/out`:
 
 ```
@@ -141,12 +142,11 @@ engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
   --window --seed https://example.com/
 ```
 
-Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions, the record store of
-the product's identities among it, lives there; a run in a fresh one starts from an empty product.
+Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions lives there.
 
 `--engine-native <qjs-native program>` runs the native engine build in place of `--engine` (Linux,
-development only). The host writes the result document to stdout as one `@RESULT` line (and `@PARK` for
-the parked frontier), and its records (`@SEND`, `@E`, DFAIL sites and the rest) to stderr as JSON lines.
+development only). The host writes its records to stderr as JSON lines: the requests it sends (`@SEND`), and of the pages it
+solves what was proven (`@FOUND`), the requests their code composes (`@RECORD`) and what they came to that is not built (`@GAP`).
 
 ## Layout
 
@@ -170,7 +170,6 @@ GitHub Actions runs them, and <https://ndevtk.github.io/APIClient/> shows the re
 |---|---|---|
 | `fixtures` | Every test document on the native engine | Each batch of changes, before it reaches `main` |
 | `test262` | The JavaScript standard's own tests, on the new engine | Once a day, when that engine changed |
-| `wpt` | The web platform tests | Daily, when `main` has moved |
 | `host-matrix` | The host on Linux, Windows and macOS, and the three packages, each run on its own system | By hand |
 | `chrome-roll` | Whether a newer major Chrome is out, and what differs | Daily |
 

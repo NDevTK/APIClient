@@ -24,7 +24,7 @@ use crate::page_cursor;
 use apiclient_window::Modifiers;
 
 use crate::pointer::PointerInput;
-use crate::random_key::PageSecret;
+use crate::random_key::RandomKey;
 use crate::session::{Begin, EngineBinary, refuse_unless, seat_document, top_level_facts};
 
 /// The chrome document's address: the host's own, under `invalid.`, which no resolver answers (RFC 6761 §6.4
@@ -347,7 +347,7 @@ fn seat(pump: &Pump, e: &ChromeEngine) -> Result<EngineProcess, EngineFailure> {
 fn prepare(p: &mut EngineProcess, e: &ChromeEngine) -> Result<(), EngineFailure> {
     // The chrome is one world the person sees, presented while the window is open.
     p.qjs_set_observed_world()?;
-    let environment = e.environment.clone() + &PageSecret::draw().root_key().line();
+    let environment = e.environment.clone() + &RandomKey::draw().line();
     p.qjs_adopt_environment(environment.as_bytes())?;
     p.qjs_set_presented()?;
     let facts = top_level_facts(ADDRESS, DOCUMENT.as_bytes(), HEADERS, b"N", b"none", b"-");

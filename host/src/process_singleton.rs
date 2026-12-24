@@ -322,33 +322,6 @@ fn try_lock(f: &File) -> bool {
     }
 }
 
-/// The lock on a store that a finishing host still writes after it let go of the user data directory. Held until it
-/// is dropped, or its process ends.
-pub struct StoreLock(#[allow(dead_code, reason = "held, never read")] File);
-
-impl StoreLock {
-    /// The lock at `path`, held by this process now, or once its holder let go of it: then a thread that waits
-    /// hands it on and wakes `waker`.
-    pub fn take(path: &Path, waker: Waker) -> Result<StoreLock, Receiver<StoreLock>> {
-        let f = open_lock(path);
-        if try_lock(&f) {
-            return Ok(StoreLock(f));
-        }
-        let (tx, rx) = channel();
-        std::thread::Builder::new()
-            .name("store lock".to_owned())
-            .spawn(move || {
-                f.lock()
-                    .unwrap_or_else(|e| panic!("the store's lock cannot be waited for: {e}"));
-                if tx.send(StoreLock(f)).is_ok() {
-                    waker.wake();
-                }
-            })
-            .expect("the OS refused the lock's thread");
-        Err(rx)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,22 +412,5 @@ mod tests {
         std::fs::write(d.0.join("SingletonLock"), "").expect("a lock nobody holds");
         std::fs::write(d.0.join("SingletonSocket"), "/nowhere/at/all\n1\n").expect("its socket");
         held(ask(&d.0, &start("a")));
-    }
-
-    #[test]
-    fn a_store_lock_is_waited_for() {
-        let d = Dir::new("store");
-        std::fs::create_dir_all(&d.0).expect("the directory");
-        let path = d.0.join("Park Documents Lock");
-        let pump = apiclient_sandbox::pump::Pump::new();
-        let Ok(first) = StoreLock::take(&path, pump.waker()) else {
-            panic!("a free lock is taken at once")
-        };
-        let Err(rx) = StoreLock::take(&path, pump.waker()) else {
-            panic!("a held lock is waited for")
-        };
-        assert!(rx.try_recv().is_err());
-        drop(first);
-        rx.recv().expect("the lock, once it is free");
     }
 }

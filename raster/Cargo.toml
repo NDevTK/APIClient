@@ -1,0 +1,12 @@
+# The rasterizer: takes a display list and draws a tile of it. It reads no file format, takes pictures as pixels and glyphs as
+# outlines, and depends on nothing, so the renderer, a canvas and the window's own drawing can use it.
+[package]
+name = "raster"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[workspace]

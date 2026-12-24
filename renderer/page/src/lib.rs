@@ -18,10 +18,10 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::member::{thread, web};
 use renderer_web::request::{self, Request};
-pub use renderer_web::request::{Filter, Reply, Sent, Use};
+pub use renderer_web::request::{Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
 use renderer_web::tasks::{self, Ready};
-use renderer_web::{body, javascript, markup, window};
+use renderer_web::{body, exchange, history, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -40,6 +40,8 @@ record! {
         parser: Ref<Parser>,
         /// HTML §4.12.1.1 "pending parsing-blocking script", a `Request`.
         blocks: Ref<Request>,
+                /// The request that the script on top of the stack stands still for.
+        pauses: Ref<Request>,
         /// The request that the machine at the bottom of the stack ends.
         running: Ref<Request>,
         /// How many of the scripts for the end of the document had their turn.
@@ -120,6 +122,13 @@ pub enum Rest {
         parser: Ref<Parser>,
         text: Value,
     },
+    /// A script or a click takes the page to an address that holds something unknown, for a driver that asked with
+    /// [`Pages::asks_writes`]: the text as the page gave it, before it is parsed, and the member that did: `location` for that and
+    /// what a Location has, whose setters of a part give the whole address, and `href` for a link.
+    Goes {
+        member: Name,
+        text: Value,
+    },
     /// The program that an attack brings called `fired` with this.
     Fired(Value),
     /// The page came to something that is not built, and goes on without it.
@@ -153,7 +162,7 @@ pub enum Answer {
 pub struct Pages<'s> {
     pub store: &'s Store,
     pub interpreter: Interpreter<'s>,
-    /// Whether a page rests at each write.
+    /// Whether a page rests at each write, and at each navigation to an address that holds something unknown.
     pub asks_writes: bool,
     /// Whether the text of an exception that nobody caught or canceled is printed.
     pub prints_errors: bool,
@@ -237,6 +246,11 @@ impl<'s> Pages<'s> {
         Sent::of(&self.interpreter, &world.mem, asked.request)
     }
 
+    /// The texts of what the page asks for, which say where their units came from.
+    pub fn parts(&self, world: &World, asked: Asked) -> Parts {
+        Parts::of(&world.mem, asked.request)
+    }
+
     /// Answers the request of this number. One that nobody waits for any more is left as it is.
     pub fn answer(&mut self, world: &mut World, id: u32, answer: Answer) {
         self.interpreter.stand(&world.mem, Self::path(world));
@@ -306,6 +320,17 @@ impl<'s> Pages<'s> {
                 });
             }
             let page = world.anchor::<Page>();
+            if let Some(pauses) = world.mem.get(page).pauses.some() {
+                if world.mem.get(pauses).answer == Value::HOLE {
+                    let requests = world.mem.get(tasks::of(&self.interpreter, &world.mem)).open;
+                    return Rest::Waits {
+                        requests,
+                        time: None,
+                    };
+                }
+                world.mem.edit(page).pauses = Ref::NONE;
+                machine::answer(&mut world.stack, Value::UNDEFINED);
+            }
             if world.mem.get(page).written != Value::HOLE {
                 let page = world.mem.edit(page);
                 let (parser, text) = (page.parser, std::mem::take(&mut page.written));
@@ -364,7 +389,7 @@ impl<'s> Pages<'s> {
         let page = world.anchor::<Page>();
         let of = world.mem.edit(page);
         let (parser, running) = (of.parser, of.running);
-        (of.parses, of.running) = (0, Ref::NONE);
+        (of.parses, of.running, of.pauses) = (0, Ref::NONE, Ref::NONE);
         while Parser::has_insertion_point(&world.mem, parser) {
             Parser::script_ran(&mut world.mem, parser);
         }
@@ -589,7 +614,15 @@ impl<'s> Pages<'s> {
                 })
             }
             interpret::Rest::Host { call, value, .. } => {
+                if let Some(request) = exchange::paused(self.store, call, value) {
+                    world.mem.edit(page).pauses = request;
+                    return None;
+                }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if let Some(text) = history::asked(&world.mem, value) {
+                    let member = call;
+                    return self.asks_writes.then_some(Rest::Goes { member, text });
+                }
                 if let Some((parser, text)) = markup::asked(&world.mem, value) {
                     let sink = call;
                     return self

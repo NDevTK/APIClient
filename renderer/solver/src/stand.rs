@@ -113,9 +113,8 @@ impl Item {
         match self {
             Item::World(waiting) => {
                 waiting.stand.let_go();
-                let aim = waiting.aim.as_mut();
-                if let Some(arm) = aim.and_then(|aim| aim.arm.as_mut()) {
-                    arm.stand.let_go();
+                if let Some(aim) = &mut waiting.aim {
+                    aim.let_go();
                 }
             }
             Item::Seek(seek) => seek.let_go(),

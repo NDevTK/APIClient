@@ -137,20 +137,22 @@ async function renderer() {
     if (!reason) die(`renderer/recursion.txt names ${l} without its reason`);
     return { name, reason, met: false };
   });
-  const built = execFileSync('cargo', ['test', '--no-run', '--quiet', '--message-format=json'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const test = (cwd) => execFileSync('cargo', ['test', '--no-run', '--quiet', '--message-format=json'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
+  /* The renderer's tests link the crates beside it that it uses; the rasterizer has only its own. */
+  const built = test(root) + test(fileURLToPath(new URL('../raster/', import.meta.url)));
   const programs = built.split('\n').filter(Boolean).map((l) => JSON.parse(l)).map((m) => m.executable).filter(Boolean);
   if (!programs.length) die('cargo named no test program');
   const bad = new Set();
   let functions = 0;
   for (const program of programs) {
     const { addr, edges } = await calls(program);
-    const own = [...addr.keys()].filter((n) => /renderer_|\d(cookies|unicode|url)\d/.test(n));
+    const own = [...addr.keys()].filter((n) => /renderer_|\d(cookies|raster|unicode|url)\d/.test(n));
     if (!own.length) die(`${program} has no function of the renderer's crates, so its names were not read`);
     functions += own.length;
     for (const comp of cycles(edges)) {
       const names = execFileSync('c++filt', comp, { encoding: 'utf8' }).trim().split('\n').map((n) => n.replace(/\[[0-9a-f]+\]/g, ''));
       /* A library's own cycle over a closure of ours has our name in its type alone; if the closure is in it, by itself. */
-      if (!names.some((n) => /^<?(renderer_|cookies::|unicode::|url::)/.test(n))) continue;
+      if (!names.some((n) => /^<?(renderer_|cookies::|raster::|unicode::|url::)/.test(n))) continue;
       const known = fixed.find((f) => names.includes(f.name));
       if (known) known.met = true; else bad.add(names.join(' -> '));
     }

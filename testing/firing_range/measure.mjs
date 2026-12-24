@@ -24,23 +24,21 @@ const seeds = JSON.parse(readFileSync(SEEDS, 'utf8')).seeds, ids = seeds.map((s)
 
 const run = (args, out) => new Promise((r) => spawn(process.execPath, args, { stdio: ['ignore', out, out] }).on('exit', r));
 
-// Each page's verdict: `proven` with its sinks, `reached` with its searches and what each stands at, or `none`.
+// Each page's verdict: `proven` with its sinks, `died` with why its renderer ended, or `none`.
 function verdicts(dir) {
   const rows = new Map();
   for (const shard of readdirSync(dir).filter((d) => /^shard\d$/.test(d))) {
     for (const f of readdirSync(join(dir, shard)).filter((n) => n.endsWith('.result.json.gz'))) {
       const id = f.slice(0, -'.result.json.gz'.length);
-      const { securitySinks } = JSON.parse(gunzipSync(readFileSync(join(dir, shard, f))));
-      if (!securitySinks) {
+      const { found, solving, gone } = JSON.parse(gunzipSync(readFileSync(join(dir, shard, f))));
+      if (!solving) {
         const { terminal } = JSON.parse(readFileSync(join(dir, shard, `${id}.engine.json`), 'utf8'));
-        rows.set(id, `died ${terminal.file}: ${(terminal.message ?? terminal.kind).slice(0, 160)}`);
+        rows.set(id, `not solved: ${terminal.file ?? ''} ${(terminal.message ?? terminal.kind).slice(0, 160)}`);
         continue;
       }
-      const texts = (p) => [...new Set(securitySinks.filter(p).map((s) => `${s.sink} <- ${s.source.split(':')[0].replace(/\)\.\d+/g, ').*').slice(0, 46)}` +
-        ('poc' in s ? '' : ` [${s.why ?? s.search}]`)))].sort().join('; ');
-      const found = (s) => 'poc' in s, asked = (s) => found(s) && !s.attack.some((a) => a.notAsked);
-      const proven = texts(found), reached = texts((s) => !found(s));
-      rows.set(id, proven ? `proven${securitySinks.some(asked) ? '' : ' (server not asked)'} ${proven}` : reached ? `reached ${reached}` : 'none');
+      const texts = [...new Set(found.map((s) => `${s.sink} <- ${s.source.slice(0, 46)}`))].sort().join('; ');
+      const asked = found.some((s) => !s.notAsked);
+      rows.set(id, texts ? `proven${asked ? '' : ' (server not asked)'} ${texts}` : gone.length ? `died ${gone[0].slice(0, 160)}` : 'none');
     }
   }
   const chrome = join(dir, 'chrome.json'), fired = new Map();
