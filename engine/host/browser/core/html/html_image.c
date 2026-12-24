@@ -237,11 +237,12 @@ static void img_forget_data(JSContext *ctx, JSValueConst st)
     JS_SetPropertyStr(ctx, st, "preferredHeight", JS_NULL);
 }
 
-/* The current request of `el`, a wrapper, came to `state`, which its rendering shows. */
+/* The current request of `el`, a wrapper, came to `state`, which its rendering shows, the style of its box included
+   (core/layout/image_fallback.h). */
 static void img_state_set(JSContext *ctx, JSValueConst el, JSValueConst st, HtmlImageState state)
 {
     st_set_int(ctx, st, "state", state);
-    flow_running_box_written(lxb_dom_interface_element(node_of(el)));
+    flow_running_effect_written(lxb_dom_interface_element(node_of(el)), true);
     visual_update_element_box_changed(lxb_dom_interface_element(node_of(el)));
 }
 
