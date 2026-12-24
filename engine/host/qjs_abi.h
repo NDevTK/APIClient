@@ -353,13 +353,6 @@ QJS_EXPORT const char *qjs_paint_world(void);
    appearance a browser would have produced. It is NECESSARY for that and it is not sufficient. */
 QJS_EXPORT const char *qjs_paint_forced(void);
 
-/* THE INSTRUMENT SEAM — a program a DRIVER wants evaluated in the analysed document's realm, and the dumped
-   completion values coming back, one per live timeline. Its contract is at its body in main.c and its whole
-   design at solver/engine.h's engine_request_dump; what is worth knowing from a declaration is that the two
-   are a PAIR and that neither is part of the product's finding surface. */
-QJS_EXPORT void qjs_request_dump(const char *program);
-QJS_EXPORT const char *qjs_dumps(void);
-
 
 /* …AND EVERY WORLD THIS RUN GOES ON TO MINT, WHICH THE ASK ABOVE CANNOT COVER AT ANY CADENCE — @PERWORLD. The
    ask above names the timelines alive when it is called; a host reaches this engine only BETWEEN two steps, so
