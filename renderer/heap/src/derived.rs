@@ -4,33 +4,88 @@
 
 use crate::mem::Mem;
 use crate::record::{Record, Ref};
+use crate::world::{Heap, Held};
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 const BITS: u32 = 6;
 
 /// Answers of type `T` for records of type `K`. A map belongs to one world, as its handles do: a fork's other side takes a
-/// clone along, and in a release build a sister world has other records at the same places.
+/// clone along, and in a release build a sister world has other records at the same places. Its memory counts against the
+/// heap's ceiling, but for what an answer itself points at.
 pub struct Derived<K: ?Sized, T> {
+    heap: Arc<Heap>,
     top: Option<Arc<Node<T>>>,
     /// The level of the top, a leaf's being 0.
     height: u32,
     of: PhantomData<fn() -> *const K>,
 }
 
-/// Up to 64 entries, those that are there in a row, and a bit for each. A leaf's are the answers of 64 places.
+/// Up to 64 entries, those that are there in a row, and a bit for each.
+struct Node<T> {
+    all: u64,
+    row: Row<T>,
+    held: Held,
+}
+
 #[derive(Clone)]
-enum Node<T> {
-    Inner(u64, Vec<Arc<Node<T>>>),
-    Leaf(u64, Vec<T>),
+enum Row<T> {
+    Inner(Vec<Arc<Node<T>>>),
+    /// The answers of 64 places.
+    Leaf(Vec<T>),
 }
 
 impl<T> Node<T> {
-    fn empty(level: u32) -> Arc<Node<T>> {
-        Arc::new(match level {
-            0 => Node::Leaf(0, Vec::new()),
-            _ => Node::Inner(0, Vec::new()),
-        })
+    fn new(heap: &Arc<Heap>, all: u64, row: Row<T>) -> Arc<Node<T>> {
+        let held = Held::new(heap, 0);
+        let mut node = Node { all, row, held };
+        node.count();
+        Arc::new(node)
+    }
+
+    fn empty(heap: &Arc<Heap>, level: u32) -> Arc<Node<T>> {
+        let row = match level {
+            0 => Row::Leaf(Vec::new()),
+            _ => Row::Inner(Vec::new()),
+        };
+        Node::new(heap, 0, row)
+    }
+
+    fn inner(&mut self) -> &mut Vec<Arc<Node<T>>> {
+        match &mut self.row {
+            Row::Inner(row) => row,
+            Row::Leaf(_) => unreachable!("a leaf above the lowest level"),
+        }
+    }
+
+    fn leaf(&mut self) -> &mut Vec<T> {
+        match &mut self.row {
+            Row::Leaf(row) => row,
+            Row::Inner(_) => unreachable!("an inner node at the lowest level"),
+        }
+    }
+
+    fn count(&mut self) {
+        let row = match &self.row {
+            Row::Inner(row) => row.capacity() * size_of::<Arc<Node<T>>>(),
+            Row::Leaf(row) => row.capacity() * size_of::<T>(),
+        };
+        // The two counts of an `Arc` stand before it.
+        self.held
+            .resize(2 * size_of::<usize>() + size_of::<Node<T>>() + row);
+    }
+}
+
+impl<T: Clone> Clone for Node<T> {
+    fn clone(&self) -> Self {
+        let held = Held::new(self.held.heap(), 0);
+        let mut node = Node {
+            all: self.all,
+            row: self.row.clone(),
+            held,
+        };
+        node.count();
+        node
     }
 }
 
@@ -50,23 +105,25 @@ fn there(all: u64) -> impl Iterator<Item = u64> {
 impl<K: ?Sized, T> Clone for Derived<K, T> {
     fn clone(&self) -> Self {
         Derived {
+            heap: self.heap.clone(),
             top: self.top.clone(),
-            ..*self
-        }
-    }
-}
-
-impl<K: ?Sized, T> Default for Derived<K, T> {
-    fn default() -> Self {
-        Derived {
-            top: None,
-            height: 0,
+            height: self.height,
             of: PhantomData,
         }
     }
 }
 
 impl<K: Record + ?Sized, T: Clone> Derived<K, T> {
+    /// A map of nothing, for a world of the heap.
+    pub fn new(heap: &Arc<Heap>) -> Derived<K, T> {
+        Derived {
+            heap: heap.clone(),
+            top: None,
+            height: 0,
+            of: PhantomData,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.top.is_none()
     }
@@ -81,17 +138,15 @@ impl<K: Record + ?Sized, T: Clone> Derived<K, T> {
         let mut node = self.top.as_deref().filter(|_| self.covers(place))?;
         let mut level = self.height;
         loop {
-            match node {
-                Node::Inner(all, row) => {
-                    let (_, at, there) = entry(*all, place, level);
-                    node = there.then(|| &*row[at])?;
-                    level -= 1;
-                }
-                Node::Leaf(all, row) => {
-                    let (_, at, there) = entry(*all, place, 0);
-                    return there.then(|| &row[at]);
-                }
+            let (_, at, there) = entry(node.all, place, level);
+            if !there {
+                return None;
             }
+            match &node.row {
+                Row::Inner(row) => node = &row[at],
+                Row::Leaf(row) => return Some(&row[at]),
+            }
+            level -= 1;
         }
     }
 
@@ -100,36 +155,32 @@ impl<K: Record + ?Sized, T: Clone> Derived<K, T> {
         let place = r.place();
         while !self.covers(place) {
             if let Some(top) = self.top.take() {
-                self.top = Some(Arc::new(Node::Inner(1, vec![top])));
+                self.top = Some(Node::new(&self.heap, 1, Row::Inner(vec![top])));
                 self.height += 1;
             } else {
                 self.height = place.max(1).ilog2() / BITS;
-                self.top = Some(Node::empty(self.height));
+                self.top = Some(Node::empty(&self.heap, self.height));
             }
         }
-        let mut node = self.top.as_mut().expect("a top");
+        let mut node = Arc::make_mut(self.top.as_mut().expect("a top"));
         let mut level = self.height;
-        loop {
-            match Arc::make_mut(node) {
-                Node::Inner(all, row) => {
-                    let (bit, at, there) = entry(*all, place, level);
-                    level -= 1;
-                    if !there {
-                        *all |= bit;
-                        row.insert(at, Node::empty(level));
-                    }
-                    node = &mut row[at];
-                }
-                Node::Leaf(all, row) => {
-                    let (bit, at, there) = entry(*all, place, 0);
-                    if !there {
-                        *all |= bit;
-                        row.insert(at, new());
-                    }
-                    return &mut row[at];
-                }
+        while level > 0 {
+            let (bit, at, there) = entry(node.all, place, level);
+            level -= 1;
+            if !there {
+                node.all |= bit;
+                node.inner().insert(at, Node::empty(&self.heap, level));
+                node.count();
             }
+            node = Arc::make_mut(&mut node.inner()[at]);
         }
+        let (bit, at, there) = entry(node.all, place, 0);
+        if !there {
+            node.all |= bit;
+            node.leaf().insert(at, new());
+            node.count();
+        }
+        &mut node.leaf()[at]
     }
 
     /// Forgets the answers for records that are dead. Every trace of the world is followed by this, or answers pile up that
@@ -143,15 +194,15 @@ impl<K: Record + ?Sized, T: Clone> Derived<K, T> {
         let mut dead = Vec::new();
         let mut open: Vec<_> = self.top.iter().map(|top| (top, self.height, 0)).collect();
         while let Some((node, level, from)) = open.pop() {
-            match &**node {
-                Node::Inner(all, row) => {
-                    let each = there(*all).zip(row);
+            match &node.row {
+                Row::Inner(row) => {
+                    let each = there(node.all).zip(row);
                     open.extend(
                         each.map(|(i, below)| (below, level - 1, from + (i << (BITS * level)))),
                     );
                 }
-                Node::Leaf(all, row) => {
-                    let each = there(*all).map(|i| Ref::at(from + i)).zip(row);
+                Row::Leaf(row) => {
+                    let each = there(node.all).map(|i| Ref::at(from + i)).zip(row);
                     dead.extend(each.filter(|(r, answer)| !keep(*r, answer)).map(|(r, _)| r));
                 }
             }
@@ -171,38 +222,30 @@ impl<K: Record + ?Sized, T: Clone> Derived<K, T> {
         let mut last = None;
         let mut node = self.top.as_deref();
         for level in (0..=self.height).rev() {
-            let (all, below) = match node.expect("a way to the answer") {
-                Node::Inner(all, row) => (*all, Some(&*row[entry(*all, place, level).1])),
-                Node::Leaf(all, _) => (*all, None),
-            };
-            if all.count_ones() > 1 {
+            let here = node.expect("a way to the answer");
+            if here.all.count_ones() > 1 {
                 last = Some(level);
             }
-            node = below;
+            node = match &here.row {
+                Row::Inner(row) => Some(&*row[entry(here.all, place, level).1]),
+                Row::Leaf(_) => None,
+            };
         }
         let Some(last) = last else {
             self.top = None;
             return;
         };
-        let mut node = self.top.as_mut().expect("a top");
-        for level in (last..=self.height).rev() {
-            match Arc::make_mut(node) {
-                Node::Inner(all, row) => {
-                    let (bit, at, _) = entry(*all, place, level);
-                    if level == last {
-                        *all &= !bit;
-                        row.remove(at);
-                        return;
-                    }
-                    node = &mut row[at];
-                }
-                Node::Leaf(all, row) => {
-                    let (bit, at, _) = entry(*all, place, 0);
-                    *all &= !bit;
-                    row.remove(at);
-                    return;
-                }
-            }
+        let mut node = Arc::make_mut(self.top.as_mut().expect("a top"));
+        for level in (last + 1..=self.height).rev() {
+            let at = entry(node.all, place, level).1;
+            node = Arc::make_mut(&mut node.inner()[at]);
+        }
+        let (bit, at, _) = entry(node.all, place, last);
+        node.all &= !bit;
+        if last > 0 {
+            node.inner().remove(at);
+        } else {
+            node.leaf().remove(at);
         }
     }
 }

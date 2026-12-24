@@ -26,10 +26,10 @@ impl Clone for Counted {
 
 #[test]
 fn a_side_pays_for_what_it_changes() {
-    let heap = Heap::new(&[Kind::of::<Node>()]);
+    let heap = Heap::new(&[Kind::of::<Node>()], 1 << 26);
     let mut world = World::new(&heap);
     let copies = Arc::new(AtomicUsize::new(0));
-    let mut map = Derived::<Node, Counted>::default();
+    let mut map = Derived::<Node, Counted>::new(&heap);
     let records: Vec<_> = (0..5000).map(|_| world.mem.make::<Node>(1).0).collect();
     for r in &records {
         map.entry(*r, || Counted(copies.clone()));
@@ -52,8 +52,30 @@ fn a_side_pays_for_what_it_changes() {
     assert!(records.iter().all(|r| other.get(*r).is_some()));
 }
 
+#[test]
+#[cfg_attr(miri, ignore = "it fills a heap")]
+fn a_map_counts_against_the_ceiling() {
+    let heap = Heap::new(&[Kind::of::<Node>()], 1 << 26);
+    let mut world = World::new(&heap);
+    let mut map = Derived::<Node, [u64; 128]>::new(&heap);
+    let mut made = 0;
+    while heap.has_room() {
+        map.entry(world.mem.make::<Node>(1).0, || [0; 128]);
+        made += 1;
+    }
+    assert!(
+        made > 10_000,
+        "{made} answers of a KiB in 64 MiB, less what is left to steps"
+    );
+    let other = map.clone();
+    drop(map);
+    assert!(!heap.has_room());
+    drop(other);
+    assert!(heap.has_room());
+}
+
 /// A world's side: its map, and what it must hold.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Side {
     map: Derived<Node, String>,
     model: HashMap<Ref<Node>, String>,
@@ -78,9 +100,12 @@ fn next(random: &mut u64) -> usize {
 #[test]
 fn as_a_plain_map() {
     let mut random = 7;
-    let heap = Heap::new(&[Kind::of::<Node>()]);
+    let heap = Heap::new(&[Kind::of::<Node>()], 1 << 26);
     let mut world = World::new(&heap);
-    let mut side = Side::default();
+    let mut side = Side {
+        map: Derived::new(&heap),
+        model: HashMap::new(),
+    };
     let mut asleep: Option<(Root, Side)> = None;
     let mut records = vec![Ref::NONE];
     for step in 0..if cfg!(miri) { 300 } else { 20_000 } {
