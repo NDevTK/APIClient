@@ -220,7 +220,7 @@ fn pid_list(pids: &[u32]) -> String {
 }
 
 /// How many of this process's handles name `\Device\DeviceApi`, `\Device\KsecDD` and the shell's global counters,
-/// which the engine and chrome roles' lockdown closes (windows/handle_closer.rs). Only the `probe` feature builds it.
+/// which the renderer's lockdown closes (windows/handle_closer.rs). Only the `probe` feature builds it.
 #[cfg(all(windows, feature = "probe"))]
 pub fn open_objects_for_probe() -> [usize; 3] {
     backend::open_objects()

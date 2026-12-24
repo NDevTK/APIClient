@@ -93,22 +93,6 @@ choice! {
     }
 }
 
-impl Destination {
-    /// As Fetch spells it.
-    pub fn name(&self) -> &'static str {
-        match self {
-            Destination::None => "",
-            Destination::Script => "script",
-            Destination::Image => "image",
-            Destination::Style => "style",
-            Destination::Json => "json",
-            Destination::Text => "text",
-            Destination::Font => "font",
-            Destination::Track => "track",
-        }
-    }
-}
-
 choice! {
     /// "Type" of a response: what of it the zone sends, and what a script may see of that.
     pub enum Filter {

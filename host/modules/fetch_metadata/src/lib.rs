@@ -46,35 +46,102 @@ impl Mode {
     }
 }
 
-/// Fetch §2.2.5 "Requests": the destinations a navigation request has.
-const NAVIGATION_DESTINATIONS: [&str; 5] = ["document", "embed", "frame", "iframe", "object"];
+/// Fetch §2.2.5 "Requests": a request's destination.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Destination {
+    /// The empty string: `fetch()`, XMLHttpRequest and the like, whose answer the page's own code reads.
+    None,
+    Audio,
+    AudioWorklet,
+    Document,
+    Embed,
+    Font,
+    Frame,
+    IFrame,
+    Image,
+    Json,
+    Manifest,
+    Object,
+    PaintWorklet,
+    Report,
+    Script,
+    ServiceWorker,
+    SharedWorker,
+    Style,
+    Text,
+    Track,
+    Video,
+    Worker,
+    Xslt,
+}
 
-/// Fetch §2.2.5 "Requests": the destinations, the empty string included.
-const DESTINATIONS: [&str; 23] = [
-    "",
-    "audio",
-    "audioworklet",
-    "document",
-    "embed",
-    "font",
-    "frame",
-    "iframe",
-    "image",
-    "json",
-    "manifest",
-    "object",
-    "paintworklet",
-    "report",
-    "script",
-    "serviceworker",
-    "sharedworker",
-    "style",
-    "text",
-    "track",
-    "video",
-    "worker",
-    "xslt",
-];
+impl Destination {
+    /// As the standard spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Destination::None => "",
+            Destination::Audio => "audio",
+            Destination::AudioWorklet => "audioworklet",
+            Destination::Document => "document",
+            Destination::Embed => "embed",
+            Destination::Font => "font",
+            Destination::Frame => "frame",
+            Destination::IFrame => "iframe",
+            Destination::Image => "image",
+            Destination::Json => "json",
+            Destination::Manifest => "manifest",
+            Destination::Object => "object",
+            Destination::PaintWorklet => "paintworklet",
+            Destination::Report => "report",
+            Destination::Script => "script",
+            Destination::ServiceWorker => "serviceworker",
+            Destination::SharedWorker => "sharedworker",
+            Destination::Style => "style",
+            Destination::Text => "text",
+            Destination::Track => "track",
+            Destination::Video => "video",
+            Destination::Worker => "worker",
+            Destination::Xslt => "xslt",
+        }
+    }
+
+    /// The destination of a navigation request.
+    pub fn is_navigation(self) -> bool {
+        use Destination::*;
+        matches!(self, Document | Embed | Frame | IFrame | Object)
+    }
+
+    /// "Script-like".
+    pub fn is_script_like(self) -> bool {
+        use Destination::*;
+        matches!(
+            self,
+            AudioWorklet | PaintWorklet | Script | ServiceWorker | SharedWorker | Worker
+        )
+    }
+
+    /// The destination of a subresource request but for the empty one, which is a `fetch()`'s too: the sets of the standard do not
+    /// part its list.
+    pub fn is_subresource(self) -> bool {
+        use Destination::*;
+        matches!(
+            self,
+            Audio
+                | AudioWorklet
+                | Font
+                | Image
+                | Json
+                | Manifest
+                | PaintWorklet
+                | Script
+                | Style
+                | Text
+                | Track
+                | Video
+                | Xslt
+        )
+    }
+}
 
 /// The facts of one request these algorithms read. `url_list` is the request's URL list as origins, the
 /// current URL last; `origin` is the request's origin, never "client".
@@ -82,7 +149,7 @@ pub struct Request<'a> {
     pub url_list: &'a [Origin],
     pub origin: &'a Origin,
     pub mode: Mode,
-    pub destination: &'a str,
+    pub destination: Destination,
     /// The request's user-activation.
     pub user_activation: bool,
     /// A navigation the person caused through the user agent itself (typing an address, a bookmark):
@@ -201,25 +268,19 @@ pub fn metadata_fields(
         .url_list
         .last()
         .expect("a request's URL list is never empty");
-    assert!(
-        DESTINATIONS.contains(&r.destination),
-        "a destination outside Fetch's list: {:?}",
-        r.destination
-    );
     if !potentially_trustworthy(current) {
         return None;
     }
-    let navigation = NAVIGATION_DESTINATIONS.contains(&r.destination);
+    let navigation = r.destination.is_navigation();
     debug_assert!(
         !r.user_initiated || navigation,
         "only a navigation is caused through the user agent itself"
     );
     let mut fields = Vec::with_capacity(4);
     // §2.1: the destination, with the empty string as "empty".
-    let dest = if r.destination.is_empty() {
-        "empty"
-    } else {
-        r.destination
+    let dest = match r.destination {
+        Destination::None => "empty",
+        destination => destination.name(),
     };
     fields.push(("Sec-Fetch-Dest", dest.to_string()));
     // §2.2: the mode.

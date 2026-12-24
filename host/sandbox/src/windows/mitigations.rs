@@ -65,8 +65,7 @@ pub(super) fn lock_down() {
     );
 }
 
-/// MITIGATION_DYNAMIC_CODE_DISABLE (Arbitrary Code Guard): no executable memory is mapped or made from here on, so
-/// it follows the engine's own module.
+/// MITIGATION_DYNAMIC_CODE_DISABLE (Arbitrary Code Guard): no executable memory is mapped or made from here on.
 pub(super) fn prohibit_dynamic_code() {
     set(ProcessDynamicCodePolicy, 0b1, "prohibiting dynamic code");
 }

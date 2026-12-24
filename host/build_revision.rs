@@ -31,8 +31,4 @@ pub fn main() {
          recompile it when APICLIENT_REVISION changed"
     );
     println!("cargo::rustc-env=APICLIENT_REVISION={revision}");
-    // The triple the member is compiled for, which the engine module it runs is compiled for too (instance.rs).
-    let target =
-        std::env::var("TARGET").expect("cargo states the target of what a build script builds");
-    println!("cargo::rustc-env=APICLIENT_TARGET={target}");
 }

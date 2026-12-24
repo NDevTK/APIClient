@@ -15,6 +15,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use url::Url;
 
 use apiclient_check::dfail;
+use apiclient_messages::Credentials;
 use apiclient_net::{
     CredentialState, Header, NetProcess, PrivacyMode, Protocol, Reply, Request, SendError,
     request_priority_to_string,
@@ -40,7 +41,7 @@ use crate::answer_record::AnswerRecord;
 use crate::grant_store::GrantStore;
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_origin_header, request_referrer};
 use cookie_jar::{Host, Jar, Retrieval, Source, Uri};
-use fetch_metadata::{Mode, Origin};
+use fetch_metadata::{Destination, Mode, Origin};
 use http_cache::{Field, HttpCache, Key, Plan, Transaction};
 
 /// The zone's own record of a document it provisioned: its name, its URL, its origin and how it was reached.
@@ -89,12 +90,11 @@ impl Tainting {
 pub struct FetchRequest {
     pub method: String,
     pub url: String,
-    pub destination: String,
+    pub destination: Destination,
     pub mode: Mode,
-    /// `omit`, `same-origin` or `include`.
-    pub credentials: String,
-    /// Fetch §2.2.5: `no-referrer` or a URL.
-    pub referrer: String,
+    pub credentials: Credentials,
+    /// Fetch §2.2.5: the referrer's URL, or none for "no-referrer".
+    pub referrer: Option<String>,
     pub referrer_policy: ReferrerPolicy,
     pub page_headers: Vec<(Vec<u8>, Vec<u8>, Bytes)>,
     pub body: Option<Vec<u8>>,
@@ -229,14 +229,6 @@ fn nosniff(headers: &[Header]) -> bool {
         let first = v.split(|&b| b == b',').next().unwrap_or(&[]);
         first.trim_ascii().eq_ignore_ascii_case(b"nosniff")
     })
-}
-
-/// Fetch §2.2.5: a destination is script-like.
-fn script_like(destination: &str) -> bool {
-    matches!(
-        destination,
-        "audioworklet" | "paintworklet" | "script" | "serviceworker" | "sharedworker" | "worker"
-    )
 }
 
 /// The site a cookie's same-site question compares (HTML §7.1.1.1 Sites' obtain a site, schemeful) of a URL a
@@ -427,15 +419,15 @@ fn cache_key(
     // HttpUtil::SpecForRequest: no credentials in the key's URL.
     u.set_username("");
     u.set_password("");
-    let subframe = matches!(r.destination.as_str(), "iframe" | "frame");
+    let subframe = matches!(r.destination, Destination::IFrame | Destination::Frame);
     // The client's site is its origin's: an initial about:blank document has the creator's origin and no host.
     let client_site = r.client.as_ref().map(|c| site_of_origin(&c.origin));
     let frame_site = match &client_site {
         Some(s) if !subframe => s.clone(),
         _ => site_of_url(wire),
     };
-    let cross_site_navigation =
-        r.destination == "document" && client_site.is_some_and(|s| s != site_of_url(wire));
+    let cross_site_navigation = r.destination == Destination::Document
+        && client_site.is_some_and(|s| s != site_of_url(wire));
     Some(Key::new(
         partition,
         &frame_site,
@@ -476,7 +468,7 @@ pub struct Refusal {
 struct RecordedFacts {
     asker: Asker,
     url: String,
-    destination: String,
+    destination: Destination,
     provenance: Reach,
     doc: DocRecord,
     pinned: Pinned,
@@ -494,7 +486,7 @@ impl RecordedFacts {
         RecordedFacts {
             asker: f.asker,
             url: f.url.to_owned(),
-            destination: f.destination.to_owned(),
+            destination: f.destination,
             provenance: f.provenance,
             doc: f.doc,
             pinned: f.pinned,
@@ -512,7 +504,7 @@ impl RecordedFacts {
         Facts {
             asker: self.asker,
             url: &self.url,
-            destination: &self.destination,
+            destination: self.destination,
             provenance: self.provenance,
             doc: self.doc,
             pinned: self.pinned,
@@ -609,7 +601,7 @@ pub struct RefusalWitness {
     pub fetch: FetchId,
     pub leg: &'static str,
     pub redirect: bool,
-    pub destination: String,
+    pub destination: Destination,
     /// The zone's record of the requesting document; None for a request no document made.
     pub requester: Option<DocumentRecord>,
     facts: RecordedFacts,
@@ -727,10 +719,7 @@ impl Fetch {
 
     /// `r`, whose URL is `first`, before its first hop.
     fn new(r: FetchRequest, top_level: Option<String>, first: Url) -> Fetch {
-        let navigation = matches!(
-            r.destination.as_str(),
-            "document" | "embed" | "frame" | "iframe" | "object"
-        );
+        let navigation = r.destination.is_navigation();
         let request_origin = r
             .client
             .as_ref()
@@ -821,7 +810,7 @@ impl Fetch {
         let h = self.hop();
         compose(&Composition {
             url: h.current.as_str(),
-            destination: &self.r.destination,
+            destination: self.r.destination,
             is_prefetch: self.r.is_prefetch,
             navigation: self.navigation,
             page_headers: &h.pairs,
@@ -1165,7 +1154,7 @@ impl ZoneFetch {
                 Leg::Actual => "actual",
             },
             redirect: refusal.redirect,
-            destination: f.r.destination.clone(),
+            destination: f.r.destination,
             requester: f.r.client.clone(),
             facts: refusal.facts,
             vector: refusal.vector,
@@ -1748,8 +1737,8 @@ impl ZoneFetch {
                         && (!safelisted_method(&f.method) || has_unsafe_request_header(&pairs))));
             Tainting::Cors
         };
-        let include_credentials = r.credentials == "include"
-            || (r.credentials == "same-origin" && f.tainting == Tainting::Basic);
+        let include_credentials = r.credentials == Credentials::Include
+            || (r.credentials == Credentials::SameOrigin && f.tainting == Tainting::Basic);
         let headers = if classes.is_empty() {
             None
         } else {
@@ -1758,7 +1747,7 @@ impl ZoneFetch {
         let facts = Facts {
             asker: r.asker,
             url: current.as_str(),
-            destination: &r.destination,
+            destination: r.destination,
             provenance: r.provenance,
             doc: f.doc,
             pinned: r.pinned,
@@ -1782,7 +1771,7 @@ impl ZoneFetch {
             url_list: &url_origins,
             origin: &f.request_origin,
             mode: r.mode,
-            destination: &r.destination,
+            destination: r.destination,
             user_activation: r.user_activation,
             user_initiated: r.client.is_none(),
         };
@@ -1796,20 +1785,21 @@ impl ZoneFetch {
                 mode_word(r.mode),
                 current.as_str(),
                 f.policy,
-                r.destination.is_empty() && !r.is_prefetch,
+                r.destination == Destination::None && !r.is_prefetch,
             )
         };
         let referer = match &r.client {
-            Some(c) if r.referrer != "no-referrer" => {
-                request_referrer(&r.referrer, f.policy, &c.url, current.as_str())
-            }
-            _ => None,
+            Some(_) => r
+                .referrer
+                .as_ref()
+                .and_then(|from| request_referrer(from, f.policy, current.as_str())),
+            None => None,
         };
         let fetch_metadata =
             fetch_metadata::metadata_fields(&md_request, &site_fn).unwrap_or_default();
         // RFC 6265bis-22 §5.2 "Same-site" and "cross-site" Requests: a typed navigation has no initiator; a
         // page's request is same-site when every URL of its chain is same-site with the site it compares against.
-        let top_level_navigation = r.destination == "document";
+        let top_level_navigation = r.destination == Destination::Document;
         let same_site = match (&r.client, &f.top_level) {
             (None, _) => true,
             (Some(c), t) => {
@@ -1835,7 +1825,7 @@ impl ZoneFetch {
                 key: &partition,
                 origin: &serialized_origin,
                 url: wire.as_str(),
-                credentials_include: r.credentials == "include",
+                credentials_include: r.credentials == Credentials::Include,
             };
             let names = unsafe_request_header_names(&pairs);
             let now = now_micros();
@@ -1858,7 +1848,7 @@ impl ZoneFetch {
                         why: format!("the zone's URL parser refuses {wire}: {e}"),
                     })?;
                 let composed = compose_preflight(&PreflightComposition {
-                    destination: &r.destination,
+                    destination: r.destination,
                     method: &f.method,
                     unsafe_names: &names,
                     origin: &serialized_origin,
@@ -1930,7 +1920,7 @@ impl ZoneFetch {
     /// the observed world made it. Err is the network error that ends the actual request.
     fn after_preflight(&mut self, f: &mut Fetch, answer: &Answer) -> Result<(), Stop> {
         let h = f.hop();
-        let credentials_include = f.r.credentials == "include";
+        let credentials_include = f.r.credentials == Credentials::Include;
         let matched = Matched {
             key: &h.partition,
             origin: &h.serialized_origin,
@@ -2011,7 +2001,7 @@ impl ZoneFetch {
             && !cors_check(
                 get(&reply.headers, "Access-Control-Allow-Origin").as_deref(),
                 get(&reply.headers, "Access-Control-Allow-Credentials").as_deref(),
-                f.r.credentials == "include",
+                f.r.credentials == Credentials::Include,
                 &h.serialized_origin,
             )
         {
@@ -2137,8 +2127,8 @@ impl ZoneFetch {
         // nosniff?, over the MIME type §3.5 extracts (approximated by the supplied type).
         let essence = supplied.as_ref().map(mime_sniff::MimeType::essence);
         let essence = essence.as_deref();
-        let destination = f.r.destination.as_str();
-        let mime_blocked = script_like(destination)
+        let destination = f.r.destination;
+        let mime_blocked = destination.is_script_like()
             && essence.is_some_and(|e| {
                 e.starts_with("audio/")
                     || e.starts_with("image/")
@@ -2146,8 +2136,9 @@ impl ZoneFetch {
                     || e == "text/csv"
             });
         let nosniff_blocked = nosniff
-            && ((script_like(destination) && !essence.is_some_and(mime_sniff::javascript_essence))
-                || (destination == "style" && essence != Some("text/css")));
+            && ((destination.is_script_like()
+                && !essence.is_some_and(mime_sniff::javascript_essence))
+                || (destination == Destination::Style && essence != Some("text/css")));
         if mime_blocked || nosniff_blocked {
             return Next::Done(Outcome::NetworkError {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
@@ -2157,7 +2148,8 @@ impl ZoneFetch {
         // one, and an opaque response fails a fetch() by any metadata and an element by what names a digest.
         let integrity = Integrity::parse(&f.r.integrity);
         let opaque_fails = f.tainting == Tainting::Opaque
-            && (integrity.asks() || (f.r.destination.is_empty() && !f.r.integrity.is_empty()));
+            && (integrity.asks()
+                || (f.r.destination == Destination::None && !f.r.integrity.is_empty()));
         if opaque_fails || !integrity.matches(&reply.body) {
             return Next::Done(Outcome::NetworkError {
                 why: format!("{current} is not what the request's integrity metadata names"),
@@ -2193,7 +2185,7 @@ fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> Pa
     let exchange = observed::Exchange {
         method: f.method.clone(),
         url: h.wire.to_string(),
-        destination: f.r.destination.clone(),
+        destination: f.r.destination,
         is_prefetch: f.r.is_prefetch,
         redirected: h.index > 0,
         requester: f
@@ -2338,8 +2330,8 @@ pub(crate) mod tests {
         let seen = "https://a.test/";
         let mut r = typed(seen);
         r.asker = Asker::PersonSend;
-        r.destination = String::new();
-        r.credentials = "include".to_owned();
+        r.destination = Destination::None;
+        r.credentials = Credentials::Include;
         r.mode = Mode::Cors;
         r.client = Some(DocumentRecord {
             name: "d1".to_owned(),
@@ -2368,8 +2360,8 @@ pub(crate) mod tests {
         let mut z = zone_fetch();
         let mut f = paused_at("https://b.test/x?q=1").f;
         f.r.asker = Role::Person.into();
-        f.r.destination = String::new();
-        f.r.credentials = "include".to_owned();
+        f.r.destination = Destination::None;
+        f.r.credentials = Credentials::Include;
         f.r.mode = Mode::Cors;
         let seen = Url::parse("https://a.test/", None).expect("a URL");
         f.r.client = Some(DocumentRecord {
@@ -2501,15 +2493,15 @@ pub(crate) mod tests {
         store(&mut z, b"open=o1; SameSite=None; Secure");
         store(&mut z, b"nameless; SameSite=Lax; Secure");
         let mut r = typed(at.as_str());
-        r.destination = String::new();
+        r.destination = Destination::None;
         r.mode = Mode::Cors;
         r.method = "DELETE".to_owned();
         r.asker = Asker::PersonSend;
-        let mut sent_by = |url: &str, credentials: &str, site: &str| {
+        let mut sent_by = |url: &str, credentials: Credentials, site: &str| {
             let u = Url::parse(url, None).expect("a URL");
             let mut r = r.clone();
-            r.credentials = credentials.to_owned();
-            r.referrer = url.to_owned();
+            r.credentials = credentials;
+            r.referrer = Some(url.to_owned());
             r.client = Some(DocumentRecord {
                 name: "d1".to_owned(),
                 url: url.to_owned(),
@@ -2523,7 +2515,11 @@ pub(crate) mod tests {
             });
             z.preview(r, site.to_owned()).expect("it would leave")
         };
-        let own = sent_by("https://app.test/a", "include", "https://app.test");
+        let own = sent_by(
+            "https://app.test/a",
+            Credentials::Include,
+            "https://app.test",
+        );
         assert_eq!(own.cookies, ["strict", "open", ""]);
         assert!(own.confirmed_first());
         let has = |p: &Preview, n: &str, v: &str| {
@@ -2537,12 +2533,16 @@ pub(crate) mod tests {
                 .iter()
                 .all(|(n, _)| !n.eq_ignore_ascii_case("cookie"))
         );
-        let other = sent_by("https://evil.test/", "include", "https://evil.test");
+        let other = sent_by(
+            "https://evil.test/",
+            Credentials::Include,
+            "https://evil.test",
+        );
         assert_eq!(other.cookies, ["open"]);
         assert!(has(&other, "Origin", "https://evil.test"));
         assert!(has(&other, "Sec-Fetch-Site", "cross-site"));
         assert!(
-            sent_by("https://app.test/a", "omit", "https://app.test")
+            sent_by("https://app.test/a", Credentials::Omit, "https://app.test")
                 .cookies
                 .is_empty()
         );
@@ -2553,7 +2553,7 @@ pub(crate) mod tests {
         let f = Facts {
             asker: Role::Solving.into(),
             url: "https://a.test/x",
-            destination: "document",
+            destination: Destination::Document,
             provenance,
             doc: DocRecord {
                 reach: doc,
@@ -2578,7 +2578,7 @@ pub(crate) mod tests {
             fetch: FetchId(n),
             leg: "actual",
             redirect: r.redirect,
-            destination: "document".to_owned(),
+            destination: Destination::Document,
             requester: None,
             facts: r.facts.clone(),
             vector: r.vector,

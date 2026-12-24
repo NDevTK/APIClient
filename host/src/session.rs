@@ -917,7 +917,7 @@ fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
                     fetch: w.fetch.number(),
                     leg: w.leg.to_owned(),
                     redirect: w.redirect,
-                    destination: w.destination.clone(),
+                    destination: w.destination.name().to_owned(),
                     requester: w
                         .requester
                         .as_ref()

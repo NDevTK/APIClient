@@ -14,6 +14,7 @@
 //! capture differing from the zone's composition on one of those requests.
 
 use apiclient_net_stack::base::request_priority::RequestPriority;
+use fetch_metadata::Destination;
 
 use crate::followed_chromium;
 use crate::request_referrer::url_potentially_trustworthy;
@@ -31,13 +32,15 @@ const ACCEPT_DOCUMENT: &str = "text/html,application/xhtml+xml,application/xml;q
 
 /// Fetch §4.1 Main fetch's `Accept` value for a destination: Chrome's where measured (document, frame, iframe,
 /// image, style; `*/*` for script, font and the empty destination), the standard's switch otherwise.
-fn accept(destination: &str) -> &'static str {
+fn accept(destination: Destination) -> &'static str {
     match destination {
-        "document" | "frame" | "iframe" => ACCEPT_DOCUMENT,
-        "image" => "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
-        "style" => "text/css,*/*;q=0.1",
-        "json" => "application/json,*/*;q=0.5",
-        "text" => "text/plain,*/*;q=0.5",
+        Destination::Document | Destination::Frame | Destination::IFrame => ACCEPT_DOCUMENT,
+        Destination::Image => {
+            "image/jxl,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"
+        }
+        Destination::Style => "text/css,*/*;q=0.1",
+        Destination::Json => "application/json,*/*;q=0.5",
+        Destination::Text => "text/plain,*/*;q=0.5",
         _ => "*/*",
     }
 }
@@ -45,13 +48,15 @@ fn accept(destination: &str) -> &'static str {
 /// The net::RequestPriority and incremental flag Blink gives a request of `destination` at its default priority,
 /// from which the network process derives the RFC 9218 `priority` field and the HTTP/2 stream weight; the
 /// measured pairs are in the test below.
-fn priority(destination: &str) -> (RequestPriority, bool) {
+fn priority(destination: Destination) -> (RequestPriority, bool) {
     match destination {
-        "document" | "frame" | "iframe" => (RequestPriority::Highest, true),
-        "style" => (RequestPriority::Highest, false),
-        "script" | "font" => (RequestPriority::Medium, false),
-        "image" => (RequestPriority::Low, true),
-        "worker" => (RequestPriority::Idle, true),
+        Destination::Document | Destination::Frame | Destination::IFrame => {
+            (RequestPriority::Highest, true)
+        }
+        Destination::Style => (RequestPriority::Highest, false),
+        Destination::Script | Destination::Font => (RequestPriority::Medium, false),
+        Destination::Image => (RequestPriority::Low, true),
+        Destination::Worker => (RequestPriority::Idle, true),
         _ => (RequestPriority::Medium, true),
     }
 }
@@ -72,7 +77,7 @@ const PREFETCH_PRIORITY: (RequestPriority, bool) = (RequestPriority::Idle, true)
 /// `page_headers` are the page's own, none of them a forbidden request-header.
 pub struct Composition<'a> {
     pub url: &'a str,
-    pub destination: &'a str,
+    pub destination: Destination,
     /// Its initiator is "prefetch" (Fetch §2.2.5 Requests).
     pub is_prefetch: bool,
     /// A navigation request (Fetch §2.2.5 Requests: its destination is document, embed, frame, iframe or
@@ -127,7 +132,8 @@ pub fn compose(c: &Composition<'_>) -> Composed {
             .map(|(_, v)| v.as_bytes())
     };
     // A redirected fetch's `Origin` follows its Fetch Metadata fields.
-    let origin_after_metadata = !c.navigation && c.destination.is_empty() && c.redirected;
+    let origin_after_metadata =
+        !c.navigation && (c.destination == Destination::None) && c.redirected;
     // User-Agent Client Hints are sent over a secure transport only.
     let hints = url_potentially_trustworthy(c.url);
     let (accept, (priority, priority_incremental)) = if c.is_prefetch {
@@ -172,7 +178,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if !page_has("accept") {
             put("Accept", accept.as_bytes());
         }
-    } else if c.destination == "worker" {
+    } else if c.destination == Destination::Worker {
         // A dedicated worker's script carries no client hints, and its user agent follows its Referer.
         page(&mut put);
         if !page_has("accept") {
@@ -182,7 +188,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if let Some(n) = c.body_length {
             put("Content-Length", n.to_string().as_bytes());
         }
-        let fetch = c.destination.is_empty() && !c.is_prefetch;
+        let fetch = (c.destination == Destination::None) && !c.is_prefetch;
         if let (Some(o), false) = (c.origin, fetch) {
             put("Origin", o.as_bytes());
         }
@@ -223,7 +229,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     if let Some(r) = c.referer {
         put("Referer", r.as_bytes());
     }
-    if c.destination == "worker" {
+    if c.destination == Destination::Worker {
         put("User-Agent", id.user_agent.as_bytes());
     }
     // net::URLRequestHttpJob::Start adds `Referer`, then AddExtraHeaders adds `Accept-Encoding` and the
@@ -249,7 +255,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
 /// actual request's destination, method and CORS-unsafe request-header names, and the fields the zone computed
 /// for the preflight itself.
 pub struct PreflightComposition<'a> {
-    pub destination: &'a str,
+    pub destination: Destination,
     pub method: &'a str,
     /// The CORS-unsafe request-header names, a sorted-lowercase set.
     pub unsafe_names: &'a [Vec<u8>],
@@ -320,7 +326,7 @@ mod tests {
         ];
         let nav = compose(&Composition {
             url: "https://wire.test:48491/",
-            destination: "document",
+            destination: Destination::Document,
             is_prefetch: false,
             navigation: true,
             page_headers: &[],
@@ -349,7 +355,7 @@ mod tests {
         ];
         let script = compose(&Composition {
             url: "https://wire.test:48491/a.js",
-            destination: "script",
+            destination: Destination::Script,
             is_prefetch: false,
             navigation: false,
             page_headers: &[],
@@ -390,7 +396,7 @@ mod tests {
         )];
         let reload = compose(&Composition {
             url: "http://127.0.0.1:8796/probe.html",
-            destination: "document",
+            destination: Destination::Document,
             is_prefetch: false,
             navigation: true,
             page_headers: &[],
@@ -413,7 +419,7 @@ mod tests {
         // The reload bypassing the cache, which the HTTP cache sends with no validator.
         let hard = compose(&Composition {
             url: "http://127.0.0.1:8796/probe.html",
-            destination: "document",
+            destination: Destination::Document,
             is_prefetch: false,
             navigation: true,
             page_headers: &[],
@@ -446,7 +452,7 @@ mod tests {
         let of = |origin| {
             compose(&Composition {
                 url: "https://wire.test:48491/a.js",
-                destination: "",
+                destination: Destination::None,
                 is_prefetch: true,
                 navigation: false,
                 page_headers: &[],
@@ -485,7 +491,7 @@ mod tests {
     /// worker's script.
     #[test]
     fn measured_cors_fetch_and_worker_orders() {
-        let row = |destination: &str,
+        let row = |destination: Destination,
                    mode: &str,
                    site: &str,
                    page: &[(Vec<u8>, Vec<u8>)],
@@ -495,10 +501,9 @@ mod tests {
             let md = [
                 (
                     "Sec-Fetch-Dest",
-                    if destination.is_empty() {
-                        "empty"
-                    } else {
-                        destination
+                    match destination {
+                        Destination::None => "empty",
+                        destination => destination.name(),
                     }
                     .to_owned(),
                 ),
@@ -526,13 +531,13 @@ mod tests {
         let tail =
             "Sec-Fetch-Site,Sec-Fetch-Mode,Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language";
         assert_eq!(
-            row("font", "cors", "cross-site", &[], None, o, false),
+            row(Destination::Font, "cors", "cross-site", &[], None, o, false),
             format!(
                 "Origin,sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,{tail}"
             )
         );
         assert_eq!(
-            row("", "cors", "cross-site", &[], None, o, false),
+            row(Destination::None, "cors", "cross-site", &[], None, o, false),
             format!(
                 "sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,Origin,{tail}"
             )
@@ -542,20 +547,36 @@ mod tests {
             b"text/plain;charset=UTF-8".to_vec(),
         )];
         assert_eq!(
-            row("", "cors", "same-origin", &ct, Some(1), o, false),
+            row(
+                Destination::None,
+                "cors",
+                "same-origin",
+                &ct,
+                Some(1),
+                o,
+                false
+            ),
             format!(
                 "Content-Length,sec-ch-ua-platform,User-Agent,sec-ch-ua,content-type,sec-ch-ua-mobile,Accept,\
                  Origin,{tail}"
             )
         );
         assert_eq!(
-            row("", "cors", "cross-site", &[], None, Some("null"), true),
+            row(
+                Destination::None,
+                "cors",
+                "cross-site",
+                &[],
+                None,
+                Some("null"),
+                true
+            ),
             "sec-ch-ua-platform,User-Agent,sec-ch-ua,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,\
              Sec-Fetch-Dest,Origin,Referer,Accept-Encoding,Accept-Language"
         );
         assert_eq!(
             row(
-                "worker",
+                Destination::Worker,
                 "same-origin",
                 "same-origin",
                 &[],
@@ -578,7 +599,7 @@ mod tests {
             HttpStreamPriority, serialize_priority_field_value,
         };
         use apiclient_net_stack::spdy::spdy_http_utils::convert_request_priority_to_spdy_priority;
-        let wire = |destination: &str| {
+        let wire = |destination: Destination| {
             let (p, incremental) = priority(destination);
             (
                 serialize_priority_field_value(HttpStreamPriority {
@@ -589,14 +610,14 @@ mod tests {
             )
         };
         for (destination, field, weight) in [
-            ("document", "u=0, i", 256),
-            ("iframe", "u=0, i", 256),
-            ("style", "u=0", 256),
-            ("script", "u=1", 220),
-            ("font", "u=1", 220),
-            ("image", "u=2, i", 183),
-            ("worker", "u=4, i", 110),
-            ("", "u=1, i", 220),
+            (Destination::Document, "u=0, i", 256),
+            (Destination::IFrame, "u=0, i", 256),
+            (Destination::Style, "u=0", 256),
+            (Destination::Script, "u=1", 220),
+            (Destination::Font, "u=1", 220),
+            (Destination::Image, "u=2, i", 183),
+            (Destination::Worker, "u=4, i", 110),
+            (Destination::None, "u=1, i", 220),
         ] {
             assert_eq!(
                 wire(destination),
@@ -615,7 +636,7 @@ mod tests {
             ("Sec-Fetch-Site", "cross-site".to_owned()),
         ];
         let p = compose_preflight(&PreflightComposition {
-            destination: "",
+            destination: Destination::None,
             method: "PUT",
             unsafe_names: &[b"x-a".to_vec()],
             origin: "https://wire.test:48491",

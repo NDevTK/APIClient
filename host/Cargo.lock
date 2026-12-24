@@ -223,6 +223,7 @@ dependencies = [
  "apiclient-net-stack",
  "apiclient-view",
  "base64 0.22.1",
+ "fetch_metadata",
  "mime_sniff",
  "serde_json",
  "sha",

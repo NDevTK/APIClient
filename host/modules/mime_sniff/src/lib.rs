@@ -1,8 +1,7 @@
 //! MIME Sniffing (WHATWG living standard) as the trusted zone runs it over a reply it fetched: §4.4 Parsing a
 //! MIME type, §4.5 Serializing a MIME type, §5.1 Interpreting the resource metadata, §5.2 Reading the resource
-//! header, §6 Matching a MIME type pattern and §7 Determining the computed MIME type of a resource. The engine
-//! reads the computed type off the reply record to decide whether bytes may become a program, so the zone that
-//! read the bytes is the one that computes it.
+//! header, §6 Matching a MIME type pattern and §7 Determining the computed MIME type of a resource. Whether
+//! bytes may become a program goes by the computed type, so the zone that read them is the one that computes it.
 //!
 //! Named residual. Not covered: §6.2's three signature algorithms (§6.2.1 MP4, §6.2.2 WebM, §6.2.3 MP3
 //! without ID3); §6.2's table rows are matched. Next diff: those three algorithms. Their absence shows as a

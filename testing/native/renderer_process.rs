@@ -542,17 +542,17 @@ fn each_destination_crosses() {
         .map(|of| {
             (
                 of.address.rsplit('/').next().expect("a name"),
-                of.destination.name(),
+                of.destination.clone(),
             )
         })
         .collect();
     let stated = [
-        ("a.png", "image"),
-        ("f", ""),
-        ("j.json", "json"),
-        ("s.css", "style"),
-        ("s.js", "script"),
-        ("t.txt", "text"),
+        ("a.png", Destination::Image),
+        ("f", Destination::None),
+        ("j.json", Destination::Json),
+        ("s.css", Destination::Style),
+        ("s.js", Destination::Script),
+        ("t.txt", Destination::Text),
     ];
     assert_eq!(asked, BTreeMap::from(stated));
     assert_eq!(said.findings.len(), 1, "{:?}", said.findings);

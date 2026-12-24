@@ -5,7 +5,7 @@
 //!
 //! Named residual. Not covered: rules on what this reader has no value of (UNREAD), and an element it does not know, which are
 //! passed over and counted. Next diff builds: a font's spacing (its advances), layout features and hinting read beside its names,
-//! and the comparisons by them. Absence shows as: `unread` in the visit's @FONTTABLE record.
+//! and the comparisons by them. Absence shows as: `unread` in the @FONTS record.
 
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::{OsStr, OsString};

@@ -121,24 +121,15 @@ pub fn url_potentially_trustworthy(url: &str) -> bool {
         || (h.len() > 11 && h.ends_with(".localhost."))
 }
 
-/// §8.3 for a request whose client is a Window: `referrer` is "client" or an absolute URL, `client_url` the
-/// document's URL, `current_url` the request's. Answers the Referer value, or None for no referrer.
+/// §8.3 for a request whose client is a Window: `referrer` is an absolute URL, `current_url` the request's. Answers the Referer
+/// value, or None for no referrer.
 pub fn request_referrer(
     referrer: &str,
     policy: ReferrerPolicy,
-    client_url: &str,
     current_url: &str,
 ) -> Option<String> {
-    let source = if referrer == "client" {
-        if origin_of(client_url) == "null" {
-            return None;
-        }
-        client_url
-    } else {
-        referrer
-    };
-    let mut url = strip_for_referrer(source, false)?;
-    let origin = strip_for_referrer(source, true)
+    let mut url = strip_for_referrer(referrer, false)?;
+    let origin = strip_for_referrer(referrer, true)
         .expect("a URL with a referrer has an origin-only referrer");
     if url.len() > 4096 {
         url = origin.clone();
@@ -216,7 +207,7 @@ mod tests {
     /// same-origin, cross-origin and downgrade answers.
     #[test]
     fn referrer_by_policy() {
-        let r = |p, to: &str| request_referrer("client", p, DOC, to);
+        let r = |p, to: &str| request_referrer(DOC, p, to);
         let full = Some("https://a.test/p/q?x=1".to_owned());
         let origin = Some("https://a.test/".to_owned());
         assert_eq!(r(UnsafeUrl, "http://b.test/"), full);
@@ -234,7 +225,7 @@ mod tests {
         assert_eq!(r(NoReferrerWhenDowngrade, "http://b.test/"), None);
         // A client whose origin is opaque sends no referrer.
         assert_eq!(
-            request_referrer("client", UnsafeUrl, "data:text/html,x", "https://a.test/"),
+            request_referrer("data:text/html,x", UnsafeUrl, "https://a.test/"),
             None
         );
         // A loopback address is potentially trustworthy, so it is no downgrade.
