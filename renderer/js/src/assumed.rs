@@ -35,6 +35,8 @@ assumed! {
     Pattern = "a regular expression whose pattern is unknown",
     Json = "the members of an unknown JSON text",
     Looked = "a built-in function looks at an unknown",
+    Evaluated = "a text from outside is evaluated",
+    Imported = "a module whose specifier or options are unknown",
 }
 
 const _: () = assert!(WORDS.len() <= 64, "a path keeps a bit for each");

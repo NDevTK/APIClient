@@ -7,6 +7,7 @@ use crate::assumed::Assumed;
 use crate::builtins;
 use crate::call::{Args, Invoke};
 use crate::convert;
+use crate::environment;
 use crate::generator;
 use crate::interpret::Interpreter;
 use crate::iterate;
@@ -210,6 +211,11 @@ machines! {
     ProxyIsExtensible = proxy::is_extensible, 3;
     ProxyPreventExtensions = proxy::prevent_extensions, 3;
     ProxyCall = proxy::call, 3;
+    /// Whether an object environment record has a name.
+    HasName = environment::has_name, 1;
+    ObjectOf = environment::object_of, 0;
+    /// Evaluates a text where its call stands: the text, the environment, the number of the code and that of the call.
+    EvaluateHere = environment::evaluate, 1;
     /// ECMAScript §7.3.8 DefinePropertyOrThrow ( O, P, desc ) of an object that may be a proxy: the key as it is kept and
     /// the descriptor as a `Row`; with a fourth cell that is true a refusal is the result false and no throw.
     Define = convert::define, 1;

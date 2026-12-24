@@ -568,6 +568,13 @@ impl Store {
         self.sources.get(source)
     }
 
+    /// The number of the source that a code is made from.
+    pub fn source_number(&self, code: u32) -> u32 {
+        let indexes = self.indexes();
+        let after = indexes.first_codes.partition_point(|first| *first <= code);
+        after.checked_sub(1).expect("a code of a source") as u32
+    }
+
     /// The source a code is made from, and the number of its function in the tree.
     pub fn source_of(&self, code: u32) -> (&Source, u32) {
         let indexes = self.indexes();

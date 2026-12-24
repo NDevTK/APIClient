@@ -879,6 +879,18 @@ impl<U: Unit> Parser<U> {
             self.push(Node::New { callee, arguments }, at);
         } else if eval {
             let strict = self.context.strict;
+            // What a text may ask of the function around it without a declaration.
+            for name in [
+                Name::THIS,
+                Name::NEW_TARGET,
+                Name::HOME,
+                Name::CALLEE,
+                Name::ARGUMENTS,
+            ] {
+                if name != Name::ARGUMENTS || !self.context.no_arguments {
+                    self.own(name, at);
+                }
+            }
             self.names.evaluates(&mut self.tree, strict);
             let number = super::number(self.tree.evals.len());
             self.tree.evals.push(Eval {
