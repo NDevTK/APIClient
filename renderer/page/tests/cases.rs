@@ -4,13 +4,47 @@ use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_js::text;
-use renderer_page::{Answer, Asked, Pages, Rest, Use};
+use renderer_page::{Answer, Asked, Pages, Reply, Rest, Sent, Use};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
     let cases = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/cases");
     cases.join(name.split('?').next().expect("a name"))
+}
+
+/// What the server says to `echo`: what it was asked.
+fn echo(sent: Sent) -> Reply {
+    let text = |text: &str| {
+        let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{text}\"")
+    };
+    let mut headers = sent.headers;
+    headers.sort();
+    let headers = headers
+        .iter()
+        .map(|(name, value)| format!("{}:{}", text(name), text(value)));
+    let headers: Vec<String> = headers.collect();
+    let address = sent
+        .address
+        .split_once("127.0.0.1")
+        .expect("of this server")
+        .1;
+    let address = address.split('#').next().expect("a first part");
+    let body = String::from_utf8(sent.body.unwrap_or_default()).expect("a text");
+    let body = format!(
+        "{{\"method\":{},\"url\":{},\"headers\":{{{}}},\"body\":{}}}",
+        text(&sent.method),
+        text(address),
+        headers.join(","),
+        text(&body)
+    );
+    Reply {
+        url: sent.address,
+        status: 200,
+        headers: vec![("content-type".to_owned(), "application/json".to_owned())],
+        body: body.into_bytes(),
+        ..Reply::default()
+    }
 }
 
 /// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest. A request
@@ -20,13 +54,15 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
-    let origin = "http://127.0.0.1:80";
-    pages.open(&mut world, &[("location.origin", origin)]);
+    let origin = "http://127.0.0.1";
+    let address = format!("{origin}/{name}.html");
+    let at = [("location.origin", origin), ("location.href", &address[..])];
+    pages.open(&mut world, &at);
     let parser = Pages::parser(&world);
     let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
     Parser::feed(&mut world.mem, parser, markup);
     Parser::close(&mut world.mem, parser);
-    let mut open: Vec<(f64, Asked, String)> = Vec::new();
+    let mut open: Vec<(f64, Asked, Sent)> = Vec::new();
     loop {
         match pages.run(&mut world, &mut Work::new(quantum)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
@@ -47,11 +83,11 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             Rest::Ask(asked) => {
-                let address = text::whole(&store, &world.mem, asked.address).to_string();
-                let query = address.split('?').nth(1).unwrap_or("");
+                let sent = pages.sent(&world, asked);
+                let query = sent.address.split(['?', '#']).nth(1).unwrap_or("");
                 let digits = query.split('&').next().expect("a first part");
                 let delay: f64 = digits.parse().unwrap_or(0.0);
-                open.push((delay, asked, address));
+                open.push((delay, asked, sent));
             }
             Rest::Waits { requests, time } => {
                 // An image that asked anew does not wait for what it asked before.
@@ -69,21 +105,41 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
                 };
                 open.iter_mut().for_each(|open| open.0 -= passes);
                 if first == Some(passes) {
-                    let (_, asked, address) = open.remove(0);
+                    let (_, asked, sent) = open.remove(0);
+                    let address = sent.address.strip_prefix(origin).expect("of this server");
+                    let address = address[1..]
+                        .split('#')
+                        .next()
+                        .expect("a first part")
+                        .to_owned();
                     let is_image = asked.purpose == Use::Image;
-                    let answer = match std::fs::read_to_string(file(&address)) {
+                    let answer = match std::fs::read(file(&address)) {
+                        _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
+                        Err(_) if asked.purpose == Use::Fetch => Answer::Reply(Reply {
+                            url: sent.address,
+                            status: 404,
+                            status_text: "Not Found".to_owned(),
+                            ..Reply::default()
+                        }),
                         Err(_) => Answer::Failed,
                         Ok(_) if is_image => Answer::Image(3, 4),
-                        Ok(source) => {
-                            let source = store.intern(Text::from(source.as_str()));
-                            Answer::Script(Value::name(source.0))
-                        }
+                        Ok(source) => Answer::Reply(Reply {
+                            url: format!("{origin}/{address}"),
+                            status: 200,
+                            body: source,
+                            ..Reply::default()
+                        }),
                     };
                     pages.pass(&mut world, passes);
                     pages.answer(&mut world, asked.id, answer);
                 }
             }
-            Rest::Done => return pages.interpreter.printed,
+            Rest::Done => {
+                for threw in pages.threw() {
+                    eprintln!("{name}: not caught: {threw}");
+                }
+                return pages.interpreter.printed;
+            }
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
         let other = world.fork();
@@ -113,6 +169,11 @@ fn check(name: &str) {
 #[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
+}
+
+#[test]
+fn what_a_page_fetches_is_what_chrome_gives_it() {
+    check("fetch");
 }
 
 #[test]

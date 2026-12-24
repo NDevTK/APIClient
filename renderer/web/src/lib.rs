@@ -3,6 +3,7 @@
 
 pub mod abort;
 pub mod ambient;
+pub mod body;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
@@ -13,14 +14,17 @@ pub mod document;
 pub mod element;
 pub mod event;
 pub mod exception;
+pub mod fetch;
 pub mod given;
 pub mod handler;
+pub mod headers;
 pub mod markup;
 pub mod member;
 pub mod node;
 pub mod parent;
 pub mod platform;
 pub mod reflect;
+pub mod request;
 pub mod script;
 pub mod select;
 pub mod state;
@@ -48,7 +52,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<abort::Signal>(),
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
-    Kind::of::<script::Request>(),
+    Kind::of::<request::Request>(),
+    Kind::of::<headers::Headers>(),
+    Kind::of::<body::Response>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
     Kind::of::<cookie::Cookies>(),
@@ -66,7 +72,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS, storage::WINDOW, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
+    (Home::Window, &[window::MEMBERS, storage::WINDOW, fetch::WINDOW, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessagePort, &[channel::PORT]),
@@ -74,6 +80,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Performance, &[tasks::PERFORMANCE]),
     (Home::Storage, &[storage::MEMBERS]),
+    (Home::Headers, &[headers::MEMBERS, headers::ITERATES]),
+    (Home::Request, &[fetch::REQUEST, body::BODY]),
+    (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
     (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),

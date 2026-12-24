@@ -37,6 +37,7 @@ const INTERFACES = `
   XPathResult XPathExpression XPathEvaluator DOMParser XMLSerializer
   HTML*Element SVGElement MathMLElement
   Window Location History Navigator Storage
+  Headers Request Response
   Performance PerformanceEntry PerformanceMark PerformanceMeasure IdleDeadline MessageChannel MessagePort
 `.trim().split(/\s+/);
 
@@ -149,11 +150,29 @@ const typeNumber = (of, attributes) => {
   return types.get(written);
 };
 
+const orNull = (of, nullable) => ({ extAttrs: of.extAttrs, idlType: of.idlType, generic: of.generic, union: of.union, nullable });
+
+// Web IDL §2.13.32 "flattened member types", where a member that may be null still says so.
+function flattened(of) {
+  return of.idlType.flatMap(type => {
+    const named = !type.union && !type.generic && all.find(node => node.name === type.idlType && !node.partial);
+    const is = named?.type === "typedef" ? named.node.idlType : type;
+    if (!is.union) return [type];
+    return flattened(is).map(member => orNull(member, member.nullable || is.nullable || type.nullable));
+  });
+}
+
 // The type as Rust writes it, with the numbers of those inside it. Extended attributes may stand at the type or at what has it.
 function typeOf(of, attributes = []) {
   attributes = [...attributes, ...of.extAttrs];
-  if (of.nullable) return `Nullable(${typeNumber({ extAttrs: of.extAttrs, idlType: of.idlType, generic: of.generic, union: of.union }, attributes)})`;
-  if (of.union) return `Union(${list("u16", of.idlType.map(type => typeNumber(type)))})`;
+  if (of.nullable) return `Nullable(${typeNumber(orNull(of, false), attributes)})`;
+  if (of.union) {
+    const members = flattened(of);
+    const union = `Union(${list("u16", members.map(type => typeNumber(orNull(type, false))))})`;
+    if (!members.some(type => type.nullable)) return union;
+    if (!types.has(union)) types.set(union, types.size);
+    return `Nullable(${types.get(union)})`;
+  }
   const has = name => attributes.some(attribute => attribute.name === name);
   if (of.generic) {
     const inner = of.idlType.map(type => typeNumber(type));
@@ -187,7 +206,7 @@ function typeOf(of, attributes = []) {
   const { type, node } = found;
   switch (type) {
     case "typedef": return typeOf(node.idlType, attributes);
-    case "enum": return `Enumeration(${list("&str", node.values.map(value => quote(value.value)))})`;
+    case "enum": return `Enumeration(${quote(name)}, ${list("&str", node.values.map(value => quote(value.value)))})`;
     case "callback": return attribute(node, "LegacyTreatNonObjectAsNull") ? "Handler" : "Callback";
     case "callback interface": return `CallbackInterface(${quote(node.members.find(member => member.type === "operation").name)})`;
     case "interface": return `Unbuilt(${quote(name)})`;
@@ -319,9 +338,11 @@ for (const home of homes) {
           if (member.special === "stringifier" && !member.name) { indexed.push(`stringifier: Some("")`); break; }
           if (!member.name) break;
           const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(member.idlType)} }`;
-          const old = members.get(member.name);
-          if (old?.signatures) old.signatures.push(signature);
-          else put(member.name, { bits, signatures: [signature] });
+          // One that is static is another than one of the same name that is not, as Response's `json`.
+          const key = member.special === "static" && members.has(member.name) || members.get(member.name)?.isStatic ? ` ${member.name}` : member.name;
+          const old = members.get(key);
+          if (old?.signatures && old.isStatic === (member.special === "static")) old.signatures.push(signature);
+          else put(key, { bits, signatures: [signature], isStatic: member.special === "static" });
           break;
         }
         case "iterable":
@@ -333,9 +354,9 @@ for (const home of homes) {
   }
   if (attribute(home, "LegacyOverrideBuiltIns")) indexed.push("overrides: true");
   if (attribute(home, "LegacyUnenumerableNamedProperties")) indexed.push("names_hidden: true");
-  declaredOf.set(home.name, [...members.keys(), ...constants.map(row => JSON.parse(row.slice(1, row.indexOf(","))))]);
+  declaredOf.set(home.name, [...[...members.keys()].map(name => name.trim()), ...constants.map(row => JSON.parse(row.slice(1, row.indexOf(","))))]);
   const text = [...members].map(([name, member]) => typeof member === "string" ? member
-    : `Member { name: ${quote(name)}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
+    : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
   rows.push(`Interface {
     name: ${quote(home.name)}, parent: ${home.inheritance ? `Some(Home::${home.inheritance})` : "None"}, is_callback: ${home.type === "callback interface"},
     constructors: ${list("", constructors)},

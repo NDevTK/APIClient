@@ -199,6 +199,8 @@ pub enum Constant {
     Home(Home),
     /// What another property is.
     Same(Intrinsic, &'static str),
+    /// The same of an object that another crate's table made.
+    SameAs(Home, &'static str),
 }
 
 pub type ConstantOf = (Intrinsic, &'static str, Constant, u8);

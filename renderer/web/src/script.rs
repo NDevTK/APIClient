@@ -5,69 +5,20 @@ use crate::element;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, attribute, does, thread, web};
 use crate::platform;
+use crate::request::{self, How, Request, Use, request};
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
 use crate::window;
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
-use renderer_js::object::{Class, ObjectValue, tag};
+use renderer_js::object::{Class, ObjectValue};
 use renderer_js::operate::Fault;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-
-record! {
-    /// What an element asked for.
-    pub struct Request = 49 {
-        /// A `Use`.
-        purpose: u16,
-        /// The number that its answer names.
-        pub id: u32,
-        pub element: Ref<Node>,
-        /// The attribute's text. It is resolved by who sends it.
-        ///
-        /// Residual: URL §4.4 is run on it here once the parser of URLs is built; until then two spellings of one address are two.
-        pub address: Value,
-        /// The answer: a hole before it, null for a failure, else a script's text, or a `Row` of an image's width and height. False: nobody waits for it any more.
-        pub answer: Value,
-    }
-}
-
-/// What becomes of the answer.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u16)]
-pub enum Use {
-    /// "Pending parsing-blocking script".
-    Blocks = 0,
-    /// "Scripts that will execute when the document has finished parsing".
-    Deferred,
-    /// "Set of scripts that will execute as soon as possible".
-    Async,
-    /// "List of scripts that will execute in order as soon as possible".
-    Ordered,
-    /// HTML §4.8.4.3 "update the image data".
-    Image,
-    /// The same of an image that delays no load event: its attribute `loading` says `lazy`.
-    LazyImage,
-}
-
-const USES: [Use; 6] = [
-    Use::Blocks,
-    Use::Deferred,
-    Use::Async,
-    Use::Ordered,
-    Use::Image,
-    Use::LazyImage,
-];
-
-impl Request {
-    pub fn purpose(&self) -> Use {
-        USES[usize::from(self.purpose)]
-    }
-}
 
 /// What "prepare the script element" came to.
 pub enum Prepared {
@@ -256,29 +207,34 @@ pub fn prepare(
     } else {
         Use::Blocks
     };
-    let request = ask(interpreter, mem, purpose, r, src);
-    match purpose {
-        Use::Blocks => Prepared::Blocks(request),
+    match ask(interpreter, mem, purpose, r, src) {
+        Some(request) if purpose == Use::Blocks => Prepared::Blocks(request),
         _ => Prepared::Nothing,
     }
 }
 
+/// Asks for what an element names, or tells it that the address is none.
 fn ask(
     interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     element: Ref<Node>,
     address: Value,
-) -> Ref<Request> {
-    let all = tasks::of(interpreter, mem);
-    let requests = mem.get(all).requests;
-    let (r, new) = mem.make::<Request>(0);
-    (new.purpose, new.id) = (purpose as u16, requests.len() + 1);
-    (new.element, new.address, new.answer) = (element, address, Value::HOLE);
-    let me = Value::handle::<{ tag::STATE }, _>(r);
-    let requests = requests.push(mem, me);
+) -> Option<Ref<Request>> {
+    let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
+    let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
+    let how = How::of_element(crossorigin.as_deref());
+    let Some(r) = request::ask_for(interpreter, mem, purpose, element, address, how) else {
+        let error = Value::name(interpreter.store.name("error").0);
+        let fire = web(interpreter.store).fire;
+        tasks::queue(interpreter, mem, fire, [Value::object(element), error]);
+        return None;
+    };
+    if let Some(integrity) = attribute_of(interpreter, mem, element, "integrity") {
+        mem.edit(r).integrity = integrity;
+    }
+    let (all, me) = (tasks::of(interpreter, mem), request::value(r));
     let of = mem.edit(all);
-    (of.requests, of.open) = (requests, of.open + 1);
     match purpose {
         Use::Async => of.scripts += 1,
         Use::Ordered => {
@@ -291,9 +247,9 @@ fn ask(
             mem.edit(all).deferred = deferred;
         }
         Use::Image => of.images += 1,
-        Use::Blocks | Use::LazyImage => {}
+        Use::Blocks | Use::LazyImage | Use::Fetch => {}
     }
-    r
+    Some(r)
 }
 
 /// HTML §4.8.4.3.5 "update the image data" of an img element whose attribute `src` was set, or that was made with one.
@@ -328,43 +284,20 @@ pub fn update_image(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Nod
     let loading = attribute_of(interpreter, mem, r, "loading");
     let is_lazy = loading.is_some_and(|v| trimmed(store, mem, v) == "lazy");
     let purpose = if is_lazy { Use::LazyImage } else { Use::Image };
-    let new = ask(interpreter, mem, purpose, r, src);
-    let new = Value::handle::<{ tag::STATE }, _>(new);
-    platform::keep(interpreter, mem, r, key, new);
-}
-
-pub fn request(v: Value) -> Ref<Request> {
-    v.as_handle::<{ tag::STATE }, _>().expect("a request")
-}
-
-pub fn value(r: Ref<Request>) -> Value {
-    Value::handle::<{ tag::STATE }, _>(r)
-}
-
-/// The request of this number was answered: with a script's text, with a `Row` of an image's
-/// width and height, or with null.
-pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
-    let all = tasks::of(interpreter, mem);
-    let found = mem.get(all).requests.get(mem, id - 1);
-    let me = found.expect("an answer names a request that was made");
-    let r = request(me);
-    if mem.get(r).answer != Value::HOLE {
-        return;
+    if let Some(new) = ask(interpreter, mem, purpose, r, src) {
+        platform::keep(interpreter, mem, r, key, request::value(new));
     }
-    mem.edit(r).answer = answer;
-    mem.edit(all).open -= 1;
-    let of = mem.get(r);
-    let (purpose, element) = (of.purpose(), Value::object(of.element));
-    let web = web(interpreter.store);
-    match purpose {
-        // The parser and the end of the document look for the answer themselves.
-        Use::Blocks | Use::Deferred => {}
-        Use::Async => tasks::queue(
-            interpreter,
-            mem,
-            web.execute,
-            [element, answer, me, Value::TRUE],
-        ),
+}
+
+/// The request of a script was answered: with its text, or with null.
+pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value) {
+    let (all, of) = (tasks::of(interpreter, mem), mem.get(request(me)));
+    let execute = web(interpreter.store).execute;
+    match of.purpose() {
+        Use::Async => {
+            let given = [Value::object(of.element), of.answer, me, Value::TRUE];
+            tasks::queue(interpreter, mem, execute, given);
+        }
         Use::Ordered => {
             let ordered = mem.get(all).ordered;
             let of = |i| ordered.get(mem, i).expect("inside the list");
@@ -375,12 +308,13 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             for next in ready {
                 let of = mem.get(request(next));
                 let given = [Value::object(of.element), of.answer, next, Value::TRUE];
-                tasks::queue(interpreter, mem, web.execute, given);
+                tasks::queue(interpreter, mem, execute, given);
             }
             let rest = List::default().extend(mem, rest);
             mem.edit(all).ordered = rest;
         }
-        Use::Image | Use::LazyImage => tasks::queue(interpreter, mem, web.loaded, [me]),
+        // The parser and the end of the document look for the answer themselves.
+        _ => {}
     }
 }
 

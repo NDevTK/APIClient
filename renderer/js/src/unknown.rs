@@ -144,7 +144,8 @@ impl Question {
         self.map(|v| known(mem, v))
     }
 
-    fn map(self, mut f: impl FnMut(Value) -> Option<Value>) -> Option<Question> {
+    /// The same question about other values, if there is one for each.
+    pub fn map(self, mut f: impl FnMut(Value) -> Option<Value>) -> Option<Question> {
         Some(match self {
             Question::Truth(v) => Question::Truth(f(v)?),
             Question::Nullish(v) => Question::Nullish(f(v)?),
@@ -334,11 +335,17 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
 
 /// The answer to `question` where the path knows its values or was asked it before.
 pub(crate) fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
-    match question.map(|v| known(mem, v)) {
+    if let Some(known) = question.map(|v| known(mem, v)) {
         // An answer that was kept is one that did not throw, whatever the path learned of its values since.
-        Some(known) => Some(known.of_known(store, mem).unwrap_or(false)),
-        None => settled(mem, question),
+        return Some(known.of_known(store, mem).unwrap_or(false));
     }
+    // What was asked and kept is the question behind it.
+    let (question, negated) = behind(mem, question);
+    let answer = match question.map(|v| known(mem, v)) {
+        Some(known) => known.of_known(store, mem).unwrap_or(false),
+        None => settled(mem, question)?,
+    };
+    Some(answer != negated)
 }
 
 /// The answer to `question` as a value, or with `negated` the other one: true or false where the path knows it, or else an

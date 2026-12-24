@@ -18,6 +18,7 @@ renderer-heap.workspace = true
 renderer-html.workspace = true
 renderer-idl.workspace = true
 renderer-js.workspace = true
+renderer-url.workspace = true
 
 [dev-dependencies]
 renderer-compile.workspace = true

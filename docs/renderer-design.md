@@ -254,9 +254,16 @@ bounds, because the address space around the memory is reserved. As the engine s
 
 1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and Chrome. 3. The
 solver: constraints, domains, scheduler, journal, findings. 4. Fetch, navigation, workers and storage. 5. CSS, layout and
-paint. 6. The switch: one diff that ships the new engine and deletes the C one, once it is the
-better browser on real pages: judged on live and saved sites beside Chrome, by pictures, API records and findings. What the C engine
-passed and it does not is listed then, and is no condition.
+paint. 6. The switch, in two steps, neither of
+which waits for a corpus or for what the C engine passes.
+
+**Solving first.** The solver's processes become this renderer as soon as a page's requests, its modules and the records of its API
+cross the edge (section 12). The same diff deletes what the host has for solving on the C engine, so there is one solver and no choice
+between two. What it finds less than before is listed and is work, and no reason to wait: real pages under it say what to build next.
+
+**The person's page second**, with the window's own documents (the toolbar and the panel), once it draws pages well enough to use:
+judged by looking at live and saved sites beside Chrome. That diff deletes the C engine, WebAssembly and the rest of what section 14
+lists.
 
 ## 8. The C engine until then
 
@@ -473,3 +480,20 @@ which writes down what no one could make again. A world's maps go with its last 
 | A sheet: its tokens, selectors, values and index | its time beside Chrome 159's for the same text, stated as a ratio |
 | All elements of a saved page | the same, beside Chrome's style recalculation of that page |
 | Correct styles | every longhand of every element of the saved pages is what Chrome 159's `getComputedStyle` gives, and each difference is settled |
+
+## 14. What of the host was made for the C engine
+
+About a third of the host's own code (`host/src`, `host/zone`, `host/engine`) exists because of the C engine's form. It goes with the
+step that ends its reason, and is not carried over as it is:
+
+| Today | Why it is so | Instead |
+|---|---|---|
+| `host/engine`: wasmtime, the module cache, the linear memory, the spill store, paint ahead | an instance of WebAssembly is stepped | a program in the sandbox; its own heap, ceiling and tiles |
+| `session.rs`, one file of 9,000 lines: step an instance, then pull its lines, requests and notices | the engine answers calls | one handler for each kind of message, in the file of its family |
+| `notice.rs`, `pay.rs`, `requests.rs`, `xhr_send.rs`, `environment.rs`, the zone's `pending.rs`, `operation.rs`: text forms read line by line | text was what a C ABI could carry | typed messages, checked where they are read |
+| the zone's `*_row.rs`, `shape.rs`, `result_delta.rs`: JSON of records and labels with unknowns in braces, parsed back | the result was a document printed to a stream | records as types: a text and its unknowns are runs, never a spelling |
+| Three parsers of addresses: the `url` library in the zone, the port of Chrome's in the network stack, `renderer/url` | each part brought its own | one crate, `url/` at the top, beside `cookies/` and `messages/`. An address is judged as it is sent: two parsers that differ are a way past the egress decision |
+| `serde_json`, `sfv`, `base64`, `sha2` in the host | convenience | gone with the text forms, or our own where a header or a proof needs one |
+
+What was designed for the browser and not for that engine stays: the sandbox, the network stack, the egress decision, the registry,
+the history, the record store's rules, the compositor and the window.
