@@ -216,8 +216,12 @@ void css_cascade_record_shed(CssCascadeRecord *r)
 {
     size_t i;
 
-    for (i = 0; i < r->elem_cap; i++)
-        if (r->elem[i].el != NULL) cp_element_shed(&r->elem[i]);
+    for (i = 0; i < r->elem_cap; i++) {
+        if (r->elem[i].el == NULL) continue;
+        cp_element_shed(&r->elem[i]);
+        /* The containers' extents are the job's answers, which leave with the same shed: a style built again asks them first. */
+        r->elem[i].containers_asked = 0;
+    }
     css_scope_frames_free(r->scopes);
     r->scopes = NULL;
 }
