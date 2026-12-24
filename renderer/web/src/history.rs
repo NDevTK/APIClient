@@ -119,7 +119,7 @@ pub const WINDOW: &[Built] = &[
 ///
 /// Residual: the window that opens is given to no script: null stands for it, as where a browser holds pop-ups back. The diff that
 /// builds the WindowProxy of another window gives it; until then a page that writes into its pop-up throws.
-fn open(s: &mut Step<'_, '_>) -> Next {
+pub fn open(s: &mut Step<'_, '_>) -> Next {
     let (given, target, features) = (s.given(0), s.given(1), s.given(2));
     let store: &Store = s.interpreter.store;
     if s.stage() == 0 && text::has_parts(store, s.mem, given) {

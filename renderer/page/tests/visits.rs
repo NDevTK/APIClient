@@ -106,11 +106,15 @@ fn a_visit_finds_what_it_is_given_and_nothing_of_it_is_unknown() {
     };
     // Every question would be a rest of its own, which `run` has no answer for.
     let script = "<script>if (location.hash === '#f' && name.length < 9) { print(document.cookie, localStorage.k, sessionStorage.getItem('s')); }
-        print(localStorage.getItem('none'), document.referrer, Date.now(), history.length, history.state);
+        print('k' in localStorage, 'none' in localStorage, localStorage.none, localStorage.getItem('none'), document.referrer, Date.now(), history.length, history.state);
         document.cookie = 'b=3; path=/one; domain=a.test'; document.cookie = 'a=9; max-age=0'; print(document.cookie);</script>";
     let found = run(&visit, script, &[]).printed;
     // RFC 6265bis §5.8.3 step 2.1: the longer path is the first, and `a` has that of the page's directory.
-    let expected = ["a=1; b=2 v t", "null https://b.test/ 5000 4 null", "b=3"];
+    let expected = [
+        "a=1; b=2 v t",
+        "true false undefined null https://b.test/ 5000 4 null",
+        "b=3",
+    ];
     assert_eq!(found, expected);
 }
 
@@ -449,8 +453,9 @@ fn a_page_goes_where_its_markup_and_open_say() {
     let script = "<script>var m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;/x'; onload = function () { setTimeout(function () { document.head.append(m); }, 5); };</script>";
     assert_eq!(to(script, ""), there);
     assert_eq!(
+        // The address has a fragment, so it is one in the document itself, as in Chrome 159.
         to("<meta http-equiv=refresh content=0>", ""),
-        ["replaces GET https://a.test/one/page?q=1#f"]
+        [""; 0]
     );
     assert_eq!(
         to(

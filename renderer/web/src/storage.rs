@@ -416,7 +416,10 @@ pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>,
     remove(interpreter, mem, of, name)
 }
 
-/// The function that reads the property: none where the path knows its item, or that there is none.
+/// The function that reads the property: none where the path knows its item, or that there is none, as a visit does from the first.
+///
+/// Residual: `in` finds a property wherever there is such a function, so a path for the solver finds each key that it has not read.
+/// The diff that has `in` read the item and compare it asks for one there too.
 pub fn reads(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -425,7 +428,13 @@ pub fn reads(
 ) -> Option<Value> {
     let name = visible(interpreter, mem, r, key)?;
     let of = area(mem, r);
-    if known(interpreter.store, mem, of, name).is_some() {
+    let store = interpreter.store;
+    if known(store, mem, of, name).is_some() {
+        return None;
+    }
+    let items = mem.get(of).items;
+    let has_none = Map::get(store, mem, items, Value::name(name.0)).is_none();
+    if has_none && mem.get(interpreter.path).is_plain != 0 {
         return None;
     }
     let reads = web(interpreter.store).reads_named;

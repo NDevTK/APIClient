@@ -124,6 +124,7 @@ impl Use {
             Use::Blocks | Use::Deferred | Use::Async | Use::Ordered => 1,
             Use::Image => 2,
             Use::Module => 3,
+            Use::Style | Use::BlockingStyle => 4,
             _ => 0,
         };
         sort(self) == sort(other) && sort(self) != 0

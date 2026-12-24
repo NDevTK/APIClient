@@ -52,6 +52,7 @@ pub mod performance;
 pub mod platform;
 pub mod reflect;
 pub mod refresh;
+pub mod reopen;
 pub mod request;
 pub mod scan;
 pub mod script;
@@ -131,7 +132,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         document::LOADING,
         document::COLLECTIONS,
         cookie::DOCUMENT,
-        window::WRITES,
+                reopen::DOCUMENT,
         parent::PARENT,
         select::PARENT,
         parent::BY_ID,
@@ -215,7 +216,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Screen, &[ambient::SCREEN]),
-    (Home::Storage, &[storage::MEMBERS]),
+        (Home::Storage, &[storage::MEMBERS]),
+    (Home::StorageEvent, &[event::NEW_ONE, event::STORAGE]),
     (Home::SVGElement, &[named::DATASET, style::INLINE]),
     (Home::Text, &[character_data::TEXT]),
     (Home::TextDecoder, &[encoding::DECODER]),

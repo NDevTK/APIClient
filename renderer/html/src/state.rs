@@ -404,7 +404,7 @@ pub(crate) struct Step<'a> {
     pub ahead: List<Value>,
     /// Texts from the decoder, of which the first `next` were taken.
     pub coming: List<Value>,
-        /// The img, link, details and meta elements made with attributes that nobody was told of.
+    /// The img, link, details and meta elements made with attributes that nobody was told of.
     pub made: List<Value>,
     pub next: u32,
     /// HTML §13.2.3.5 "insertion point", one for each script that runs: how many texts of `ahead` lie behind it.

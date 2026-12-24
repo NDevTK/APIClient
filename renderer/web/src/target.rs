@@ -153,6 +153,16 @@ pub fn own(
     kept.value.as_handle::<{ tag::STATE }, _>()
 }
 
+/// HTML §8.1.8.1 "erase all event listeners and handlers".
+pub fn erase(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) {
+    if let Some(list) = own(interpreter, mem, r) {
+        let old: Vec<Ref<Listener>> = all(mem, list).collect();
+        for listener in old {
+            remove(mem, list, listener);
+        }
+    }
+}
+
 /// Whether the object has a listener of any event.
 pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> bool {
     let list = own(interpreter, mem, r);

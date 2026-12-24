@@ -48,14 +48,24 @@ fn run(parts: &[&str], quantum: u32) -> (Vec<String>, Vec<String>) {
                 asked.push(format!("{} {name}", pages.interpreter.printed.len()));
                 open.push((of, name));
             }
+            Rest::Waits { .. } if parts.len() > 0 => {
+                let (parser, part) = (Pages::parser(&world), parts.next().expect("another"));
+                let part = Value::name(store.name(part).0);
+                Parser::feed(&mut world.mem, parser, part);
+            }
             Rest::Waits { .. } => {
                 let (of, name) = open.remove(0);
+                let kind = if name.ends_with(".css") {
+                    "text/css"
+                } else {
+                    "text/javascript"
+                };
                 let answer = match of.purpose {
                     Use::Image | Use::LazyImage => Answer::Image(1, 1),
                     _ => Answer::Reply(Reply {
                         url: format!("https://a.test/{name}"),
                         status: 200,
-                        headers: vec![("content-type".to_owned(), "text/javascript".to_owned())],
+                        headers: vec![("content-type".to_owned(), kind.to_owned())],
                         body: format!("print('{name}')").into_bytes(),
                         ..Reply::default()
                     }),
@@ -102,8 +112,19 @@ fn an_address_is_asked_for_once_and_its_elements_have_the_answer() {
             "<script src=a.js></script><script src=b.js async></script><script src=c.js defer></script><script type=module src=m.js></script><script src=a.js></script><script>print('end')</script>",
         ],
         // The second script of `a.js` finds that the first took the request.
-        &["0 a.js", "0 b.js", "0 c.js", "0 m.js", "4 a.js"],
+        &["0 a.js", "0 b.js", "0 c.js", "0 m.js", "1 a.js"],
         &["a.js", "b.js", "a.js", "end", "c.js", "m.js"],
+    );
+}
+
+#[test]
+fn style_sheets_are_asked_for_with_the_scripts() {
+    check(
+        &[
+            "<script src=a.js></script><link rel=stylesheet href=a.css><link rel=stylesheet href=p.css media=print><link rel=stylesheet href=d.css disabled><link rel=stylesheet href=a.css><script>print('styled')</script>",
+        ],
+        &["0 a.js", "0 a.css", "1 p.css", "1 a.css"],
+        &["a.js", "styled"],
     );
 }
 

@@ -1,0 +1,14 @@
+<!DOCTYPE html><meta charset=utf-8><title>first</title><script>/*print*/</script><body id=old><p id=p>old</p><script>
+function shape() { return document.documentElement ? document.documentElement.outerHTML.replace(/<script[^]*?<\/script>/g, "S").replace(/\n/g, "|") : "none"; }
+var p = document.getElementById("p"), heard = 0; p.onclick = function () { heard++; }; document.addEventListener("x", function () { heard++; }); addEventListener("x", function () { heard++; });
+print("while it is parsed", document.open() === document, document.readyState, shape().length > 9);
+var steps = [
+  function () { print(document.readyState, history.length); document.write("<p id=new>written</p><script>print('a script', document.readyState, document.getElementById('new').textContent, document.scripts.length)<\/script><b>more"); print("behind", shape(), document.readyState, document.title === "", document.compatMode); },
+  function () { print(p.isConnected, p.ownerDocument === document); p.click(); document.dispatchEvent(new Event("x")); dispatchEvent(new Event("x")); print("erased", heard); document.write("<i>and</i>"); document.writeln("x"); print(shape()); addEventListener("load", function () { print("load", document.readyState); }); document.addEventListener("DOMContentLoaded", function () { print("DOMContentLoaded", document.readyState); }); document.addEventListener("readystatechange", function () { print("readystatechange", document.readyState); }); },
+  function () { print("open", document.readyState); document.close(); print("closed", document.readyState, shape()); document.close(); print("once more"); },
+  function () { print(document.readyState); document.open(); print("opened", shape(), document.readyState, document.childNodes.length); document.write("<!DOCTYPE html><title>second</title><script src='write.js?20'><\/script><p>last"); print("waits", shape()); document.write("<p>behind it"); document.close(); print("closed", document.readyState); },
+  function () { print(document.title, shape(), document.compatMode, document.readyState); document.body.innerHTML = "<button id=b onclick=\"document.write('from a click')\">"; document.getElementById("b").click(); print(shape()); document.open(); document.open(); document.write("a"); document.open(); document.write("b"); document.close(); print(shape()); },
+  function () { print(document.open("a", "b") === document, document.open.length, document.close()); setTimeout(function () { document.write("one"); }, 0); setTimeout(function () { document.write(" two"); print(shape()); }, 5); },
+];
+addEventListener("load", function () { setTimeout(function next() { var step = steps.shift(); if (step) { print("-", steps.length); step(); setTimeout(next, 60); } }, 0); });
+</script></body>

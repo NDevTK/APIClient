@@ -224,8 +224,7 @@ pub fn load_text(
     to: Ref<Request>,
 ) {
     let document = window::document(interpreter, mem);
-    let base = address::base_of(interpreter.store, mem, document);
-    let base = Value::name(interpreter.store.name(&base).0);
+    let base = address::base_of(interpreter, mem, document);
     let root = make(mem, base);
     begin(mem, root, request::value(to));
     let arrived = web(interpreter.store).arrived;
@@ -479,7 +478,7 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
     let base = match wanted.script {
         Value::UNDEFINED => {
             let document = window::document(interpreter, mem);
-            Value::name(store.name(&address::base_of(store, mem, document)).0)
+            address::base_of(interpreter, mem, document)
         }
         script => script,
     };

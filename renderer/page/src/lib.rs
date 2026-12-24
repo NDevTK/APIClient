@@ -17,6 +17,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::member::{thread, web};
+use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
 pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
@@ -24,7 +25,7 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Changed, Entry, Happened, How, Visit};
 use renderer_web::{
-    body, document, element, exchange, history, javascript, markup, scan, visit, window,
+    body, document, element, exchange, history, javascript, markup, reopen, scan, visit, window,
 };
 use std::sync::Arc;
 
@@ -162,7 +163,8 @@ pub enum Rest {
     Fired(Value),
     /// The page came to something that is not built, and goes on without it.
     Missed(&'static str),
-    /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`].
+    /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`]. It never comes again
+    /// once a script opened the document, whose rest is for nobody then.
     Input,
     Done,
 }
@@ -208,6 +210,8 @@ pub struct Pages<'s> {
     pub prints_errors: bool,
     /// Whether what a page does is noted for [`Pages::happened`].
     pub notes: bool,
+    /// The names by which a script opens and closes the document: see `reopen`.
+    names: [Name; 2],
 }
 
 /// What the clock of a page shows first, in milliseconds since 1970: the 24th of December 2026.
@@ -226,6 +230,7 @@ impl<'s> Pages<'s> {
             asks_writes: false,
             prints_errors: false,
             notes: false,
+            names: [reopen::OPENS, reopen::CLOSES].map(|name| store.name(name)),
         }
     }
 
@@ -369,11 +374,7 @@ impl<'s> Pages<'s> {
     /// Where the parser of a [`Rest::Write`] would stand behind this text. Only for a fork that nothing goes on with: scripts in
     /// the text do not run.
     pub fn place_behind(&mut self, world: &mut World, parser: Ref<Parser>, text: Value) -> Place {
-        if parser == Self::parser(world) {
-            Parser::write(&mut world.mem, parser, text);
-        } else {
-            Parser::feed(&mut world.mem, parser, text);
-        }
+        Self::put(world, parser, text);
         let html = markup::html(&mut self.interpreter);
         loop {
             match html.parse(self.store, &mut world.mem, parser, &mut Work::new(1 << 20)) {
@@ -383,6 +384,15 @@ impl<'s> Pages<'s> {
             }
         }
         Parser::place(&world.mem, parser)
+    }
+
+    /// What a script writes goes to its insertion point, which one that a script made has at the end of the input.
+    fn put(world: &mut World, parser: Ref<Parser>, text: Value) {
+        if Parser::has_insertion_point(&world.mem, parser) {
+            Parser::write(&mut world.mem, parser, text);
+        } else {
+            Parser::feed(&mut world.mem, parser, text);
+        }
     }
 
     pub fn path(world: &World) -> Ref<Path> {
@@ -450,7 +460,7 @@ impl<'s> Pages<'s> {
                 // A parser that waits for a script reads nothing before it ran: the text stands ready, and the writer goes on.
                 let is_blocked = !page.blocks.is_none();
                 page.parses = u8::from(!is_blocked);
-                Parser::write(&mut world.mem, parser, text);
+                Self::put(world, parser, text);
                 if is_blocked {
                     machine::answer(&mut world.stack, Value::UNDEFINED);
                 }
@@ -530,6 +540,9 @@ impl<'s> Pages<'s> {
             if blocks.is_none() {
                 return self.parse(world, work);
             }
+            if let Some(rest) = self.scout(world, work, parser) {
+                return Some(rest);
+            }
             if world.mem.get(blocks).answer != Value::HOLE && world.mem.get(all).blocking == 0 {
                 world.mem.edit(page).blocks = Ref::NONE;
                 Parser::script_runs(&mut world.mem, parser);
@@ -553,8 +566,7 @@ impl<'s> Pages<'s> {
                 }
             }
         }
-        let of = world.mem.get(all);
-        let is_free = of.scripts == 0 && of.images == 0 && of.sheets == 0;
+        let is_free = !world.mem.get(all).delays_load();
         if world.mem.get(page).phase == Phase::Loads as u16 && is_free {
             let complete = Value::int(Ready::Complete as i32);
             tasks::queue(&self.interpreter, &mut world.mem, web.becomes, [complete]);
@@ -627,12 +639,23 @@ impl<'s> Pages<'s> {
                 self.go_back(world);
                 None
             }
+            // Only a script writes more of it, or closes it.
+            renderer_html::Rest::Input if self.opened(world) == Opened::Waits as u16 => {
+                self.task(world)
+            }
             renderer_html::Rest::Input => {
                 let due = tasks::due(&self.interpreter, &mut world.mem);
                 if due.is_some_and(|due| due <= 0.0) {
                     return self.task(world);
                 }
                 Some(Rest::Input)
+            }
+            // The script that closed it, or wrote the last of it, goes on.
+            renderer_html::Rest::Done if world.stack.size() > 0 => {
+                let all = tasks::of(&self.interpreter, &world.mem);
+                world.mem.edit(all).opened = Opened::Read as u16;
+                self.go_back(world);
+                None
             }
             renderer_html::Rest::Done => {
                 let page = world.anchor::<Page>();
@@ -669,6 +692,59 @@ impl<'s> Pages<'s> {
     fn go_back(&mut self, world: &mut World) {
         let page = world.anchor::<Page>();
         world.mem.edit(page).parses = 0;
+        machine::answer(&mut world.stack, Value::UNDEFINED);
+    }
+
+    fn opened(&self, world: &World) -> u16 {
+        world
+            .mem
+            .get(tasks::of(&self.interpreter, &world.mem))
+            .opened
+    }
+
+    /// HTML §8.4.1 "document open steps": the document is empty, and has a parser that waits for what scripts write. Nothing in a
+    /// script that a parser runs, and nothing while the page is left.
+    fn reopen(&mut self, world: &mut World) {
+        let page = world.anchor::<Page>();
+        let (parser, runs) = (world.mem.get(page).parser, world.mem.get(page).runs);
+        let is_left = [Runs::Asks, Runs::Hides, Runs::Left].iter();
+        let is_left = is_left.map(|of| *of as u16).any(|of| of == runs);
+        if is_left || Parser::has_insertion_point(&world.mem, parser) {
+            return;
+        }
+        reopen::empty(&mut self.interpreter, &mut world.mem);
+        let start = Start {
+            document: world.mem.get(page).document,
+            scripting: true,
+            keeps_mode: false,
+            shadow_roots: true,
+        };
+        let parser = Parser::new(&mut world.mem, start);
+        let of = world.mem.edit(page);
+        (of.parser, of.blocks, of.deferred) = (parser, Ref::NONE, 0.0);
+        of.phase = Phase::Parses as u16;
+    }
+
+    /// `document.close()` closes the input of the parser that a script made, or says how far the end came: see `reopen`.
+    fn closes(&mut self, world: &mut World, how: Ended) {
+        let page = world.anchor::<Page>();
+        let of = world.mem.get(page);
+        let (parser, is_blocked) = (of.parser, !of.blocks.is_none());
+        let phase = match how {
+            Ended::Input => {
+                Parser::close(&mut world.mem, parser);
+                if is_blocked || Parser::has_insertion_point(&world.mem, parser) {
+                    machine::answer(&mut world.stack, Value::UNDEFINED);
+                } else {
+                    world.mem.edit(page).parses = 1;
+                }
+                return;
+            }
+            Ended::Deferred => Phase::Deferred,
+            Ended::Loads => Phase::Loads,
+            Ended::Done => Phase::Done,
+        };
+        world.mem.edit(page).phase = phase as u16;
         machine::answer(&mut world.stack, Value::UNDEFINED);
     }
 
@@ -755,11 +831,22 @@ impl<'s> Pages<'s> {
             interpret::Rest::Thrown(error) => {
                 unreachable!("what a task throws is reported: {error:?}")
             }
+            interpret::Rest::Host { call, .. } if call == self.names[0] => {
+                self.reopen(world);
+                machine::answer(&mut world.stack, Value::UNDEFINED);
+                None
+            }
+            interpret::Rest::Host { call, value, .. }
+                if call == self.names[1] && value != Value::HOLE =>
+            {
+                self.closes(world, Ended::of(value));
+                None
+            }
             interpret::Rest::Host {
-                call: Name::WRITE,
+                call,
                 value: Value::HOLE,
                 ..
-            } => {
+            } if call == Name::WRITE || call == self.names[1] => {
                 // What the script wrote had a script, which has run.
                 let parser = Self::parser(world);
                 Parser::script_ran(&mut world.mem, parser);
@@ -771,16 +858,19 @@ impl<'s> Pages<'s> {
                 value,
                 ..
             } => {
-                let parser = Self::parser(world);
-                if !Parser::has_insertion_point(&world.mem, parser) {
-                    let all = tasks::of(&self.interpreter, &world.mem);
-                    if world.mem.get(all).keeps == 0 {
-                        // Residual: document.open(), which makes the document anew. The diff that builds it goes on here.
-                        return Some(Rest::Script(interpret::Rest::Gap("document.open()")));
-                    }
+                let takes = |pages: &Self, world: &World| {
+                    Parser::has_insertion_point(&world.mem, Self::parser(world))
+                        || pages.opened(world) == Opened::Waits as u16
+                };
+                let all = tasks::of(&self.interpreter, &world.mem);
+                if !takes(self, world) && world.mem.get(all).keeps == 0 {
+                    self.reopen(world);
+                }
+                if !takes(self, world) {
                     machine::answer(&mut world.stack, Value::UNDEFINED);
                     return None;
                 }
+                let parser = Self::parser(world);
                 let written = example(&world.mem, value).filter(|v| text::is_text(*v));
                 let text = written.expect("document.write() gives its arguments as one text");
                 world.mem.edit(page).written = text;

@@ -113,6 +113,15 @@ fn applies(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
     media.matches(&media::machine())
 }
 
+/// What a link asks for that is read ahead, and how: one whose `media` does not hold is asked for behind it, as in Chrome 159.
+pub fn ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<(Value, How)> {
+    let store = interpreter.store;
+    let is_one = is_sheet(interpreter, mem, r) && applies(store, mem, r);
+    let href = attributes::get(mem, r, QName::plain(store.name("href"))).filter(|_| is_one)?;
+    let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
+    Some((href, how))
+}
+
 /// Whether a change of what is around the node, or of one of its attributes, may load a sheet.
 pub fn may_load(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
@@ -313,8 +322,8 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         return kept;
     }
     let store: &Store = interpreter.store;
-    let base = address::base_of(store, mem, document);
-    let base = Url::parse(&base, None);
+    let base = address::base_of(interpreter, mem, document);
+    let base = Url::parse(&text::whole(store, mem, base).to_string(), None);
     let (used, nodes) = sheets(interpreter, mem, document, base.as_ref());
     let environment = Environment {
         viewport: ambient::VIEW.map(f64::from),

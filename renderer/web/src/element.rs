@@ -213,7 +213,7 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     match mem.get(r).name() {
         name if name == QName::html(Name::IMG) => script::update_image(interpreter, mem, r),
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
-                name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
+        name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
         // One that a script took away meanwhile loads where it goes in again.
         _ if sheets::may_load(mem, r) && tree::is_connected(mem, r) => {
             sheets::load(interpreter, mem, r, true);

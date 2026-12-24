@@ -413,6 +413,11 @@ pub const UI: &[Built] = &[
     does("which", crate::mouse::which),
 ];
 
+pub const STORAGE: &[Built] = &[does("initStorageEvent", |call| {
+    let names = ["key", "oldValue", "newValue", "url", "storageArea"];
+    fill(call, Home::StorageEvent, &names)
+})];
+
 pub const MESSAGE: &[Built] = &[does("initMessageEvent", |call| {
     let names = ["data", "origin", "lastEventId", "source", "ports"];
     fill(call, Home::MessageEvent, &names)

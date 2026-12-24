@@ -245,6 +245,11 @@ fn check(name: &str) {
 }
 
 #[test]
+fn a_document_is_opened_again_as_in_chrome() {
+    check("reopened");
+}
+
+#[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
 }

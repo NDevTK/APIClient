@@ -4,13 +4,14 @@
 //! Chrome 159 reads each piece of a document ahead before a script in it runs. It asks for scripts, images and style sheets, and
 //! leaves out images that are lazy, scripts that it would not run, and what lies in a template or a comment.
 //!
-//! Residual: style sheets, preloads and `srcset`, which come with the elements that ask for them; until then a server is asked for
-//! these later than Chrome asks. What a script writes is not read ahead either: of a page whose script writes others, those behind
+//! Residual: preloads, `srcset`, the poster of a video, `<input type=image>` and what a style element imports, which come with the
+//! elements that ask for them; until then a server is asked for these later than Chrome asks. What a script writes is not read ahead either: of a page whose script writes others, those behind
 //! the first are asked for one by one.
 
 use crate::address::{self, Resolved};
 use crate::request::{self, How, Use};
 use crate::script::{self, Sort};
+use crate::sheets;
 use crate::tasks;
 use crate::window;
 use renderer_dom::node::{self, Node};
@@ -21,7 +22,6 @@ use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::store::Name;
 use renderer_js::text;
-use url::Url;
 
 /// Gives the parser of the page's document one that reads ahead of it, with a document of the same address.
 pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, parser: Ref<Parser>, start: Start) {
@@ -54,17 +54,13 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
         .collect::<Vec<_>>()
     {
         let given = mem.get(all).scouted_base;
-        let base = Url::parse(
-            &text::whole(interpreter.store, mem, given).to_string(),
-            None,
-        );
+
         if mem.get(r).name() == QName::html(Name::BASE) {
             let href = attributes::get(mem, r, QName::plain(interpreter.store.name("href")));
             // The first one counts.
             if let Some(href) =
                 href.filter(|_| given == window::visited_value(interpreter, mem, "location.href"))
-                && let Resolved::Is(to) =
-                    address::resolve_with(interpreter, mem, base.as_ref(), href)
+                && let Resolved::Is(to) = address::resolve_with(interpreter, mem, given, href)
             {
                 mem.edit(all).scouted_base = to;
             }
@@ -73,7 +69,7 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
         let Some((purpose, src, how)) = wanted(interpreter, mem, r) else {
             continue;
         };
-        if let Resolved::Is(to) = address::resolve_with(interpreter, mem, base.as_ref(), src) {
+        if let Resolved::Is(to) = address::resolve_with(interpreter, mem, given, src) {
             request::ask_ahead(interpreter, mem, purpose, to, how);
         }
     }
@@ -89,6 +85,10 @@ fn wanted(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<(Use
         let src = get("src").filter(|v| !script::trimmed(store, mem, *v).is_empty())?;
         let is_lazy = word("loading").is_some_and(|word| word == "lazy");
         return (!is_lazy).then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
+    }
+    if mem.get(r).name() == QName::html(Name::LINK) {
+        let (href, how) = sheets::ahead(interpreter, mem, r)?;
+        return Some((Use::Style, href, how));
     }
     let is_script =
         [QName::html(Name::SCRIPT), QName::svg(Name::SCRIPT)].contains(&mem.get(r).name());

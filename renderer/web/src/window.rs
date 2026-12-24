@@ -10,14 +10,13 @@ use crate::member::{Act, Built, does};
 use crate::platform;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
-use renderer_content::store::Name;
 use renderer_dom::node::{self, Node, prototype_home};
 use renderer_dom::observe::Watch;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{Machine, Next, OWN, Step, operands};
+use renderer_js::machine::{Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::need;
 use renderer_js::object::{ObjectValue, tag};
@@ -366,24 +365,4 @@ pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
 /// The current global object's associated Document.
 pub fn document(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Node> {
     mem.get(window(interpreter, mem)).document
-}
-
-/// HTML §8.4.3 document.write() and §8.4.4 document.writeln(), of the page's document: the host has its parser read the text.
-pub const WRITES: &[Built] = &[
-    does("write", |call| write(call, "")),
-    does("writeln", |call| write(call, "\n")),
-];
-
-fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
-    if call.this_node() != document(call.interpreter, call.mem) {
-        return Err(Stop::Gap("document.write() of a document without a parser"));
-    }
-    let store: &Store = call.interpreter.store;
-    let mut whole = Value::name(Name::EMPTY.0);
-    for i in 0..call.arguments.len() {
-        whole = call.join(whole, call.given(i))?;
-    }
-    let whole = call.join(whole, Value::name(store.name(end).0))?;
-    let given = operands([Value::name(Name::WRITE.0), whole]);
-    Err(Stop::Run(Machine::Host, given))
 }

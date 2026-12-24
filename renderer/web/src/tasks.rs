@@ -91,7 +91,17 @@ record! {
         /// HTML §8.4.3 "ignore-destructive-writes counter".
         pub keeps: u32,
         /// HTML §3.1.3 "document readiness", a `Ready`.
-        pub ready: u32,
+                        pub ready: u16,
+        /// Whether a script opened the document, an `Opened`.
+        pub opened: u16,
+
+    }
+}
+
+impl Loop {
+    /// HTML §13.2.7 step 8: whether something delays the load event.
+    pub fn delays_load(&self) -> bool {
+        self.scripts != 0 || self.images != 0 || self.sheets != 0
     }
 }
 
@@ -666,7 +676,8 @@ pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Reques
     }
 }
 
-/// HTML §13.2.7 The end, one step of it at a time: what `A` says, a `Ready`. The document gets readiness and its events.
+/// HTML §13.2.7 The end, one step of it at a time: what `A` says, a `Ready`. The document gets readiness and its events. `B`: true where
+/// a script waits below, whose jobs wait for it.
 pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     let (ready, document) = (
@@ -677,7 +688,9 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     let send =
         |s: &mut Step<'_, '_>, home, kind, flags, given: &[(&str, Value)], target, how, then| {
             let new = event::create(s.interpreter, s.mem, home, kind, flags, given);
-            let how = Value::int(crate::target::OUTSIDE | how);
+            let is_nested = s.at(B) == Value::TRUE;
+            let outside = if is_nested { 0 } else { crate::target::OUTSIDE };
+            let how = Value::int(outside | how);
             let dispatch = web(s.interpreter.store).dispatch;
             s.run(dispatch, [Value::object(new), target, how], GOT, then)
         };
@@ -685,7 +698,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     let is_complete = ready == Ready::Complete as u32;
     match s.stage() {
         0 => {
-            s.mem.edit(all).ready = ready;
+            s.mem.edit(all).ready = ready as u16;
             came(s, if is_complete { LOAD - 1 } else { 0 });
             let target = Value::object(document);
             send(s, Home::Event, "readystatechange", 0, &[], target, 0, 1)
@@ -713,7 +726,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// The task that fires DOMContentLoaded.
+/// The task that fires DOMContentLoaded. `A`: as `B` of `becomes`.
 pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         came(s, LOADED + 1);
@@ -725,7 +738,9 @@ pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     let (home, bubbles) = (Home::Event, event::flag::BUBBLES);
     let kind = "DOMContentLoaded";
     let new = event::create(s.interpreter, s.mem, home, kind, bubbles, &[]);
-    let outside = Value::int(crate::target::OUTSIDE);
+    let is_nested = s.at(A) == Value::TRUE;
+    let outside = if is_nested { 0 } else { crate::target::OUTSIDE };
+    let outside = Value::int(outside);
     let dispatch = web(s.interpreter.store).dispatch;
     s.run(dispatch, [Value::object(new), document, outside], OWN, 1)
 }

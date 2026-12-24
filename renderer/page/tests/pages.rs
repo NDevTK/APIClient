@@ -282,3 +282,52 @@ fn a_navigation_says_what_of_its_address_is_unknown() {
         ]
     );
 }
+
+/// What an address takes of a base element that holds something unknown came from there too, and what the page gave did not.
+#[test]
+fn an_address_says_what_it_takes_of_an_unknown_base() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    let sources = [
+        ("location.href", "http://a.example/p"),
+        ("window.name", "//e.example"),
+    ];
+    pages.open(&mut world, &Visit::of(&sources));
+    let markup = r#"<body><base id=b><a id=a href="to?q">a</a><form id=f action="/act"></form><script>b.href = name; a.click(); f.submit();
+        a.setAttribute("href", "http://a.example/own"); a.click(); b.href = name + "/dir/file"; a.setAttribute("href", "../up"); a.click();</script>"#;
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut told = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Leaves(Leaves::To(of)) => {
+                let address = world.mem.get(of.request).address;
+                let len = text::len(&store, &world.mem, address);
+                let runs = text::runs(&store, &world.mem, address, 0, len);
+                let end = runs.last().map_or(0, |run| run.at + run.len);
+                let text = text::whole(&store, &world.mem, address).to_string();
+                let (start, rest) = text.split_at(end as usize);
+                told.push(format!("{start} {rest}"));
+            }
+            Rest::Waits { .. } => {}
+            Rest::Done => break,
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => panic!("{rest:?}"),
+        }
+    }
+    let expected = [
+        "http://e.example /to?q",
+        " http://a.example/own",
+        "http://e.example /up",
+        "http://e.example /act?",
+    ];
+    assert_eq!(told, expected);
+}
