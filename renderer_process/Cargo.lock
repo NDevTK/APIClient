@@ -34,6 +34,7 @@ dependencies = [
  "apiclient-messages",
  "apiclient-renderer",
  "apiclient-sandbox",
+ "renderer-faces",
  "renderer-html",
  "renderer-js",
  "renderer-page",
@@ -97,6 +98,10 @@ dependencies = [
  "block-buffer",
  "crypto-common",
 ]
+
+[[package]]
+name = "fonts"
+version = "0.0.0"
 
 [[package]]
 name = "generic-array"
@@ -200,6 +205,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-faces"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-layout",
+]
+
+[[package]]
 name = "renderer-heap"
 version = "0.0.0"
 
@@ -228,6 +242,19 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
+ "unicode",
+]
+
+[[package]]
+name = "renderer-layout"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-js",
  "unicode",
 ]
 

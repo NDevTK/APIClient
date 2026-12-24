@@ -150,24 +150,10 @@ fn renderer_filter() -> Filter {
     f
 }
 
-/// The font process: the renderer's calls, and those that take a font file off its channel (recvmsg) and read it at places
-/// (pread64, which Rust's read_exact_at is). It opens no file: what a page's fonts are is decided from what it answers, so it
-/// reads what the zone handed it and nothing else.
-fn fonts_filter() -> Filter {
-    let mut f = renderer_filter();
-    f.allow_if(
-        libc::SYS_recvmsg,
-        &[ArgMask::eq(0, super::CHANNEL_FD as u64)],
-    )
-    .allow(libc::SYS_pread64);
-    f
-}
-
 pub(super) fn filter(role: Role) -> Filter {
     match role {
-        Role::Fonts => fonts_filter(),
         Role::Network => network_filter(),
-        Role::Renderer => renderer_filter(),
+        Role::Renderer | Role::Fonts => renderer_filter(),
     }
 }
 
@@ -323,9 +309,9 @@ mod tests {
         assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
-    /// The font role takes files and reads them, and has no way to open one, to hand one on or to reach anything else.
+    /// The renderer's filter, which is the font process's too: no way to open a file, to be handed one or to reach anything else.
     #[test]
-    fn fonts_policy_opens_nothing() {
+    fn renderer_policy_opens_nothing() {
         let path = c"/dev/zero".as_ptr() as libc::c_long;
         let at = libc::c_long::from(libc::AT_FDCWD);
         let killed = Under::Killed(libc::SIGSYS);
@@ -338,18 +324,9 @@ mod tests {
                 [at, path, 0],
                 refused(libc::EPERM),
             ),
-            (
-                "pread64",
-                libc::SYS_pread64,
-                [-1, 0, 0],
-                refused(libc::EBADF),
-            ),
-            (
-                "recvmsg on another descriptor",
-                libc::SYS_recvmsg,
-                [4, 0, 0],
-                killed,
-            ),
+            ("getpid", libc::SYS_getpid, [0, 0, 0], refused(0)),
+            ("pread64", libc::SYS_pread64, [-1, 0, 0], killed),
+            ("recvmsg", libc::SYS_recvmsg, [3, 0, 0], killed),
             ("sendmsg", libc::SYS_sendmsg, [3, 0, 0], killed),
             ("read", libc::SYS_read, [0, 0, 0], killed),
             ("write", libc::SYS_write, [1, path, 0], killed),
