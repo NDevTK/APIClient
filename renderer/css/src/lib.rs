@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod an_plus_b;
+pub mod matching;
 pub mod parser;
 pub mod pseudo;
 pub mod selector;

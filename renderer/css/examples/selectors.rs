@@ -23,6 +23,7 @@ fn parse(store: &Store, to: &mut Selectors, text: &str, nesting: Option<ListId>)
         store,
         namespaces: &Namespaces::default(),
         nesting,
+        quirks: false,
     };
     let mut parser = SelectorParser::new(0..text.end(), nesting.is_some(), to);
     loop {

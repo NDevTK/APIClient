@@ -42,6 +42,7 @@ impl Sheet {
             store: &self.store,
             namespaces: &self.namespaces,
             nesting,
+            quirks: false,
         };
         let mut parser = SelectorParser::new(0..text.end(), nesting.is_some(), &self.selectors);
         loop {

@@ -144,6 +144,8 @@ impl Open {
 pub struct Reading<'a> {
     pub store: &'a Store,
     pub namespaces: &'a Namespaces,
+    /// The sheet is one of a document in quirks mode.
+    pub quirks: bool,
     /// The list of the style rule around, which `&` names and relative selectors stand on.
     pub nesting: Option<ListId>,
 }
@@ -348,15 +350,20 @@ impl SelectorParser {
         }
         match token.kind {
             Kind::Hash if token.has(flag::ID) => {
-                open.put(Simple::Id(name(token)), Specificity::ID);
+                let id = name(token);
+                let cased = reading.quirks.then(|| to.put_cased(reading.store, id));
+                let simple = cased.flatten().map_or(Simple::Id(id), Simple::CasedId);
+                open.put(simple, Specificity::ID);
                 self.at = at + 1;
             }
             Kind::Delim if source.is_delim(token, b'.') => {
                 let class = text.get(at + 1).filter(|t| t.kind == Kind::Ident);
-                open.put(
-                    Simple::Class(name(class.ok_or(Invalid)?)),
-                    Specificity::CLASS,
-                );
+                let class = name(class.ok_or(Invalid)?);
+                let cased = reading.quirks.then(|| to.put_cased(reading.store, class));
+                let simple = cased
+                    .flatten()
+                    .map_or(Simple::Class(class), Simple::CasedClass);
+                open.put(simple, Specificity::CLASS);
                 self.at = at + 2;
             }
             Kind::Delim if source.is_delim(token, b'&') => {
@@ -392,13 +399,8 @@ impl SelectorParser {
                         open.star = implied || open.parts.len() == open.compound + 1;
                     }
                     Some(name) => {
-                        let low = lowered(reading.store, name);
-                        let simple = if low == name {
-                            Simple::Tag(name)
-                        } else {
-                            to.cased.push([name, low]);
-                            Simple::CasedTag(to.cased.len() as u32 - 1)
-                        };
+                        let cased = to.put_cased(reading.store, name);
+                        let simple = cased.map_or(Simple::Tag(name), Simple::CasedTag);
                         open.put(simple, Specificity::TAG);
                     }
                 }
@@ -801,6 +803,15 @@ impl Selectors {
         self.names.len() as u32 - 1
     }
 
+    /// The name in `cased`, if it has upper case letters.
+    fn put_cased(&mut self, store: &Store, name: Name) -> Option<u32> {
+        let low = lowered(store, name);
+        (low != name).then(|| {
+            self.cased.push([name, low]);
+            self.cased.len() as u32 - 1
+        })
+    }
+
     fn lengths(&self) -> [usize; 9] {
         [
             self.parts.len(),
@@ -889,12 +900,64 @@ fn wq_name<U: Unit>(
     Some((Prefix::Named { prefix, uri }, second, at + 3))
 }
 
+/// HTML §4.16.2 Case-sensitivity of selectors: the attributes whose values are.
+const FOLDED: [&str; 46] = [
+    "accept",
+    "accept-charset",
+    "align",
+    "alink",
+    "axis",
+    "bgcolor",
+    "charset",
+    "checked",
+    "clear",
+    "codetype",
+    "color",
+    "compact",
+    "declare",
+    "defer",
+    "dir",
+    "direction",
+    "disabled",
+    "enctype",
+    "face",
+    "frame",
+    "hreflang",
+    "http-equiv",
+    "lang",
+    "language",
+    "link",
+    "media",
+    "method",
+    "multiple",
+    "nohref",
+    "noresize",
+    "noshade",
+    "nowrap",
+    "readonly",
+    "rel",
+    "rev",
+    "rules",
+    "scope",
+    "scrolling",
+    "selected",
+    "shape",
+    "target",
+    "text",
+    "type",
+    "valign",
+    "valuetype",
+    "vlink",
+];
+
 /// What stands between the brackets of an attribute selector (selectors-4 §6).
 fn attribute<U: Unit>(text: Text<'_, U>, reading: Reading<'_>, inside: Span) -> Option<Attribute> {
     let source = text.source;
     let inside = text.trimmed(inside);
     let (space, name, behind) = wq_name(text, reading, inside.start)?;
     let name = name?;
+    let lower = lowered(reading.store, name);
+    let in_html = FOLDED.contains(&reading.store.text(lower).to_string().as_str());
     let mut attribute = Attribute {
         // §6.4: the default namespace is none of an attribute's.
         space: match space {
@@ -902,10 +965,11 @@ fn attribute<U: Unit>(text: Text<'_, U>, reading: Reading<'_>, inside: Span) -> 
             space => space,
         },
         name,
-        lower: lowered(reading.store, name),
+        lower,
         test: Test::Exists,
         value: renderer_base::Text::from(""),
         insensitive: false,
+        in_html,
     };
     let mut at = text.skip_spaces(behind);
     if at >= inside.end {

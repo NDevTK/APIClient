@@ -18,12 +18,15 @@ pub enum Simple {
     Universal,
     /// A tag name without upper case letters.
     Tag(Name),
-    /// `cased`: HTML §4.16.2 compares an HTML element's name in an HTML document in lower case and others as they are written.
+    /// `cased`: one with upper case letters, which HTML §4.16.2 compares in lower case with an HTML element of an HTML document.
     CasedTag(u32),
     /// `spaces`: the namespace of a type selector, or the default one of a compound without.
     Space(u32),
     Id(Name),
     Class(Name),
+    /// `cased`: one of a document in quirks mode (selectors-4 §6.6 and §6.7), where both are compared in lower case.
+    CasedId(u32),
+    CasedClass(u32),
     /// `attributes`.
     Attribute(u32),
     State(State),
@@ -114,6 +117,8 @@ pub struct Attribute {
     pub value: Text,
     /// It has the modifier `i`.
     pub insensitive: bool,
+    /// HTML §4.16.2: its values are compared so for an HTML element of an HTML document without one as well.
+    pub in_html: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

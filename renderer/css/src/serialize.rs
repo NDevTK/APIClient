@@ -143,6 +143,14 @@ fn write_part(
             put("#", to);
             name(id, to);
         }
+        Simple::CasedId(id) => {
+            put("#", to);
+            name(all.cased[id as usize][0], to);
+        }
+        Simple::CasedClass(class) => {
+            put(".", to);
+            name(all.cased[class as usize][0], to);
+        }
         Simple::Class(class) => {
             put(".", to);
             name(class, to);

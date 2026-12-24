@@ -32,6 +32,10 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
 ]
 
 [[package]]
