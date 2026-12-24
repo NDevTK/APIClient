@@ -4,7 +4,9 @@
 //! popovers, dialogs and full screen. The next diffs build: each with its member, which answers here too. Absence shows as: `:focus`
 //! that does not follow `focus()`.
 
+use crate::control;
 use crate::reflect::lower;
+use crate::validity;
 use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_css::matching::Elements;
@@ -22,16 +24,6 @@ use renderer_js::text;
 pub struct States<'a> {
     pub store: &'a Store,
     pub mem: &'a Mem,
-}
-
-/// The state that this crate cannot answer for yet, by what is to be built.
-pub fn unbuilt(state: State) -> Option<&'static str> {
-    match state {
-        State::Valid | State::Invalid | State::InRange | State::OutOfRange => {
-            Some("HTML: constraint validation, for :valid and its like")
-        }
-        _ => None,
-    }
 }
 
 /// Whether the element is a form control that is disabled: HTML §4.10.19.5.
@@ -285,6 +277,28 @@ impl Elements for States<'_> {
                     || self.is_default_button(r)
             }
             State::PlaceholderShown => self.shows_placeholder(r),
+            State::Valid | State::Invalid => {
+                let valid = state == State::Valid;
+                if self.is_one(r, &["form"]) {
+                    let all = self.controls(r, States::is_submittable);
+                    all.into_iter().all(|r| self.is_valid(r)) == valid
+                } else if self.is_one(r, &["fieldset"]) {
+                    let mut all = self.tree(r).filter(|r| self.is_submittable(*r));
+                    all.all(|r| self.is_valid(r)) == valid
+                } else {
+                    self.is_candidate(r) && (self.problems(r) == 0) == valid
+                }
+            }
+            State::InRange | State::OutOfRange => {
+                // Chrome 159 counts a control without a value, and none that a script cannot change.
+                let kind = self.input_type(r);
+                let bounded = self.is_one(r, &["input"])
+                    && control::to_number(&kind, &control::of_number(&kind, 0.0)).is_some()
+                    && self.bounds(r).iter().any(Option::is_some)
+                    && self.is_candidate(r);
+                const OUT: u16 = validity::flag::RANGE_UNDERFLOW | validity::flag::RANGE_OVERFLOW;
+                bounded && (self.problems(r) & OUT != 0) == (state == State::OutOfRange)
+            }
             State::Required | State::Optional => {
                 let field = self.is_one(r, &["input", "select", "textarea"]);
                 let required = field && self.has(r, "required");

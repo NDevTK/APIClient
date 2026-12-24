@@ -93,7 +93,7 @@ pub fn turns_of_quadratic(p: [Point; 3], mut give: impl FnMut([Point; 3])) {
 }
 
 /// A cubic curve cut in two.
-fn cut_cubic(p: [Point; 4], t: f32) -> [Point; 7] {
+pub fn cut_cubic(p: [Point; 4], t: f32) -> [Point; 7] {
     let [ab, bc, cd] = [0, 1, 2].map(|i| between(p[i], p[i + 1], t));
     let (abc, bcd) = (between(ab, bc, t), between(bc, cd, t));
     [p[0], ab, abc, between(abc, bcd, t), bcd, cd, p[3]]

@@ -1,0 +1,299 @@
+//! File API §3 The Blob Interface and Binary Data, §4 The File Interface, §5 The FileList Interface and §8 A URL for Blob.
+//!
+//! Residual: `stream()` and `textStream()`, which come with ReadableStream; until then both are absent.
+
+use crate::body;
+use crate::encoding;
+use crate::given::{Given, GivenText};
+use crate::member::{Built, NEW, does};
+use crate::platform;
+use crate::request::Reply;
+use crate::url_record::text_of;
+use crate::window;
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::map::Map;
+use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
+use renderer_js::operate::Fault;
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::{Name, Store};
+use renderer_js::text;
+
+record! {
+    pub struct Blob = 75 {
+        gap: u16,
+        gap2: u32,
+        /// Its bytes, a unit for each, so that what an unknown had a part in says so.
+        pub bytes: Value,
+        /// Its "type".
+        pub kind: Value,
+        /// Of a File its name, or a hole for a Blob that is none.
+        pub name: Value,
+        /// Of a File when it was changed last, in milliseconds since 1970.
+        pub modified: f64,
+    }
+}
+
+const EMPTY: Value = Value::name(Name::EMPTY.0);
+
+/// The Blob that a value is.
+pub fn of(store: &Store, mem: &Mem, v: Value) -> Option<Ref<Blob>> {
+    let r = v.as_object()?;
+    platform::implements(store, mem, r, Home::Blob).then(|| at(mem, r))
+}
+
+fn at(mem: &Mem, r: Ref<Object>) -> Ref<Blob> {
+    let state = platform::state(mem, r).as_handle::<{ tag::STATE }, _>();
+    state.expect("a Blob has its state")
+}
+
+fn this(call: &Call<'_, '_>) -> Ref<Blob> {
+    at(call.mem, call.this_node())
+}
+
+/// A new Blob, or a File where it has a name.
+pub fn make(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    [bytes, kind, name]: [Value; 3],
+    modified: f64,
+) -> Ref<Object> {
+    let (r, new) = mem.make::<Blob>(0);
+    (new.bytes, new.kind, new.name, new.modified) = (bytes, kind, name, modified);
+    let state = Value::handle::<{ tag::STATE }, _>(r);
+    let home = match name {
+        Value::HOLE => Home::Blob,
+        _ => Home::File,
+    };
+    platform::make(interpreter, mem, home, state)
+}
+
+/// The type as an object has it: in lower case, or empty where a character is none of the printable ones.
+pub fn kind_of(store: &Store, mem: &mut Mem, v: Value) -> Value {
+    let kind = text::whole(store, mem, v);
+    if !kind.units().all(|unit| matches!(unit, 0x20..=0x7E)) {
+        return EMPTY;
+    }
+    Value::name(store.name(&kind.to_string().to_ascii_lowercase()).0)
+}
+
+/// §3.1 "process blob parts" of a list of texts, buffers, views and Blobs.
+fn processed(call: &mut Call<'_, '_>, parts: Value, is_native: bool) -> Result<Value, Fault> {
+    let store = call.interpreter.store;
+    let mut whole = EMPTY;
+    if parts == Value::HOLE {
+        return Ok(whole);
+    }
+    let parts = call.mem.get(Row::at(parts)).cells;
+    for i in 0..parts.len() {
+        let part = parts.get(call.mem, i).expect("inside the list");
+        let part = match of(store, call.mem, part) {
+            Some(blob) => call.mem.get(blob).bytes,
+            None if part.as_object().is_some() => {
+                let bytes = encoding::bytes_of(call.mem, part);
+                text::of_latin1(call.mem, &bytes)
+            }
+            None => {
+                let part = text_of(store, call.mem, part);
+                let part = match is_native {
+                    true => one_ended(store, call.mem, part),
+                    false => part,
+                };
+                body::encoded(store, call.mem, part)
+            }
+        };
+        whole = text::join(store, call.mem, whole, part)?;
+    }
+    Ok(whole)
+}
+
+/// §3.1 "convert line endings to native", to a line feed as on Linux and macOS.
+///
+/// Residual: on Windows it is a carriage return and a line feed. A page learns the system it runs on from one place once the message
+/// that begins a document names it; until then every system is Linux here.
+fn one_ended(store: &Store, mem: &mut Mem, v: Value) -> Value {
+    let whole = text::whole(store, mem, v).to_string();
+    if !whole.contains('\r') {
+        return v;
+    }
+    text::of_str(mem, &whole.replace("\r\n", "\n").replace('\r', "\n"))
+}
+
+/// What the constructors make of the parts and the options at the argument `options`.
+fn constructed(call: &mut Call<'_, '_>, name: Value, options: usize) -> Result<Value, Stop> {
+    const ENDINGS: u32 = 0;
+    const TYPE: u32 = 1;
+    const MODIFIED: u32 = 2;
+    let store = call.interpreter.store;
+    let is_native = call.given_field(options, ENDINGS) == Value::name(store.name("native").0);
+    let bytes = processed(call, call.given(0), is_native);
+    let bytes = bytes.map_err(|fault| call.fault(fault))?;
+    let kind = kind_of(store, call.mem, call.given_field(options, TYPE));
+    let modified = match name {
+        Value::HOLE => 0.0,
+        _ => match call.given_field(options, MODIFIED).as_number() {
+            Some(modified) => modified,
+            None => call.interpreter.now(call.mem).floor(),
+        },
+    };
+    let r = make(call.interpreter, call.mem, [bytes, kind, name], modified);
+    platform::made(call, r)
+}
+
+pub const BLOB: &[Built] = &[
+    does(NEW, |call| constructed(call, Value::HOLE, 1)),
+    does("size", |call| {
+        let bytes = call.mem.get(this(call)).bytes;
+        let size = text::len(call.store(), call.mem, bytes);
+        Ok(Value::number(size.into()))
+    }),
+    does("type", |call| Ok(call.mem.get(this(call)).kind)),
+    does("slice", |call| {
+        let (store, bytes) = (call.interpreter.store, call.mem.get(this(call)).bytes);
+        let size = f64::from(text::len(store, call.mem, bytes));
+        let place = |i: usize, otherwise: f64| match call.given(i).as_number() {
+            None => otherwise,
+            Some(place) if place < 0.0 => (size + place).max(0.0),
+            Some(place) => place.min(size),
+        };
+        let (from, to) = (place(0, 0.0), place(1, size));
+        let part = text::cut(
+            store,
+            call.mem,
+            bytes,
+            from as u32,
+            (to - from).max(0.0) as u32,
+        );
+        let kind = match call.given(2) {
+            Value::HOLE => EMPTY,
+            kind => kind_of(store, call.mem, kind),
+        };
+        let part = make(call.interpreter, call.mem, [part, kind, Value::HOLE], 0.0);
+        Ok(Value::object(part))
+    }),
+    does("text", |call| read(call, body::TEXT)),
+    does("arrayBuffer", |call| read(call, body::BUFFER)),
+    does("bytes", |call| read(call, body::BYTES)),
+];
+
+fn read(call: &mut Call<'_, '_>, how: i32) -> Result<Value, Stop> {
+    let bytes = call.mem.get(this(call)).bytes;
+    Ok(body::reads(call.interpreter, call.mem, bytes, how, EMPTY))
+}
+
+pub const FILE: &[Built] = &[
+    does(NEW, |call| {
+        let name = call.given(1);
+        constructed(call, name, 2)
+    }),
+    does("name", |call| Ok(call.mem.get(this(call)).name)),
+    does("lastModified", |call| {
+        Ok(Value::number(call.mem.get(this(call)).modified))
+    }),
+    // File and Directory Entries API §3: of a file that came with a directory it was chosen in, which none does.
+    does("webkitRelativePath", |_| Ok(EMPTY)),
+    does("lastModifiedDate", |call| {
+        let time = Value::number(call.mem.get(this(call)).modified);
+        let above = call
+            .interpreter
+            .intrinsic(call.mem, Intrinsic::DatePrototype);
+        let date = call
+            .interpreter
+            .object_of(call.mem, Class::Date, above, &[time]);
+        Ok(Value::object(date))
+    }),
+];
+
+/// The FileList of an input, a `Row` of its files.
+pub const LIST: &[Built] = &[
+    does("length", |call| {
+        Ok(Value::number(count(call.mem, call.this_node()).into()))
+    }),
+    does("item", |call| {
+        let index = call.number(0) as u32;
+        Ok(file(call.mem, call.this_node(), index).unwrap_or(Value::NULL))
+    }),
+];
+
+pub fn count(mem: &Mem, list: Ref<Object>) -> u32 {
+    mem.get(Row::at(platform::state(mem, list))).cells.len()
+}
+
+pub fn file(mem: &Mem, list: Ref<Object>, index: u32) -> Option<Value> {
+    let files = mem.get(Row::at(platform::state(mem, list))).cells;
+    files.get(mem, index)
+}
+
+/// A File of nothing, which stands for that of an input for which none was chosen.
+pub fn nothing(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
+    let kind = Value::name(interpreter.store.name("application/octet-stream").0);
+    let now = interpreter.now(mem).floor();
+    Value::object(make(interpreter, mem, [EMPTY, kind, EMPTY], now))
+}
+
+/// §8 "blob URL store" of the window: addresses, and what each stands for.
+fn addresses(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Map> {
+    let window = window::window(interpreter, mem);
+    if let Some(kept) = mem.get(window).blobs.some() {
+        return kept;
+    }
+    let made = Map::new(mem);
+    mem.edit(window).blobs = made;
+    made
+}
+
+pub const URL: &[Built] = &[
+    does("static createObjectURL", |call| {
+        let id = crate::crypto::uuid(call.interpreter, call.mem);
+        let origin = window::origin(call.interpreter, call.mem);
+        let store = call.interpreter.store;
+        let origin = text::whole(store, call.mem, origin).to_string();
+        let address = Value::name(store.name(&format!("blob:{origin}/{id}")).0);
+        let all = addresses(call.interpreter, call.mem);
+        Map::add(store, call.mem, all, address, call.given(0), Value::HOLE);
+        Ok(address)
+    }),
+    does("static revokeObjectURL", |call| {
+        let address = Value::name(call.name_of(0).0);
+        let all = addresses(call.interpreter, call.mem);
+        let store = call.interpreter.store;
+        if let Some(place) = Map::find(store, call.mem, all, address) {
+            Map::remove(store, call.mem, all, place);
+        }
+        Ok(Value::UNDEFINED)
+    }),
+];
+
+/// What a request for an address of the store is answered with, or none for one that is not in it: Fetch §4.3 "scheme fetch".
+pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, address: &str) -> Option<Reply> {
+    let store = interpreter.store;
+    let all = addresses(interpreter, mem);
+    let bare = address.split('#').next().expect("a first part");
+    let entry = Map::get(store, mem, all, Value::name(store.name(bare).0))?;
+    let blob = of(store, mem, entry.value).expect("what an address stands for");
+    let (bytes, kind) = (mem.get(blob).bytes, mem.get(blob).kind);
+    let body = body::bytes(store, mem, bytes);
+    Some(Reply {
+        url: address.to_owned(),
+        status: 200,
+        status_text: "OK".to_owned(),
+        headers: vec![
+            ("content-length".to_owned(), body.len().to_string()),
+            (
+                "content-type".to_owned(),
+                text::whole(store, mem, kind).to_string(),
+            ),
+        ],
+        body,
+        ..Reply::default()
+    })
+}
+
+/// The files of a list, for a FileList.
+pub fn list(interpreter: &mut Interpreter<'_>, mem: &mut Mem, files: &[Value]) -> Value {
+    let files = List::default().extend(mem, files.iter().copied());
+    let state = Row::value(Row::of(mem, files));
+    Value::object(platform::make(interpreter, mem, Home::FileList, state))
+}

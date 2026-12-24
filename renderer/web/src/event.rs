@@ -201,6 +201,13 @@ fn make(
     platform::make(interpreter, mem, home, state)
 }
 
+/// Gives the attribute of a member of the dictionary another value.
+pub fn set_member(mem: &mut Mem, r: Ref<Object>, home: Home, name: &str, value: Value) {
+    let place = field(home, name).expect("a member of its dictionary");
+    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    cells.set(mem, place, value);
+}
+
 /// DOM §2.5 "create an event", with its type, the flags and the members that are not as the dictionary has them.
 pub fn create(
     interpreter: &mut Interpreter<'_>,

@@ -413,66 +413,6 @@ impl Process {
         }
     }
 
-    /// Starts `program` outside any sandbox, a development vehicle: `chan` at descriptor `at`, this process's
-    /// stdout, stderr and environment, stdin at /dev/null, and a SIGKILL when this process ends.
-    pub fn spawn_unconfined(
-        program: &Path,
-        args: &[&OsStr],
-        chan: RawFd,
-        at: RawFd,
-        priority: Priority,
-    ) -> Process {
-        use std::os::unix::process::CommandExt;
-        assert!(!args.is_empty(), "argv holds the program's name");
-        let mut cmd = std::process::Command::new(program);
-        cmd.arg0(args[0])
-            .args(&args[1..])
-            .stdin(std::process::Stdio::null());
-        // SAFETY: the closure runs between fork and exec and makes async-signal-safe calls only.
-        unsafe {
-            cmd.pre_exec(move || {
-                let r = if chan == at {
-                    libc::fcntl(at, libc::F_SETFD, 0)
-                } else {
-                    libc::dup2(chan, at)
-                };
-                // A session of its own, as a sandboxed program's (`child`).
-                if r < 0
-                    || libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL, 0, 0, 0) != 0
-                    || libc::setsid() < 0
-                {
-                    return Err(std::io::Error::last_os_error());
-                }
-                if priority == Priority::BestEffort {
-                    lower_priority();
-                }
-                Ok(())
-            });
-        }
-        let child = cmd
-            .spawn()
-            .unwrap_or_else(|e| panic!("{} could not be started: {e}", program.display()));
-        let pid = child.id() as libc::pid_t;
-        // Dropping std's handle neither waits nor kills; this Process reaps the pid, which stays this
-        // process's unreaped child, so pidfd_open names it.
-        drop(child);
-        // SAFETY: integer arguments only.
-        let pidfd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
-        assert!(
-            pidfd >= 0,
-            "pidfd_open of a started program failed: {}",
-            std::io::Error::last_os_error()
-        );
-        Process {
-            pid,
-            // SAFETY: pidfd_open gave this process the new descriptor.
-            pidfd: unsafe { OwnedFd::from_raw_fd(pidfd as RawFd) },
-            reaped: false,
-            confined: false,
-            killed: std::cell::Cell::new(false),
-        }
-    }
-
     /// Ends the sandbox: SIGKILL to its init ends every process in its PID namespace.
     pub fn kill(&self) {
         self.killed.set(true);
@@ -491,14 +431,6 @@ impl Process {
             rc == 0 || e.raw_os_error() == Some(libc::ESRCH),
             "SIGKILL to a sandbox's init failed: {e}"
         );
-    }
-
-    /// The least the sandbox's processes may still commit (platform.rs).
-    pub fn commit_room(&self) -> u64 {
-        self.pids()
-            .into_iter()
-            .map(super::platform::process_commit_room)
-            .fold(u64::MAX, u64::min)
     }
 
     /// The sandbox's processes as this process's PID namespace numbers them: its init, then the init's

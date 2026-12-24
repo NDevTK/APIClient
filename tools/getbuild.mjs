@@ -13,7 +13,7 @@ const [rev, dir] = process.argv.slice(2), program = "programs";
 if (!rev || !dir) die("usage: node tools/getbuild.mjs <rev> <dir>");
 const sha = execFileSync("git", ["rev-parse", "--verify", `${rev}^{commit}`], { encoding: "utf8" }).trim();
 const out = join(resolve(dir), `${program}-${sha.slice(0, 8)}`);
-const at = () => (existsSync(join(out, "REVISION")) ? readFileSync(join(out, "REVISION"), "utf8").trim() : null);
+const at = () => (existsSync(join(out, "COMMIT")) ? readFileSync(join(out, "COMMIT"), "utf8").trim() : null);
 if (at() === sha) { console.log(out); process.exit(0); }
 if (existsSync(out)) die(`${out} exists and does not hold ${program} of ${sha}`);
 
@@ -46,7 +46,7 @@ closeSync(fd);
 if (r.status !== 0 || spawnSync("python3", ["-I", "-m", "zipfile", "-e", zip, tmp], { stdio: "inherit" }).status !== 0)
   die(`artifact ${id} was not fetched whole`);
 rmSync(zip);
-for (const f of readdirSync(tmp)) if (!/^REVISION$/.test(f)) chmodSync(join(tmp, f), 0o755);
+for (const f of readdirSync(tmp)) if (!/^COMMIT$/.test(f)) chmodSync(join(tmp, f), 0o755);
 renameSync(tmp, out);
 if (at() !== sha) die(`${out} names ${at()}, not ${sha}`);
 console.log(out);

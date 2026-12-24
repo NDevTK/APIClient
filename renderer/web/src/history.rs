@@ -492,15 +492,16 @@ fn change(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
 
 /// §7.4.2.2 "navigate" to an address: to a fragment of this document, or for another document.
 fn leave(s: &mut Step<'_, '_>, to: Value, replaces: bool) -> Next {
+    // §7.2.4 "location-object navigate": the entry of a document that is still loading is not kept.
     let aim = Aim {
-        replaces,
+        replaces: replaces || !tasks::is_loaded(s.interpreter, s.mem),
         ..Aim::default()
     };
     leave_by(s, to, aim)
 }
 
-/// Asks who runs the page for another document.
-fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
+/// A request for another document, which nobody was told of yet.
+pub fn request(interpreter: &Interpreter<'_>, mem: &mut Mem, to: Value, aim: &Aim) -> Ref<Request> {
     // Fetch §2.2.5 has the modes: "navigate", with credentials, and a redirect that who navigates follows itself.
     let how = request::How {
         mode: 0,
@@ -508,13 +509,31 @@ fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
         cache: 0,
         redirect: 2,
     };
-    let r = Request::new(s.interpreter, s.mem, to, how);
-    s.mem.edit(r).set_purpose(Use::Navigation);
-    aim.give(s.interpreter.store, s.mem, r);
+    let r = Request::new(interpreter, mem, to, how);
+    mem.edit(r).set_purpose(Use::Navigation);
+    aim.give(interpreter.store, mem, r);
+    r
+}
+
+/// Asks who runs the page for another document.
+fn navigate(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
+    let r = request(s.interpreter, s.mem, to, &aim);
     request::ask(s.interpreter, s.mem, r);
 }
 
-fn leave_by(s: &mut Step<'_, '_>, to: Value, aim: Aim) -> Next {
+/// The task that a form planned: it goes where the request in `A` says.
+pub fn depart(s: &mut Step<'_, '_>) -> Next {
+    let r = request::request(s.at(A));
+    let aim = Aim::of(s.interpreter.store, s.mem, r);
+    let to = s.mem.get(r).address;
+    if s.mem.get(r).body == Value::NULL {
+        return follow(s, to, aim);
+    }
+    request::ask(s.interpreter, s.mem, r);
+    Next::Return(Value::UNDEFINED)
+}
+
+fn leave_by(s: &mut Step<'_, '_>, to: Value, mut aim: Aim) -> Next {
     let store: &Store = s.interpreter.store;
     let from = now(s);
     if javascript::queue(s.interpreter, s.mem, to) {
@@ -523,11 +542,12 @@ fn leave_by(s: &mut Step<'_, '_>, to: Value, aim: Aim) -> Next {
     let url =
         Url::parse(&text::whole(store, s.mem, to).to_string(), None).expect("it was resolved");
     let is_here = url.fragment().is_some() && url.without_fragment() == from.without_fragment();
+    aim.replaces |= url == from;
     if !is_here {
         navigate(s, to, aim);
         return Next::Return(Value::UNDEFINED);
     }
-    let replaces = aim.replaces || url == from;
+    let replaces = aim.replaces;
     let before = window::visited_value(s.interpreter, s.mem, "location.href");
     let r = past(s.interpreter, s.mem);
     if !replaces {

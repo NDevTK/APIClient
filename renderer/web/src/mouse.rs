@@ -9,7 +9,6 @@ use crate::event::{self, field, fill, member};
 use crate::given::GivenText;
 use crate::member::{Built, does};
 use crate::platform;
-use renderer_base::math;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -189,6 +188,17 @@ pub const POINTER: &[Built] = &[
     does("getCoalescedEvents", |call| events(call, "coalescedEvents")),
     does("getPredictedEvents", |call| events(call, "predictedEvents")),
 ];
+
+/// Gives a click that another event made the place and the keys of that one, as Chrome 159 does for the control of a label.
+pub fn follow(mem: &mut Mem, click: Ref<Object>, other: Ref<Object>) {
+    let names = [
+        "screenX", "screenY", "clientX", "clientY", "ctrlKey", "shiftKey", "altKey", "metaKey",
+    ];
+    for name in names {
+        let value = member(mem, other, Home::MouseEvent, name);
+        event::set_member(mem, click, Home::PointerEvent, name, value);
+    }
+}
 
 /// HTML §8.1.8.3 "fire a synthetic pointer event" named `click` with the not trusted flag: the event.
 pub fn click(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Object> {

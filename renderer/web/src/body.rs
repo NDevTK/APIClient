@@ -2,13 +2,15 @@
 //!
 //! The bytes of a body are a text whose units are the bytes, so that what an unknown had a part in still says so.
 //!
-//! Residual: a body is there as a whole. `body`, a ReadableStream, `blob()` and `formData()` are absent
-//! until those classes are built, and a page that reads a reply in pieces finds no `body`.
+//! Residual: a body is there as a whole. `body`, a ReadableStream, is absent until that class is built, and a page that reads a
+//! reply in pieces finds none.
 //! Residual: a reply is what came on the visit and not a source of its own: no path asks what the page does with another one.
 
 use crate::address::{self, Resolved};
+use crate::blob;
 use crate::encoding;
 use crate::fetch;
+use crate::form_data;
 use crate::given::{Given, GivenText};
 use crate::headers::{self, Guard, Headers};
 use crate::member::{Built, NEW, does, steps, type_error, web};
@@ -22,7 +24,7 @@ use renderer_html::Decoder;
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
@@ -165,29 +167,40 @@ const TYPES: [&str; 2] = [
 /// §5.2 "extract" a body from what a BodyInit was converted to, or from what `prepare` made of it: its bytes, and its type if it
 /// has one.
 ///
-/// Residual: a Blob, a FormData and a ReadableStream, which are built with their classes.
+/// Residual: a ReadableStream, which is built with its class.
 pub fn extracted(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     v: Value,
-) -> Result<(Value, Option<&'static str>), Stop> {
+) -> Result<(Value, Option<String>), Stop> {
     let store: &Store = interpreter.store;
     if text::is_text(v) {
-        return Ok((encoded(store, mem, v), Some("text/plain;charset=UTF-8")));
+        let kind = "text/plain;charset=UTF-8".to_owned();
+        return Ok((encoded(store, mem, v), Some(kind)));
     }
     if let Some(row) = v.as_handle::<{ tag::STATE }, Row>() {
         let cells = mem.get(row).cells;
         let [text, kind] = [0, 1].map(|i| cells.get(mem, i).expect("a text and its type"));
         let kind = TYPES[kind.as_int().expect("a number of a type") as usize];
-        return Ok((encoded(store, mem, text), Some(kind)));
+        return Ok((encoded(store, mem, text), Some(kind.to_owned())));
     }
     let r = v.as_object().expect("a BodyInit is a text or an object");
     if platform::interface_of(store, mem, r).is_none() {
         let bytes = encoding::bytes_of(mem, v);
         return Ok((text::of_latin1(mem, &bytes), None));
     }
+    if let Some(blob) = blob::of(store, mem, v) {
+        let (bytes, kind) = (mem.get(blob).bytes, mem.get(blob).kind);
+        let kind = text::whole(store, mem, kind).to_string();
+        return Ok((bytes, Some(kind).filter(|kind| !kind.is_empty())));
+    }
+    if platform::implements(store, mem, r, Home::FormData) {
+        const FULL: Stop = Stop::Gap("a form of more units than a text has");
+        let (bytes, mark) = form_data::multipart(interpreter, mem, r).map_err(|_| FULL)?;
+        return Ok((bytes, Some(format!("multipart/form-data; boundary={mark}"))));
+    }
     match search_params::known(store, mem, r) {
-        Some(text) => Ok((encoded(store, mem, text), Some(TYPES[0]))),
+        Some(text) => Ok((encoded(store, mem, text), Some(TYPES[0].to_owned()))),
         None => Err(Stop::Gap(
             "a body of a class that is not built, or that asks",
         )),
@@ -259,6 +272,16 @@ impl Whose {
         }
     }
 
+    /// Its Content-Type, or an empty text.
+    fn kind(self, store: &Store, mem: &mut Mem) -> Value {
+        let headers = match self {
+            Whose::Request(r) => mem.get(r).headers,
+            Whose::Response(r) => mem.get(r).headers,
+        };
+        let kind = Headers::get(store, mem, headers, "content-type");
+        kind.unwrap_or(Value::name(Name::EMPTY.0))
+    }
+
     fn is_used(self, mem: &Mem) -> bool {
         let used = match self {
             Whose::Request(r) => mem.get(r).is_used,
@@ -275,10 +298,12 @@ impl Whose {
     }
 }
 
-const TEXT: i32 = 0;
+pub const TEXT: i32 = 0;
 const JSON: i32 = 1;
-const BUFFER: i32 = 2;
-const BYTES: i32 = 3;
+pub const BUFFER: i32 = 2;
+pub const BYTES: i32 = 3;
+const BLOB: i32 = 4;
+const FORM: i32 = 5;
 
 /// §5.3 "consume body": a promise, and the task that settles it.
 fn consume(call: &mut Call<'_, '_>, how: i32) -> Result<Value, Stop> {
@@ -290,18 +315,57 @@ fn consume(call: &mut Call<'_, '_>, how: i32) -> Result<Value, Stop> {
         }
         whose.uses(call.mem);
     }
-    let promise = call.interpreter.new_promise(call.mem);
-    let consumed = web(call.interpreter.store).consumed;
-    let given = [promise, body, Value::int(how)];
-    tasks::queue(call.interpreter, call.mem, consumed, given);
-    Ok(promise)
+    let kind = whose.kind(call.interpreter.store, call.mem);
+    Ok(reads(call.interpreter, call.mem, body, how, kind))
 }
 
-/// The task behind `consume`: the promise, the body, and what it is read as.
+/// A promise of the bytes, read as `how` says, and the task that settles it. `kind`: their type.
+pub fn reads(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    bytes: Value,
+    how: i32,
+    kind: Value,
+) -> Value {
+    let promise = interpreter.new_promise(mem);
+    let consumed = web(interpreter.store).consumed;
+    let given = [promise, bytes, Value::int(how), kind];
+    tasks::queue(interpreter, mem, consumed, given);
+    promise
+}
+
+/// The task behind `reads`: the promise, the bytes or null, what they are read as, and their type.
 pub fn consumed(s: &mut Step<'_, '_>) -> Next {
     const READ: i32 = 1;
     const THREW: i32 = 2;
     let (promise, what) = match s.stage() {
+        0 if s.at(C) == Value::int(BLOB) => {
+            let bytes = match s.at(B) {
+                Value::NULL => Value::name(Name::EMPTY.0),
+                body => body,
+            };
+            let kind = blob::kind_of(s.interpreter.store, s.mem, s.at(D));
+            let own = [bytes, kind, Value::HOLE];
+            let made = blob::make(s.interpreter, s.mem, own, 0.0);
+            (s.at(A), Value::object(made))
+        }
+        0 if s.at(C) == Value::int(FORM) => {
+            let store = s.interpreter.store;
+            let bytes = match s.at(B) {
+                Value::NULL => Vec::new(),
+                body => bytes(store, s.mem, body),
+            };
+            s.work.charge(bytes.len() as u64);
+            let kind = text::whole(store, s.mem, s.at(D)).to_string();
+            let Some(made) = form_data::read(s.interpreter, s.mem, &bytes, &kind) else {
+                let why = "Failed to fetch";
+                let above = Intrinsic::TypeErrorPrototype;
+                let error = s.interpreter.error(s.mem, above, why);
+                let given = [s.at(A), error, Value::TRUE, Value::TRUE];
+                return s.run_last(Machine::Settle, given);
+            };
+            (s.at(A), Value::object(made))
+        }
         0 if matches!(s.at(C).as_int(), Some(BUFFER | BYTES)) => {
             let bytes = match s.at(B) {
                 Value::NULL => Vec::new(),
@@ -356,6 +420,8 @@ pub const BODY: &[Built] = &[
     }),
     does("arrayBuffer", |call| consume(call, BUFFER)),
     does("bytes", |call| consume(call, BYTES)),
+    does("blob", |call| consume(call, BLOB)),
+    does("formData", |call| consume(call, FORM)),
     does("text", |call| consume(call, TEXT)),
     does("json", |call| consume(call, JSON)),
 ];
@@ -370,7 +436,7 @@ fn this(call: &Call<'_, '_>) -> Ref<Response> {
 fn initialized(
     call: &mut Call<'_, '_>,
     init: Value,
-    body: Option<(Value, Option<&'static str>)>,
+    body: Option<(Value, Option<String>)>,
 ) -> Result<Ref<Response>, Stop> {
     let field = |call: &Call<'_, '_>, i| {
         let fields = call.mem.get(Row::at(init)).cells;
@@ -405,9 +471,9 @@ fn initialized(
             "Response with null body status cannot have body",
         ));
     }
-    let bytes = body.map_or(Value::NULL, |body| body.0);
-    if let Some(kind) = body.and_then(|body| body.1) {
-        typed(store, call.mem, list, kind);
+    let (bytes, kind) = body.unwrap_or((Value::NULL, None));
+    if let Some(kind) = kind {
+        typed(store, call.mem, list, &kind);
     }
     let (r, new) = call.mem.make::<Response>(0);
     (new.kind, new.status, new.status_text) = (Filter::Default as u16, status, status_text);
@@ -544,7 +610,11 @@ pub const MADE_OF_JSON: &[Built] = &[steps("static json", 1, |s| {
         with: Value::HOLE,
     };
     let body = encoded(call.interpreter.store, call.mem, written);
-    match initialized(&mut call, given[1], Some((body, Some("application/json")))) {
+    match initialized(
+        &mut call,
+        given[1],
+        Some((body, Some("application/json".to_owned()))),
+    ) {
         Ok(r) => Next::Return(Value::object(object(call.interpreter, call.mem, r))),
         Err(stop) => crate::member::next(stop),
     }

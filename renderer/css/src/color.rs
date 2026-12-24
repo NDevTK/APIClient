@@ -344,7 +344,7 @@ pub fn simplified(
     Some(items)
 }
 
-/// css-color-5 §2.1 Percentage Normalization, of a mixture of two: the share that is not written, and none where both are halves.
+/// css-color-5 §3.2 Percentage Normalization, of a mixture of two: the share that is not written, and none where both are halves.
 pub fn shares(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
     let is_share = |item: &Item| {
         matches!(

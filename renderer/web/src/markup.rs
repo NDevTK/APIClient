@@ -5,11 +5,11 @@
 //! until then a path that asks for it ends by that name.
 
 use crate::convert::given_back;
+use crate::element;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Act, Built, NEW, does, steps, thread, web};
 use crate::platform;
-use crate::script;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use renderer_content::store::Name;
@@ -89,8 +89,8 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         s.enter(2);
     }
     let rest = html(s.interpreter).parse(store, s.mem, parser, s.work);
-    for image in Parser::take_images(s.mem, parser) {
-        script::update_image(s.interpreter, s.mem, image);
+    for new in Parser::take_made(s.mem, parser) {
+        element::made(s.interpreter, s.mem, new);
     }
     match rest {
         Rest::Done => Next::Return(Value::object(Parser::root(s.mem, parser))),
@@ -148,7 +148,7 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
     let parser = parser.expect("made in the first stage");
     let rest = html(s.interpreter).parse(store, s.mem, parser, s.work);
     // Its images are asked for by nobody: the document is not shown.
-    drop(Parser::take_images(s.mem, parser));
+    drop(Parser::take_made(s.mem, parser));
     match rest {
         Rest::Done => Next::Return(s.at(DOCUMENT)),
         Rest::Script(_) => {

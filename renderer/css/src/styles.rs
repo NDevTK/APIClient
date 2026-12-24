@@ -361,7 +361,7 @@ impl Styles {
                 (Some(text), Some(of)) => of.syntax.computed(store, &context, &text),
                 (text, _) => text,
             };
-            // §2.4: one that is no longer valid is as one without a declaration.
+            // css-properties-values-api-1 §2.4: one that is no longer valid is as one without a declaration.
             match (text, of) {
                 (None, Some(of)) if of.inherits => around.get(name).cloned().or(of.initial.clone()),
                 (None, Some(of)) => of.initial.clone(),
@@ -756,7 +756,7 @@ impl Making<'_> {
                 .get(longhand)
                 .number()
                 .map_or(400.0, |(value, _)| value);
-            // css-fonts-4 §2.4.1 Relative Weights.
+            // css-fonts-4 §2.2.1 Relative Weights.
             let weight = match Grammar::get().keywords.name(word) {
                 "normal" => 400.0,
                 "bold" => 700.0,
@@ -810,7 +810,7 @@ impl Making<'_> {
     /// What a computed value is by others of the element, once all have theirs.
     fn adjust(&mut self, is_root: bool, kind: Kind) {
         let ids = &ids().boxes;
-        // css-display-3 §2.7 Automatic Box Type Transformations, and css-position-3 §2.1.
+        // css-display-3 §2.7 Automatic Box Type Transformations, and css-position-3 §2.
         let away = matches!(self.word(ids.position), "absolute" | "fixed");
         if away {
             self.put_word(ids.float, "none");
@@ -856,7 +856,7 @@ impl Making<'_> {
                 self.put(width, Computed::One(ZERO));
             }
         }
-        // css-align-3 §6.1: `legacy` alone is what the element around says with it.
+        // css-align-3 §7.1: `legacy` alone is what the element around says with it.
         if self.word(ids.justify_items) == "legacy" {
             let around = self.parent.get(ids.justify_items).clone();
             let legacy = Grammar::get().keywords.find("legacy").map(Item::Keyword);

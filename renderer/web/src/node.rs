@@ -3,10 +3,10 @@
 use crate::address;
 use crate::collection::{self, Filter};
 use crate::convert::given_back;
+use crate::element;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, steps};
-use crate::script;
 use crate::tree::{self, Mode, PIECE, or_null};
 use renderer_base::Text;
 use renderer_content::store::Name;
@@ -465,9 +465,7 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
 /// `clone_one`, and what the new element does for its attributes.
 fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
     let new = clone_one(s.interpreter.store, s.mem, of, document);
-    if s.mem.get(new).name() == QName::html(Name::IMG) {
-        script::update_image(s.interpreter, s.mem, new);
-    }
+    element::made(s.interpreter, s.mem, new);
     new
 }
 

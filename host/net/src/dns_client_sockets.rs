@@ -75,7 +75,6 @@ impl DnsClientSockets {
             args: &[binary.as_os_str(), "--type=dns-sockets".as_ref()],
             env: &[],
             read: &[],
-            code: None,
             channel: child_end,
             priority: apiclient_sandbox::Priority::UserBlocking,
         })?;

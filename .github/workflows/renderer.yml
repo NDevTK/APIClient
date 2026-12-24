@@ -67,7 +67,7 @@ jobs:
             sudo bash host/sandbox/apparmor/install.sh "$PWD/renderer_process/target/debug/**"
           fi
           failed=0
-          for d in messages cookies url unicode raster fonts renderer_process; do
+          for d in messages cookies math url unicode raster fonts renderer_process; do
             [ -f "$d/Cargo.toml" ] || continue
             echo "::group::$d"
             (cd "$d" && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --no-fail-fast) || { failed=1; echo "::error::$d"; }

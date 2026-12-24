@@ -63,7 +63,6 @@ impl Scanner {
             args: &args,
             env: &[],
             read: &[],
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::{Channel, END_GRACE, Exit, Sandboxed, backend, platform};
+use crate::{Channel, Exit, Sandboxed, backend};
 
 /// What the pump reports of one peer, in the order it happened.
 #[derive(Debug, PartialEq, Eq)]
@@ -30,21 +30,10 @@ pub enum PeerEvent {
 const INBOX_MOST: usize = 4 << 20;
 
 /// What a peer sent, or what became of it, that its owner has not taken.
+#[derive(Default)]
 pub(crate) struct Inbox {
     events: VecDeque<PeerEvent>,
     bytes: usize,
-    /// When the peer last said something, or was taken into the pump.
-    heard: Instant,
-}
-
-impl Default for Inbox {
-    fn default() -> Inbox {
-        Inbox {
-            events: VecDeque::new(),
-            bytes: 0,
-            heard: Instant::now(),
-        }
-    }
 }
 
 impl Inbox {
@@ -52,7 +41,6 @@ impl Inbox {
         if let PeerEvent::Bytes(b) = &ev {
             self.bytes += b.len();
         }
-        self.heard = Instant::now();
         self.events.push_back(ev);
     }
 
@@ -62,10 +50,6 @@ impl Inbox {
             self.bytes -= b.len();
         }
         Some(ev)
-    }
-
-    pub(crate) fn heard(&self) -> Instant {
-        self.heard
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -171,12 +155,6 @@ impl Peer {
         self.pump.0.borrow_mut().pids(self.id)
     }
 
-    /// The bytes the peer's sandbox may still commit under the limits the OS holds its processes to, the least over
-    /// them, beside what they hold now; u64::MAX where none binds, or once the sandbox is reaped.
-    pub fn commit_room(&self) -> u64 {
-        self.pump.0.borrow_mut().commit_room(self.id)
-    }
-
     /// Queues `bytes` for the channel. After the conversation ended they are dropped, and the peer's own
     /// events say why.
     pub fn send(&self, bytes: Vec<u8>) {
@@ -212,27 +190,6 @@ impl Peer {
         let ev = self.pump.0.borrow_mut().next(self.id);
         self.ended = matches!(ev, PeerEvent::Ended(_));
         ev
-    }
-
-    /// `next_event` for a zone that waits for this peer alone, and None once the browser is to end and the peer said
-    /// nothing for `grace` of that. A peer that speaks has `grace` from its last word, and one that was silent until now
-    /// END_GRACE to answer what it was just asked, so silent ones do not each hold the browser for a `grace`.
-    pub fn next_event_or_close(&mut self, grace: Duration) -> Option<PeerEvent> {
-        let asked = Instant::now();
-        loop {
-            let until = platform::closing_since().map(|since| {
-                let heard = self.pump.0.borrow_mut().heard(self.id);
-                (since.max(heard) + grace).max(asked + END_GRACE)
-            });
-            let ev = self.pump.0.borrow_mut().turn_for(self.id, until);
-            if ev.is_some() {
-                self.ended = matches!(ev, Some(PeerEvent::Ended(_)));
-                return ev;
-            }
-            if until.is_some_and(|t| t <= Instant::now()) {
-                return None;
-            }
-        }
     }
 
     /// The zone ends the conversation: the channel closes and the process has `grace` to end itself

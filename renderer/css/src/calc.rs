@@ -893,7 +893,6 @@ fn sign(value: f64) -> f64 {
 
 /// §10.3 to §10.7: the value of a function whose arguments are numbers of one unit.
 pub fn compute(call: Keyword, strategy: Option<Keyword>, args: &[f64], unit: Unit) -> Option<f64> {
-    use renderer_base::math;
     let first = *args.first()?;
     let angle = if unit == Unit::Deg {
         first.to_radians()

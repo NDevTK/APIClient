@@ -71,6 +71,9 @@ impl Filter {
         [hash, hash.rotate_left(8)].map(|bit| (usize::from(bit >> 6 & 15), 1 << (bit & 63)))
     }
 
+    /// Any key may stand there.
+    pub const ALL: Filter = Filter([u64::MAX; 16]);
+
     pub fn put(&mut self, key: Key) {
         for (word, bit) in Filter::bits(Filter::hash(key)) {
             self.0[word] |= bit;
@@ -599,8 +602,12 @@ impl Finding {
             self.found.extend(&row.found);
         } else {
             self.first = self.runs.len();
-            chain.keys(|key| self.runs.extend(run(key)));
-            self.runs.extend(run(Key::Any));
+            if chain.open {
+                self.runs.push(0..rules.entries.len() as u32);
+            } else {
+                chain.keys(|key| self.runs.extend(run(key)));
+                self.runs.extend(run(Key::Any));
+            }
         }
     }
 
@@ -625,7 +632,7 @@ impl Finding {
         work: &mut Work,
     ) -> Poll<&[Found]> {
         let chain = memo.chain(of, element);
-        let above = memo.get(chain).above;
+        let (above, open) = (memo.get(chain).above, memo.get(chain).open);
         while let Some(number) = self.next() {
             if work.is_done() {
                 return Poll::Pending;
@@ -635,7 +642,7 @@ impl Finding {
             let selectors = &rules.sheets[sheet as usize].sheet.selectors;
             // The runs of the chain stand behind those of the attributes, and are taken first.
             let of_chain = self.row.is_none() && self.runs.len() > self.first;
-            let (mut matches, mut beyond) = (entry.whole && of.html, false);
+            let (mut matches, mut beyond) = (entry.whole && of.html && !open, false);
             if !matches
                 && entry
                     .around

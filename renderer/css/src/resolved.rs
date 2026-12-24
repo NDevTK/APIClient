@@ -12,6 +12,64 @@ use crate::styles::{Registry, variable};
 use crate::value::{Item, Values};
 use crate::value_text;
 use renderer_content::store::Store;
+use std::sync::OnceLock;
+
+/// What the style of an element has in the order in which Chrome 159 counts it: longhands, and a few shorthands that its table has as
+/// one. Those that begin with a dash stand last.
+pub fn names() -> &'static [&'static str] {
+    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
+    NAMES.get_or_init(|| {
+        let whole = [
+            "-webkit-mask-box-image",
+            "background-position",
+            "contain-intrinsic-size",
+            "font-variant",
+            "mask-position",
+            "text-decoration",
+        ];
+        let parts = ["background-position-x", "background-position-y", "page"];
+        let longhands = LONGHANDS.iter().map(|longhand| longhand.name);
+        let longhands = longhands.filter(|name| !SILENT.contains(name) && !parts.contains(name));
+        let mut all: Vec<&str> = longhands.chain(whole).collect();
+        all.sort_unstable_by_key(|name| (name.starts_with('-'), *name));
+        all
+    })
+}
+
+/// Those of which Chrome 159 says nothing.
+const SILENT: [&str; 9] = [
+    "-webkit-perspective-origin-x",
+    "-webkit-perspective-origin-y",
+    "-webkit-transform-origin-x",
+    "-webkit-transform-origin-y",
+    "-webkit-transform-origin-z",
+    "all",
+    "page-margin-safety",
+    "page-orientation",
+    "size",
+];
+
+/// §9: whether the value of the property is another one where the element has a box.
+pub fn asks_for_box(name: &str) -> bool {
+    let sizes = ["block-size", "height", "inline-size", "width"];
+    let others = [
+        "bottom",
+        "grid",
+        "grid-template",
+        "grid-template-columns",
+        "grid-template-rows",
+        "left",
+        "perspective-origin",
+        "right",
+        "top",
+        "transform",
+        "transform-origin",
+    ];
+    let begins = ["inset", "margin", "padding"];
+    sizes.contains(&name)
+        || others.contains(&name)
+        || begins.iter().any(|begin| name.starts_with(begin)) && name != "margin-trim"
+}
 
 /// A style that is asked by names.
 pub struct Resolved<'a> {
@@ -71,19 +129,7 @@ impl Resolved<'_> {
         let Some(property) = Property::of(name) else {
             return Vec::new();
         };
-        // Of these Chrome 159 says nothing.
-        let silent = [
-            "-webkit-perspective-origin-x",
-            "-webkit-perspective-origin-y",
-            "-webkit-transform-origin-x",
-            "-webkit-transform-origin-y",
-            "-webkit-transform-origin-z",
-            "all",
-            "page-margin-safety",
-            "page-orientation",
-            "size",
-        ];
-        if silent.contains(&property.name()) {
+        if SILENT.contains(&property.name()) {
             return Vec::new();
         }
         // The older name says what the newer one does.
@@ -115,6 +161,32 @@ impl Resolved<'_> {
             computed: true,
         };
         text.text().unwrap_or_default().encode_utf16().collect()
+    }
+
+    /// Whether what `text` says of an element with a box is not what its box has.
+    pub fn needs_box(&self, name: &str) -> bool {
+        let Some(property) = Property::of(name) else {
+            return false;
+        };
+        let is_length = |longhand| {
+            let value = self.value(longhand);
+            matches!(value.items(), [item] if value.values().number(*item).is_some_and(|(_, unit)| unit == Unit::Px))
+        };
+        let begins = |of: &str| name.starts_with(of);
+        if begins("margin") || begins("padding") {
+            return !property.longhands().into_iter().all(is_length);
+        }
+        let is_word = |of: &str, word: &str| {
+            *self.style.named(of).items() == [Item::Keyword(self.word(word))]
+        };
+        if begins("inset") || matches!(name, "bottom" | "left" | "right" | "top") {
+            return !is_word("position", "static");
+        }
+        match name {
+            "transform" => !is_word("transform", "none"),
+            _ if begins("grid") => is_word("display", "grid") || is_word("display", "inline-grid"),
+            _ => true,
+        }
     }
 
     /// The value of a longhand, a flow-relative one's that of the physical one that it is here.

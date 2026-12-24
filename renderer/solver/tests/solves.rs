@@ -311,6 +311,18 @@ fn a_value_behind_its_name_is_solved() {
     );
 }
 
+/// A class from outside that a rule of the page's sheet is about: the style that a script asks for has both answers.
+#[test]
+fn a_style_by_a_class_from_outside_is_solved() {
+    check(
+        "var h = unknown('h', '#a'), sheet = document.createElement('style'), root = document.documentElement;
+        sheet.textContent = '.on { color: lime } #none .off { color: red }'; root.append(sheet); root.className = h.slice(1);
+        print(getComputedStyle(root).color === 'rgb(0, 255, 0)' ? 'on' : 'off');",
+        &[("#a", "off"), ("#on", "on")],
+        1,
+    );
+}
+
 /// A length is a question like any other, and a cut counted by it is one from the end.
 #[test]
 fn a_length_is_solved() {

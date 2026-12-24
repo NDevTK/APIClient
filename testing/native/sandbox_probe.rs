@@ -5,7 +5,7 @@
 //!   cargo run --profile host-dev -p apiclient-sandbox --example sandbox_probe
 //!
 //! Prints `<layer>\t<armed outcome>\t<control outcome>\t<verdict>` per row and exits 1 if any row is not
-//! `holds`. The spawned rows start this binary through `Sandboxed::spawn` in the engine role (armed) and the
+//! `holds`. The spawned rows start this binary through `Sandboxed::spawn` in the renderer role (armed) and the
 //! network role (control), as the zone spawns its processes. The pump's and the sealed policy's rows run on
 //! every backend; the layer rows are each backend's own.
 
@@ -41,12 +41,12 @@ mod common {
         }
     }
 
-    /// Spawns this binary in the engine role with `mode` and hands it to `pump`.
+    /// Spawns this binary in the renderer role with `mode` and hands it to `pump`.
     pub fn peer(pump: &Pump, mode: &str) -> apiclient_sandbox::pump::Peer {
         let (zone, child) = channel();
         let exe = std::env::current_exe().expect("this binary's path");
         let s = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role: Role::Renderer,
             program: &exe,
             args: &[
                 OsStr::new("sandbox_probe"),
@@ -55,7 +55,6 @@ mod common {
             ],
             env: &[],
             read: &[],
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -86,7 +85,7 @@ mod common {
     /// writes it (for an hour, or for SILENT_FOR and then exits), one that says ready and sleeps, and one that
     /// says hello and exits.
     fn peer_main(mode: &str) -> ! {
-        let mut locked = lockdown(Role::Engine, &[]);
+        let mut locked = lockdown(Role::Renderer, &[]);
         let mut chan = locked.channel();
         match mode {
             "close-exit" => {
@@ -211,7 +210,7 @@ mod common {
             handed_socket_main(args[2].parse().expect("a port"));
         }
         if let Some(role) = args.iter().find_map(|a| match a.as_str() {
-            "--sealed-engine" => Some(Role::Engine),
+            "--sealed-renderer" => Some(Role::Renderer),
             "--sealed-network" => Some(Role::Network),
             _ => None,
         }) {
@@ -251,7 +250,6 @@ mod common {
             ],
             env: &[],
             read: &[],
-            code: None,
             channel: channel().1,
             priority: Priority::UserBlocking,
         })
@@ -344,7 +342,6 @@ mod common {
             ],
             env: &[],
             read: &[],
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -405,7 +402,7 @@ mod common {
             probe_handed_socket(exe),
         ];
         for (role, flag) in [
-            (Role::Engine, "--sealed-engine"),
+            (Role::Renderer, "--sealed-renderer"),
             (Role::Network, "--sealed-network"),
         ] {
             let sealed = |exec: bool| {
@@ -419,7 +416,6 @@ mod common {
                     args: &args,
                     env: &[],
                     read: &[],
-                    code: None,
                     channel: channel().1,
                     priority: Priority::UserBlocking,
                 })
@@ -428,8 +424,8 @@ mod common {
             };
             let (armed, control) = (sealed(true), sealed(false));
             rows.push(row(
-                if role == Role::Engine {
-                    "engine role sealed: exec"
+                if role == Role::Renderer {
+                    "renderer role sealed: exec"
                 } else {
                     "network role sealed: exec"
                 },
@@ -662,7 +658,7 @@ mod probe {
         )
     }
 
-    /// The facts a spawned probe child reports over its channel, one line. It runs as the engine role (an empty
+    /// The facts a spawned probe child reports over its channel, one line. It runs as the renderer role (an empty
     /// root) or the network role (/etc/hostname granted); neither has the host's network.
     fn child_facts() {
         let network = std::env::args().any(|a| a == "--network");
@@ -672,7 +668,7 @@ mod probe {
         let mut locked = if network {
             lockdown(Role::Network, &[Path::new("/etc/hostname")])
         } else {
-            lockdown(Role::Engine, &[])
+            lockdown(Role::Renderer, &[])
         };
         let mut chan = locked.channel();
         let mut b = [0u8; 16];
@@ -725,7 +721,6 @@ mod probe {
             args: &args,
             env: &[],
             read: hostname,
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -761,7 +756,7 @@ mod probe {
         let l = TcpListener::bind("127.0.0.1:0").expect("a loopback listener");
         let port = l.local_addr().expect("its address").port();
         // Armed: an empty root. Control: /etc/hostname granted.
-        let (armed, armed_exit) = spawned(Role::Engine, port);
+        let (armed, armed_exit) = spawned(Role::Renderer, port);
         let (control, control_exit) = spawned(Role::Network, port);
         let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
         rows.push(row(
@@ -804,12 +799,11 @@ mod probe {
         // The init reports a program that died by a signal as that signal, not as its own exit.
         let exe = std::env::current_exe().expect("this binary's path");
         let aborted = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role: Role::Renderer,
             program: &exe,
             args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
             env: &[],
             read: &[],
-            code: None,
             channel: channel().1,
             priority: Priority::UserBlocking,
         })
@@ -870,11 +864,11 @@ mod probe {
         END_GRACE, Priority, Role, Sandboxed, Spec, channel, lockdown, open_objects_for_probe,
     };
 
-    /// An engine-role child that opens the file named on its command line under its initial token and again
+    /// A renderer-role child that opens the file named on its command line under its initial token and again
     /// after its lockdown, and reports `<before>|<after>`, each the OS error or 0 for success.
     fn open_child(path: &str) -> ! {
         let before = open_code(path);
-        let mut locked = lockdown(Role::Engine, &[]);
+        let mut locked = lockdown(Role::Renderer, &[]);
         let mut chan = locked.channel();
         write!(chan, "{before}|{}", open_code(path)).expect("the report");
         std::process::exit(0);
@@ -1025,13 +1019,13 @@ mod probe {
         }
     }
 
-    /// An engine-role child spawned without win32k lockdown that reports its thread's desktop's name, through
+    /// A renderer-role child spawned without win32k lockdown that reports its thread's desktop's name, through
     /// a run-time load of user32.dll as desktop.rs makes one, before its lockdown and after it: user32's
     /// initialization connects the process to its station and desktop under the initial token, as a static
     /// import would.
     fn desktop_child() -> ! {
         let before = desktop_name();
-        let mut locked = lockdown(Role::Engine, &[]);
+        let mut locked = lockdown(Role::Renderer, &[]);
         let after = desktop_name();
         let mut chan = locked.channel();
         write!(chan, "{before}|{after}").expect("the report");
@@ -1080,11 +1074,11 @@ mod probe {
         }
     }
 
-    /// An engine-role child that loads user32.dll under its initial token, which reads system DLLs, and
+    /// A renderer-role child that loads user32.dll under its initial token, which reads system DLLs, and
     /// reports the outcome after its lockdown.
     fn user32_child() -> ! {
         let code = load_user32();
-        let mut locked = lockdown(Role::Engine, &[]);
+        let mut locked = lockdown(Role::Renderer, &[]);
         let mut chan = locked.channel();
         write!(chan, "{code}").expect("the report");
         std::process::exit(0);
@@ -1239,7 +1233,7 @@ mod probe {
     }
 
     /// Gives this process's own objects an entry for its logon session, as an interactive session's tokens give them
-    /// and a service's do not: what the engine role's token is made from, and its lockdown takes out again.
+    /// and a service's do not: what the renderer role's token is made from, and its lockdown takes out again.
     fn grant_logon_session() {
         let (mut own, mut acl) = (null_mut(), null_mut());
         let logon = logon_session();
@@ -1415,7 +1409,7 @@ mod probe {
         os_error()
     }
 
-    /// The bytes the job memory rows commit: past the network role's limit, within the engine's.
+    /// The bytes the job memory rows commit: past the network role's limit, within the renderer's.
     const COMMIT: usize = 5 << 30;
 
     /// 0 where this process commits COMMIT bytes, which it does not touch and frees, else the OS error.
@@ -1444,7 +1438,7 @@ mod probe {
         let opened = open_closed_objects();
         let mut dll = Vec::new();
         let mut act = || {
-            // The engine's final token opens no file, whatever the search finds.
+            // The renderer's final token opens no file, whatever the search finds.
             dll.push(if role == Role::Network {
                 load_by_name(planted)
             } else {
@@ -1459,12 +1453,12 @@ mod probe {
         };
         let ktm = transaction_manager();
         let before = act();
-        // GetSecurityInfo loads the library it is written in at its first call, which the engine's final token
+        // GetSecurityInfo loads the library it is written in at its first call, which the renderer's final token
         // cannot read.
         logon_entries();
         let read: Vec<std::path::PathBuf> = match role {
             Role::Network => vec![beside_me(planted)],
-            Role::Engine | Role::Chrome | Role::Renderer => Vec::new(),
+            Role::Renderer => Vec::new(),
         };
         let read: Vec<&std::path::Path> = read.iter().map(|p| p.as_path()).collect();
         let mut locked = lockdown(role, &read);
@@ -1515,7 +1509,7 @@ mod probe {
             ];
             report_reading(me, role, Layers::All, &args, read)
         };
-        let engine = child("engine", Role::Engine, &[]);
+        let renderer = child("renderer", Role::Renderer, &[]);
         let network = child("network", Role::Network, &[file.as_path()]);
         let found = load_by_name(&planted);
         std::fs::remove_file(&file).expect("removing the planted file");
@@ -1531,9 +1525,9 @@ mod probe {
             let (b, a) = v.split_once('|').unwrap_or((v, ""));
             (b.to_owned(), a.to_owned())
         };
-        let (low_before, low) = pair(&fact(&engine, "low"));
-        let (_, untrusted) = pair(&fact(&engine, "untrusted"));
-        let (handles_before, handles) = pair(&fact(&engine, "handles"));
+        let (low_before, low) = pair(&fact(&renderer, "low"));
+        let (_, untrusted) = pair(&fact(&renderer, "untrusted"));
+        let (handles_before, handles) = pair(&fact(&renderer, "handles"));
         let own = (logon_entries(), transaction_manager(), commit(), policies());
         let mut rows = vec![
             // The refusal is the label's: the same token sets an event of the same DACL labelled untrusted.
@@ -1545,22 +1539,22 @@ mod probe {
             ),
             row(
                 "lockdown default DACL: a new object grants the logon session nothing",
-                fact(&engine, "logon"),
+                fact(&renderer, "logon"),
                 own.0,
-                fact(&engine, "logon") == "0" && own.0 > 0,
+                fact(&renderer, "logon") == "0" && own.0 > 0,
             ),
             // DeviceApi, KsecDD and a section named as the shell's counters, each opened by the child before its lockdown.
             row(
                 "handle closer: handles the program started with",
                 &handles,
-                (&handles_before, fact(&engine, "opened")),
+                (&handles_before, fact(&renderer, "opened")),
                 handles == "[0, 0, 0]" && !handles_before.contains('0'),
             ),
             row(
                 "component filter: a transaction manager",
-                (fact(&engine, "ktm"), fact(&network, "ktm")),
+                (fact(&renderer, "ktm"), fact(&network, "ktm")),
                 own.1,
-                fact(&engine, "ktm") == "5" && fact(&network, "ktm") == "5" && own.1 == 0,
+                fact(&renderer, "ktm") == "5" && fact(&network, "ktm") == "5" && own.1 == 0,
             ),
             row(
                 "DLL search: a file beside the program",
@@ -1568,35 +1562,22 @@ mod probe {
                 found,
                 fact(&network, "dll") == "193,2" && found == 193,
             ),
-            // ERROR_COMMITMENT_LIMIT: the network role's job, not the system, refuses the pages the engine's job and
+            // ERROR_COMMITMENT_LIMIT: the network role's job, not the system, refuses the pages the renderer's job and
             // this process commit.
             row(
                 "job memory limit: the network role commits 5 GiB",
                 fact(&network, "commit"),
-                (fact(&engine, "commit"), own.2),
-                fact(&network, "commit") == "1455" && fact(&engine, "commit") == "0" && own.2 == 0,
+                (fact(&renderer, "commit"), own.2),
+                fact(&network, "commit") == "1455"
+                    && fact(&renderer, "commit") == "0"
+                    && own.2 == 0,
             ),
         ];
-        // The zone's reading of the same limits, which bounds what it grants an instance (Peer::commit_room): the
-        // engine's job limit less what the process holds, and nothing once the process has ended.
-        let pump = apiclient_sandbox::pump::Pump::new();
-        let silent = common::peer(&pump, "silent");
-        let room = silent.commit_room();
-        silent.end_and_reap(std::time::Duration::ZERO);
-        let mut ended = common::peer(&pump, "hello");
-        common::conversation(&mut ended);
-        let after = ended.commit_room();
-        rows.push(row(
-            "job memory limit: the room the zone reads in an engine process",
-            room,
-            after,
-            (1..1 << 40).contains(&room) && after == u64::MAX,
-        ));
-        let (_, engine_policies) = pair(&fact(&engine, "policies"));
+        let (_, renderer_policies) = pair(&fact(&renderer, "policies"));
         let (_, network_policies) = pair(&fact(&network, "policies"));
         for (i, &(name, ..)) in POLICIES.iter().enumerate() {
             let at = |s: &str| s.chars().nth(i).unwrap_or('?');
-            let (armed, control) = ((at(&engine_policies), at(&network_policies)), at(&own.3));
+            let (armed, control) = ((at(&renderer_policies), at(&network_policies)), at(&own.3));
             rows.push(row(
                 name,
                 armed,
@@ -1639,7 +1620,6 @@ mod probe {
             args,
             env: &[],
             read,
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         };
@@ -1673,7 +1653,7 @@ mod probe {
         }
         if args.len() == 4 && args[1] == "--layers" {
             let role = match args[2].as_str() {
-                "engine" => Role::Engine,
+                "renderer" => Role::Renderer,
                 "network" => Role::Network,
                 r => panic!("no role {r}"),
             };
@@ -1696,7 +1676,7 @@ mod probe {
         let (mut zone, child) = channel();
         let f = file.to_string_lossy().into_owned();
         let s = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role: Role::Renderer,
             program: &me,
             args: &[
                 OsStr::new("sandbox_probe"),
@@ -1705,7 +1685,6 @@ mod probe {
             ],
             env: &[],
             read: &[],
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -1721,7 +1700,7 @@ mod probe {
             control,
             after == "5" && control == 0,
         ));
-        // The lockdown token: a file Users may read (the system's kernel32.dll) is refused to the engine role
+        // The lockdown token: a file Users may read (the system's kernel32.dll) is refused to the renderer role
         // after its lockdown, whose second check is against the NULL SID alone; the control is the same child
         // reading it before, under its initial token, which grants what the zone's grants.
         let system_file = std::env::var_os("SystemRoot")
@@ -1735,7 +1714,7 @@ mod probe {
             .into_owned();
         let (report, exit) = report_of(
             &me,
-            Role::Engine,
+            Role::Renderer,
             Layers::All,
             &[
                 OsStr::new("sandbox_probe"),
@@ -1750,25 +1729,25 @@ mod probe {
             control,
             armed == "5" && control == "0",
         ));
-        // win32k lockdown: user32.dll's initialization fails in the engine role (ERROR_DLL_INIT_FAILED, 1114,
-        // not a refusal to open the file, 5); the control is an engine-role child with every other layer,
+        // win32k lockdown: user32.dll's initialization fails in the renderer role (ERROR_DLL_INIT_FAILED, 1114,
+        // not a refusal to open the file, 5); the control is a renderer-role child with every other layer,
         // loading it under the same initial token on the same desktop.
         let user32 = [OsStr::new("sandbox_probe"), OsStr::new("--user32")];
-        let (armed, armed_exit) = report_of(&me, Role::Engine, Layers::All, &user32);
-        let (control, control_exit) = report_of(&me, Role::Engine, Layers::AllButWin32k, &user32);
+        let (armed, armed_exit) = report_of(&me, Role::Renderer, Layers::All, &user32);
+        let (control, control_exit) = report_of(&me, Role::Renderer, Layers::AllButWin32k, &user32);
         rows.push(row(
             "win32k lockdown: user32.dll does not load",
             (&armed, armed_exit),
             (&control, control_exit),
             armed == "1114" && control == "0",
         ));
-        // The alternate desktop: the thread desktop of an engine-role child spawned without win32k lockdown, so
+        // The alternate desktop: the thread desktop of a renderer-role child spawned without win32k lockdown, so
         // that user32 connects it, is the sandbox's before its lockdown and after it, not the probe's own. A
         // failure before lockdown, under a token with the zone's access, is the session refusing the desktop;
         // one only after it is the role's final token.
         let (armed, armed_exit) = report_of(
             &me,
-            Role::Engine,
+            Role::Renderer,
             Layers::AllButWin32k,
             &[OsStr::new("sandbox_probe"), OsStr::new("--desktop")],
         );
@@ -1976,7 +1955,7 @@ mod probe {
         )
     }
 
-    /// A spawner that starts an engine-role peer, writes its pid, and ends without ending it once its stdin
+    /// A spawner that starts a renderer-role peer, writes its pid, and ends without ending it once its stdin
     /// closes, as a zone that crashed would: at once, or, `after_lockdown`, once the peer's lockdown is done and
     /// it says ready.
     fn orphaning_spawner(after_lockdown: bool) -> ! {
@@ -1984,7 +1963,7 @@ mod probe {
         let (zone, child) = channel();
         let me = std::env::current_exe().expect("this binary's path");
         let s = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role: Role::Renderer,
             program: &me,
             args: &[
                 OsStr::new("sandbox_probe"),
@@ -1993,7 +1972,6 @@ mod probe {
             ],
             env: &[],
             read: &[],
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -2102,7 +2080,7 @@ mod probe {
         let role = if role == "network" {
             Role::Network
         } else {
-            Role::Engine
+            Role::Renderer
         };
         let mut locked = lockdown(role, read);
         let mut chan = locked.channel();
@@ -2120,7 +2098,6 @@ mod probe {
             args,
             env: &[],
             read,
-            code: None,
             channel: child,
             priority: Priority::UserBlocking,
         })
@@ -2189,7 +2166,7 @@ mod probe {
                 if role == Role::Network { &grant } else { &[] },
             )
         };
-        let (engine, engine_exit) = spawned(Role::Engine, "engine");
+        let (renderer, renderer_exit) = spawned(Role::Renderer, "renderer");
         let (network, network_exit) = spawned(Role::Network, "network");
         let control = reach(&g, &u, &ports);
         for f in [&granted, &ungranted] {
@@ -2198,11 +2175,11 @@ mod probe {
         let has = |s: &str, k: &str| s.split(' ').any(|f| f == k);
         let eperm = |k: &str| format!("{k}={}", libc::EPERM);
         rows.push(row(
-            "Seatbelt: the engine role reads no file",
-            (&engine, engine_exit),
+            "Seatbelt: the renderer role reads no file",
+            (&renderer, renderer_exit),
             &control,
-            has(&engine, &eperm("granted"))
-                && has(&engine, &eperm("ungranted"))
+            has(&renderer, &eperm("granted"))
+                && has(&renderer, &eperm("ungranted"))
                 && has(&control, "granted=0")
                 && has(&control, "ungranted=0"),
         ));
@@ -2217,37 +2194,37 @@ mod probe {
         ));
         rows.push(row(
             "Seatbelt: TCP connect, refused to both roles",
-            (&engine, &network),
+            (&renderer, &network),
             &control,
-            has(&engine, &eperm("tcp")) && has(&network, &eperm("tcp")) && has(&control, "tcp=0"),
+            has(&renderer, &eperm("tcp")) && has(&network, &eperm("tcp")) && has(&control, "tcp=0"),
         ));
         rows.push(row(
             "Seatbelt: UDP send, refused to both roles",
-            (&engine, &network),
+            (&renderer, &network),
             &control,
-            has(&engine, &eperm("udp")) && has(&network, &eperm("udp")) && has(&control, "udp=0"),
+            has(&renderer, &eperm("udp")) && has(&network, &eperm("udp")) && has(&control, "udp=0"),
         ));
         rows.push(row(
             "Seatbelt: bind, refused to both roles",
-            (&engine, &network),
+            (&renderer, &network),
             &control,
-            has(&engine, &eperm("bind"))
+            has(&renderer, &eperm("bind"))
                 && has(&network, &eperm("bind"))
                 && has(&control, "bind=0"),
         ));
         rows.push(row(
             "Seatbelt: a signal to another process, refused to both roles",
-            (&engine, &network),
+            (&renderer, &network),
             &control,
-            has(&engine, &eperm("signal"))
+            has(&renderer, &eperm("signal"))
                 && has(&network, &eperm("signal"))
                 && has(&control, "signal=0"),
         ));
         rows.push(row(
             "Seatbelt: fork, refused to both roles",
-            (&engine, &network),
+            (&renderer, &network),
             &control,
-            has(&engine, &eperm("fork"))
+            has(&renderer, &eperm("fork"))
                 && has(&network, &eperm("fork"))
                 && has(&control, "fork=0"),
         ));
@@ -2263,12 +2240,11 @@ mod probe {
         ));
         // A program that aborts reports SIGABRT, beside the facts children's own exits.
         let aborted = Sandboxed::spawn(Spec {
-            role: Role::Engine,
+            role: Role::Renderer,
             program: &me,
             args: &[OsStr::new("sandbox_probe"), OsStr::new("--abort")],
             env: &[],
             read: &[],
-            code: None,
             channel: channel().1,
             priority: Priority::UserBlocking,
         })
@@ -2277,9 +2253,9 @@ mod probe {
         rows.push(row(
             "the program's signal and its exit",
             aborted,
-            (engine_exit, network_exit),
+            (renderer_exit, network_exit),
             aborted == abort_exit()
-                && engine_exit == Exit::Code(0)
+                && renderer_exit == Exit::Code(0)
                 && network_exit == Exit::Code(0),
         ));
         drop((listener, udp));

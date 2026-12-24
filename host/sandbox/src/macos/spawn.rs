@@ -278,15 +278,6 @@ impl Process {
         vec![self.pid as u32]
     }
 
-    /// No limit on what the program commits is read.
-    /// Named residual. Not covered: a soft RLIMIT_DATA or RLIMIT_AS a launcher set, if XNU refuses the instance's
-    /// mappings under one (not measured on this host). Next diff builds: the limit less the process's holdings, read
-    /// through proc_pid_rusage, once a macOS run shows it binding. Absence shows as: an instance's `ramLimitSource`
-    /// reading `growth-refused` on a macOS host started under such a limit.
-    pub(crate) fn commit_room(&self) -> u64 {
-        u64::MAX
-    }
-
     /// The kqueue that becomes readable once the program has ended.
     pub(crate) fn ended_fd(&self) -> RawFd {
         self.ended.as_raw_fd()

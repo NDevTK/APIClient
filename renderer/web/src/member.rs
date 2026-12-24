@@ -7,7 +7,7 @@ use crate::style::Blocks;
 use crate::visit::Happened;
 use crate::{
     BUILT, collection, event, handler, iterable, module, named, platform, reflect, script,
-    search_params, storage, tasks, url_record,
+    search_params, sheets, storage, tasks, url_record,
 };
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -160,6 +160,17 @@ pub struct Web {
     pub javascript: Machine,
     pub activate: Machine,
     pub restore: Machine,
+    /// That of `details`.
+    pub toggle: Machine,
+    /// Those of `submission` and of `validity`.
+    pub submit: Machine,
+    pub depart: Machine,
+    pub validate: Machine,
+    /// That of `request`.
+    pub answers: Machine,
+    /// Those of `form_data` and of `file_reader`.
+    pub collect: Machine,
+    pub reads_file: Machine,
     /// That of `kept`.
     pub keep: Machine,
     pub reset: Machine,
@@ -202,6 +213,7 @@ pub struct Thread {
     pub handlers: handler::Names,
     pub queries: Queries,
     pub styles: Blocks,
+    pub sheets: sheets::Read,
 }
 
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
@@ -609,7 +621,7 @@ pub fn tables() -> Tables {
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
-    let dispatch = machine(&mut tables, "dispatch", 7, crate::target::dispatch);
+    let dispatch = machine(&mut tables, "dispatch", 8, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let compile = machine(&mut tables, "compile", 1, handler::compile);
@@ -632,7 +644,7 @@ pub fn tables() -> Tables {
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
     let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
-    let activate = machine(&mut tables, "activate", 1, crate::activation::activate);
+    let activate = machine(&mut tables, "activate", 2, crate::activation::activate);
     let exchange = machine(&mut tables, "exchange", 1, crate::exchange::proceed);
     let extract = machine(&mut tables, "extract", 1, crate::body::extract);
     let parse_document = machine(
@@ -645,6 +657,13 @@ pub fn tables() -> Tables {
         crate::markup::serialize(s, false)
     });
     let reset = machine(&mut tables, "reset", 1, crate::forms::reset);
+    let collect = machine(&mut tables, "collect", 2, crate::form_data::collect);
+    let reads_file = machine(&mut tables, "reads_file", 1, crate::file_reader::reads);
+    let answers = machine(&mut tables, "answers", 0, crate::request::answers);
+    let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
+    let depart = machine(&mut tables, "depart", 2, crate::history::depart);
+    let validate = machine(&mut tables, "validate", 2, crate::validity::validate);
+    let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let keep = machine(&mut tables, "keep", 4, crate::kept::write);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
@@ -767,6 +786,13 @@ pub fn tables() -> Tables {
         javascript,
         activate,
         restore,
+        toggle,
+        submit,
+        depart,
+        validate,
+        answers,
+        collect,
+        reads_file,
         keep,
         reset,
         exchange,
@@ -796,6 +822,7 @@ pub fn tables() -> Tables {
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             styles: Blocks::default(),
+            sheets: sheets::Read::default(),
         })
     };
     tables

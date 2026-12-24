@@ -7,10 +7,11 @@ use crate::exception;
 use crate::given::Given;
 use crate::member::{Built, does};
 use crate::platform;
-use renderer_heap::Value;
+use renderer_heap::{Mem, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::bytes::{Bytes, Element, Window};
+use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::text;
 
@@ -21,18 +22,20 @@ pub const WINDOW: &[Built] = &[does("crypto", |call| {
 pub const MEMBERS: &[Built] = &[
     does("getRandomValues", random_values),
     does("randomUUID", |call| {
-        // RFC 9562 §5.4 UUID Version 4.
-        let (high, low) = (
-            call.interpreter.draw(call.mem),
-            call.interpreter.draw(call.mem),
-        );
-        let high = high & !0xF000 | 0x4000;
-        let low = low & !(3 << 62) | 1 << 63;
-        let digits = format!("{high:016x}{low:016x}");
-        let parts = [0..8, 8..12, 12..16, 16..20, 20..32].map(|part| &digits[part]);
-        Ok(text::of_str(call.mem, &parts.join("-")))
+        let id = uuid(call.interpreter, call.mem);
+        Ok(text::of_str(call.mem, &id))
     }),
 ];
+
+/// RFC 9562 §5.4 UUID Version 4.
+pub fn uuid(interpreter: &Interpreter<'_>, mem: &mut Mem) -> String {
+    let (high, low) = (interpreter.draw(mem), interpreter.draw(mem));
+    let high = high & !0xF000 | 0x4000;
+    let low = low & !(3 << 62) | 1 << 63;
+    let digits = format!("{high:016x}{low:016x}");
+    let parts = [0..8, 8..12, 12..16, 16..20, 20..32].map(|part| &digits[part]);
+    parts.join("-")
+}
 
 /// Bytes that one call gives at most.
 const MOST: u32 = 65536;

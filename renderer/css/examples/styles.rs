@@ -11,7 +11,7 @@ use renderer_css::compute::Environment;
 use renderer_css::media::Machine;
 use renderer_css::pseudo::Element;
 use renderer_css::resolved::Resolved;
-use renderer_css::resolver::Resolver;
+use renderer_css::resolver::{Maker, Resolver};
 use renderer_css::rules::{Rules, Used};
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
@@ -70,7 +70,8 @@ fn main() {
         base,
         ..Environment::default()
     };
-    let mut resolver = Resolver::new(&page.heap, &page.store, &rules, environment);
+    let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+    let mut maker = Maker::new(&page.store, &rules, environment);
     let mut texts: Vec<String> = Vec::new();
     let mut numbers: HashMap<String, usize> = HashMap::new();
     // What the parser made of a `noscript` is no element where scripts run.
@@ -86,12 +87,14 @@ fn main() {
     let pseudo = pseudo.map(|name| Element::named(&name, false).expect("a pseudo-element"));
     for r in elements.iter().filter(|r| !within(**r)) {
         let mut style = loop {
-            if let Poll::Ready(style) = resolver.style(&rules, of, *r, &mut Work::new(1000)) {
+            if let Poll::Ready(style) =
+                resolver.style(&mut maker, &rules, of, *r, &mut Work::new(1000))
+            {
                 break style;
             }
         };
         if let Some(name) = pseudo {
-            style = resolver.pseudo(&rules, of, *r, (name, 0));
+            style = resolver.pseudo(&mut maker, &rules, of, *r, (name, 0));
         }
         let resolved = Resolved {
             store: &page.store,

@@ -9,7 +9,8 @@ record! {
         pub flags: u16,
         /// Of a select whose options were all unselected by a script: how many it had.
         pub count: u32,
-        /// The value while its "dirty value flag" is set, or a hole.
+                /// The value while its "dirty value flag" is set, or a hole. Of a details element the task that waits to say it was opened or
+        /// closed: HTML §4.11.1 "details toggle task tracker".
         pub value: Value,
         /// The form that the parser gave it: HTML §4.10.17.3 "parser inserted flag".
         pub form: Ref<Node>,
@@ -40,6 +41,8 @@ pub mod flag {
     pub const BACKWARD: u16 = 1 << 9;
     /// `value` is what sanitizing made of another one as an attribute changed, and its "dirty value flag" is not set.
     pub const CLEANED: u16 = 1 << 10;
+    /// Of a form: the parser gave it a control that does not lie in it, which stays that form's until one of them is moved.
+    pub const GIVES: u16 = 1 << 11;
 }
 
 impl Control {

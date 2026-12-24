@@ -11,6 +11,7 @@ use crate::packed;
 use crate::record::{Head, Record, Ref};
 use crate::table::{ENTRIES, Entry, Table, entry, new_block, set_entry};
 use crate::world::Heap;
+use std::any::Any;
 use std::cell::{Cell, OnceCell};
 use std::ptr::{null, without_provenance};
 use std::sync::Arc;
@@ -90,7 +91,11 @@ pub struct Mem {
     pub(crate) room: usize,
     /// Places said to be alive that make no whole block yet.
     alive: usize,
+    pub(crate) derived: Option<Shared>,
 }
+
+/// What is derived from the records of a world and stands beside it: worlds share it from a fork on, and a park leaves it behind.
+pub(crate) type Shared = Arc<dyn Any + Send + Sync>;
 
 #[cold]
 #[inline(never)]
@@ -139,6 +144,7 @@ impl Mem {
             fresh: 0,
             room: YOUNG,
             alive: 0,
+            derived: None,
         }
     }
 
@@ -431,6 +437,21 @@ impl Mem {
     /// The heap it is a world of, for what is derived from its records.
     pub fn heap(&self) -> &Arc<Heap> {
         &self.heap
+    }
+
+    /// What was derived from the world's records last, if it is of this type. Who keeps it says in it at which change of the records
+    /// it was made: another world of the same fork may have the same one, so it is replaced where they change, and never altered.
+    pub fn derived<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        self.derived.clone()?.downcast().ok()
+    }
+
+    pub fn keep_derived<T: Any + Send + Sync>(&mut self, new: Arc<T>) {
+        self.derived = Some(new);
+    }
+
+    /// What was derived went by what is no longer so.
+    pub fn forget_derived(&mut self) {
+        self.derived = None;
     }
 
     /// The moment the path is at: what is made later is told apart from what was there.

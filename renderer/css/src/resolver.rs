@@ -1,5 +1,6 @@
 //! The style of each element of a tree, from the rules that match it, its attributes and the style around. Elements that the same
-//! declarations match in one style share theirs. All of it is derived: made anew where the tree or the rules change.
+//! declarations match in one style share theirs. All of it is derived: made anew where the tree or the rules change. What a `Maker`
+//! keeps is good for any tree under the same rules, a `Resolver` is one tree's.
 //!
 //! Residual. Not covered: what of it a change leaves as it was, so each change makes all styles anew, but for those that are shared. The
 //! next diff builds the ways from a changed fact to its subjects (docs/renderer-design.md §13). Absence shows as: a page that writes a
@@ -27,7 +28,7 @@ use std::sync::Arc;
 use std::task::Poll;
 
 /// What styles are the same by: that around, the rules in the order of the cascade, and the element's own blocks, by their places in memory,
-/// which `Resolver` keeps.
+/// which `Maker` keeps.
 #[derive(PartialEq, Eq, Hash)]
 struct Key {
     around: usize,
@@ -45,38 +46,33 @@ struct Entry {
     pseudo: Option<Arc<[Found]>>,
 }
 
-pub struct Resolver {
-    memo: Memo,
-    finding: Finding,
+/// The styles that were made under one row of rules, and what else making them found out.
+pub struct Maker {
     styles: Styles,
-    entries: Derived<Node, Entry>,
     shared: HashMap<Key, Arc<Style>, Seeded>,
     /// The blocks of `style` attributes and of hints, by their texts.
     blocks: HashMap<Text, Arc<Block>, Seeded>,
-    /// The element whose rules are being looked for.
-    now: Option<Ref<Node>>,
     own: QName,
     /// Styles that were made, for measurements.
     pub made: u32,
 }
 
+/// The styles of a tree's elements, as far as they were asked for.
+pub struct Resolver {
+    memo: Memo,
+    finding: Finding,
+    entries: Derived<Node, Entry>,
+    /// The element whose rules are being looked for.
+    now: Option<Ref<Node>>,
+}
+
 impl Resolver {
-    pub fn new(
-        heap: &Arc<Heap>,
-        store: &Store,
-        rules: &Rules,
-        environment: Environment,
-    ) -> Resolver {
+    pub fn new(heap: &Arc<Heap>, store: &Store, rules: &Rules) -> Resolver {
         Resolver {
             memo: Memo::new(heap, store, rules),
             finding: Finding::default(),
-            styles: Styles::new(store, environment, rules.registered.clone()),
             entries: Derived::new(heap),
-            shared: HashMap::default(),
-            blocks: HashMap::default(),
             now: None,
-            own: QName::plain(store.name("style")),
-            made: 0,
         }
     }
 
@@ -90,6 +86,7 @@ impl Resolver {
     /// The style of an element, once those around it are made.
     pub fn style(
         &mut self,
+        maker: &mut Maker,
         rules: &Rules,
         of: Matching<'_>,
         element: Ref<Node>,
@@ -125,7 +122,7 @@ impl Resolver {
             self.now = None;
             rules.sort(&mut own);
             let entry = Entry {
-                style: self.made(rules, of, next, parent.as_ref(), root.as_ref(), &own),
+                style: maker.made(rules, of, next, parent.as_ref(), root.as_ref(), &own),
                 pseudo: (!pseudo.is_empty()).then(|| pseudo.into()),
             };
             self.entries.entry(next, || entry);
@@ -134,7 +131,8 @@ impl Resolver {
 
     /// The style of a pseudo-element of an element that has its own.
     pub fn pseudo(
-        &mut self,
+        &self,
+        maker: &mut Maker,
         rules: &Rules,
         of: Matching<'_>,
         element: Ref<Node>,
@@ -163,7 +161,7 @@ impl Resolver {
                 _ => ElementKind::Plain,
             },
         };
-        Arc::new(self.styles.make(of.store, &on, &declared))
+        Arc::new(maker.styles.make(of.store, &on, &declared))
     }
 
     /// The style of the root of the element's tree, if it is made.
@@ -174,6 +172,18 @@ impl Resolver {
         };
         let root = std::iter::successors(Some(element), parent).last()?;
         self.entries.get(root).map(|entry| entry.style.clone())
+    }
+}
+
+impl Maker {
+    pub fn new(store: &Store, rules: &Rules, environment: Environment) -> Maker {
+        Maker {
+            styles: Styles::new(store, environment, rules.registered.clone()),
+            shared: HashMap::default(),
+            blocks: HashMap::default(),
+            own: QName::plain(store.name("style")),
+            made: 0,
+        }
     }
 
     fn block(&mut self, store: &Store, text: Text, quirks: bool) -> Arc<Block> {
@@ -287,7 +297,7 @@ fn attribute(store: &Store, mem: &Mem, element: Ref<Node>, name: QName) -> Optio
     value.map(|value| text::whole(store, mem, value))
 }
 
-/// css-values-5 §9 Tree Counting Functions: the element's place among its siblings from 1, and how many they are.
+/// css-values-5 §10 Tree Counting Functions: the element's place among its siblings from 1, and how many they are.
 fn place_of(mem: &Mem, element: Ref<Node>) -> (u32, u32) {
     let Some(parent) = mem.get(element).parent().some() else {
         return (1, 1);

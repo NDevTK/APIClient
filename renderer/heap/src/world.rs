@@ -4,7 +4,7 @@
 use crate::arena::Arena;
 use crate::collect::collect;
 use crate::list::{Plain, Row};
-use crate::mem::{Mem, PLACES, RUN_PLAIN, YOUNG};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, Shared, YOUNG};
 use crate::park;
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
@@ -156,6 +156,7 @@ pub struct Root {
     heap: Arc<Heap>,
     records: Table,
     stack: Table,
+    derived: Option<Shared>,
     rest: Rest,
 }
 
@@ -372,6 +373,7 @@ impl World {
             heap: self.mem.heap.clone(),
             records: self.mem.table.share(arena),
             stack: self.stack.table.share(arena),
+            derived: self.mem.derived.clone(),
             rest: Rest {
                 next: apart(self.mem.next),
                 stood,
@@ -396,6 +398,7 @@ impl World {
         let kept = park::read(arena, units, &mut root.records, &mut from);
         park::read(arena, units, &mut root.stack, &mut from);
         assert!(from.0.is_empty(), "a park ends with its last block");
+        root.derived = None;
         let rest = &mut root.rest;
         (rest.next, rest.stood, rest.anchor, rest.kept) = (next, Stood { base, top }, anchor, kept);
         root
@@ -420,6 +423,7 @@ impl World {
             heap: self.mem.heap.clone(),
             records: self.mem.hand_over(),
             stack: std::mem::take(&mut self.stack.table),
+            derived: self.mem.derived.take(),
             rest: Rest {
                 next: self.mem.next,
                 stood,
@@ -432,6 +436,7 @@ impl World {
         };
         self.mem.table = std::mem::take(&mut root.records);
         self.stack.table = std::mem::take(&mut root.stack);
+        self.mem.derived = root.derived.take();
         let rest = std::mem::take(&mut root.rest);
         let turn = rest
             .turn
@@ -468,7 +473,7 @@ mod tests {
     fn a_root_that_has_not_run_is_small() {
         assert_eq!(
             size_of::<Root>(),
-            80,
+            96,
             "beside its nodes a world that waits holds only this"
         );
     }

@@ -4,7 +4,7 @@ use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Asked, Pages, Reply, Rest, Sent, Use, Visit};
+use renderer_page::{Answer, Asked, Leaves, Pages, Reply, Rest, Sent, Use, Visit};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
@@ -16,6 +16,7 @@ fn file(name: &str) -> PathBuf {
 fn kind_of(name: &str) -> String {
     let path = name.split('?').next().expect("a first part");
     let kind = match path.rsplit('.').next().expect("a last part") {
+        "css" => "text/css",
         "js" => "text/javascript",
         "json" => "application/json",
         "svg" => "image/svg+xml",
@@ -29,6 +30,7 @@ fn kind_of(name: &str) -> String {
 fn echo(sent: Sent) -> Reply {
     let text = |text: &str| {
         let text = text.replace('\\', "\\\\").replace('"', "\\\"");
+        let text = text.replace('\r', "\\r").replace('\n', "\\n");
         format!("\"{text}\"")
     };
     let headers = sent.headers.into_iter();
@@ -55,6 +57,28 @@ fn echo(sent: Sent) -> Reply {
         text(&body)
     );
     good(sent.address, "application/json", body.into_bytes())
+}
+
+/// The line that the page of the case `submits` prints of what its frame was answered.
+fn submitted(sent: Sent) -> String {
+    let kind = sent.headers.iter().find(|(name, _)| name == "Content-Type");
+    let kind = kind.map_or("", |(_, value)| value);
+    let mark = kind
+        .split_once("boundary=")
+        .map(|(_, mark)| mark.to_owned());
+    let address = sent
+        .address
+        .split_once("127.0.0.1")
+        .expect("of this server");
+    let address = address.1.split('#').next().expect("a first part");
+    let body = String::from_utf8(sent.body.unwrap_or_default()).expect("a text");
+    let mut body = body.replace('\\', "\\\\").replace('"', "\\\"");
+    body = body.replace('\r', "\\r").replace('\n', "\\n");
+    let line = format!("sent {} {address} {kind} \"{body}\"", sent.method);
+    match mark {
+        Some(mark) => line.replace(&mark, "MARK"),
+        None => line,
+    }
 }
 
 /// What the server of `chrome.mjs` says of a body.
@@ -116,6 +140,13 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 let digits = query.split('&').next().expect("a first part");
                 let delay: f64 = digits.parse().unwrap_or(0.0);
                 open.push((delay, asked, sent));
+            }
+            Rest::Leaves(Leaves::To(asked)) => {
+                assert_eq!(pages.aim(&world, asked).window, "f");
+                pages
+                    .interpreter
+                    .printed
+                    .push(submitted(pages.sent(&world, asked)));
             }
             Rest::Waits { requests, time } => {
                 // An image that asked anew does not wait for what it asked before.
@@ -219,6 +250,11 @@ fn a_page_loads_in_the_order_of_chrome() {
 }
 
 #[test]
+fn style_sheets_hold_and_block_as_in_chrome() {
+    check("styles");
+}
+
+#[test]
 fn what_a_page_fetches_is_what_chrome_gives_it() {
     check("fetch");
 }
@@ -246,6 +282,27 @@ fn an_import_map_says_what_a_specifier_names() {
 #[test]
 fn a_javascript_address_runs_as_in_chrome() {
     check("javascript");
+}
+
+#[test]
+fn a_page_that_loads_keeps_no_entry_as_in_chrome() {
+    check("loading");
+}
+
+/// A form goes to the frame `f`, which there is none of here: the page is told by the harness what the server was asked.
+#[test]
+fn a_form_is_submitted_as_in_chrome() {
+    check("submits");
+}
+
+#[test]
+fn blobs_and_forms_are_read_and_sent_as_in_chrome() {
+    check("blobs");
+}
+
+#[test]
+fn a_click_on_a_control_acts_as_in_chrome() {
+    check("acts");
 }
 
 #[test]

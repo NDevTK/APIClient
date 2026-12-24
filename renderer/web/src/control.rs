@@ -4,6 +4,7 @@
 //! Residual: `files` and the file system behind it, the `list` of suggestions as a picker shows it, and what focus and typing do.
 //! They come with File and with input from a person; until then a file input has no files.
 
+use crate::blob;
 use crate::element;
 use crate::moment;
 use crate::state::States;
@@ -13,6 +14,7 @@ use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
+use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -387,6 +389,18 @@ impl States<'_> {
         inside.find(|r| self.is_labelable(*r))
     }
 
+    /// §4.10.5.1.17 File Upload state, the "selected files" of a control of files.
+    pub fn files(self, r: Ref<Node>) -> Vec<Value> {
+        let list = self.held(r).and_then(|held| held.value.as_object());
+        let Some(list) = list.filter(|_| self.is_input(r, &["file"])) else {
+            return Vec::new();
+        };
+        let count = blob::count(self.mem, list);
+        (0..count)
+            .filter_map(|i| blob::file(self.mem, list, i))
+            .collect()
+    }
+
     pub fn is_labelable(self, r: Ref<Node>) -> bool {
         const NAMES: [&str; 6] = [
             "button", "meter", "output", "progress", "select", "textarea",
@@ -463,7 +477,14 @@ pub fn value(store: &Store, mem: &mut Mem, r: Ref<Node>) -> Value {
             let raw = match mode(&states.input_type(r)) {
                 Mode::Value => states.raw(r),
                 Mode::Default | Mode::DefaultOn => states.value(r, "value"),
-                Mode::Filename => None,
+                Mode::Filename => match states.files(r).first() {
+                    Some(file) => {
+                        let name = blob::of(store, mem, *file).expect("a File");
+                        let name = text::whole(store, mem, mem.get(name).name);
+                        return text::of_str(mem, &format!("C:\\fakepath\\{name}"));
+                    }
+                    None => None,
+                },
             };
             let whole = states.input_value(r);
             let is_same = |raw: &Value| text::whole(store, mem, *raw).to_string() == whole;
@@ -647,6 +668,9 @@ pub fn changed(
         "type" => {
             let now = states.input_type(r);
             let (old, new) = (mode(&before.kind), mode(&now));
+            if old == Mode::Filename && new != Mode::Filename && states.held(r).is_some() {
+                node::control_mut(mem, r).value = Value::HOLE;
+            }
             if old == Mode::Value && new != Mode::Value {
                 node::control_mut(mem, r).value = Value::HOLE;
                 if !before.value.is_empty() && new != Mode::Filename {
@@ -696,6 +720,30 @@ pub fn inserted(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     }
 }
 
+/// A tree was moved whose root is `root`: a control in it is of the form that the parser gave it no longer, unless that is in the
+/// tree too. HTML §4.10.17.3 "reset the form owner".
+pub fn moved(store: &Store, mem: &mut Mem, root: Ref<Node>, r: Ref<Node>) {
+    let Some(held) = node::control(mem, r) else {
+        return;
+    };
+    let above = |r: &Ref<Node>| mem.get(*r).parent().some();
+    let lies_in = |r| std::iter::successors(Some(r), above).any(|r| r == root);
+    if let Some(form) = held.form.some().filter(|form| !lies_in(*form)) {
+        debug_assert!(form != r, "a form has no form of its own");
+        node::control_mut(mem, r).form = Ref::NONE;
+    } else if held.has(flag::GIVES) {
+        // Those that did not move with their form.
+        let states = States { store, mem };
+        let all = states.tree(states.root(r));
+        let is_left = |of: &Ref<Node>| {
+            node::control(mem, *of).is_some_and(|held| held.form == r) && !lies_in(*of)
+        };
+        for of in all.filter(is_left).collect::<Vec<_>>() {
+            node::control_mut(mem, of).form = Ref::NONE;
+        }
+    }
+}
+
 /// HTML §4.10.5, §4.10.7, §4.10.11 and §4.10.12, the "reset algorithm" of a control.
 pub fn reset(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     let states = States { store, mem };
@@ -717,6 +765,17 @@ pub fn reset(store: &Store, mem: &mut Mem, r: Ref<Node>) {
     if is_checked {
         check(store, mem, r, true, false);
     }
+}
+
+/// The numbers next to this one that the steps of the control reach, twice itself where they reach it. `None`: there is no step.
+pub fn stepped_near(states: States<'_>, r: Ref<Node>, number: f64) -> Option<[f64; 2]> {
+    let (step, base) = states.step(r)?;
+    let steps = (number - base) / step;
+    let at = |steps: f64| settled(base + steps * step, step, base);
+    if at(steps.round()) == settled(number, step, base) {
+        return Some([number; 2]);
+    }
+    Some([at(steps.floor()), at(steps.ceil())])
 }
 
 /// Moves a number by steps: HTML §4.10.5.4 "stepUp(n)" and "stepDown(n)". `None`: there is no step.

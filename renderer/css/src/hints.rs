@@ -4,8 +4,9 @@
 //! Residual. Not covered: `link`, `vlink` and `alink` of a body, which are about other elements, and the margins that a frame gives its
 //! document. The next diff that has frames builds them. Absence shows as: a page of the nineties whose links are blue.
 
-use renderer_dom::{Attributes, Node, QName, Tree, node};
-use renderer_heap::{Mem, Ref};
+use renderer_base::Text;
+use renderer_dom::{Attributes, Node, Space, Tree, node};
+use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
 use renderer_js::text;
 use std::fmt::Write;
@@ -101,12 +102,29 @@ struct Element<'a> {
     store: &'a Store,
     mem: &'a Mem,
     r: Ref<Node>,
+    /// Its attributes without a namespace.
+    all: Vec<(&'a Text, Value)>,
 }
 
-impl Element<'_> {
+impl<'a> Element<'a> {
+    fn new(store: &'a Store, mem: &'a Mem, r: Ref<Node>) -> Element<'a> {
+        let attributes = node::attributes(mem, r);
+        let all = (0..).map_while(|at| Attributes::get(mem, attributes, at));
+        let all = all.filter(|(name, _)| name.space() == Space::None);
+        Element {
+            store,
+            mem,
+            r,
+            all: all
+                .map(|(name, value)| (store.text(name.local()), value))
+                .collect(),
+        }
+    }
+
     fn attribute(&self, name: &str) -> Option<String> {
-        let name = QName::plain(self.store.name(name));
-        let value = Attributes::find(self.mem, node::attributes(self.mem, self.r), name)?;
+        let is =
+            |own: &Text| own.len() == name.len() && own.units().eq(name.bytes().map(u16::from));
+        let value = self.all.iter().find(|(own, _)| is(own))?.1;
         let units = text::units(self.store, self.mem, value);
         Some(String::from_utf16_lossy(&units))
     }
@@ -123,10 +141,10 @@ impl Element<'_> {
     }
 
     /// The nearest element around that has the tag, looked for through the parts of a table.
-    fn table(&self) -> Option<Element<'_>> {
+    fn table(&self) -> Option<Element<'a>> {
         let mut at = self.mem.get(self.r).parent().some()?;
         loop {
-            let element = Element { r: at, ..*self };
+            let element = Element::new(self.store, self.mem, at);
             if !self.mem.get(at).is_a(renderer_dom::Kind::Element) {
                 return None;
             }
@@ -150,13 +168,13 @@ pub fn hints(store: &Store, mem: &Mem, r: Ref<Node>) -> String {
     {
         return to;
     }
-    let element = Element { store, mem, r };
+    let element = Element::new(store, mem, r);
     if let Some(lang) = element.attribute("lang") {
         locale(&lang, &mut to);
     }
     if name.is_html() {
         html(&element, &mut to);
-    } else if name.space() == renderer_dom::Space::Svg {
+    } else if name.space() == Space::Svg {
         svg(&element, &mut to);
     }
     to
@@ -224,7 +242,7 @@ fn svg(element: &Element<'_>, to: &mut String) {
     }
 }
 
-/// css-transforms-1 §7.1 SVG transform attribute: the list as the property writes it.
+/// css-transforms-1 §6 The SVG transform Attribute: the list as the property writes it.
 fn transform(text: &str) -> Option<String> {
     let mut to = String::new();
     let mut rest = text.trim();

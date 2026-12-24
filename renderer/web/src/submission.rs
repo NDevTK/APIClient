@@ -1,0 +1,250 @@
+//! HTML §4.10.22 Form submission: what submit(), requestSubmit() and the click on a submit button do, to the navigation that comes of
+//! it, which who runs the page is told as of any other.
+
+use crate::activation;
+use crate::address::{self, Resolved};
+use crate::event;
+use crate::exception;
+use crate::form_data;
+use crate::given::Given;
+use crate::headers::Headers;
+use crate::history;
+use crate::member::{Built, next_type_error, steps, web};
+use crate::request;
+use crate::state::States;
+use crate::tasks;
+use crate::tree::is_connected;
+use crate::window;
+use renderer_dom::control::flag;
+use renderer_dom::node;
+use renderer_dom::{QName, Tree, attributes};
+use renderer_heap::Value;
+use renderer_idl::Home;
+use renderer_js::machine::{A, B, C, Next, OWN, Step};
+use renderer_js::object::ObjectValue;
+use renderer_js::store::{Name, Store};
+use renderer_js::text;
+
+/// The members of a form.
+pub const FORM: &[Built] = &[
+    steps("submit", 0, |s| {
+        let given = [s.at(B), Value::NULL, Value::FALSE];
+        s.run_last(web(s.interpreter.store).submit, given)
+    }),
+    steps("requestSubmit", 0, |s| {
+        let (this, given) = (s.this_node(), s.given(0));
+        let states = States {
+            store: s.interpreter.store,
+            mem: s.mem,
+        };
+        if let Some(submitter) = given.as_object() {
+            if !states.submits(submitter) {
+                return next_type_error(s, "The specified element is not a submit button.");
+            }
+            if states.form(submitter) != Some(this) {
+                let why = "The specified element is not owned by this form element.";
+                return exception::next(s, "NotFoundError", why);
+            }
+        }
+        let submitter = given.as_object().map_or(Value::NULL, Value::object);
+        let given = [s.at(B), submitter, Value::TRUE];
+        s.run_last(web(s.interpreter.store).submit, given)
+    }),
+];
+
+/// §4.10.22.3 "submit" the form in `A` by the button in `B` or null. `C`: whether its constraints and its listeners are asked, as
+/// they are not by submit().
+///
+/// Residual: `method=dialog` does nothing, as in a form outside of a dialog. The diff that builds the dialog element closes it.
+pub fn submit(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    /// The address that the form goes to.
+    const TO: usize = OWN + 1;
+    const LIST: usize = OWN + 2;
+    const VALID: i32 = 1;
+    const ASKED: i32 = 2;
+    const GOES: i32 = 3;
+    const COLLECTED: i32 = 4;
+    const TOLD: i32 = 5;
+    const WRITTEN: i32 = 6;
+    let store: &Store = s.interpreter.store;
+    let (form, submitter) = (s.object(A), s.at(B).as_object());
+    let raises = |s: &mut Step<'_, '_>, to| node::control_mut(s.mem, form).set(flag::SUBMITS, to);
+    let has = |s: &Step<'_, '_>, bit| node::control(s.mem, form).is_some_and(|held| held.has(bit));
+    match s.stage() {
+        0 if !is_connected(s.mem, form) || has(s, flag::COLLECTS) => {}
+        0 if s.at(C) != Value::TRUE => return s.to(GOES),
+        0 if has(s, flag::SUBMITS) => {}
+        0 => {
+            raises(s, true);
+            let states = States { store, mem: s.mem };
+            let is_free = states.has(form, "novalidate")
+                || submitter.is_some_and(|r| states.has(r, "formnovalidate"));
+            if is_free {
+                return s.give(GOT, Value::TRUE, VALID);
+            }
+            return s.run(web(store).validate, [Value::object(form)], GOT, VALID);
+        }
+        VALID if s.at(GOT) != Value::TRUE => raises(s, false),
+        VALID => {
+            let flags = event::flag::BUBBLES | event::flag::CANCELABLE | event::flag::COMPOSED;
+            // Chrome 159 says `composed` where a button submits.
+            let flags = match submitter {
+                Some(_) => flags,
+                None => flags & !event::flag::COMPOSED,
+            };
+            let (home, given) = (Home::SubmitEvent, [("submitter", s.at(B))]);
+            let event = event::create(s.interpreter, s.mem, home, "submit", flags, &given);
+            let given = [Value::object(event), Value::object(form), Value::int(0)];
+            return s.run(web(store).dispatch, given, GOT, ASKED);
+        }
+        ASKED => {
+            raises(s, false);
+            if s.at(GOT) == Value::TRUE && is_connected(s.mem, form) {
+                return s.to(GOES);
+            }
+        }
+        GOES if said(s, "method", "formmethod").0 == "dialog" => {}
+        GOES => {
+            let given = [Value::object(form), s.at(B)];
+            return s.run(web(store).collect, given, LIST, COLLECTED);
+        }
+        COLLECTED if s.at(LIST) == Value::NULL || !is_connected(s.mem, form) => {}
+        COLLECTED => {
+            let action = said(s, "action", "formaction").1;
+            let action = action.filter(|v| text::len(store, s.mem, *v) > 0);
+            let action = action
+                .unwrap_or_else(|| window::visited_value(s.interpreter, s.mem, "location.href"));
+            s.set(TO, action);
+            if text::has_parts(store, s.mem, action) {
+                return history::tell_host(s, "action", action, GOT, TOLD);
+            }
+            return s.to(TOLD);
+        }
+        TOLD => {
+            let (document, action) = (s.mem.get(form).owner(), s.at(TO));
+            let Resolved::Is(to) = address::resolve(s.interpreter, s.mem, document, action) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            s.set(TO, to);
+            if !is_posted(s) || is_kind(s, "") {
+                let row = form_data::fields_of(store, s.mem, s.object(LIST));
+                return s.run(web(store).write_form, [row], GOT, WRITTEN);
+            }
+            return s.to(WRITTEN);
+        }
+        _ => {
+            if let Err(gap) = plan(s, TO, LIST, GOT) {
+                return Next::Gap(gap);
+            }
+        }
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
+/// What the submitter's attribute says, or else the form's: in lower case, and as it is.
+fn said(s: &Step<'_, '_>, of_form: &str, of_submitter: &str) -> (String, Option<Value>) {
+    let states = States {
+        store: s.interpreter.store,
+        mem: s.mem,
+    };
+    let by = s.at(B).as_object();
+    let given = by.filter(|r| states.has(*r, of_submitter));
+    match given {
+        Some(r) => (
+            states.keyword(r, of_submitter),
+            states.value(r, of_submitter),
+        ),
+        None => {
+            let form = s.object(A);
+            (states.keyword(form, of_form), states.value(form, of_form))
+        }
+    }
+}
+
+fn is_posted(s: &Step<'_, '_>) -> bool {
+    said(s, "method", "formmethod").0 == "post"
+}
+
+/// Whether the "enctype" is this one, where the empty text stands for any that is neither of the others.
+fn is_kind(s: &Step<'_, '_>, kind: &str) -> bool {
+    let said = said(s, "enctype", "formenctype").0;
+    match &said[..] {
+        "multipart/form-data" | "text/plain" => said == kind,
+        _ => kind.is_empty(),
+    }
+}
+
+/// "Plan to navigate": the request with the address of the cell `to` and with the list or its text, and the task that sends it in the
+/// place of one that the form asked for before.
+fn plan(s: &mut Step<'_, '_>, to: usize, list: usize, written: usize) -> Result<(), &'static str> {
+    const FULL: &str = "a form of more units than a text has";
+    let store: &Store = s.interpreter.store;
+    let (form, mut address, list) = (s.object(A), s.at(to), s.object(list));
+    let scheme = text::whole(store, s.mem, address).to_string();
+    let scheme = scheme.split(':').next().expect("a first part").to_owned();
+    let takes = matches!(&scheme[..], "http" | "https" | "file" | "data" | "mailto");
+    let mut body = None;
+    if !is_posted(s) {
+        if takes {
+            address = with_query(s, address, written).map_err(|_| FULL)?;
+        }
+    } else if matches!(&scheme[..], "http" | "https") {
+        body = Some(if is_kind(s, "multipart/form-data") {
+            let made = form_data::multipart(s.interpreter, s.mem, list).map_err(|_| FULL)?;
+            (made.0, format!("multipart/form-data; boundary={}", made.1))
+        } else if is_kind(s, "text/plain") {
+            let made = form_data::plain(store, s.mem, list).map_err(|_| FULL)?;
+            (made, "text/plain".to_owned())
+        } else {
+            let kind = "application/x-www-form-urlencoded".to_owned();
+            (s.at(written), kind)
+        });
+    }
+    let target = s.at(B).as_object().and_then(|by| {
+        let target = attributes::get(s.mem, by, QName::plain(store.name("formtarget")))?;
+        Some(text::whole(store, s.mem, target).to_string())
+    });
+    let mut aim = activation::aim_of(s, form, target);
+    aim.download = None;
+    // §4.10.22.3 step 24.
+    aim.replaces = !tasks::is_loaded(s.interpreter, s.mem) && aim.window.is_empty();
+    let r = history::request(s.interpreter, s.mem, address, &aim);
+    if let Some((bytes, kind)) = body {
+        let headers = s.mem.get(r).headers;
+        let of = s.mem.edit(r);
+        (of.method, of.body) = (Value::name(store.name("POST").0), bytes);
+        let [name, kind] = ["Content-Type", &kind].map(|text| Value::name(store.name(text).0));
+        let added = Headers::add(store, s.mem, headers, name, kind, false);
+        debug_assert!(added.is_ok(), "a type of ours is a header's value");
+    }
+    let before = node::control(s.mem, form).map_or(Value::HOLE, |held| held.value);
+    tasks::cancel(s.mem, before, 0);
+    let machine = web(store).depart;
+    let task = tasks::queue(s.interpreter, s.mem, machine, [request::value(r)]);
+    node::control_mut(s.mem, form).value = task;
+    Ok(())
+}
+
+/// "Mutate action URL": the address with the text in the cell as its query.
+fn with_query(
+    s: &mut Step<'_, '_>,
+    address: Value,
+    written: usize,
+) -> Result<Value, renderer_js::operate::Fault> {
+    let store: &Store = s.interpreter.store;
+    let whole = text::whole(store, s.mem, address).to_string();
+    let count = whole.len() as u32;
+    let fragment = whole.find('#').map_or(count, |at| at as u32);
+    let query = whole[..fragment as usize]
+        .find('?')
+        .map_or(fragment, |at| at as u32);
+    let before = text::cut(store, s.mem, address, 0, query);
+    let behind = text::cut(store, s.mem, address, fragment, count - fragment);
+    let mark = Value::name(store.name("?").0);
+    let mut out = Value::name(Name::EMPTY.0);
+    for part in [before, mark, s.at(written), behind] {
+        out = text::join(store, s.mem, out, part)?;
+    }
+    Ok(out)
+}

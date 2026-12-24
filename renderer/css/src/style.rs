@@ -2,10 +2,13 @@
 //! one, so two styles are the same where their rows are.
 
 use crate::cascade::Flow;
+use crate::grammar::Grammar;
+use crate::keywords::{Keyword, kw};
 use crate::properties::{LONGHANDS, longhand};
 use crate::value::{Item, Values};
 use crate::variables::Variables;
 use renderer_base::hash::Seeded;
+use renderer_content::store::Name;
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, OnceLock};
@@ -199,6 +202,11 @@ pub struct Style {
     pub blockifies: bool,
 }
 
+fn word(name: &str) -> Keyword {
+    let word = Grammar::get().keywords.find(name);
+    word.expect("it is in a syntax")
+}
+
 impl Style {
     pub fn get(&self, longhand: u16) -> &Computed {
         let (row, place) = places()[usize::from(longhand)];
@@ -220,10 +228,29 @@ impl Style {
             && self.blockifies == other.blockifies
     }
 
+    /// The names of the custom properties that it has a value for, each once.
+    pub fn custom(&self) -> Vec<Name> {
+        let mut names = self.variables.names();
+        let alone = self.alone.names().into_iter();
+        names.extend(alone.filter(|name| self.variables.get(*name).is_none()));
+        names
+    }
+
+    /// css-display-3 §2.5: whether the element has a box where those around it have.
+    pub fn makes_box(&self) -> bool {
+        let contents = Item::Keyword(word("contents"));
+        !self.hides() && !self.named("display").items().contains(&contents)
+    }
+
+    /// Whether neither the element nor anything in it has a box.
+    pub fn hides(&self) -> bool {
+        self.named("display").is(kw::NONE)
+    }
+
     /// css-writing-modes-4 §3.1: how its box is written.
     pub fn flow(&self) -> Flow {
         let word = |name| match self.named(name).items() {
-            [Item::Keyword(word)] => crate::grammar::Grammar::get().keywords.name(*word),
+            [Item::Keyword(word)] => Grammar::get().keywords.name(*word),
             _ => "",
         };
         let mode = word("writing-mode");

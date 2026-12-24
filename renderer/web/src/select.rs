@@ -10,7 +10,7 @@
 
 use crate::given::Given;
 use crate::member::{Built, steps, thread};
-use crate::state::{States, unbuilt};
+use crate::state::States;
 use crate::{collection, exception};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
@@ -19,7 +19,7 @@ use renderer_css::matching::{Elements, Matcher, Matching, UnknownTest};
 use renderer_css::memo::Memo;
 use renderer_css::parser;
 use renderer_css::pseudo::State;
-use renderer_css::selector::{ListId, Namespaces, Selectors, Simple, Test};
+use renderer_css::selector::{ListId, Namespaces, Selectors, Test};
 use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
@@ -91,8 +91,7 @@ fn asked(s: &mut Step<'_, '_>, this: Ref<Node>) -> Result<Option<Arc<Query>>, Ne
     let units = unknown::example(s.mem, v).expect("a text has units");
     match read(s.interpreter, s.mem, units, text, this) {
         Ok(query) => Ok(Some(query)),
-        Err(Refused::Syntax(why)) => Err(exception::next(s, "SyntaxError", &why)),
-        Err(Refused::Gap(gap)) => Err(Next::Gap(gap)),
+        Err(why) => Err(exception::next(s, "SyntaxError", &why)),
     }
 }
 
@@ -154,8 +153,6 @@ fn by_id(store: &Store, mem: &Mem, v: Value, this: Ref<Node>) -> Result<Chosen, 
 pub struct Query {
     selectors: Selectors,
     list: ListId,
-    /// What it asks for that is not built.
-    gap: Option<&'static str>,
 }
 
 /// The texts a thread read, by what they say and whether their document is in quirks mode: none for one that is no selector.
@@ -164,25 +161,18 @@ pub type Queries = HashMap<(Text, bool), Option<Arc<Query>>, Seeded>;
 /// Texts kept. A page that makes more, by an id in each say, has them read again.
 const KEPT: usize = 1 << 12;
 
-/// Why a text gives no answer.
-enum Refused {
-    /// With this message of a SyntaxError.
-    Syntax(String),
-    Gap(&'static str),
-}
-
-/// The text `v`, or the one that stands for it, as the selectors it is, for a call on `this`.
+/// The text `v`, or the one that stands for it, as the selectors it is, for a call on `this`, or the message of a SyntaxError.
 fn read(
     interpreter: &mut Interpreter<'_>,
     mem: &Mem,
     v: Value,
     text: Option<Text>,
     this: Ref<Node>,
-) -> Result<Arc<Query>, Refused> {
+) -> Result<Arc<Query>, String> {
     let store = interpreter.store;
     let text = text.unwrap_or_else(|| text::whole(store, mem, v));
     if text.is_empty() {
-        return Err(Refused::Syntax("The provided selector is empty.".into()));
+        return Err("The provided selector is empty.".into());
     }
     let quirks = mem.get(mem.get(this).owner()).has(flag::QUIRKS);
     let queries = &mut thread(interpreter).queries;
@@ -199,16 +189,11 @@ fn read(
             query.map(Arc::new)
         });
     match query {
-        Some(query) => match query.gap {
-            Some(gap) => Err(Refused::Gap(gap)),
-            None => Ok(query.clone()),
-        },
+        Some(query) => Ok(query.clone()),
         None => {
             let text = text::units(store, mem, v);
             let text = String::from_utf16_lossy(&text);
-            Err(Refused::Syntax(format!(
-                "'{text}' is not a valid selector."
-            )))
+            Err(format!("'{text}' is not a valid selector."))
         }
     }
 }
@@ -237,22 +222,31 @@ fn parse<U: Unit>(store: &Store, units: &[U], quirks: bool) -> Option<Query> {
             break list?;
         }
     };
-    let gap = selectors.parts.iter().find_map(|part| match part {
-        Simple::State(state) => unbuilt(*state),
-        _ => None,
-    });
-    Some(Query {
-        selectors,
-        list,
-        gap,
-    })
+    Some(Query { selectors, list })
 }
 
 /// What the elements are on this path: their states, and the answers for the unknown values that a match asked for.
-struct Answers<'a> {
-    states: States<'a>,
+pub struct Answers<'a> {
+    pub states: States<'a>,
     /// What the path has no answer to yet, with the example's, by which the match went.
     asked: RefCell<Vec<(Question, bool)>>,
+}
+
+impl<'a> Answers<'a> {
+    pub fn new(store: &'a Store, mem: &'a Mem) -> Answers<'a> {
+        Answers {
+            states: States { store, mem },
+            asked: RefCell::default(),
+        }
+    }
+
+    /// Whether the path has an answer to all that a match went by, or the question that is next.
+    pub fn settled(&self) -> Result<(), Question> {
+        let States { store, mem } = self.states;
+        let asked = self.asked.take();
+        // The path's answers to what was still open are the examples', or it is asked.
+        questions::answers(store, mem, &asked).map(|_| ())
+    }
 }
 
 impl Elements for Answers<'_> {
@@ -335,10 +329,7 @@ impl<'a> Asking<'a> {
             query,
             store,
             mem,
-            answers: Answers {
-                states: States { store, mem },
-                asked: RefCell::default(),
-            },
+            answers: Answers::new(store, mem),
             // `:scope` is the element that is asked, and in a document its root.
             scope: if mem.get(this).is_a(Kind::Document) {
                 Ref::NONE
@@ -355,9 +346,7 @@ impl<'a> Asking<'a> {
     /// What `run` finds, if the path has an answer to all that it went by. An error is the question that is next.
     fn settled<R>(&mut self, run: impl FnOnce(&mut Self) -> R) -> Result<R, Next> {
         let found = run(self);
-        let asked = self.answers.asked.take();
-        // The path's answers to what was still open are the examples', or it is asked.
-        questions::answers(self.store, self.mem, &asked).map_err(Next::Ask)?;
+        self.answers.settled().map_err(Next::Ask)?;
         Ok(found)
     }
 

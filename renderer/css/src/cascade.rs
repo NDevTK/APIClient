@@ -91,7 +91,7 @@ pub struct Winner {
     pub strength: u32,
 }
 
-/// §7.3.4 and §7.3.5: whose declarations are passed over from here on.
+/// css-cascade-5 §7.3.4 to §7.3.6: whose declarations are passed over from here on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reverted {
     Origin(Origin),

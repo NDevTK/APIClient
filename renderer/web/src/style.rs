@@ -1,4 +1,5 @@
-//! css-style-attr-1 and cssom-1 §6.6 CSS Declaration Blocks: `style` of an element, whose declarations are the attribute's text.
+//! css-style-attr-1 and cssom-1 §6.6 CSS Declaration Blocks: `style` of an element, whose declarations are the attribute's text. The
+//! object of a computed style has the same members, which ask `computed`.
 //! They are read from it again at each use, and each change writes it, so a path has no other state of them. Their order is
 //! that of the text: where Chrome 159 puts a longhand of a shorthand, or one made important, in the place of another one's, an
 //! index finds it where the text has it.
@@ -8,10 +9,11 @@
 //! block as a join of the values' own cuts. Absence shows as: a step far longer than its work where a page sets a style of a million
 //! units; and a source that goes unnamed where a page reads its `style` attribute back.
 
+use crate::computed::{self, Subject};
 use crate::element;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, thread, web};
-use crate::{named, platform};
+use crate::{exception, named, platform};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::block::{Block, BlockReader, Of, ValueReader};
@@ -43,7 +45,7 @@ pub const INLINE: &[Built] = &[does("style", |call| {
     if let Some(kept) = call.interpreter.own_name(call.mem, element, key) {
         return Ok(kept.value);
     }
-    let names = names_of_realm(call);
+    let names = names_of_realm(call.interpreter, call.mem);
     let state = List::default().extend(call.mem, [Value::object(element), names]);
     let state = Row::value(Row::of(call.mem, state));
     let r = platform::make(call.interpreter, call.mem, Home::CSSStyleDeclaration, state);
@@ -56,10 +58,14 @@ pub const MEMBERS: &[Built] = &[
     attribute(
         "cssText",
         |call| {
+            if subject(call).is_some() {
+                return Ok(Value::name(Name::EMPTY.0));
+            }
             let (block, store) = (this_block(call), call.interpreter.store);
             Ok(text::of_units(call.mem, &block.css_text(store)))
         },
         |call| {
+            writable(call, None)?;
             let text = text::whole(call.store(), call.mem, call.text_or_empty(0));
             let element = element(call.mem, call.this_node());
             let block = read(call.interpreter.store, &text, is_quirks(call.mem, element));
@@ -68,7 +74,8 @@ pub const MEMBERS: &[Built] = &[
         },
     ),
     does("length", |call| {
-        Ok(Value::int(this_block(call).declarations.len() as i32))
+        let this = call.this_node();
+        Ok(Value::int(count(call.interpreter, call.mem, this) as i32))
     }),
     does("parentRule", |_| Ok(Value::NULL)),
     attribute(
@@ -79,6 +86,7 @@ pub const MEMBERS: &[Built] = &[
         },
         |call| {
             let float = Property::of("float").expect("it is in the table");
+            writable(call, Some(Of::Property(float)))?;
             let (this, value) = (call.this_node(), call.text_or_empty(0));
             set(
                 call.interpreter,
@@ -103,11 +111,13 @@ pub const MEMBERS: &[Built] = &[
         })
     }),
     does("getPropertyPriority", |call| {
-        let is = given(call).is_some_and(|of| this_block(call).is_important(of));
+        let is_computed = subject(call).is_some();
+        let is = !is_computed && given(call).is_some_and(|of| this_block(call).is_important(of));
         let text = if is { "important" } else { "" };
         Ok(Value::name(call.store().name(text).0))
     }),
     does("setProperty", |call| {
+        refuses(call)?;
         let priority = call.text_of(2).unwrap_or(Text::from("")).to_string();
         let important = priority.eq_ignore_ascii_case("important");
         if let Some(of) = given(call)
@@ -119,6 +129,7 @@ pub const MEMBERS: &[Built] = &[
         Ok(Value::UNDEFINED)
     }),
     does("removeProperty", |call| {
+        refuses(call)?;
         let Some(of) = given(call) else {
             return Ok(Value::name(Name::EMPTY.0));
         };
@@ -142,6 +153,33 @@ fn given(call: &Call<'_, '_>) -> Option<Of> {
         &text::units(call.store(), call.mem, call.given(0)),
     )
 }
+
+/// Whose computed style `this` is, if it is one.
+fn subject(call: &Call<'_, '_>) -> Option<Subject> {
+    let this = call.this.as_object().expect("checked by who calls");
+    computed::subject(call.interpreter.store, call.mem, this)
+}
+
+/// The error of a member that writes, where the style is a computed one.
+fn writable(call: &mut Call<'_, '_>, of: Option<Of>) -> Result<(), Stop> {
+    if subject(call).is_none() {
+        return Ok(());
+    }
+    let why = computed::refusal(call.interpreter.store, of);
+    Err(exception::throw(call, READ_ONLY, &why))
+}
+
+/// The same of one that is given a name, which the message says as it is.
+fn refuses(call: &mut Call<'_, '_>) -> Result<(), Stop> {
+    if subject(call).is_none() {
+        return Ok(());
+    }
+    let name = text::units(call.store(), call.mem, call.given(0));
+    let name = call.store().intern(Text::from_units(&name));
+    writable(call, Some(Of::Custom(name)))
+}
+
+const READ_ONLY: &str = "NoModificationAllowedError";
 
 /// The element whose style the object is.
 fn element(mem: &Mem, r: Ref<Object>) -> Ref<Node> {
@@ -195,6 +233,9 @@ fn this_block(call: &mut Call<'_, '_>) -> Arc<Block> {
 }
 
 fn value(call: &mut Call<'_, '_>, of: Of) -> Value {
+    if let Some(subject) = subject(call) {
+        return computed::text(call.interpreter, call.mem, subject, of);
+    }
     let (block, store) = (this_block(call), call.interpreter.store);
     text::of_units(call.mem, &block.text(store, of))
 }
@@ -206,6 +247,9 @@ fn item(
     r: Ref<Object>,
     index: u32,
 ) -> Option<Value> {
+    if let Some(subject) = computed::subject(interpreter.store, mem, r) {
+        return computed::item(interpreter, mem, subject, index);
+    }
     let block = block(interpreter, mem, r);
     let name = match block.declarations.get(index as usize)?.of {
         Of::Property(property) => interpreter.store.name(property.name()),
@@ -322,6 +366,10 @@ pub fn own(
     }
     let value = match known(interpreter.store, key)? {
         Named::Descriptor => Value::name(Name::EMPTY.0),
+        Named::Property(of) if computed::subject(interpreter.store, mem, r).is_some() => {
+            let subject = computed::subject(interpreter.store, mem, r).expect("asked just now");
+            computed::text(interpreter, mem, subject, of)
+        }
         Named::Property(of) => {
             let block = block(interpreter, mem, r);
             text::of_units(mem, &block.text(interpreter.store, of))
@@ -334,25 +382,28 @@ pub fn own(
     })
 }
 
-pub fn count(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> u32 {
+pub fn count(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> u32 {
+    if let Some(subject) = computed::subject(interpreter.store, mem, r) {
+        return computed::count(interpreter, mem, subject);
+    }
     block(interpreter, mem, r).declarations.len() as u32
 }
 
 /// The names of the attributes, which each style of a realm has: the map stands with the prototype.
-fn names_of_realm(call: &mut Call<'_, '_>) -> Value {
+pub fn names_of_realm(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Value {
     let above = renderer_dom::node::prototype_home(Home::CSSStyleDeclaration);
-    let above = renderer_js::realm::Realm::home(call.mem, call.interpreter.realm, above);
-    let key = platform::own_name(call.store(), "attributes");
-    if let Some(kept) = call.interpreter.own_name(call.mem, above, key) {
+    let above = renderer_js::realm::Realm::home(mem, interpreter.realm, above);
+    let key = platform::own_name(interpreter.store, "attributes");
+    if let Some(kept) = interpreter.own_name(mem, above, key) {
         return kept.value;
     }
-    let (store, map) = (call.interpreter.store, Map::new(call.mem));
+    let (store, map) = (interpreter.store, Map::new(mem));
     for name in attribute_names() {
         let name = Value::name(store.name(&name).0);
-        Map::add(store, call.mem, map, name, Value::HOLE, Value::HOLE);
+        Map::add(store, mem, map, name, Value::HOLE, Value::HOLE);
     }
     let map = Value::handle::<{ renderer_js::object::tag::STATE }, _>(map);
-    platform::keep(call.interpreter, call.mem, above, key, map);
+    platform::keep(interpreter, mem, above, key, map);
     map
 }
 
@@ -402,6 +453,14 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
         Some(Named::Property(of)) => of,
         _ => return Next::Return(Value::UNDEFINED),
     };
+    if computed::subject(store, s.mem, r).is_some() {
+        let why = computed::refusal(store, Some(of));
+        let name = store.text(name);
+        let why =
+            format!("Failed to set a named property '{name}' on 'CSSStyleDeclaration': {why}");
+        let error = exception::object(s.interpreter, s.mem, READ_ONLY, &why);
+        return Next::Throw(Value::object(error));
+    }
     match set(s.interpreter, s.mem, r, of, value, false) {
         Ok(()) => Next::Return(Value::UNDEFINED),
         Err(stop) => crate::member::next(stop),

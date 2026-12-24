@@ -1,0 +1,57 @@
+# Google Chrome for Testing 159.0.8154.112
+not waited for
+style element: rgb(1, 1, 1) rgb(1, 1, 1) 32px
+behind the link: rgb(2, 0, 0)
+failed error rgb(2, 0, 0)
+never
+block.js block.js?5 null
+true
+a job of block.js
+behind all links load,false,rgb(2, 0, 0)
+constructor: CSSStyleDeclaration falsetrue
+length: 481
+items: accent-color,align-content,-webkit-writing-mode,--x,,""
+cssText: ""
+cssText threw NoModificationAllowedError: Failed to set the 'cssText' property on 'CSSStyleDeclaration': These styles are computed, and therefore read-only.
+setProperty threw NoModificationAllowedError: Failed to execute 'setProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore the 'Color' property is read-only.
+removeProperty threw NoModificationAllowedError: Failed to execute 'removeProperty' on 'CSSStyleDeclaration': These styles are computed, and therefore the 'nonsense' property is read-only.
+color threw NoModificationAllowedError: Failed to set a named property 'color' on 'CSSStyleDeclaration': These styles are computed, and therefore the 'color' property is read-only.
+backgroundColor threw NoModificationAllowedError: Failed to set a named property 'backgroundColor' on 'CSSStyleDeclaration': These styles are computed, and therefore the 'background-color' property is read-only.
+cssFloat threw NoModificationAllowedError: Failed to set the 'cssFloat' property on 'CSSStyleDeclaration': These styles are computed, and therefore the 'float' property is read-only.
+priority: ""null
+custom: ["1 2","",""]
+values: 32px|32px|32px|block|rgba(0, 0, 0, 0)|400|rgb(2, 0, 0)
+apart: 0["","",null,""]
+connected: 481rgb(255, 0, 0)
+a style attribute: rgb(4, 5, 6)
+a class: 32px
+pseudo : 481|rgb(2, 0, 0)|block|normal
+pseudo before: 481|rgb(0, 0, 255)|inline|"x"
+pseudo ::before: 481|rgb(0, 0, 255)|inline|"x"
+pseudo :before: 481|rgb(0, 0, 255)|inline|"x"
+pseudo ::after: 481|rgb(2, 0, 0)|inline|none
+pseudo ::nonsense: 0|||
+pseudo nonsense: 481|rgb(2, 0, 0)|block|normal
+pseudo :hover: 0|||
+pseudo ::before::marker: 0|||
+pseudo null: 481|rgb(2, 0, 0)|block|normal
+pseudo undefined: 481|rgb(2, 0, 0)|block|normal
+none threw TypeError: Failed to execute 'getComputedStyle' on 'Window': 1 argument required, but only 0 present.
+a text threw TypeError: Failed to execute 'getComputedStyle' on 'Window': parameter 1 is not of type 'Element'.
+another document: 0""
+first in the head: rgb(2, 0, 0)
+last: rgb(0, 128, 0)
+another text: rgb(0, 0, 128)
+for print: rgb(2, 0, 0)
+of another type: rgb(2, 0, 0)
+of the type: rgb(0, 0, 128)
+away: rgb(2, 0, 0)
+disabled: rgb(1, 1, 1)
+without the link: rgb(1, 1, 1)
+again: rgb(1, 1, 1)
+hidden: 50%|auto|none|0px
+of print rgb(1, 1, 1)
+a second sheet of one link css?600 rgb(2, 0, 0)
+markup of a text rgb(1, 0, 0)
+a link of a script load rgb(1, 0, 0) interactive
+load complete
