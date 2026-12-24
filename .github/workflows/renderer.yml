@@ -69,6 +69,10 @@ jobs:
         working-directory: .
         run: |
           export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
+          # As testing/ci/host_matrix.sh: a runner that restricts user namespaces gets the profile an install would carry.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            sudo bash host/sandbox/apparmor/install.sh "$PWD/renderer_process/target/debug/**"
+          fi
           failed=0
           for d in messages cookies url unicode raster fonts renderer_process; do
             [ -f "$d/Cargo.toml" ] || continue
@@ -91,7 +95,6 @@ jobs:
         run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
       - name: Toolchain
         run: rustup toolchain install && cargo --version
-      # As testing/ci/host_matrix.sh: a runner that restricts user namespaces gets the profile an install would carry.
       - name: AppArmor profile
         run: |
           [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
