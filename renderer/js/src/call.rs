@@ -58,7 +58,7 @@ impl Args {
         Args::of_list(mem, row, mem.get(row).cells)
     }
 
-    fn of_list(mem: &Mem, row: Ref<Row>, list: List) -> Args {
+    pub fn of_list(mem: &Mem, row: Ref<Row>, list: List) -> Args {
         let mut arguments = Args {
             count: list.len(),
             row,
@@ -565,6 +565,7 @@ impl<'s> Interpreter<'s> {
                 }
                 Next::Source { .. }
                 | Next::Ask(_)
+                | Next::Pattern(_)
                 | Next::Host { .. }
                 | Next::Throw(_)
                 | Next::Invoke(_)

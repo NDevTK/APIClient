@@ -142,7 +142,9 @@ classes! {
     TextIterator = 2,
     MapIterator = 4,
     /// ECMAScript §22.2.8 Properties of RegExp Instances: the source, the flags, and the program's place in the store.
-    Regexp = 3,
+    Regexp = 1,
+    /// What JSON.rawJSON gives.
+    RawJson = 0,
     /// ECMAScript §22.2.9 RegExp String Iterator Objects: the matcher, the text, and whether it is global, unicode or done.
     RegexpTextIterator = 3,
     /// ECMAScript §27.5 Generator Objects: the `Row` of its frame while it rests, and its state.

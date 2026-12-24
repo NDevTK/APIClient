@@ -283,7 +283,7 @@ impl Call<'_, '_> {
         f64::from(text::len(self.interpreter.store, self.mem, self.this))
     }
 
-    fn units(&self, v: Value) -> Vec<u16> {
+    pub fn units(&self, v: Value) -> Vec<u16> {
         text::units(self.interpreter.store, self.mem, v)
     }
 
@@ -683,7 +683,7 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
                 return s.call(with, Value::UNDEFINED, &[what, place, s.at(THIS)], NOW, 9);
             }
             let units = text::units(store, s.mem, with);
-            let v = substitution(&units, &sought, &this, found, &[]);
+            let v = substitution(&units, &sought, &this, found, &[], None);
             let v = text::of_units(s.mem, &v);
             s.give(NOW, v, 12)
         }
@@ -705,15 +705,17 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
     }
 }
 
-/// ECMAScript §22.1.3.19.1 GetSubstitution ( matched, str, position, captures, namedCaptures, replacementTemplate ) without
-/// named captures: those are the pattern's to look up.
+/// ECMAScript §22.1.3.19.1 GetSubstitution ( matched, str, position, captures, namedCaptures, replacementTemplate ). `named`
+/// has the texts of the groups that `with` names, in its order.
 pub fn substitution(
     with: &[u16],
     matched: &[u16],
     this: &[u16],
     at: usize,
     captures: &[Option<Vec<u16>>],
+    named: Option<&[Vec<u16>]>,
 ) -> Vec<u16> {
+    let mut named = named.map(|named| named.iter());
     const DOLLAR: u16 = b'$' as u16;
     let digit = |i: usize| {
         let unit = with.get(i)?;
@@ -734,6 +736,17 @@ pub fn substitution(
             b'&' => out.extend_from_slice(matched),
             b'`' => out.extend_from_slice(&this[..at]),
             b'\'' => out.extend_from_slice(&this[(at + matched.len()).min(this.len())..]),
+            b'<' if let Some(named) = &mut named => {
+                let end = with[i..].iter().position(|unit| *unit == u16::from(b'>'));
+                let Some(end) = end else {
+                    out.push(DOLLAR);
+                    i += 1;
+                    continue;
+                };
+                out.extend(named.next().into_iter().flatten());
+                i += end + 1;
+                continue;
+            }
             _ => {
                 let one = digit(i + 1);
                 let two = one.zip(digit(i + 2)).map(|(a, b)| a * 10 + b);

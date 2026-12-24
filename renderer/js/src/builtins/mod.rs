@@ -16,15 +16,18 @@ use renderer_heap::{Mem, Ref, Value};
 use std::sync::LazyLock;
 
 pub mod array;
+pub mod date;
 pub mod error;
 pub mod function_;
 pub mod global;
 pub mod iterator;
+pub mod json;
 pub mod map;
 pub mod number;
 pub mod object;
 pub mod promise;
 pub mod reflect;
+pub mod regexp;
 pub mod symbol;
 pub mod text;
 pub mod typed_array;
@@ -200,6 +203,9 @@ static ALL: LazyLock<Vec<&'static Native>> = LazyLock::new(|| {
         map::NATIVES,
         reflect::NATIVES,
         promise::NATIVES,
+        regexp::NATIVES,
+        json::NATIVES,
+        date::NATIVES,
     ]
     .into_iter()
     .flatten()
@@ -222,6 +228,9 @@ pub fn constants() -> impl Iterator<Item = &'static ConstantOf> {
         map::CONSTANTS,
         reflect::CONSTANTS,
         promise::CONSTANTS,
+        regexp::CONSTANTS,
+        json::CONSTANTS,
+        date::CONSTANTS,
     ]
     .into_iter()
     .flatten()
@@ -253,10 +262,10 @@ pub fn native(number: u32) -> &'static Native {
 
 /// The number of the function that is nobody's property of this name.
 pub fn number_of(name: &str) -> u32 {
-    let at = ALL
-        .iter()
-        .position(|native| native.role == Role::Loose && native.name == name);
-    at.unwrap_or_else(|| panic!("no loose function is called {name}")) as u32
+    let at = ALL.iter().position(|native| {
+        matches!(native.role, Role::Loose | Role::Abstract(_)) && native.name == name
+    });
+    at.unwrap_or_else(|| panic!("no function beside the global object is called {name}")) as u32
 }
 
 pub fn stepped(number: u32) -> fn(&mut Step<'_, '_>) -> Next {

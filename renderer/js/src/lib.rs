@@ -6,6 +6,7 @@ pub mod bigint;
 pub mod builtins;
 pub mod call;
 pub mod convert;
+pub mod date;
 pub mod generator;
 pub mod interpret;
 pub mod iterate;
@@ -99,6 +100,7 @@ pub fn finish_within(
                     return Some(interpret::Rest::Gap(gap));
                 }
             }
+            interpret::Rest::Pattern(id) => pattern::make(interpreter.store, id, quantum),
             interpret::Rest::Read { text, entry } => {
                 if let Err(gap) = read(interpreter.store, world, text, entry, quantum) {
                     return Some(interpret::Rest::Gap(gap));

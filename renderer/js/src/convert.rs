@@ -176,7 +176,8 @@ fn hint_of(v: Value) -> Hint {
     [Hint::Default, Hint::Text, Hint::Number][v.as_int().expect("a hint's number") as usize]
 }
 
-/// ECMAScript §7.1.1 ToPrimitive ( input [ , preferredType ] ), with §7.1.1.1 OrdinaryToPrimitive ( O, hint ).
+/// ECMAScript §7.1.1 ToPrimitive ( input [ , preferredType ] ), or with a third cell that is true §7.1.1.1
+/// OrdinaryToPrimitive ( O, hint ).
 pub fn to_primitive(s: &mut Step<'_, '_>) -> Next {
     let v = s.at(A);
     let hint = hint_of(s.at(B));
@@ -187,6 +188,7 @@ pub fn to_primitive(s: &mut Step<'_, '_>) -> Next {
     let is_object = |v| matches!(operate::kind(v), Kind::Object(_));
     match s.stage() {
         0 if !is_object(v) => Next::Return(v),
+        0 if s.at(C) == Value::TRUE => s.to(3),
         0 => s.get_name(v, Name::TO_PRIMITIVE, OWN, 1),
         1 => {
             let Some(method) = need!(s.method(OWN)) else {

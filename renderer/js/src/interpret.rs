@@ -6,6 +6,7 @@ use crate::bigint;
 use crate::builtins;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
+use crate::date::Zone;
 use crate::iterate::Taken;
 use crate::machine::{self, Machine, Next, Operands, Step, operands};
 use crate::object::{Class, Environment, Object, ObjectValue, Row, function, tag};
@@ -56,6 +57,8 @@ pub enum Rest {
     /// The path evaluates a text: the driver has the store read it and gives the machine that rests its code's number, or why
     /// it is wrong, with [`crate::read`].
     Read { text: Arc<Text>, entry: Entry },
+    /// The path needs the program of this pattern of the store: the driver makes it with [`crate::pattern::make`].
+    Pattern(u32),
     /// The path needs what this names and what is not built: it goes on no further.
     Gap(&'static str),
 }
@@ -64,6 +67,7 @@ pub enum Rest {
 enum Before {
     Question(Question),
     Missing(u32),
+    Pattern(u32),
 }
 
 /// Why the frames on top of the stack stopped running.
@@ -127,6 +131,10 @@ pub struct Interpreter<'s> {
     pub printed: Vec<String>,
     /// Whether a run rests at each read of a source.
     pub asks_sources: bool,
+    /// The zone of the person's clock: UTC until the host says another.
+    pub zone: Zone,
+    /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
+    pub start: f64,
 }
 
 impl<'s> Interpreter<'s> {
@@ -151,6 +159,8 @@ impl<'s> Interpreter<'s> {
             realm: Ref::NONE,
             printed: Vec::new(),
             asks_sources: false,
+            zone: Zone::default(),
+            start: 0.0,
         }
     }
 
@@ -160,6 +170,7 @@ impl<'s> Interpreter<'s> {
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
+        new.time = self.start;
         self.path = path;
         path
     }
@@ -599,6 +610,11 @@ impl<'s> Interpreter<'s> {
                     return Leave::Rest(Rest::Source { source, example });
                 }
                 Next::Read { text, entry } => return Leave::Rest(Rest::Read { text, entry }),
+                Next::Pattern(id) => {
+                    if self.store.pattern(id).made().is_none() {
+                        return Leave::Rest(Rest::Pattern(id));
+                    }
+                }
                 Next::Gap(gap) => return Leave::Rest(Rest::Gap(gap)),
             }
         };
@@ -1291,7 +1307,17 @@ impl<'s> Interpreter<'s> {
                     }
                 }
                 Op::Regexp { to, regexp } => {
-                    at!(to) = done!(self.regexp_literal(mem, running(mem, frame), regexp));
+                    // ECMAScript §13.2.7.3 Runtime Semantics: Evaluation of a regular expression literal.
+                    let (source, _) = store.source_of(running(mem, frame));
+                    let literal = &source.tree.regexps[regexp as usize];
+                    let id = store.pattern_of(literal.pattern, literal.flags);
+                    let Some(made) = store.pattern(id).made() else {
+                        break Err(Before::Pattern(id));
+                    };
+                    work.charge(made.work);
+                    let above = self.intrinsic(mem, Intrinsic::RegexpPrototype);
+                    let pattern = Value::int(id as i32);
+                    at!(to) = Value::object(self.regexp_under(mem, above, pattern));
                     made!();
                 }
                 Op::TemplateObject { to, template } => {
@@ -1642,6 +1668,7 @@ impl<'s> Interpreter<'s> {
             // The instruction runs again, and is charged then.
             let again = Leave::Rest(match before {
                 Before::Missing(id) => Rest::Missing(id),
+                Before::Pattern(id) => Rest::Pattern(id),
                 Before::Question(question) => {
                     if question.known(mem).is_some() || wants_primitive(mem, question) {
                         // Nothing is unknown, or an object is to be converted first: a machine finds it, and the

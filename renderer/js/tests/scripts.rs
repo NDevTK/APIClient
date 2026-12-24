@@ -1,6 +1,6 @@
 //! Scripts and what they print, run three ways that must not differ: in one go; with a rest after every instruction, a
 //! trace at every rest and the frame written away and read back; and as two worlds of one fork taken at each rest in
-//! turn. Every expected line is what V8 prints.
+//! turn. Every expected line is what Chrome 159.0.8154.112 prints.
 
 use renderer_base::Work;
 use renderer_compile::compiler;
@@ -36,6 +36,12 @@ fn step(interpreter: &mut Interpreter<'_>, world: &mut World) -> bool {
     }
 }
 
+/// What it printed, a line for each new line in it.
+fn lines(interpreter: &Interpreter<'_>) -> Vec<String> {
+    let all = interpreter.printed.join("\n");
+    all.split('\n').map(str::to_owned).collect()
+}
+
 fn check(source: &str, expected: &[&str]) {
     let store = Store::new();
     let (mut world, _) = begin(&store, source);
@@ -44,7 +50,7 @@ fn check(source: &str, expected: &[&str]) {
         finish(&mut interpreter, &mut world, 1000),
         Rest::Done(_)
     ));
-    assert_eq!(interpreter.printed, expected, "in one go");
+    assert_eq!(lines(&interpreter), expected, "in one go");
 
     let (mut world, _) = begin(&store, source);
     let mut interpreter = Interpreter::new(&store);
@@ -57,7 +63,8 @@ fn check(source: &str, expected: &[&str]) {
     }
     drop(spare);
     assert_eq!(
-        interpreter.printed, expected,
+        lines(&interpreter),
+        expected,
         "with a trace and a switch at every instruction"
     );
 
@@ -88,8 +95,8 @@ fn check(source: &str, expected: &[&str]) {
         },
         &mut world
     ));
-    assert_eq!(one.printed, expected, "the first of two worlds in turn");
-    assert_eq!(two.printed, expected, "the second of two worlds in turn");
+    assert_eq!(lines(&one), expected, "the first of two worlds in turn");
+    assert_eq!(lines(&two), expected, "the second of two worlds in turn");
 }
 
 #[test]
@@ -699,6 +706,70 @@ fn classes_have_fields_accessors_and_a_heritage() {
 }
 
 #[test]
+fn dates_are_read_and_written_as_chrome_does() {
+    check(
+        r#"
+            var d = new Date(2024, 1, 29, 13, 5, 9, 7); print(d.getTime(), d, d.toISOString(), JSON.stringify(d), d.toUTCString(), d.toLocaleString(), d.toLocaleDateString(), d.toLocaleTimeString(), +d, d + 1, d - 1);
+            print(new Date(NaN), new Date(0).toDateString(), new Date(0).toTimeString(), Date.UTC(99, 0), Date.UTC(2020), new Date(8.64e15 + 1).getTime(), new Date(-62198755200000).toISOString(), new Date(-62198755200000).toString(), new Date(-1).getMilliseconds());
+            var t = ['2024-01-02', '2024-01-02T03:04', '2024-01-02T03:04:05.6789Z', '2024-01-02T24:00:00Z', '2024-01-02T25:00', 'Jan 5', '5', 'Jan 5, 2020 3:04 PM', '5 January 2020 03:04:05 GMT+0200', 'Tue, 02 Jan 2024 03:04:05 GMT', '1/2/2024', '1/2/99', '2024/1/2', '12:30', 'foo', 'foo 2024', '2024 foo', '2024-1-2', '2024-13-01', '2024-01-02 03:04:05', '2024-01-02T03:04:05+05:30', '+012024-01-01', '-000001-01-01', '-000000-01-01', 'Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time)', '1 Jan 2020 EST', '2020-01-01 (x (y)) 3:04', '32', '0', 'Mon 25 Dec 1995 13:30 +0430', '12:30:15.5 1/1/2020', '2020-01-01T00:00:00.1', '20200101', '1/1/2020 13:00 PM', 'Dec 25, 1995 12 am', '', '2024-02-30', '2024-01-32', 'Sept 5 2020'];
+            for (var s of t) { var x = Date.parse(s); print(s, x) }
+            d = new Date(2020, 0, 31); print(d.setMonth(1), d.setFullYear(2021), d.setHours(25, 61), d.setDate(0), d.setYear(99), d.setUTCSeconds(NaN), d.setHours(1), d.setFullYear(2000), d.getDay(), d.getYear(), d.getTimezoneOffset());
+            print(typeof Date(), typeof Date.now(), new Date(new Date(5)).getTime(), new Date('5').getTime(), new Date([2020]).getTime(), new Date(undefined).getTime(), new Date(null).getTime(), Date.length, Object.prototype.toString.call(d), d[Symbol.toPrimitive]('number'), d.toGMTString === d.toUTCString);
+            try { new Date(NaN).toISOString() } catch (e) { print(e) } try { Date.prototype.getTime.call({}) } catch (e) { print(e) } try { d[Symbol.toPrimitive]('x') } catch (e) { print(e) } print(new Date(NaN).toJSON());
+            "#,
+        &[
+            "1709211909007 Thu Feb 29 2024 13:05:09 GMT+0000 (Coordinated Universal Time) 2024-02-29T13:05:09.007Z \"2024-02-29T13:05:09.007Z\" Thu, 29 Feb 2024 13:05:09 GMT 2/29/2024, 1:05:09 PM 2/29/2024 1:05:09 PM 1709211909007 Thu Feb 29 2024 13:05:09 GMT+0000 (Coordinated Universal Time)1 1709211909006",
+            "Invalid Date Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) 915148800000 1577836800000 NaN -000001-01-01T00:00:00.000Z Fri Jan 01 -0001 00:00:00 GMT+0000 (Coordinated Universal Time) 999",
+            "2024-01-02 1704153600000",
+            "2024-01-02T03:04 1704164640000",
+            "2024-01-02T03:04:05.6789Z 1704164645678",
+            "2024-01-02T24:00:00Z 1704240000000",
+            "2024-01-02T25:00 NaN",
+            "Jan 5 978652800000",
+            "5 988675200000",
+            "Jan 5, 2020 3:04 PM 1578236640000",
+            "5 January 2020 03:04:05 GMT+0200 1578186245000",
+            "Tue, 02 Jan 2024 03:04:05 GMT 1704164645000",
+            "1/2/2024 1704153600000",
+            "1/2/99 915235200000",
+            "2024/1/2 1704153600000",
+            "12:30 NaN",
+            "foo NaN",
+            "foo 2024 1704067200000",
+            "2024 foo NaN",
+            "2024-1-2 1704153600000",
+            "2024-13-01 NaN",
+            "2024-01-02 03:04:05 1704164645000",
+            "2024-01-02T03:04:05+05:30 1704144845000",
+            "+012024-01-01 317273587200000",
+            "-000001-01-01 -62198755200000",
+            "-000000-01-01 978307200000",
+            "Thu Jan 01 1970 00:00:00 GMT+0000 (Coordinated Universal Time) 0",
+            "1 Jan 2020 EST 1577854800000",
+            "2020-01-01 (x (y)) 3:04 1577847840000",
+            "32 1956528000000",
+            "0 946684800000",
+            "Mon 25 Dec 1995 13:30 +0430 819882000000",
+            "12:30:15.5 1/1/2020 1577881815500",
+            "2020-01-01T00:00:00.1 1577836800100",
+            "20200101 NaN",
+            "1/1/2020 13:00 PM NaN",
+            "Dec 25, 1995 12 am NaN",
+            " NaN",
+            "2024-02-30 1709251200000",
+            "2024-01-32 NaN",
+            "Sept 5 2020 1599264000000",
+            "1583107200000 1614643200000 1614736860000 1614477660000 920167260000 NaN NaN 946684800000 6 100 0",
+            "string number 5 988675200000 1577836800000 NaN 0 7 [object Date] 946684800000 true",
+            "RangeError: Invalid time value",
+            "TypeError: this is not a Date object.",
+            "TypeError: Invalid hint: x",
+            "null",
+        ],
+    );
+}
+
+#[test]
 fn generators_rest_where_they_yield() {
     check(
         r#"
@@ -803,6 +874,111 @@ fn jobs_run_in_the_order_they_were_made() {
             "q Q",
             "n 2",
             "ag 3",
+        ],
+    );
+}
+
+#[test]
+fn json_is_read_and_written() {
+    check(
+        r#"
+            print(JSON.stringify({ a: [1, 'x"\n', null, undefined, () => 1, NaN, true], b: { c: new Date_() }, d: undefined, e: Object(5), f: 'é€\ud800' })); function Date_() { this.toJSON = k => 'j' + k }
+            print(JSON.stringify({ a: 1, b: [1, { c: 2 }], z: [], y: {} }, null, 2), JSON.stringify([1], null, '--'), JSON.stringify({ a: 1, b: { a: 2, c: 3 } }, ['a', 'b']), JSON.stringify({ a: 1, b: 2 }, (k, v) => k == 'a' ? undefined : v));
+            print(JSON.stringify(undefined), JSON.stringify('a'), JSON.stringify(Object('s')), JSON.stringify(null)); var c = { a: { b: [0] } }; c.a.b.push({ x: c }); try { JSON.stringify(c) } catch (e) { print(e) } c = []; c[0] = c; try { JSON.stringify(c) } catch (e) { print(e) } try { JSON.stringify(1n) } catch (e) { print(e) }
+            var o = JSON.parse(' {"a":[1,2.5,-3e2,{"b":null}],"c":"x\\u0041\\n","1":true,"a":0, "__proto__": 5} '); print(Object.keys(o).join(), o.a, o.c, o[1], o.__proto__);
+            print(JSON.parse('[1,[2,3],{"a":4}]', function (k, v, c) { return Array.isArray(v) ? v.length : typeof v == 'object' ? Object.keys(v).join() : v * 2 }), JSON.stringify(JSON.parse('{"a":1,"b":[1,2]}', (k, v) => k === 'a' ? undefined : v)));
+            for (var t of ['', '{', '[1,]', '{"a"}', '{"a":1,}', '{a:1}', 'abc', 'undefined', '[1 2]', '"a', '"\t"', '01', '-', '1.', '1e', '{"a":1 "b"}', '1 2', '[1,2,3,4,5,6,7,8,9,x,1,2,3,4,5,6,7]', 'nul', '"\\x"', '"\\u00g0"', '<!doctype html><html>', '\n\n  }', "{'a':1}", '[', '[1', '{"a":', 'tru', '"abc" x']) try { JSON.parse(t); print('ok', t) } catch (e) { print(e) }
+            "#,
+        &[
+            "{\"a\":[1,\"x\\\"\\n\",null,null,null,null,true],\"b\":{\"c\":\"jc\"},\"e\":5,\"f\":\"é€\\ud800\"}",
+            "{",
+            "  \"a\": 1,",
+            "  \"b\": [",
+            "    1,",
+            "    {",
+            "      \"c\": 2",
+            "    }",
+            "  ],",
+            "  \"z\": [],",
+            "  \"y\": {}",
+            "} [",
+            "--1",
+            "] {\"a\":1,\"b\":{\"a\":2}} {\"b\":2}",
+            "undefined \"a\" \"s\" null",
+            "TypeError: Converting circular structure to JSON",
+            "    --> starting at object with constructor 'Object'",
+            "    |     property 'a' -> object with constructor 'Object'",
+            "    |     property 'b' -> object with constructor 'Array'",
+            "    |     index 1 -> object with constructor 'Object'",
+            "    --- property 'x' closes the circle",
+            "TypeError: Converting circular structure to JSON",
+            "    --> starting at object with constructor 'Array'",
+            "    --- index 0 closes the circle",
+            "TypeError: Do not know how to serialize a BigInt",
+            "1,a,c,__proto__ 0 xA",
+            " true 5",
+            "3 {\"b\":[1,2]}",
+            "SyntaxError: Unexpected end of JSON input",
+            "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+            "SyntaxError: Unexpected token ']', \"[1,]\" is not valid JSON",
+            "SyntaxError: Expected ':' after property name in JSON at position 4 (line 1 column 5)",
+            "SyntaxError: Expected double-quoted property name in JSON at position 7 (line 1 column 8)",
+            "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+            "SyntaxError: Unexpected token 'a', \"abc\" is not valid JSON",
+            "SyntaxError: \"undefined\" is not valid JSON",
+            "SyntaxError: Expected ',' or ']' after array element in JSON at position 3 (line 1 column 4)",
+            "SyntaxError: Unterminated string in JSON at position 2 (line 1 column 3)",
+            "SyntaxError: Bad control character in string literal in JSON at position 1 (line 1 column 2)",
+            "SyntaxError: Unexpected number in JSON at position 1 (line 1 column 2)",
+            "SyntaxError: No number after minus sign in JSON at position 1 (line 1 column 2)",
+            "SyntaxError: Unterminated fractional number in JSON at position 2 (line 1 column 3)",
+            "SyntaxError: Exponent part is missing a number in JSON at position 2 (line 1 column 3)",
+            "SyntaxError: Expected ',' or '}' after property value in JSON at position 7 (line 1 column 8)",
+            "SyntaxError: Unexpected non-whitespace character after JSON at position 2 (line 1 column 3)",
+            "SyntaxError: Unexpected token 'x', ...\"5,6,7,8,9,x,1,2,3,4,\"... is not valid JSON",
+            "SyntaxError: Unexpected end of JSON input",
+            "SyntaxError: Bad escaped character in JSON at position 2 (line 1 column 3)",
+            "SyntaxError: Bad Unicode escape in JSON at position 5 (line 1 column 6)",
+            "SyntaxError: Unexpected token '<', \"<!doctype \"... is not valid JSON",
+            "SyntaxError: Unexpected token '}', \"",
+            "",
+            "  }\" is not valid JSON",
+            "SyntaxError: Expected property name or '}' in JSON at position 1 (line 1 column 2)",
+            "SyntaxError: Unexpected end of JSON input",
+            "SyntaxError: Expected ',' or ']' after array element in JSON at position 2 (line 1 column 3)",
+            "SyntaxError: Unexpected end of JSON input",
+            "SyntaxError: Unexpected end of JSON input",
+            "SyntaxError: Unexpected non-whitespace character after JSON at position 6 (line 1 column 7)",
+        ],
+    );
+}
+
+#[test]
+fn regular_expressions_find_and_replace() {
+    check(
+        r#"
+            print(/a(b)?(?<n>c)/g.exec('xacb').index, 'aBcabc'.replace(/b(c)/gi, '[$1$&$`]'), /x/.test('axb'), String(/a\/b/gim), new RegExp('/').source, RegExp('').source);
+            var m = /(?<y>\d{4})-(?<m>\d\d)/.exec('on 2024-05 '); print(m.join('|'), m.index, m.input, m.groups.y, m.groups.m, m.length, Object.keys(m).join());
+            print('2024-05'.replace(/(?<y>\d+)-(?<m>\d+)/, '$<m>/$<y>$<zz>$3$$'), 'aaa'.replace(/a/g, (x, i, s) => i + s.length), 'a,b;c'.split(/[,;]/).join('|'), 'abc'.split(/(b)/).join('|'), 'abc'.split(/(?:)/).length, 'test'.split(/(?:)/, 2).join());
+            print([...'a1b22'.matchAll(/\d+/g)].map(m => m[0] + '@' + m.index).join(), 'a1b22'.match(/\d+/g).join(), 'abc'.match(/z/g), 'abc'.search(/c/), 'x'.match(/(y)?/)[1]);
+            var r = /a/y; print(r.test('ba'), r.lastIndex, (r.lastIndex = 1, r.test('ba')), r.lastIndex); try { new RegExp('(') } catch (e) { print(e) } try { new RegExp('a', 'gg') } catch (e) { print(e) }
+            print(RegExp.$1, /(\w)(\w)/.test('qz') && RegExp.$2 + RegExp.lastMatch + RegExp['$`'], RegExp.escape('a.b-c'), /a/d.exec('ba').indices[0].join(), /\u{1F600}/u.test('\u{1F600}'), '\u{1F600}'.match(/./gu).length, RegExp.input = 5, RegExp.$_);
+            class R extends RegExp { exec(s) { var r = super.exec(s); if (r) r[0] = 'Z'; return r } } print('aa'.replace(new R('a', ''), '<$&>'), typeof new R("b", "")[Symbol.match]("ab"));
+            print(/a/.flags, /a/gimsuyd.flags, RegExp.prototype.source, RegExp.prototype.global, RegExp.prototype.toString());
+            print('x'.match('x').index, 'a.b'.search('.'), /[/]\n/.source, new RegExp('\n').source, RegExp(/a/g).flags, new RegExp(/a/g, 'i').flags, 'aXbX'.replaceAll(/x/gi, '-'), 'abcba'.replace(/(?<named>b)/g, '($<named)'));
+            "#,
+        &[
+            "1 a[cBca]a[cbcaBca] true /a\\/b/gim \\/ (?:)",
+            "2024-05|2024|05 3 on 2024-05  2024 05 3 0,1,2,index,input,groups",
+            "05/2024$3$ 345 a|b|c a|b|c 3 t,e",
+            "1@1,22@3 1,22 null 2 undefined",
+            "false 0 true 2",
+            "SyntaxError: Invalid regular expression: /(/: Unterminated group",
+            "SyntaxError: Invalid flags supplied to RegExp constructor 'gg'",
+            " zqz \\x61\\.b\\x2dc 1,2 true 1 5 5",
+            "<Z>a object",
+            " dgimsuy (?:) undefined /(?:)/",
+            "0 0 [/]\\n \\n g i a-b- a($<named)c($<named)a",
         ],
     );
 }

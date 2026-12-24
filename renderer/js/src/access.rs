@@ -836,13 +836,6 @@ impl Interpreter<'_> {
     }
 }
 
-impl Interpreter<'_> {
-    /// ECMAScript §22.2.4.1 RegExp ( pattern, flags ) of a literal.
-    pub fn regexp_literal(&mut self, _: &mut Mem, _: u32, _: u32) -> Slow<Value> {
-        gap("a regular expression: the RegExp object on the store's patterns")
-    }
-}
-
 /// What a question came to: an answer, or something to be done first.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Decided {

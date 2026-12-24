@@ -82,6 +82,8 @@ record! {
         /// have run.
         pub jobs: Ref<crate::object::Row>,
         pub jobs_run: u64,
+        /// Milliseconds since 1970 in UTC: what the path's clock shows.
+        pub time: f64,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
     }

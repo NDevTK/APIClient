@@ -19,6 +19,7 @@ pub const NATIVES: &[Native] = &[
         let given = crate::machine::operands([call.argument(0), example]);
         Err(Stop::Run(Machine::ReadSource, given))
     }),
+    now(Global, "absent", 0, crate::realm::absent).role(Role::Abstract(None)),
     // HTML §8.4.3 document.write(), and what the program of an attack calls to say that it runs.
     now(Global, "write", 1, |call| host(call, Name::WRITE)),
     now(Global, "fired", 1, |call| host(call, Name::FIRED)),
@@ -43,6 +44,7 @@ pub const CONSTANTS: &[ConstantOf] = &[
         HIDDEN,
     ),
     (Global, "Math", Constant::Object(Intrinsic::Math), HIDDEN),
+    (Global, "JSON", Constant::Object(Intrinsic::Json), HIDDEN),
 ];
 
 /// Has the host do what its function of this name does with the argument.

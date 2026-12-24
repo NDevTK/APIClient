@@ -238,6 +238,46 @@ pub fn of_latin1(mem: &mut Mem, bytes: &[u8]) -> Value {
     handle(r)
 }
 
+/// A text that a machine writes a piece at a time. It is a value once it ends.
+impl Flat {
+    pub fn begin(mem: &mut Mem) -> Ref<Flat> {
+        mem.make::<Flat>(0).0
+    }
+
+    pub fn write(mem: &mut Mem, r: Ref<Flat>, units: &[u16]) {
+        let flat = mem.get(r);
+        let (mut latin1, mut wide) = (flat.latin1, flat.units);
+        let is_wide = flat.wide != 0;
+        if !is_wide && units.iter().all(|unit| *unit <= 0xFF) {
+            latin1 = latin1.extend(mem, units.iter().map(|unit| *unit as u8));
+        } else {
+            if !is_wide {
+                let narrow = latin1;
+                for i in 0..narrow.len() {
+                    let unit = narrow.get(mem, i).expect("inside the list");
+                    wide = wide.push(mem, unit.into());
+                }
+                latin1 = List::default();
+            }
+            wide = wide.extend(mem, units.iter().copied());
+        }
+        let len = latin1.len() + wide.len();
+        let flat = mem.edit(r);
+        (flat.wide, flat.len) = (u16::from(!wide.is_empty()), len);
+        (flat.latin1, flat.units) = (latin1, wide);
+    }
+
+    pub fn end(mem: &mut Mem, r: Ref<Flat>) -> Value {
+        let len = mem.get(r).len as usize;
+        if len > PIECE {
+            return handle(r);
+        }
+        let view = View::Flat(r, 0);
+        let units: Vec<u16> = (0..len as u32).map(|i| view.unit(mem, i)).collect();
+        short(mem, &units)
+    }
+}
+
 /// A new text of what the engine itself writes.
 pub fn of_str(mem: &mut Mem, text: &str) -> Value {
     if text.is_ascii() {

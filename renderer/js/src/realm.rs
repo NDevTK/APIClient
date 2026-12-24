@@ -23,6 +23,10 @@ record! {
         pub text_prototype: Ref<Object>,
         /// By the number of the `Intrinsic`.
         intrinsics: List,
+        /// What the last match of one of its regular expressions found, for the properties of the RegExp constructor.
+        pub last_match: Ref<crate::object::Row>,
+        /// Its `input`: the text of that match, or what a page wrote there.
+        pub last_input: Value,
         /// ECMAScript §13.2.8.4 GetTemplateObject ( templateLiteral ): the object of each site, by its node's place.
         pub templates: Ref<crate::map::Map>,
     }
@@ -37,6 +41,7 @@ macro_rules! intrinsics {
         /// Each with its class and its prototype, which stands before it or is itself for none.
         const INTRINSICS: &[(Intrinsic, Class, Intrinsic)] =
             &[$((Intrinsic::$name, Class::$class, Intrinsic::$above),)*];
+        const NOT_BUILT: &[&str] = &[$(concat!("the intrinsic ", stringify!($name)),)*];
     };
 }
 intrinsics! {
@@ -172,6 +177,12 @@ impl Realm {
     }
 }
 
+/// Stands for an intrinsic that no table has: a path that calls it goes on no further, for the reason of its name.
+pub fn absent(call: &mut builtins::Call<'_, '_>) -> Result<Value, builtins::Stop> {
+    let i = call.with.as_int().expect("the intrinsic's number");
+    Err(builtins::Stop::Gap(NOT_BUILT[i as usize]))
+}
+
 /// The key a table writes: `@@iterator` for the symbol, or a text.
 pub fn key_of(store: &renderer_content::store::Store, text: &str) -> Name {
     match text.strip_prefix("@@") {
@@ -262,6 +273,12 @@ impl Interpreter<'_> {
         for (number, native) in builtins::all().enumerate() {
             self.install(mem, list, number as u32, native);
         }
+        for i in 0..INTRINSICS.len() as u32 {
+            if list.get(mem, i).is_none_or(|v| v == Value::HOLE) {
+                let absent = self.loose(mem, "absent", Value::int(i as i32));
+                list.set(mem, i, absent);
+            }
+        }
         for constant in builtins::constants() {
             let (home, name, constant, attributes) = *constant;
             let value = match constant {
@@ -351,5 +368,53 @@ impl Interpreter<'_> {
             }
         }
         debug_assert!(WRITABLE != 0 && !mem.get(r).has(flag::FIXED));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INTRINSICS, NOT_BUILT};
+    use crate::interpret::Interpreter;
+    use crate::object::{ObjectValue, function};
+    use crate::store::Store;
+    use renderer_heap::{Value, World};
+
+    /// The intrinsics that no table has yet: the diff that builds one takes it out of this list.
+    #[test]
+    fn what_is_absent_is_said() {
+        let store = Store::new();
+        let mut world = World::new(&crate::heap(1 << 32));
+        let mut interpreter = Interpreter::new(&store);
+        interpreter.path(&mut world.mem);
+        let absent = Value::int(crate::builtins::number_of("absent") as i32);
+        let mem = &world.mem;
+        let list = mem.get(interpreter.realm).intrinsics;
+        let is_absent = |i: &u32| {
+            let r = list.get(mem, *i).and_then(ObjectValue::as_object);
+            let r = r.expect("every intrinsic is an object");
+            INTRINSICS[*i as usize].1 == crate::object::Class::Native
+                && mem.get(r).own_cell(function::CODE) == absent
+        };
+        let absent = (0..INTRINSICS.len() as u32).filter(is_absent);
+        let absent: Vec<&str> = absent.map(|i| &NOT_BUILT[i as usize][14..]).collect();
+        let expected = [
+            "IteratorConstructor",
+            "BufferConstructor",
+            "TypedArrayConstructor",
+            "Int8ArrayConstructor",
+            "Uint8ArrayConstructor",
+            "Uint8ClampedArrayConstructor",
+            "Int16ArrayConstructor",
+            "Uint16ArrayConstructor",
+            "Int32ArrayConstructor",
+            "Uint32ArrayConstructor",
+            "BigInt64ArrayConstructor",
+            "BigUint64ArrayConstructor",
+            "Float16ArrayConstructor",
+            "Float32ArrayConstructor",
+            "Float64ArrayConstructor",
+            "DataViewConstructor",
+        ];
+        assert_eq!(absent, expected);
     }
 }

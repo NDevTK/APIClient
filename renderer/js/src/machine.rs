@@ -111,6 +111,8 @@ pub enum Next {
         text: Arc<Text>,
         entry: Entry,
     },
+    /// Rests, so that the driver can make the program of this pattern of the store.
+    Pattern(u32),
     /// What is not built, by its name: the path goes on no further.
     Gap(&'static str),
 }
@@ -252,6 +254,20 @@ machines! {
     CallOnFlat = call_on_flat, 0;
     /// `reads::decode` of the text in the first cell.
     Decode = reads::decode, 0;
+    /// Reads a JSON text: ECMAScript §25.5.1.
+    ReadJson = builtins::json::read, 1;
+    /// ECMAScript §25.5.1.1 InternalizeJSONProperty ( holder, name, reviver ).
+    Revive = builtins::json::revive, 4;
+    /// Finds a pattern of the store in a text.
+    Find = builtins::regexp::find, 1;
+    /// ECMAScript §22.2.7.2 RegExpBuiltinExec ( R, S ), without the array.
+    BuiltinExec = builtins::regexp::builtin_exec, 2;
+    /// ECMAScript §22.2.7.1 RegExpExec ( R, S ), without the array where it is the engine's own.
+    RegexpExec = builtins::regexp::exec, 1;
+    /// ECMAScript §22.2.6.16 RegExp.prototype.test ( S ).
+    RegexpTest = builtins::regexp::test, 1;
+    /// ECMAScript §22.2.3.3 RegExpInitialize ( obj, pattern, flags ).
+    RegexpInitialize = builtins::regexp::initialize, 1;
     /// Runs a text: ECMAScript §19.2.1.1 PerformEval ( x, strictCaller, direct ) of an indirect one.
     Evaluate = builtins::function_::evaluate, 1;
     /// Runs one job of the path: the first cell is its kind and the others are its own.
@@ -333,6 +349,7 @@ pub const A: usize = cell::FIRST as usize;
 pub const B: usize = A + 1;
 pub const C: usize = A + 2;
 pub const D: usize = A + 3;
+pub const E: usize = A + 4;
 pub const OWN: usize = A + OPERANDS;
 
 /// What a step returns early with.
@@ -731,9 +748,10 @@ fn lay_flat(step: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// Lays flat what is in pieces.
+/// Lays flat a text that is in pieces; none for anything else.
 pub fn flatten(step: &mut Step<'_, '_>, operand: usize) -> Option<Next> {
-    let pieces = text::in_pieces(step.interpreter.store, step.mem, step.frame[operand])?;
+    let v = Some(step.frame[operand]).filter(|v| text::is_text(*v))?;
+    let pieces = text::in_pieces(step.interpreter.store, step.mem, v)?;
     Some(Next::Call(Machine::LayFlat, operands([pieces])))
 }
 

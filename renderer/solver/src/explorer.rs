@@ -379,6 +379,9 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
+                Rest::Script(Script::Pattern(id)) => {
+                    renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
+                }
                 Rest::Script(Script::Read { text, entry }) => {
                     let quantum = u32::MAX >> 1;
                     let world = &mut self.world;
@@ -451,6 +454,9 @@ impl<'s> Explorer<'s> {
                         gap = Some(what);
                         break Pages::thrown(&self.world);
                     }
+                }
+                Rest::Script(Script::Pattern(id)) => {
+                    renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
                 }
                 Rest::Script(Script::Read { text, entry }) => {
                     let quantum = u32::MAX >> 1;
