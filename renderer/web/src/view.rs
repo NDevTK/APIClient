@@ -528,6 +528,25 @@ pub const WINDOW: &[Built] = &[
     steps("scrollBy", 0, scroll_window::<true>),
 ];
 
+/// A side of what the window shows, without its scroll bars.
+fn seen_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let side = need!(asked(s, document, |view| view.window().size[AXIS].pixels()));
+    let whole = f64::from(crate::ambient::VIEW[AXIS]);
+    Next::Return(Value::number(side.unwrap_or(whole)))
+}
+
+/// §11 VisualViewport of a page that nobody has pinched: it is where the window is.
+pub const VIEWPORT: &[Built] = &[
+    does("offsetLeft", |_| Ok(Value::int(0))),
+    does("offsetTop", |_| Ok(Value::int(0))),
+    steps("pageLeft", 0, of_window::<0>),
+    steps("pageTop", 0, of_window::<1>),
+    steps("width", 0, seen_side::<0>),
+    steps("height", 0, seen_side::<1>),
+    does("scale", |_| Ok(Value::int(1))),
+];
+
 pub const DOCUMENT: &[Built] = &[does("scrollingElement", |call| {
     let document = call.this_node();
     let is_quirky = call.mem.get(document).has(renderer_dom::flag::QUIRKS);
@@ -543,6 +562,30 @@ pub fn image_at<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
         let first = view.resting_rects(r).first().copied();
         LayoutUnit::of(first.unwrap_or_default()[AXIS] as f32).floor()
     })
+}
+
+/// The corner of an element's padding box in the window, or of the box around the line that an element without one is in.
+///
+/// Residual: not covered are a line beside blocks, which Chrome 159 counts from the anonymous box around it, and the border of an element in a
+/// line. The diff that names anonymous boxes builds both. Absence shows as: an `offsetX` in a line that is greater than Chrome's by what is
+/// between the two boxes.
+pub fn padding_corner(s: &mut Step<'_, '_>, r: Ref<Node>) -> Early<Option<[f64; 2]>> {
+    let found = asked(s, r, |view| {
+        let mem = view.mem();
+        if !view.is_shown(r) {
+            return None;
+        }
+        if let Some(own) = view.own(r) {
+            let (at, border) = (view.rect(r), corner(own.style));
+            return Some([0, 1].map(|axis| at[axis] + border[axis].pixels()));
+        }
+        let above = |r: &Ref<Node>| mem.get(*r).parent().some();
+        let mut around = std::iter::successors(above(&r), above);
+        let around = around.find(|r| view.own(*r).is_some())?;
+        let at = view.rect(around);
+        Some([at[0], at[1]])
+    })?;
+    Ok(found.flatten())
 }
 
 /// How wide or high what an image shows is on the page, if it has a box.

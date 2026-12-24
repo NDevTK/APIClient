@@ -1,0 +1,534 @@
+//! What a page asks of the browser it is in and of the machine: HTML §7.2.2.5 Accessing browser interface elements and §8.9.1 Simple dialogs,
+//! User-Agent Client Hints §4, Device Memory, Network Information, Battery Status, Screen Orientation, Permissions, Storage §8, CSSOM View
+//! §11 VisualViewport, and Navigation Timing's PerformanceNavigation.
+//!
+//! What no part of this browser measures is what a machine at rest says: power at the wall, a fast connection, no permission given.
+//!
+//! Residual. Not covered: a dialog that a person answers, and a permission that a person gives. The next diff builds: the message for
+//! each, which the page waits for. Absence shows as: confirm() that is false whatever a page asks.
+
+use crate::given::{Given, GivenText};
+use crate::member::{Built, attribute, does, next_type_error, steps, web};
+use crate::{ambient, exception, platform, window};
+use renderer_dom::node;
+use renderer_dom::{Kind, QName, Tree};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, Next, OWN, Step, operands};
+use renderer_js::object::{Class, ObjectValue, Row};
+use renderer_js::property::Key;
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::PLAIN;
+use renderer_js::text;
+
+fn word(call: &Call<'_, '_>, word: &str) -> Value {
+    Value::name(call.interpreter.store.name(word).0)
+}
+
+/// A promise that is kept with the value already.
+fn kept(call: &mut Call<'_, '_>, value: Value) -> Result<Value, Stop> {
+    let promise = call.interpreter.new_promise(call.mem);
+    let given = operands([promise, value, Value::FALSE, promise]);
+    Err(Stop::Run(web(call.interpreter.store).settled, given))
+}
+
+/// A new object of script with these properties.
+fn object(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    all: impl IntoIterator<Item = (&'static str, Value)>,
+) -> Value {
+    let above = interpreter.intrinsic(mem, Intrinsic::ObjectPrototype);
+    let r = interpreter.object_of(mem, Class::Ordinary, above, &[]);
+    for (name, value) in all {
+        let key = Key::Name(interpreter.store.name(name));
+        interpreter.define_own(mem, r, key, value, PLAIN);
+    }
+    Value::object(r)
+}
+
+/// HTML §7.2.2.5: each of the bars, which a window that a person opened has.
+pub const BAR: &[Built] = &[does("visible", |_| Ok(Value::TRUE))];
+
+macro_rules! bars {
+    ($($name:literal,)*) => { &[$(does($name, |call| platform::same(call, $name, Home::BarProp)),)*] };
+}
+
+pub const BARS: &[Built] = bars![
+    "locationbar",
+    "menubar",
+    "personalbar",
+    "scrollbars",
+    "statusbar",
+    "toolbar",
+];
+
+pub const WINDOW: &[Built] = &[
+    // §7.2.2.2: no page opened this one, as far as the visit says.
+    attribute(
+        "opener",
+        |_| Ok(Value::NULL),
+        |call| {
+            let (this, given) = (call.this_node(), call.given(0));
+            if given != Value::NULL {
+                let key = Key::Name(call.interpreter.store.name("opener"));
+                call.interpreter
+                    .define_own(call.mem, this, key, given, PLAIN);
+            }
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    // §7.2.2.2 "document-tree child navigables": one for each of these elements, though it has no window of its own yet.
+    does("length", |call| {
+        let document = window::document(call.interpreter, call.mem);
+        let store = call.interpreter.store;
+        let names = ["iframe", "frame"].map(|name| QName::html(store.name(name)));
+        let below = std::iter::successors(Some(document), |at| {
+            node::after(call.mem, document, *at).map(|found| found.0)
+        });
+        let is_one = |r: &Ref<node::Node>| {
+            call.mem.get(*r).is_a(Kind::Element) && names.contains(&call.mem.get(*r).name())
+        };
+        Ok(Value::int(below.filter(is_one).count() as i32))
+    }),
+    does("closed", |_| Ok(Value::FALSE)),
+    does("frameElement", |_| Ok(Value::NULL)),
+    attribute(
+        "status",
+        |call| {
+            let (this, name) = (call.this_node(), platform::own_name(call.store(), "status"));
+            let kept = call.interpreter.own_name(call.mem, this, name);
+            Ok(kept.map_or_else(|| word(call, ""), |kept| kept.value))
+        },
+        |call| {
+            let (this, given) = (call.this_node(), call.given(0));
+            let name = platform::own_name(call.store(), "status");
+            if call.interpreter.own_name(call.mem, this, name).is_some() {
+                call.interpreter.delete(call.mem, this, Key::Name(name));
+            }
+            platform::keep(call.interpreter, call.mem, this, name, given);
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    does("origin", |call| {
+        Ok(window::origin(call.interpreter, call.mem))
+    }),
+    does("isSecureContext", |call| {
+        Ok(Value::boolean(window::is_secure(
+            call.interpreter,
+            call.mem,
+        )))
+    }),
+    does("originAgentCluster", |_| Ok(Value::TRUE)),
+    does("crossOriginIsolated", |_| Ok(Value::FALSE)),
+    does("offscreenBuffering", |_| Ok(Value::TRUE)),
+    does("external", |call| {
+        platform::same(call, "external", Home::External)
+    }),
+    does("visualViewport", |call| {
+        platform::same(call, "visualViewport", Home::VisualViewport)
+    }),
+    // §8.9.1: what they are where nobody is asked.
+    does("alert", |_| Ok(Value::UNDEFINED)),
+    does("confirm", |_| Ok(Value::FALSE)),
+    does("prompt", |_| Ok(Value::NULL)),
+];
+
+pub const EXTERNAL: &[Built] = &[
+    does("AddSearchProvider", |_| Ok(Value::UNDEFINED)),
+    does("IsSearchProviderInstalled", |_| Ok(Value::UNDEFINED)),
+];
+
+pub const DOCUMENT: &[Built] = &[
+    does("prerendering", |_| Ok(Value::FALSE)),
+    does("wasDiscarded", |_| Ok(Value::FALSE)),
+    does("webkitHidden", ambient::hidden),
+    does("webkitVisibilityState", ambient::visibility),
+    // HTML §7.1.1.2: a page of Chrome 159 is in an agent cluster by its origin, where a domain that may be set changes nothing.
+    attribute(
+        "domain",
+        |call| {
+            Ok(window::visited_value(
+                call.interpreter,
+                call.mem,
+                "location.hostname",
+            ))
+        },
+        |call| {
+            let host = window::visited(call.interpreter, call.mem, "location.hostname");
+            let given = call.text_of(0).expect("a DOMString").to_string();
+            let is_part = host
+                .strip_suffix(&given)
+                .is_some_and(|rest| rest.is_empty() || !given.is_empty() && rest.ends_with('.'));
+            if given.is_empty() {
+                let why = "'' is an empty domain.";
+                return Err(exception::throw(call, "SecurityError", why));
+            }
+            if !is_part {
+                let why = format!("'{given}' is not a suffix of '{host}'.");
+                return Err(exception::throw(call, "SecurityError", &why));
+            }
+            Ok(Value::UNDEFINED)
+        },
+    ),
+];
+
+pub const NAVIGATOR: &[Built] = &[
+    does("userAgentData", |call| {
+        platform::same(call, "userAgentData", Home::NavigatorUAData)
+    }),
+    does("deviceMemory", |_| Ok(Value::int(8))),
+    does("doNotTrack", |_| Ok(Value::NULL)),
+    does("globalPrivacyControl", |_| Ok(Value::FALSE)),
+    does("connection", |call| {
+        platform::same(call, "connection", Home::NetworkInformation)
+    }),
+    does("permissions", |call| {
+        platform::same(call, "permissions", Home::Permissions)
+    }),
+    does("userActivation", |call| {
+        platform::same(call, "userActivation", Home::UserActivation)
+    }),
+    does("storage", |call| {
+        platform::same(call, "storage", Home::StorageManager)
+    }),
+    does("getBattery", |call| {
+        let this = call.this_node();
+        let name = platform::own_name(call.store(), "battery");
+        if let Some(kept) = call.interpreter.own_name(call.mem, this, name) {
+            return Ok(kept.value);
+        }
+        let made = platform::make(
+            call.interpreter,
+            call.mem,
+            Home::BatteryManager,
+            Value::HOLE,
+        );
+        let promise = call.interpreter.new_promise(call.mem);
+        platform::keep(call.interpreter, call.mem, this, name, promise);
+        let given = operands([promise, Value::object(made), Value::FALSE, promise]);
+        Err(Stop::Run(web(call.interpreter.store).settled, given))
+    }),
+];
+
+pub const BATTERY: &[Built] = &[
+    does("charging", |_| Ok(Value::TRUE)),
+    does("chargingTime", |_| Ok(Value::int(0))),
+    does("dischargingTime", |_| Ok(Value::number(f64::INFINITY))),
+    does("level", |_| Ok(Value::int(1))),
+];
+
+pub const CONNECTION: &[Built] = &[
+    does("effectiveType", |call| Ok(word(call, "4g"))),
+    does("rtt", |_| Ok(Value::int(50))),
+    does("downlink", |_| Ok(Value::int(10))),
+    does("saveData", |_| Ok(Value::FALSE)),
+];
+
+/// HTML §6.4.1 "sticky activation" and "transient activation": nobody has done anything with the page yet.
+pub const ACTIVATION: &[Built] = &[
+    does("hasBeenActive", |_| Ok(Value::FALSE)),
+    does("isActive", |_| Ok(Value::FALSE)),
+];
+
+pub const STORAGE: &[Built] = &[
+    does("persisted", |call| kept(call, Value::FALSE)),
+    does("persist", |call| kept(call, Value::FALSE)),
+    does("estimate", |call| {
+        let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+        let details = object(interpreter, mem, []);
+        let quota = Value::number(10_737_418_240.0);
+        let all = [
+            ("quota", quota),
+            ("usage", Value::int(0)),
+            ("usageDetails", details),
+        ];
+        let all = object(interpreter, mem, all);
+        kept(call, all)
+    }),
+];
+
+pub const SCREEN: &[Built] = &[
+    does("availLeft", |_| Ok(Value::int(0))),
+    does("availTop", |_| Ok(Value::int(0))),
+    does("isExtended", |_| Ok(Value::FALSE)),
+    does("orientation", |call| {
+        platform::same(call, "orientation", Home::ScreenOrientation)
+    }),
+];
+
+pub const ORIENTATION: &[Built] = &[
+    does("type", |call| Ok(word(call, "landscape-primary"))),
+    does("angle", |_| Ok(Value::int(0))),
+    does("lock", |call| {
+        let why = "screen.orientation.lock() is not available on this device.";
+        let error = exception::object(call.interpreter, call.mem, "NotSupportedError", why);
+        Err(Stop::Throw(Value::object(error)))
+    }),
+    does("unlock", |_| Ok(Value::UNDEFINED)),
+];
+
+pub const PERFORMANCE: &[Built] = &[
+    does("memory", |call| {
+        platform::same(call, "memory", Home::MemoryInfo)
+    }),
+    does("navigation", |call| {
+        platform::same(call, "navigation", Home::PerformanceNavigation)
+    }),
+];
+
+/// The numbers are those of Chrome 159 for an empty page on a machine of 64 bits: what a page holds here is no measure a path may read.
+pub const MEMORY: &[Built] = &[
+    does("jsHeapSizeLimit", |_| Ok(Value::number(4_395_630_592.0))),
+    does("totalJSHeapSize", |_| Ok(Value::int(1_841_418))),
+    does("usedJSHeapSize", |_| Ok(Value::int(827_782))),
+];
+
+pub const NAVIGATION: &[Built] = &[
+    does("type", |_| Ok(Value::int(0))),
+    does("redirectCount", |_| Ok(Value::int(0))),
+    does("toJSON", |call| {
+        let all = [("type", Value::int(0)), ("redirectCount", Value::int(0))];
+        Ok(object(call.interpreter, call.mem, all))
+    }),
+];
+
+/// What a page may do without a person having said so: the names of Permissions §9 that Chrome 159 knows on a machine without a person at it,
+/// the name that its PermissionStatus gives, and the state.
+const PERMISSIONS: [(&str, &str, &str); 32] = [
+    ("accelerometer", "sensors", "granted"),
+    ("background-fetch", "background_fetch", "granted"),
+    ("background-sync", "background_sync", "granted"),
+    ("camera", "video_capture", "prompt"),
+    (
+        "captured-surface-control",
+        "captured-surface-control",
+        "prompt",
+    ),
+    ("clipboard-read", "clipboard_read", "prompt"),
+    ("clipboard-write", "clipboard_write", "granted"),
+    ("display-capture", "display_capture", "prompt"),
+    ("geolocation", "geolocation", "prompt"),
+    ("gyroscope", "sensors", "granted"),
+    ("idle-detection", "idle_detection", "prompt"),
+    ("keyboard-lock", "keyboard-lock", "granted"),
+    ("local-fonts", "local_fonts", "prompt"),
+    ("local-network", "local-network", "prompt"),
+    ("local-network-access", "local-network-access", "prompt"),
+    ("loopback-network", "loopback-network", "prompt"),
+    ("magnetometer", "sensors", "granted"),
+    ("microphone", "audio_capture", "prompt"),
+    ("midi", "midi", "prompt"),
+    ("notifications", "notifications", "prompt"),
+    ("payment-handler", "payment_handler", "granted"),
+    (
+        "periodic-background-sync",
+        "periodic_background_sync",
+        "denied",
+    ),
+    ("persistent-storage", "durable_storage", "prompt"),
+    ("pointer-lock", "pointer-lock", "granted"),
+    ("push", "notifications", "prompt"),
+    ("screen-wake-lock", "screen_wake_lock", "granted"),
+    ("storage-access", "storage-access", "granted"),
+    ("web-app-installation", "web-app-installation", "prompt"),
+    ("window-management", "window-management", "prompt"),
+    // Those that Chrome 159 knows and does not have: why stands in the last place.
+    (
+        "ambient-light-sensor",
+        "",
+        "GenericSensorExtraClasses flag is not enabled.",
+    ),
+    ("nfc", "", "Web NFC is not enabled."),
+    (
+        "speaker-selection",
+        "",
+        "The Speaker Selection API is not enabled.",
+    ),
+];
+
+pub const PERMISSION_LIST: &[Built] = &[steps("query", 2, query)];
+
+/// Permissions §6.2.1 query ( permissionDesc ).
+fn query(s: &mut Step<'_, '_>) -> Next {
+    const NAME: usize = OWN;
+    const ONLY: usize = OWN + 1;
+    const READ: i32 = 1;
+    const CONVERTED: i32 = 2;
+    const ALONE: i32 = 3;
+    let store = s.interpreter.store;
+    let given = s.given(0);
+    let member = |name: &str| Key::Name(store.name(name));
+    match s.stage() {
+        0 => return s.get(given, member("name"), NAME, READ),
+        READ => {
+            if s.at(NAME) == Value::UNDEFINED {
+                let why = "Failed to read the 'name' property from 'PermissionDescriptor': Required member is undefined.";
+                return next_type_error(s, why);
+            }
+            let context = Value::int(web(store).context_of(store, s.mem, s.object(A)));
+            let to = Value::int(renderer_idl::TEXT.into());
+            let given = [s.at(NAME), to, context];
+            return s.run(web(store).convert, given, NAME, CONVERTED);
+        }
+        _ => {}
+    }
+    let name = text::whole(store, s.mem, s.at(NAME)).to_string();
+    let Some((_, called, state)) = PERMISSIONS.iter().find(|of| of.0 == name) else {
+        let why = format!(
+            "Failed to read the 'name' property from 'PermissionDescriptor': The provided value '{name}' is not a valid enum value of type PermissionName."
+        );
+        return next_type_error(s, &why);
+    };
+    if called.is_empty() {
+        return next_type_error(s, state);
+    }
+    if name == "push" {
+        if s.stage() == CONVERTED {
+            return s.get(given, member("userVisibleOnly"), ONLY, ALONE);
+        }
+        if !renderer_js::operate::truthy(store, s.mem, s.at(ONLY)) {
+            let why = "Push Permission without userVisibleOnly:true isn't supported yet.";
+            return exception::next(s, "NotSupportedError", why);
+        }
+    }
+    let state = [*called, *state].map(|word| Value::name(store.name(word).0));
+    let state = List::default().extend(s.mem, state);
+    let state = Row::value(Row::of(s.mem, state));
+    let made = platform::make(s.interpreter, s.mem, Home::PermissionStatus, state);
+    let promise = s.interpreter.new_promise(s.mem);
+    let given = [promise, Value::object(made), Value::FALSE, promise];
+    s.run_last(web(store).settled, given)
+}
+
+fn part_of_state(call: &Call<'_, '_>, i: u32) -> Result<Value, Stop> {
+    let cells = call
+        .mem
+        .get(Row::at(platform::state(call.mem, call.this_node())))
+        .cells;
+    Ok(cells.get(call.mem, i).expect("a name and a state"))
+}
+
+pub const PERMISSION: &[Built] = &[
+    does("name", |call| part_of_state(call, 0)),
+    does("state", |call| part_of_state(call, 1)),
+];
+
+/// The cells of `Window::hints`, behind which the brands are: name, version and full version of each.
+mod hint {
+    pub const PLATFORM: u32 = 0;
+    pub const PLATFORM_VERSION: u32 = 1;
+    pub const ARCHITECTURE: u32 = 2;
+    pub const BITNESS: u32 = 3;
+    pub const MODEL: u32 = 4;
+    pub const FORM_FACTORS: u32 = 5;
+    pub const FULL_VERSION: u32 = 6;
+    pub const MOBILE: u32 = 7;
+    pub const WOW64: u32 = 8;
+    pub const BRANDS: u32 = 9;
+}
+
+/// What a window keeps of the visit's hints.
+pub fn hints(interpreter: &Interpreter<'_>, mem: &mut Mem, of: &crate::visit::Hints<'_>) -> Value {
+    let name = |text: &str| Value::name(interpreter.store.name(text).0);
+    let mut all = vec![
+        name(of.platform),
+        name(of.platform_version),
+        name(of.architecture),
+        name(of.bitness),
+        name(of.model),
+        name(of.form_factors),
+        name(of.full_version),
+        Value::boolean(of.mobile),
+        Value::boolean(of.wow64),
+    ];
+    all.extend(of.brands.iter().flatten().map(|text| name(text)));
+    let all = List::default().extend(mem, all);
+    Row::value(Row::of(mem, all))
+}
+
+fn hint(call: &Call<'_, '_>, i: u32) -> Value {
+    let window = window::window(call.interpreter, call.mem);
+    let cells = call.mem.get(Row::at(call.mem.get(window).hints)).cells;
+    cells.get(call.mem, i).expect("a hint of the visit")
+}
+
+/// The brands with their versions, or with their full versions.
+fn brands(call: &mut Call<'_, '_>, is_full: bool) -> Value {
+    let window = window::window(call.interpreter, call.mem);
+    let count = call
+        .mem
+        .get(Row::at(call.mem.get(window).hints))
+        .cells
+        .len();
+    let mut all = Vec::new();
+    for i in (hint::BRANDS..count).step_by(3) {
+        let version = hint(call, i + if is_full { 2 } else { 1 });
+        let brand = [("brand", hint(call, i)), ("version", version)];
+        all.push(object(call.interpreter, call.mem, brand));
+    }
+    let all = List::default().extend(call.mem, all);
+    call.interpreter.array(call.mem, all)
+}
+
+pub const HINTS: &[Built] = &[
+    does("brands", |call| {
+        let all = brands(call, false);
+        let r = all.as_object().expect("an array");
+        call.interpreter.restrict(call.mem, r, true);
+        Ok(all)
+    }),
+    does("mobile", |call| Ok(hint(call, hint::MOBILE))),
+    does("platform", |call| Ok(hint(call, hint::PLATFORM))),
+    does("toJSON", |call| {
+        let all = asked(call, &[]);
+        Ok(object(call.interpreter, call.mem, all))
+    }),
+    does("getHighEntropyValues", |call| {
+        let names = call.mem.get(Row::at(call.given(0))).cells;
+        let names = (0..names.len()).filter_map(|i| names.get(call.mem, i));
+        let text = |v| text::whole(call.interpreter.store, call.mem, v).to_string();
+        let names: Vec<String> = names.map(text).collect();
+        let all = asked(call, &names);
+        let all = object(call.interpreter, call.mem, all);
+        kept(call, all)
+    }),
+];
+
+/// The hints that are there without asking, and those of these names, in the order of the dictionary UADataValues.
+fn asked(call: &mut Call<'_, '_>, names: &[String]) -> Vec<(&'static str, Value)> {
+    const ALL: [(&str, u32); 11] = [
+        ("architecture", hint::ARCHITECTURE),
+        ("bitness", hint::BITNESS),
+        ("brands", hint::BRANDS),
+        ("formFactors", hint::FORM_FACTORS),
+        ("fullVersionList", hint::BRANDS),
+        ("mobile", hint::MOBILE),
+        ("model", hint::MODEL),
+        ("platform", hint::PLATFORM),
+        ("platformVersion", hint::PLATFORM_VERSION),
+        ("uaFullVersion", hint::FULL_VERSION),
+        ("wow64", hint::WOW64),
+    ];
+    let mut all = Vec::new();
+    for (name, i) in ALL {
+        let is_free = matches!(name, "brands" | "mobile" | "platform");
+        if !is_free && !names.iter().any(|of| of == name) {
+            continue;
+        }
+        let value = match name {
+            "brands" | "fullVersionList" => brands(call, name != "brands"),
+            "formFactors" => {
+                let of = text::whole(call.interpreter.store, call.mem, hint(call, i)).to_string();
+                let of: Vec<Value> = of.split(' ').map(|of| word(call, of)).collect();
+                let of = List::default().extend(call.mem, of);
+                call.interpreter.array(call.mem, of)
+            }
+            _ => hint(call, i),
+        };
+        all.push((name, value));
+    }
+    all
+}

@@ -49,7 +49,34 @@ record! {
         /// `navigator.languages`, the most preferred first.
         pub languages: List<Str<64>, 64>,
         /// The IANA name of the machine's time zone.
-        pub time_zone: Str<64>,
+                pub time_zone: Str<64>,
+        pub hints: Hints,
+    }
+}
+
+record! {
+    /// `navigator.userAgentData`: User-Agent Client Hints §3.
+    pub struct Hints {
+        /// Each with its version and its full version.
+        pub brands: List<Brand, 16>,
+        pub full_version: Str<64>,
+        pub platform: Str<64>,
+        pub platform_version: Str<64>,
+        pub architecture: Str<64>,
+        pub bitness: Str<64>,
+        pub model: Str<64>,
+        /// With a space between two.
+        pub form_factors: Str<256>,
+        pub mobile: bool,
+        pub wow64: bool,
+    }
+}
+
+record! {
+    pub struct Brand {
+        pub name: Str<64>,
+        pub version: Str<64>,
+        pub full_version: Str<64>,
     }
 }
 
@@ -164,6 +191,18 @@ impl Opens {
                 platform: Str::new("")?,
                 languages: List::new(Vec::new())?,
                 time_zone: Str::new("UTC")?,
+                hints: Hints {
+                    brands: List::new(Vec::new())?,
+                    full_version: Str::new("")?,
+                    platform: Str::new("")?,
+                    platform_version: Str::new("")?,
+                    architecture: Str::new("")?,
+                    bitness: Str::new("")?,
+                    model: Str::new("")?,
+                    form_factors: Str::new("")?,
+                    mobile: false,
+                    wow64: false,
+                },
             },
             refresh: none(),
             seed: 0,

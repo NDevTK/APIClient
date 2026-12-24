@@ -24,7 +24,7 @@ pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Us
 use renderer_web::script::{self, Prepared};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-pub use renderer_web::visit::{Browser, Changed, Entry, Happened, How, Visit};
+pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit};
 use renderer_web::{
     body, custom_elements, document, element, exchange, history, javascript, markup, rendering,
     reopen, scan, visit, window,

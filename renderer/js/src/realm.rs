@@ -384,7 +384,10 @@ impl Interpreter<'_> {
                 }
                 let accessor = Accessor::of(mem, get, set);
                 match old.map(|old| old.place) {
-                    Some(Place::Cell(cell)) => Object::set_cell(mem, home, cell, accessor),
+                    // The global object has more properties than cells.
+                    Some(place @ (Place::Cell(_) | Place::Entry(..))) => {
+                        self.write(mem, home, place, accessor);
+                    }
                     Some(place) => unreachable!("a new object's accessor lies at {place:?}"),
                     None => {
                         // Web IDL §3.7.6 Attributes: those of an interface are enumerable.

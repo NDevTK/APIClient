@@ -22,7 +22,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OPERANDS, OWN, Step, operands};
 use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
-use renderer_js::realm::Intrinsic;
+use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 pub use renderer_layout::lines::Faces;
 
@@ -972,6 +972,32 @@ pub fn tables() -> Tables {
     tables
 }
 
+/// Web IDL §3.3.17 [SecureContext]: takes the members that a page without a secure context does not find.
+pub fn hide_secure(interpreter: &mut Interpreter<'_>, mem: &mut Mem) {
+    let store = interpreter.store;
+    let hidden = web(store)
+        .bound
+        .iter()
+        .filter(|of| of.flags & flag::SECURE != 0);
+    for of in hidden {
+        let home = match of.home {
+            Home::Window => Intrinsic::Global as builtins::Home,
+            home => prototype_home(home),
+        };
+        let r = Realm::home(mem, interpreter.realm, home);
+        interpreter.delete(mem, r, Key::Name(store.name(of.name)));
+    }
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    for home in Home::all() {
+        let members = home.interface().members;
+        let is_secure = |member: &Member| member.flags & flag::SECURE != 0;
+        if !members.is_empty() && members.iter().all(is_secure) {
+            let name = Key::Name(store.name(home.interface().name));
+            interpreter.delete(mem, global, name);
+        }
+    }
+}
+
 /// The algorithms of an interface that a page finds: one of `BUILT`, an event's or an HTML element's.
 pub fn built(home: Home) -> Option<Vec<Built>> {
     if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
@@ -1028,6 +1054,7 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     );
     let prototype = Some(prototype_home(home));
     let mut native = native.role(match of {
+        _ if interface.is_nameless => Role::Abstract(None),
         Some(_) => Role::Constructor(prototype),
         None => Role::Abstract(prototype),
     });

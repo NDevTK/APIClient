@@ -292,6 +292,16 @@ fn svg_reflects_as_in_chrome() {
 }
 
 #[test]
+fn a_page_finds_of_its_browser_what_it_does_in_chrome() {
+    check("browser");
+}
+
+#[test]
+fn events_have_the_members_of_chrome() {
+    check("events");
+}
+
+#[test]
 fn the_focus_moves_as_in_chrome() {
     check("focus");
 }

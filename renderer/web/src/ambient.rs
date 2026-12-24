@@ -134,13 +134,19 @@ fn is_hidden(call: &Call<'_, '_>) -> bool {
     call.mem.get(window).is_hidden != 0
 }
 
+pub fn hidden(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    Ok(Value::boolean(is_hidden(call)))
+}
+
+pub fn visibility(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let state = if is_hidden(call) { "hidden" } else { "visible" };
+    Ok(Value::name(call.store().name(state).0))
+}
+
 /// What a document says of the person before it: HTML §6.2 Page visibility and §6.6.6 hasFocus(), of a page that is looked at.
 pub const DOCUMENT: &[Built] = &[
-    does("hidden", |call| Ok(Value::boolean(is_hidden(call)))),
-    does("visibilityState", |call| {
-        let state = if is_hidden(call) { "hidden" } else { "visible" };
-        Ok(Value::name(call.store().name(state).0))
-    }),
+    does("hidden", hidden),
+    does("visibilityState", visibility),
     does("hasFocus", |call| {
         let page = crate::window::document(call.interpreter, call.mem);
         Ok(Value::boolean(call.this == Value::object(page)))

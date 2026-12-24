@@ -11,7 +11,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
 use crate::state::States;
-use crate::{forms, style, svg, tokens};
+use crate::{forms, plugins, style, svg, tokens};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -486,6 +486,9 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    if plugins::is_list(home) {
+        return plugins::own(interpreter, mem, r, home, key);
+    }
     if home == Home::NamedNodeMap {
         return attr::own(interpreter, mem, r, key);
     }
@@ -612,6 +615,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
         }
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
         Some(Home::NamedNodeMap) => attr::count(mem, r),
+        Some(home) if plugins::is_list(home) => plugins::count(home),
         Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
         Some(Home::FileList | Home::DOMRectList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),

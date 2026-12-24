@@ -29,17 +29,22 @@ const INTERFACES = `
   AbortController
   AbortSignal
   AbstractRange
+  AnimationEvent
   Attr
+  BarProp
+  BatteryManager
   BeforeUnloadEvent
   Blob
   ByteLengthQueuingStrategy
   CDATASection
   CharacterData
+  CloseEvent
+  CommandEvent
   Comment
   CompositionEvent
   CountQueuingStrategy
   Crypto
-    CSSStyleDeclaration
+  CSSStyleDeclaration
   CustomElementRegistry
   CustomEvent
   Document
@@ -57,6 +62,7 @@ const INTERFACES = `
   ErrorEvent
   Event
   EventTarget
+  External
   File
   FileList
   FileReader
@@ -81,14 +87,19 @@ const INTERFACES = `
   MathMLElement
   MediaQueryList
   MediaQueryListEvent
+  MemoryInfo
   MessageChannel
   MessageEvent
   MessagePort
+  MimeType
+  MimeTypeArray
   MouseEvent
   MutationObserver
   MutationRecord
   NamedNodeMap
   Navigator
+  NavigatorUAData
+  NetworkInformation
   Node
   NodeFilter
   NodeIterator
@@ -98,9 +109,14 @@ const INTERFACES = `
   PerformanceEntry
   PerformanceMark
   PerformanceMeasure
+  PerformanceNavigation
   PerformanceObserver
   PerformanceObserverEntryList
   PerformanceTiming
+  Permissions
+  PermissionStatus
+  Plugin
+  PluginArray
   PointerEvent
   PopStateEvent
   ProcessingInstruction
@@ -120,10 +136,13 @@ const INTERFACES = `
   ResizeObserverSize
   Response
   Screen
+  ScreenOrientation
+  SecurityPolicyViolationEvent
   ShadowRoot
   StaticRange
   Storage
   StorageEvent
+  StorageManager
   SubmitEvent
   SVG*
   Text
@@ -134,11 +153,14 @@ const INTERFACES = `
   ToggleEvent
   TransformStream
   TransformStreamDefaultController
+  TransitionEvent
   TreeWalker
   UIEvent
   URL
   URLSearchParams
+  UserActivation
   ValidityState
+  VisualViewport
   WheelEvent
   Window
   WritableStream
@@ -507,7 +529,7 @@ for (const home of homes) {
   const text = [...members].map(([name, member]) => typeof member === "string" ? member
     : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
   rows.push(`Interface {
-    name: ${quote(home.name)}, parent: ${home.inheritance ? `Some(Home::${home.inheritance})` : "None"}, is_callback: ${home.type === "callback interface"},
+    name: ${quote(home.name)}, parent: ${home.inheritance ? `Some(Home::${home.inheritance})` : "None"}, is_callback: ${home.type === "callback interface"}, is_nameless: ${!!attribute(home, "LegacyNoInterfaceObject")},
     constructors: ${list("", constructors)}, factory: ${made},
     constants: ${list("", constants)},
     special: Special { ${[...new Set(indexed), "..Special::NONE"].join(", ")} },

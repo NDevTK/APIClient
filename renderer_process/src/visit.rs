@@ -4,7 +4,8 @@ use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Area, Delta, Did, Header, How, Item, Opens, Target};
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
-    Aim, Area as Kind, Browser, Did as Done, Entry, Happened, How as Entered, Left, Sent, Visit,
+    Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Left, Sent,
+    Visit,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -15,6 +16,7 @@ pub struct Found<'a> {
     local: Vec<(&'a str, &'a str)>,
     session: Vec<(&'a str, &'a str)>,
     languages: Vec<&'a str>,
+    brands: Vec<[&'a str; 3]>,
 }
 
 impl<'a> Found<'a> {
@@ -32,6 +34,13 @@ impl<'a> Found<'a> {
             local: items(&of.local).collect(),
             session: items(&of.session).collect(),
             languages: of.browser.languages.iter().map(|of| &of[..]).collect(),
+            brands: of
+                .browser
+                .hints
+                .brands
+                .iter()
+                .map(|of| [&of.name[..], &of.version[..], &of.full_version[..]])
+                .collect(),
         }
     }
 
@@ -51,6 +60,18 @@ impl<'a> Found<'a> {
                 platform: &self.of.browser.platform,
                 languages: &self.languages,
                 time_zone: &self.of.browser.time_zone,
+                hints: Hints {
+                    brands: &self.brands,
+                    full_version: &self.of.browser.hints.full_version,
+                    platform: &self.of.browser.hints.platform,
+                    platform_version: &self.of.browser.hints.platform_version,
+                    architecture: &self.of.browser.hints.architecture,
+                    bitness: &self.of.browser.hints.bitness,
+                    model: &self.of.browser.hints.model,
+                    form_factors: &self.of.browser.hints.form_factors,
+                    mobile: self.of.browser.hints.mobile,
+                    wow64: self.of.browser.hints.wow64,
+                },
             },
             time: Some(self.of.time as f64),
             refresh: &self.of.refresh,

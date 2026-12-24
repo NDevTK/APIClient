@@ -48,6 +48,44 @@ pub struct Browser<'a> {
     pub languages: &'a [&'a str],
     /// The IANA name of the machine's time zone.
     pub time_zone: &'a str,
+    pub hints: Hints<'a>,
+}
+
+/// `navigator.userAgentData`: User-Agent Client Hints §3.
+#[derive(Clone, Copy, Debug)]
+pub struct Hints<'a> {
+    /// Each with its version and its full version.
+    pub brands: &'a [[&'a str; 3]],
+    pub full_version: &'a str,
+    pub platform: &'a str,
+    pub platform_version: &'a str,
+    pub architecture: &'a str,
+    pub bitness: &'a str,
+    pub model: &'a str,
+    /// With a space between two.
+    pub form_factors: &'a str,
+    pub mobile: bool,
+    pub wow64: bool,
+}
+
+impl Default for Hints<'_> {
+    fn default() -> Self {
+        Hints {
+            brands: &[
+                ["Chromium", "159", "159.0.8154.112"],
+                ["Not/A)Brand", "8", "8.0.0.0"],
+            ],
+            full_version: "159.0.8154.112",
+            platform: "Linux",
+            platform_version: "",
+            architecture: "x86",
+            bitness: "64",
+            model: "",
+            form_factors: "Desktop",
+            mobile: false,
+            wow64: false,
+        }
+    }
 }
 
 /// Chrome 159 on Linux, where who opens the page states none.
@@ -58,6 +96,7 @@ impl Default for Browser<'_> {
             platform: "Linux x86_64",
             languages: &["en-US", "en"],
             time_zone: "UTC",
+            hints: Hints::default(),
         }
     }
 }
