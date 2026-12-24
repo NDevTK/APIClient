@@ -33,6 +33,9 @@ pub fn switch_of(role: Role) -> &'static str {
         Role::Network => {
             panic!("the network role runs the network process, never an engine instance")
         }
+        Role::Renderer => {
+            panic!("the renderer role runs renderer_process, never an engine instance")
+        }
         #[cfg(target_os = "linux")]
         Role::Fonts => panic!("the fonts role runs the font process, never an engine instance"),
     }
