@@ -282,7 +282,7 @@ fn parsed(s: &mut Step<'_, '_>, v: Value) -> Value {
     if let Some(known) = unknown::known(s.mem, v) {
         return of(s, known);
     }
-    let example = unknown::example(s.mem, v);
+    let example = unknown::example(s.mem, v).filter(|v| text::is_text(*v));
     let example = example.map_or(Value::HOLE, |v| of(s, v));
     let t = unknown::derived(s.mem, &[v], example);
     unknown::always(s.mem, t, Sort::Number);

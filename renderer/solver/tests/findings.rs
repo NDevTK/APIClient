@@ -278,6 +278,31 @@ fn what_is_only_assumed_is_said() {
     }
 }
 
+/// What is made of the text of an object, or of an item that is not there, is asked of the path like any other.
+#[test]
+fn what_an_object_gives_for_a_text_is_not_assumed() {
+    let store = renderer_page::store();
+    for script in [
+        "var to = new URL(location.href); to.hash = ''; history.replaceState(null, '', to); fetch(location.pathname + '/x')",
+        "fetch(new Date(localStorage.getItem('last')) > new Date() ? 'late' : 'soon')",
+    ] {
+        let page = format!("<script>{script}</script>");
+        let visit = [
+            ("location.href", "https://a.test/p/x?q#a"),
+            ("location.pathname", "/p/x"),
+        ];
+        let mut explorer = Explorer::new(&store, &page, &Visit::of(&visit));
+        for _ in 0..100 {
+            explorer.turn(1000);
+            for ask in explorer.asks() {
+                explorer.came(ask.number, Came::Unsent);
+            }
+        }
+        assert_eq!(explorer.assumed().collect::<Vec<_>>(), [], "{script}");
+        assert!(!explorer.records.is_empty(), "{script}");
+    }
+}
+
 /// The explorer once it rests on a page with this script, of which no request is answered.
 fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) -> Explorer<'s> {
     let markup = format!("<!doctype html><body><p id=p>p</p><script>{script}</script>");
