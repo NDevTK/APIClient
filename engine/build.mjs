@@ -25,6 +25,7 @@ import { libjpegTurbo } from "./libjpeg_turbo.mjs";
 import { importDifferences, wasmImports } from "./abi_imports.mjs";
 import { libwebp } from "./libwebp.mjs";
 import { wuffs } from "./wuffs.mjs";
+import { zlib } from "./zlib.mjs";
 import { harfbuzz } from "./harfbuzz.mjs";
 import { installReachTable, pruneReachStore, writeReachTable } from "./reach_table.mjs";
 import { buildNativeHost, hostStaticLib } from "./native_host.mjs";
@@ -607,6 +608,15 @@ function jpegTree(target) {
   symlinkSync(dirname(tree.include), jpegHome(target.name));
   return tree;
 }
+/* The pinned Chromium zlib core/fonts/woff_decoder.c inflates a WOFF table with (engine/zlib.mjs), read through
+   `.work/zlib-<target>`. */
+const zlibHome = (name) => join(WORK, "zlib-" + name);
+function zlibTree(target) {
+  const tree = zlib(OBJ_STORE, target);
+  rmSync(zlibHome(target.name), { force: true });
+  symlinkSync(dirname(tree.include), zlibHome(target.name));
+  return tree;
+}
 const OBJDIR = OBJ_STORE.dir;
 console.log("[build] objects  " + OBJDIR +
             (OBJ_STORE.shared ? "  (APICLIENT_OBJ_STORE — shared; a name is a fact about an input set, so a " +
@@ -1111,6 +1121,7 @@ async function nativeProgram(kind, dev, instrument) {
   const webpNative = webpTree(ICU_NATIVE);
   const harfbuzzNative = await harfbuzzTree(ICU_NATIVE, icuNative);
   const jpegNative = jpegTree(ICU_NATIVE);
+  const zlibNative = zlibTree(ICU_NATIVE);
   const NATIVE_DIALECT = [
     ...quiet,
     "-D_GNU_SOURCE", "-DENABLE_DUMPS", '-DCONFIG_VERSION="native"',
@@ -1132,6 +1143,7 @@ async function nativeProgram(kind, dev, instrument) {
     "-isystem", join(webpHome(ICU_NATIVE.name), "include"),
     "-isystem", join(harfbuzzHome(ICU_NATIVE.name), "include"),
     "-isystem", join(jpegHome(ICU_NATIVE.name), "include"),
+    "-isystem", join(zlibHome(ICU_NATIVE.name), "include"),
   ];
   /* THE WORD THIS PROGRAM'S STAMP WILL NAME, READ OFF THE FLAG LIST THAT IS ABOUT TO COMPILE IT AND NOT OFF
      `dev`. The difference is not pedantry: `dev` decides the `-DAPICLIENT_DEV=` token in the array above, so
@@ -1327,7 +1339,7 @@ async function nativeProgram(kind, dev, instrument) {
     ...(recorder === null ? [] : [mustObj(recorder.objs, REACH_RECORDER)]),
     ...san.libs, "-o", bin,
     hostStaticLib(ROOT, OBJ_STORE, "apiclient-images-native", dev !== "release"),
-    ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative),
+    ...nativeHostLibs(icuNative, wuffsNative, harfbuzzNative, webpNative, jpegNative, zlibNative),
   ], { stdio: "inherit" });
   /* A STAGE RATHER THAN A `process.exit`, WHICH IS THE ONE THING THAT CHANGED IN MOVING THIS BODY HERE.
      An exit is a door in front of every stage behind it - this file's own recorded lesson, and the reason
@@ -1470,6 +1482,7 @@ const WUFFS_WASM = wuffsTree(ICU_WASM_TARGET);
 const WEBP_WASM = webpTree(ICU_WASM_TARGET);
 const HARFBUZZ_WASM = await harfbuzzTree(ICU_WASM_TARGET, ICU_WASM);
 const JPEG_WASM = jpegTree(ICU_WASM_TARGET);
+const ZLIB_WASM = zlibTree(ICU_WASM_TARGET);
 
 /* The exports the host calls — and the previous sentence here ("emscripten drops anything not named") is
    DELETED, because it is not the mechanism and stating a wrong one is how a check gets skipped as redundant.
@@ -1600,6 +1613,7 @@ const CFLAGS = [
   "-isystem", join(webpHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(harfbuzzHome(ICU_WASM_TARGET.name), "include"),
   "-isystem", join(jpegHome(ICU_WASM_TARGET.name), "include"),
+  "-isystem", join(zlibHome(ICU_WASM_TARGET.name), "include"),
   "-D_GNU_SOURCE", "-DENABLE_DUMPS",
   /* `__FILE__` IS REPO-RELATIVE, AND THAT IS A CORRECTNESS FLAG AND NOT A TIDINESS ONE. Every source reaches
      the compiler by absolute path, so without this the string that bakes into an object — the one a DCHECK
@@ -1666,6 +1680,7 @@ const LDFLAGS_COMMON = [
   ...WUFFS_WASM.libs,         // the pinned Wuffs, libwebp and libjpeg-turbo,
   ...WEBP_WASM.libs,          // which the image decoder answers from,
   ...JPEG_WASM.libs,
+  ...ZLIB_WASM.libs,          // and zlib, which the WOFF decoder does,
   "-lc++", "-lc++abi",        // with the C++ runtime it is compiled against (emcc links it only as em++)
   // Opt-in `assert` build: emscripten ASSERTIONS=2 turns a bare terse `Aborted()` into an INFORMATIVE crash
   // (the failing C assert + file:line — e.g. a refcount/gc_obj_list leak), the offensive-programming ideal of a

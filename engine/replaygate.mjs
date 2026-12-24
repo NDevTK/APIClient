@@ -33,8 +33,8 @@ const cwd = resolve(dirname(bin), "..");
 /* The slice mode's work quantum: odd and far from the default, as stages.mjs's slicing twins are. */
 const SLICE_WORK = "1999";
 /* The documents whose work comes in parts a park can fall between, each with where it is parked besides, in 24ths of the plain
-   run's events: a web font asked for, answered, decoded and laid out with. */
-const POINTS = { webfont: [1, 2, 3, 4, 6, 9, 15, 18, 21] };
+   run's events: a web font asked for, answered, decoded and laid out with; a picture before, within and after its decode. */
+const POINTS = { webfont: [1, 2, 3, 4, 6, 9, 15, 18, 21], pngdecode: [1, 2, 4, 8, 12, 16, 20, 23] };
 
 /* One run's verdict: OK needs exit 0 and the mode's own verdict line, which for a cold resume is test_forced's
    `PASS: the residue …` and otherwise the harness's `=> OK`; failing that, the last DCHECK/DFAIL/@WHY line, or the exit
