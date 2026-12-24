@@ -226,6 +226,12 @@ impl<'s> Pages<'s> {
         world.mem.edit(path).time += time;
     }
 
+    /// Has a page that rests with [`Rest::Waits`] rest there once more when it goes on, instead of letting time pass.
+    pub fn waits_again(&self, world: &mut World) {
+        let page = world.anchor::<Page>();
+        world.mem.edit(page).waited = 0;
+    }
+
     /// What the page asks for, as who sends it reads it.
     pub fn sent(&self, world: &World, asked: Asked) -> Sent {
         Sent::of(&self.interpreter, &world.mem, asked.request)

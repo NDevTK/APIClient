@@ -2,6 +2,7 @@
 //! world that waits is kept only for the work it saves, and goes where memory is short.
 
 use crate::explorer::{Explorer, Item};
+use crate::network::Given;
 use crate::way::{Source, Way};
 use renderer_base::Text;
 use renderer_heap::Root;
@@ -13,6 +14,8 @@ pub(crate) struct Replay {
     answers: Vec<bool>,
     /// How many of them its texts do not give, which the page has to say again.
     given: u32,
+    /// The answers to its requests that it had, the first first.
+    came: Vec<Given>,
     /// What the page did until there.
     work: u64,
 }
@@ -21,16 +24,26 @@ impl Replay {
     fn of(way: &Way) -> Rc<Replay> {
         let mut answers: Vec<bool> = way.answers().iter().copied().collect();
         answers.reverse();
+        let mut came: Vec<Given> = way.requests.given.iter().copied().collect();
+        came.reverse();
         Rc::new(Replay {
             answers,
             given: way.given(),
+            came,
             work: way.work,
         })
     }
 
     /// Whether the page has come to where the path stood.
     pub fn is_there(&self, way: &Way) -> bool {
-        way.questions() as usize >= self.answers.len() && way.work >= self.work
+        way.questions() as usize >= self.answers.len()
+            && way.work >= self.work
+            && way.requests.count as usize >= self.came.len()
+    }
+
+    /// The next answer to a request, if the path had one more.
+    pub fn given(&self, way: &Way) -> Option<Given> {
+        self.came.get(way.requests.count as usize).copied()
     }
 
     /// The answer to the next question, or `None` where the path had not come to it.
@@ -135,6 +148,12 @@ impl Explorer<'_> {
         }
         for item in self.queue.iter_mut().rev() {
             item.let_go();
+            if has_room() {
+                return true;
+            }
+        }
+        for path in self.network.paths() {
+            path.stand.let_go();
             if has_room() {
                 return true;
             }

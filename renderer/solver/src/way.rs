@@ -1,6 +1,7 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
 use crate::fact::Fact;
+use crate::network::Requests;
 use crate::trail::Trail;
 use renderer_base::Text;
 use renderer_heap::Root;
@@ -56,6 +57,9 @@ pub(crate) struct Way {
     pub work: u64,
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
     pub assumed: u64,
+    pub requests: Requests,
+    /// The last that it came to and that is not built, where it went on without it.
+    pub missed: Option<&'static str>,
 }
 
 impl Way {
