@@ -190,6 +190,7 @@ impl Block {
             values: &self.values,
             shorthand,
             items,
+            computed: false,
         }
         .text()?;
         Some((text, important))

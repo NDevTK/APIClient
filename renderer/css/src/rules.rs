@@ -1,11 +1,14 @@
 //! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
 
+use crate::cascade::{NO_LAYER, Origin};
 use crate::matching::{Matcher, Matching};
+use crate::media::Machine;
 use crate::memo::Memo;
 use crate::pseudo::{Element, State};
 use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificity};
 use crate::selector_parser::lowered;
 use crate::sheet::{RuleKind, Sheet};
+use crate::styles::Registry;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
 use renderer_content::store::Name;
@@ -15,6 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 use std::task::Poll;
+use url::Url;
 
 /// What the subject of a selector must have: the one of its simple selectors that the fewest elements of a page have. Tag names
 /// and attribute names are in lower case.
@@ -95,18 +99,92 @@ struct Entry {
     whole: bool,
 }
 
+/// A sheet that a document uses: whose it is, and what its addresses are relative to.
+#[derive(Clone)]
+pub struct Used {
+    pub origin: Origin,
+    pub sheet: Arc<Sheet>,
+    pub base: Option<Arc<Url>>,
+}
+
+/// Where a rule stands: its sheet, its number in it, and what the cascade asks of it.
+#[derive(Clone, Copy, Debug)]
+pub struct Placed {
+    pub sheet: u32,
+    pub rule: u32,
+    pub origin: Origin,
+    pub layer: u16,
+}
+
+/// css-cascade-5 §6.4 Cascade Layers while the rules are read: a tree whose names stand in the order in which they come first.
+///
+/// Residual: the layers of `@import`, and more than 65,000 of them, whose rules count as in none.
+#[derive(Default)]
+struct Layers {
+    /// Each with its name, none for one that nothing else can be put in, and the layers in it. The first is what holds them all.
+    nodes: Vec<(Option<Name>, Vec<u16>)>,
+    /// The layers that the rule stands in, each with the index behind it.
+    around: Vec<(u32, u16)>,
+}
+
+impl Layers {
+    fn node(&mut self, name: Option<&[Name]>) -> u16 {
+        if self.nodes.is_empty() {
+            self.nodes.push((None, Vec::new()));
+        }
+        let parts = match name {
+            Some(parts) => parts.iter().map(|part| Some(*part)).collect(),
+            None => vec![None],
+        };
+        let mut at = self.around.last().map_or(0, |(_, node)| *node);
+        for part in parts {
+            let inside = &self.nodes[usize::from(at)].1;
+            let same = |node: &&u16| part.is_some() && self.nodes[usize::from(**node)].0 == part;
+            at = match inside.iter().find(same) {
+                Some(node) => *node,
+                None if self.nodes.len() >= usize::from(NO_LAYER) => return NO_LAYER,
+                None => {
+                    let node = self.nodes.len() as u16;
+                    self.nodes.push((part, Vec::new()));
+                    self.nodes[usize::from(at)].1.push(node);
+                    node
+                }
+            };
+        }
+        at
+    }
+
+    /// The place of each in the cascade, the weakest first: what is in a layer comes before the rest of it.
+    fn numbers(&self) -> Vec<u16> {
+        let mut numbers = vec![NO_LAYER; self.nodes.len()];
+        let mut open = vec![(0, 0)];
+        let mut next = 0;
+        while let Some((node, inside)) = open.pop().filter(|_| !self.nodes.is_empty()) {
+            match self.nodes[usize::from(node)].1.get(inside) {
+                Some(inner) => open.extend([(node, inside + 1), (*inner, 0)]),
+                None => {
+                    numbers[usize::from(node)] = next;
+                    next += 1;
+                }
+            }
+        }
+        numbers
+    }
+}
+
 /// The style rules of some sheets, in the order in which they appear. Made anew when the sheets or what holds of their conditions change.
 #[derive(Default)]
 pub struct Rules {
-    sheets: Vec<Arc<Sheet>>,
-    /// The sheet and the rule in it of each.
-    rules: Vec<(u32, u32)>,
+    sheets: Vec<Used>,
+    rules: Vec<Placed>,
     /// Those of one key in a row.
     entries: Vec<Entry>,
     keys: HashMap<Key, Range<u32>, Seeded>,
     attributes: bool,
     /// The states that are keys.
     states: Vec<State>,
+    /// css-properties-values-api-1 §2: of each name the last rule's.
+    pub registered: Arc<Registry>,
     /// The names of attributes, in lower case, that are asked of what stands around an element.
     asked_around: HashSet<Name, Seeded>,
 }
@@ -291,38 +369,65 @@ impl Wants {
 }
 
 impl Rules {
-    /// The style rules of the sheets. `holds` says of a rule that others stand in whether they count.
+    /// The style rules of the sheets, each with whose it is, on the machine.
     ///
-    /// Residual. Not covered: rules in `@scope` and `@starting-style`, and those for a pseudo-element that is in a state or belongs to
-    /// another, which are left out. The next diffs build: a scope's root with its proximity, the style before the first one, and the
-    /// styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands unstyled there, and
-    /// `::-webkit-scrollbar-thumb:hover` changes nothing.
-    pub fn new(sheets: Vec<Arc<Sheet>>, holds: &dyn Fn(&Sheet, u32) -> bool) -> Rules {
+    /// Residual. Not covered: rules in `@container`, `@scope` and `@starting-style`, and those for a pseudo-element that is in a state
+    /// or belongs to another, which are left out. The next diffs build: the containers with layout, a scope's root with its proximity,
+    /// the style before the first one, and the styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands
+    /// unstyled there, and `::-webkit-scrollbar-thumb:hover` changes nothing.
+    pub fn new(sheets: Vec<Used>, machine: &Machine) -> Rules {
         let mut rules = Rules::default();
         let mut keyed = Keyed::default();
-        for (number, sheet) in sheets.iter().enumerate() {
+        let mut layers = Layers::default();
+        let mut registered = Registry::default();
+        for (number, Used { origin, sheet, .. }) in sheets.iter().enumerate() {
             let lists = Wants::of_lists(&sheet.selectors);
             let mut at = 0;
+            layers.around.clear();
             while let Some(rule) = sheet.rules.get(at as usize) {
-                match rule.kind {
+                layers.around.retain(|(behind, _)| at < *behind);
+                let goes_in = match &rule.kind {
                     RuleKind::Style(list) | RuleKind::NestedDeclarations(list) => {
                         let order = rules.rules.len() as u32;
-                        rules.rules.push((number as u32, at));
+                        rules.rules.push(Placed {
+                            sheet: number as u32,
+                            rule: at,
+                            origin: *origin,
+                            layer: layers.around.last().map_or(NO_LAYER, |(_, node)| *node),
+                        });
                         if !rule.declarations.is_empty() {
-                            rules.put(&sheet.selectors, &lists, list, order, &mut keyed);
+                            rules.put(&sheet.selectors, &lists, *list, order, &mut keyed);
                         }
-                        at += 1;
+                        true
                     }
-                    RuleKind::Media(_)
-                    | RuleKind::Supports(_)
-                    | RuleKind::Container(_)
-                    | RuleKind::Layer(_)
-                        if holds(sheet, at) =>
-                    {
-                        at += 1;
+                    RuleKind::Media(media) => sheet.media[*media as usize].matches(machine),
+                    RuleKind::Supports(_, holds) => *holds,
+                    RuleKind::Layer(name) => {
+                        let name = name.map(|name| &sheet.layers[name as usize][..]);
+                        let node = layers.node(name);
+                        layers.around.push((rule.behind, node));
+                        true
                     }
-                    _ => at = rule.behind,
-                }
+                    RuleKind::LayerNames(names) => {
+                        for name in &sheet.layers[names.start as usize..names.end as usize] {
+                            layers.node(Some(name));
+                        }
+                        false
+                    }
+                    RuleKind::Property(name, Some(says)) => {
+                        let says = sheet.registered[*says as usize].clone();
+                        registered.insert(*name, says);
+                        false
+                    }
+                    _ => false,
+                };
+                at = if goes_in { at + 1 } else { rule.behind };
+            }
+        }
+        let numbers = layers.numbers();
+        for rule in &mut rules.rules {
+            if rule.layer != NO_LAYER {
+                rule.layer = numbers[usize::from(rule.layer)];
             }
         }
         for (key, run) in keyed.runs {
@@ -335,6 +440,7 @@ impl Rules {
             }
             rules.keys.insert(key, start..rules.entries.len() as u32);
         }
+        rules.registered = Arc::new(registered);
         rules.sheets = sheets;
         rules
     }
@@ -385,13 +491,21 @@ impl Rules {
         }
     }
 
-    pub fn sheets(&self) -> &[Arc<Sheet>] {
+    pub fn sheets(&self) -> &[Used] {
         &self.sheets
     }
 
-    /// The sheet and the rule in it that has the number, if there are so many.
-    pub fn get(&self, rule: u32) -> Option<(u32, u32)> {
+    /// The rule that has the number, if there are so many.
+    pub fn get(&self, rule: u32) -> Option<Placed> {
         self.rules.get(rule as usize).copied()
+    }
+
+    /// css-cascade-6 §3.1: puts rules that match an element in their order in the cascade, the strongest last.
+    pub fn sort(&self, found: &mut [Found]) {
+        found.sort_by_key(|found| {
+            let of = &self.rules[found.rule as usize];
+            (of.origin, of.layer, found.specificity, found.rule)
+        });
     }
 
     pub(crate) fn asked_around(&self) -> &HashSet<Name, Seeded> {
@@ -517,8 +631,8 @@ impl Finding {
                 return Poll::Pending;
             }
             let entry = &rules.entries[number as usize];
-            let (sheet, _) = rules.rules[entry.rule as usize];
-            let selectors = &rules.sheets[sheet as usize].selectors;
+            let sheet = rules.rules[entry.rule as usize].sheet;
+            let selectors = &rules.sheets[sheet as usize].sheet.selectors;
             // The runs of the chain stand behind those of the attributes, and are taken first.
             let of_chain = self.row.is_none() && self.runs.len() > self.first;
             let (mut matches, mut beyond) = (entry.whole && of.html, false);

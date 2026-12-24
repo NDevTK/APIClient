@@ -142,7 +142,15 @@ impl Part<'_> {
 
 /// §15 Serializing <color> Values: what is kept of a colour function that is of no other colour: a colour of the old forms where
 /// all is known, or the function with plain numbers within their ranges. None where it stays as it is written.
-pub fn simplified(function: Keyword, arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
+///
+/// `within`: it stands in another function of colours, which computes with it as it is, so that one of the old forms is not rounded: it is
+/// a function named `srgb`.
+pub fn simplified(
+    function: Keyword,
+    arguments: &[Item],
+    values: &mut Values,
+    within: bool,
+) -> Option<Vec<Item>> {
     if !matches!(
         function,
         kw::RGB | kw::HSL | kw::HWB | kw::LAB | kw::LCH | kw::OKLAB | kw::OKLCH | kw::COLOR
@@ -241,6 +249,16 @@ pub fn simplified(function: Keyword, arguments: &[Item], values: &mut Values) ->
             kw::HSL => hsl_to_rgb(a, b / 100.0, c / 100.0),
             _ => hwb_to_rgb(a, b / 100.0, c / 100.0),
         };
+        if within {
+            let mut items = vec![Item::Function(kw::SRGB, 3)];
+            items.extend(rgb.map(|v| values.numeric(v.clamp(0.0, 1.0), Unit::Number)));
+            if alpha != 1.0 {
+                items[0] = Item::Function(kw::SRGB, 5);
+                items.push(Item::Slash);
+                items.push(values.numeric(alpha, Unit::Number));
+            }
+            return Some(items);
+        }
         // Chrome 159 has them as single floats.
         let byte = |v: f64| (v.clamp(0.0, 1.0) as f32 * 255.0).round() as u8;
         let [r, g, b] = rgb.map(byte);
@@ -349,6 +367,35 @@ pub fn shares(arguments: &[Item], values: &mut Values) -> Option<Vec<Item>> {
         }
     }
     Some(items)
+}
+
+/// Whether the function is one of colours, whose arguments are colours.
+pub fn is_of_colors(function: Keyword) -> bool {
+    matches!(
+        function,
+        kw::RGB
+            | kw::HSL
+            | kw::HWB
+            | kw::LAB
+            | kw::LCH
+            | kw::OKLAB
+            | kw::OKLCH
+            | kw::COLOR
+            | kw::ALPHA
+            | kw::COLOR_MIX
+            | kw::LIGHT_DARK
+            | kw::CONTRAST_COLOR
+    )
+}
+
+/// The colour that the arguments of a function named `srgb` are: see `simplified`.
+pub fn rounded(arguments: &[Item], values: &Values) -> [u8; 4] {
+    let mut color = [0, 0, 0, 255];
+    let numbers = arguments.iter().filter_map(|item| values.number(*item));
+    for (to, (value, _)) in color.iter_mut().zip(numbers) {
+        *to = (value.clamp(0.0, 1.0) as f32 * 255.0).round() as u8;
+    }
+    color
 }
 
 /// §8.1 Converting HWB Colors to sRGB.

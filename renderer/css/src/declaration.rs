@@ -146,7 +146,7 @@ pub(crate) fn css_wide<U: CodeUnit>(text: Text<'_, U>, span: Span) -> Option<Key
 }
 
 /// css-values-5 §7 Arbitrary Substitution Functions, which Chrome 159 has.
-fn is_substitution<U: CodeUnit>(text: Text<'_, U>, token: Token) -> bool {
+pub(crate) fn is_substitution<U: CodeUnit>(text: Text<'_, U>, token: Token) -> bool {
     token.kind == Kind::Function
         && (["var", "env", "attr", "if"]
             .iter()

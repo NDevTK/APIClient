@@ -1,0 +1,194 @@
+= <!doctype html><style>#e{color:red}p{color:blue!important}</style><p id=e>
+color: rgb(0, 0, 255)
+= <!doctype html><style>p{color:blue!important}</style><p id=e style="color:red">
+color: rgb(0, 0, 255)
+= <!doctype html><style>p{color:blue!important}</style><p id=e style="color:red!important">
+color: rgb(255, 0, 0)
+= <!doctype html><style>@layer a,b;@layer b{p{color:red}}@layer a{p#e{color:blue;margin-top:3px}}</style><p id=e>
+color: rgb(255, 0, 0)
+margin-top: 3px
+= <!doctype html><style>@layer a,b;@layer b{p{color:red!important}}@layer a{p{color:blue!important}}p{color:lime!important}</style><p id=e>
+color: rgb(0, 0, 255)
+= <!doctype html><style>@layer a{@layer x{p{color:red}}p{color:blue}@layer y{p{color:lime;top:1px}}}</style><p id=e>
+color: rgb(0, 0, 255)
+top: 1px
+= <!doctype html><style>@layer a{p{color:red}}@layer{p{color:blue}}@layer a.b{p{color:lime}}</style><p id=e>
+color: rgb(0, 0, 255)
+= <!doctype html><style>p{margin-left:1px;margin-inline-start:2px}</style><p id=e>
+margin-left: 2px
+margin-inline-start: 2px
+= <!doctype html><style>p{margin-inline-start:2px;margin-left:1px}</style><p id=e dir=rtl>
+margin-left: 1px
+margin-right: 2px
+margin-inline-start: 2px
+direction: rtl
+= <!doctype html><style>p{writing-mode:vertical-rl;margin-block:1px 2px;margin-inline:3px 4px;inline-size:5px;border-start-start-radius:6px;overflow-inline:scroll}</style><p id=e>
+margin-top: 3px
+margin-right: 1px
+margin-bottom: 4px
+margin-left: 2px
+width: auto
+height: 5px
+border-top-right-radius: 6px
+overflow-y: scroll
+overflow-x: auto
+= <!doctype html><style>:root{--a:1px;--b:var(--a) var(--c, 2px)}p{margin:var(--b)}</style><p id=e>
+margin: 1px 2px
+= <!doctype html><style>p{--a:var(--b);--b:var(--a);--c:var(--a,3px);margin-top:var(--a,5px);margin-left:var(--a);margin-right:var(--c)}</style><p id=e>
+margin-top: 5px
+margin-left: 0px
+margin-right: 3px
+--a: 
+--c: 3px
+= <!doctype html><style>div{--a:red}p{--a:initial;color:var(--a,lime)}</style><div><p id=e>
+color: rgb(0, 255, 0)
+--a: 
+= <!doctype html><style>@property --l{syntax:"<length>";inherits:false;initial-value:3px}div{--l:9px}p{margin-left:var(--l)}</style><div><p id=e>
+margin-left: 3px
+--l: 3px
+= <!doctype html><style>@property --l{syntax:"<length> | auto";inherits:true;initial-value:3px}div{--l:1in}p{--l:foo;margin-left:var(--l)}</style><div><p id=e>
+margin-left: 96px
+--l: 96px
+= <!doctype html><style>p{margin:1px;all:unset;display:block}</style><p id=e>
+margin-left: 0px
+display: block
+= <!doctype html><style>p{all:revert;margin-left:revert}</style><p id=e style="margin-top:revert">
+margin-left: 0px
+display: block
+margin-top: 16px
+= <!doctype html><style>@layer a{p{color:red}}@layer b{p{color:revert-layer;top:revert-layer}}</style><p id=e>
+color: rgb(255, 0, 0)
+top: auto
+= <!doctype html><style>@layer a{p{color:red}}@layer b{p{color:var(--x,revert-layer)}}</style><p id=e>
+color: rgb(255, 0, 0)
+= <!doctype html><style>div{display:flex}span{float:left}</style><div><span id=e>
+display: block
+float: left
+min-width: 0px
+= <!doctype html><style>div{display:grid}span{display:contents}</style><div><span><b id=e>
+display: block
+= <!doctype html><style>b{position:absolute;float:left;display:inline-table}</style><b id=e>
+display: table
+float: none
+= <!doctype html><style>a{text-decoration:underline}b{text-decoration:overline}i{display:inline-block}</style><a><b><i><u id=e>
+-webkit-text-decorations-in-effect: underline
+= <!doctype html><style>p{overflow-x:hidden}</style><p id=e>
+overflow-x: hidden
+overflow-y: auto
+= <!doctype html><style>p{border:3px;outline:3px}</style><p id=e>
+border-top-width: 0px
+outline-width: 3px
+border-top-style: none
+= <!doctype html><pre><code id=e>a
+font-size: 13px
+font-family: monospace
+white-space-collapse: preserve
+= <!doctype html><style>pre{font-size:20px}</style><pre><code id=e>a
+font-size: 20px
+= <!doctype html><style>code{font-size:1em}</style><h1><code id=e>a
+font-size: 26px
+= <!doctype html><h1><small id=e>a
+font-size: 26.6667px
+font-weight: 700
+= <!doctype html><b><strong id=e>a
+font-weight: 900
+= <!doctype html><style>b{font-weight:300}</style><b><strong id=e>a
+font-weight: 400
+= <!doctype html><style>p{font-size:2em;line-height:1.5;margin-top:1em;text-indent:1rem}</style><p id=e>
+font-size: 32px
+line-height: 48px
+margin-top: 32px
+text-indent: 16px
+= <!doctype html><style>div{font-size:20px;line-height:1.5}p{font-size:10px}</style><div><p id=e>
+line-height: 15px
+= <!doctype html><style>div{font-size:20px;line-height:150%}p{font-size:10px}</style><div><p id=e>
+line-height: 30px
+= <!doctype html><table border=1 cellpadding=4 cellspacing=3 width=50% bgcolor=red align=center><td id=e width=20 height=10% nowrap valign=top>
+padding-top: 4px
+border-top-width: 1px
+border-top-style: inset
+width: 20px
+height: 10%
+white-space: nowrap
+vertical-align: top
+= <!doctype html><table id=e border=1 cellpadding=4 cellspacing=3 width=50% bgcolor=red align=center>
+border-top-style: outset
+border-spacing: 3px
+width: 50%
+background-color: rgb(255, 0, 0)
+margin-left: auto
+= <!doctype html><font id=e color=ff8 size=+2 face="a b, serif">
+color: rgb(15, 15, 8)
+font-size: 24px
+font-family: "a b", serif
+= <!doctype html><body><img id=e width=30 height=20 border=2 hspace=3 align=right>
+width: 30px
+height: 20px
+aspect-ratio: auto 30 / 20
+border-top-width: 2px
+margin-left: 3px
+float: right
+= <!doctype html><ol><ol><li id=e type=A>
+list-style-type: upper-alpha
+= <!doctype html><ul><li><ul><li><ul id=e>
+list-style-type: square
+margin-top: 0px
+= <!doctype html><hr id=e size=5 color=red width=50>
+height: 3px
+border-top-color: rgb(255, 0, 0)
+border-top-style: solid
+width: 50px
+= <!doctype html><svg><path id=e fill=red stroke-width=3 d="m1 2l3 4z" transform="rotate(20 1 2)" opacity=.5></svg>
+fill: rgb(255, 0, 0)
+stroke-width: 3px
+d: path("M 1 2 L 4 6 Z")
+opacity: 0.5
+transform-origin: 0px 0px
+= <!doctype html><svg id=e width=20 height=30></svg>
+width: 20px
+height: 30px
+overflow-x: hidden
+= <!doctype html><input id=e type=checkbox style="border:1px solid;padding:3px">
+border-top-width: 0px
+padding-top: 0px
+appearance: auto
+= <!doctype html><div contenteditable><p id=e>
+-webkit-user-modify: read-write
+overflow-wrap: break-word
+= <!doctype html><html lang=de><p id=e lang=fr-CA>
+-webkit-locale: "fr-CA"
+= <!doctype html><style>p::before{content:"a" attr(title);color:red;float:left}</style><p id=e title="b&quot;c">
+::before content: "ab\"c"
+::before color: rgb(255, 0, 0)
+::before display: block
+::after content: none
+::before font-size: 16px
+= <!doctype html><style>q::before{color:red}</style><q id=e>
+::before content: open-quote
+::before color: rgb(255, 0, 0)
+= <!doctype html><style>p{color:light-dark(red,blue);color-scheme:dark;background-color:Canvas}</style><p id=e>
+color: rgb(0, 0, 255)
+= <!doctype html><style>p{width:calc(1px * sibling-index());height:calc(1px*sibling-count())}</style><div><p><p id=e><p></div>
+width: 2px
+height: 3px
+= <!doctype html><style>p{width:attr(data-w px);height:attr(data-h type(<length>),7px);content:attr(title)}</style><p id=e data-w=12 data-h=red title=x>
+width: 12px
+height: 7px
+content: "x"
+= <!doctype html><style>@supports (display:grid){p{top:1px}}@supports (display:foo){p{top:2px}}@media (width>9999px){p{top:3px}}</style><p id=e>
+top: 1px
+= <!doctype html><style>p{&.a{color:red}@media all{color:blue}.b &{color:lime}}</style><div class=b><p id=e class=a>
+color: rgb(0, 255, 0)
+= <!doctype html><style>th{color:red}</style><table><tr><th id=e>
+text-align: center
+font-weight: 700
+vertical-align: middle
+= <!doctype html><ul><li id=e>
+text-align: start
+display: list-item
+= <!doctype html><style>ul{text-align:end}</style><ul dir=rtl><li id=e>
+text-align: end
+= <!doctype html><style>div{user-select:none;cursor:pointer;visibility:hidden}</style><div><p id=e>
+user-select: none
+cursor: pointer
+visibility: hidden

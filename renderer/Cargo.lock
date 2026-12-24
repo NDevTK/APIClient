@@ -40,6 +40,7 @@ dependencies = [
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+ "url",
 ]
 
 [[package]]

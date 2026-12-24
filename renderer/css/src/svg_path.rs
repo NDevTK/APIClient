@@ -151,8 +151,46 @@ pub fn write(segments: &[Segment]) -> String {
         text.push(char::from(if command == b'z' { b'Z' } else { command }));
         for argument in &segment.arguments[..count(command).unwrap_or(0)] {
             text.push(' ');
-            numeric::write(f64::from(*argument), &mut text);
+            numeric::write_as_script(f64::from(*argument), &mut text);
         }
     }
     text
+}
+
+/// The same path with every place from the origin of the data's own coordinates.
+pub fn absolute(segments: &[Segment]) -> Vec<Segment> {
+    let (mut at, mut start) = ([0.0f32; 2], [0.0f32; 2]);
+    let turned = segments.iter().map(|segment| {
+        let mut segment = *segment;
+        let is_relative = segment.command.is_ascii_lowercase();
+        segment.command = segment.command.to_ascii_uppercase();
+        let from = if is_relative { at } else { [0.0; 2] };
+        let arguments = &mut segment.arguments;
+        match segment.command {
+            b'Z' => at = start,
+            b'H' => {
+                arguments[0] += from[0];
+                at[0] = arguments[0];
+            }
+            b'V' => {
+                arguments[0] += from[1];
+                at[1] = arguments[0];
+            }
+            command => {
+                // Of an arc only the end is a place.
+                let first = if command == b'A' { 5 } else { 0 };
+                let last = count(command).unwrap_or(0);
+                for place in arguments[first..last].chunks_mut(2) {
+                    place[0] += from[0];
+                    place[1] += from[1];
+                }
+                at = [arguments[last - 2], arguments[last - 1]];
+                if command == b'M' {
+                    start = at;
+                }
+            }
+        }
+        segment
+    });
+    turned.collect()
 }

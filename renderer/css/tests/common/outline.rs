@@ -39,7 +39,7 @@ pub fn outline(store: &Store, sheet: &Sheet) -> Vec<String> {
             RuleKind::Import(_) => ("Import", String::new()),
             RuleKind::Namespace => ("Namespace", String::new()),
             RuleKind::Media(_) => ("Media", String::new()),
-            RuleKind::Supports(_) => ("Supports", String::new()),
+            RuleKind::Supports(..) => ("Supports", String::new()),
             RuleKind::Container(_) => ("Container", String::new()),
             RuleKind::Layer(at) => ("LayerBlock", at.map_or(String::new(), layer)),
             RuleKind::LayerNames(names) => {
@@ -65,7 +65,8 @@ pub fn outline(store: &Store, sheet: &Sheet) -> Vec<String> {
             RuleKind::FontFeatures(_) | RuleKind::PageDeclarations => return String::new(),
             RuleKind::FontPaletteValues(of) => ("FontPaletteValues", name(*of)),
             RuleKind::CounterStyle(of) => ("CounterStyle", name(*of)),
-            RuleKind::Property(of) => ("Property", name(*of)),
+            RuleKind::Property(_, None) => return String::new(),
+            RuleKind::Property(of, _) => ("Property", name(*of)),
             RuleKind::PositionTry(of) => ("PositionTry", name(*of)),
             RuleKind::ViewTransition => ("ViewTransition", String::new()),
             RuleKind::Page(_) => ("Page", String::new()),

@@ -1,0 +1,2557 @@
+-webkit-border-horizontal-spacing: 100vw	1280px
+-webkit-border-horizontal-spacing: 1e2vw	1280px
+-webkit-border-image: none	none
+-webkit-border-radius: 0.3333333rem 0 0 0cm / 0em	5.33333px 0px 0px / 0px
+-webkit-border-radius: 10cqw 1e2pt 3vw / calc(10cqw * 1e2)	128px 133.333px 38.4px / 12800px
+-webkit-border-radius: 10px .25px	10px / 0.25px
+-webkit-border-radius: 1px	1px
+-webkit-border-radius: 3em 1rem 255% / 0.5dvh min(100pt, .25cm) 2vmin	60px 16px 255% / 3.6px 9.44882px 14.4px
+-webkit-border-vertical-spacing: max(+4px,10ch , 7.125vh)	100px
+-webkit-box-align: end	end
+-webkit-box-align: stretch	stretch
+-webkit-box-decoration-break: clone	clone
+-webkit-box-decoration-break: slice	slice
+-webkit-box-direction: reverse	reverse
+-webkit-box-flex: 100	100
+-webkit-box-flex: calc(.25 - 2)	-1.75
+-webkit-box-ordinal-group: 2	2
+-webkit-box-orient: horizontal	horizontal
+-webkit-box-pack: center	center
+-webkit-box-pack: justify	justify
+-webkit-box-reflect: left	left 0px none
+-webkit-box-reflect: right	right 0px none
+-webkit-font-smoothing: antialiased	antialiased
+-webkit-font-smoothing: auto	auto
+-webkit-line-break: after-white-space	after-white-space
+-webkit-line-clamp: 2	2
+-webkit-line-clamp: none	none
+-webkit-locale: 'b c'	"b c"
+-webkit-locale: auto	auto
+-webkit-mask-box-image-outset: 0.5	0.5
+-webkit-mask-box-image-outset: 10cqw 0.5cm 50em	128px 18.8976px 1000px
+-webkit-mask-box-image-outset: 2.5	2.5
+-webkit-mask-box-image-repeat: repeat repeat	repeat
+-webkit-mask-box-image-repeat: round repeat	round repeat
+-webkit-mask-box-image-repeat: space repeat	space repeat
+-webkit-mask-box-image-repeat: stretch	stretch
+-webkit-mask-box-image-slice: +4 	4
+-webkit-mask-box-image-slice: 0 0%	0 0%
+-webkit-mask-box-image-slice: 1 fill	1 fill
+-webkit-mask-box-image-slice: 100% 3 	100% 3
+-webkit-mask-box-image-slice: 2.5% fill	2.5% fill
+-webkit-mask-box-image-source: none	none
+-webkit-mask-box-image-width: 0.5rem	8px
+-webkit-mask-box-image-width: 1e2 1px	100 1px
+-webkit-mask-box-image-width: 255 0.3333333rem auto	255 5.33333px auto
+-webkit-mask-box-image-width: auto	auto
+-webkit-mask-box-image: 1.5 +4 fill / 255 7.125	none
+-webkit-mask-box-image: none	none
+-webkit-mask-box-image: repeat	none
+-webkit-mask-box-image: repeat space	none
+-webkit-mask-box-image: space	none
+-webkit-mask-position-x: center	50%
+-webkit-mask-position-x: right +4vh, 100cqw	calc(100% - 28.8px)
+-webkit-mask-position-y: center	50%
+-webkit-mask-position-y: top, -0.5cm, center	0%
+-webkit-mask: url(a)	url("a")
+-webkit-perspective-origin-x: 1px	
+-webkit-perspective-origin-x: center	
+-webkit-perspective-origin-y: bottom	
+-webkit-perspective-origin-y: center	
+-webkit-rtl-ordering: logical	logical
+-webkit-rtl-ordering: visual	visual
+-webkit-ruby-position: before	before
+-webkit-tap-highlight-color: #abc8	rgba(170, 187, 204, 0.533)
+-webkit-tap-highlight-color: rgba(1e2%, 1e2%, -1%)	rgb(255, 255, 0)
+-webkit-text-combine: horizontal	horizontal
+-webkit-text-decorations-in-effect: none	none
+-webkit-text-decorations-in-effect: spelling-error	none
+-webkit-text-fill-color: ButtonText	rgb(0, 0, 0)
+-webkit-text-fill-color: blue	rgb(0, 0, 255)
+-webkit-text-fill-color: currentColor	rgb(1, 2, 3)
+-webkit-text-fill-color: hsl(from alpha(from Canvas / 1%) 1.5 s -0.5 / alpha)	color(srgb -0.005 -0.005 -0.005 / 0.01)
+-webkit-text-fill-color: rgb(0%, -1%, 10%)	rgb(0, 0, 26)
+-webkit-text-orientation: sideways	sideways
+-webkit-text-orientation: upright	upright
+-webkit-text-security: circle	circle
+-webkit-text-security: disc	disc
+-webkit-text-stroke-color: black	rgb(0, 0, 0)
+-webkit-text-stroke-color: canvas	rgb(255, 255, 255)
+-webkit-text-stroke-color: contrast-color(contrast-color(light-dark(contrast-color(#abc8) , rgba(+4%, 10%, calc(7.125% * 0.5) , 50%))))	rgb(0, 0, 0)
+-webkit-text-stroke-color: currentColor	rgb(1, 2, 3)
+-webkit-text-stroke-width: medium	1.25px
+-webkit-text-stroke-width: thick	2.08333px
+-webkit-text-stroke: 0	0px rgb(1, 2, 3)
+-webkit-text-stroke: 1.5px	1.5px rgb(1, 2, 3)
+-webkit-text-stroke: 1px red	1px rgb(255, 0, 0)
+-webkit-text-stroke: 3ch hsla(-0.5 +4% 3)	30px rgb(8, 7, 7)
+-webkit-text-stroke: 7.125px	7.125px rgb(1, 2, 3)
+-webkit-transform-origin-x: 50rem	
+-webkit-transform-origin-x: left	
+-webkit-transform-origin-y: center	
+-webkit-transform-origin-y: top	
+-webkit-transform-origin-z: .25vw	
+-webkit-transform-origin-z: 100px	
+-webkit-user-drag: element	element
+-webkit-user-modify: read-only	read-only
+-webkit-user-modify: read-write-plaintext-only	read-write-plaintext-only
+-webkit-writing-mode: horizontal-tb	horizontal-tb
+accent-color: #ABCDEF	rgb(171, 205, 239)
+accent-color: auto	auto
+accent-color: light-dark(light-dark(currentColor , rebeccapurple) , currentColor)	rgb(1, 2, 3)
+align-content: first baseline	baseline
+align-content: normal	normal
+align-content: space-between	space-between
+align-content: unsafe flow-start	unsafe flow-start
+align-items: center	center
+align-items: flow-end	flow-end
+align-items: normal	normal
+align-items: unsafe self-end	unsafe self-end
+align-self: safe flow-start	safe flow-start
+align-self: stretch	stretch
+alignment-baseline: central	central
+alignment-baseline: hanging	hanging
+alignment-baseline: ideographic	ideographic
+alignment-baseline: mathematical	mathematical
+alignment-baseline: text-before-edge	text-before-edge
+all: unset	
+anchor-name: --b	--b
+anchor-name: --b, --a	--b, --a
+anchor-name: none	none
+anchor-scope: --b, --b	--b, --b
+anchor-scope: all	all
+anchor-scope: none	none
+animation-composition: accumulate	accumulate
+animation-composition: accumulate, add, accumulate	accumulate, add, accumulate
+animation-composition: replace	replace
+animation-delay: -1s	-1s
+animation-delay: 0.25s, 0.25s	0.25s, 0.25s
+animation-delay: 100s, -3s	100s, -3s
+animation-delay: 10ms, -3ms	0.01s, -0.003s
+animation-delay: 3ms	0.003s
+animation-direction: alternate	alternate
+animation-direction: alternate-reverse	alternate-reverse
+animation-direction: alternate-reverse, alternate	alternate-reverse, alternate
+animation-direction: reverse	reverse
+animation-direction: reverse, reverse	reverse, reverse
+animation-duration: 10ms	0.01s
+animation-duration: auto	0s
+animation-duration: auto, 10ms	0s, 0.01s
+animation-duration: auto, auto, 7.125ms	0s, 0s, 0.007125s
+animation-fill-mode: backwards	backwards
+animation-fill-mode: both	both
+animation-fill-mode: forwards, forwards	forwards, forwards
+animation-fill-mode: none	none
+animation-fill-mode: none, forwards, backwards	none, forwards, backwards
+animation-iteration-count: 0, infinite	0, infinite
+animation-iteration-count: 10	10
+animation-iteration-count: infinite	infinite
+animation-iteration-count: infinite, 2.5	infinite, 2.5
+animation-iteration-count: infinite, infinite	infinite, infinite
+animation-name: Bar	Bar
+animation-name: none	none
+animation-name: x1	x1
+animation-name: é	é
+animation-play-state: paused	paused
+animation-play-state: paused, paused	paused, paused
+animation-play-state: running	running
+animation-range-end: 10%	10%
+animation-range-end: 7.125rem	114px
+animation-range-end: exit	exit
+animation-range-end: normal	normal
+animation-range-end: normal, 10%	normal, 10%
+animation-range-start: cover	cover
+animation-range-start: exit	exit
+animation-range-start: normal	normal
+animation-range-start: scroll -1cqw, normal	scroll -12.8px, normal
+animation-range: 0.5vh normal	3.6px
+animation-range: 0.5vmin 0.5vmin	3.6px 3.6px
+animation-range: 10% 20%	10% 20%
+animation-range: 100pt normal	133.333px
+animation-range: 100vmin	720px
+animation-timeline: auto	auto
+animation-timeline: auto, scroll(), view()	auto, scroll(), view()
+animation-timeline: none	none
+animation-timeline: view()	view()
+animation-timeline: view(inline)	view(inline)
+animation-timing-function: ease-out, ease-in	ease-out, ease-in
+animation-timing-function: linear(0.5, 100)	linear(0.5 0%, 100 100%)
+animation-timing-function: linear, step-start, step-end	linear, steps(1, start), steps(1)
+animation-timing-function: step-start, step-end, steps(2), steps(3, jump-none), ease, linear, cubic-bezier(0,0,1,1), linear(0, .5 20%, 1)	steps(1, start), steps(1), steps(2), steps(3, jump-none), ease, linear, cubic-bezier(0, 0, 1, 1), linear(0 0%, 0.5 20%, 1 100%)
+animation-timing-function: steps(3 , end), step-end	steps(3), steps(1)
+animation-trigger: --Foo none	--Foo none
+animation-trigger: --a play	--a play
+animation-trigger: --b play	--b play
+animation-trigger: none	none
+animation-trigger: none, none	none, none
+animation: 10ms 50 forwards	0.01s 50 forwards
+animation: 10ms none none	0.01s
+animation: 1s ease 1s	1s 1s
+animation: 1s linear	1s linear
+animation: 1s none	1s
+app-region: drag	drag
+app-region: none	no-drag
+appearance: base-select	base-select
+appearance: button	button
+appearance: checkbox	checkbox
+appearance: menulist-button	menulist-button
+appearance: textarea	textarea
+aspect-ratio: 0 auto	auto 0 / 1
+aspect-ratio: 0.3333333 / 1e2	0.333333 / 100
+aspect-ratio: 1.5	1.5 / 1
+aspect-ratio: 100 / 100	100 / 100
+aspect-ratio: 16/9	16 / 9
+backdrop-filter: blur(0)	blur(0px)
+backdrop-filter: blur(4px) saturate(150%)	blur(4px) saturate(1.5)
+backdrop-filter: grayscale()	grayscale(1)
+backdrop-filter: invert(0.5%)	invert(0.005)
+backdrop-filter: none	none
+backface-visibility: hidden	hidden
+backface-visibility: visible	visible
+background-attachment: fixed, local	fixed, local
+background-attachment: local	local
+background-attachment: local, fixed, scroll	local, fixed, scroll
+background-attachment: scroll	scroll
+background-attachment: scroll, scroll	scroll, scroll
+background-blend-mode: exclusion	exclusion
+background-blend-mode: exclusion, exclusion, exclusion	exclusion, exclusion, exclusion
+background-blend-mode: hard-light	hard-light
+background-blend-mode: luminosity	luminosity
+background-clip: border-area	border-area
+background-clip: border-box	border-box
+background-clip: content-box	content-box
+background-clip: content-box, border-box	content-box, border-box
+background-clip: content-box, padding-box	content-box, padding-box
+background-color: #f00	rgb(255, 0, 0)
+background-color: ButtonText	rgb(0, 0, 0)
+background-color: hsl(from rgb(100, -1, 360 , +4) l none calc(1 + 2) / h)	hsl(50 none 3%)
+background-color: rgb(360, 7.125, calc(1.5 * min(1, calc(0.5 - 1.5))) , 1e2)	rgb(255, 7, 0)
+background-image: -webkit-gradient(linear, left top, right bottom, from(red), to(blue))	-webkit-gradient(linear, 0% 0%, 100% 100%, from(rgb(255, 0, 0)), to(rgb(0, 0, 255)))
+background-image: -webkit-linear-gradient(top, red, blue)	-webkit-linear-gradient(top, rgb(255, 0, 0), rgb(0, 0, 255))
+background-image: conic-gradient(from 1turn at right, red, 1turn, blue)	conic-gradient(from 360deg at 100% 50%, rgb(255, 0, 0), 360deg, rgb(0, 0, 255))
+background-image: cross-fade(url(a), url(b), 50%)	none
+background-image: image-set("a" 1.5X)	image-set(url("a") 1.5dppx)
+background-origin: border-box	border-box
+background-origin: content-box	content-box
+background-origin: padding-box, padding-box	padding-box, padding-box
+background-position-x: 3dvh, 1px	21.6px, 1px
+background-position-x: center, center	50%, 50%
+background-position-x: left 2.5%, center	2.5%, 50%
+background-position-x: right	100%
+background-position-y: 1em	20px
+background-position-y: bottom	100%
+background-position-y: center	50%
+background-position: 1px	1px 50%
+background-position: 1vh top, calc(3em - 50em), left 7.125pt	7.2px 0%, -940px 50%, 0% 9.5px
+background-position: bottom	50% 100%
+background-position: bottom center, bottom, center center	50% 100%, 50% 100%, 50% 50%
+background-position: center	50% 50%
+background-repeat: no-repeat repeat, repeat no-repeat, space round	repeat-y, repeat-x, space round
+background-repeat: no-repeat, repeat-y	no-repeat, repeat-y
+background-repeat: repeat	repeat
+background-repeat: repeat no-repeat	repeat-x
+background-repeat: round	round
+background-size: 2.5%, cover	2.5% auto, cover
+background-size: auto	auto
+background-size: auto 360cm	auto 13606.3px
+background-size: cover	cover
+background: bottom left / auto	rgba(0, 0, 0, 0) none repeat scroll 0% 100% / auto padding-box border-box
+background: center top +4ch / 1.5vmin auto local contrast-color(#ABCDEF)	rgb(0, 0, 0) none repeat local 50% 40px / 10.8px auto padding-box border-box
+background: no-repeat repeat border-box local	rgba(0, 0, 0, 0) none repeat-y local 0% 0% / auto border-box border-box
+background: none	rgba(0, 0, 0, 0) none repeat scroll 0% 0% / auto padding-box border-box
+background: none center bottom scroll	rgba(0, 0, 0, 0) none repeat scroll 50% 100% / auto padding-box border-box
+baseline-shift: 0.5rem	8px
+baseline-shift: 10vmin	72px
+baseline-shift: baseline	0px
+baseline-shift: sub	sub
+baseline-shift: super	super
+baseline-source: auto	auto
+baseline-source: first	first
+baseline-source: last	last
+block-size: auto	auto
+border-block-color: color(from white srgb-linear r none none / calc(1 + 2))	color(srgb-linear 1 none none)
+border-block-color: contrast-color(color-mix(rgb(100, 1.5, 1 , 0.5)  , black 7.125%)) hsl(from oklab(none -1 360% / none) s s l)	rgb(255, 255, 255) hsl(300.925 300.925% none / none)
+border-block-color: hsla(2 , 7.125% , 7.125% , .25)	rgba(19, 17, 17, 0.25)
+border-block-color: hsla(from rgb(-0.5% 50 calc(calc(1.5% / 2) / 10) / none) alpha h l)	hsl(none 120.229% 9.80392% / none)
+border-block-color: light-dark(red , rgba(+4, -1, calc(calc(calc(3 + -0.5) - 255) + 50)))	rgb(255, 0, 0)
+border-block-end-color: #ABCDEF	rgb(171, 205, 239)
+border-block-end-color: ButtonText	rgb(0, 0, 0)
+border-block-end-color: canvas	rgb(255, 255, 255)
+border-block-end-color: currentColor	rgb(1, 2, 3)
+border-block-end-color: light-dark(hsla(from #ABCDEF alpha l 360 / s) , hsl(0.3333333 , 1% , 255%))	color(srgb 1.5098 5.62052 5.6902)
+border-block-end-style: dashed	dashed
+border-block-end-style: groove	groove
+border-block-end-style: none	none
+border-block-end-style: outset	outset
+border-block-end-width: 0	0px
+border-block-end-width: 1rem	0px
+border-block-end-width: thick	0px
+border-block-end: 100px double	100px double rgb(1, 2, 3)
+border-block-end: currentColor solid medium	3px solid rgb(1, 2, 3)
+border-block-end: medium	0px none rgb(1, 2, 3)
+border-block-end: medium hidden alpha(from rgba(0%, .25%, 2% , 7.125) / calc(1 + 2))	0px hidden color(srgb 0 0.0025 0.02)
+border-block-end: outset contrast-color(lch(100% none none / none))	3px outset rgb(0, 0, 0)
+border-block-start-color: ButtonText	rgb(0, 0, 0)
+border-block-start-color: canvas	rgb(255, 255, 255)
+border-block-start-color: transparent	rgba(0, 0, 0, 0)
+border-block-start-color: white	rgb(255, 255, 255)
+border-block-start-style: dashed	dashed
+border-block-start-style: double	double
+border-block-start-style: outset	outset
+border-block-start-style: ridge	ridge
+border-block-start-width: medium	0px
+border-block-start-width: thin	0px
+border-block-start: contrast-color(contrast-color(contrast-color(currentColor)))	0px none rgb(255, 255, 255)
+border-block-start: dotted	3px dotted rgb(1, 2, 3)
+border-block-start: groove	3px groove rgb(1, 2, 3)
+border-block-start: medium	0px none rgb(1, 2, 3)
+border-block-start: medium rgba(+4, 1, 3)	0px none rgb(4, 1, 3)
+border-block-style: double none	double none
+border-block-style: groove dotted	groove dotted
+border-block-style: groove inset	groove inset
+border-block-style: hidden outset	hidden outset
+border-block-style: none double	none double
+border-block-width: 100vh 100vh	0px
+border-block-width: 360px	0px
+border-block-width: medium	0px
+border-block-width: medium medium	0px
+border-block-width: min(clamp(-0.5dvh, min(+4rem, 1vmin), min(50vw, 1pt)), min(calc(-0.5vw + -1em * .25 - (.25vw - -1px)), 3cm))	0px
+border-block: none	0px none rgb(1, 2, 3)
+border-bottom-color: blue	rgb(0, 0, 255)
+border-bottom-color: canvas	rgb(255, 255, 255)
+border-bottom-color: currentColor	rgb(1, 2, 3)
+border-bottom-color: rebeccapurple	rgb(102, 51, 153)
+border-bottom-color: rgb(100 calc(1e2 + 100) none)	color(srgb 0.392157 0.784314 none)
+border-bottom-left-radius: 0	0px
+border-bottom-left-radius: 1.5dvh 100vh	10.8px 720px
+border-bottom-left-radius: 10em	200px
+border-bottom-left-radius: 2.5% 100%	2.5% 100%
+border-bottom-left-radius: calc(.25em * 0.5)	2.5px
+border-bottom-right-radius: 0	0px
+border-bottom-right-radius: 0 0.25%	0px 0.25%
+border-bottom-right-radius: 100%	100%
+border-bottom-right-radius: 3vw	38.4px
+border-bottom-right-radius: 50px 0.3333333%	50px 0.333333%
+border-bottom-style: groove	groove
+border-bottom-style: none	none
+border-bottom-style: outset	outset
+border-bottom-style: solid	solid
+border-bottom-width: 0vw	0px
+border-bottom-width: thick	0px
+border-bottom-width: thin	0px
+border-bottom: dashed	3px dashed rgb(1, 2, 3)
+border-bottom: double	3px double rgb(1, 2, 3)
+border-bottom: medium	0px none rgb(1, 2, 3)
+border-bottom: ridge	3px ridge rgb(1, 2, 3)
+border-bottom: thick	0px none rgb(1, 2, 3)
+border-collapse: collapse	collapse
+border-collapse: separate	separate
+border-color: #12345678 #12345678	rgba(18, 52, 86, 0.47)
+border-color: alpha(from rgb(from lch(from #fff -1% 10 0.5 / c) r alpha g) / alpha) rgba(0.5 360 10)	color(srgb 0.0845024 0.0000738742 -0.0313355 / 0.0188379) rgb(1, 255, 10)
+border-color: alpha(from transparent / calc(1 + 2)) hwb(none 10% 10%)	color(srgb 0 0 0) hwb(none 10% 10%)
+border-color: color(srgb 10% -1% calc(255 * 2))	color(srgb 0.1 -0.01 510)
+border-color: contrast-color(rgb(0, 7.125, -1))	rgb(255, 255, 255)
+border-end-end-radius: 0.25%	0.25%
+border-end-end-radius: 10% 0%	10% 0%
+border-end-end-radius: 100%	100%
+border-end-end-radius: 360pt	480px
+border-end-end-radius: 50dvh 50dvh	360px
+border-end-start-radius: +4vh .25vh	28.8px 1.8px
+border-end-start-radius: .25%	0.25%
+border-end-start-radius: 0	0px
+border-end-start-radius: 0 2.5rem	0px 40px
+border-end-start-radius: 0.25%	0.25%
+border-image-outset: 0.5px	0.5px
+border-image-outset: 1	1
+border-image-outset: 10	10
+border-image-outset: 1em 2	20px 2
+border-image-outset: 2 360 3	2 360 3
+border-image-repeat: repeat round	repeat round
+border-image-repeat: round	round
+border-image-repeat: stretch	stretch
+border-image-repeat: stretch stretch	stretch
+border-image-slice: 1 	1
+border-image-slice: 1 fill	1 fill
+border-image-slice: 10% 20 fill	10% 20 fill
+border-image-source: linear-gradient(red, blue)	linear-gradient(rgb(255, 0, 0), rgb(0, 0, 255))
+border-image-source: none	none
+border-image-source: url("b.svg#c")	url("b.svg#c")
+border-image-source: url(a.png)	url("a.png")
+border-image-width: +4	4
+border-image-width: 0.25	0.25
+border-image-width: 1.5	1.5
+border-image-width: 1em 2 10% auto	20px 2 10% auto
+border-image-width: 2.5	2.5
+border-image: +4% 0.5% 360%  360% stretch	none
+border-image: 1 .25% 255  repeat	none
+border-image: 255% 3% fill / / max(.25rem,1cqw , 0.3333333dvh) 0.3333333	none
+border-image: none	none
+border-image: none 1.5% 10% fill repeat	none
+border-inline-color: #fff contrast-color(contrast-color(rgb(7.125% 100% -0.5%)))	rgb(255, 255, 255)
+border-inline-color: hsl(50 , .25% , +4%)	rgb(10, 10, 10)
+border-inline-color: hsl(min(calc(50rad / 1), 0.5grad) -1 none) contrast-color(rgba(2%, +4%, 255% , -0.5%))	hsl(0.45 0% none) rgb(255, 255, 255)
+border-inline-color: hsl(none 1e2 none)	hsl(none 100% none)
+border-inline-color: hsla(from light-dark(rgba(0.3333333%, 1%, 360%) , #abc8) s alpha s) hwb(none none +4 / none)	color(srgb 1 1 1) hwb(none none 4% / none)
+border-inline-end-color: #abc8	rgba(170, 187, 204, 0.533)
+border-inline-end-color: #fff	rgb(255, 255, 255)
+border-inline-end-color: light-dark(currentColor , canvas)	rgb(1, 2, 3)
+border-inline-end-color: rebeccapurple	rgb(102, 51, 153)
+border-inline-end-color: transparent	rgba(0, 0, 0, 0)
+border-inline-end-style: dotted	dotted
+border-inline-end-style: hidden	hidden
+border-inline-end-style: inset	inset
+border-inline-end-style: ridge	ridge
+border-inline-end-width: medium	0px
+border-inline-end-width: thin	0px
+border-inline-end: double	3px double rgb(1, 2, 3)
+border-inline-end: hidden rgb(from hsl(10 , 0.5% , 1e2%) r none calc(1 + 2) / none)	0px hidden color(srgb 1 none 0.0117647 / none)
+border-inline-end: medium	0px none rgb(1, 2, 3)
+border-inline-end: medium alpha(from #fff / none)	0px none color(srgb 1 1 1 / none)
+border-inline-end: medium none	0px none rgb(1, 2, 3)
+border-inline-start-color: alpha(from #fff / alpha)	color(srgb 1 1 1)
+border-inline-start-color: currentColor	rgb(1, 2, 3)
+border-inline-start-color: hsla(from #12345678 calc(1 + 2) 360% none)	hsl(3 360% none / 0.470588)
+border-inline-start-color: light-dark(currentColor , currentColor)	rgb(1, 2, 3)
+border-inline-start-style: groove	groove
+border-inline-start-style: none	none
+border-inline-start-style: outset	outset
+border-inline-start-style: solid	solid
+border-inline-start-width: medium	0px
+border-inline-start-width: thick	0px
+border-inline-start-width: thin	0px
+border-inline-start: 1px solid	1px solid rgb(1, 2, 3)
+border-inline-start: contrast-color(#abc8) thick outset	5px outset rgb(0, 0, 0)
+border-inline-start: groove +4dvh	28px groove rgb(1, 2, 3)
+border-inline-start: outset hsla(3deg , +4% , 1.5%)	3px outset rgb(4, 4, 4)
+border-inline-start: ridge	3px ridge rgb(1, 2, 3)
+border-inline-style: dashed	dashed
+border-inline-style: double hidden	double hidden
+border-inline-style: groove	groove
+border-inline-style: hidden double	hidden double
+border-inline-style: inset	inset
+border-inline-width: 0cm	0px
+border-inline-width: 3dvh	0px
+border-inline-width: 3px	0px
+border-inline-width: medium	0px
+border-inline-width: medium medium	0px
+border-inline: 1px solid red	1px solid rgb(255, 0, 0)
+border-left-color: alpha(from hsla(none none 0.3333333%) / calc(1 + 2))	hsl(none none 0.333333%)
+border-left-color: currentColor	rgb(1, 2, 3)
+border-left-color: rebeccapurple	rgb(102, 51, 153)
+border-left-style: double	double
+border-left-style: groove	groove
+border-left-style: hidden	hidden
+border-left-style: inset	inset
+border-left-style: none	none
+border-left-width: 0	0px
+border-left-width: 1e2em	0px
+border-left-width: medium	0px
+border-left: 0.5pt	0px none rgb(1, 2, 3)
+border-left: color(xyz none calc(+4 / 0.3333333) none / 2)	0px none color(xyz-d65 none 12 none)
+border-left: dotted	3px dotted rgb(1, 2, 3)
+border-left: hsl(none calc(1% + min(7.125%, calc(50% + 50% * 10 - (1% - 50%)))) none / 100%)	0px none hsl(none 8.125% none)
+border-left: medium dashed	3px dashed rgb(1, 2, 3)
+border-radius: 0 1.5pt 360% 50rem / 2dvh 360vmin	0px 2px 360% 800px / 14.4px 2592px
+border-radius: 0 360vh 0em / +4cm 360% 255vmin 0.3333333ch	0px 2592px / 151.181px 360% 1836px 3.33333px
+border-radius: 0.5pt 0.5em / 3dvh 360vw 1.5px +4pt	0.666667px 10px / 21.6px 4608px 1.5px 5.33333px
+border-radius: 0dvh 1e2px / 50cm	0px 100px / 1889.76px
+border-radius: 1.5ch +4%	15px 4%
+border-right-color: #12345678	rgba(18, 52, 86, 0.47)
+border-right-color: #abcd	rgba(170, 187, 204, 0.867)
+border-right-color: currentColor	rgb(1, 2, 3)
+border-right-color: rgb(255, -1, 7.125)	rgb(255, 0, 7)
+border-right-color: rgba(3% .25% none / 0)	color(srgb 0.03 0.0025 none / 0)
+border-right-style: groove	groove
+border-right-style: hidden	hidden
+border-right-style: inset	inset
+border-right-style: outset	outset
+border-right-style: solid	solid
+border-right-width: medium	0px
+border-right-width: thick	0px
+border-right-width: thin	0px
+border-right: 3vh	0px none rgb(1, 2, 3)
+border-right: hsla(3 , -0.5% , 50% , 10) groove	3px groove rgb(128, 128, 128)
+border-right: medium	0px none rgb(1, 2, 3)
+border-right: none	0px none rgb(1, 2, 3)
+border-right: thick	0px none rgb(1, 2, 3)
+border-shape: ellipse(0 1%) fill-box	ellipse(0px 1%) fill-box
+border-shape: none	none
+border-shape: xywh(-3% 0 1% 2.5%) view-box	inset(0px 102% 97.5% -3%) view-box
+border-spacing: 0 50vmin	0px 360px
+border-spacing: 0.5px	0.5px
+border-spacing: 0.5rem	8px
+border-spacing: 1.5px	1.5px
+border-spacing: 1em 2em	20px 40px
+border-start-end-radius: 0	0px
+border-start-end-radius: 0.3333333vmin +4rem	2.4px 64px
+border-start-end-radius: 0.5cm	18.8976px
+border-start-end-radius: 2em 2ch	40px 20px
+border-start-start-radius: +4em	80px
+border-start-start-radius: 0	0px
+border-start-start-radius: 0%	0%
+border-start-start-radius: 10%	10%
+border-start-start-radius: 255vmin 50cm	1836px 1889.76px
+border-style: double dashed dashed	double dashed dashed
+border-style: double double	double
+border-style: double inset inset hidden	double inset inset hidden
+border-style: hidden hidden	hidden
+border-style: hidden ridge none	hidden ridge none
+border-top-color: ButtonText	rgb(0, 0, 0)
+border-top-color: canvas	rgb(255, 255, 255)
+border-top-color: light-dark(ButtonText , canvas)	rgb(0, 0, 0)
+border-top-color: light-dark(hsla(from rgba(0.3333333, 2, 3) calc(1 + 2) +4 l) , lab(none none none))	color(srgb 0.00679739 0.00630065 0.00627451)
+border-top-color: transparent	rgba(0, 0, 0, 0)
+border-top-left-radius: 0.25cm	9.44882px
+border-top-left-radius: 0rem	0px
+border-top-left-radius: 1em 2em	20px 40px
+border-top-left-radius: 2.5%	2.5%
+border-top-left-radius: 255vw 0	3264px 0px
+border-top-right-radius: 0%	0%
+border-top-right-radius: 10%	10%
+border-top-right-radius: 10dvh	72px
+border-top-right-radius: 2.5%	2.5%
+border-top-right-radius: 255vh	1836px
+border-top-style: dotted	dotted
+border-top-style: hidden	hidden
+border-top-style: inset	inset
+border-top-style: solid	solid
+border-top-width: 0	0px
+border-top-width: 1.5px	0px
+border-top-width: thick	0px
+border-top-width: thin	0px
+border-top: 1px solid red	1px solid rgb(255, 0, 0)
+border-top: dashed	3px dashed rgb(1, 2, 3)
+border-top: double oklch(1e2 none none / none)	3px double oklch(1 none none / none)
+border-top: inset	3px inset rgb(1, 2, 3)
+border-top: medium groove light-dark(rgba(50, 3, 1e2 , .25) , rgba(none none .25 / 1e2))	3px groove rgba(50, 3, 100, 0.25)
+border-width: +4vmin medium +4vmin 0	0px
+border-width: 1.5dvh calc(7.125 * 1.5ch) medium	0px
+border-width: 1px	0px
+border-width: medium	0px
+border-width: medium thin .25rem	0px
+border: 0.01px solid	1px solid rgb(1, 2, 3)
+border: 0.5px solid	1px solid rgb(1, 2, 3)
+border: 1.7px solid	1px solid rgb(1, 2, 3)
+border: 1px solid	1px solid rgb(1, 2, 3)
+border: 2px	0px none rgb(1, 2, 3)
+bottom: 10dvh	72px
+bottom: anchor(0.5% , 0)	0px
+bottom: anchor(bottom , 10%)	10%
+bottom: auto	auto
+box-decoration-break: clone	clone
+box-decoration-break: slice	slice
+box-shadow: 0 0 0	rgb(1, 2, 3) 0px 0px 0px 0px
+box-shadow: 0 0 0 0 inset	rgb(1, 2, 3) 0px 0px 0px 0px inset
+box-shadow: 0 0 1em currentcolor	rgb(1, 2, 3) 0px 0px 20px 0px
+box-shadow: none	none
+box-sizing: border-box	border-box
+box-sizing: content-box	content-box
+break-after: always	auto
+break-after: avoid	avoid
+break-after: avoid-column	avoid-column
+break-after: avoid-page	avoid-page
+break-after: column	column
+break-before: avoid	avoid
+break-before: avoid-column	avoid-column
+break-before: left	left
+break-before: recto	recto
+break-inside: auto	auto
+break-inside: avoid-column	avoid-column
+break-inside: avoid-page	avoid-page
+buffered-rendering: static	static
+caption-side: bottom	bottom
+caption-side: top	top
+caret-animation: manual	manual
+caret-color: auto	rgb(1, 2, 3)
+caret-shape: bar	bar
+caret-shape: block	block
+caret-shape: underscore	underscore
+caret: red	
+clear: inline-end	inline-end
+clear: inline-start	inline-start
+clear: right	right
+clip-path: circle()	circle()
+clip-path: circle(10px at right 5px top)	none
+clip-path: circle(50% at left)	circle(50% at 0% 50%)
+clip-path: circle(at left)	circle(at 0% 50%)
+clip-path: circle(at right 3pt) border-box	circle(at 100% 4px)
+clip-rule: evenodd	evenodd
+clip-rule: nonzero	nonzero
+clip: auto	auto
+clip: rect(1em, 2em, auto, 0)	rect(20px, 40px, auto, 0px)
+clip: rect(auto , 1vw , .25vw , calc(1.5px / 3))	rect(auto, 12.8px, 3.2px, 0.5px)
+clip: rect(auto , calc(0.5pt / 3) , auto , 0ex)	rect(auto, 0.222222px, auto, 0px)
+color-interpolation-filters: auto	auto
+color-interpolation-filters: linearRGB	linearrgb
+color-interpolation-filters: sRGB	srgb
+color-interpolation: linearRGB	linearrgb
+color-interpolation: sRGB	srgb
+color-rendering: auto	auto
+color-scheme: dark light	dark light
+color-scheme: dark only	dark only
+color-scheme: foo	foo
+color-scheme: light \31 a dark 	light \31 a dark
+color-scheme: normal	normal
+color: #000	rgb(0, 0, 0)
+color: #123456	rgb(18, 52, 86)
+color: #12345678	rgba(18, 52, 86, 0.47)
+color: #abc	rgb(170, 187, 204)
+color: #fff	rgb(255, 255, 255)
+color: alpha(from hwb(105.76 53.78% 53.54%) / 0.4)	color(srgb 0.501118 0.501118 0.501118 / 0.4)
+color: alpha(from lab(3.9 -30.99 -55.0 / none) / 0.4)	lab(3.9 -30.99 -55 / 0.4)
+color: alpha(from lab(85.01 24.74 23.1) / 0.4)	lab(85.01 24.74 23.1 / 0.4)
+color: alpha(from lab(none -46.22 -38.97 / 30%) / 0.4)	lab(none -46.22 -38.97 / 0.4)
+color: alpha(from oklab(0.5988 -0.1854 -0.2496) / 0.4)	oklab(0.5988 -0.1854 -0.2496 / 0.4)
+color: alpha(from oklch(0.4931 0.0234 313.38 / 30%) / 0.4)	oklch(0.4931 0.0234 313.38 / 0.4)
+color: alpha(from transparent / 0.4)	color(srgb 0 0 0 / 0.4)
+color: black	rgb(0, 0, 0)
+color: blue	rgb(0, 0, 255)
+color: color(a98-rgb 0.101 0.127 0.144 / 0.5)	color(a98-rgb 0.101 0.127 0.144 / 0.5)
+color: color(a98-rgb 0.74 0.097 0.033 / none)	color(a98-rgb 0.74 0.097 0.033 / none)
+color: color(a98-rgb 0.968 0.351 0.893 / 30%)	color(a98-rgb 0.968 0.351 0.893 / 0.3)
+color: color(display-p3 0.446 0.795 0.118)	color(display-p3 0.446 0.795 0.118)
+color: color(display-p3 0.636 0.261 0.408 / 30%)	color(display-p3 0.636 0.261 0.408 / 0.3)
+color: color(display-p3 0.909 0.149 0.987 / 30%)	color(display-p3 0.909 0.149 0.987 / 0.3)
+color: color(display-p3-linear 0.096 0.772 0.547 / 30%)	color(display-p3-linear 0.096 0.772 0.547 / 0.3)
+color: color(display-p3-linear 0.185 0.317 0.027 / none)	color(display-p3-linear 0.185 0.317 0.027 / none)
+color: color(display-p3-linear 0.249 0.408 0.182)	color(display-p3-linear 0.249 0.408 0.182)
+color: color(display-p3-linear 0.297 0.464 0.361 / 0.5)	color(display-p3-linear 0.297 0.464 0.361 / 0.5)
+color: color(display-p3-linear 0.563 0.326 0.102 / none)	color(display-p3-linear 0.563 0.326 0.102 / none)
+color: color(display-p3-linear 0.65 0.686 0.631 / 30%)	color(display-p3-linear 0.65 0.686 0.631 / 0.3)
+color: color(display-p3-linear 0.853 0.619 0.848 / none)	color(display-p3-linear 0.853 0.619 0.848 / none)
+color: color(display-p3-linear 0.937 0.988 0.302 / 0.5)	color(display-p3-linear 0.937 0.988 0.302 / 0.5)
+color: color(from color(display-p3 0.531 0.831 0.474 / 30%) srgb-linear r g b)	color(srgb-linear 0.15063 0.675182 0.15303 / 0.3)
+color: color(from color(xyz 0.363 0.679 0.522) srgb r g b)	color(srgb -0.392761 0.974845 0.689729)
+color: color(from hsl(196.66 71.66% 82.68% / 0.5) xyz-d65 x y z)	color(xyz-d65 0.61632 0.698416 0.946092 / 0.5)
+color: color(from hwb(117.89 15.02% 40.91%) xyz-d65 x y z)	color(xyz-d65 0.123359 0.22668 0.0558393)
+color: color(from hwb(154.73 29.45% 23.73% / 30%) a98-rgb r g b)	color(a98-rgb 0.486629 0.75729 0.570274 / 0.3)
+color: color(from hwb(358.59 57.05% 2.61% / 30%) xyz-d65 x y z)	color(xyz-d65 0.54371 0.425534 0.333191 / 0.3)
+color: color(from lab(41.7 70.07 62.27) srgb r g b)	color(srgb 0.786725 -0.0901648 -0.0391124)
+color: color(from lab(60.8 28.98 48.69 / 30%) prophoto-rgb r g b)	color(prophoto-rgb 0.60703 0.455595 0.234243 / 0.3)
+color: color(from lch(31.51 14.16 311.61 / none) xyz-d50 x y z)	color(xyz-d50 0.0757948 0.0687039 0.0816311 / none)
+color: color(from lch(57.13 112.21 none) xyz-d50 x y z)	color(xyz-d50 0.602336 0.250561 0.206738)
+color: color(from oklab(0.1065 0.1832 -0.1072 / 0.5) srgb r g b)	color(srgb 0.130771 -0.0762189 0.150795 / 0.5)
+color: color(from oklab(0.6758 -0.0961 0.0031 / none) prophoto-rgb r g b)	color(prophoto-rgb 0.422722 0.574059 0.528134 / none)
+color: color(from oklch(0.129 0.2454 50.69 / 0.5) srgb-linear r g b)	color(srgb-linear 0.0467732 -0.0123577 -0.00452841 / 0.5)
+color: color(from rgb(151 90 14 / none) xyz-d50 x y z)	color(xyz-d50 0.174955 0.142414 0.0173677 / none)
+color: color(from rgb(227 64 67) display-p3 r g b)	color(display-p3 0.821521 0.303632 0.289027)
+color: color(from rgb(3 160 157) xyz-d50 x y z)	color(xyz-d50 0.184026 0.272642 0.274905)
+color: color(from transparent xyz-d50 x y z)	color(xyz-d50 0 0 0 / 0)
+color: color(prophoto-rgb 0.063 0.833 0.283)	color(prophoto-rgb 0.063 0.833 0.283)
+color: color(prophoto-rgb 0.083 0.521 0.453 / 0.5)	color(prophoto-rgb 0.083 0.521 0.453 / 0.5)
+color: color(prophoto-rgb 0.31 0.89 0.526)	color(prophoto-rgb 0.31 0.89 0.526)
+color: color(prophoto-rgb 0.379 0.852 0.606)	color(prophoto-rgb 0.379 0.852 0.606)
+color: color(prophoto-rgb 0.408 0.063 0.432)	color(prophoto-rgb 0.408 0.063 0.432)
+color: color(prophoto-rgb 0.71 0.148 0.105)	color(prophoto-rgb 0.71 0.148 0.105)
+color: color(prophoto-rgb 0.934 0.565 0.33 / none)	color(prophoto-rgb 0.934 0.565 0.33 / none)
+color: color(prophoto-rgb none 0.385 0.238)	color(prophoto-rgb none 0.385 0.238)
+color: color(rec2020 0.063 0.356 0.587 / none)	color(rec2020 0.063 0.356 0.587 / none)
+color: color(rec2020 0.202 0.024 0.618 / none)	color(rec2020 0.202 0.024 0.618 / none)
+color: color(rec2020 0.795 0.74 0.922 / 0.5)	color(rec2020 0.795 0.74 0.922 / 0.5)
+color: color(rec2020 0.852 0.728 0.902)	color(rec2020 0.852 0.728 0.902)
+color: color(srgb 0.216 0.723 0.812 / none)	color(srgb 0.216 0.723 0.812 / none)
+color: color(srgb 0.53 0.516 0.798 / none)	color(srgb 0.53 0.516 0.798 / none)
+color: color(srgb none 0.19 0.929 / 0.5)	color(srgb none 0.19 0.929 / 0.5)
+color: color(srgb-linear 0.041 0.47 0.443)	color(srgb-linear 0.041 0.47 0.443)
+color: color(srgb-linear 0.719 0.043 0.716)	color(srgb-linear 0.719 0.043 0.716)
+color: color(srgb-linear 0.756 0.942 0.344)	color(srgb-linear 0.756 0.942 0.344)
+color: color(srgb-linear 0.779 0.339 0.612)	color(srgb-linear 0.779 0.339 0.612)
+color: color(srgb-linear 0.846 0.451 0.657 / none)	color(srgb-linear 0.846 0.451 0.657 / none)
+color: color(srgb-linear 0.922 0.292 0.432)	color(srgb-linear 0.922 0.292 0.432)
+color: color(srgb-linear none 0.578 0.481 / none)	color(srgb-linear none 0.578 0.481 / none)
+color: color(xyz 0.994 0.338 0.176 / 0.5)	color(xyz-d65 0.994 0.338 0.176 / 0.5)
+color: color(xyz none 0.323 0.038 / 30%)	color(xyz-d65 none 0.323 0.038 / 0.3)
+color: color(xyz-d50 0.032 0.979 0.403 / none)	color(xyz-d50 0.032 0.979 0.403 / none)
+color: color(xyz-d50 0.193 0.356 0.46)	color(xyz-d50 0.193 0.356 0.46)
+color: color(xyz-d50 0.265 0.716 0.957 / 0.5)	color(xyz-d50 0.265 0.716 0.957 / 0.5)
+color: color(xyz-d50 0.302 0.548 0.607 / none)	color(xyz-d50 0.302 0.548 0.607 / none)
+color: color(xyz-d50 0.368 0.698 0.503 / none)	color(xyz-d50 0.368 0.698 0.503 / none)
+color: color(xyz-d50 0.54 0.571 0.377)	color(xyz-d50 0.54 0.571 0.377)
+color: color(xyz-d50 0.672 0.998 0.37 / none)	color(xyz-d50 0.672 0.998 0.37 / none)
+color: color(xyz-d50 0.859 0.476 0.682 / none)	color(xyz-d50 0.859 0.476 0.682 / none)
+color: color(xyz-d50 0.868 0.492 0.515)	color(xyz-d50 0.868 0.492 0.515)
+color: color(xyz-d65 0.197 0.836 0.641 / 30%)	color(xyz-d65 0.197 0.836 0.641 / 0.3)
+color: color(xyz-d65 0.481 0.479 0.615)	color(xyz-d65 0.481 0.479 0.615)
+color: color(xyz-d65 0.621 0.673 0.672)	color(xyz-d65 0.621 0.673 0.672)
+color: color-mix(in a98-rgb, hwb(234.18 32.46% 39.62% / 0.5) 20%, hsl(89.86 16.59% 52.27% / 30%) 29%)	color(a98-rgb 0.431662 0.466463 0.524789 / 0.187)
+color: color-mix(in display-p3, oklch(none 0.073 18.16) 6%, oklab(0.3059 none 0.283 / 30%) 20%)	color(display-p3 0.175863 0.0234953 -0.0612948 / 0.12)
+color: color-mix(in hsl decreasing hue, hwb(89.9 38.55% 43.16%) 20%, #000 11%)	color(srgb 0.307837 0.345774 0.269645 / 0.31)
+color: color-mix(in hsl increasing hue , canvas 0%, currentColor)	color(srgb 0.00392157 0.00784314 0.0117647)
+color: color-mix(in hsl longer hue, hsl(236.82 78.26% 57.35% / 30%) 0%, hwb(256.0 45.78% 8.54% / 30%))	color(srgb 0.579613 0.4578 0.9146 / 0.3)
+color: color-mix(in hwb longer hue, lab(91.54 34.01 51.94 / 30%) 20%, hwb(252.93 45.16% 20.54%) 15%)	color(srgb 0.470431 0.915475 0.487266 / 0.21)
+color: color-mix(in lab, #12345678 96%, rgb(77 188 3 / 30%) 99%)	lab(39.3689 -22.3379 11.21 / 0.383982)
+color: color-mix(in lab, color(srgb-linear 0.466 0.826 0.076 / 0.5) 8%, lab(8.62 63.97 39.36))	lab(11.8866 59.8924 40.4969 / 0.96)
+color: color-mix(in lch decreasing hue, lch(88.68 25.52 96.36), rgb(94 115 32 / 30%) 20%)	lch(85.6642 26.8349 27.7091 / 0.86)
+color: color-mix(in oklab, lab(81.85 -36.84 40.93 / 0.5), lch(1.81 94.53 none / 30%))	oklab(0.581081 0.069748 0.0573891 / 0.4)
+color: color-mix(in oklab, oklab(0.0489 0.2052 0.0874 / 30%), lab(14.97 -17.21 24.48 / 30%))	oklab(0.154446 0.07431 0.076074 / 0.3)
+color: color-mix(in oklch decreasing hue, color(xyz-d50 0.506 0.805 0.111 / none), oklch(0.4046 0.1729 246.12))	oklch(0.655361 0.219335 11.0831)
+color: color-mix(in oklch increasing hue, #12345678 20%, oklch(0.0432 0.1436 43.02 / 0.5))	oklch(0.0957641 0.130046 12.6512 / 0.494118)
+color: color-mix(in oklch longer hue, rgb(56 170 59), color(display-p3-linear 0.732 0.821 0.835) 3%)	oklch(0.659171 0.176527 154.293)
+color: color-mix(in prophoto-rgb, oklab(0.7465 0.1009 0.1713 / none) 55%, color(srgb-linear 0.893 0.39 0.739))	color(prophoto-rgb 0.795654 0.575855 0.422955)
+color: color-mix(in srgb, hsl(245.2 11.61% 66.51% / 30%), color(rec2020 0.836 0.931 0.705 / 30%) 20%)	color(srgb 0.667583 0.690961 0.704723 / 0.3)
+color: color-mix(in srgb-linear, rebeccapurple, lime 20%)	color(srgb-linear 0.106295 0.226484 0.254837)
+color: color-mix(in xyz, color(a98-rgb 0.892 0.548 0.522), color(a98-rgb 0.563 0.038 0.118 / none))	color(xyz-d65 0.353855 0.250739 0.146811)
+color: color-mix(in xyz, hwb(241.99 56.43% 38.75%) 43%, red 20%)	color(xyz-d65 0.318825 0.260512 0.248706 / 0.63)
+color: color-mix(in xyz-d50, rgb(190 36 66) 92%, color(xyz 0.118 0.988 0.443 / 0.5))	color(xyz-d50 0.234332 0.165679 0.0602458 / 0.96)
+color: color-mix(lch(95.21 102.7 247.99 / 30%) 96%, rgb(173 150 180 / 0.5) 20%)	oklab(0.893726 -0.150635 -0.207581 / 0.334483)
+color: color-mix(red 97%, oklab(0.9492 0.0672 -0.0427 / 0.5) 36%)	oklab(0.678246 0.200199 0.0994762 / 0.864662)
+color: color-mix(transparent 42%, rgb(2 239 165 / none))	oklab(0 0 0 / 0)
+color: contrast-color(#12345678)	rgb(255, 255, 255)
+color: contrast-color(#abc)	rgb(0, 0, 0)
+color: contrast-color(color(a98-rgb 0.984 0.212 0.846))	rgb(0, 0, 0)
+color: contrast-color(color(srgb-linear 0.365 0.195 0.324 / none))	rgb(0, 0, 0)
+color: contrast-color(gray)	rgb(0, 0, 0)
+color: contrast-color(hsl(324.03 96.09% 52.48% / 30%))	rgb(0, 0, 0)
+color: contrast-color(hwb(37.54 33.53% 15.18% / 0.5))	rgb(0, 0, 0)
+color: contrast-color(lch(85.52 110.32 none / none))	rgb(0, 0, 0)
+color: contrast-color(oklab(0.6663 -0.1345 -0.1507 / none))	rgb(0, 0, 0)
+color: contrast-color(red)	rgb(0, 0, 0)
+color: contrast-color(rgb(100%, 3%, 100% , 7.125))	rgb(0, 0, 0)
+color: currentcolor	rgb(1, 2, 3)
+color: gray	rgb(128, 128, 128)
+color: hsl(100.16 7.11% 24.35% / 30%)	rgba(61, 67, 58, 0.3)
+color: hsl(11.98 83.73% 93.95%)	rgb(252, 232, 227)
+color: hsl(117.25 52.9% 5.36%)	rgb(7, 21, 6)
+color: hsl(119.69 31.08% 23.07% / 30%)	rgba(41, 77, 41, 0.3)
+color: hsl(126.35 56.59% 45.39% / 30%)	rgba(50, 181, 64, 0.3)
+color: hsl(126.66 38.46% 69.36% / 30%)	rgba(147, 207, 153, 0.3)
+color: hsl(149.82 88.19% 24.43% / 0.5)	rgba(7, 117, 62, 0.5)
+color: hsl(155.3 67.68% 38.33% / 0.5)	rgba(32, 164, 109, 0.5)
+color: hsl(16.35 27.34% 4.56%)	rgb(15, 10, 8)
+color: hsl(170.82 62.5% 88.53% / 0.5)	rgba(207, 244, 238, 0.5)
+color: hsl(184.42 89.36% 76.99% / 30%)	rgba(144, 241, 249, 0.3)
+color: hsl(218.14 83.8% 22.19%)	rgb(9, 44, 104)
+color: hsl(231.1 92.37% 87.54%)	rgb(194, 203, 253)
+color: hsl(233.24 43.34% 51.75% / 0.5)	rgba(79, 91, 185, 0.5)
+color: hsl(265.0 none 76.46%)	hsl(265 none 76.46%)
+color: hsl(269.09 45.77% 17.34%)	rgb(44, 24, 64)
+color: hsl(277.51 86.02% 66.1% / 30%)	rgba(187, 94, 243, 0.3)
+color: hsl(281.13 97.21% 21.67% / 0.5)	rgba(75, 2, 109, 0.5)
+color: hsl(285.33 31.68% 90.88% / 30%)	rgba(236, 224, 239, 0.3)
+color: hsl(310.86 38.89% 1.87%)	rgb(7, 3, 6)
+color: hsl(321.05 96.8% 54.83%)	rgb(251, 28, 173)
+color: hsl(323.83 61.35% 10.89% / none)	hsl(323.83 61.35% 10.89% / none)
+color: hsl(339.62 61.17% 15.02%)	rgb(62, 15, 31)
+color: hsl(348.29 43.24% 84.38% / 0.5)	rgba(232, 198, 205, 0.5)
+color: hsl(35.54 90.02% 79.7% / 30%)	rgba(250, 212, 157, 0.3)
+color: hsl(350.36 83.52% 26.59%)	rgb(124, 11, 29)
+color: hsl(44.19 46.82% 1.15%)	rgb(4, 4, 2)
+color: hsl(54.4 50.58% 55.49% / 0.5)	rgba(199, 188, 84, 0.5)
+color: hsl(78.66 none 95.87% / none)	hsl(78.66 none 95.87% / none)
+color: hsl(94.97 81.74% 59.6%)	rgb(138, 236, 68)
+color: hsl(99.24 9.21% 30.62% / 0.5)	rgba(76, 85, 71, 0.5)
+color: hsl(from color(display-p3 0.941 0.967 0.894) calc(h + 0.1) s l / alpha)	color(srgb 0.934756 0.968123 0.88702)
+color: hsl(from hsl(227.98 43.3% 62.73% / 0.5) h s l)	color(srgb 0.465921 0.53058 0.788679 / 0.5)
+color: hsl(none 44.87% 52.87% / none)	hsl(none 44.87% 52.87% / none)
+color: hsl(none 77.7% 42.76%)	hsl(none 77.7% 42.76%)
+color: hwb(12.07 42.89% 34.48%)	rgb(167, 121, 109)
+color: hwb(131.2 38.41% 48.76%)	rgb(98, 131, 104)
+color: hwb(134.21 35.81% 45.46%)	rgb(91, 139, 103)
+color: hwb(136.97 37.02% 46.37%)	rgb(94, 137, 106)
+color: hwb(14.2 53.36% 28.86%)	rgb(181, 147, 136)
+color: hwb(156.06 17.79% 41.68%)	rgb(45, 149, 107)
+color: hwb(160.85 8.32% 19.6% / none)	hwb(160.85 8.32% 19.6% / none)
+color: hwb(166.16 1.54% 14.2% / none)	hwb(166.16 1.54% 14.2% / none)
+color: hwb(203.1 5.35% 14.22%)	rgb(14, 140, 219)
+color: hwb(204.73 5.32% 15.5%)	rgb(14, 132, 215)
+color: hwb(234.51 26.64% 30.14%)	rgb(68, 78, 178)
+color: hwb(249.62 10.93% 57.58% / 30%)	rgba(41, 28, 108, 0.3)
+color: hwb(257.83 14.16% 18.4% / none)	hwb(257.83 14.16% 18.4% / none)
+color: hwb(262.83 55.41% 47.33%)	rgb(138, 138, 138)
+color: hwb(277.81 15.49% 30.18% / none)	hwb(277.81 15.49% 30.18% / none)
+color: hwb(279.0 25.75% 13.37%)	rgb(167, 66, 221)
+color: hwb(283.7 13.26% 27.36% / 0.5)	rgba(144, 34, 185, 0.5)
+color: hwb(329.44 10.19% 30.13%)	rgb(178, 26, 103)
+color: hwb(340.95 42.59% 29.78% / none)	hwb(340.95 42.59% 29.78% / none)
+color: hwb(353.3 8.02% 39.38% / none)	hwb(353.3 8.02% 39.38% / none)
+color: hwb(354.95 16.26% 43.2% / 30%)	rgba(145, 41, 50, 0.3)
+color: hwb(38.27 27.49% 26.31%)	rgb(188, 145, 70)
+color: hwb(71.37 26.25% 10.26% / none)	hwb(71.37 26.25% 10.26% / none)
+color: hwb(84.14 55.62% 47.45% / none)	hwb(84.14 55.62% 47.45% / none)
+color: hwb(87.73 29.96% 34.86% / 30%)	rgba(125, 166, 76, 0.3)
+color: hwb(from black h w calc(b * 0.5) / alpha)	hwb(none 0% 50%)
+color: hwb(from color(xyz 0.171 0.44 0.823 / none) h w 20)	hwb(181.816 -75.6479% 20% / none)
+color: hwb(from lab(44.48 -74.06 77.45) h w b / alpha)	color(srgb -0.297251 0.509038 -0.187734)
+color: hwb(from navy h w b / 0.3)	color(srgb 0 0 0.501961 / 0.3)
+color: hwb(from red h w b / 0.3)	color(srgb 1 0 0 / 0.3)
+color: hwb(from rgb(+4, 1, 7.125 , 7.125) h calc(1 + 2) h)	color(srgb 0.0110137 0.0110137 0.0110137)
+color: lab(0.15 3.15 -6.89 / 0.5)	lab(0.15 3.15 -6.89 / 0.5)
+color: lab(11.68 -29.17 83.68)	lab(11.68 -29.17 83.68)
+color: lab(13.73 none 8.48)	lab(13.73 none 8.48)
+color: lab(16.61 60.75 -96.16)	lab(16.61 60.75 -96.16)
+color: lab(23.02 none -0.75 / 0.5)	lab(23.02 none -0.75 / 0.5)
+color: lab(38.28 40.67 96.48 / none)	lab(38.28 40.67 96.48 / none)
+color: lab(43.3 -58.3 -27.47)	lab(43.3 -58.3 -27.47)
+color: lab(44.21 -3.96 -70.11 / 30%)	lab(44.21 -3.96 -70.11 / 0.3)
+color: lab(45.32 70.45 -9.29)	lab(45.32 70.45 -9.29)
+color: lab(47.05 20.97 -59.46 / 30%)	lab(47.05 20.97 -59.46 / 0.3)
+color: lab(48.21 -60.65 94.57 / none)	lab(48.21 -60.65 94.57 / none)
+color: lab(50.85 1.42 34.05 / 0.5)	lab(50.85 1.42 34.05 / 0.5)
+color: lab(55.32 -45.86 -60.88 / none)	lab(55.32 -45.86 -60.88 / none)
+color: lab(57.11 -20.29 -98.01)	lab(57.11 -20.29 -98.01)
+color: lab(60.54 none -76.88)	lab(60.54 none -76.88)
+color: lab(63.98 -77.46 20.74)	lab(63.98 -77.46 20.74)
+color: lab(68.35 -26.26 -24.82 / 0.5)	lab(68.35 -26.26 -24.82 / 0.5)
+color: lab(7.76 none -30.97 / 0.5)	lab(7.76 none -30.97 / 0.5)
+color: lab(7.77 -28.83 51.92 / 0.5)	lab(7.77 -28.83 51.92 / 0.5)
+color: lab(72.69 17.76 90.39)	lab(72.69 17.76 90.39)
+color: lab(77.82 none -72.46 / 0.5)	lab(77.82 none -72.46 / 0.5)
+color: lab(79.7 -6.59 72.44)	lab(79.7 -6.59 72.44)
+color: lab(79.76 -79.17 29.31)	lab(79.76 -79.17 29.31)
+color: lab(80.7 27.83 80.83)	lab(80.7 27.83 80.83)
+color: lab(88.9 40.94 -26.05 / 0.5)	lab(88.9 40.94 -26.05 / 0.5)
+color: lab(89.21 -86.13 68.73 / none)	lab(89.21 -86.13 68.73 / none)
+color: lab(9.88 -85.09 -78.04 / 30%)	lab(9.88 -85.09 -78.04 / 0.3)
+color: lab(90.09 -9.0 -68.19)	lab(90.09 -9 -68.19)
+color: lab(98.58 45.73 0.1)	lab(98.58 45.73 0.1)
+color: lab(98.83 31.12 62.19 / 30%)	lab(98.83 31.12 62.19 / 0.3)
+color: lab(99.78 7.36 -33.66)	lab(99.78 7.36 -33.66)
+color: lab(from color(xyz-d50 0.835 0.716 0.851 / none) l calc(a * 0.5) b / calc(alpha / 2))	lab(87.7757 14.6395 -23.1475 / 0)
+color: lab(none -24.69 -68.05)	lab(none -24.69 -68.05)
+color: lch(10.3 75.84 none)	lch(10.3 75.84 none)
+color: lch(100 none none)	lch(100 none none)
+color: lch(16.33 74.31 353.86)	lch(16.33 74.31 353.86)
+color: lch(19.4 65.76 266.94)	lch(19.4 65.76 266.94)
+color: lch(23.85 75.64 107.26)	lch(23.85 75.64 107.26)
+color: lch(25.09 55.54 281.16 / none)	lch(25.09 55.54 281.16 / none)
+color: lch(25.72 101.62 283.72 / none)	lch(25.72 101.62 283.72 / none)
+color: lch(25.95 85.71 353.89 / 30%)	lch(25.95 85.71 353.89 / 0.3)
+color: lch(31.19 35.12 359.61)	lch(31.19 35.12 359.61)
+color: lch(32.85 11.2 344.19 / 0.5)	lch(32.85 11.2 344.19 / 0.5)
+color: lch(35.62 12.47 298.87)	lch(35.62 12.47 298.87)
+color: lch(36.87 57.32 347.71 / 0.5)	lch(36.87 57.32 347.71 / 0.5)
+color: lch(37.42 40.89 174.22)	lch(37.42 40.89 174.22)
+color: lch(4.02 13.38 115.11)	lch(4.02 13.38 115.11)
+color: lch(50.71 95.49 113.39 / 30%)	lch(50.71 95.49 113.39 / 0.3)
+color: lch(57.32 4.31 182.33)	lch(57.32 4.31 182.33)
+color: lch(58.07 1.39 90.25)	lch(58.07 1.39 90.25)
+color: lch(68.29 103.57 288.13 / 30%)	lch(68.29 103.57 288.13 / 0.3)
+color: lch(70.6 46.61 28.62 / 30%)	lch(70.6 46.61 28.62 / 0.3)
+color: lch(82.35 56.85 305.44)	lch(82.35 56.85 305.44)
+color: lch(83.86 95.56 none)	lch(83.86 95.56 none)
+color: lch(85.66 93.45 243.98 / 0.5)	lch(85.66 93.45 243.98 / 0.5)
+color: lch(91.5 55.32 158.91 / 30%)	lch(91.5 55.32 158.91 / 0.3)
+color: lch(91.65 64.73 315.54 / none)	lch(91.65 64.73 315.54 / none)
+color: lch(94.28 112.83 308.48 / 0.5)	lch(94.28 112.83 308.48 / 0.5)
+color: lch(98.06 64.44 88.36 / 0.5)	lch(98.06 64.44 88.36 / 0.5)
+color: lch(from hsl(24.77 none 86.63% / 30%) l c h)	lch(88.0812 none none / 0.3)
+color: lch(from transparent l c h)	lch(0 0 none / 0)
+color: light-dark(color(srgb-linear 0.13 0.587 0.915 / 30%), #000)	color(srgb-linear 0.13 0.587 0.915 / 0.3)
+color: light-dark(color(xyz-d50 0.311 0.283 0.78 / none), oklab(0.0162 0.1134 -0.1111))	color(xyz-d50 0.311 0.283 0.78 / none)
+color: light-dark(gray, hwb(176.6 16.0% 12.29%))	rgb(128, 128, 128)
+color: light-dark(lch(14.51 32.14 193.0), color(display-p3 0.42 0.836 0.294))	lch(14.51 32.14 193)
+color: light-dark(lch(18.03 52.45 122.99 / none), hwb(201.3 2.53% 55.36%))	lch(18.03 52.45 122.99 / none)
+color: light-dark(lch(41.08 93.24 140.87 / 0.5), oklch(0.7671 0.0697 19.88))	lch(41.08 93.24 140.87 / 0.5)
+column-count: 1	1
+column-count: 2	2
+column-count: 3	3
+column-count: auto	auto
+column-count: min(min(max(10,1 , 2), calc(10 * 7.125)), calc(calc(10 + +4) + 100))	10
+column-fill: auto	auto
+column-fill: balance	balance
+column-gap: .25%	0.25%
+column-gap: 0	0px
+column-gap: 0.5%	0.5%
+column-gap: 3px	3px
+column-gap: normal	normal
+column-height: 0	0px
+column-height: 0.25cm	9.44882px
+column-height: auto	auto
+column-rule-break: intersection	intersection
+column-rule-break: none	none
+column-rule-break: normal	normal
+column-rule-color: canvas , repeat(auto , transparent) , repeat(7 , transparent, ButtonText)	rgb(255, 255, 255), repeat(auto, rgba(0, 0, 0, 0)), repeat(7, rgba(0, 0, 0, 0), rgb(0, 0, 0))
+column-rule-color: currentColor	rgb(1, 2, 3)
+column-rule-color: repeat(3 , currentColor) , repeat(auto , light-dark(currentColor , rebeccapurple)) ,	repeat(3, rgb(1, 2, 3)), repeat(auto, rgb(1, 2, 3))
+column-rule-color: repeat(auto , hsl(.25rad 0 1.5)) , #abc8 , rgba(from rgba(from rgb(1.5, 50, +4 , 360%) g g g) r b b / +4%)	repeat(auto, rgb(4, 4, 4)), rgba(170, 187, 204, 0.533), color(srgb 0.196078 0.196078 0.196078 / 0.04)
+column-rule-inset-cap-end: 2.5%	2.5%
+column-rule-inset-cap-end: overlap-join	overlap-join
+column-rule-inset-cap-start: -3cm	-113.386px
+column-rule-inset-cap-start: -3em	-60px
+column-rule-inset-cap-start: 0vh	0px
+column-rule-inset-cap-start: 10em	200px
+column-rule-inset-cap-start: 1px	1px
+column-rule-inset-cap: 0.3333333cm overlap-join	12.5984px overlap-join
+column-rule-inset-cap: 1.5vmin -1vh	10.8px -7.2px
+column-rule-inset-cap: 1ch	10px
+column-rule-inset-cap: 255rem	4080px
+column-rule-inset-cap: 360cm 50rem	13606.3px 800px
+column-rule-inset-end: +4vmin	28.8px
+column-rule-inset-end: 0	0px
+column-rule-inset-end: 100dvh	720px
+column-rule-inset-end: 255vw	3264px
+column-rule-inset-end: 3px	3px
+column-rule-inset-junction-end: 0%	0%
+column-rule-inset-junction-end: overlap-join	overlap-join
+column-rule-inset-junction-start: 0.5%	0.5%
+column-rule-inset-junction-start: 100%	100%
+column-rule-inset-junction-start: 3cm	113.386px
+column-rule-inset-junction-start: overlap-join	overlap-join
+column-rule-inset-junction: 1e2cqw 0	1280px 0px
+column-rule-inset-junction: 1e2rem	1600px
+column-rule-inset-junction: 3vw overlap-join	38.4px overlap-join
+column-rule-inset-junction: overlap-join	overlap-join
+column-rule-inset-junction: overlap-join 255cqw	overlap-join 3264px
+column-rule-inset-start: +4pt	5.33333px
+column-rule-inset-start: 0.5px	0.5px
+column-rule-inset-start: 2cm	75.5906px
+column-rule-inset-start: 50vw	640px
+column-rule-inset-start: overlap-join	overlap-join
+column-rule-inset: -1vw overlap-join / 255cqw	-12.8px overlap-join / 3264px 3264px
+column-rule-inset: 0.3333333vw 50em / overlap-join overlap-join	4.26667px 1000px / overlap-join overlap-join
+column-rule-inset: overlap-join	overlap-join
+column-rule-inset: overlap-join +4ch	overlap-join 40px / overlap-join 40px
+column-rule-inset: overlap-join overlap-join	overlap-join
+column-rule-style: groove , repeat(auto , outset)	groove, repeat(auto, outset)
+column-rule-style: repeat(1 , dotted) , repeat(auto , ridge) , solid, ridge	repeat(1, dotted), repeat(auto, ridge), solid, ridge
+column-rule-style: repeat(2 , ridge) , repeat(auto , none) ,	repeat(2, ridge), repeat(auto, none)
+column-rule-style: repeat(7 , hidden)	repeat(7, hidden)
+column-rule-style: ridge , repeat(auto , dotted) , ridge	ridge, repeat(auto, dotted), ridge
+column-rule-visibility-items: all	all
+column-rule-visibility-items: around	around
+column-rule-visibility-items: between	between
+column-rule-width: medium , repeat(auto , medium) ,	3px, repeat(auto, 3px)
+column-rule-width: repeat(2 , 100px), repeat(1 , thin)	repeat(2, 100px), repeat(1, 1px)
+column-rule-width: repeat(7 , thin)	repeat(7, 1px)
+column-rule-width: repeat(auto , 1e2ch)	repeat(auto, 1000px)
+column-rule-width: thin	1px
+column-rule: #abc8, thin, thin ridge	3px rgba(170, 187, 204, 0.533), 1px rgb(1, 2, 3), 1px ridge rgb(1, 2, 3)
+column-rule: .4px solid	1px solid rgb(1, 2, 3)
+column-rule: 1px solid	1px solid rgb(1, 2, 3)
+column-rule: clamp(calc(-1vw * 3), 100dvh, max(calc(2pt + -1pt * 0.5 - (7.125vw - 1e2pt)),7.125em , .25em)) double	142px double rgb(1, 2, 3)
+column-rule: dotted	3px dotted rgb(1, 2, 3)
+column-span: all	all
+column-width: 1em	20px
+column-width: 2rem	32px
+column-width: auto	auto
+column-wrap: auto	auto
+column-wrap: nowrap	nowrap
+column-wrap: wrap	wrap
+columns: 0	0px
+columns: 0 / 1.5ch	0px / 15px
+columns: 0.5cqw / .25pt	6.4px / 0.333333px
+columns: 1.5vh / 1px	10.8px / 1px
+columns: 10em	200px
+contain-intrinsic-block-size: 0rem	0px
+contain-intrinsic-block-size: 1e2em	2000px
+contain-intrinsic-block-size: auto 0.5vw	auto 6.4px
+contain-intrinsic-block-size: auto none	auto none
+contain-intrinsic-height: auto 0	auto 0px
+contain-intrinsic-height: auto none	auto none
+contain-intrinsic-height: none	none
+contain-intrinsic-inline-size: 1em	20px
+contain-intrinsic-inline-size: auto 0	auto 0px
+contain-intrinsic-inline-size: auto 1.5cqw	auto 19.2px
+contain-intrinsic-inline-size: auto none	auto none
+contain-intrinsic-inline-size: none	none
+contain-intrinsic-size: 0.5vmin	3.6px
+contain-intrinsic-size: 1px 2px	1px 2px
+contain-intrinsic-size: 360vh	2592px
+contain-intrinsic-size: auto 100em	auto 2000px
+contain-intrinsic-size: auto 100px	auto 100px
+contain-intrinsic-width: 0	0px
+contain-intrinsic-width: 1rem	16px
+contain-intrinsic-width: auto 1em	auto 20px
+contain-intrinsic-width: auto none	auto none
+contain-intrinsic-width: none	none
+contain: content	content
+contain: inline-size layout	inline-size layout
+contain: layout	layout
+contain: none	none
+contain: size layout paint	size layout paint
+container-name: bar	bar
+container-name: foo foo	foo foo
+container-name: span auto Bar	span auto Bar
+container-name: x1	x1
+container-name: x1 x1	x1 x1
+container-type: inline-size	inline-size
+container-type: inline-size scroll-state	inline-size scroll-state
+container-type: scroll-state	scroll-state
+container-type: size	size
+container: \31 a x1 / scroll-state inline-size	\31 a x1 / inline-size scroll-state
+container: a / inline-size	a / inline-size
+container: a b / size	a b / size
+container: foo x1 / inline-size	foo x1 / inline-size
+container: foo é	foo é
+content-visibility: hidden	hidden
+content-visibility: visible	visible
+content: "a" / "b"	"a" / "b"
+content: "a" counter(x)	"a" counter(x)
+content: contents attr(foo , foo) / counters(x1 , "a" , symbols(repeating-radial-gradient(, currentColor ,)))	normal
+content: counter(a, upper-roman) counters(b, ".") attr(title)	counter(a, upper-roman) counters(b, ".") ""
+content: leader('b c') counter(x1 , symbols(symbolic image-set(""))) / attr(foo ,) ""	normal
+corner-block-end-shape: bevel	superellipse(0)
+corner-block-end-shape: bevel round	superellipse(0) superellipse(1)
+corner-block-end-shape: round round	superellipse(1)
+corner-block-end-shape: round square	superellipse(1) superellipse(infinity)
+corner-block-end-shape: square	superellipse(infinity)
+corner-block-start-shape: bevel scoop	superellipse(0) superellipse(-1)
+corner-block-start-shape: bevel square	superellipse(0) superellipse(infinity)
+corner-block-start-shape: notch	superellipse(-infinity)
+corner-block-start-shape: round	superellipse(1)
+corner-block-start-shape: scoop	superellipse(-1)
+corner-bottom-left-shape: notch	superellipse(-infinity)
+corner-bottom-left-shape: round	superellipse(1)
+corner-bottom-left-shape: square	superellipse(infinity)
+corner-bottom-left-shape: superellipse(infinity)	superellipse(infinity)
+corner-bottom-right-shape: bevel	superellipse(0)
+corner-bottom-right-shape: round	superellipse(1)
+corner-bottom-right-shape: squircle	superellipse(2)
+corner-bottom-right-shape: superellipse(-infinity)	superellipse(-infinity)
+corner-bottom-shape: bevel	superellipse(0)
+corner-bottom-shape: bevel round	superellipse(0) superellipse(1)
+corner-bottom-shape: notch squircle	superellipse(-infinity) superellipse(2)
+corner-bottom-shape: scoop	superellipse(-1)
+corner-bottom-shape: squircle	superellipse(2)
+corner-end-end-shape: notch	superellipse(-infinity)
+corner-end-end-shape: square	superellipse(infinity)
+corner-end-end-shape: squircle	superellipse(2)
+corner-end-end-shape: superellipse(-infinity)	superellipse(-infinity)
+corner-end-start-shape: scoop	superellipse(-1)
+corner-end-start-shape: squircle	superellipse(2)
+corner-end-start-shape: superellipse(-3)	superellipse(-3)
+corner-end-start-shape: superellipse(1.5)	superellipse(1.5)
+corner-inline-end-shape: bevel round	superellipse(0) superellipse(1)
+corner-inline-end-shape: notch	superellipse(-infinity)
+corner-inline-end-shape: round scoop	superellipse(1) superellipse(-1)
+corner-inline-end-shape: round squircle	superellipse(1) superellipse(2)
+corner-inline-end-shape: scoop	superellipse(-1)
+corner-inline-start-shape: bevel	superellipse(0)
+corner-inline-start-shape: round square	superellipse(1) superellipse(infinity)
+corner-inline-start-shape: scoop	superellipse(-1)
+corner-inline-start-shape: scoop square	superellipse(-1) superellipse(infinity)
+corner-inline-start-shape: square	superellipse(infinity)
+corner-left-shape: bevel bevel	superellipse(0)
+corner-left-shape: notch	superellipse(-infinity)
+corner-left-shape: notch scoop	superellipse(-infinity) superellipse(-1)
+corner-left-shape: scoop	superellipse(-1)
+corner-left-shape: squircle	superellipse(2)
+corner-right-shape: bevel notch	superellipse(0) superellipse(-infinity)
+corner-right-shape: bevel superellipse(-infinity)	superellipse(0) superellipse(-infinity)
+corner-right-shape: notch round	superellipse(-infinity) superellipse(1)
+corner-right-shape: round	superellipse(1)
+corner-right-shape: scoop squircle	superellipse(-1) superellipse(2)
+corner-shape: bevel	superellipse(0)
+corner-shape: bevel square round	superellipse(0) superellipse(infinity) superellipse(1)
+corner-shape: bevel superellipse(-infinity) superellipse(infinity) superellipse(1.5)	superellipse(0) superellipse(-infinity) superellipse(infinity) superellipse(1.5)
+corner-shape: notch square superellipse(-infinity)	superellipse(-infinity) superellipse(infinity)
+corner-shape: scoop round squircle notch	superellipse(-1) superellipse(1) superellipse(2) superellipse(-infinity)
+corner-start-end-shape: round	superellipse(1)
+corner-start-end-shape: square	superellipse(infinity)
+corner-start-end-shape: squircle	superellipse(2)
+corner-start-end-shape: superellipse(0)	superellipse(0)
+corner-start-start-shape: round	superellipse(1)
+corner-start-start-shape: scoop	superellipse(-1)
+corner-start-start-shape: squircle	superellipse(2)
+corner-top-left-shape: bevel	superellipse(0)
+corner-top-left-shape: round	superellipse(1)
+corner-top-left-shape: scoop	superellipse(-1)
+corner-top-left-shape: superellipse(-infinity)	superellipse(-infinity)
+corner-top-left-shape: superellipse(100)	superellipse(100)
+corner-top-right-shape: notch	superellipse(-infinity)
+corner-top-right-shape: round	superellipse(1)
+corner-top-right-shape: scoop	superellipse(-1)
+corner-top-shape: bevel notch	superellipse(0) superellipse(-infinity)
+corner-top-shape: notch	superellipse(-infinity)
+corner-top-shape: notch bevel	superellipse(-infinity) superellipse(0)
+corner-top-shape: round round	superellipse(1)
+corner-top-shape: scoop square	superellipse(-1) superellipse(infinity)
+counter-increment: a 2 b	a 2 b 1
+counter-increment: auto -a Bar 7	auto 1 -a 1 Bar 7
+counter-increment: bar 3	bar 3
+counter-increment: none	none
+counter-increment: x1	x1 1
+counter-reset: a	a 0
+counter-reset: a 1 reversed(b)	none
+counter-reset: none	none
+counter-set: Bar	Bar 0
+counter-set: a b 3	a 0 b 3
+counter-set: bar -1	bar -1
+counter-set: foo	foo 0
+counter-set: none	none
+cursor: copy	copy
+cursor: image-set("abcd" type("a b"), url( x ) 10dpcm , "abcd" 2x type("")) , progress	image-set(url("abcd") 1dppx type("a b"), url("x") 0.264583dppx, url("abcd") 2dppx type("")), progress
+cursor: nwse-resize	nwse-resize
+cursor: row-resize	row-resize
+cursor: url("b.svg#c") 100 10 , nw-resize	url("b.svg#c") 100 10, nw-resize
+cx: -3%	-3%
+cx: 0.5vw	6.4px
+cx: 1%	1%
+cx: 7.125vh	51.3px
+cy: 0%	0%
+cy: 1.5dvh	10.8px
+cy: 10%	10%
+d: none	none
+direction: ltr	ltr
+direction: rtl	rtl
+display: -webkit-box	-webkit-box
+display: -webkit-flex	flex
+display: -webkit-inline-box	-webkit-inline-box
+display: block flow	block
+display: block table	table
+dominant-baseline: central	central
+dominant-baseline: hanging	hanging
+dominant-baseline: mathematical	mathematical
+dominant-baseline: middle	middle
+dynamic-range-limit: constrained	constrained
+dynamic-range-limit: standard	standard
+empty-cells: hide	hide
+empty-cells: show	show
+field-sizing: content	content
+field-sizing: fixed	fixed
+fill-opacity: -0.5	0
+fill-opacity: 0%	0
+fill-opacity: 10	1
+fill-opacity: 10%	0.1
+fill-opacity: 100	1
+fill-rule: evenodd	evenodd
+fill-rule: nonzero	nonzero
+fill: none	none
+fill: url(#a) red	url("#a") rgb(255, 0, 0)
+fill: url(a.png)	url("a.png")
+filter: blur()	blur(0px)
+filter: blur(1em) opacity(50%) hue-rotate(1turn)	blur(20px) opacity(0.5) hue-rotate(360deg)
+filter: brightness() contrast() drop-shadow(1px 1px) grayscale() hue-rotate() invert() opacity() saturate() sepia()	brightness(1) contrast(1) drop-shadow(rgb(1, 2, 3) 1px 1px 0px) grayscale(1) hue-rotate(0deg) invert(1) opacity(1) saturate(1) sepia(1)
+filter: brightness(50%) contrast(150%) grayscale(200%) invert(2) opacity(-1) saturate(200%) sepia(5)	none
+filter: grayscale() invert(1%)	grayscale(1) invert(0.01)
+flex-basis: auto	auto
+flex-basis: calc-size(max-content , size)	calc-size(max-content, size)
+flex-basis: content	content
+flex-basis: min-content	min-content
+flex-direction: column	column
+flex-direction: column-reverse	column-reverse
+flex-direction: row-reverse	row-reverse
+flex-flow:  balance	row balance
+flex-flow:  wrap-reverse row-reverse	row-reverse wrap-reverse
+flex-flow: column	column nowrap
+flex-flow: column  balance	column balance
+flex-flow: column-reverse wrap-reverse	column-reverse wrap-reverse
+flex-grow: 0.5	0.5
+flex-grow: 1	1
+flex-grow: 100	100
+flex-grow: 2.5	2.5
+flex-grow: max(1,-1 , calc(7.125 / 1.5))	4.75
+flex-line-count: 1	1
+flex-line-count: 2	2
+flex-line-count: 3	3
+flex-line-count: 7	7
+flex-shrink: 0.5	0.5
+flex-shrink: 10	10
+flex-shrink: 100	100
+flex-shrink: 1e2	100
+flex-shrink: 7.125	7.125
+flex-wrap: balance	balance
+flex-wrap: nowrap	nowrap
+flex-wrap: wrap	wrap
+flex-wrap: wrap-reverse	wrap-reverse
+flex-wrap: wrap-reverse 	wrap-reverse
+flex: .25	0.25 1 0%
+flex: 0 0 auto	0 0 auto
+flex: 0.3333333 255	0.333333 255 0%
+flex: 1	1 1 0%
+flex: 100 3	100 3 0%
+float: inline-end	inline-end
+float: inline-start	inline-start
+float: left	left
+float: none	none
+float: right	right
+flood-color: #ABCDEF	rgb(171, 205, 239)
+flood-color: #f00	rgb(255, 0, 0)
+flood-color: ButtonText	rgb(0, 0, 0)
+flood-color: hsla(none .25% 3)	hsl(none 0.25% 3%)
+flood-color: light-dark(light-dark(currentColor , currentColor) , currentColor)	rgb(1, 2, 3)
+flood-opacity: .25	0.25
+flood-opacity: 0.5	0.5
+flood-opacity: 1	1
+flood-opacity: 2.5%	0.025
+flood-opacity: 40%	0.4
+font-family: \31 a	"1a"
+font-family: none	none
+font-family: serif	serif
+font-family: ui-serif	ui-serif
+font-feature-settings: "abcd"	"abcd"
+font-feature-settings: "abcd" 7, "abcd"	"abcd"
+font-feature-settings: "abcd" off, "abcd"	"abcd"
+font-feature-settings: "liga", "abcd" on	"abcd", "liga"
+font-feature-settings: "tnum"	"tnum"
+font-kerning: none	none
+font-kerning: normal	normal
+font-language-override: "a b"	"a b"
+font-language-override: "a"	"a"
+font-language-override: normal	normal
+font-optical-sizing: auto	auto
+font-optical-sizing: none	none
+font-palette: --a	--a
+font-palette: dark	dark
+font-palette: light	light
+font-palette: palette-mix(, --b 0%, normal)	palette-mix(in oklab, --b 0%, normal 100%)
+font-size-adjust: 0.5	0.5
+font-size-adjust: ic-height 0	ic-height 0
+font-size-adjust: none	none
+font-size: 0	0px
+font-size: 1.5rem	24px
+font-size: larger	24px
+font-size: math	20px
+font-size: xxx-large	48px
+font-stretch: 10%	10%
+font-stretch: 50%	50%
+font-stretch: condensed	75%
+font-stretch: semi-condensed	87.5%
+font-stretch: semi-expanded	112.5%
+font-style: italic	italic
+font-style: normal	normal
+font-style: oblique	oblique
+font-style: oblique 0turn	normal
+font-style: oblique 20deg	oblique 20deg
+font-synthesis-small-caps: auto	auto
+font-synthesis-small-caps: none	none
+font-synthesis-style: auto	auto
+font-synthesis-style: none	none
+font-synthesis-weight: auto	auto
+font-synthesis-weight: none	none
+font-synthesis: none	none
+font-synthesis: style	style
+font-synthesis: style small-caps	style small-caps
+font-synthesis: weight	weight
+font-synthesis: weight style	weight style
+font-variant-alternates: ornaments(bar)	ornaments(bar)
+font-variant-alternates: stylistic(foo) character-variant(bar)	stylistic(foo) character-variant(bar)
+font-variant-caps: all-small-caps	all-small-caps
+font-variant-caps: normal	normal
+font-variant-caps: small-caps	small-caps
+font-variant-caps: titling-caps	titling-caps
+font-variant-east-asian: jis83	jis83
+font-variant-east-asian: normal	normal
+font-variant-east-asian: proportional-width	proportional-width
+font-variant-emoji: emoji	emoji
+font-variant-emoji: normal	normal
+font-variant-emoji: text	text
+font-variant-ligatures: contextual	contextual
+font-variant-ligatures: discretionary-ligatures	discretionary-ligatures
+font-variant-ligatures: no-historical-ligatures no-contextual	no-historical-ligatures no-contextual
+font-variant-ligatures: normal	normal
+font-variant-numeric: lining-nums	lining-nums
+font-variant-numeric: normal	normal
+font-variant-numeric: oldstyle-nums	oldstyle-nums
+font-variant-numeric: tabular-nums slashed-zero	tabular-nums slashed-zero
+font-variant-position: normal	normal
+font-variant-position: sub	sub
+font-variant-position: super	super
+font-variant: common-ligatures small-caps	common-ligatures small-caps
+font-variant: none	none
+font-variant: normal	normal
+font-variant: small-caps tabular-nums	small-caps tabular-nums
+font-variation-settings: "a b c" 1	normal
+font-variation-settings: "abcd" .25	"abcd" 0.25
+font-variation-settings: "abcd" 0.5, "abcd" 2.5	"abcd" 2.5
+font-variation-settings: "abcd" 1	"abcd" 1
+font-variation-settings: "abcd" 1, "abcd" 1	"abcd" 1
+font-weight: 1	1
+font-weight: 10	10
+font-weight: 1000	1000
+font-weight: 450.5	450.5
+font-weight: bolder	700
+font: 12px serif	12px serif
+font: 16px serif	16px serif
+font: 16px/1 Arial, "a b"	16px / 16px Arial, "a b"
+font: 16px/normal serif	16px serif
+font: 700 16px serif	700 16px serif
+forced-color-adjust: auto	auto
+forced-color-adjust: none	none
+forced-color-adjust: preserve-parent-color	preserve-parent-color
+frame-sizing: auto	auto
+frame-sizing: content-height	content-height
+frame-sizing: content-inline-size	content-inline-size
+frame-sizing: content-width	content-width
+gap: +4cm normal	151.181px normal
+gap: 100rem	1600px
+gap: 1e2pt normal	133.333px normal
+gap: 1px	1px
+gap: 1px 2px	1px 2px
+grid-area: 1 / 2 / 3 / 4	1 / 2 / 3 / 4
+grid-area: a	a
+grid-area: a / b	a / b
+grid-area: auto	auto
+grid-area: auto / x1	auto / x1
+grid-auto-columns: 1em minmax(2em, 1fr)	20px minmax(40px, 1fr)
+grid-auto-columns: 7.125cm minmax(auto , min-content)	269.291px minmax(auto, min-content)
+grid-auto-columns: auto	auto
+grid-auto-columns: fit-content(255pt) minmax(min-content , 7.125fr)	fit-content(340px) minmax(min-content, 7.125fr)
+grid-auto-columns: minmax(auto , 0.5%)	minmax(auto, 0.5%)
+grid-auto-flow: column	column
+grid-auto-flow: column dense	column dense
+grid-auto-flow: dense	dense
+grid-auto-flow: row	row
+grid-auto-flow: row dense	dense
+grid-auto-rows: 1.5FR	1.5fr
+grid-auto-rows: 1.5fr	1.5fr
+grid-auto-rows: 2.5fr fit-content(0)	2.5fr fit-content(0px)
+grid-auto-rows: max-content min-content	max-content min-content
+grid-auto-rows: minmax(auto , max-content) minmax(min-content , 100fr)	minmax(auto, max-content) minmax(min-content, 100fr)
+grid-column-end: -1	-1
+grid-column-end: -a	-a
+grid-column-end: 2	2
+grid-column-end: span 3 Bar	span 3 Bar
+grid-column-start: 2 span	span 2
+grid-column-start: 3	3
+grid-column-start: \31 a 12	12 \31 a
+grid-column-start: a 2	2 a
+grid-column-start: span 2	span 2
+grid-column: +2  / span 12 \31 a	2 / span 12 \31 a
+grid-column: -a /  -5	-a / -5
+grid-column: 1 / -1	1 / -1
+grid-column: 12  / 2 red	12 / 2 red
+grid-column: auto / none	auto / none
+grid-row-end: 3	3
+grid-row-end: span 3	span 3
+grid-row-end: span x1	span x1
+grid-row-end: x1	x1
+grid-row-start: -5 	-5
+grid-row-start: 3	3
+grid-row-start: span 1 x1	span x1
+grid-row-start: span 7	span 7
+grid-row-start: span foo	span foo
+grid-row: +2 span / \31 a	span 2 / \31 a
+grid-row: +2 span / span 3	span 2 / span 3
+grid-row: 1 -a span / 1 span	span -a / span 1
+grid-row: 1 / 3	1 / 3
+grid-row: 12  / 12 	12 / 12
+grid-template-areas: "a b" "c ."	"a b" "c ."
+grid-template-areas: "a"	"a"
+grid-template-areas: none	none
+grid-template-columns: 1em 2em	20px 40px
+grid-template-columns: fit-content(2em) min-content 10% auto	fit-content(40px) min-content 10% auto
+grid-template-columns: minmax(2.5% , min-content)	minmax(2.5%, min-content)
+grid-template-columns: repeat(2, 1fr) [a] minmax(1em, auto)	repeat(2, 1fr) [a] minmax(20px, auto)
+grid-template-columns: repeat(3 , [ x1 ] minmax(max-content , max-content))	repeat(3, [x1] minmax(max-content, max-content))
+grid-template-rows: [ ] max-content [ foo ] repeat(7 , 0.25fr fit-content(0)) [ ]	max-content [foo] repeat(7, 0.25fr fit-content(0px))
+grid-template-rows: repeat(7 , fit-content(1%)) [ ]	repeat(7, fit-content(1%))
+grid-template-rows: repeat(auto-fit , 0)	repeat(auto-fit, 0px)
+grid-template-rows: subgrid	subgrid
+grid-template: "a b" 1fr "c d" / 1fr 2fr	"a b" 1fr "c d" / 1fr 2fr
+grid-template: 1fr / 2fr	1fr / 2fr
+grid-template: [ ] "abcd" fit-content(360pt) [ ]	"abcd" fit-content(480px)
+grid-template: none	none
+grid-template: repeat(12 , minmax(min-content , 2ch) [ ]) [ ] / none	repeat(12, minmax(min-content, 20px)) / none
+grid: "a b" 1fr "c d" / 1fr 2fr	1fr auto / 1fr 2fr / "a b" "c d" / row / auto / auto
+grid: 1fr / 2fr	1fr / 2fr / none / row / auto / auto
+grid: auto-flow  fit-content(1pt) / [ ] repeat(1 , [ Bar é ] 0.3333333fr) min-content [ ]	none / repeat(1, [Bar é] 0.333333fr) min-content / none / row / fit-content(1.33333px) / auto
+grid: auto-flow / 1fr	none / 1fr / none / row / auto / auto
+grid: none	none / none / none / row / auto / auto
+hanging-punctuation: first	
+height: 0	0px
+height: 10vmin	72px
+height: 2em	40px
+height: 50%	50%
+height: calc-size(2 * 3px , 1px + 2%)	calc-size(6px, 2% + 1px)
+hyphenate-character: ""	""
+hyphenate-character: "a b"	"a b"
+hyphenate-character: 'b c'	"b c"
+hyphenate-limit-chars: 12	12
+hyphenate-limit-chars: 3	3
+hyphenate-limit-chars: 3 2	3 2
+hyphenate-limit-chars: 5 2	5 2
+hyphenate-limit-chars: auto	auto
+hyphens: auto	auto
+hyphens: manual	manual
+hyphens: none	none
+image-orientation: from-image	from-image
+image-orientation: none	none
+image-rendering: -webkit-optimize-contrast	-webkit-optimize-contrast
+image-rendering: pixelated	pixelated
+initial-letter: 1	1
+initial-letter: 100 7	100 7
+initial-letter: 2 1	2 1
+initial-letter: 2 2	2 2
+initial-letter: 2.5 2	2.5 2
+inline-size: auto	auto
+inline-size: stretch	stretch
+inset-block-end: 0	0px
+inset-block-end: 0.5vh	3.6px
+inset-block-end: 2.5em	50px
+inset-block-end: auto	auto
+inset-block-start: 0.5px	0.5px
+inset-block-start: 1%	1%
+inset-block-start: 1em	20px
+inset-block-start: 360%	360%
+inset-block-start: auto	auto
+inset-block: 0.5dvh	3.6px
+inset-block: 360rem auto	5760px auto
+inset-block: 50vw	640px
+inset-block: auto	auto
+inset-block: auto auto	auto
+inset-inline-end: 0	0px
+inset-inline-end: 0%	0%
+inset-inline-end: 0rem	0px
+inset-inline-end: 100rem	1600px
+inset-inline-end: auto	auto
+inset-inline-start: 2.5%	2.5%
+inset-inline-start: auto	auto
+inset-inline: 0vmin	0px
+inset-inline: 1.5pt auto	2px auto
+inset-inline: 100cm auto	3779.53px auto
+inset-inline: 1px	1px
+inset-inline: 1px auto	1px auto
+inset: +4vmin auto .25em auto	28.8px auto 5px
+inset: -0.5vmin min(.25rem, 3em) auto	-3.6px 4px auto
+inset: -1vmin	-7.2px
+inset: 0	0px
+inset: 1px auto	1px auto
+interactivity: auto	auto
+interactivity: inert	inert
+interest-delay-end: 0.5ms	0.0005s
+interest-delay-end: 1ms	0.001s
+interest-delay-end: 2.5ms	0.0025s
+interest-delay-end: normal	normal
+interest-delay-start: 0ms	0s
+interest-delay-start: 100s	100s
+interest-delay-start: 1e2ms	0.1s
+interest-delay-start: 2s	2s
+interest-delay: 0.5ms	0.0005s
+interest-delay: 1e2ms	0.1s
+interest-delay: 1s	1s
+interest-delay: 3s	3s
+interest-delay: calc(1.5s - clamp(7.125ms, +4ms, clamp(255ms, 0.3333333s, 0s)))	1.49287s
+interpolate-size: allow-keywords	allow-keywords
+interpolate-size: numeric-only	numeric-only
+isolation: auto	auto
+isolation: isolate	isolate
+justify-content: normal	normal
+justify-content: safe left	safe left
+justify-content: space-between	space-between
+justify-content: stretch	stretch
+justify-content: unsafe start	unsafe start
+justify-items: flex-end	flow-end
+justify-items: legacy	normal
+justify-items: legacy center	legacy center
+justify-items: safe left	safe left
+justify-items: stretch	stretch
+justify-self: anchor-center	anchor-center
+justify-self: first baseline	baseline
+justify-self: unsafe left	unsafe left
+justify-self: unsafe right	unsafe right
+justify-self: unsafe self-start	unsafe self-start
+left: anchor(--a self-end , 0%)	0%
+left: anchor(self-end , 0)	0px
+left: auto	auto
+left: calc(anchor(top) + 1px)	auto
+letter-spacing: 0	normal
+letter-spacing: 0.5vw	6.4px
+letter-spacing: 10%	10%
+letter-spacing: 100%	100%
+letter-spacing: 1em	20px
+lighting-color: ButtonText	rgb(0, 0, 0)
+lighting-color: canvas	rgb(255, 255, 255)
+lighting-color: color(from light-dark(#12345678 , black) xyz-d50 none none z)	color(xyz-d50 none none 0.0698708 / 0.470588)
+lighting-color: transparent	rgba(0, 0, 0, 0)
+lighting-color: white	rgb(255, 255, 255)
+line-break: anywhere	anywhere
+line-break: auto	auto
+line-break: normal	normal
+line-break: strict	strict
+line-height: +.5	10px
+line-height: -0	0px
+line-height: -0.0	0px
+line-height: .1e-6	2e-06px
+line-height: 0	0px
+list-style-image: image-set(repeating-conic-gradient(rgb(-0.5%, -1%, .25%) calc(.25deg + 10turn) -1deg) 1e2dpcm type("abcd"))	image-set(repeating-conic-gradient(rgb(0, 0, 1) 3600.25deg, rgb(0, 0, 1) -1deg) 2.64583dppx type("abcd"))
+list-style-image: image-set(url( x ) 1.5dpi type("a"))	image-set(url("x") 0.015625dppx type("a"))
+list-style-image: none	none
+list-style-position: inside	inside
+list-style-position: outside	outside
+list-style-type: "a"	"a"
+list-style-type: foo	foo
+list-style-type: none	none
+list-style-type: x1	x1
+list-style: "a b"	outside none "a b"
+list-style: "abcd"	outside none "abcd"
+list-style: "x" outside	outside none "x"
+list-style: disc	outside none disc
+list-style: inside "a none	inside none "a none"
+margin-block-end: -3rem	-48px
+margin-block-end: 1.5vh	10.8px
+margin-block-end: 100%	100%
+margin-block-end: auto	auto
+margin-block-start: 0	0px
+margin-block-start: 1vw	12.8px
+margin-block-start: auto	auto
+margin-block: +4rem	64px
+margin-block: 0 auto	0px auto
+margin-block: 2% auto	2% auto
+margin-block: auto	auto
+margin-block: calc(+4cm - 255%)	calc(-255% + 151.181px)
+margin-bottom: 10%	10%
+margin-bottom: auto	auto
+margin-inline-end: -3px	-3px
+margin-inline-end: 0.3333333em	6.66667px
+margin-inline-end: 1e2rem	1600px
+margin-inline-end: auto	auto
+margin-inline-start: 0	0px
+margin-inline-start: 0.25%	0.25%
+margin-inline-start: 1em	20px
+margin-inline-start: auto	auto
+margin-inline: 1.5dvh	10.8px
+margin-inline: 1px 2px	1px 2px
+margin-inline: anchor-size(width)	0px
+margin-inline: auto	auto
+margin-inline: auto 10vmin	auto 72px
+margin-left: 0	0px
+margin-left: anchor-size(--a self-block , 0)	0px
+margin-left: auto	auto
+margin-right: 0	0px
+margin-right: 2.5%	2.5%
+margin-right: 7.125cm	269.291px
+margin-right: anchor-size(--a , 0.5%)	0.5%
+margin-right: auto	auto
+margin-top: +.5%	0.5%
+margin-top: +.5px	0.5px
+margin-top: -0%	0%
+margin-top: -0.0%	0%
+margin-top: -0.0px	0px
+margin-trim: block-end	block-end
+margin-trim: block-end block-start	block
+margin-trim: block-start	block-start
+margin-trim: block-start block-end	block
+margin: 0.3333333cqw calc(7.125px / -0.5) auto	4.26667px -14.25px auto
+margin: 0vw -1dvh	0px -7.2px
+margin: 1em auto	20px auto
+margin: 1px 2px	1px 2px
+margin: auto	auto
+marker-end: none	none
+marker-end: url("b c")	url("b c")
+marker-end: url("b.svg#c")	url("b.svg#c")
+marker-mid: none	none
+marker-mid: url("b.svg#c")	url("b.svg#c")
+marker-start: none	none
+marker-start: url( x )	url("x")
+marker: none	none
+marker: url( x )	url("x")
+marker: url("b c")	url("b c")
+marker: url(#a)	url("#a")
+marker: url(a.png)	url("a.png")
+mask-border: none	
+mask-clip: content-box	content-box
+mask-clip: no-clip	no-clip
+mask-clip: no-clip, no-clip	no-clip
+mask-clip: stroke-box, no-clip	stroke-box
+mask-clip: view-box	view-box
+mask-composite: exclude	exclude
+mask-composite: exclude, intersect	exclude
+mask-composite: subtract	subtract
+mask-image: linear-gradient(to right, transparent, 50% black)	none
+mask-image: none	none
+mask-image: url("b.svg#c")	url("b.svg#c")
+mask-image: url(a.png)	url("a.png")
+mask-mode: alpha	alpha
+mask-mode: alpha, match-source, alpha	alpha
+mask-mode: alpha, match-source, luminance	alpha
+mask-mode: luminance, alpha	luminance
+mask-origin: content-box, fill-box	content-box
+mask-origin: fill-box	fill-box
+mask-origin: padding-box, stroke-box	padding-box
+mask-origin: stroke-box, fill-box, stroke-box	stroke-box
+mask-origin: view-box	view-box
+mask-position: bottom	50% 100%
+mask-position: bottom, top 50ch right -0.5ch	50% 100%
+mask-position: center	50% 50%
+mask-position: center center	50% 50%
+mask-position: left calc(0ex / 50) top 255ch	0px 2550px
+mask-repeat: repeat no-repeat, repeat-x	repeat-x
+mask-repeat: repeat space, repeat-y	repeat space
+mask-repeat: repeat-y	repeat-y
+mask-repeat: repeat-y, repeat no-repeat	repeat-y
+mask-repeat: space, round repeat	space
+mask-size: 2%	2% auto
+mask-size: auto	auto
+mask-size: auto, contain	auto
+mask-size: calc(calc(50 * 0.5vh) + -1vmin * .25 - (3pt - calc(3vh * 360))) 10cm, 7.125vw	7950.2px 377.953px
+mask-size: cover, contain	cover
+mask-type: alpha	alpha
+mask-type: luminance	luminance
+mask: center center alpha border-box content-box add none	50% 50% border-box content-box alpha
+mask: center center border-box	50% 50%
+mask: content-box no-clip	content-box no-clip
+mask: match-source no-clip repeat no-repeat none stroke-box add	repeat-x stroke-box no-clip
+mask: none	none
+math-depth: add(1)	1
+math-depth: add(2)	2
+math-depth: add(7)	7
+math-depth: auto-add	0
+math-shift: compact	compact
+math-shift: normal	normal
+math-style: compact	compact
+math-style: normal	normal
+max-block-size: +4dvh	28.8px
+max-block-size: min-content	min-content
+max-block-size: none	none
+max-block-size: stretch	stretch
+max-height: 2.5%	2.5%
+max-height: none	none
+max-inline-size: 1pt	1.33333px
+max-inline-size: none	none
+max-width: 10ch	100px
+max-width: calc-size(any , 1px)	calc-size(any, 1px)
+max-width: fit-content	fit-content
+max-width: min-content	min-content
+max-width: none	none
+min-block-size: -webkit-fit-content	fit-content
+min-block-size: -webkit-max-content	max-content
+min-block-size: auto	0px
+min-block-size: min-content	min-content
+min-height: 0px	0px
+min-height: auto	0px
+min-height: calc-size(1px , 2 * 3px)	calc-size(1px, 6px)
+min-height: calc-size(any , 2 * 3px)	calc-size(any, 6px)
+min-inline-size: auto	0px
+min-inline-size: calc(clamp(3%, 3rem, 255vw) + 360cm)	calc(13606.3px + clamp(3%, 48px, 3264px))
+min-inline-size: stretch	stretch
+min-width: 1em	20px
+min-width: 50vw	640px
+min-width: auto	0px
+min-width: min-content	min-content
+mix-blend-mode: difference	difference
+mix-blend-mode: multiply	multiply
+mix-blend-mode: plus-lighter	plus-lighter
+object-fit: contain	contain
+object-fit: cover	cover
+object-fit: fill	fill
+object-fit: scale-down	scale-down
+object-position: center center	50% 50%
+object-position: left calc(calc(calc(0.5px / 3) - 10pt) - 3pt) top 1px	-17.1667px 1px
+object-position: right	100% 50%
+object-position: right 0em top 10%	100% 10%
+object-position: right 10% bottom 1em	90% calc(100% - 20px)
+object-view-box: inset(1em)	inset(20px)
+object-view-box: inset(1rem 2vh 0.3333333em 255px)	inset(16px 14.4px 6.66667px 255px)
+object-view-box: none	none
+object-view-box: xywh(-3% 2.5% 10% 0)	inset(2.5% 93% 97.5% -3%)
+object-view-box: xywh(0 0 1em 1em)	inset(0px calc(100% - 20px) calc(100% - 20px) 0px)
+offset-anchor: auto	auto
+offset-distance: +4cm	151.181px
+offset-distance: 0	0px
+offset-distance: 0.3333333%	0.333333%
+offset-distance: 100px	100px
+offset-distance: 10px	10px
+offset-path: circle(5px at top)	circle(5px at 50% 0%)
+offset-path: path("m1 1l2 2")	path("M 1 1 L 3 3")
+offset-path: polygon(evenodd , 2.5% 10px)	polygon(evenodd, 2.5% 10px)
+offset-path: ray(1.5rad  ) border-box	ray(85.9437deg)
+offset-path: ray(1rad)	ray(57.2958deg)
+offset-position: auto	auto
+offset-position: normal	normal
+offset-rotate: 10deg	10deg
+offset-rotate: auto	auto 0deg
+offset-rotate: auto 10turn	auto 3600deg
+offset-rotate: auto 1e2turn	auto 36000deg
+offset-rotate: reverse	auto 180deg
+offset: 10px 10px path("M0 0h1") 10px reverse / 1px 2px	10px 10px path("M 0 0 H 1") 10px auto 180deg / 1px 2px
+offset: auto	auto none 0px auto 0deg
+offset: auto / auto	auto none 0px auto 0deg
+offset: auto none / auto	auto none 0px auto 0deg
+offset: border-box ray(50turn sides contain) 1.5vw / auto	ray(18000deg sides contain) 19.2px auto 0deg
+opacity: -1	0
+opacity: -3	0
+opacity: 1%	0.01
+opacity: 10%	0.1
+opacity: 2	1
+order: -0	0
+order: -5	-5
+order: 1	1
+order: 100000	100000
+order: 123456789012	2147483647
+orphans: 12	12
+orphans: 3	3
+orphans: 7	7
+outline-color: -webkit-focus-ring-color	rgb(16, 16, 16)
+outline-color: ButtonText	rgb(0, 0, 0)
+outline-color: canvas	rgb(255, 255, 255)
+outline-color: hsla(none none calc(calc(0% + -0.5% * 100 - (-0.5% - 3%)) / 255) / none)	hsl(none none 0% / none)
+outline-color: light-dark(light-dark(light-dark(ButtonText , currentColor) , light-dark(ButtonText , currentColor)) , #f00)	rgb(0, 0, 0)
+outline-offset: -3px	-3px
+outline-offset: -3vw	-38px
+outline-offset: 0	0px
+outline-offset: 1.5cm	56px
+outline-offset: 1.7px	1px
+outline-style: auto	auto
+outline-style: dashed	dashed
+outline-style: dotted	dotted
+outline-style: groove	groove
+outline-style: ridge	ridge
+outline-width: medium	3px
+outline-width: thick	5px
+outline: -webkit-focus-ring-color	3px none rgb(16, 16, 16)
+outline: 0	0px none rgb(1, 2, 3)
+outline: 0.5cqw -webkit-focus-ring-color	6px none rgb(16, 16, 16)
+outline: 1.7px solid	1px solid rgb(1, 2, 3)
+outline: 100dvh	720px none rgb(1, 2, 3)
+overflow-anchor: auto	auto
+overflow-anchor: none	none
+overflow-block: auto	auto
+overflow-block: clip	clip
+overflow-block: hidden	hidden
+overflow-block: overlay	auto
+overflow-block: visible	visible
+overflow-clip-margin: border-box	border-box
+overflow-clip-margin: content-box	content-box
+overflow-clip-margin: padding-box	0px
+overflow-clip-margin: padding-box 0	0px
+overflow-inline: auto	auto
+overflow-inline: hidden	hidden
+overflow-inline: scroll	scroll
+overflow-inline: visible	visible
+overflow-wrap: anywhere	anywhere
+overflow-wrap: break-word	break-word
+overflow-wrap: normal	normal
+overflow-x: auto	auto
+overflow-x: clip	clip
+overflow-x: overlay	auto
+overflow-x: scroll	scroll
+overflow-y: clip	clip
+overflow-y: hidden	hidden
+overflow-y: visible	visible
+overflow: auto	auto
+overflow: auto scroll	auto scroll
+overflow: clip	clip
+overflow: clip visible	clip visible
+overflow: hidden	hidden
+overlay: none	none
+overscroll-behavior-block: auto	auto
+overscroll-behavior-block: chain	chain
+overscroll-behavior-block: contain	contain
+overscroll-behavior-inline: auto	auto
+overscroll-behavior-inline: chain	chain
+overscroll-behavior-inline: contain	contain
+overscroll-behavior-x: auto	auto
+overscroll-behavior-x: contain	contain
+overscroll-behavior-x: none	none
+overscroll-behavior-y: auto	auto
+overscroll-behavior-y: chain	chain
+overscroll-behavior-y: none	none
+overscroll-behavior: auto	auto
+overscroll-behavior: auto chain	auto chain
+overscroll-behavior: auto contain	auto contain
+overscroll-behavior: contain	contain
+overscroll-behavior: contain chain	contain chain
+padding-block-end: .25vmin	1.8px
+padding-block-end: 0	0px
+padding-block-end: 100%	100%
+padding-block-end: 255pt	340px
+padding-block-start: 0.5%	0.5%
+padding-block-start: 10%	10%
+padding-block-start: 3dvh	21.6px
+padding-block-start: min(.25pt, max(50ex,calc(0.5vh * .25) , calc(100ch - 2cm)))	0.333333px
+padding-block: +4vw 0.3333333vw	51.2px 4.26667px
+padding-block: 0.3333333dvh 0.3333333dvh	2.4px
+padding-block: 0cm	0px
+padding-block: 1.5vh 3rem	10.8px 48px
+padding-block: 1e2em 1.5cm	2000px 56.6929px
+padding-bottom: +4rem	64px
+padding-bottom: 0	0px
+padding-bottom: 0vw	0px
+padding-bottom: 50dvh	360px
+padding-inline-end: 0	0px
+padding-inline-end: 0.25%	0.25%
+padding-inline-end: 2.5%	2.5%
+padding-inline-end: 3cm	113.386px
+padding-inline-end: min(calc(.25 * min(50vh, 255vw)), 0.3333333dvh)	2.4px
+padding-inline-start: 0.3333333pt	0.444444px
+padding-inline-start: 0.5%	0.5%
+padding-inline-start: 0.5cm	18.8976px
+padding-inline-start: 1pt	1.33333px
+padding-inline-start: 2.5%	2.5%
+padding-inline: 0	0px
+padding-inline: 0.5pt	0.666667px
+padding-inline: 1em 2em	20px 40px
+padding-inline: 255pt	340px
+padding-inline: 360cm	13606.3px
+padding-left: 0	0px
+padding-left: 10%	10%
+padding-left: 10px	10px
+padding-left: 255cm	9637.79px
+padding-left: 50cqw	640px
+padding-right: 0	0px
+padding-right: 0%	0%
+padding-right: 100%	100%
+padding-right: 10cqw	128px
+padding-right: 7.125dvh	51.3px
+padding-top: .25dvh	1.8px
+padding-top: 0.25%	0.25%
+padding-top: 0em	0px
+padding-top: 50%	50%
+padding: +4px	4px
+padding: .25vmin 3vmin 1cm	1.8px 21.6px 37.7953px
+padding: 0 50vmin 3dvh	0px 360px 21.6px
+padding: 1.5pt +4vmin 50cm	2px 28.8px 1889.76px
+padding: 100% 0.3333333ch 360vw	100% 3.33333px 4608px
+page-break-after: avoid	avoid
+page-break-before: left	left
+page-break-inside: avoid	avoid
+page-margin-safety: none	
+page-orientation: rotate-right	
+page: auto	auto
+page: foo	foo
+paint-order: fill	fill
+paint-order: markers fill	markers
+paint-order: markers stroke	markers stroke
+paint-order: stroke	stroke
+paint-order: stroke markers	stroke markers
+perspective-origin: center bottom	50% 100%
+perspective-origin: right -3%	100% -3%
+perspective-origin: right bottom	100% 100%
+perspective-origin: top	50% 0%
+perspective: 1em	20px
+perspective: none	none
+place-content: baseline space-between	baseline space-between
+place-content: center space-between	center space-between
+place-content: center start	center start
+place-content: first baseline space-between	baseline space-between
+place-content: flex-end	flow-end
+place-items: baseline	baseline
+place-items: center	center
+place-items: first baseline baseline	baseline
+place-items: last baseline	last baseline
+place-items: normal	normal
+place-self: anchor-center	anchor-center
+place-self: auto auto	auto
+place-self: baseline first baseline	baseline
+place-self: center end	center end
+place-self: first baseline anchor-center	baseline anchor-center
+pointer-events: auto	auto
+pointer-events: stroke	stroke
+pointer-events: visibleFill	visiblefill
+position-anchor: --Foo	--Foo
+position-anchor: --b	--b
+position-anchor: auto	auto
+position-anchor: normal	normal
+position-area: none	none
+position-area: self-start	self-start
+position-area: span-self-x-start	span-self-x-start
+position-area: span-self-y-start	span-self-y-start
+position-area: y-end	y-end
+position-try-fallbacks: inline-start, span-all center	inline-start, span-all center
+position-try-fallbacks: none	none
+position-try-fallbacks: span-end	span-end
+position-try-fallbacks: span-self-inline-start	span-self-inline-start
+position-try-order: most-block-size	most-block-size
+position-try-order: most-width	most-width
+position-try-order: normal	normal
+position-try: --a	--a
+position-try: block-end	block-end
+position-try: center	center
+position-try: end end	end
+position-try: flip-x flip-block	flip-x flip-block
+position-visibility: anchor-valid	anchor-valid
+position-visibility: anchor-valid anchor-visible	anchor-valid anchor-visible
+position-visibility: anchor-visible no-overflow	anchor-visible no-overflow
+position-visibility: no-overflow	no-overflow
+position: absolute	absolute
+position: fixed	fixed
+position: relative	relative
+position: sticky	sticky
+print-color-adjust: economy	economy
+print-color-adjust: exact	exact
+quotes: "" "a" "" 'b c'	"" "a" "" "b c"
+quotes: "a b" "\"x"	"a b" "\"x"
+quotes: "a" "b" "c" "d"	"a" "b" "c" "d"
+quotes: auto	auto
+quotes: none	none
+r: 0%	0%
+r: 0.25%	0.25%
+r: 1.5px	1.5px
+r: 100%	100%
+reading-flow: flex-visual	flex-visual
+reading-flow: grid-columns	grid-columns
+reading-flow: grid-order	grid-order
+reading-flow: grid-rows	grid-rows
+reading-flow: normal	normal
+reading-order: 0	0
+reading-order: 1	1
+reading-order: 2	2
+reading-order: 3	3
+reading-order: 7	7
+resize: block	block
+resize: both	both
+resize: horizontal	horizontal
+resize: inline	inline
+resize: none	none
+right: 100%	100%
+right: anchor(--a right , 100cm)	3779.53px
+right: anchor(self-start , 0)	0px
+right: auto	auto
+rotate: 0 0 1 45deg	45deg
+rotate: 1 0.25 0.25 2.5deg	1 0.25 0.25 2.5deg
+rotate: 1 1 0 1rad	1 1 0 57.2958deg
+rotate: 1.5DEG	1.5deg
+rotate: 1.5deg	1.5deg
+row-gap: 10%	10%
+row-gap: normal	normal
+row-rule-break: intersection	intersection
+row-rule-break: none	none
+row-rule-break: normal	normal
+row-rule-color: #123456	rgb(18, 52, 86)
+row-rule-color: repeat(+2 , #12345678, hsla(1 7.125 0.5% / .25), hsla(from Canvas calc(1 + 2) 100 alpha))	repeat(2, rgba(18, 52, 86, 0.47), rgba(1, 1, 1, 0.25), color(srgb 0.02 0.001 0))
+row-rule-color: repeat(1 , currentColor)	repeat(1, rgb(1, 2, 3))
+row-rule-color: repeat(3 , transparent, canvas)	repeat(3, rgba(0, 0, 0, 0), rgb(255, 255, 255))
+row-rule-color: repeat(auto , #abc8)	repeat(auto, rgba(170, 187, 204, 0.533))
+row-rule-inset-cap-end: .25dvh	1.8px
+row-rule-inset-cap-end: 0.5%	0.5%
+row-rule-inset-cap-end: 0.5rem	8px
+row-rule-inset-cap-end: 1e2dvh	720px
+row-rule-inset-cap-end: overlap-join	overlap-join
+row-rule-inset-cap-start: 100px	100px
+row-rule-inset-cap-start: 10em	200px
+row-rule-inset-cap-start: calc(calc(0.5ch / 1.5) + 0.5%)	calc(0.5% + 3.33333px)
+row-rule-inset-cap-start: overlap-join	overlap-join
+row-rule-inset-cap: .25dvh	1.8px
+row-rule-inset-cap: 0.3333333vh	2.4px
+row-rule-inset-cap: 0.5rem	8px
+row-rule-inset-cap: 1.5rem overlap-join	24px overlap-join
+row-rule-inset-cap: overlap-join	overlap-join
+row-rule-inset-end: .25rem	4px
+row-rule-inset-end: 0	0px
+row-rule-inset-end: 100px	100px
+row-rule-inset-end: 255cqw	3264px
+row-rule-inset-end: 360rem	5760px
+row-rule-inset-junction-end: 0	0px
+row-rule-inset-junction-end: 0.5%	0.5%
+row-rule-inset-junction-end: overlap-join	overlap-join
+row-rule-inset-junction-start: -1cqw	-12.8px
+row-rule-inset-junction-start: 2.5%	2.5%
+row-rule-inset-junction-start: clamp(360%, 360pt, 7.125vmin)	clamp(360%, 480px, 51.3px)
+row-rule-inset-junction-start: overlap-join	overlap-join
+row-rule-inset-junction: -1vmin	-7.2px
+row-rule-inset-junction: 0	0px
+row-rule-inset-junction: 0 0	0px
+row-rule-inset-junction: overlap-join	overlap-join
+row-rule-inset-junction: overlap-join 2cm	overlap-join 75.5906px
+row-rule-inset-start: -0.5cqw	-6.4px
+row-rule-inset-start: 1.5pt	2px
+row-rule-inset-start: 10%	10%
+row-rule-inset-start: 10rem	160px
+row-rule-inset-start: 1e2vh	720px
+row-rule-inset: 0.3333333cm overlap-join	12.5984px overlap-join / 12.5984px overlap-join
+row-rule-inset: 1.5em / 1e2vw	30px 30px / 1280px 1280px
+row-rule-inset: 1px overlap-join	1px overlap-join / 1px overlap-join
+row-rule-inset: 50vmin	360px
+row-rule-inset: overlap-join / -0.5vmin +4%	overlap-join overlap-join / -3.6px 4%
+row-rule-style: repeat(+2 , groove)	repeat(2, groove)
+row-rule-style: repeat(2 , hidden, ridge), solid , repeat(auto , ridge, dashed) ,	repeat(2, hidden, ridge), solid, repeat(auto, ridge, dashed)
+row-rule-style: repeat(2 , inset)	repeat(2, inset)
+row-rule-style: repeat(3 , none) , repeat(auto , outset, hidden) ,	repeat(3, none), repeat(auto, outset, hidden)
+row-rule-style: repeat(7 , double, dashed) , repeat(auto , none) ,	repeat(7, double, dashed), repeat(auto, none)
+row-rule-visibility-items: all	all
+row-rule-visibility-items: around	around
+row-rule-visibility-items: between	between
+row-rule-width: 0, repeat(1 , thick)	0px, repeat(1, 5px)
+row-rule-width: medium	3px
+row-rule-width: repeat(2 , medium, thick, medium), repeat(+2 , medium), thick	repeat(2, 3px, 5px, 3px), repeat(2, 3px), 5px
+row-rule-width: repeat(2 , thick, thick)	repeat(2, 5px, 5px)
+row-rule-width: thick	5px
+row-rule: #abc8	3px rgba(170, 187, 204, 0.533)
+row-rule: 0.3333333vmin light-dark(RED , contrast-color(alpha(from contrast-color(Canvas) / none))), outset thick	2px rgb(255, 0, 0), 5px outset rgb(1, 2, 3)
+row-rule: 1px solid red, 2px dashed	1px solid rgb(255, 0, 0), 2px dashed rgb(1, 2, 3)
+row-rule: alpha(from rebeccapurple / alpha)	3px color(srgb 0.4 0.2 0.6)
+row-rule: contrast-color(hsl(from hsla(1.5deg , 0.3333333% , 1%) l alpha h / alpha))	3px rgb(255, 255, 255)
+ruby-align: center	center
+ruby-align: space-around	space-around
+ruby-align: start	start
+ruby-overhang: auto	auto
+ruby-overhang: none	spaces
+ruby-overhang: spaces	spaces
+ruby-position: over	over
+ruby-position: under	under
+rule-break: intersection	intersection
+rule-break: none	none
+rule-break: normal	normal
+rule-color: #abc8	rgba(170, 187, 204, 0.533)
+rule-color: contrast-color(RED), hsla(0 none none)	rgb(0, 0, 0), hsl(0 none none)
+rule-color: repeat(1 , rgba(0 7.125 255%))	repeat(1, rgb(0, 7, 255))
+rule-color: repeat(3 , color(from hsl(0.5 , 360% , 1.5%) srgb-linear r none r / alpha))	repeat(3, color(srgb-linear 0.00232198 none 0.00232198))
+rule-color: repeat(7 , red), repeat(2 , hsla(1e2 0.5 none))	repeat(7, rgb(255, 0, 0)), repeat(2, hsl(100 0.5% none))
+rule-inset-cap: -0.5em	-10px
+rule-inset-cap: 1e2dvh	720px
+rule-inset-cap: 1px	1px
+rule-inset-cap: 255cm calc(1e2vh * +4)	9637.79px 2880px
+rule-inset-cap: overlap-join	overlap-join
+rule-inset-end: .25dvh	1.8px
+rule-inset-end: 0	0px
+rule-inset-end: 1.5rem	24px
+rule-inset-end: 255rem	4080px
+rule-inset-end: overlap-join	overlap-join
+rule-inset-junction: 0 1e2vw	0px 1280px
+rule-inset-junction: 360dvh	2592px
+rule-inset-junction: 360dvh overlap-join	2592px overlap-join
+rule-inset-junction: 3px overlap-join	3px overlap-join
+rule-inset-junction: 7.125cqw	91.2px
+rule-inset-start: 0.5vh	3.6px
+rule-inset-start: 1.5%	1.5%
+rule-inset-start: 2cqw	25.6px
+rule-inset-start: 7.125px	7.125px
+rule-inset-start: overlap-join	overlap-join
+rule-inset: 0rem overlap-join / 360rem	0px overlap-join / 5760px 5760px
+rule-inset: 10vmin / overlap-join	72px 72px / overlap-join overlap-join
+rule-inset: overlap-join	overlap-join
+rule-inset: overlap-join / overlap-join 0.5vw	overlap-join overlap-join / overlap-join 6.4px
+rule-inset: overlap-join overlap-join	overlap-join
+rule-overlap: column-over-row	column-over-row
+rule-overlap: row-over-column	row-over-column
+rule-style: hidden	hidden
+rule-style: none	none
+rule-style: outset	outset
+rule-style: repeat(+2 , none), repeat(7 , hidden, groove), repeat(1 , none)	repeat(2, none), repeat(7, hidden, groove), repeat(1, none)
+rule-style: repeat(2 , none, inset) , repeat(auto , hidden)	repeat(2, none, inset), repeat(auto, hidden)
+rule-visibility-items: all	all
+rule-visibility-items: around	around
+rule-visibility-items: between	between
+rule-width: repeat(12 , 100vw) , repeat(1 , thick) , repeat(auto , thin, thin)	repeat(12, 1280px), repeat(1, 5px), repeat(auto, 1px, 1px)
+rule-width: repeat(3 , 3rem) , repeat(auto , medium) , repeat(+2 , thin) ,	repeat(3, 48px), repeat(auto, 3px), repeat(2, 1px)
+rule-width: repeat(3 , 50em)	repeat(3, 1000px)
+rule-width: repeat(7 , 0.5dvh, medium), repeat(12 , 3cm, thin), repeat(7 , thick, medium, medium)	repeat(7, 3px, 3px), repeat(12, 113px, 1px), repeat(7, 5px, 3px, 3px)
+rule-width: repeat(auto , 7.125cm) , repeat(+2 , thin, thick)	repeat(auto, 269px), repeat(2, 1px, 5px)
+rule: 1px solid red	1px solid rgb(255, 0, 0)
+rx: 100%	100%
+rx: 100em	2000px
+rx: auto	auto
+rx: max(1px,clamp(1dvh, calc(3em + 360cm * 0.3333333 - (0em - 10cqw)), 100cm) , 0.3333333em)	3779.53px
+ry: +4dvh	28.8px
+ry: auto	auto
+scale: -3%	-0.03
+scale: 1 2 3	1 2 3
+scale: 1e2 50 1	100 50
+scale: 200%	2
+scale: 50%	0.5
+scroll-axis-lock: auto	auto
+scroll-axis-lock: none	none
+scroll-behavior: auto	auto
+scroll-behavior: smooth	smooth
+scroll-initial-target: nearest	nearest
+scroll-initial-target: none	none
+scroll-margin-block-end: -0.5vw	-6.4px
+scroll-margin-block-end: -3cm	-113.386px
+scroll-margin-block-end: 0	0px
+scroll-margin-block-end: 0.5vw	6.4px
+scroll-margin-block-end: 100em	2000px
+scroll-margin-block-start: 0	0px
+scroll-margin-block-start: 0.25cm	9.44882px
+scroll-margin-block-start: 10cqw	128px
+scroll-margin-block-start: 1e2px	100px
+scroll-margin-block: 0.3333333cm calc(1e2 * 50vw)	12.5984px 64000px
+scroll-margin-block: 0.5px	0.5px
+scroll-margin-block: 0.5rem 1.5ch	8px 15px
+scroll-margin-block: 10pt	13.3333px
+scroll-margin-block: 10pt 1.5vmin	13.3333px 10.8px
+scroll-margin-bottom: 0	0px
+scroll-margin-bottom: 0.25px	0.25px
+scroll-margin-bottom: 0.5vw	6.4px
+scroll-margin-bottom: 0rem	0px
+scroll-margin-bottom: 2.5cm	94.4882px
+scroll-margin-inline-end: -1cm	-37.7953px
+scroll-margin-inline-end: 0	0px
+scroll-margin-inline-end: 0.5cm	18.8976px
+scroll-margin-inline-end: 0.5vw	6.4px
+scroll-margin-inline-end: 1e2cqw	1280px
+scroll-margin-inline-start: 0.5em	10px
+scroll-margin-inline-start: 0.5rem	8px
+scroll-margin-inline-start: 0vh	0px
+scroll-margin-inline-start: 100rem	1600px
+scroll-margin-inline-start: 1vh	7.2px
+scroll-margin-inline: -1em min(360cm, max(1vw,clamp(7.125ch, 0.3333333rem, 0.5ch) , calc(-1ex + 3vw)))	-20px 71.25px
+scroll-margin-inline: -1vw	-12.8px
+scroll-margin-inline: .25cqw	3.2px
+scroll-margin-inline: 0.3333333px	0.333333px
+scroll-margin-inline: 2cm 1.5vh	75.5906px 10.8px
+scroll-margin-left: 0	0px
+scroll-margin-left: 0em	0px
+scroll-margin-left: 10px	10px
+scroll-margin-right: 0.25cm	9.44882px
+scroll-margin-right: 1.5dvh	10.8px
+scroll-margin-right: 10px	10px
+scroll-margin-right: 10rem	160px
+scroll-margin-right: calc(100rem / .25)	6400px
+scroll-margin-top: 0.25em	5px
+scroll-margin-top: 100em	2000px
+scroll-margin-top: 1em	20px
+scroll-margin-top: 1pt	1.33333px
+scroll-margin-top: 1rem	16px
+scroll-margin: .25cm	9.44882px
+scroll-margin: 0 2px 50em	0px 2px 1000px
+scroll-margin: 10px	10px
+scroll-margin: 10vmin +4cqw	72px 51.2px
+scroll-margin: 1ch +4vw	10px 51.2px
+scroll-marker-group: after tabs	after tabs
+scroll-marker-group: none	none
+scroll-padding-block-end: 0	0px
+scroll-padding-block-end: 100px	100px
+scroll-padding-block-end: auto	auto
+scroll-padding-block-start: 0.5px	0.5px
+scroll-padding-block-start: auto	auto
+scroll-padding-block: 0.3333333cqw auto	4.26667px auto
+scroll-padding-block: 2px	2px
+scroll-padding-block: 360vmin	2592px
+scroll-padding-block: auto	auto
+scroll-padding-block: auto auto	auto
+scroll-padding-bottom: 0.5cm	18.8976px
+scroll-padding-bottom: 100%	100%
+scroll-padding-bottom: 255ch	2550px
+scroll-padding-bottom: auto	auto
+scroll-padding-inline-end: 0%	0%
+scroll-padding-inline-end: 2rem	32px
+scroll-padding-inline-end: auto	auto
+scroll-padding-inline-start: 0.25%	0.25%
+scroll-padding-inline-start: auto	auto
+scroll-padding-inline: +4ch	40px
+scroll-padding-inline: 1.5em auto	30px auto
+scroll-padding-inline: 10cm 255dvh	377.953px 1836px
+scroll-padding-inline: 360vh	2592px
+scroll-padding-inline: 3em auto	60px auto
+scroll-padding-left: 100px	100px
+scroll-padding-left: 255vh	1836px
+scroll-padding-left: 50%	50%
+scroll-padding-left: auto	auto
+scroll-padding-right: 100pt	133.333px
+scroll-padding-right: 2.5rem	40px
+scroll-padding-right: auto	auto
+scroll-padding-top: 10%	10%
+scroll-padding-top: 1e2vmin	720px
+scroll-padding-top: 1em	20px
+scroll-padding-top: 1vw	12.8px
+scroll-padding-top: auto	auto
+scroll-padding: 100ch auto 1vw 2ch	1000px auto 12.8px 20px
+scroll-padding: 1e2cm auto	3779.53px auto
+scroll-padding: 1px 2px	1px 2px
+scroll-padding: 360vmin +4px	2592px 4px
+scroll-padding: auto	auto
+scroll-snap-align: center	center
+scroll-snap-align: center none	center none
+scroll-snap-align: center start	center start
+scroll-snap-align: none end	none end
+scroll-snap-align: none none	none
+scroll-snap-stop: always	always
+scroll-snap-stop: normal	normal
+scroll-snap-type: both mandatory	both mandatory
+scroll-snap-type: inline	inline
+scroll-snap-type: inline mandatory	inline mandatory
+scroll-snap-type: none	none
+scroll-snap-type: x	x
+scroll-target-group: auto	auto
+scroll-timeline-axis: block	block
+scroll-timeline-axis: inline, block	inline, block
+scroll-timeline-axis: y	y
+scroll-timeline-name: --a	--a
+scroll-timeline-name: --b	--b
+scroll-timeline-name: none	none
+scroll-timeline: --Foo	--Foo
+scroll-timeline: --Foo inline	--Foo inline
+scroll-timeline: --Foo y, none	--Foo y, none
+scroll-timeline: --Foo, --Foo, --Foo, none	--Foo, --Foo, --Foo, none
+scroll-timeline: --a	--a
+scrollbar-color: #abcd canvas	rgba(170, 187, 204, 0.867) rgb(255, 255, 255)
+scrollbar-color: auto	auto
+scrollbar-color: red blue	rgb(255, 0, 0) rgb(0, 0, 255)
+scrollbar-gutter: auto	auto
+scrollbar-gutter: stable	stable
+scrollbar-gutter: stable 	stable
+scrollbar-gutter: stable both-edges	stable both-edges
+scrollbar-width: auto	auto
+scrollbar-width: none	none
+scrollbar-width: thin	thin
+shape-image-threshold: -1	0
+shape-image-threshold: -3	0
+shape-image-threshold: 0.5%	0.005
+shape-image-threshold: 10	1
+shape-image-threshold: 3	1
+shape-margin: +4vh	28.8px
+shape-margin: 0	0px
+shape-margin: 0%	0%
+shape-margin: 0.3333333cqw	4.26667px
+shape-margin: 1%	1%
+shape-outside: border-box	border-box
+shape-outside: circle(50% at center) margin-box	circle(50% at 50% 50%)
+shape-outside: none	none
+shape-outside: polygon(round 0.5vw , 2.5em -3vw)	polygon(round 6.4px, 50px -38.4px)
+shape-rendering: auto	auto
+shape-rendering: crispEdges	crispedges
+shape-rendering: geometricPrecision	geometricprecision
+size: auto	
+size: jis-b5 portrait	
+size: portrait jis-b5	
+speak: digits	digits
+speak: none	none
+stop-color: alpha(from light-dark(ButtonText , ButtonText) / 0.5)	color(srgb 0 0 0 / 0.5)
+stop-color: contrast-color(alpha(from hsl(1.5grad none 1e2%) / none))	rgb(0, 0, 0)
+stop-color: contrast-color(contrast-color(hsla(10 +4% none / clamp(360, 7.125, clamp(1.5, max(0.5,1e2 , +4), 1)))))	rgb(0, 0, 0)
+stop-color: currentColor	rgb(1, 2, 3)
+stop-opacity: 0.25	0.25
+stop-opacity: 0.5%	0.005
+stop-opacity: 1	1
+stop-opacity: 100	1
+stop-opacity: 2%	0.02
+stroke-dasharray: 0	0px
+stroke-dasharray: 1 2em	1px, 40px
+stroke-dasharray: 1%	1%
+stroke-dasharray: 10% 1em	10%, 20px
+stroke-dasharray: 100px 50 , 2	100px, 50px, 2px
+stroke-dashoffset: -1	-1px
+stroke-dashoffset: -1px	-1px
+stroke-dashoffset: -3	-3px
+stroke-linecap: butt	butt
+stroke-linecap: round	round
+stroke-linecap: square	square
+stroke-linejoin: bevel	bevel
+stroke-linejoin: miter	miter
+stroke-linejoin: round	round
+stroke-miterlimit: 0	0
+stroke-miterlimit: 0.25	0.25
+stroke-miterlimit: 0.5	0.5
+stroke-miterlimit: 100	100
+stroke-miterlimit: 5	5
+stroke-opacity: -1	0
+stroke-opacity: .25%	0.0025
+stroke-opacity: 0.25%	0.0025
+stroke-opacity: 10%	0.1
+stroke-opacity: 2.5%	0.025
+stroke-width: 0	0px
+stroke-width: 0.5	0.5px
+stroke-width: 1cm	37.7953px
+stroke-width: 1em	20px
+stroke-width: 50cm	1889.76px
+stroke: context-fill	context-fill
+stroke: none	none
+stroke: red	rgb(255, 0, 0)
+stroke: rgba(0, 1, 0.3333333)	rgb(0, 1, 0)
+stroke: url(a.png)	url("a.png")
+tab-size: 0	0
+tab-size: 0.25	0.25
+tab-size: 0.5cqw	6.4px
+tab-size: 100cm	3779.53px
+tab-size: 1em	20px
+table-layout: auto	auto
+table-layout: fixed	fixed
+text-align-last: auto	auto
+text-align-last: end	end
+text-align-last: left	left
+text-align-last: right	right
+text-align: -webkit-center	-webkit-center
+text-align: -webkit-right	-webkit-right
+text-align: center	center
+text-align: left	left
+text-align: match-parent	start
+text-anchor: end	end
+text-anchor: middle	middle
+text-anchor: start	start
+text-autospace: no-autospace	no-autospace
+text-autospace: normal	normal
+text-box-edge: auto	auto
+text-box-edge: cap alphabetic	cap alphabetic
+text-box-edge: text	text
+text-box-trim: trim-both	trim-both
+text-box-trim: trim-end	trim-end
+text-box-trim: trim-start	trim-start
+text-box: none auto	normal
+text-box: normal	normal
+text-box: trim-both	trim-both
+text-box: trim-both cap text	cap text
+text-combine-upright: all	all
+text-combine-upright: none	none
+text-decoration-color: blue	rgb(0, 0, 255)
+text-decoration-color: canvas	rgb(255, 255, 255)
+text-decoration-color: currentColor	rgb(1, 2, 3)
+text-decoration-color: red	rgb(255, 0, 0)
+text-decoration-color: white	rgb(255, 255, 255)
+text-decoration-inset: 0	0px
+text-decoration-inset: 0.5%	0.5%
+text-decoration-inset: 100pt	133.333px
+text-decoration-inset: 2px	2px
+text-decoration-inset: auto	auto
+text-decoration-line: blink	blink
+text-decoration-line: none	none
+text-decoration-line: spelling-error	spelling-error
+text-decoration-line: underline overline	underline overline
+text-decoration-skip-ink: auto	auto
+text-decoration-skip-ink: none	none
+text-decoration-style: dashed	dashed
+text-decoration-style: wavy	wavy
+text-decoration-thickness: 1.5cm	56.6929px
+text-decoration-thickness: 10%	10%
+text-decoration-thickness: auto	auto
+text-decoration-thickness: from-font	from-font
+text-decoration: -1%	-1%
+text-decoration: calc(calc(-0.5pt / 0.3333333) - calc(calc(0.3333333vh - 1.5cqw) / .25))	65.2px
+text-decoration: hsl(none 360 7.125 / 0) from-font	from-font hsl(none 360% 7.125% / 0)
+text-decoration: hsla(calc(7.125 * 255) 1.5 3%) 0	0px rgb(8, 8, 8)
+text-decoration: line-through blink from-font double	line-through blink from-font double
+text-emphasis-color: ButtonText	rgb(0, 0, 0)
+text-emphasis-color: alpha(from hsla(none none max(7.125%,1e2% , 1e2%) / none) / 3)	hsl(none none 100%)
+text-emphasis-color: canvas	rgb(255, 255, 255)
+text-emphasis-color: color-mix(in srgb , contrast-color(rgb(from contrast-color(#ABCDEF) alpha r 0.3333333% / r))  , black )	color(srgb 0.5 0.5 0.5)
+text-emphasis-position: left over	over left
+text-emphasis-position: over	over
+text-emphasis-position: over 	over
+text-emphasis-position: over right	over
+text-emphasis-position: under left	under left
+text-emphasis-style: ""	""
+text-emphasis-style: "a"	"a"
+text-emphasis-style: "ab"	"ab"
+text-emphasis-style: filled circle	circle
+text-emphasis-style: open	open dot
+text-emphasis: "\"x"	"\"x" rgb(1, 2, 3)
+text-emphasis: "a"	"a" rgb(1, 2, 3)
+text-emphasis: "abcd"	"abcd" rgb(1, 2, 3)
+text-emphasis: circle	circle rgb(1, 2, 3)
+text-emphasis: currentColor	none rgb(1, 2, 3)
+text-fit: grow per-line-all	grow per-line-all
+text-fit: shrink	shrink
+text-fit: shrink calc(calc(calc(255% + 3% * 3 - (0.5% - 1e2%)) + calc(+4% + 255%)) - calc(0% + 2%))	shrink 620.5%
+text-fit: shrink per-line-all	shrink per-line-all
+text-indent: -1% hanging each-line	-1% hanging each-line
+text-indent: 0 hanging 	0px hanging
+text-indent: 0.5% each-line	0.5% each-line
+text-indent: 0.5% hanging	0.5% hanging
+text-indent: 10%	10%
+text-justify: auto	auto
+text-justify: distribute	inter-character
+text-justify: inter-character	inter-character
+text-justify: inter-word	inter-word
+text-justify: none	none
+text-orientation: mixed	mixed
+text-orientation: sideways	sideways
+text-orientation: upright	upright
+text-overflow: "a b"	"a b"
+text-overflow: clip	clip
+text-overflow: ellipsis	ellipsis
+text-rendering: geometricPrecision	geometricprecision
+text-rendering: optimizeLegibility	optimizelegibility
+text-rendering: optimizeSpeed	optimizespeed
+text-shadow:  -1cqw +4vh 3ch	rgb(1, 2, 3) -12.8px 28.8px 30px
+text-shadow: 100rem 0	rgb(1, 2, 3) 1600px 0px 0px
+text-shadow: 1px 1px	rgb(1, 2, 3) 1px 1px 0px
+text-shadow: none	none
+text-shadow: red 1px 1px 2px, 0 0 1em	rgb(255, 0, 0) 1px 1px 2px, rgb(1, 2, 3) 0px 0px 20px
+text-size-adjust: 0.5%	0.5%
+text-size-adjust: 50%	50%
+text-size-adjust: auto	auto
+text-size-adjust: none	100%
+text-spacing-trim: normal	normal
+text-spacing-trim: space-all	space-all
+text-transform: capitalize	capitalize
+text-transform: math-auto	math-auto
+text-transform: none	none
+text-transform: uppercase full-width	none
+text-underline-offset: 0.25em	5px
+text-underline-offset: 10%	10%
+text-underline-offset: 1em	20px
+text-underline-offset: 3ch	30px
+text-underline-offset: 7.125cqw	91.2px
+text-underline-position: auto	auto
+text-underline-position: left	left
+text-underline-position: right	right
+text-underline-position: under	under
+text-underline-position: under left	under left
+text-wrap-mode: nowrap	nowrap
+text-wrap-mode: wrap	wrap
+text-wrap-style: auto	auto
+text-wrap-style: balance	balance
+text-wrap-style: stable	stable
+text-wrap: auto	wrap
+text-wrap: auto wrap	wrap
+text-wrap: balance	balance
+text-wrap: nowrap	nowrap
+text-wrap: nowrap balance	nowrap balance
+timeline-scope: --Foo	--Foo
+timeline-scope: --a	--a
+timeline-scope: --a, --b	--a, --b
+timeline-scope: --b	--b
+timeline-scope: none	none
+timeline-trigger-activation-range-end: contain 0	contain 0px
+timeline-trigger-activation-range-end: contain 360%, 0.3333333pt	contain 360%, 0.444444px
+timeline-trigger-activation-range-end: entry 1%	entry 1%
+timeline-trigger-activation-range-end: normal	normal
+timeline-trigger-activation-range-start: 0.5rem	8px
+timeline-trigger-activation-range-start: contain 1cm	contain 37.7953px
+timeline-trigger-activation-range-start: cover 50ch	cover 500px
+timeline-trigger-activation-range-start: entry 0, normal	entry 0px, normal
+timeline-trigger-activation-range-start: normal, cover 2.5%	normal, cover 2.5%
+timeline-trigger-activation-range: -0.5ch, calc(7.125 * 255dvh), normal	-5px, 13081.5px, normal
+timeline-trigger-activation-range: 10% normal, normal normal, normal normal	10%, normal, normal
+timeline-trigger-activation-range: calc(calc(1e2vw + min(3vh, 1.5pt) * 50 - (360pt - 3vmin)) * -1)	-921.6px
+timeline-trigger-activation-range: clamp(max(calc(100ch - 255vmin),+4cm , 0.3333333em), 50ch, calc(3dvh + -1cqw))	151.181px
+timeline-trigger-activation-range: contain -0.5vh, exit 3vmin	contain -3.6px, exit 21.6px
+timeline-trigger-active-range-end: auto, auto	auto, auto
+timeline-trigger-active-range-end: auto, normal	auto, normal
+timeline-trigger-active-range-end: exit	exit
+timeline-trigger-active-range-end: normal	normal
+timeline-trigger-active-range-start: 0.5cm	18.8976px
+timeline-trigger-active-range-start: 0.5vmin	3.6px
+timeline-trigger-active-range-start: 100vw, contain	1280px, contain
+timeline-trigger-active-range-start: contain	contain
+timeline-trigger-active-range-start: contain 1%	contain 1%
+timeline-trigger-active-range: entry 1px 0.3333333cqw	entry 1px 4.26667px
+timeline-trigger-active-range: exit	exit
+timeline-trigger-active-range: scroll 1e2dvh	scroll 720px
+timeline-trigger-name: --a, --Foo	--a, --Foo
+timeline-trigger-name: --a, --a	--a, --a
+timeline-trigger-name: none	none
+timeline-trigger-source: --a, auto	--a, auto
+timeline-trigger-source: auto, --Foo, auto	auto, --Foo, auto
+timeline-trigger-source: none	none
+timeline-trigger-source: view(auto)	view()
+timeline-trigger-source: view(block), view()	view(), view()
+timeline-trigger: none	
+top: 0%	0%
+top: 10%	10%
+top: anchor(inside , 2.5%)	2.5%
+top: anchor(self-start , -3%)	-3%
+top: auto	auto
+touch-action: manipulation	manipulation
+touch-action: pan-up	pan-up
+touch-action: pan-x	pan-x
+touch-action: pan-x pan-y	pan-x pan-y
+touch-action: pan-y	pan-y
+transform-box: border-box	border-box
+transform-box: fill-box	fill-box
+transform-box: stroke-box	stroke-box
+transform-origin: 1em bottom 2em	20px 100% 40px
+transform-origin: left	0% 50%
+transform-origin: left center	0% 50%
+transform-origin: left top	0% 0%
+transform-style: flat	flat
+transform-style: preserve-3d	preserve-3d
+transform: none	none
+transform: rotate(1turn)	none
+transform: rotate3d(0 , 0.5 , 10 , 0)	none
+transform: rotateX(1.5rad) perspective(none)	none
+transform: rotateY(0)	none
+transition-behavior: allow-discrete	allow-discrete
+transition-behavior: allow-discrete, allow-discrete, allow-discrete, allow-discrete	allow-discrete, allow-discrete, allow-discrete, allow-discrete
+transition-behavior: allow-discrete, normal, allow-discrete	allow-discrete, normal, allow-discrete
+transition-behavior: normal	normal
+transition-delay: -1s	-1s
+transition-delay: 0.25ms	0.00025s
+transition-delay: 0.5s	0.5s
+transition-delay: 0s	0s
+transition-delay: 1.5S	1.5s
+transition-duration: 0.5ms, 2.5ms	0.0005s, 0.0025s
+transition-duration: 10s, 10ms	10s, 0.01s
+transition-duration: 2.5s	2.5s
+transition-duration: 200ms, 1s	0.2s, 1s
+transition-duration: 3ms	0.003s
+transition-property: Bar, -a	Bar, -a
+transition-property: all	all
+transition-property: bar	bar
+transition-property: none	none
+transition-timing-function: cubic-bezier(0.5 , 0.25, 1 , 10)	cubic-bezier(0.5, 0.25, 1, 10)
+transition-timing-function: ease-out	ease-out
+transition-timing-function: step-start	steps(1, start)
+transition-timing-function: steps(1 , start), ease-in-out	steps(1, start), ease-in-out
+transition-timing-function: steps(2 , jump-start)	steps(2, jump-start)
+transition: --a 1s, opacity	--a 1s, opacity
+transition: 100s	100s
+transition: 50ms calc(+4 * 10s)	0.05s 40s
+transition: all	all
+transition: all 1s allow-discrete	1s allow-discrete
+translate: 0 0 1em	0px 0px 20px
+translate: 0 100% 0	0px 100%
+translate: 0em 0% 0	0px 0%
+translate: 10% -3% 1px	10% -3% 1px
+translate: 1ch 1ch 1.5ch	10px 10px 15px
+trigger-scope: --b, --a	--b, --a
+trigger-scope: all	all
+trigger-scope: none	none
+unicode-bidi: bidi-override	bidi-override
+unicode-bidi: embed	embed
+unicode-bidi: isolate	isolate
+user-select: auto	auto
+user-select: none	none
+user-select: text	text
+vector-effect: non-scaling-stroke	non-scaling-stroke
+vector-effect: none	none
+vertical-align: 10%	10%
+vertical-align: 1em	20px
+vertical-align: 50%	50%
+vertical-align: baseline	baseline
+vertical-align: middle	middle
+view-timeline-axis: block, inline	block, inline
+view-timeline-axis: inline	inline
+view-timeline-axis: inline, inline	inline, inline
+view-timeline-axis: y	y
+view-timeline-inset: 1cm	37.7953px
+view-timeline-inset: 1pt auto	1.33333px auto
+view-timeline-inset: auto 0.5%	auto 0.5%
+view-timeline-inset: auto, auto	auto, auto
+view-timeline-name: --a	--a
+view-timeline-name: --b	--b
+view-timeline-name: none	none
+view-timeline-name: none, none, none, none	none, none, none, none
+view-timeline: --Foo	--Foo
+view-timeline: --Foo, --a, --a	--Foo, --a, --a
+view-timeline: --a	--a
+view-timeline: --a inline	--a inline
+view-timeline: --a y, --a 360rem, none auto	--a y, --a 5760px, none
+view-transition-class: auto	auto
+view-transition-class: foo foo é	foo foo é
+view-transition-class: none	none
+view-transition-class: x1	x1
+view-transition-group: -a	-a
+view-transition-group: nearest	nearest
+view-transition-group: normal	normal
+view-transition-name: foo	foo
+view-transition-name: match-element	match-element
+view-transition-name: none	none
+view-transition-scope: all	all
+view-transition-scope: none	none
+visibility: collapse	collapse
+visibility: hidden	hidden
+visibility: visible	visible
+white-space-collapse: collapse	collapse
+white-space-collapse: preserve	preserve
+white-space-collapse: preserve-breaks	preserve-breaks
+white-space: break-spaces	break-spaces
+white-space: normal	normal
+white-space: nowrap	nowrap
+white-space: pre	pre
+white-space: pre-line	pre-line
+widows: 1	1
+widows: 2	2
+widows: 7	7
+width: -webkit-fit-content	fit-content
+width: -webkit-max-content	max-content
+width: calc(100% - 10px + 2em)	calc(100% + 30px)
+width: calc-size(any , 2 * 3px)	calc-size(any, 6px)
+width: calc-size(auto , 1px)	calc-size(auto, 1px)
+will-change: Transform, opacity	Transform, opacity
+will-change: \31 a	\31 a
+will-change: auto	auto
+will-change: bar	bar
+will-change: contents, contents	contents, contents
+window-drag: move	move
+window-drag: none	none
+word-break: auto-phrase	auto-phrase
+word-break: break-all	break-all
+word-break: keep-all	keep-all
+word-break: normal	normal
+word-spacing: 10%	10%
+word-spacing: 1e2cqw	1280px
+word-spacing: 1em	20px
+word-spacing: normal	0px
+writing-mode: horizontal-tb	horizontal-tb
+writing-mode: rl	horizontal-tb
+writing-mode: tb-rl	vertical-rl
+writing-mode: vertical-lr	vertical-lr
+writing-mode: vertical-rl	vertical-rl
+x: 0%	0%
+x: 1%	1%
+x: 1e2pt	133.333px
+y: -1vmin	-7.2px
+y: -3%	-3%
+y: 0cm	0px
+y: 10%	10%
+z-index: +3	3
+z-index: -5	-5
+z-index: 2	2
+z-index: 3	3
+z-index: auto	auto
+zoom: 0	1
+zoom: 0.25	0.25
+zoom: 10	10
+zoom: 100	100
+zoom: 2	2

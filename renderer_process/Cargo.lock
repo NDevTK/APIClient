@@ -177,6 +177,7 @@ dependencies = [
  "renderer-dom",
  "renderer-heap",
  "renderer-js",
+ "url",
 ]
 
 [[package]]

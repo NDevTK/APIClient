@@ -190,6 +190,8 @@ pub struct Grammar {
     pub longhands: Vec<u32>,
     pub shorthands: Vec<u32>,
     alone: Vec<u32>,
+    /// Those of `registered::TYPES`, three for each.
+    typed: Vec<u32>,
     pub colors: Vec<Keyword>,
 }
 
@@ -197,6 +199,10 @@ impl Grammar {
     /// Where the definition begins.
     pub fn alone(&self, syntax: Alone) -> u32 {
         self.alone[syntax as usize]
+    }
+
+    pub(crate) fn typed(&self, of: u8, multiplier: u8) -> u32 {
+        self.typed[usize::from(of) * 3 + usize::from(multiplier)]
     }
 
     /// The definitions, read at the first use.
@@ -299,6 +305,8 @@ impl Making {
             .map(|p| self.definition(p.syntax))
             .collect();
         self.grammar.alone = ALONE.map(|syntax| self.definition(syntax)).to_vec();
+        let typed = crate::registered::TYPES.iter().flat_map(|(_, all)| all);
+        self.grammar.typed = typed.map(|syntax| self.definition(syntax)).collect();
         for (at, name) in std::mem::take(&mut self.calls) {
             let place = self.types.get(name);
             let place = place.unwrap_or_else(|| panic!("<{name}> has no definition"));

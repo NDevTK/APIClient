@@ -5,10 +5,12 @@ mod page;
 
 use page::Page;
 use renderer_base::Work;
+use renderer_css::cascade::Origin;
 use renderer_css::matching::Matcher;
+use renderer_css::media::Machine;
 use renderer_css::memo::Memo;
 use renderer_css::parser::Text;
-use renderer_css::rules::{Finding, Rules};
+use renderer_css::rules::{Finding, Rules, Used};
 use renderer_css::selector::{ListId, Namespaces, Selectors};
 use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::sheet::Reader;
@@ -169,7 +171,14 @@ fn by_the_index() {
         let Poll::Ready(sheet) = sheet else {
             panic!("it rests with work left");
         };
-        let rules = Rules::new(vec![Arc::new(sheet)], &|_, _| true);
+        let rules = Rules::new(
+            vec![Used {
+                origin: Origin::Author,
+                sheet: Arc::new(sheet),
+                base: None,
+            }],
+            &Machine::default(),
+        );
         let elements = page.elements();
         let mut expected = vec![Vec::new(); elements.len()];
         for (rule, case) in cases.iter().enumerate() {
@@ -222,7 +231,14 @@ fn a_step_is_no_longer_than_its_work() {
     let Poll::Ready(sheet) = sheet else {
         panic!("it rests with work left");
     };
-    let rules = Rules::new(vec![Arc::new(sheet)], &|_, _| true);
+    let rules = Rules::new(
+        vec![Used {
+            origin: Origin::Author,
+            sheet: Arc::new(sheet),
+            base: None,
+        }],
+        &Machine::default(),
+    );
     let (plain, none) = (page.plain(), Selectors::default());
     let of = page.matching(&none, &plain);
     let mut memo = Memo::new(&page.heap, &page.store, &rules);
