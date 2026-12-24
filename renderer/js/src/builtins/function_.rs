@@ -3,6 +3,7 @@
 use crate::builtins::{Home, Native, Role, now, steps, tail};
 use crate::call::Args;
 use crate::convert::{Unary, integer};
+use crate::environment;
 use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
@@ -39,9 +40,12 @@ pub const NATIVES: &[Native] = &[
     )))
     .is(AsyncGeneratorFunctionConstructor),
     // §19.2.1 eval ( x ), called as any function is.
-    steps(Global, "eval", 1, 0, |s| match s.frame[A] {
-        text if text::is_text(text) => s.run_last(Machine::Evaluate, [text]),
-        v => Next::Return(v),
+    steps(Global, "eval", 1, 0, |s| {
+        let given = s.at(A);
+        match need!(environment::evaluated(s, given)) {
+            text if text::is_text(text) => s.run_last(Machine::Evaluate, [text]),
+            _ => Next::Return(given),
+        }
     })
     .is(Intrinsic::Eval),
     steps(PROTOTYPE, "apply", 2, 1, apply),
@@ -57,7 +61,7 @@ pub const NATIVES: &[Native] = &[
 ];
 
 /// Has the store read a text; the cell gets the number of its code and the machine goes on at the stage.
-fn read(s: &mut Step<'_, '_>, text: Value, entry: Entry, into: usize, then: i32) -> Next {
+pub fn read(s: &mut Step<'_, '_>, text: Value, entry: Entry, into: usize, then: i32) -> Next {
     let text = text::whole(s.interpreter.store, s.mem, text);
     s.work.charge(compiler::cost(text.len()));
     s.expect(into, then);
@@ -113,7 +117,7 @@ impl Step<'_, '_> {
         self.code_read(from)
     }
 
-    fn code_read(&mut self, from: usize) -> Result<u32, Value> {
+    pub fn code_read(&mut self, from: usize) -> Result<u32, Value> {
         match self.at(from).as_int() {
             Some(code) => Ok(code as u32),
             None => {

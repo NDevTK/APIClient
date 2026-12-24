@@ -89,6 +89,7 @@ Navigator.taintEnabled
 NodeFilter.acceptNode
 Performance.measureUserAgentSpecificMemory
 PerformanceEntry.id
+ReadableStream.from
 SVGElement.onfencedtreeclick
 SVGElement.onsnapchanged
 SVGElement.onsnapchanging

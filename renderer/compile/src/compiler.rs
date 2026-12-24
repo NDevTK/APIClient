@@ -4,6 +4,7 @@
 //! What a step is charged keeps the thread's quantum only. The path that evaluates a text is charged `cost` for all of
 //! it, whether or not another path had it read before, so its clock is a function of the path alone.
 
+use crate::around;
 use crate::emit::State;
 use crate::lexer::{SyntaxError, Unit};
 use crate::parser::Parser;
@@ -172,6 +173,9 @@ impl Compiler {
                 tree,
                 planner,
             } => {
+                if planner.is_new() {
+                    around::declare(store, &text().1, tree)?;
+                }
                 match planner.step(tree, work) {
                     Ok(None) => {}
                     Ok(Some(plan)) => {

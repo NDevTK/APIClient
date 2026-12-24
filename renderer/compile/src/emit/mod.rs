@@ -3,8 +3,10 @@
 //! then it has one of an environment, which the scope's entry makes (`plan.rs`).
 
 use renderer_base::{Numbered, Work};
-use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Place, Reg, Site, cell};
-use renderer_content::source::{Entry, Plan, Source};
+use renderer_content::code::{
+    self, Code, Compare, Handler, Literal, Math, Op, Place, Reg, SPREADS, cell,
+};
+use renderer_content::source::{Entry, Own, Plan, Site, Source};
 use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
     At, Declared, Function, FunctionKind, List, Logical, Meaning, Node, Scope, ScopeKind, Tree,
@@ -13,10 +15,14 @@ use renderer_content::tree::{
 use renderer_heap::{FRAME, Value};
 use std::ops::{Deref, DerefMut};
 
+mod ask;
 mod class;
 mod iterate;
 mod object;
 mod pattern;
+
+/// The message of the ReferenceError of an assignment to a call.
+const IN_ASSIGNMENT: &str = "Invalid left-hand side in assignment";
 
 /// A place in the code whose number is known once it is reached.
 type Label = u32;
@@ -54,6 +60,23 @@ enum Task {
     Initialize {
         target: At,
         value: Reg,
+    },
+    /// The same of a function's name, which no object of a `with` is asked for.
+    Bind {
+        target: At,
+        value: Reg,
+    },
+    /// Puts the object that has the name of the identifier into the cell, and what a call of it has for `this` into the other.
+    Ask {
+        target: At,
+        object: Reg,
+        this: Reg,
+    },
+    /// Reads an identifier whose object was asked for.
+    LoadName {
+        target: At,
+        object: Reg,
+        to: Reg,
     },
     EndLoop,
     /// A throw between the first two labels goes on at the third.
@@ -232,7 +255,7 @@ pub struct State {
     /// How many of the jumps name an instruction and no label any more.
     settled: usize,
     constants: Vec<Value>,
-    sites: Vec<Site>,
+    sites: Vec<code::Site>,
     literals: Vec<Literal>,
     handlers: Vec<Handler>,
     /// Each with the place of the node it is a part of.
@@ -285,6 +308,7 @@ impl State {
             store,
             script: &source.tree,
             is_valued: source.entry == Entry::Valued,
+            stands: ask::site_of(&source.entry),
             plan: &source.plan,
             first_code: source.first_code,
             state: self,
@@ -303,6 +327,8 @@ struct Emitter<'a> {
     script: &'a Tree,
     /// Whether the value of the script is asked for.
     is_valued: bool,
+    /// Where the direct `eval` stands whose text it is.
+    stands: Option<Site>,
     plan: &'a Plan,
     first_code: u32,
     state: &'a mut State,
@@ -324,7 +350,6 @@ impl DerefMut for Emitter<'_> {
 
 // What the compiler does not have yet, where more than one place finds it.
 const USING: &str = "`using` is not compiled yet: disposal where a scope ends";
-const ASKED: &str = "a name in a `with` or beside a sloppy direct eval is not compiled yet";
 
 impl Emitter<'_> {
     /// Plans the function: its parameters' cells, and then its body.
@@ -383,18 +408,24 @@ impl Emitter<'_> {
                 self.cells.insert(binding, cell);
             }
         }
-        if self.function == 0 {
+        self.undefined = self.take();
+        self.scope = 0;
+        let is_global = function.kind != FunctionKind::Eval || self.stands.is_none();
+        if self.function == 0 && (is_global || self.declare_around()) {
             let function_kind = function.kind;
-            for global in &self.script.globals {
-                let (site, function) = (self.site(global.name), global.function);
-                self.emit(Op::DeclareGlobal {
-                    site,
-                    function,
-                    stays: function_kind != FunctionKind::Eval,
-                });
+            // Nothing is declared where one of them cannot be.
+            for asks in [true, false] {
+                for global in &self.script.globals {
+                    let (site, function) = (self.site(global.name), global.function);
+                    self.emit(Op::DeclareGlobal {
+                        site,
+                        function,
+                        stays: function_kind != FunctionKind::Eval,
+                        asks,
+                    });
+                }
             }
         }
-        self.undefined = self.take();
         if function.kind == FunctionKind::Eval
             || self.is_valued && function.kind == FunctionKind::Script
         {
@@ -670,7 +701,7 @@ impl Emitter<'_> {
     }
 
     fn site(&mut self, name: Name) -> u32 {
-        self.sites.push(Site { name });
+        self.sites.push(code::Site { name });
         self.sites.len() as u32 - 1
     }
 
@@ -822,6 +853,21 @@ impl Emitter<'_> {
                     key,
                 }));
             }
+            Node::Identifier { .. } if self.asks(callee) => {
+                let object = self.take();
+                tasks.extend([
+                    Task::Ask {
+                        target: callee,
+                        object,
+                        this,
+                    },
+                    Task::LoadName {
+                        target: callee,
+                        object,
+                        to: from,
+                    },
+                ]);
+            }
             _ => tasks.extend([Task::Value(callee, from), Task::Value(0, this)]),
         }
         tasks.push(Task::Free(free));
@@ -903,6 +949,18 @@ impl Emitter<'_> {
                 value,
             } => self.store_to(target, object, key, value),
             Task::Initialize { target, value } => self.initialize(target, value),
+            Task::Bind { target, value } => match self.home(target) {
+                Some(_) => self.initialize(target, value),
+                None => self.bind_name(target, value),
+            },
+            Task::Ask {
+                target,
+                object,
+                this,
+            } => self.ask(target, object, Some(this)),
+            Task::LoadName { target, object, to } => {
+                self.load_name(target, Some(object), to, false);
+            }
             Task::EndLoop => {
                 self.around.pop();
             }
@@ -1059,10 +1117,7 @@ impl Emitter<'_> {
             self.free = free;
             for &(target, function) in of.functions.iter().rev() {
                 let value = self.cell_of(target).unwrap_or(spare);
-                self.plan(&[
-                    Task::Value(function, value),
-                    Task::Initialize { target, value },
-                ]);
+                self.plan(&[Task::Value(function, value), Task::Bind { target, value }]);
             }
         }
     }
@@ -1184,7 +1239,12 @@ impl Emitter<'_> {
                 let turns = self.turns(jump, Some(test), test, update, body, Some(scope));
                 self.plan(&[Task::CloseScope(scope)]);
                 self.plan(&turns);
-                self.plan(&[Task::OpenScope(scope), Task::Statement(init)]);
+                // Its value is nothing that the statement comes to.
+                let init = match self.node(init) {
+                    Node::Expression(at) => Task::Effect(at),
+                    _ => Task::Statement(init),
+                };
+                self.plan(&[Task::OpenScope(scope), init]);
             }
             Node::Return(value) => {
                 let undefined = self.undefined;
@@ -1236,7 +1296,7 @@ impl Emitter<'_> {
                     let value = self.take();
                     self.plan(&[
                         Task::Value(hoist.from, value),
-                        Task::Initialize {
+                        Task::Bind {
                             target: hoist.to,
                             value,
                         },
@@ -1244,8 +1304,25 @@ impl Emitter<'_> {
                 }
             }
             Node::Using { .. } => self.fail(USING),
-            Node::With { .. } => {
-                self.fail("`with` is not compiled yet: names that are asked of an object first");
+            Node::With {
+                scope,
+                object,
+                body,
+            } => {
+                let a = self.take();
+                let index = self.plan.owns[&Own::Object(scope)];
+                self.plan(&[
+                    Task::Value(object, a),
+                    Task::Emit(Op::ToObject { to: a, a }),
+                    Task::OpenScope(scope),
+                    Task::Emit(Op::InitCell {
+                        value: a,
+                        up: 0,
+                        index,
+                    }),
+                    Task::Statement(body),
+                    Task::CloseScope(scope),
+                ]);
             }
             Node::ForIn { scope, parts, jump } => self.for_in(scope, parts, jump),
             Node::ForOf { scope, parts, jump } => self.for_of(scope, parts, jump, false),
@@ -1612,7 +1689,7 @@ impl Emitter<'_> {
     }
 
     fn initialize(&mut self, target: At, value: Reg) {
-        let Node::Identifier { name, meaning } = self.node(target) else {
+        let Node::Identifier { .. } = self.node(target) else {
             return self.take_apart(target, value, true);
         };
         match self.home(target) {
@@ -1624,12 +1701,36 @@ impl Emitter<'_> {
                 self.emit(Op::InitCell { value, up, index });
             }
             None => {
-                if meaning != Meaning::Free {
-                    return self.fail(ASKED);
-                }
-                let site = self.site(name);
-                self.emit(Op::SetGlobal { value, site });
+                let free = self.free;
+                self.store_name(target, value);
+                self.free = free;
             }
+        }
+    }
+
+    /// Writes a binding of this text that has its first value.
+    fn store_binding(&mut self, binding: u32, name: Name, value: Reg) {
+        let bound = &self.script.bindings[binding as usize];
+        match (bound.declared, self.home_of(binding)) {
+            (Declared::Const | Declared::Using | Declared::AwaitUsing | Declared::Import, _) => {
+                self.emit(Op::ConstantAssigned);
+            }
+            // §10.2.11: the name of a function expression is immutable, and sloppy code writes it in vain.
+            (Declared::Itself, _) => {}
+            (_, Some(Home::Environment(index))) => {
+                let up = self.up(bound.scope);
+                self.emit(Op::SetCell { value, up, index });
+            }
+            (_, Some(Home::Cell(to))) => {
+                if self.is_checked(binding) {
+                    let name = self.constant(Value::name(name.0));
+                    self.emit(Op::Initialized { a: to, name });
+                }
+                if to != value {
+                    self.emit(Op::Move { to, from: value });
+                }
+            }
+            (_, None) => unreachable!("a binding is written inside its open scope"),
         }
     }
 
@@ -1660,40 +1761,15 @@ impl Emitter<'_> {
             }
             Node::PrivateMember { .. } => self.emit(Op::SetPrivate { object, key, value }),
             Node::Index { .. } => self.emit(Op::SetItem { object, key, value }),
-            Node::Identifier { name, .. } => {
-                if let Some(binding) = self.binding(target) {
-                    let bound = &self.script.bindings[binding as usize];
-                    match (bound.declared, self.home(target)) {
-                        (
-                            Declared::Const
-                            | Declared::Using
-                            | Declared::AwaitUsing
-                            | Declared::Import,
-                            _,
-                        ) => {
-                            return self.emit(Op::ConstantAssigned);
-                        }
-                        // §10.2.11: the name of a function expression is immutable, and sloppy code writes it in vain.
-                        (Declared::Itself, _) => return,
-                        (_, Some(Home::Environment(index))) => {
-                            let up = self.up(bound.scope);
-                            return self.emit(Op::SetCell { value, up, index });
-                        }
-                        (_, Some(Home::Cell(a))) if self.is_checked(binding) => {
-                            let name = self.constant(Value::name(name.0));
-                            self.emit(Op::Initialized { a, name });
-                        }
-                        _ => {}
-                    }
-                }
-                self.initialize(target, value);
-            }
+            Node::Identifier { name, .. } => match self.binding(target) {
+                Some(binding) => self.store_binding(binding, name, value),
+                None => self.store_name(target, value),
+            },
             Node::ArrayPattern(_) | Node::ObjectPattern(_) => {
                 self.take_apart(target, value, false);
             }
-            Node::Call { .. } => {
-                self.fail("an assignment to a call is not compiled yet: its ReferenceError");
-            }
+            // `refuse_call` has thrown.
+            Node::Call { .. } | Node::Eval(_) => {}
             Node::Using { .. } => self.fail(USING),
             node => unreachable!("{node:?} is no target"),
         }
@@ -1703,6 +1779,7 @@ impl Emitter<'_> {
     fn assign_from(&mut self, target: At, value: Reg) {
         let mut tasks = Vec::new();
         let free = self.free;
+        self.refuse_call(target, "Invalid left-hand side in for-loop", &mut tasks);
         let (object, key) = self.place(target, &[], &mut tasks);
         tasks.push(Task::Store {
             target,
@@ -1782,6 +1859,7 @@ impl Emitter<'_> {
             }
             return self.plan(&tasks);
         }
+        self.refuse_call(target, IN_ASSIGNMENT, &mut tasks);
         let (object, key) = self.place(target, &[value], &mut tasks);
         let from = match (self.cell_of(value), to) {
             (Some(cell), _) => cell,
@@ -1806,6 +1884,15 @@ impl Emitter<'_> {
         }
         tasks.push(Task::Free(free));
         self.plan(&tasks);
+    }
+
+    /// ECMAScript §13.15.1 Static Semantics: Early Errors lets sloppy code assign to a call, which throws once the call is made.
+    fn refuse_call(&mut self, target: At, what: &str, tasks: &mut Vec<Task>) {
+        if matches!(self.node(target), Node::Call { .. } | Node::Eval(_)) {
+            let what = Value::name(self.store.name(what).0);
+            let what = self.constant(what);
+            tasks.extend([Task::Effect(target), Task::Emit(Op::NoReference { what })]);
+        }
     }
 
     /// Evaluates the object and the key of a target into cells that stay while `then` is evaluated.
@@ -1853,23 +1940,33 @@ impl Emitter<'_> {
             Node::Member { name, .. } => Task::Element { to, object, name },
             Node::Index { .. } => Task::Emit(Op::GetItem { to, object, key }),
             Node::PrivateMember { .. } => Task::Emit(Op::GetPrivate { to, object, key }),
+            // `refuse_call` has thrown.
+            Node::Call { .. } | Node::Eval(_) => Task::Emit(Op::Move {
+                to,
+                from: self.undefined,
+            }),
             _ => Task::Value(target, to),
         }
     }
 
     fn identifier(&mut self, at: At, name: Name, meaning: Meaning, to: Reg) {
-        if matches!(meaning, Meaning::AskedFree | Meaning::AskedBinding(_)) {
-            return self.fail(ASKED);
-        }
         let Meaning::Binding(binding) = meaning else {
+            if meaning != Meaning::Free || self.stands.is_some() {
+                return self.read_name(at, to, false);
+            }
             if name == Name::UNDEFINED {
                 return self.emit_constant(to, Value::UNDEFINED);
             }
             let site = self.site(name);
             return self.emit(Op::GetGlobal { to, site });
         };
+        self.load_binding(name, binding, to);
+    }
+
+    /// Reads a binding of this text.
+    fn load_binding(&mut self, name: Name, binding: u32, to: Reg) {
         let bound = &self.script.bindings[binding as usize];
-        match self.home(at) {
+        match self.home_of(binding) {
             Some(Home::Cell(from)) => {
                 if self.is_checked(binding) {
                     let name = self.constant(Value::name(name.0));
@@ -1947,16 +2044,11 @@ impl Emitter<'_> {
                 tasks.push(Task::Emit(Op::Compare { compare, to, a, b }));
             }
             Node::Unary { unary, a } => {
-                if let (
-                    Unary::TypeOf,
-                    Node::Identifier {
-                        name,
-                        meaning: Meaning::Free,
-                    },
-                ) = (unary, self.node(a))
+                if unary == Unary::TypeOf
+                    && matches!(self.node(a), Node::Identifier { .. })
+                    && self.binding(a).is_none()
                 {
-                    let site = self.site(name);
-                    self.emit(Op::GetGlobalOrUndefined { to, site });
+                    self.read_name(a, to, true);
                     return self.emit(Op::TypeOf { to, a: to });
                 }
                 if unary == Unary::Delete {
@@ -2005,6 +2097,7 @@ impl Emitter<'_> {
                 target,
                 value,
             } => {
+                self.refuse_call(target, IN_ASSIGNMENT, &mut tasks);
                 let (object, key) = self.place(target, &[value], &mut tasks);
                 let a = self.take();
                 let load = self.load(target, object, key, a);
@@ -2022,6 +2115,11 @@ impl Emitter<'_> {
                 ]);
             }
             Node::Update { target, by, prefix } => {
+                let what = match prefix {
+                    true => "Invalid left-hand side expression in prefix operation",
+                    false => "Invalid left-hand side expression in postfix operation",
+                };
+                self.refuse_call(target, what, &mut tasks);
                 let (object, key) = self.place(target, &[], &mut tasks);
                 let (old, new) = (self.take(), self.take());
                 let load = self.load(target, object, key, old);
@@ -2075,10 +2173,19 @@ impl Emitter<'_> {
             Node::Spread(_) => unreachable!("a spread is an element's"),
             Node::Class(class) => return self.class(class, to),
             Node::Eval(eval) => {
-                // Residual: the call is one of whatever `eval` names. The diff that builds the direct eval compiles its text
-                // where it stands; until then the text would not see what is around it, so the function is refused.
-                let _ = eval;
-                return self.fail("a direct eval is not compiled yet: its text's names");
+                let of = self.script.evals[eval as usize];
+                let from = self.take();
+                self.take();
+                tasks.push(Task::Callee(of.callee, from));
+                // More than any count of cells is an array of them.
+                let count = self.arguments(of.arguments, &mut tasks);
+                let count = count.unwrap_or(SPREADS);
+                tasks.push(Task::Emit(Op::Eval {
+                    to,
+                    from,
+                    count,
+                    eval,
+                }));
             }
             Node::BigInt(digits) => {
                 let site = self.site(digits);
@@ -2138,6 +2245,7 @@ impl Emitter<'_> {
                 target,
                 value,
             } => {
+                self.refuse_call(target, IN_ASSIGNMENT, &mut tasks);
                 let (object, key) = self.place(target, &[value], &mut tasks);
                 let a = self.take();
                 let load = self.load(target, object, key, a);

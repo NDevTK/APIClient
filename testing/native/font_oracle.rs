@@ -384,13 +384,13 @@ fn compare(name: &str, file: Option<&Path>) -> Option<usize> {
     let mut fonts = HashMap::new();
     let mut patterns = Vec::new();
     for (path, _) in files(&settings) {
-        let faces = crate::font_list::open(&path).map(|(f, _)| sfnt::read(&f, &orthographies));
+        let faces = std::fs::read(&path).map(|b| sfnt::read(&b[..], &orthographies));
         let faces = faces.unwrap_or_default();
         patterns.extend(faces.iter().flat_map(|f| f.patterns(&path)));
         fonts.insert(path.to_string_lossy().into_owned(), faces);
     }
     let scanned = scans(file, &settings, &fonts)?;
-    let machine = Machine::new(settings, patterns.into_iter());
+    let machine = Machine::of(settings, patterns.into_iter());
     let matched = matches(file, &machine).expect("fc-match beside fc-scan");
     let wrong: Vec<&String> = scanned.wrong.iter().chain(&matched.wrong).collect();
     for row in &wrong {

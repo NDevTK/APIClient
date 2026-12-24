@@ -214,10 +214,9 @@ impl Emitter<'_> {
 
     /// The object and the key of a target that is assigned to, which are evaluated before its value is.
     fn target(&mut self, target: At, declares: bool, tasks: &mut Vec<Task>) -> (Reg, Reg) {
-        if declares {
-            (0, 0)
-        } else {
-            self.place(target, &[target], tasks)
+        match declares {
+            true => (0, 0),
+            false => self.place(target, &[target], tasks),
         }
     }
 
@@ -244,7 +243,7 @@ impl Emitter<'_> {
         declares: bool,
         tasks: &mut Vec<Task>,
     ) {
-        tasks.push(if declares {
+        tasks.push(if declares && object == 0 {
             Task::Initialize { target, value }
         } else {
             Task::Store {

@@ -7,12 +7,10 @@
 //! FreeType makes of glyph names where an sfnt has no Unicode cmap. Next diff builds: a reader of Type 1's font dictionary beside
 //! this one, once the engine draws its glyphs. Absence shows as: `skipped` in the visit's @FONTTABLE record.
 
-use std::fs::File;
-
 use crate::coverage::Coverage;
-use crate::face::{FontFace, Instance, postscript_of};
+use crate::face::{FontFace, Instance, Table, postscript_of};
+use crate::folding::fold;
 use crate::languages::Orthographies;
-use crate::text::fold;
 
 /// Where a font's bytes are read from.
 pub trait Source {
@@ -20,26 +18,7 @@ pub trait Source {
     fn read_at(&self, at: u64, b: &mut [u8]) -> bool;
 }
 
-impl Source for File {
-    #[cfg(unix)]
-    fn read_at(&self, at: u64, b: &mut [u8]) -> bool {
-        std::os::unix::fs::FileExt::read_exact_at(self, b, at).is_ok()
-    }
-    #[cfg(windows)]
-    fn read_at(&self, mut at: u64, mut b: &mut [u8]) -> bool {
-        while !b.is_empty() {
-            match std::os::windows::fs::FileExt::seek_read(self, b, at) {
-                Ok(n) if n > 0 => {
-                    at += n as u64;
-                    b = &mut b[n..];
-                }
-                _ => return false,
-            }
-        }
-        true
-    }
-}
-
+#[cfg(test)]
 impl Source for [u8] {
     fn read_at(&self, at: u64, b: &mut [u8]) -> bool {
         let from = usize::try_from(at).ok().and_then(|at| self.get(at..));
@@ -69,19 +48,22 @@ fn fixed_at(b: &[u8], at: usize) -> Option<f64> {
 /// One font's table directory.
 struct Font<'a, S: Source + ?Sized> {
     source: &'a S,
-    /// Each table's tag, offset and length.
-    tables: Vec<([u8; 4], u32, u32)>,
+    tables: Vec<Table>,
 }
 
 impl<S: Source + ?Sized> Font<'_, S> {
+    fn find(&self, tag: &[u8; 4]) -> Option<&Table> {
+        self.tables.iter().find(|t| t.tag == *tag && t.length > 0)
+    }
+
     fn has(&self, tag: &[u8; 4]) -> bool {
-        self.tables.iter().any(|t| t.0 == *tag && t.2 > 0)
+        self.find(tag).is_some()
     }
 
     /// The table's bytes, no more than `most` of them.
     fn table(&self, tag: &[u8; 4], most: u32) -> Option<Vec<u8>> {
-        let &(_, at, len) = self.tables.iter().find(|t| t.0 == *tag && t.2 > 0)?;
-        let mut b = vec![0; len.min(most).min(TABLE_MAX) as usize];
+        let &Table { at, length, .. } = self.find(tag)?;
+        let mut b = vec![0; length.min(most).min(TABLE_MAX) as usize];
         self.source.read_at(at.into(), &mut b).then_some(b)
     }
 }
@@ -114,11 +96,11 @@ fn font<S: Source + ?Sized>(
     place: u16,
     orthographies: &Orthographies,
 ) -> Option<FontFace> {
-    let mut head = [0; 12];
-    source.read_at(at.into(), &mut head).then_some(())?;
+    let mut head_of = [0; 12];
+    source.read_at(at.into(), &mut head_of).then_some(())?;
     let kinds = [[0, 1, 0, 0], [0, 2, 0, 0], *b"true", *b"OTTO"];
-    kinds.contains(head.first_chunk()?).then_some(())?;
-    let mut rows = vec![0; 16 * usize::from(u16_at(&head, 4)?)];
+    kinds.contains(head_of.first_chunk()?).then_some(())?;
+    let mut rows = vec![0; 16 * usize::from(u16_at(&head_of, 4)?)];
     source
         .read_at(u64::from(at) + 12, &mut rows)
         .then_some(())?;
@@ -129,7 +111,11 @@ fn font<S: Source + ?Sized>(
             .map(|r| {
                 let tag = *r.first_chunk().expect("sixteen bytes");
                 let n = |at| u32_at(r, at).expect("sixteen bytes");
-                (tag, n(8), n(12))
+                Table {
+                    tag,
+                    at: n(8),
+                    length: n(12),
+                }
             })
             .collect(),
     };
@@ -174,6 +160,8 @@ fn font<S: Source + ?Sized>(
     };
     Some(FontFace {
         place,
+        kind: *head_of.first_chunk().expect("twelve bytes"),
+        tables: font.tables.clone(),
         // Symbol fonts cover no language, though their characters are doubled over Latin's.
         languages: match symbol {
             true => Default::default(),
@@ -198,7 +186,7 @@ fn strike_sizes<S: Source + ?Sized>(font: &Font<'_, S>, strikes: &[u8; 4]) -> Ve
         let sizes = b.get(8..).unwrap_or_default().chunks_exact(48).take(count);
         return sizes.map(|s| f64::from(s[45])).collect();
     }
-    let Some(&(_, at, _)) = font.tables.iter().find(|t| &t.0 == b"sbix") else {
+    let Some(&Table { at, .. }) = font.find(b"sbix") else {
         return Vec::new();
     };
     let b = font

@@ -72,6 +72,9 @@ pub type TypeId = u16;
 pub const ANY: TypeId = table::T::Any as TypeId;
 pub const TEXT: TypeId = table::T::DOMString as TypeId;
 
+/// The dictionary that an algorithm of Streams makes of an object.
+pub const UNDERLYING_SOURCE: TypeId = table::T::UnderlyingSource as TypeId;
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Given {
     Required,

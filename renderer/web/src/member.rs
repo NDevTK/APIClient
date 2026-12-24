@@ -143,6 +143,11 @@ pub struct Web {
     pub write_form: Machine,
     /// The prototypes of the iterators of the interfaces whose declaration has pairs.
     pub iterators: Vec<(Home, builtins::Home)>,
+    /// That of the iterators of a ReadableStream, and the numbers of the functions `size` of the two strategies.
+    pub stream_iterator: builtins::Home,
+    pub sizes: [u32; 2],
+    pub streams: Machine,
+    pub settings: Machine,
     pub idle: Machine,
     /// Those of `fetch` and `body`.
     pub fetched: Machine,
@@ -694,6 +699,14 @@ pub fn tables() -> Tables {
     let encode = machine(&mut tables, "encode", 0, url_record::encode);
     let divide = machine(&mut tables, "divide", 4, search_params::divide);
     let write_form = machine(&mut tables, "write_form", 3, search_params::write);
+    let streams = machine(&mut tables, "streams", 1, crate::streams::run);
+    let settings = machine(
+        &mut tables,
+        "settings",
+        3,
+        crate::streams::strategy::settings,
+    );
+    let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -729,6 +742,7 @@ pub fn tables() -> Tables {
         .into_iter()
         .map(|home| (home, iterable::members(&mut tables, home)));
     let iterators = iterators.collect();
+    let stream_iterator = crate::streams::iterator(&mut tables);
     tables.global = (Class::Platform, prototype_home(Home::Window));
     let resolve = Native::of(
         0,
@@ -782,6 +796,10 @@ pub fn tables() -> Tables {
         divide,
         write_form,
         iterators,
+        stream_iterator,
+        sizes,
+        streams,
+        settings,
         idle,
         fetched,
         consumed,

@@ -1,19 +1,22 @@
 //! File API §3 The Blob Interface and Binary Data, §4 The File Interface, §5 The FileList Interface and §8 A URL for Blob.
 //!
-//! Residual: `stream()` and `textStream()`, which come with ReadableStream; until then both are absent.
+//! Residual: `textStream()`, a decoder behind `stream()`. The diff that has the browser pipe streams of its own brings it; until then it is
+//! absent.
 
 use crate::body;
 use crate::encoding;
 use crate::given::{Given, GivenText};
-use crate::member::{Built, NEW, does};
+use crate::member::{Built, NEW, does, steps};
 use crate::platform;
 use crate::request::Reply;
+use crate::streams::body as stream;
 use crate::url_record::text_of;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
+use renderer_js::machine::Next;
 use renderer_js::map::Map;
 use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::operate::Fault;
@@ -91,10 +94,7 @@ fn processed(call: &mut Call<'_, '_>, parts: Value, is_native: bool) -> Result<V
         let part = parts.get(call.mem, i).expect("inside the list");
         let part = match of(store, call.mem, part) {
             Some(blob) => call.mem.get(blob).bytes,
-            None if part.as_object().is_some() => {
-                let bytes = encoding::bytes_of(call.mem, part);
-                text::of_latin1(call.mem, &bytes)
-            }
+            None if part.as_object().is_some() => encoding::units_of(store, call.mem, part),
             None => {
                 let part = text_of(store, call.mem, part);
                 let part = match is_native {
@@ -176,6 +176,10 @@ pub const BLOB: &[Built] = &[
     does("text", |call| read(call, body::TEXT)),
     does("arrayBuffer", |call| read(call, body::BUFFER)),
     does("bytes", |call| read(call, body::BYTES)),
+    steps("stream", 0, |s| {
+        let bytes = s.mem.get(at(s.mem, s.this_node())).bytes;
+        Next::Return(stream::of_bytes(s, bytes, false))
+    }),
 ];
 
 fn read(call: &mut Call<'_, '_>, how: i32) -> Result<Value, Stop> {

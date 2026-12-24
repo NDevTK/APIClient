@@ -170,7 +170,7 @@ impl<U: Unit> Parser<U> {
             to: number(source.len()),
             this_names: Vec::new(),
         });
-        let mut names = Names::new(module);
+        let mut names = Names::new(module, around.site.is_some());
         names.open(&mut tree, scope);
         let (start, ends) = (0, Ends::Source);
         let first = match entry {

@@ -32,10 +32,12 @@ const INTERFACES = `
   Attr
   BeforeUnloadEvent
   Blob
+  ByteLengthQueuingStrategy
   CDATASection
   CharacterData
   Comment
   CompositionEvent
+  CountQueuingStrategy
   Crypto
   CSSStyleDeclaration
   CustomEvent
@@ -100,6 +102,12 @@ const INTERFACES = `
   PromiseRejectionEvent
   RadioNodeList
   Range
+  ReadableByteStreamController
+  ReadableStream
+  ReadableStreamBYOBReader
+  ReadableStreamBYOBRequest
+  ReadableStreamDefaultController
+  ReadableStreamDefaultReader
   Request
   Response
   Screen
@@ -111,8 +119,12 @@ const INTERFACES = `
   SVGElement
   Text
   TextDecoder
+  TextDecoderStream
   TextEncoder
+  TextEncoderStream
   ToggleEvent
+  TransformStream
+  TransformStreamDefaultController
   TreeWalker
   UIEvent
   URL
@@ -120,6 +132,9 @@ const INTERFACES = `
   ValidityState
   WheelEvent
   Window
+  WritableStream
+  WritableStreamDefaultController
+  WritableStreamDefaultWriter
   XMLDocument
   XMLHttpRequest
   XMLHttpRequestEventTarget
@@ -356,6 +371,10 @@ function defaultOf(of) {
 }
 const number = text => (Number.isInteger(Number(text)) ? Number(text).toFixed(1) : String(Number(text)));
 
+// Chrome 159 converts the arguments of these constructors itself, in an order of its own: web/src/streams/strategy.rs.
+const ANY = parse("interface X { attribute any x; };")[0].members[0].idlType;
+const CONVERTED = ["ReadableStream", "TransformStream", "WritableStream"];
+
 const argumentsOf = operation => list("Argument", operation.arguments.map(argument => {
   const given = argument.variadic ? "Rest" : argument.optional ? defaultOf(argument) : "Required";
   return `(${typeNumber(argument.idlType, argument.extAttrs)}, ${given})`;
@@ -428,7 +447,10 @@ for (const home of homes) {
       const bits = flags(part.partial || part.type === "interface mixin" ? part : null, member);
       switch (member.type) {
         case "const": constants.push(`(${quote(member.name)}, ${number(member.value.value)})`); break;
-        case "constructor": constructors.push(argumentsOf(member)); break;
+        case "constructor":
+          if (CONVERTED.includes(home.name)) constructors.push(list("Argument", member.arguments.map(() => `(${typeNumber(ANY)}, Optional)`)));
+          else constructors.push(argumentsOf(member));
+          break;
         case "attribute": {
           const type = TYPES[`${home.name}.${member.name}`];
           if (type) member.idlType = parse(`interface X { attribute ${type} x; };`)[0].members[0].idlType;
@@ -457,6 +479,13 @@ for (const home of homes) {
         case "iterable":
           indexed.push(`iterable: Some(${list("u16", member.idlType.map(type => typeNumber(type)))})`);
           break;
+                // Web IDL §3.7.11: the operation `values`, which `@@asyncIterator` is too.
+        case "async_iterable": {
+          const gives = parse("interface X { attribute object x; };")[0].members[0].idlType;
+          const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(gives)} }`;
+          put("values", { bits, signatures: [signature], isStatic: false });
+          break;
+        }
         default: throw new Error(`${home.name} has a ${member.type}`);
       }
     }
@@ -476,6 +505,8 @@ for (const home of homes) {
     members: &[\n${text.map(row => `        ${row},\n`).join("")}    ],
 }`);
 }
+// Dictionaries that the standard converts an object to in an algorithm, and no member takes.
+for (const name of ["UnderlyingSource"]) typeNumber(parse(`interface X { attribute ${name} x; };`)[0].members[0].idlType);
 for (const name of Object.keys(KNOWN)) if (!known.has(name) && !lacks.has(name)) throw new Error(`no interface has the enumerated attribute ${name}`);
 
 if (asked >= 0) {

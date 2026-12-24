@@ -2,7 +2,7 @@
 
 use renderer_base::Work;
 use renderer_content::source::{Own, Plan};
-use renderer_content::tree::{At, Declared, ElementKind, List, Node, Tree};
+use renderer_content::tree::{At, Declared, ElementKind, List, Node, ScopeKind, Tree};
 
 /// Bindings of a function that get cells of its frame: those past them live in environments, whoever uses them, so that room
 /// is left for what is being computed.
@@ -14,11 +14,17 @@ pub struct Planner {
     plan: Plan,
     /// Beside each function, its bindings that have cells of the frame so far.
     framed: Vec<u8>,
-    /// Classes whose own cells are given out.
+    /// Scopes whose own cells are given out, and classes.
+    opened: usize,
     classed: usize,
 }
 
 impl Planner {
+    /// Whether nothing was planned yet.
+    pub fn is_new(&self) -> bool {
+        self.plan.writes.is_empty()
+    }
+
     /// Goes on until the plan is whole or the work is done. An error is the place and the name of what is not built.
     pub fn step(
         &mut self,
@@ -65,6 +71,28 @@ impl Planner {
                 "a scope with more than 65,535 bindings that inner functions use",
             ))?;
             plan.homes.push(Some(home));
+        }
+        while let Some(scope) = tree.scopes.get(self.opened) {
+            if work.is_done() {
+                return Ok(None);
+            }
+            work.charge(1);
+            let number = self.opened as u32;
+            self.opened += 1;
+            // What an `eval` declares in a script is the global object's, and in the text of another `eval` its function's.
+            let has_object = scope.dynamic
+                && !matches!(
+                    scope.kind,
+                    ScopeKind::Script | ScopeKind::Module | ScopeKind::Eval
+                );
+            if has_object {
+                let place = tree.functions[scope.function as usize].from;
+                let home = take(&mut plan.sizes, number).ok_or((
+                    place,
+                    "a scope with more than 65,535 bindings around an eval",
+                ))?;
+                plan.owns.insert(Own::Object(number), home);
+            }
         }
         while let Some(class) = tree.classes.get(self.classed) {
             if work.is_done() {

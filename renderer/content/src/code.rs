@@ -49,6 +49,9 @@ pub enum Math {
     Shr,
 }
 
+/// In the place of the count of an `Eval`'s arguments: an array in the cell behind `this` holds them.
+pub const SPREADS: u8 = u8::MAX;
+
 /// `at` is a target in `ops`, `site` a place in the thread's caches, counted from the code's first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
@@ -218,6 +221,11 @@ pub enum Op {
     },
     /// An assignment to a constant is a TypeError.
     ConstantAssigned,
+    /// An assignment to a call and `delete` of a property of `super` are a ReferenceError; `what` is the constant with its
+    /// message.
+    NoReference {
+        what: u32,
+    },
     GetGlobal {
         to: Reg,
         site: u32,
@@ -226,6 +234,27 @@ pub enum Op {
     GetGlobalOrUndefined {
         to: Reg,
         site: u32,
+    },
+    /// ECMAScript §9.1.1.2.1 HasBinding ( N ) of the object of a `with`, or of the one that has what an `eval` declared: false
+    /// for the hole that stands there before one did. What reads and writes the name then are `GetProperty` and `SetProperty`:
+    /// ECMAScript §9.1.1.2.6 GetBindingValue ( N, S ) and §9.1.1.2.5 SetMutableBinding ( N, V, S ) look for it once more, and
+    /// Chrome 159 does not.
+    HasName {
+        to: Reg,
+        object: Reg,
+        is_with: bool,
+        site: u32,
+    },
+    /// ECMAScript §9.1.1.1.2 CreateMutableBinding ( N, D ) of a variable that an `eval` declares, in the object in the cell, which is
+    /// made in the place of a hole.
+    DeclareName {
+        object: Reg,
+        site: u32,
+    },
+    /// ECMAScript §7.1.18 ToObject ( argument ) of what a `with` stands before.
+    ToObject {
+        to: Reg,
+        a: Reg,
     },
     /// The global object.
     Global {
@@ -253,6 +282,8 @@ pub enum Op {
         function: bool,
         /// Whether it can not be deleted, as those of a script and unlike those of an `eval`.
         stays: bool,
+        /// Whether it is only looked at whether it can be declared.
+        asks: bool,
     },
     /// Lets later scripts see a lexical declaration of this one, which lives in the cell `index` of its environment.
     DeclareLexical {
@@ -525,6 +556,14 @@ pub enum Op {
         to: Reg,
         from: Reg,
         count: u8,
+    },
+    /// The same as `Call`, or as `CallWith` where it `spreads`, of what the name `eval` has: ECMAScript §13.3.6.1 Runtime Semantics:
+    /// Evaluation. The function that is `eval` itself evaluates the text here, as the call of this number in the source.
+    Eval {
+        to: Reg,
+        from: Reg,
+        count: u8,
+        eval: u32,
     },
     New {
         to: Reg,

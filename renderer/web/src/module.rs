@@ -13,6 +13,7 @@ use crate::member::web;
 use crate::request::{self, How, Request, Use, request};
 use crate::script;
 use crate::tasks;
+use crate::url_record;
 use crate::window;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -513,10 +514,11 @@ pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<O
     };
     // Chrome 159 says less of a specifier here than where a module names it.
     let kind = kind_of(store, mem, &attributes);
-    let said = text::whole(store, mem, wanted.specifier).to_string();
+    let specifier = url_record::text_of(store, mem, wanted.specifier);
+    let said = text::whole(store, mem, specifier).to_string();
     let short = |_| format!("Failed to resolve module specifier '{said}'");
     let found = kind.and_then(|kind| {
-        let address = import_map::resolve(interpreter, mem, base, wanted.specifier);
+        let address = import_map::resolve(interpreter, mem, base, specifier);
         Ok((address.map_err(short)?, kind))
     });
     let (address, kind) = match found {

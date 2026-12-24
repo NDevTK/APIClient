@@ -63,6 +63,7 @@ pub mod select;
 pub mod sheets;
 pub mod state;
 pub mod storage;
+pub mod streams;
 pub mod style;
 pub mod submission;
 pub mod target;
@@ -110,6 +111,17 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<file_reader::Reader>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
+    Kind::of::<streams::readable::Readable>(),
+    Kind::of::<streams::readable::Reader>(),
+    Kind::of::<streams::readable::Source>(),
+    Kind::of::<streams::bytes::Into>(),
+    Kind::of::<streams::bytes::Request>(),
+    Kind::of::<streams::writable::Writable>(),
+    Kind::of::<streams::writable::Writer>(),
+    Kind::of::<streams::transform::Transform>(),
+    Kind::of::<streams::tee::Tee>(),
+    Kind::of::<streams::pipe::Pipe>(),
+    Kind::of::<streams::iterate::Iter>(),
     Kind::of::<cookie::Cookies>(),
 ];
 
@@ -121,9 +133,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortSignal, &[abort::SIGNAL]),
             (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
     (Home::Blob, &[blob::BLOB]),
+        (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
+    (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CSSStyleDeclaration, &[style::MEMBERS]),
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
@@ -218,6 +232,12 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
         (Home::PromiseRejectionEvent, &[event::NEW_ONE]),
     (Home::RadioNodeList, &[forms::RADIOS]),
+        (Home::ReadableByteStreamController, &[streams::BYTE_CONTROLLER]),
+    (Home::ReadableStream, &[streams::READABLE]),
+    (Home::ReadableStreamBYOBReader, &[streams::BYOB_READER]),
+    (Home::ReadableStreamBYOBRequest, &[streams::BYOB_REQUEST]),
+    (Home::ReadableStreamDefaultController, &[streams::DEFAULT_CONTROLLER]),
+    (Home::ReadableStreamDefaultReader, &[streams::DEFAULT_READER]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Screen, &[ambient::SCREEN]),
@@ -226,7 +246,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGElement, &[named::DATASET, style::INLINE]),
     (Home::Text, &[character_data::TEXT]),
     (Home::TextDecoder, &[encoding::DECODER]),
+        (Home::TextDecoderStream, &[streams::DECODER]),
     (Home::TextEncoder, &[encoding::ENCODER]),
+    (Home::TextEncoderStream, &[streams::ENCODER]),
+    (Home::TransformStream, &[streams::TRANSFORM]),
+    (Home::TransformStreamDefaultController, &[streams::TRANSFORM_CONTROLLER]),
     (Home::TreeWalker, &[traversal::WALKER]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
         (Home::URL, &[url::URL, blob::URL]),
@@ -246,6 +270,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         history::WINDOW,
         ambient::VIEWS,
     ]),
+        (Home::WritableStream, &[streams::WRITABLE]),
+    (Home::WritableStreamDefaultController, &[streams::SINK_CONTROLLER]),
+    (Home::WritableStreamDefaultWriter, &[streams::WRITER]),
     (Home::XMLDocument, &[]),
     (Home::XMLHttpRequest, &[exchange::MEMBERS]),
     (Home::XMLHttpRequestEventTarget, &[]),

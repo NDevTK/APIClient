@@ -1,10 +1,13 @@
 //! What a font is and what is asked for, as fontconfig states both (FcPattern): for each of its objects a list of values, each
 //! bound strongly or weakly. A pattern is asked of the settings' rules (rules.rs) and then compared with each font (matching.rs).
 
+use std::path::Path;
+use std::sync::Arc;
+
 use crate::coverage::Coverage;
+use crate::face::{FontFace, postscript_of};
 use crate::languages::LangSet;
 use crate::text::Text;
-use std::sync::Arc;
 
 /// An object of a pattern: a place in OBJECTS, or past them one a settings file made up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -289,9 +292,80 @@ impl Pattern {
     }
 }
 
+impl FontFace {
+    /// The pattern of each instance (FcFreeTypeQueryFaceInternal), of the font in the file at `path`. A font that names no family
+    /// is known by its file's name.
+    pub fn patterns(&self, path: &Path) -> impl Iterator<Item = Pattern> {
+        let file = Value::text(&path.to_string_lossy());
+        let coverage = Value::Coverage(Arc::new(self.coverage.clone()));
+        let languages = Value::Languages(Arc::new(LangSet::of_rows(self.languages)));
+        let flag = |b: bool| Value::Bool(Truth::from(b));
+        self.instances.iter().map(move |i| {
+            let mut p = Pattern::default();
+            let mut texts = |object, all: &[String]| {
+                for s in all {
+                    p.add(object, Value::text(s));
+                }
+            };
+            texts(Object::STYLE, &i.styles);
+            if i.families.is_empty() {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy();
+                let style = i.styles.first().map_or("Regular", String::as_str);
+                texts(Object::FULLNAME, &[format!("{name} {style}")]);
+                texts(Object::POSTSCRIPT_NAME, &[postscript_of(&name)]);
+                texts(Object::FAMILY, &[name.into_owned()]);
+            } else {
+                texts(Object::FAMILY, &i.families);
+                texts(Object::FULLNAME, &i.full_names);
+                texts(Object::POSTSCRIPT_NAME, std::slice::from_ref(&i.postscript));
+            }
+            p.add(Object::FILE, file.clone());
+            let index = i32::from(self.place) | i32::from(i.number) << 16;
+            p.add(Object::INDEX, Value::Integer(index));
+            p.add(Object::SLANT, Value::Integer(i.slant));
+            p.add(Object::WEIGHT, Value::Double(i.weight));
+            p.add(Object::WIDTH, Value::Double(i.width));
+            match i.size {
+                Some((a, b)) if a == b => p.add(Object::SIZE, Value::Double(a)),
+                Some((a, b)) => p.add(Object::SIZE, Value::Range(a, b)),
+                None => {}
+            }
+            for s in &self.pixel_sizes {
+                p.add(Object::PIXEL_SIZE, Value::Double(*s));
+            }
+            let foundry = match self.foundry.as_str() {
+                "" => "unknown",
+                foundry => foundry,
+            };
+            p.add(Object::FOUNDRY, Value::text(foundry));
+            p.add(
+                Object::FONTFORMAT,
+                Value::text(if self.cff { "CFF" } else { "TrueType" }),
+            );
+            p.add(Object::FONT_WRAPPER, Value::text("SFNT"));
+            p.add(Object::FONTVERSION, Value::Integer(self.revision));
+            p.add(Object::ORDER, Value::Integer(0));
+            p.add(Object::OUTLINE, flag(self.outline));
+            p.add(Object::SCALABLE, flag(self.outline || self.color));
+            p.add(Object::COLOR, flag(self.color));
+            p.add(Object::SYMBOL, flag(self.symbol));
+            p.add(Object::DECORATIVE, flag(i.decorative));
+            p.add(Object::VARIABLE, flag(false));
+            p.add(Object::NAMED_INSTANCE, flag(i.number > 0));
+            if !self.outline {
+                p.add(Object::ANTIALIAS, flag(false));
+            }
+            p.add(Object::CHARSET, coverage.clone());
+            p.add(Object::LANG, languages.clone());
+            p
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::face::tests::face;
 
     #[test]
     fn objects() {
@@ -320,5 +394,20 @@ mod tests {
         assert_eq!(p.number(Object::SIZE), Some(12.0));
         p.change(Object::WEIGHT, Vec::clear);
         assert!(!p.has(Object::WEIGHT));
+    }
+
+    #[test]
+    fn a_font_with_no_family_is_its_file() {
+        let f = face(&[], "Bold", (32, 126));
+        let p = f.patterns(Path::new("/a/My Font.ttf")).next().expect("one");
+        assert_eq!(p.first(Object::FAMILY), Some(&Value::text("My Font")));
+        assert_eq!(
+            p.first(Object::FULLNAME),
+            Some(&Value::text("My Font Bold"))
+        );
+        assert_eq!(
+            p.first(Object::POSTSCRIPT_NAME),
+            Some(&Value::text("My-Font"))
+        );
     }
 }
