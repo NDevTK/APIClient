@@ -114,10 +114,8 @@ pub enum Resolved {
 
 /// HTML §2.4.2 "encoding-parse-and-serialize a URL".
 ///
-/// Residual: what came from an unknown stays known as such where the parser leaves the text as it was given, behind what it takes of the
-/// base. Elsewhere, as in `..` before it or a letter that is written with `%`, the address is a plain text, and who
-/// runs the page is told of it. A parser that says which of its units came from where ends that. The query is written as in a
-/// document in UTF-8; the encoding that a document was decoded from has to come with it before one in another asks as Chrome does.
+/// Residual: the query is written as in a document in UTF-8; the encoding that a document was decoded from has to come with it before one
+/// in another asks as Chrome does.
 pub fn resolve(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -142,7 +140,7 @@ pub fn resolve_with(
     let Some(url) = Url::parse(&text, from.as_ref()) else {
         return Resolved::Bad;
     };
-    let whole = written(interpreter, mem, url.as_str(), given);
+    let whole = parsed(store, mem, &url, &text, given);
     // An address that is whole by itself takes nothing of the base.
     let is_taken = || Url::parse(&text, None).as_ref().map(Url::as_str) != Some(url.as_str());
     let Some(from) = from.filter(|_| text::has_parts(store, mem, base) && is_taken()) else {
@@ -174,7 +172,70 @@ fn taken(base: &str, url: &str) -> usize {
         .expect("0 is one")
 }
 
-/// An address that a parser or a setter made of a text that was given, with what is unknown in that.
+/// An address that was parsed from the text of `given`, with units that say what they came from as those of `given` do.
+fn parsed(store: &Store, mem: &mut Mem, url: &Url, text: &str, given: Value) -> Value {
+    if url.as_str() == text {
+        return given;
+    }
+    let known = |text: &str| Value::name(store.name(text).0);
+    if !text::has_parts(store, mem, given) {
+        return known(url.as_str());
+    }
+    let joined = |mem: &mut Mem, a, b| {
+        let joined = text::join(store, mem, a, b);
+        joined.unwrap_or_else(|_| unreachable!("an address is shorter than a text may be"))
+    };
+    // A part without units, which an address can say of its end alone, stays there.
+    if let Some(before) = url.as_str().strip_suffix(text) {
+        return joined(mem, known(before), given);
+    }
+    let (mut whole, mut at) = (known(""), 0);
+    for of in url::places(text, url) {
+        let (from, to) = (of.at.start as usize, of.at.end as usize);
+        whole = joined(mem, whole, known(&url.as_str()[at..from]));
+        let piece = text::cut(
+            store,
+            mem,
+            given,
+            of.from.start,
+            of.from.end - of.from.start,
+        );
+        let runs = text::runs(store, mem, piece, 0, text::len(store, mem, piece));
+        let piece = match runs.first() {
+            _ if of.is_same => piece,
+            Some(run) => text::in_place_of(store, mem, run.of, known(&url.as_str()[from..to])),
+            None => known(&url.as_str()[from..to]),
+        };
+        (whole, at) = (joined(mem, whole, piece), to);
+    }
+    joined(mem, whole, known(&url.as_str()[at..]))
+}
+
+/// What the page wrote in the first base element of the document, if a relative address is resolved with that.
+pub fn of_base_element(
+    store: &Store,
+    mem: &Mem,
+    document: Ref<Node>,
+    given: Value,
+) -> Option<Value> {
+    if !node::has_bases(mem, document) {
+        return None;
+    }
+    let text = text::whole(store, mem, given).to_string();
+    let all = std::iter::successors(Some(document), |at| {
+        Some(node::after(mem, document, *at)?.0)
+    });
+    let mut bases = all.filter(|r| mem.get(*r).name() == QName::html(Name::BASE));
+    let href = |r| attributes::get(mem, r, QName::plain(store.name("href")));
+    bases
+        .find_map(href)
+        .filter(|_| Url::parse(&text, None).is_none())
+}
+
+/// An address that a setter made of a text that was given, with what is unknown in that.
+///
+/// Residual: it is known as such where the setter leaves the text as it was given, behind what stood before. A setter that says which of
+/// its units came from where ends that, as `url::places` does for the parser; until then who runs the page is told of it.
 pub fn written(interpreter: &mut Interpreter<'_>, mem: &mut Mem, url: &str, given: Value) -> Value {
     let store: &Store = interpreter.store;
     let text = text::whole(store, mem, given).to_string();

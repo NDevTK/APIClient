@@ -2,6 +2,7 @@
 
 use crate::fact::{Fact, Held, Learned, Step, Wanted};
 use crate::network::Requests;
+use crate::step;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
@@ -64,6 +65,8 @@ pub(crate) struct Way {
     /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
     pub assumed: u64,
     pub requests: Requests,
+    /// What the attacker's server answered it, in the order of the requests.
+    pub served: Vec<step::Step>,
     /// The last that it came to and that is not built, where it went on without it.
     pub missed: Option<&'static str>,
 }
@@ -251,6 +254,10 @@ impl Way {
 pub(crate) struct Unforced<'a>(&'a Way);
 
 impl Unforced<'_> {
+    pub fn served(&self) -> &[step::Step] {
+        &self.0.served
+    }
+
     /// The sources whose texts an attacker has to set for it, or `None` where one that is not theirs to set differs from the
     /// visit's.
     pub fn attack(&self) -> Option<Vec<&Source>> {

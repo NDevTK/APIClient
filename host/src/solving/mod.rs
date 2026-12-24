@@ -304,10 +304,6 @@ impl Solving {
         let page = self.pages.get_mut(&id).expect("a page that is solved");
         for event in page.renderer.hear(event) {
             match event {
-                Event::Said(ToHost::Found { finding, .. }) => {
-                    let row = page.solved(|of| rows::finding(of, &finding));
-                    said.push(Said::Found(Box::new(row)));
-                }
                 Event::Said(ToHost::Gap { what, .. }) => said.push(Said::Gap(rows::gap(&what))),
                 Event::Said(ToHost::Threw { what, .. }) => said.push(Said::Threw(what.to_string())),
                 Event::Said(ToHost::Resting { waits, .. }) => page.state = State::Rests(waits),
@@ -341,6 +337,10 @@ impl Solving {
                         if let Err(why) = page.did(at, did) {
                             *gone = page.breaks(&why);
                         }
+                    }
+                    Long::Finding { finding } => {
+                        let row = page.solved(|of| rows::finding(of, &finding));
+                        said.push(Said::Found(Box::new(row)));
                     }
                 },
                 Event::Broke(broken) => *gone = page.breaks(&format!("{broken:?}")),

@@ -1,10 +1,10 @@
 //! The messages, by who reads them. Every one names the document it is about, or a request that was made for one; none states an
 //! origin, which the host takes from its own record of the document.
 
-use crate::field::{choice, record};
+use crate::field::choice;
 use crate::fonts::{File, Font, Question};
 use crate::requests::{Cache, Credentials, Destination, End, Filter, Mode, Redirect, Request, Way};
-use crate::{Bytes, Field, List, Piece, Str, Wrong};
+use crate::{Bytes, Field, Piece, Str, Wrong};
 
 /// The number that the host gave a document of this renderer. A renderer names one that it was given, or it breaks the conversation.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -102,31 +102,26 @@ impl ToRenderer {
 choice! {
     /// What a renderer says to the host.
     pub enum ToHost {
-        /// An attack that ran its program on this document, where every step was the page's own.
-        Found {
-            document: Document,
-            finding: Finding,
-        } = 1,
         /// The document came to what is not built: what else is said of it may lack what lies behind. Said once of each.
         Gap {
             document: Document,
             what: Str<256>,
-        } = 2,
+        } = 1,
         /// On a path of the document a script threw this and nothing caught it, so what lies behind was not run there. Said once
         /// of each, of which the text is cut to what fits.
         Threw {
             document: Document,
             what: Str<256>,
-        } = 3,
+        } = 2,
         /// The document did its work, or has none left. What waits is what `Solve` would go on with.
         Resting {
             document: Document,
             waits: Waits,
-        } = 4,
+        } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {
             what: Str<4096>,
-        } = 5,
+        } = 4,
         /// A path of the document asks for something, and every path that asks the same has the answer. So many `AskHeader`s and so
         /// many bytes in `AskBytes` follow, and nothing else before them.
         Ask {
@@ -149,32 +144,32 @@ choice! {
             headers: u32,
             /// None for a request without a body.
             bytes: Option<u32>,
-        } = 6,
+        } = 5,
         AskHeader {
             request: Request,
             name: Str<{ ToRenderer::HEADER_NAME }>,
             value: Bytes<{ ToRenderer::HEADER_VALUE }>,
-        } = 7,
+        } = 6,
         AskBytes {
             request: Request,
             bytes: Bytes<{ ToRenderer::BODY }>,
-        } = 8,
+        } = 7,
         /// The renderer asks the machine's fonts something, by a number that is greater than those before it. The answer holds for all
         /// its paths, whenever they ask the same.
         AskFace {
             ask: u32,
             question: Question,
-        } = 10,
+        } = 9,
         /// It asks for the bytes of a file that a `Face` named, once of each.
         AskFont {
             file: File,
-        } = 11,
+        } = 10,
         /// The next bytes of a `records::Long` about the document, and whether they are its last. Nothing else comes between them.
         Part {
             document: Document,
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
-        } = 9,
+        } = 8,
     }
 }
 
@@ -188,48 +183,5 @@ choice! {
         Nothing = 3,
         /// The answers to requests that were asked, and no other path.
         Answers = 4,
-    }
-}
-
-record! {
-    pub struct Finding {
-        pub sink: Sink,
-        /// What the attacker sets, in the order the page reads it.
-        pub steps: List<Step, 3>,
-        /// Whether one of them is an address that the server was not asked for, which may answer another document there.
-        pub not_asked: bool,
-    }
-}
-
-record! {
-    pub struct Step {
-        pub source: Source,
-        pub text: Str<{ 16 * 1024 }>,
-    }
-}
-
-choice! {
-    /// What an attacker's page sets of a page that it opens.
-    pub enum Source {
-        /// The name of the window.
-        Name = 1,
-        /// The fragment of the address, with its `#`.
-        Fragment = 2,
-        /// The query of the address, with its `?`.
-        Query = 3,
-    }
-}
-
-choice! {
-    /// Where a text became a program.
-    pub enum Sink {
-        /// HTML §8.4.3 document.write()
-        DocumentWrite = 1,
-        /// HTML §8.5.5 The innerHTML property
-        InnerHtml = 2,
-        /// HTML §8.5.6 The outerHTML property
-        OuterHtml = 3,
-        /// HTML §8.5.7 The insertAdjacentHTML() method
-        InsertAdjacentHtml = 4,
     }
 }

@@ -27,7 +27,7 @@ use renderer_page::{Faces, Happened, Pages, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashSet, VecDeque};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -128,6 +128,44 @@ pub(crate) enum Item {
     Attack(Box<Attack>),
 }
 
+/// The events that nothing but a person causes.
+const ACTS: [&str; 34] = [
+    "auxclick",
+    "beforeinput",
+    "blur",
+    "change",
+    "click",
+    "contextmenu",
+    "copy",
+    "cut",
+    "dblclick",
+    "dragover",
+    "dragstart",
+    "drop",
+    "focus",
+    "focusin",
+    "input",
+    "keydown",
+    "keypress",
+    "keyup",
+    "mousedown",
+    "mouseenter",
+    "mousemove",
+    "mouseover",
+    "mouseup",
+    "paste",
+    "pointerdown",
+    "pointermove",
+    "pointerup",
+    "reset",
+    "scroll",
+    "submit",
+    "touchend",
+    "touchmove",
+    "touchstart",
+    "wheel",
+];
+
 /// What ends a path that takes all the memory there is, with nothing left that could be let go.
 pub const NO_ROOM: &str = "more memory than there is for all paths together";
 
@@ -206,6 +244,10 @@ pub struct Explorer<'s> {
     /// How many attacks were made, whose programs call `alert` with their numbers.
     pub attacks: i32,
     pub(crate) sites: Sites,
+    /// The address of the page on the visit.
+    pub(crate) address: String,
+    /// The types of the events that the page listens for.
+    listens: HashSet<Name>,
     assumed: u64,
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
@@ -249,6 +291,8 @@ impl<'s> Explorer<'s> {
         Parser::close(&mut world.mem, parser);
         let kept = world.fork();
         let root = world.switch(empty);
+        let address = visit.sources.iter().find(|of| of.0 == "location.href");
+        let address = address.map_or(String::new(), |of| of.1.to_owned());
         let first = Waiting {
             stand: Stand::at(root, Way::default()),
             from: 0,
@@ -272,6 +316,8 @@ impl<'s> Explorer<'s> {
             findings: Vec::new(),
             attacks: 0,
             sites: Sites::default(),
+            address,
+            listens: HashSet::new(),
             assumed: 0,
             network: Network::default(),
             records: Vec::new(),
@@ -297,6 +343,28 @@ impl<'s> Explorer<'s> {
         is_heard
     }
 
+    /// What was not sought on the page, in words: where these are any, that nothing was found does not say that there is nothing. Asked
+    /// once the explorer rests.
+    pub fn unsought(&self) -> Vec<String> {
+        let sinks: BTreeSet<&str> = self.open_sinks().collect();
+        let sinks = sinks.into_iter().map(|sink| {
+            format!(
+                "an attacker's text comes to {sink}, and none was found that runs a program there"
+            )
+        });
+        let events = self.listens.iter().filter_map(|kind| {
+            let kind = self.store.text(*kind).to_string();
+            if kind == "message" {
+                return Some("a message of another page was not sent".to_owned());
+            }
+            let is_persons = ACTS.contains(&&kind[..]);
+            is_persons.then(|| format!("an act of the person was not done: {kind}"))
+        });
+        let mut events: Vec<String> = events.collect();
+        events.sort_unstable();
+        sinks.chain(events).collect()
+    }
+
     /// See [`Pages::threw`].
     pub fn threw(&mut self) -> Vec<String> {
         self.pages.threw()
@@ -320,6 +388,7 @@ impl<'s> Explorer<'s> {
             Some(Item::Seek(seek)) => self.search(seek, &mut work),
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
+        self.listens.extend(self.pages.listens());
         match self.again.front() {
             _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
             _ if self.awaits() || !self.outside.is_empty() => Waits::Answers,
@@ -374,8 +443,10 @@ impl<'s> Explorer<'s> {
             }
             // Where a path took something for the example's sake, what it was asked is not all that led it there.
             Answer::None if seek.plan.proves && seek.of.assumed == 0 => {
-                if seek.aim.attack.is_some() {
-                    return self.give(&mut seek.aim);
+                if let Some(attack) = seek.aim.attack.take() {
+                    let next = attack.next(true);
+                    self.queue.push_back(Item::Attack(next.into()));
+                    return;
                 }
                 if cfg!(debug_assertions) {
                     self.refute(&seek);
@@ -405,7 +476,10 @@ impl<'s> Explorer<'s> {
     /// Gives up what the aim is: the arm runs with its answer given, and of an attack the next text is tried.
     fn give(&mut self, aim: &mut Aim) {
         match aim.attack.take() {
-            Some(attack) => self.queue.push_back(Item::Attack(attack.next().into())),
+            Some(attack) => {
+                let next = attack.next(false);
+                self.queue.push_back(Item::Attack(next.into()));
+            }
             None => self.give_arm(aim),
         }
     }
@@ -779,9 +853,7 @@ impl<'s> Explorer<'s> {
                     self.read(&mut here, source, example);
                 }
                 Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
-                // Residual: no attack is sought through an address yet. The diff that does makes `member` its sink; until then a page
-                // whose link leads where its address says has no finding.
-                Rest::Goes { .. } => {}
+                Rest::Goes { member, text } => self.goes(&here, member, text),
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
                         self.assumes(&mut here);

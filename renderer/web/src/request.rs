@@ -39,6 +39,8 @@ record! {
         pub method: Value,
         /// The serialized URL.
         pub address: Value,
+        /// What the page wrote for it, or in the base element that it is resolved with, where an unknown has a part in that; else a hole.
+        pub written: Value,
         pub headers: Ref<Headers>,
         /// The object that stands for the headers, once a script asked for it.
         pub headers_object: Value,
@@ -204,6 +206,14 @@ impl How {
     }
 }
 
+impl Use {
+    /// Whether what comes runs as a program of the page.
+    pub fn runs(self) -> bool {
+        use Use::{Async, Blocks, Deferred, Module, Ordered};
+        matches!(self, Blocks | Deferred | Async | Ordered | Module)
+    }
+}
+
 impl Request {
     pub fn purpose(&self) -> Use {
         USES[usize::from(self.purpose)]
@@ -329,6 +339,10 @@ pub fn ask_for(
     how: How,
 ) -> Option<Ref<Request>> {
     let document = mem.get(element).owner();
+    let store: &Store = interpreter.store;
+    let base = address::of_base_element(store, mem, document, address);
+    let mut written = [Some(address), base].into_iter().flatten();
+    let written = written.find(|v| text::has_parts(store, mem, *v));
     let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
         return None;
     };
@@ -339,6 +353,7 @@ pub fn ask_for(
     let new = mem.edit(r);
     (new.purpose, new.element) = (purpose as u16, element);
     new.integrity = integrity.unwrap_or(new.integrity);
+    new.written = written.unwrap_or(Value::HOLE);
     ask(interpreter, mem, r);
     Some(r)
 }
@@ -686,6 +701,8 @@ pub struct Parts {
     pub headers: Vec<(Value, Value)>,
     /// The bytes, as units.
     pub body: Option<Value>,
+    /// See [`Request::written`].
+    pub written: Option<Value>,
 }
 
 impl Parts {
@@ -696,6 +713,7 @@ impl Parts {
             address: of.address,
             headers: Headers::pairs(mem, of.headers).collect(),
             body: Some(of.body).filter(|body| *body != Value::NULL),
+            written: Some(of.written).filter(|v| *v != Value::HOLE),
         }
     }
 }

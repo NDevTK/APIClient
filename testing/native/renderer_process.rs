@@ -7,11 +7,11 @@
 //!   cd renderer_process && cargo test
 
 use apiclient_messages::fonts::{File, Font, Question};
-use apiclient_messages::records::{Content, Long, Record, Runs};
+use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Step};
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Target};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, Filter, Finding, List, Mode, Reader,
-    Redirect, Request, Sink, Source, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, Reader, Redirect,
+    Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -160,9 +160,6 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
     let mut said = Said::default();
     loop {
         match heard.next() {
-            Event::Said(ToHost::Found { document, finding }) if document.0 == number => {
-                said.findings.push(finding);
-            }
             Event::Said(ToHost::Gap { document, what }) if document.0 == number => {
                 said.gaps.push(what.to_string());
             }
@@ -176,6 +173,7 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
             Event::Long(document, long) if document.0 == number => match *long {
                 Long::Record { record } => said.records.push(record),
                 Long::Did { at, did } => said.did.push((at, did)),
+                Long::Finding { finding } => said.findings.push(finding),
                 Long::Sighting { .. } => {}
             },
             // This machine has one font.
@@ -199,8 +197,8 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
     }
 }
 
-/// What an attack sets of the page that it opens last: each source, with the text the page reads there.
-type Attack = Vec<(Source, String)>;
+/// What an attack sets of the page that it opens last: the sources, the address and the name of the window.
+type Attack = (BTreeSet<&'static str>, String, Option<String>);
 
 /// URL §1.3: the units that a fragment (its percent-encode set) or a query (the special one) spells as `%XX`.
 fn spelled(text: &str, more: &str) -> String {
@@ -224,34 +222,26 @@ fn row(of: &Value) -> (String, Option<Attack>) {
     let (rest, hash) = address.split_once('#').unwrap_or((&address, ""));
     let (page, query) = rest.split_once('?').unwrap_or((rest, ""));
     let filled = |part: &str| part.replace('W', WITNESS);
-    let mut attack = Vec::new();
-    if let Some(name) = opened["name"].as_str() {
-        attack.push((Source::Name, filled(name)));
-    }
-    if !hash.is_empty() {
-        attack.push((
-            Source::Fragment,
-            format!("#{}", spelled(&filled(hash), "`")),
-        ));
-    }
-    let visited = if query.contains('W') {
-        attack.push((Source::Query, format!("?{}", spelled(&filled(query), "#'"))));
-        "q=1"
-    } else {
-        query
+    let name = opened["name"].as_str().map(filled);
+    let mut set = BTreeSet::new();
+    set.extend(name.is_some().then_some("window.name"));
+    set.extend((!hash.is_empty()).then_some("location.hash"));
+    set.extend(query.contains('W').then_some("location.search"));
+    let visited = match query {
+        query if query.is_empty() || query.contains('W') => "q=1",
+        query => query,
     };
-    let query = if visited.is_empty() { "q=1" } else { visited };
-    let visit = format!("{page}?{query}#a");
+    let sent = match query.contains('W') {
+        true => spelled(&filled(query), "#'"),
+        false => visited.to_owned(),
+    };
+    let fragment = match hash {
+        "" => "a".to_owned(),
+        hash => spelled(&filled(hash), "`"),
+    };
+    let attack = (set, format!("{page}?{sent}#{fragment}"), name);
+    let visit = format!("{page}?{visited}#a");
     (visit, (steps.len() == 1).then_some(attack))
-}
-
-fn sink_name(sink: &Sink) -> &'static str {
-    match sink {
-        Sink::DocumentWrite => "document.write",
-        Sink::InnerHtml => "innerHTML",
-        Sink::OuterHtml => "outerHTML",
-        Sink::InsertAdjacentHtml => "insertAdjacentHTML",
-    }
 }
 
 /// The rows of one visit of a page.
@@ -295,16 +285,21 @@ fn rows_are_as_stated() {
         heard.commit(number, address, "", &read(&page));
         let said = solve(&mut heard, number);
         for finding in &said.findings {
-            let steps = finding.steps.iter();
-            let steps: Attack = steps
-                .map(|s| (s.source.clone(), s.text.to_string()))
-                .collect();
             // Which text runs is the renderer's to choose; that one from these sources does at this sink is the row's to say.
-            let sources = |attack: &Attack| attack.iter().map(|s| s.0.clone()).collect::<Vec<_>>();
+            let set: BTreeSet<&str> = finding.sources.iter().map(|of| &**of).collect();
             let of = visit.finding.iter().find(|(_, sink, attack)| {
-                let same = |attack| sources(attack) == sources(&steps);
-                sink == sink_name(&finding.sink) && attack.as_ref().is_some_and(same)
+                let same = |attack: &Attack| attack.0 == set;
+                *sink == *finding.sink && attack.as_ref().is_some_and(same)
             });
+            let steps = &finding.steps;
+            let opened = steps.iter().find_map(|step| match step {
+                Step::Open { address, name } => {
+                    let name = name.as_ref().map(|name| name.to_string());
+                    Some((address.to_string(), name))
+                }
+                Step::Serve { .. } => None,
+            });
+            let opened = opened.expect("an attack opens the page");
             match of {
                 Some((id, ..)) => {
                     println!("found  {id}: {steps:?}");
@@ -313,7 +308,8 @@ fn rows_are_as_stated() {
                 None => wrong.push(format!("{address}: no row states {finding:?}")),
             }
             for (id, attack) in &visit.none {
-                if attack.as_ref() == Some(&steps) {
+                let same = |attack: &Attack| (&attack.1, &attack.2) == (&opened.0, &opened.1);
+                if attack.as_ref().is_some_and(same) {
                     wrong.push(format!("{id}: refused by the row and found"));
                 }
             }
@@ -355,8 +351,11 @@ fn two_documents_are_solved_beside_each_other() {
     let (mut found, mut resting) = (Vec::new(), BTreeSet::new());
     while resting.len() < 2 {
         match heard.next() {
-            Event::Said(ToHost::Found { document, .. }) => found.push(document.0),
-            Event::Long(..) => {}
+            Event::Long(document, long) => {
+                if matches!(*long, Long::Finding { .. }) {
+                    found.push(document.0);
+                }
+            }
             Event::Said(ToHost::Resting { document, .. }) => {
                 resting.insert(document.0);
             }

@@ -151,7 +151,9 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                     records::record(of, asked)
                 });
                 let sightings = sightings.iter().map(records::sighting);
-                for long in records.chain(sightings) {
+                let findings = of.findings();
+                let findings = findings.iter().map(records::finding);
+                for long in records.chain(sightings).chain(findings) {
                     records::said(document, long).iter().for_each(say);
                 }
                 if of.runs {

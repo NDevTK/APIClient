@@ -329,6 +329,11 @@ impl<'s> Pages<'s> {
         all
     }
 
+    /// The types of the events that the page listens for since this was asked last, on whatever path.
+    pub fn listens(&mut self) -> Vec<Name> {
+        std::mem::take(&mut thread(&mut self.interpreter).listens)
+    }
+
     /// Tells the page what changed outside of it.
     pub fn changed(&mut self, world: &mut World, what: &Changed<'_>) {
         self.interpreter.stand(&world.mem, Self::path(world));

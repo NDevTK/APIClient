@@ -7,8 +7,9 @@
 //! Residual: what a path was asked is shown as whether its texts give all the answers, and not as the questions. The panel's detail
 //! of a record gets them as a list of its own. It shows as a record that says "forced" and not what for.
 
-use apiclient_messages::records::{Class, Content, Need, Record, Run, SourceOf, What};
-use apiclient_messages::{Finding, Sink, Source, Step};
+use apiclient_messages::records::{
+    Class, Content, Finding, Need, Record, Run, SourceOf, Step, What,
+};
 use apiclient_view::body::Span;
 use apiclient_view::endpoint::{Operation, RequestKind};
 use apiclient_view::identity::{Identity, Kind};
@@ -47,58 +48,37 @@ pub fn gap(what: &str) -> Construct {
     }
 }
 
-fn source_name(source: &Source) -> &'static str {
-    match source {
-        Source::Name => "window.name",
-        Source::Fragment => "location.hash",
-        Source::Query => "location.search",
-    }
-}
-
-/// The address that an attack opens: the page's, with the parts that the attacker sets.
-fn opened(page: &str, steps: &[Step]) -> String {
-    let (rest, hash) = page.split_at(page.find('#').unwrap_or(page.len()));
-    let (path, query) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
-    let set = |source: Source, otherwise: &str| {
-        let step = steps.iter().find(|step| step.source == source);
-        step.map_or(otherwise.to_owned(), |step| step.text.to_string())
-    };
-    let (query, hash) = (set(Source::Query, query), set(Source::Fragment, hash));
-    format!("{path}{query}{hash}")
-}
-
 pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
-    let sink = match finding.sink {
-        Sink::DocumentWrite => "document.write",
-        Sink::InnerHtml => "innerHTML",
-        Sink::OuterHtml => "outerHTML",
-        Sink::InsertAdjacentHtml => "insertAdjacentHTML",
-    };
-    let names: Vec<&str> = finding
-        .steps
-        .iter()
-        .map(|step| source_name(&step.source))
-        .collect();
-    let mut open =
-        serde_json::json!({"step": "open", "address": opened(page.address, &finding.steps)});
-    if let Some(name) = finding
-        .steps
-        .iter()
-        .find(|step| step.source == Source::Name)
-    {
-        open["name"] = name.text.to_string().into();
-    }
+    let sink = &*finding.sink;
+    let names: Vec<&str> = finding.sources.iter().map(|name| &**name).collect();
+    let attack = finding.steps.iter().map(|step| match step {
+        Step::Open { address, name } => {
+            let mut open = serde_json::json!({"step": "open", "address": **address});
+            if let Some(name) = name {
+                open["name"] = name.to_string().into();
+            }
+            open
+        }
+        Step::Serve { address, body } => serde_json::json!({
+            "step": "serve", "method": "GET", "url": **address, "body": **body
+        }),
+    });
+    let attack: Vec<serde_json::Value> = attack.collect();
     let path = page.address.split(['?', '#']).next().unwrap_or_default();
     let mut fields = vec![path.as_bytes(), sink.as_bytes()];
     fields.extend(names.iter().map(|name| name.as_bytes()));
-    let first = finding.steps.first();
+    // What of the attack a person looks for in the page's address or its window's name.
+    let opened = finding.steps.iter().find_map(|step| match step {
+        Step::Open { address, name } => Some(name.as_ref().map_or(&**address, |name| &**name)),
+        Step::Serve { .. } => None,
+    });
     FindingRow {
         partition: page.partition.to_owned(),
         identity: identity(Kind::Finding, &fields),
         class: RecordClass::SinkFinding,
         sink: sink.to_owned(),
         source: names.join(" and "),
-        poc: first.map_or(String::new(), |step| step.text.to_string()),
+        poc: opened.expect("an attack opens the page").to_owned(),
         fires_on: "load".to_owned(),
         request: None,
         acts: None,
@@ -114,7 +94,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         } else {
             Vec::new()
         },
-        attack: serde_json::json!([open]).to_string(),
+        attack: serde_json::Value::from(attack).to_string(),
     }
 }
 

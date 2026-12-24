@@ -251,6 +251,8 @@ pub struct Thread {
     /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
     pub notes: bool,
     pub happened: Vec<Happened>,
+    /// The types of the events that a page listens for, on whatever path, until who runs it takes them.
+    pub listens: Vec<Name>,
     pub html: Html,
     /// The key under which an object keeps its listeners.
     pub listeners: Name,
@@ -936,6 +938,7 @@ pub fn tables() -> Tables {
             prints_errors: false,
             threw: Vec::new(),
             missed: Vec::new(),
+            listens: Vec::new(),
             notes: false,
             happened: Vec::new(),
             html: Html::new(store),

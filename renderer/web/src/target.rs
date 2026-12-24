@@ -101,6 +101,7 @@ pub const MEMBERS: &[Built] = &[
         flags |= if is_passive { flag::PASSIVE } else { 0 };
         let list = listeners(call.interpreter, call.mem, target);
         if find(call.mem, list, kind, callback, flags & flag::CAPTURE).is_none() {
+            noted(call.interpreter, call.mem, target, kind);
             let new = add(call.mem, list, kind, callback, flags);
             abort::removes(call.mem, signal, list, new);
         }
@@ -228,6 +229,14 @@ fn find(
             && listener.kind == Value::name(kind.0)
             && listener.callback == callback
     })
+}
+
+/// Notes for who runs the page that it listens for this. A `message` is one of another page only at the window.
+pub fn noted(interpreter: &mut Interpreter<'_>, mem: &Mem, target: Ref<Object>, kind: Name) {
+    let is_window = target == interpreter.intrinsic(mem, Intrinsic::Global);
+    if is_window || kind != interpreter.store.name("message") {
+        thread(interpreter).listens.push(kind);
+    }
 }
 
 pub fn add(

@@ -3,12 +3,11 @@
 use crate::visit::{Found, did};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Opens;
-use apiclient_messages::{
-    Document as Number, Finding, List, Sink, Source, Step, Str, ToHost, Waits,
-};
+use apiclient_messages::{Document as Number, Str, ToHost, Waits};
 use renderer_faces::Shared;
 use renderer_html::Decoder;
 use renderer_js::store::Store;
+use renderer_solver::Finding;
 use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer};
 use std::collections::HashSet;
@@ -29,17 +28,15 @@ pub struct Document<'s> {
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
-    /// How many of the solver's findings were said.
-    said: usize,
     gaps: HashSet<&'static str>,
     threw: HashSet<Str<256>>,
+    unsought: HashSet<Str<256>>,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
     pub runs: bool,
 }
 
 /// What is said of a document, before its number.
 pub enum Said {
-    Found(Finding),
     Gap(Str<256>),
     Threw(Str<256>),
 }
@@ -47,7 +44,6 @@ pub enum Said {
 impl Said {
     pub fn of(self, document: Number) -> ToHost {
         match self {
-            Said::Found(finding) => ToHost::Found { document, finding },
             Said::Gap(what) => ToHost::Gap { document, what },
             Said::Threw(what) => ToHost::Threw { document, what },
         }
@@ -59,9 +55,9 @@ impl<'s> Document<'s> {
         Document {
             work,
             state: State::Opening(Vec::new()),
-            said: 0,
             gaps: HashSet::new(),
             threw: HashSet::new(),
+            unsought: HashSet::new(),
             runs: false,
         }
     }
@@ -138,6 +134,11 @@ impl<'s> Document<'s> {
         all.into_iter().map(did).collect()
     }
 
+    /// The attacks that ran their programs, since this was asked last.
+    pub fn findings(&mut self) -> Vec<Finding> {
+        std::mem::take(&mut self.solver().findings)
+    }
+
     /// A font came, or the answer that names one. Whether its next turn is due now and was not before.
     pub fn goes_on(&mut self) -> bool {
         let State::Solving(explorer) = &mut self.state else {
@@ -148,7 +149,7 @@ impl<'s> Document<'s> {
         self.runs && !was
     }
 
-    /// Says what came of one of them.
+    /// Says what came of one of its requests.
     pub fn came(&mut self, number: u32, came: Came) {
         self.solver().came(number, came);
         // One that did its work has the answer once it goes on.
@@ -161,10 +162,6 @@ impl<'s> Document<'s> {
             panic!("a document runs before all of its bytes came");
         };
         let waits = explorer.turn(quantum);
-        for finding in &explorer.findings[self.said..] {
-            say(said(finding));
-        }
-        self.said = explorer.findings.len();
         for end in explorer.ended.drain(..) {
             if let Some(what) = end.gap.filter(|what| self.gaps.insert(what)) {
                 say(gap(what));
@@ -182,6 +179,15 @@ impl<'s> Document<'s> {
             let what = Str::cut(&what);
             if self.threw.insert(what.clone()) {
                 say(Said::Threw(what));
+            }
+        }
+        if !matches!(waits, renderer_solver::Waits::New) {
+            // Nothing is on its way that could still seek it.
+            for what in explorer.unsought() {
+                let what = Str::cut(&what);
+                if self.unsought.insert(what.clone()) {
+                    say(Said::Gap(what));
+                }
             }
         }
         self.work = self.work.saturating_sub(quantum);
@@ -209,34 +215,4 @@ impl<'s> Document<'s> {
 
 pub fn gap(what: &str) -> Said {
     Said::Gap(Str::new(what).expect("a gap is named in a few words"))
-}
-
-/// Residual: a finding whose texts are longer than a message lets them be is said as a gap. They travel as shared memory once
-/// requests, whose bodies need that too, are built; until then the zone has a gap of that name in the finding's place.
-fn said(finding: &renderer_solver::Finding) -> Said {
-    let sink = match finding.sink {
-        renderer_solver::Sink::DocumentWrite => Sink::DocumentWrite,
-        renderer_solver::Sink::InnerHtml => Sink::InnerHtml,
-        renderer_solver::Sink::OuterHtml => Sink::OuterHtml,
-        renderer_solver::Sink::InsertAdjacentHtml => Sink::InsertAdjacentHtml,
-    };
-    let step = |(source, text): &(String, String)| {
-        let source = match &source[..] {
-            "window.name" => Source::Name,
-            "location.hash" => Source::Fragment,
-            "location.search" => Source::Query,
-            source => panic!("an attacker sets no source {source}"),
-        };
-        let text = Str::new(text)?;
-        Some(Step { source, text })
-    };
-    let steps: Option<Vec<_>> = finding.steps.iter().map(step).collect();
-    match steps {
-        None => gap("a finding whose texts are longer than a message"),
-        Some(steps) => Said::Found(Finding {
-            sink,
-            steps: List::new(steps).expect("a page has three sources that an attacker sets"),
-            not_asked: finding.not_asked,
-        }),
-    }
 }

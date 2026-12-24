@@ -216,8 +216,7 @@ impl Conversation {
                     self.judge(document, &message)?;
                     return self.part(document, Vec::new(), &message);
                 }
-                ToHost::Found { document, .. }
-                | ToHost::Gap { document, .. }
+                ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
                     self.judge(document, &message)?;

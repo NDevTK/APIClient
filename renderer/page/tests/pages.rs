@@ -227,16 +227,12 @@ fn a_request_says_what_of_its_address_is_unknown() {
     }
     let known = ("http://a.example/r?known".to_owned(), false);
     let part = ("http://a.example/p/r?#b%20c".to_owned(), true);
-    let changed = ("http://a.example/p/r?#b%20c".to_owned(), false);
     let module = ("http://a.example/m?#b%20c".to_owned(), true);
-    assert_eq!(asked, [known, part, changed, module]);
+    assert_eq!(asked, [known, part.clone(), part, module]);
     let refused = "Failed to resolve module specifier '#b%20c'";
-    let printed = ["http://a.example/p/r?#b%20c", refused];
+    let printed = ["unknown() http://a.example/p/r?#b%20c", refused];
     assert_eq!(pages.interpreter.printed, printed);
-    assert_eq!(
-        missed,
-        ["an address that an unknown changes the form of"; 2]
-    );
+    assert_eq!(missed, [""; 0]);
 }
 
 /// An address that holds something unknown is shown to a driver that asks, as the page gave it, and a javascript: address runs.
