@@ -205,15 +205,28 @@ impl<'s> Interpreter<'s> {
         self.push_function(mem, stack, code, function, global, Value::UNDEFINED, &[]);
     }
 
-    /// Puts the frame that runs the path's next job on an empty stack: whether there is one.
-    pub fn enter_job(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>) -> bool {
+    /// Puts the machine on an empty stack.
+    pub fn begin(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        path: Ref<Path>,
+        machine: Machine,
+        given: &machine::Operands,
+    ) {
         self.stand(mem, path);
+        self.push_machine(mem, stack, machine, given);
+    }
+
+    /// The operands of `Machine::Job` for the path's next job, which is taken from its queue.
+    pub fn next_job(&self, mem: &mut Mem) -> Option<machine::Operands> {
+        let path = self.path;
         let (jobs, run) = (mem.get(path).jobs, mem.get(path).jobs_run);
         let list = mem.get(jobs).cells;
         let Some(job) = list.get(mem, run as u32) else {
             mem.edit(jobs).cells = List::default();
             mem.edit(path).jobs_run = 0;
-            return false;
+            return None;
         };
         list.set(mem, run as u32, Value::HOLE);
         mem.edit(path).jobs_run = run + 1;
@@ -222,7 +235,16 @@ impl<'s> Interpreter<'s> {
         for (i, cell) in given.iter_mut().enumerate() {
             *cell = cells.get(mem, i as u32).unwrap_or(Value::HOLE);
         }
-        self.push_machine(mem, stack, Machine::Job, &given);
+        Some(given)
+    }
+
+    /// Puts the frame that runs the path's next job on an empty stack: whether there is one.
+    pub fn enter_job(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>) -> bool {
+        self.stand(mem, path);
+        let Some(job) = self.next_job(mem) else {
+            return false;
+        };
+        self.push_machine(mem, stack, Machine::Job, &job);
         true
     }
 

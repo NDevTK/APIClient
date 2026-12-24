@@ -7,7 +7,7 @@
 use crate::convert::given_back;
 use crate::exception;
 use crate::given::Given;
-use crate::member::{Act, Built, steps, web};
+use crate::member::{Act, Built, steps, thread, web};
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use renderer_content::store::Name;
@@ -39,8 +39,7 @@ pub const ELEMENT: &[Built] = &[
 
 /// What a thread needs to parse, for the page's own parser too.
 pub fn html<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Html {
-    let html = interpreter.thread.downcast_mut();
-    html.expect("an interpreter of a store with this crate's tables")
+    &mut thread(interpreter).html
 }
 
 /// The parser that markup from script goes to, and the text, where the host is asked before one reads: `Rest::Host` has the

@@ -22,7 +22,7 @@ fn run(source: &str, quantum: u32) -> Vec<String> {
     let mut interpreter = Interpreter::new(&store);
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
-    renderer_web::open(&interpreter, &mut world.mem, &[]);
+    renderer_web::open(&mut interpreter, &mut world.mem, &[]);
     let code = compiler::compile(&store, source).expect("a script that is read");
     interpreter.enter(&mut world.mem, &mut world.stack, path, code);
     loop {
@@ -37,6 +37,9 @@ fn run(source: &str, quantum: u32) -> Vec<String> {
                 renderer_js::make(&store, code, u32::MAX).expect("a function that is read");
             }
             Rest::Host { .. } => machine::answer(&mut world.stack, Value::UNDEFINED),
+            Rest::Read { text, entry } => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built");
+            }
             Rest::Done(_) => return std::mem::take(&mut interpreter.printed),
             Rest::Thrown(error) => {
                 interpreter
@@ -95,4 +98,9 @@ fn every_attribute_that_reflects_does_as_in_chrome() {
 #[test]
 fn markup_is_read_and_written_as_in_chrome() {
     check("markup");
+}
+
+#[test]
+fn events_go_as_in_chrome() {
+    check("events");
 }

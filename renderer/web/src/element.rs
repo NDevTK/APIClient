@@ -3,6 +3,7 @@
 use crate::collection::{self, Filter};
 use crate::exception;
 use crate::given::{Given, GivenText};
+use crate::handler;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
 use crate::reflect::{is_space, lower};
@@ -74,7 +75,7 @@ pub const MEMBERS: &[Built] = &[
         let name = asked(call, 0);
         let found = by_name(call.store(), call.mem, this, name);
         let name = found.map_or(QName::plain(name), |found| found.0);
-        attributes::set(call.mem, this, name, value);
+        change(call, this, name, Some(value));
         Ok(Value::UNDEFINED)
     }),
     does("setAttributeNS", |call| {
@@ -88,20 +89,20 @@ pub const MEMBERS: &[Built] = &[
             |found| found.0,
         );
         let value = call.given(2);
-        attributes::set(call.mem, this, name, value);
+        change(call, this, name, Some(value));
         Ok(Value::UNDEFINED)
     }),
     does("removeAttribute", |call| {
         let (this, name) = (call.this_node(), asked(call, 0));
         if let Some((name, _)) = by_name(call.store(), call.mem, this, name) {
-            attributes::remove(call.mem, this, name);
+            change(call, this, name, None);
         }
         Ok(Value::UNDEFINED)
     }),
     does("removeAttributeNS", |call| {
         let (this, uri, local) = (call.this_node(), uri(call, 0), call.name_of(1));
         if let Some((name, _)) = by_parts(call.store(), call.mem, this, uri.as_ref(), local) {
-            attributes::remove(call.mem, this, name);
+            change(call, this, name, None);
         }
         Ok(Value::UNDEFINED)
     }),
@@ -113,17 +114,13 @@ pub const MEMBERS: &[Built] = &[
         Ok(Value::boolean(match found {
             None if force == Value::FALSE => false,
             None => {
-                attributes::set(
-                    call.mem,
-                    this,
-                    QName::plain(name),
-                    Value::name(Name::EMPTY.0),
-                );
+                let empty = Value::name(Name::EMPTY.0);
+                change(call, this, QName::plain(name), Some(empty));
                 true
             }
             Some(_) if force == Value::TRUE => true,
             Some((name, _)) => {
-                attributes::remove(call.mem, this, name);
+                change(call, this, name, None);
                 false
             }
         }))
@@ -165,8 +162,21 @@ fn read(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
 fn write(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
     let (this, name) = (call.this_node(), QName::plain(call.store().name(name)));
     let value = call.given(0);
-    attributes::set(call.mem, this, name, value);
+    change(call, this, name, Some(value));
     Ok(Value::UNDEFINED)
+}
+
+/// DOM §4.9 "set an attribute value" and "remove an attribute", with the attribute change steps of HTML. Every member that writes
+/// an attribute does it here.
+pub fn change(call: &mut Call<'_, '_>, element: Ref<Node>, name: QName, value: Option<Value>) {
+    match value {
+        Some(value) => attributes::set(call.mem, element, name, value),
+        None => {
+            attributes::remove(call.mem, element, name);
+        }
+    }
+    let value = value.unwrap_or(Value::NULL);
+    handler::changed(call.interpreter, call.mem, element, name, value);
 }
 
 /// Infra §4.6 "ASCII lowercase" of a name.

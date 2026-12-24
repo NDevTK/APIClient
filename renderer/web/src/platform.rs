@@ -1,5 +1,6 @@
 //! Web IDL §2.12 Objects implementing interfaces: which interface an object of the web is of, and the ones that are no nodes.
 
+use crate::member::web;
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_dom::node::{self, prototype_home};
 use renderer_dom::{Kind, Tree, element_interface};
@@ -10,7 +11,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Class, Object, ObjectValue};
 use renderer_js::property::{Got, Key};
 use renderer_js::realm::Realm;
-use renderer_js::store::{HIDDEN, Name, Store};
+use renderer_js::store::{CONFIGURABLE, HIDDEN, Name, Store};
 
 /// The own cells of `Class::Platform`.
 const HOME: u32 = 0;
@@ -51,14 +52,30 @@ pub fn implements(store: &Store, mem: &Mem, r: Ref<Object>, home: Home) -> bool 
 }
 
 /// A new object of the interface in the interpreter's realm.
-pub fn make(interpreter: &Interpreter<'_>, mem: &mut Mem, home: Home, state: Value) -> Ref<Object> {
+pub fn make(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    home: Home,
+    state: Value,
+) -> Ref<Object> {
     let above = Realm::home(mem, interpreter.realm, prototype_home(home));
-    interpreter.object_of(
-        mem,
-        Class::Platform,
-        above,
-        &[Value::int(home as i32), state],
-    )
+    let cells = [Value::int(home as i32), state];
+    let r = interpreter.object_of(mem, Class::Platform, above, &cells);
+    let store: &Store = interpreter.store;
+    for (of, object, names) in &web(store).unforgeable {
+        if !home.is(*of) {
+            continue;
+        }
+        let object = Realm::home(mem, interpreter.realm, *object);
+        for name in names {
+            let key = Key::Name(store.name(name));
+            let member = interpreter.own(mem, object, key);
+            let member = member.expect("the realm was made with it");
+            let attributes = member.attributes & !CONFIGURABLE;
+            interpreter.add(mem, r, key, member.value, attributes);
+        }
+    }
+    r
 }
 
 /// What an object that is no node keeps for its interface.

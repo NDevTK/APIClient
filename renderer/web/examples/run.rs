@@ -14,7 +14,7 @@ fn main() {
     let mut interpreter = Interpreter::new(&store);
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
-    renderer_web::open(&interpreter, &mut world.mem, &[]);
+    renderer_web::open(&mut interpreter, &mut world.mem, &[]);
     for file in std::env::args().skip(1) {
         let bytes = std::fs::read(&file).expect("a file that is read");
         let source = String::from_utf8_lossy(&bytes);

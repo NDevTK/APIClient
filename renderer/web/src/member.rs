@@ -2,7 +2,7 @@
 //! modules of this crate give its algorithm (`Built`), and a member without one does not exist for a page.
 
 use crate::convert::{self, Now};
-use crate::{BUILT, collection, platform, reflect};
+use crate::{BUILT, collection, event, handler, platform, reflect};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -10,11 +10,12 @@ use renderer_idl::{
     Argument, Arguments, Given, Home, INTERFACES, Member, Reflect, Set, What, flag,
 };
 use renderer_js::builtins::{self, Call, Constant, Exotic, Made, Native, Role, Run, Stop, Tables};
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, Step, operands};
 use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, PLAIN, Store};
+use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -77,6 +78,10 @@ enum Does {
     /// The machine of this number does.
     Machine(u32),
     Reflects(&'static Reflect),
+    /// The member at this place of the dictionary that the event was made of.
+    Field(u32),
+    /// An event handler IDL attribute.
+    Handler,
     /// [PutForwards], [Replaceable] and [LegacyLenientSetter].
     Sets(Set),
     /// An interface that a script cannot construct.
@@ -102,7 +107,29 @@ pub struct Web {
     pub insert: Machine,
     /// `markup::parse`.
     pub parse: Machine,
+    /// Those of `target`, `handler` and `abort`.
+    pub dispatch: Machine,
+    pub report: Machine,
+    pub checkpoint: Machine,
+    pub compile: Machine,
+    pub abort: Machine,
     arguments: Machine,
+    /// Web IDL §2.13.5.13 [LegacyUnforgeable]: beside an interface the object of a realm that has such members of it, and their
+    /// names. Each new object of the interface gets them as its own.
+    pub unforgeable: Vec<(Home, builtins::Home, Vec<&'static str>)>,
+}
+
+/// What an interpreter keeps for this crate.
+pub struct Thread {
+    pub html: Html,
+    /// The key under which an object keeps its listeners.
+    pub listeners: Name,
+    pub handlers: handler::Names,
+}
+
+pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
+    let thread = interpreter.thread.downcast_mut();
+    thread.expect("an interpreter of a store with this crate's tables")
 }
 
 pub fn web(store: &Store) -> &Web {
@@ -122,6 +149,11 @@ impl Web {
             .tables
             .native(number.expect("a built-in's number") as u32)
             .data
+    }
+
+    /// The interface whose member the function of this number is.
+    pub fn home(&self, number: u16) -> Home {
+        self.bound[usize::from(number)].home
     }
 
     /// `context` of a function's member, for a message that is about no argument.
@@ -280,6 +312,9 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
         }
         Does::Reflects(how) if bound.side == Side::Get => reflect::get(&mut call, how),
         Does::Reflects(how) => reflect::set(&mut call, how),
+        Does::Field(place) => Ok(event::get(&mut call, place)),
+        Does::Handler if bound.side == Side::Get => handler::read(&mut call, bound.name),
+        Does::Handler => handler::write(&mut call, bound.name),
         Does::Sets(Set::Nothing) => Ok(Value::UNDEFINED),
         Does::Sets(Set::Replaces) => {
             let this = call.this.as_object().expect("checked before");
@@ -346,6 +381,11 @@ pub fn tables() -> Tables {
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 3, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
+    let dispatch = machine(&mut tables, "dispatch", 6, crate::target::dispatch);
+    let report = machine(&mut tables, "report", 1, crate::target::report);
+    let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
+    let compile = machine(&mut tables, "compile", 1, handler::compile);
+    let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
     for interface in &INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -365,8 +405,10 @@ pub fn tables() -> Tables {
     for home in Home::all() {
         constructor(&mut tables, &mut bound, home);
     }
+    let mut unforgeable = Vec::new();
     for home in Home::all() {
-        members(&mut tables, &mut bound, home);
+        let own = members(&mut tables, &mut bound, home);
+        unforgeable.extend(own.map(|(object, names)| (home, object, names)));
     }
     tables.global = (Class::Platform, prototype_home(Home::Window));
     tables.exotic = Exotic {
@@ -387,9 +429,21 @@ pub fn tables() -> Tables {
         convert,
         insert,
         parse,
+        dispatch,
+        report,
+        checkpoint,
+        compile,
+        abort,
         arguments,
+        unforgeable,
     });
-    tables.thread = |store| Box::new(Html::new(store));
+    tables.thread = |store| {
+        Box::new(Thread {
+            html: Html::new(store),
+            listeners: platform::own_name(store, "listeners"),
+            handlers: handler::Names::new(store),
+        })
+    };
     tables
 }
 
@@ -398,9 +452,19 @@ fn built(home: Home) -> Option<Vec<Built>> {
     if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
         return Some(of.1.concat());
     }
+    if event::is_whole(home) {
+        let mut above = home.interface().parent;
+        while let Some(of) = above {
+            if !event::is_whole(of) && !BUILT.iter().any(|built| built.0 == of) {
+                return None;
+            }
+            above = of.interface().parent;
+        }
+        return Some(event::NEW_ONE.to_vec());
+    }
     let reflects = |member: &Member| match &member.what {
         What::Attribute(_, _, Some(how)) => how.reads && reflect::is_built(how),
-        _ => false,
+        _ => handler::is_one(member),
     };
     let is_whole = home.is(Home::HTMLElement) && home.interface().members.iter().all(reflects);
     is_whole.then(Vec::new)
@@ -456,7 +520,13 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     }
 }
 
-fn members(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
+/// Puts the members of an interface where a page finds them. Returns the object with those that go to each object of the interface,
+/// and their names.
+fn members(
+    tables: &mut Tables,
+    bound: &mut Vec<Bound>,
+    home: Home,
+) -> Option<(builtins::Home, Vec<&'static str>)> {
     let interface = home.interface();
     let is_built = built(home).is_some();
     let of = built(home).unwrap_or_default();
@@ -477,10 +547,21 @@ fn members(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
         Home::Window => Intrinsic::Global as builtins::Home,
         _ => prototype_home(home),
     };
+    let mut unforgeable: Option<(builtins::Home, Vec<&'static str>)> = None;
     for member in interface.members {
         let built = of.iter().find(|built| built.name == member.name);
         let object = if member.flags & flag::STATIC != 0 {
             constructor_home(home)
+        } else if member.flags & flag::UNFORGEABLE != 0 && home != Home::Window && built.is_some() {
+            let (object, names) = unforgeable.get_or_insert_with(|| {
+                tables.homes.push(Made {
+                    class: Class::Ordinary,
+                    above: Some(Intrinsic::ObjectPrototype as builtins::Home),
+                });
+                (tables.homes.len() as builtins::Home - 1, Vec::new())
+            });
+            names.push(member.name);
+            *object
         } else {
             object
         };
@@ -543,6 +624,7 @@ fn members(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
     if !names.is_empty() {
         tables.unscopables.push((object, names));
     }
+    unforgeable
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -562,7 +644,11 @@ fn accessors(
         (None, Some(reflects)) if reflects.reads && reflect::is_built(reflects) => {
             Does::Reflects(reflects)
         }
-        _ => return,
+        _ if handler::is_one(member) && self::built(home).is_some() => Does::Handler,
+        _ => match event::field(home, member.name) {
+            Some(place) if self::built(home).is_some() => Does::Field(place),
+            _ => return,
+        },
     };
     let of = |side, does, takes| Bound {
         home,
@@ -578,6 +664,7 @@ fn accessors(
         (Set::Never, ..) => return,
         (Set::Yes, Some(sets), _) => Does::Built(sets),
         (Set::Yes, None, Some(reflects)) => Does::Reflects(reflects),
+        (Set::Yes, None, None) if handler::is_one(member) => Does::Handler,
         (Set::Yes, None, None) => {
             panic!(
                 "{}.{} has no algorithm that writes it",

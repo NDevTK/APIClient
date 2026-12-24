@@ -2,11 +2,12 @@
 
 use crate::member::{Built, NEW, does, web};
 use crate::platform;
-use renderer_heap::{List, Value};
+use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, Next, Step};
-use renderer_js::object::{ObjectValue, Row};
+use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
 
@@ -37,6 +38,20 @@ fn make(call: &mut Call<'_, '_>, name: Value, message: Value) -> Result<Value, S
     let state = Row::value(Row::of(call.mem, state));
     let r = platform::make(call.interpreter, call.mem, Home::DOMException, state);
     Ok(Value::object(r))
+}
+
+/// A new DOMException of this name.
+pub fn object(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    name: &str,
+    message: &str,
+) -> Ref<Object> {
+    let name = Value::name(interpreter.store.name(name).0);
+    let message = text::of_str(mem, message);
+    let state = List::default().extend(mem, [name, message]);
+    let state = Row::value(Row::of(mem, state));
+    platform::make(interpreter, mem, Home::DOMException, state)
 }
 
 /// The throw of a new DOMException of this name, by the member that runs.
@@ -87,10 +102,6 @@ pub fn next(s: &mut Step<'_, '_>, name: &str, message: &str) -> Next {
 /// `next` of a machine that a member has work for it.
 pub fn next_of(s: &mut Step<'_, '_>, context: i32, name: &str, message: &str) -> Next {
     let store = s.interpreter.store;
-    let name = Value::name(store.name(name).0);
-    let message = text::of_str(s.mem, &web(store).message(context, message));
-    let state = List::default().extend(s.mem, [name, message]);
-    let state = Row::value(Row::of(s.mem, state));
-    let r = platform::make(s.interpreter, s.mem, Home::DOMException, state);
-    Next::Throw(Value::object(r))
+    let message = web(store).message(context, message);
+    Next::Throw(Value::object(object(s.interpreter, s.mem, name, &message)))
 }

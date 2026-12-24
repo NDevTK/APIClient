@@ -1,5 +1,6 @@
 //! HTML §2.6.1 Reflecting content attributes in IDL attributes, by what the tables of `renderer_idl` say of each.
 
+use crate::element::change;
 use renderer_dom::{QName, attributes};
 use renderer_heap::Value;
 use renderer_idl::{How, Known, Positive, Reflect};
@@ -118,12 +119,7 @@ pub fn set(call: &mut Call<'_, '_>, of: &Reflect) -> Result<Value, Stop> {
     };
     let element = call.this.as_object().expect("checked by who calls");
     let name = QName::plain(call.store().name(of.content));
-    match value {
-        Some(value) => attributes::set(call.mem, element, name, value),
-        None => {
-            attributes::remove(call.mem, element, name);
-        }
-    }
+    change(call, element, name, value);
     Ok(Value::UNDEFINED)
 }
 

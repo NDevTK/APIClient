@@ -1,19 +1,23 @@
 //! The web's interfaces as a page's scripts see them: Web IDL's functions around the algorithms of the DOM.
 #![forbid(unsafe_code)]
 
+pub mod abort;
 pub mod character_data;
 pub mod collection;
 pub mod convert;
 pub mod document;
 pub mod element;
+pub mod event;
 pub mod exception;
 pub mod given;
+pub mod handler;
 pub mod markup;
 pub mod member;
 pub mod node;
 pub mod parent;
 pub mod platform;
 pub mod reflect;
+pub mod target;
 pub mod tree;
 pub mod window;
 
@@ -28,6 +32,10 @@ use renderer_idl::Home;
 pub const KINDS: &[Kind] = &[
     Kind::of::<collection::Collection>(),
     Kind::of::<window::Window>(),
+    Kind::of::<event::Occurrence>(),
+    Kind::of::<target::Listeners>(),
+    Kind::of::<target::Listener>(),
+    Kind::of::<abort::Signal>(),
 ];
 
 /// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
@@ -35,7 +43,13 @@ pub const KINDS: &[Kind] = &[
 #[rustfmt::skip]
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMException, &[exception::MEMBERS]),
-    (Home::EventTarget, &[]),
+    (Home::EventTarget, &[target::MEMBERS]),
+    (Home::Event, &[event::MEMBERS]),
+    (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
+    (Home::UIEvent, &[event::NEW_ONE, event::UI]),
+    (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
+    (Home::AbortController, &[abort::CONTROLLER]),
+    (Home::AbortSignal, &[abort::SIGNAL]),
     (Home::Window, &[window::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),

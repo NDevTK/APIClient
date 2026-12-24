@@ -6,7 +6,7 @@ use crate::convert::{Unary, integer};
 use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, ObjectValue, Row, function};
+use crate::object::{Class, Object, ObjectValue, Row, function};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
@@ -63,6 +63,40 @@ fn read(s: &mut Step<'_, '_>, text: Value, entry: Entry, into: usize, then: i32)
     s.expect(into, then);
     let text = Arc::new(text);
     Next::Read { text, entry }
+}
+
+impl Step<'_, '_> {
+    /// Has the store read the text of a function of this name and these parameters, as a host writes one: HTML §8.1.8.1 "getting
+    /// the current value of the event handler". `read_code` has it at the stage `then`.
+    pub fn read_function(
+        &mut self,
+        name: &str,
+        parameters: &str,
+        body: Value,
+        into: usize,
+        then: i32,
+    ) -> Next {
+        let store = self.interpreter.store;
+        let head = format!("(function {name}({parameters}");
+        let parameters_end = head.len() as u32;
+        let head = text::of_str(self.mem, &(head + ") {\n"));
+        let whole = text::join(store, self.mem, head, body);
+        let end = text::of_str(self.mem, "\n})");
+        let whole = text::join(store, self.mem, whole, end);
+        read(self, whole, Entry::Function { parameters_end }, into, then)
+    }
+
+    /// The function that was read, or the SyntaxError of a text that is none.
+    pub fn read_code(&mut self, from: usize) -> Result<Ref<Object>, Value> {
+        let Some(code) = self.at(from).as_int() else {
+            let why = self.show(self.at(from));
+            let prototype = Intrinsic::SyntaxErrorPrototype;
+            return Err(self.interpreter.error(self.mem, prototype, &why));
+        };
+        // The function is the only one of the text's top level.
+        let (code, form) = (code as u32 + 1, Form::Normal);
+        Ok(self.interpreter.closure(self.mem, code, Ref::NONE, form))
+    }
 }
 
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {

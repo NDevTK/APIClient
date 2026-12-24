@@ -20,10 +20,16 @@ use renderer_js::text;
 record! {
     /// What the global object of a realm keeps.
     pub struct Window = 22 {
-        gap: u16,
-        gap2: u32,
+        /// 1 while an exception is reported: HTML §8.1.3.3 "in error reporting mode".
+        pub reports: u16,
+        /// How many exceptions were reported that no listener canceled.
+        pub thrown: u32,
         /// Its associated Document.
         pub document: Ref<Node>,
+        /// DOM §2.3 "current event".
+        pub event: Value,
+        /// The body element whose event handlers for the window it has.
+        pub body: Ref<Node>,
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.
         held: List,
         location: Value,
@@ -54,6 +60,10 @@ pub const MEMBERS: &[Built] = &[
     does("frames", global),
     does("top", global),
     does("parent", global),
+    does("event", |call| {
+        let window = window(call.interpreter, call.mem);
+        Ok(call.mem.get(window).event)
+    }),
     Built {
         name: "location",
         does: Act::Now(|call| {
@@ -127,7 +137,11 @@ fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
 
 /// Makes the interpreter's realm, which was just made, one of a Window with a new HTML document. `sources`: what is held outside,
 /// by the names of `SOURCES`.
-pub fn open(interpreter: &Interpreter<'_>, mem: &mut Mem, sources: &[(&str, &str)]) -> Ref<Node> {
+pub fn open(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    sources: &[(&str, &str)],
+) -> Ref<Node> {
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
     for (name, _) in sources {
         assert!(
@@ -146,6 +160,7 @@ pub fn open(interpreter: &Interpreter<'_>, mem: &mut Mem, sources: &[(&str, &str
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let (state, new) = mem.make::<Window>(0);
     (new.document, new.held, new.location) = (document, held, Value::object(location));
+    new.event = Value::UNDEFINED;
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     platform::set(
         mem,

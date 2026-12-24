@@ -99,7 +99,7 @@ impl<'s> Pages<'s> {
     /// Opens a page in an empty world. `sources`: what `window.name` and the parts of `location` hold, by these names.
     pub fn open(&mut self, world: &mut World, sources: &[(&str, &str)]) {
         let path = self.interpreter.path(&mut world.mem);
-        let document = renderer_web::open(&self.interpreter, &mut world.mem, sources);
+        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, sources);
         let parser = Parser::new(
             &mut world.mem,
             Start {

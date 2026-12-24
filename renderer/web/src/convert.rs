@@ -105,7 +105,7 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         },
         Type::Unbuilt(name) | Type::Buffer(name) => wrong(name),
         Type::CallbackInterface(_) if v.as_object().is_some() => Now::Is(v),
-        Type::CallbackInterface(_) => Now::Wrong("is not an object.".to_owned()),
+        Type::CallbackInterface(_) => wrong("Object"),
         Type::Callback if operate::is_callable(mem, v) => Now::Is(v),
         Type::Callback => Now::Wrong("is not a function.".to_owned()),
         Type::Handler => Now::Is(if v.as_object().is_some() {
@@ -119,7 +119,7 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         },
         Type::Fields(of) if is_nothing => Now::Is(defaults(store, mem, of)),
         Type::Fields(_) if v.as_object().is_some() => Now::Runs,
-        Type::Fields(of) => wrong(of.name),
+        Type::Fields(of) => Now::Wrong(format!("The provided value is not of type '{}'.", of.name)),
         Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_) | Type::Record(..) => {
             match v.as_object() {
                 Some(_) => Now::Runs,
@@ -425,12 +425,31 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                     .nth(s.number(AT) as usize)
                     .expect("read just now");
                 let v = s.at(NOW);
+                let failed = |s: &mut Step<'_, '_>, why: &str| {
+                    let of = of.name;
+                    wrong(
+                        s,
+                        &format!("Failed to read the '{name}' property from '{of}': {why}"),
+                    )
+                };
                 if v != Value::UNDEFINED {
-                    let machine = web(s.interpreter.store).convert;
-                    return s.run(machine, [v, Value::int(to.into()), s.at(C)], NOW, 4);
+                    return match now(s.interpreter, s.mem, to, v) {
+                        Now::Is(v) => s.give(NOW, v, 4),
+                        Now::Gap(gap) => Next::Gap(gap),
+                        Now::Wrong(why) => match why.strip_prefix("is not of type ") {
+                            Some(which) => {
+                                failed(s, &format!("Failed to convert value to {which}"))
+                            }
+                            None => failed(s, &why),
+                        },
+                        Now::Runs => {
+                            let machine = web(s.interpreter.store).convert;
+                            s.run(machine, [v, Value::int(to.into()), s.at(C)], NOW, 4)
+                        }
+                    };
                 }
                 if given == Given::Required {
-                    return wrong(s, &format!("Required member '{name}' is undefined."));
+                    return failed(s, "Required member is undefined.");
                 }
                 let store = s.interpreter.store;
                 let v = default(store, s.mem, to, given);
