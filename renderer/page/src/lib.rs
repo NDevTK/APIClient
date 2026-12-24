@@ -5,11 +5,13 @@
 //! for its turn, and scripts with a `src` are fetched then; until then such a script does nothing, and a page ends with its parser.
 #![forbid(unsafe_code)]
 
+pub mod source;
+
 use renderer_base::{Text, Work};
 use renderer_compile::compiler;
 use renderer_dom::{Kind as NodeKind, Node};
 use renderer_heap::{Heap, Kind, Ref, Value, World, record};
-use renderer_html::{Html, Parser, Start};
+use renderer_html::{Html, Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine;
 use renderer_js::store::{Name, Store};
@@ -87,12 +89,12 @@ impl<'s> Pages<'s> {
         }
     }
 
-    /// Opens a page in an empty world. `address`: the parts of its address that scripts read, such as `hash` and `#a`.
+    /// Opens a page in an empty world. `sources`: what `window.name` and the parts of `location` hold, by these names.
     ///
     /// Residual: they are read once, before the first script, since the engine has no getters yet. The diff that binds the
     /// Location interface reads each where a script does; until then a driver that asks for sources sees a read of each on every
     /// page.
-    pub fn open(&self, world: &mut World, address: &[(&str, &str)]) {
+    pub fn open(&self, world: &mut World, sources: &[(&str, &str)]) {
         let path = self.interpreter.path(&mut world.mem);
         let document = Node::document(&mut world.mem);
         let parser = Parser::new(
@@ -107,18 +109,32 @@ impl<'s> Pages<'s> {
         let (page, new) = world.mem.make::<Page>(0);
         (new.begins, new.path, new.document, new.parser) = (1, path, document, parser);
         world.set_anchor(page);
-        let quoted = |text: &str| format!("{text:?}");
-        let parts = address
-            .iter()
-            .map(|(part, text)| format!("{part}: unknown('location.{part}', {})", quoted(text)));
-        let parts: Vec<_> = parts.collect();
-        let own = format!(
-            "var location = {{{}}}, document = {{ write: write }};",
-            parts.join(", ")
-        );
+        let mut own = "var document = { write: write }, location = {}, name;".to_owned();
+        for (source, text) in sources {
+            let place = source.strip_prefix("window.").unwrap_or(source);
+            own += &format!("{place} = unknown({source:?}, {text:?});");
+        }
         let code = compiler::compile(self.store, &own).expect("the page's own script is read");
         self.interpreter
             .enter(&mut world.mem, &mut world.stack, path, code);
+    }
+
+    /// Where the parser would stand behind this text, if the script on top of the stack wrote it. Only for a fork that nothing
+    /// goes on with: scripts in the text do not run.
+    pub fn place_behind(&mut self, world: &mut World, text: Value) -> Place {
+        let parser = Self::parser(world);
+        Parser::write(&mut world.mem, parser, text);
+        loop {
+            match self
+                .html
+                .parse(&mut world.mem, parser, &mut Work::new(1 << 20))
+            {
+                renderer_html::Rest::Input | renderer_html::Rest::Done => break,
+                renderer_html::Rest::Script(_) => Self::script_ran(world),
+                renderer_html::Rest::Quantum | renderer_html::Rest::Full => {}
+            }
+        }
+        Parser::place(&world.mem, parser)
     }
 
     pub fn path(world: &World) -> Ref<Path> {

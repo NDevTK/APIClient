@@ -92,6 +92,8 @@ dependencies = [
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+ "renderer-page",
+ "renderer-regexp",
  "renderer-string-domain",
 ]
 

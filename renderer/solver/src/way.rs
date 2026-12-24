@@ -5,6 +5,7 @@ use crate::trail::Trail;
 use renderer_base::Text;
 use renderer_heap::Root;
 use renderer_js::store::Name;
+use renderer_page::source::Class;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -22,6 +23,10 @@ pub(crate) struct Source {
     pub name: Name,
     /// What it holds on this path.
     pub held: Text,
+    /// What it held on the visit.
+    pub visit: Text,
+    /// Whether an attacker sets it.
+    pub class: Class,
     /// What the path was asked of that. A fact about two sources is in the list of each.
     pub facts: Trail<Rc<Fact>>,
     pub read: Rc<Read>,
@@ -59,14 +64,32 @@ impl Way {
         way.given += u32::from(given);
         if let Some(mut fact) = fact {
             fact.given = given;
-            let fact = Rc::new(fact);
-            for source in &mut way.sources {
-                if fact.is_about(source.name) {
-                    source.facts = source.facts.with(fact.clone());
-                }
-            }
+            way.learn(fact);
         }
         way
+    }
+
+    /// The path with one more thing to be sought of its texts, which they do not have.
+    #[must_use]
+    pub fn seeking(&self, mut fact: Fact) -> Way {
+        fact.given = true;
+        let mut way = self.clone();
+        way.learn(fact);
+        way
+    }
+
+    fn learn(&mut self, fact: Fact) {
+        let fact = Rc::new(fact);
+        for source in &mut self.sources {
+            if fact.is_about(source.name) {
+                source.facts = source.facts.with(fact.clone());
+            }
+        }
+    }
+
+    /// The path as a visit of the page, if it is one.
+    pub fn unforced(&self) -> Option<Unforced<'_>> {
+        (self.given == 0).then_some(Unforced(self))
     }
 
     pub fn source(&self, name: Name) -> Option<&Source> {
@@ -92,5 +115,18 @@ impl Way {
 
     pub fn is_replaced(&self) -> bool {
         self.marks.iter().any(|mark| mark.get())
+    }
+}
+
+/// A path on which every answer was the page's own for the texts it found: what a page does that finds these texts. Only
+/// [`Way::unforced`] makes one, and a finding is made of nothing else.
+pub(crate) struct Unforced<'a>(&'a Way);
+
+impl Unforced<'_> {
+    /// The texts that an attacker has to set for it, or `None` where one that is not theirs to set differs from the visit's.
+    pub fn attack(&self) -> Option<Vec<(Name, Text)>> {
+        let others = self.0.sources.iter().filter(|of| of.held != of.visit);
+        let set = |of: &Source| (of.class == Class::Attacker).then(|| (of.name, of.held.clone()));
+        others.map(set).collect()
     }
 }

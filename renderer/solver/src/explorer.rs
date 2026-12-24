@@ -5,21 +5,26 @@
 //! each time, and no fact says that none leads there.
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
-use crate::fact::{Fact, Said, said};
+use crate::attack::{Attack, Finding};
+use crate::fact::{Fact, Said, Step, said};
 use crate::plan::Plan;
 use crate::trail::Trail;
 use crate::way::{Mark, Read, Source, Way};
 use renderer_base::{Text, Work};
 use renderer_heap::{Root, Value, World};
-use renderer_js::interpret::{Interpreter, Rest};
-use renderer_js::machine;
+use renderer_html::Parser;
+use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
-use renderer_js::text;
-use renderer_js::unknown::{Path, Question};
-use renderer_string_domain::{Alphabet, Answer, Search};
+use renderer_js::unknown::{Holds, Question};
+use renderer_js::{machine, pattern, text};
+use renderer_page::source::{Class, source as source_of};
+use renderer_page::{Pages, Rest};
+use renderer_regexp::{Match, Outcome, Program};
+use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// A path that waits.
 struct Waiting {
@@ -32,7 +37,7 @@ struct Waiting {
 
 /// Why a text was given: the path is to come to the question numbered so with these answers, and to have this one there by
 /// itself. Where it does not, the arm runs with the answer given to it, if it has not yet.
-struct Aim {
+pub(crate) struct Aim {
     question: u32,
     before: Trail<bool>,
     answer: bool,
@@ -42,9 +47,25 @@ struct Aim {
     tried: Vec<(Name, Text)>,
     arm: Option<Box<Waiting>>,
     mark: Mark,
+    /// The path is to run this program instead of coming to a question.
+    attack: Option<Attack>,
 }
 
 impl Aim {
+    /// To run a program; the mark is set once one of the attacks that share it did.
+    pub fn attack(attack: Attack, mark: Mark) -> Aim {
+        Aim {
+            question: u32::MAX,
+            before: Trail::default(),
+            answer: true,
+            free: true,
+            tried: Vec::new(),
+            arm: None,
+            mark,
+            attack: Some(attack),
+        }
+    }
+
     fn has_tried(&self, source: Name, text: &Text) -> bool {
         self.tried
             .iter()
@@ -82,8 +103,8 @@ pub struct End {
     /// How many answers it was given that its own operations do not give for these texts. A path with none is one that a page
     /// runs which finds these texts.
     pub given: u32,
-    /// Whether nothing caught what it threw.
-    pub threw: bool,
+    /// How many of its scripts threw what nothing caught.
+    pub thrown: u32,
 }
 
 /// What came of the other answers.
@@ -109,27 +130,33 @@ pub enum Waits {
 }
 
 pub struct Explorer<'s> {
-    store: &'s Store,
-    interpreter: Interpreter<'s>,
-    world: World,
+    pub(crate) store: &'s Store,
+    pub(crate) pages: Pages<'s>,
+    pub(crate) world: World,
     /// The empty world that stands where a path runs while none does.
     empty: Option<Root>,
     queue: VecDeque<Item>,
     again: VecDeque<Box<Seek>>,
     pub ended: Vec<End>,
     pub counts: Counts,
+    pub findings: Vec<Finding>,
+    /// How many attacks were made, whose programs call `fired` with their numbers.
+    pub(crate) attacks: i32,
 }
 
 impl<'s> Explorer<'s> {
-    /// Explores what the script does whose code has this number in the store.
-    pub fn new(store: &'s Store, code: u32) -> Explorer<'s> {
-        let mut interpreter = Interpreter::new(store);
-        interpreter.asks_sources = true;
-        let mut world = World::new(&renderer_js::heap());
+    /// Explores a document whose sources hold these texts on the visit.
+    pub fn new(store: &'s Store, markup: &str, sources: &[(&str, &str)]) -> Explorer<'s> {
+        let mut pages = Pages::new(store);
+        pages.interpreter.asks_sources = true;
+        pages.asks_writes = true;
+        let mut world = World::new(&renderer_page::heap());
         let empty = world.fork();
-        let path = interpreter.path(&mut world.mem);
-        world.set_anchor(path);
-        interpreter.enter(&mut world.mem, &mut world.stack, path, code);
+        pages.open(&mut world, sources);
+        let parser = Pages::parser(&world);
+        let markup = Value::name(store.name(markup).0);
+        Parser::feed(&mut world.mem, parser, markup);
+        Parser::close(&mut world.mem, parser);
         let root = world.switch(empty);
         let first = Waiting {
             root,
@@ -139,13 +166,15 @@ impl<'s> Explorer<'s> {
         };
         Explorer {
             store,
-            interpreter,
+            pages,
             world,
             empty: None,
             queue: [Item::World(first.into())].into(),
             again: VecDeque::new(),
             ended: Vec::new(),
             counts: Counts::default(),
+            findings: Vec::new(),
+            attacks: 0,
         }
     }
 
@@ -187,7 +216,7 @@ impl<'s> Explorer<'s> {
             Answer::Text(text) => {
                 seek.held = seek.plan.found(&seek.held, &text);
                 if !seek.plan.is_at_end() {
-                    seek.search = search(&seek.plan, &seek.held, &seek.arm);
+                    seek.search = search(&seek.plan, &seek.held, &seek.arm, &seek.aim);
                     return self.wait(seek);
                 }
                 if !seek.aim.has_tried(seek.plan.source, &seek.held) {
@@ -195,6 +224,9 @@ impl<'s> Explorer<'s> {
                 }
             }
             Answer::None if seek.plan.proves => {
+                if seek.aim.attack.is_some() {
+                    return;
+                }
                 if cfg!(debug_assertions) {
                     self.refute(&seek);
                 }
@@ -208,7 +240,7 @@ impl<'s> Explorer<'s> {
             Some(plan) => {
                 let source = seek.of.source(plan.source);
                 seek.held = source.expect("a plan is for a source").held.clone();
-                seek.search = search(&plan, &seek.held, &seek.arm);
+                seek.search = search(&plan, &seek.held, &seek.arm, &seek.aim);
                 seek.plan = plan;
                 self.wait(seek);
             }
@@ -234,7 +266,7 @@ impl<'s> Explorer<'s> {
         } = seek;
         aim.tried.push((source, held.clone()));
         let (root, way) = self.back(&of, source, held);
-        let from = aim.question + 1;
+        let from = aim.question.saturating_add(1);
         self.queue.push_back(Item::World(Box::new(Waiting {
             root,
             way,
@@ -258,11 +290,12 @@ impl<'s> Explorer<'s> {
         let later = of.sources.iter().map(|of| (of.name, of.held.clone()));
         let later = later.filter(|(other, _)| *other != source && way.source(*other).is_none());
         way.later = later.collect();
+        let known = of.source(source).expect("a plan is for a source");
         way.sources.push(Source {
-            name: source,
             held,
-            facts: Trail::default(),
+            facts: self.texts(source),
             read,
+            ..known.clone()
         });
         (root, way)
     }
@@ -284,7 +317,7 @@ impl<'s> Explorer<'s> {
                 );
             }
             let held = Text::from_units(&text);
-            let comes = self.comes(seek, held.clone());
+            let comes = self.holds(seek.plan.source, &held) && self.comes(seek, held.clone());
             let facts = seek.arm.source(seek.plan.source).map(|of| &of.facts);
             assert!(
                 !comes,
@@ -297,7 +330,7 @@ impl<'s> Explorer<'s> {
     /// Whether the path comes to the aim's question with the aim's answers where the source holds this text, as far as a little
     /// work shows it.
     fn comes(&mut self, seek: &Seek, held: Text) -> bool {
-        let printed = std::mem::take(&mut self.interpreter.printed);
+        let printed = std::mem::take(&mut self.pages.interpreter.printed);
         let (root, way) = self.back(&seek.of, seek.plan.source, held);
         let mut here = Here {
             way,
@@ -307,29 +340,31 @@ impl<'s> Explorer<'s> {
         self.enter(root);
         let mut work = Work::new(1 << 16);
         let comes = loop {
-            let path = self.world.anchor::<Path>();
-            let world = &mut self.world;
-            match self
-                .interpreter
-                .run(&mut world.mem, &mut world.stack, path, &mut work)
-            {
-                Rest::Full => self.world.collect(),
-                Rest::Missing(code) => renderer_js::make(self.store, code, u32::MAX >> 1),
-                Rest::Source { source, example } => self.read(&mut here, source, example),
-                Rest::Fork { likely, .. } if here.way.questions() == seek.aim.question => {
+            match self.pages.run(&mut self.world, &mut work) {
+                Rest::Full | Rest::Script(Script::Full) => self.world.collect(),
+                Rest::Script(Script::Missing(code)) => {
+                    renderer_js::make(self.store, code, u32::MAX >> 1);
+                }
+                Rest::Script(Script::Source { source, example }) => {
+                    self.read(&mut here, source, example);
+                }
+                Rest::Script(Script::Fork { likely, .. })
+                    if here.way.questions() == seek.aim.question =>
+                {
                     break here.way.answered(&seek.aim.before) && likely == Some(seek.aim.answer);
                 }
-                Rest::Fork { likely, .. } => {
+                Rest::Script(Script::Fork { likely, .. }) => {
                     let Some(answer) = likely else { break false };
                     here.way = here.way.with(answer, likely, None);
-                    let path = self.world.anchor::<Path>();
+                    let path = Pages::path(&self.world);
                     self.world.mem.edit(path).answer(answer);
                 }
-                Rest::Quantum | Rest::Done(_) | Rest::Thrown(_) => break false,
+                Rest::Write { .. } | Rest::Fired(_) => {}
+                _ => break false,
             }
         };
         drop(self.leave());
-        self.interpreter.printed = printed;
+        self.pages.interpreter.printed = printed;
         comes
     }
 
@@ -351,16 +386,12 @@ impl<'s> Explorer<'s> {
         } = *waiting;
         let mut here = Here { way, from, aim };
         self.enter(root);
-        self.interpreter.printed = std::mem::take(&mut here.way.printed);
-        let threw = loop {
-            let path = self.world.anchor::<Path>();
-            match self
-                .interpreter
-                .run(&mut self.world.mem, &mut self.world.stack, path, work)
-            {
-                Rest::Full => self.world.collect(),
-                Rest::Quantum => {
-                    here.way.printed = std::mem::take(&mut self.interpreter.printed);
+        self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
+        let thrown = loop {
+            match self.pages.run(&mut self.world, work) {
+                Rest::Full | Rest::Script(Script::Full) => self.world.collect(),
+                Rest::Quantum | Rest::Script(Script::Quantum) => {
+                    here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
                     let root = self.leave();
                     let Here { way, from, aim } = here;
                     self.queue.push_back(Item::World(Box::new(Waiting {
@@ -371,28 +402,37 @@ impl<'s> Explorer<'s> {
                     })));
                     return;
                 }
-                Rest::Missing(code) => {
+                Rest::Script(Script::Missing(code)) => {
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
                     renderer_js::make(self.store, code, u32::MAX >> 1);
                 }
-                Rest::Fork {
+                Rest::Script(Script::Fork {
                     question, likely, ..
-                } => {
+                }) => {
                     if !self.fork(&mut here, question, likely) {
                         drop(self.leave());
                         return;
                     }
                 }
-                Rest::Source { source, example } => self.read(&mut here, source, example),
-                Rest::Done(_) => break false,
-                Rest::Thrown(_) => break true,
+                Rest::Script(Script::Source { source, example }) => {
+                    self.read(&mut here, source, example);
+                }
+                Rest::Write { text, .. } => self.write(&here, text),
+                Rest::Fired(value) => {
+                    if self.fired(&here, value) {
+                        drop(self.leave());
+                        return;
+                    }
+                }
+                Rest::Done => break Pages::thrown(&self.world),
+                rest => unreachable!("a page whose document was given whole rests for {rest:?}"),
             }
         };
         drop(self.leave());
         let name = |name: &Name| self.store.text(*name).to_string();
         self.ended.push(End {
-            printed: std::mem::take(&mut self.interpreter.printed),
+            printed: std::mem::take(&mut self.pages.interpreter.printed),
             held: here
                 .way
                 .sources
@@ -400,9 +440,9 @@ impl<'s> Explorer<'s> {
                 .map(|source| (name(&source.name), source.held.to_string()))
                 .collect(),
             given: here.way.given(),
-            threw,
+            thrown,
         });
-        if let Some(mut aim) = here.aim {
+        if let Some(mut aim) = here.aim.filter(|aim| aim.attack.is_none()) {
             // It ended before the question it was led to.
             self.counts.strayed += 1;
             self.give(&mut aim);
@@ -423,7 +463,7 @@ impl<'s> Explorer<'s> {
             return;
         }
         let mut way = here.way.clone();
-        way.printed = self.interpreter.printed.clone();
+        way.printed = self.pages.interpreter.printed.clone();
         let root = RefCell::new(Some(self.world.fork()));
         let read = Rc::new(Read { root, way });
         let later = here.way.later.iter().position(|later| later.0 == source);
@@ -435,12 +475,52 @@ impl<'s> Explorer<'s> {
             }
             None => text::whole(self.store, &self.world.mem, example),
         };
+        let visit = text::whole(self.store, &self.world.mem, example);
+        let class = source_of(&self.store.text(source).to_string()).class;
         here.way.sources.push(Source {
             name: source,
             held,
-            facts: Trail::default(),
+            visit,
+            class,
+            facts: self.texts(source),
             read,
         });
+    }
+
+    /// The program of the pattern that all texts of a source match, if not every text is one.
+    fn language(&self, source: Name) -> Option<Arc<Program>> {
+        let pattern = source_of(&self.store.text(source).to_string()).texts?;
+        let id = self.store.pattern_of(self.store.name(pattern), Name::EMPTY);
+        if self.store.pattern(id).made().is_none() {
+            pattern::make(self.store, id, u32::MAX >> 1);
+        }
+        let made = self.store.pattern(id).made().map(|made| &made.program);
+        let Some(Ok(program)) = made else {
+            panic!("the pattern of a source is one: {pattern}");
+        };
+        Some(program.clone())
+    }
+
+    /// Whether a source can hold the text.
+    fn holds(&self, source: Name, text: &Text) -> bool {
+        self.language(source).is_none_or(|program| {
+            let mut search = Match::new(0);
+            search.step(&program, text, &mut Work::new(1 << 20)) == Outcome::Found
+        })
+    }
+
+    /// What is known of a source before any question: which texts it can hold.
+    fn texts(&self, source: Name) -> Trail<Rc<Fact>> {
+        let Some(program) = self.language(source) else {
+            return Trail::default();
+        };
+        Trail::default().with(Rc::new(Fact {
+            test: Test::Pattern(program),
+            yes: true,
+            given: false,
+            holds: Holds::ForEvery,
+            steps: vec![Step::Of(source)],
+        }))
     }
 
     /// The read that rests finds this text.
@@ -489,7 +569,7 @@ impl<'s> Explorer<'s> {
             self.seek(&here.way, &arm, other.as_ref(), aim);
         }
         here.way = here.way.with(answer, likely, mine);
-        let path = self.world.anchor::<Path>();
+        let path = Pages::path(&self.world);
         self.world.mem.edit(path).answer(answer);
         true
     }
@@ -498,12 +578,12 @@ impl<'s> Explorer<'s> {
     fn arm(&mut self, from: &Way, mut way: Way, answer: bool) -> Aim {
         let other = self.world.fork();
         let mine = self.world.switch(other);
-        let path = self.world.anchor::<Path>();
+        let path = Pages::path(&self.world);
         self.world.mem.edit(path).answer(answer);
         let root = self.world.switch(mine);
         let mark = Mark::default();
         way.marks = way.marks.with(mark.clone());
-        way.printed = self.interpreter.printed.clone();
+        way.printed = self.pages.interpreter.printed.clone();
         let arm = Waiting {
             root,
             from: way.questions(),
@@ -518,14 +598,19 @@ impl<'s> Explorer<'s> {
             tried: Vec::new(),
             arm: Some(arm.into()),
             mark,
+            attack: None,
         }
     }
 
     /// Seeks a text that leads the path `from` to the arm `way`, whose last fact this is, or lets the arm run with its answer
     /// given.
-    fn seek(&mut self, from: &Way, way: &Way, last: Option<&Fact>, mut aim: Aim) {
+    pub(crate) fn seek(&mut self, from: &Way, way: &Way, last: Option<&Fact>, mut aim: Aim) {
         let plans = last.map(|last| Plan::all(last, &way.sources));
         let mut otherwise = plans.unwrap_or_default();
+        if aim.attack.is_some() {
+            let is_set = |of: &Source| of.class == Class::Attacker;
+            otherwise.retain(|plan| from.source(plan.source).is_some_and(is_set));
+        }
         otherwise.reverse();
         let Some(plan) = otherwise.pop() else {
             self.give(&mut aim);
@@ -533,7 +618,7 @@ impl<'s> Explorer<'s> {
         };
         let source = from.source(plan.source).expect("a plan is for a source");
         self.wait(Box::new(Seek {
-            search: search(&plan, &source.held, way),
+            search: search(&plan, &source.held, way, &aim),
             plan,
             held: source.held.clone(),
             otherwise,
@@ -544,13 +629,29 @@ impl<'s> Explorer<'s> {
     }
 }
 
-fn search(plan: &Plan, held: &Text, arm: &Way) -> Search {
-    Search::new(Alphabet::any(), plan.questions(held, &arm.sources))
+fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
+    let search = Search::new(Alphabet::any(), plan.questions(held, &arm.sources));
+    match &aim.attack {
+        Some(attack) => search.with_payload(attack.payload.clone()),
+        None => search,
+    }
 }
 
 /// The path that runs.
-struct Here {
-    way: Way,
+pub(crate) struct Here {
+    pub way: Way,
     from: u32,
     aim: Option<Aim>,
+}
+
+impl Here {
+    /// The attack whose text leads the path.
+    pub fn attack(&self) -> Option<&Attack> {
+        self.aim.as_ref()?.attack.as_ref()
+    }
+
+    /// Says that what the path was led to was reached.
+    pub fn set_mark(&self) {
+        self.aim.iter().for_each(|aim| aim.mark.set(true));
+    }
 }

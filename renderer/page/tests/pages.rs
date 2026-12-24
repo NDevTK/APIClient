@@ -12,7 +12,7 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
     let store = Store::new();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap());
-    pages.open(&mut world, &[("hash", "#<b>")]);
+    pages.open(&mut world, &[("location.hash", "#b"), ("window.name", "w")]);
     let mut texts = markup.split('|');
     let mut fired = 0;
     loop {
@@ -83,8 +83,8 @@ fn a_throw_ends_its_own_script_alone() {
 #[test]
 fn a_write_ends_anywhere() {
     check(
-        "<script>document.write('<script>fired(1); print(location.hash.slice(1), '); print('first');</script>2)</script>",
-        &["first", "unknown() <b> 2"],
+        "<script>document.write('<script>fired(1); print(location.hash.slice(1), name, '); print('first');</script>2)</script>",
+        &["first", "unknown() b unknown(window.name) w 2"],
         0,
         1,
     );

@@ -1,0 +1,130 @@
+//! Pages that an attacker's page opens, and what of them is a finding. Each finding is run once more as a plain page: with its
+//! texts from the start, nobody to ask, and nothing but the program itself to say that it ran.
+
+use renderer_base::Work;
+use renderer_heap::{Value, World};
+use renderer_html::Parser;
+use renderer_js::interpret::Rest as Script;
+use renderer_js::store::Store;
+use renderer_page::{Pages, Rest};
+use renderer_solver::{Explorer, Finding, Waits};
+
+const VISIT: &[(&str, &str)] = &[("location.hash", "#a"), ("window.name", "")];
+
+fn findings(markup: &str) -> Vec<Finding> {
+    let store = Store::new();
+    let mut explorer = Explorer::new(&store, markup, VISIT);
+    let mut turns = 0;
+    while turns < 1000 && !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+        turns += 1;
+    }
+    explorer.findings
+}
+
+/// Whether a page whose sources hold these texts calls `fired`.
+fn fires(markup: &str, finding: &Finding) -> bool {
+    let set = |name: &str, visit: &str| {
+        let text = finding.steps.iter().find(|(source, _)| source == name);
+        text.map_or(visit.to_owned(), |(_, text)| text.clone())
+    };
+    let sources: Vec<_> = VISIT
+        .iter()
+        .map(|(name, visit)| (*name, set(name, visit)))
+        .collect();
+    let sources: Vec<_> = sources
+        .iter()
+        .map(|(name, text)| (*name, &text[..]))
+        .collect();
+    let store = Store::new();
+    let mut world = World::new(&renderer_page::heap());
+    let mut pages = Pages::new(&store);
+    pages.open(&mut world, &sources);
+    let parser = Pages::parser(&world);
+    Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
+    Parser::close(&mut world.mem, parser);
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Quantum | Rest::Script(Script::Quantum) => {}
+            Rest::Full | Rest::Script(Script::Full) => world.collect(),
+            Rest::Script(Script::Missing(code)) => renderer_js::make(&store, code, 1 << 20),
+            Rest::Script(Script::Fork { likely, .. }) => {
+                let path = Pages::path(&world);
+                world
+                    .mem
+                    .edit(path)
+                    .answer(likely.expect("a text answers every question about it"));
+            }
+            Rest::Fired(_) => return true,
+            Rest::Done => return false,
+            rest => panic!("a page rests for {rest:?}"),
+        }
+    }
+}
+
+/// The steps of the page's findings, one text each.
+fn check(markup: &str, expected: &[(&str, &str)]) {
+    let found = findings(markup);
+    for finding in &found {
+        assert_eq!(finding.sink, "document.write");
+        assert!(
+            fires(markup, finding),
+            "{finding:?} runs nothing on\n{markup}"
+        );
+    }
+    let steps: Vec<_> = found
+        .iter()
+        .map(|finding| match &finding.steps[..] {
+            [(source, text)] => (&source[..], &text[..]),
+            steps => panic!("{steps:?}"),
+        })
+        .collect();
+    assert_eq!(steps, expected, "{markup}");
+}
+
+#[test]
+fn a_name_that_is_written_runs() {
+    check(
+        "<p>Hello <script>document.write(name)</script>",
+        &[("window.name", "<script>fired(0)</script>")],
+    );
+}
+
+/// The parser says that the text stands in the quoted value of an attribute, and the page asks for a prefix of its own.
+#[test]
+fn a_part_leaves_the_place_it_is_written_to() {
+    check(
+        "<script>if (name.startsWith('go:')) document.write('<a title=\"' + name.slice(3) + '\">go</a>')</script>",
+        &[("window.name", "go:\"><script>fired(0)</script>")],
+    );
+}
+
+/// The browser spells `<` and `\"` of a fragment as `%3C` and `%22`, so that nothing of it is markup.
+#[test]
+fn a_fragment_is_no_markup() {
+    check(
+        "<script>document.write('<b>' + location.hash.slice(1) + '</b>')</script>",
+        &[],
+    );
+}
+
+/// What the page takes from elsewhere is not the attacker's to set.
+#[test]
+fn a_text_that_nobody_sets_is_no_finding() {
+    check(
+        "<script>document.write(unknown('greeting', 'hi'))</script>",
+        &[],
+    );
+    check(
+        "<script>if (unknown('mode', 'plain') === 'raw') document.write(name)</script>",
+        &[],
+    );
+}
+
+/// A page that takes a text without `<` alone is left as it is.
+#[test]
+fn a_page_that_refuses_markup_is_no_finding() {
+    check(
+        "<script>if (!name.includes('<')) document.write(name)</script>",
+        &[],
+    );
+}
