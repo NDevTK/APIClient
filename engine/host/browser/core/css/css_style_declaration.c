@@ -5224,7 +5224,11 @@ static bool cssd_matches_run(lxb_dom_element_t *el, bool rests)
         }
         chain[n++] = e;
     }
-    while (made && n > 0) made = cssd_match_run(chain[--n], rests);
+    while (made && n > 0) {
+        made = cssd_match_run(chain[--n], rests);
+        /* A match is held as it is made, so the next activation goes on with the elements left. */
+        if (rests && n > 0 && layout_job_allowance_spent()) made = false;
+    }
     free(chain);
     return made;
 }

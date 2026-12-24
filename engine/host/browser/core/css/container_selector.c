@@ -164,6 +164,7 @@ bool container_selector_extents_ask(lxb_dom_element_t *el)
         ready = cs_extents_ask(c, axes);
         if (ready) css_cascade_pass_containers_hold(c, axes != 0);
         n--;
+        if (n > 0 && layout_job_rests_innermost() && layout_job_allowance_spent()) ready = false;
     }
     layout_cost_close_none();
     layout_job_scratch_free(chain);
