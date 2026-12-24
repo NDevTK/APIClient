@@ -329,6 +329,24 @@ fn conversions(p: &Profile) -> Vec<Conversion> {
 mod tests {
     use crate::{End, Goal, decode};
 
+    /// A picture of many pixels has the bytes that a few of its pixels have alone.
+    #[test]
+    fn many_as_few() {
+        let steep = super::alike(super::Transfer::gamma(1.8));
+        let mut from = super::SRGB_SPACE.profile();
+        from.curves = Some(steep);
+        for conversion in super::conversions(&from) {
+            let mut many: Vec<u8> = (0..1u32 << 16)
+                .flat_map(|i| (i * 40_503).to_le_bytes())
+                .collect();
+            let mut few = many.clone();
+            conversion.convert(&mut many);
+            let alone = &super::conversions(&from)[0];
+            few.chunks_mut(256).for_each(|few| alone.convert(few));
+            assert!(many == few);
+        }
+    }
+
     /// Each sample is Chrome's or one level off it: paint there rounds some of them another way.
     #[test]
     fn as_chrome() {
