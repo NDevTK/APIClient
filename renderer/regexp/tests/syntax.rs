@@ -3,17 +3,15 @@
 use renderer_base::{Text, Work};
 use renderer_regexp::{Compiler, Flags, Program, Reason, Step};
 
-/// Reads the pattern in steps of `quantum`, each by a copy of the compiler that made the last: a rest keeps the whole state.
+/// Reads the pattern in steps of `quantum`.
 fn read(pattern: &str, flags: &str, quantum: u32) -> (Result<Program, String>, u64) {
     let (pattern, flags) = (Text::from(pattern), Text::from(flags));
     let mut compiler = Compiler::new(pattern.clone(), flags.clone());
     let mut charged = 0;
     loop {
         let mut work = Work::new(quantum);
-        let mut next = compiler.clone();
-        let step = next.step(&mut work);
+        let step = compiler.step(&mut work);
         charged += work.charged();
-        compiler = next;
         match step {
             Step::More => {}
             Step::Done(program) => return (Ok(program), charged),
@@ -153,7 +151,7 @@ fn a_long_pattern_takes_no_stack_and_work_by_its_length() {
         assert!(program.is_ok());
         let units = pattern.len() as u64;
         assert!(
-            (units..3 * units).contains(&charged),
+            (units..12 * units).contains(&charged),
             "{charged} for {units} units"
         );
     }

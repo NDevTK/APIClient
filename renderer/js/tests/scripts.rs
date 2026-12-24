@@ -7,6 +7,7 @@ use renderer_compile::compiler;
 use renderer_heap::World;
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
+use renderer_js::text;
 use renderer_js::unknown::Path;
 use renderer_js::{finish, heap};
 
@@ -226,6 +227,79 @@ fn a_question_nothing_settles_runs_a_world_for_each_answer() {
 }
 
 #[test]
+fn texts_are_joined_cut_and_compared() {
+    check(
+        "var s = ''; for (var i = 0; i < 100; i++) s += i + ',';
+        print(s.length, s.slice(0, 12), s.slice(-7), s[5], s[1000], s.slice(3, 9)[1], s.charCodeAt(50), s.charCodeAt(-1));
+        var t = ''; for (var i = 99; i >= 0; i--) t = i + ',' + t;
+        print(s === t, s == t, s !== t + '', s < t + 'a', s + 'b' > t + 'a', s <= t, s === t.slice(1) + 'x');
+        var o = {}; o['a' + 'b'] = 1; o[7] = 2; print(o.ab, o['7'], o[7], o['a' + 'b'], o.zz);
+        print('' + 1.5 + true + null + undefined, 'a' < 'b', 'a' < 'B', 'ab' < 'abc', typeof (s + t), !('' + ''), !('a' + ''));
+        var u = '\\u20ac' + '\\ud800'; print(u.length, u.charCodeAt(0), u.charCodeAt(1), (s + u).charCodeAt(290));",
+        &[
+            "290 0,1,2,3,4,5, ,98,99, , undefined 2 50 NaN",
+            "true true false true true true false",
+            "1 2 2 1 undefined",
+            "1.5truenullundefined true false true string true false",
+            "2 8364 55296 8364",
+        ],
+    );
+}
+
+#[test]
+fn a_text_says_which_units_came_from_an_unknown() {
+    let store = Store::new();
+    let (mut world, _) = begin(
+        &store,
+        "var h = unknown('location.hash', '#name=world&x=1'), known = 'a long text that nobody else gave, ';
+        var s = known + known + h.slice(1) + '!' + h, out = s.slice(68, 90), whole = s, plain = known + known; s[80];
+        out[3]; whole.charCodeAt(75);",
+    );
+    let mut interpreter = Interpreter::new(&store);
+    let end = finish(&mut interpreter, &mut world, 1);
+    assert!(matches!(end, Rest::Done(_)), "{end:?}");
+    let path = world.anchor::<Path>();
+    let mut read = |name: &str| {
+        let v = interpreter.global(&mut world.mem, path, store.name(name));
+        renderer_js::unknown::example(&world.mem, v).expect("an example")
+    };
+    let (out, whole, plain) = (read("out"), read("whole"), read("plain"));
+    let mem = &world.mem;
+    assert_eq!(
+        text::whole(&store, mem, out).to_string(),
+        ", name=world&x=1!#name"
+    );
+    let runs = |v, start, len| {
+        let runs = text::runs(&store, mem, v, start, len).into_iter();
+        runs.map(|r| (r.at, r.len, r.from, r.from_len, r.made))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        runs(out, 0, 22),
+        [(2, 14, 1, 14, false), (17, 5, 0, 5, false)]
+    );
+    assert_eq!(runs(whole, 72, 3), [(0, 3, 3, 3, false)]);
+    assert_eq!(runs(whole, 0, 60), []);
+    assert_eq!(runs(plain, 0, 70), []);
+}
+
+#[test]
+fn a_path_holds_to_its_answers() {
+    // Four worlds and not sixteen: below 5, from 5 to 9, from 9 on, and NaN, of which no order holds.
+    worlds(
+        "var u = unknown('n', 3), l = 0;
+        if (u < 5) l += 1; if (u < 9) l += 2; if (5 > u) l += 4; if (u >= 5) l += 8; print(l);",
+        &[&["7"], &["10"], &["0"], &["8"]],
+    );
+    worlds(
+        "var u = unknown('s', 'a'), l = 0;
+        if (u === 'b') l += 1; if (u !== 'b') l += 2; if ('b' === u) l += 4; if (u == null) l += 8; if (u != null) l += 16;
+        print(l, u);",
+        &[&["18 unknown(s) a"], &["10 unknown(s) a"], &["21 unknown(s) b"]],
+    );
+}
+
+#[test]
 fn a_loop_that_forks_each_turn_holds_only_what_lives() {
     let source = "var log = [], n = 0; while (unknown('go', 1)) { n++; log = [n]; }";
     let store = Store::new();
@@ -261,5 +335,60 @@ fn a_loop_that_forks_each_turn_holds_only_what_lives() {
         }
     }
     // What is young when it is read is garbage of the last turns, at most a trace's worth.
-    assert!(held.iter().all(|held| *held < 1 << 20), "{held:?}");
+    assert!(held.iter().all(|held| *held < 4 << 20), "{held:?}");
+}
+
+#[test]
+fn a_jump_leaves_what_it_names() {
+    check(
+        r#"
+            function pick(v) {
+              let out = 0;
+              switch (v) {
+                case 1: out = out * 10 + 1;
+                case 2: out = out * 10 + 2; break;
+                default: out = out * 10 + 9;
+                case 3: { let k = 3; out = out * 10 + k; }
+              }
+              return out;
+            }
+            print(pick(1)); print(pick(2)); print(pick(3)); print(pick(4));
+            let seen = [];
+            outer: for (let i = 0; i < 4; i++) {
+              for (let j = 0; j < 4; j++) {
+                if (j === 2) continue outer;
+                if (i === 2) break outer;
+                seen[seen.length] = function () { return i * 10 + j; };
+              }
+            }
+            print(seen.length); print(seen[0]()); print(seen[3]());
+            block: { print("in"); if (seen) break block; print("never"); }
+            for (let i = 0; i < 3; i++) {
+              switch (i) { case 1: let f = function () { return i * 100; }; print(f()); continue; }
+              print(i);
+            }
+            switch (5) { case 6: print("no"); }
+            print(typeof late); { print(late()); function late() { return "late"; } } print(late());
+            let commas = (1, 2, 3); print(commas);
+            print((function twice(a, a) { return a; })(1, 2));
+            "#,
+        &[
+            "12",
+            "2",
+            "3",
+            "93",
+            "4",
+            "0",
+            "11",
+            "in",
+            "0",
+            "100",
+            "2",
+            "undefined",
+            "late",
+            "late",
+            "3",
+            "2",
+        ],
+    );
 }

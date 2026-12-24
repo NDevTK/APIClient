@@ -2091,7 +2091,7 @@ static int js_io_ctor_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, J
         v = JS_GetPropertyStr(ctx, (JSValue)options, "threshold");
         s->thresholds = JS_NewArray(ctx);
         CHECK(!JS_IsException(s->thresholds), "an IntersectionObserver's thresholds list could not be allocated");
-        if (JS_IsArray(v)) {
+        if (!concolic_is(v) && JS_IsArray(v)) {
             s->nth = io_len(ctx, v);
             for (i = 0; i < s->nth; i++)
                 JS_DefinePropertyValueUint32(ctx, s->thresholds, i, JS_GetPropertyUint32(ctx, v, i), JS_PROP_C_W_E);

@@ -189,10 +189,13 @@ void html_image_lazy_load_resume(JSContext *ctx, JSValueConst el, JSValueConst s
    elements it moved. A `loading` change to the Eager state runs the img's lazy load resumption steps. */
 void html_image_attr_changed(JSContext *ctx, lxb_dom_element_t *el, const char *ns, const char *local);
 
-/* §4.8.4.3.2's "The img or source HTML element insertion steps ... count the mutation as a relevant mutation",
-   from core/dom/element.c's §4.2.3 insertion-steps drain, in the inserted node's own document realm — beside
+/* §4.8.4.3.2's "The element's adopting steps are run", in its new document. */
+void html_image_adopted(JSContext *ctx, lxb_dom_element_t *el);
+
+/* §4.8.2's and §4.8.3's insertion steps, which count a relevant mutation where the parent is a `picture`, and the first update of an
+   element a parse created: from core/dom/element.c's §4.2.3 insertion-steps drain, in the inserted node's own document realm — beside
    `<script>` preparation and the child-navigable creation, which are the same family of HTML element insertion
-   steps and need the same realm and the same position. BOTH halves of that sentence: an inserted `source`
+   steps and need the same realm and the same position. An inserted `source`
    changes what every `img` after it under the same `picture` selects from, so it updates those and not itself.
    THE REMOVING AND MOVING STEPS OF THE SAME SENTENCE ARE NOT WIRED, and the reason is a CONTRACT and not an
    omission this file could close. core/dom/element.c's tree-steps drain does run a removing side (§4.8.5's

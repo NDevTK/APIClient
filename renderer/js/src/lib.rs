@@ -2,9 +2,11 @@
 #![forbid(unsafe_code)]
 
 pub mod interpret;
+pub mod machine;
 pub mod object;
 pub mod operate;
 pub mod store;
+pub mod text;
 pub mod unknown;
 
 use renderer_base::Work;
@@ -20,6 +22,14 @@ pub fn heap() -> Arc<Heap> {
         Kind::of::<object::Realm>(),
         Kind::of::<unknown::Unknown>(),
         Kind::of::<unknown::Path>(),
+        Kind::of::<unknown::Domain>(),
+        Kind::of::<text::Leaf>(),
+        Kind::of::<text::Flat>(),
+        Kind::of::<text::Join>(),
+        Kind::of::<text::Pieces>(),
+        Kind::of::<text::Cut>(),
+        Kind::of::<text::Part>(),
+        Kind::of::<text::Laying>(),
     ])
 }
 

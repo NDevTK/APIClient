@@ -140,6 +140,14 @@ impl Case {
         })
     }
 
+    /// Whether no other code point is one with it.
+    pub fn is_alone(self, code_point: u32) -> bool {
+        let arrived = self.arrived();
+        let at = arrived.partition_point(|pair| pair.1 < code_point);
+        self.map(code_point) == code_point
+            && arrived.get(at).is_none_or(|pair| pair.1 != code_point)
+    }
+
     pub fn map(self, code_point: u32) -> u32 {
         let moved = self.moved();
         moved
@@ -291,6 +299,25 @@ mod tests {
             .map(|p| p.0)
             .collect();
         assert_eq!(of_k, [0x4B, 0x212A]);
+    }
+
+    #[test]
+    fn a_case_mapping_goes_one_step_and_keeps_the_length() {
+        for case in [Case::Upper, Case::Fold] {
+            for &(from, to) in case.moved() {
+                assert_eq!(case.map(to), to, "{from:x} goes on from {to:x}");
+                assert_eq!(
+                    from > 0xFFFF,
+                    to > 0xFFFF,
+                    "{from:x} and {to:x} are not as many units"
+                );
+            }
+        }
+        assert!(
+            Case::Upper.is_alone(0x31)
+                && !Case::Upper.is_alone(0x41)
+                && !Case::Upper.is_alone(0x61)
+        );
     }
 
     #[test]

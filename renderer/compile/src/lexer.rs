@@ -4,6 +4,7 @@
 //! goes on where it was at the next call. The parser asks for a token again where the grammar's goal symbol is another than
 //! the lexer assumed: a slash that begins a regular expression, and a brace that ends a template's substitution.
 
+use renderer_base::number::{Binary, Decimal, Exponent};
 use renderer_base::{Text, Work};
 use renderer_content::store::{Name, Store};
 use std::borrow::Cow;
@@ -149,6 +150,12 @@ enum Scan {
         quote: u32,
     },
     Template,
+    /// The digits of a number from `first` on.
+    Digits {
+        radix: u32,
+        part: Part,
+        first: usize,
+    },
     /// The body, within a class or not, and then the flags.
     Regexp {
         class: bool,
@@ -156,6 +163,14 @@ enum Scan {
     RegexpFlags {
         body: usize,
     },
+}
+
+/// The part of a number its digits belong to.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Part {
+    Whole,
+    Fraction,
+    Exponent,
 }
 
 /// What a strict text may not hold, and where it stands: found out before a `"use strict"` behind it is.
@@ -168,6 +183,7 @@ pub struct Legacy {
 const OCTAL_LITERAL: &str = "Octal literals are not allowed in strict mode.";
 const OCTAL_ESCAPE: &str = "Octal escape sequences are not allowed in strict mode.";
 const LEADING_ZERO: &str = "Decimals with leading zeros are not allowed in strict mode.";
+const AFTER_ZERO: &str = "Numeric separator can not be used after leading 0.";
 const ESCAPED_EIGHT: &str = "\\8 and \\9 are not allowed in strict mode.";
 
 pub struct Lexer<U> {
@@ -192,6 +208,10 @@ pub struct Lexer<U> {
     pub end_before: usize,
     cooked: Vec<u16>,
     raw: Vec<u16>,
+    /// The number read, as each of its radix keeps it.
+    decimal: Decimal,
+    exponent: Exponent,
+    binary: Binary,
 }
 
 /// Units read between two looks at the work left.
@@ -286,6 +306,9 @@ impl<U: Unit> Lexer<U> {
             end_before: 0,
             cooked: Vec::new(),
             raw: Vec::new(),
+            decimal: Decimal::default(),
+            exponent: Exponent::default(),
+            binary: Binary::new(2),
         }
     }
 
@@ -374,13 +397,16 @@ impl<U: Unit> Lexer<U> {
             let from = self.at;
             let ready = match self.scan {
                 Scan::Between => unreachable!("the loop ends between two tokens"),
-                Scan::Space => self.space(units, store)?,
+                Scan::Space => self.space(units)?,
                 Scan::LineComment => self.line_comment(units),
                 Scan::BlockComment => self.block_comment(units)?,
                 Scan::Word { private } => self.word(units, store, private)?,
                 Scan::EscapedWord { private } => self.escaped_word(units, store, private)?,
                 Scan::Text { quote } => self.text(units, store, quote)?,
                 Scan::Template => self.template(units, store)?,
+                Scan::Digits { radix, part, first } => {
+                    self.digits(units, store, radix, part, first)?
+                }
                 Scan::Regexp { class } => self.regexp(units, class)?,
                 Scan::RegexpFlags { body } => self.regexp_flags(units, store, body)?,
             };
@@ -393,14 +419,14 @@ impl<U: Unit> Lexer<U> {
         Ok(true)
     }
 
-    fn space(&mut self, units: &[U], store: &Store) -> Result<bool, SyntaxError> {
+    fn space(&mut self, units: &[U]) -> Result<bool, SyntaxError> {
         let end = units.len().min(self.at + PIECE);
         while self.at < end {
             let c = units[self.at].code();
             if is_line_end(c) {
                 self.after_line = true;
             } else if !is_space(c) {
-                return self.first(units, store, c);
+                return self.first(units, c);
             }
             self.at += 1;
         }
@@ -412,7 +438,7 @@ impl<U: Unit> Lexer<U> {
     }
 
     /// A token or a comment from its first unit, `c`.
-    fn first(&mut self, units: &[U], store: &Store, c: u32) -> Result<bool, SyntaxError> {
+    fn first(&mut self, units: &[U], c: u32) -> Result<bool, SyntaxError> {
         let rest = &units[self.at..];
         let is = |i: usize, c: char| rest.get(i).is_some_and(|u| u.code() == c as u32);
         self.start = self.at;
@@ -450,9 +476,9 @@ impl<U: Unit> Lexer<U> {
                 self.begin_template();
                 return Ok(false);
             }
-            Some('0'..='9') => return self.number(units, store),
+            Some('0'..='9') => return self.number(units),
             Some('.') if rest.get(1).is_some_and(|u| digit(u.code(), 10).is_some()) => {
-                return self.number(units, store);
+                return self.number(units);
             }
             _ => {}
         }
@@ -715,11 +741,14 @@ impl<U: Unit> Lexer<U> {
                 None => return self.error(at, "Invalid Unicode escape sequence"),
             },
             Some('0') if digit(next, 10).is_none() => 0,
-            Some('0'..='9') if template => {
+            Some('0'..='7') if template => {
                 return self.error(
                     at,
-                    "Octal escape sequences are not allowed in template strings",
+                    "Octal escape sequences are not allowed in template strings.",
                 );
+            }
+            Some('8' | '9') if template => {
+                return self.error(at, "\\8 and \\9 are not allowed in template strings.");
             }
             // Annex B's LegacyOctalEscapeSequence: up to three digits, below 256.
             Some('0'..='7') => {
@@ -899,102 +928,161 @@ impl<U: Unit> Lexer<U> {
         self.done(Token::Regexp { pattern, flags })
     }
 
-    /// §12.9.3 Numeric Literals.
-    ///
-    /// Named residual. Not covered: a rest inside a literal, which is read whole. Next diff builds: the digits as a state of the
-    /// lexer's. Absence shows as: a step over a literal of a megabyte that charges it at once.
-    fn number(&mut self, units: &[U], store: &Store) -> Result<bool, SyntaxError> {
+    /// §12.9.3 Numeric Literals: what stands before the first digit that counts.
+    fn number(&mut self, units: &[U]) -> Result<bool, SyntaxError> {
         let unit = |i: usize| units.get(i).map_or(0, |u| u.code());
-        let is = |i: usize, c: char| unit(i) == c as u32;
-        let radix = match char::from_u32(unit(self.at + 1) | 0x20) {
-            _ if !is(self.at, '0') => 10,
+        let zero = unit(self.at) == '0' as u32;
+        let next = unit(self.at + 1);
+        self.decimal = Decimal::default();
+        self.exponent = Exponent::default();
+        self.cooked.clear();
+        let radix = match char::from_u32(next | 0x20) {
+            _ if !zero => 10,
             Some('x') => 16,
             Some('o') => 8,
             Some('b') => 2,
             _ => 10,
         };
-        let mut digits = String::new();
-        let mut value = None;
         if radix != 10 {
+            self.binary = Binary::new(radix);
+            self.cooked.push('0' as u16);
+            self.cooked.push((next | 0x20) as u16);
             self.at += 2;
-            self.digits(units, radix, &mut digits)?;
-            if digits.is_empty() {
-                return self.error(self.start, UNEXPECTED);
-            }
-            value = Some(power_of_two_radix(&digits, radix));
-        } else if is(self.at, '0')
-            && (digit(unit(self.at + 1), 10).is_some() || is(self.at + 1, '_'))
-        {
-            // Annex B's LegacyOctalIntegerLiteral and NonOctalDecimalIntegerLiteral.
-            if is(self.at + 1, '_') {
-                return self.error(
-                    self.at + 1,
-                    "Numeric separator can not be used after leading 0.",
-                );
-            }
-            let end = (self.at..)
-                .find(|i| digit(unit(*i), 10).is_none())
-                .expect("a source ends");
-            let octal = (self.at..end).all(|i| digit(unit(i), 8).is_some());
+        } else if zero && next == '_' as u32 {
+            return self.error(self.at + 1, AFTER_ZERO);
+        } else if zero && digit(next, 10).is_some() {
+            // Annex B's LegacyOctalIntegerLiteral, until a digit says that it is a NonOctalDecimalIntegerLiteral.
+            self.binary = Binary::new(8);
             self.legacy = Some(Legacy {
                 at: self.start,
-                reason: if octal { OCTAL_LITERAL } else { LEADING_ZERO },
+                reason: OCTAL_LITERAL,
             });
-            for i in self.at..end {
-                digits.push(char::from_digit(unit(i) - '0' as u32, 10).expect("a decimal digit"));
-            }
-            self.at = end;
-            if is(end, '_') {
-                return self.error(end, "Numeric separator can not be used after leading 0.");
-            }
-            if octal {
-                value = Some(power_of_two_radix(&digits, 8));
-            }
-        } else {
-            self.digits(units, 10, &mut digits)?;
         }
-        let whole = self.legacy.is_none();
-        if whole && is(self.at, 'n') {
-            self.at += 1;
-            let prefix = match radix {
-                16 => "0x",
-                8 => "0o",
-                2 => "0b",
-                _ => "",
-            };
-            self.ends_number(units)?;
-            let name = store.name(&format!("{prefix}{digits}"));
-            return self.done(Token::BigInt(name));
-        }
-        if value.is_none() {
-            if is(self.at, '.') {
-                self.at += 1;
-                digits.push('.');
-                if digit(unit(self.at), 10).is_some() || is(self.at, '_') {
-                    self.digits(units, 10, &mut digits)?;
+        self.scan = Scan::Digits {
+            radix,
+            part: Part::Whole,
+            first: self.at,
+        };
+        Ok(false)
+    }
+
+    /// The digits of one part of a number, which NumericLiteralSeparators may part, and what stands behind them.
+    fn digits(
+        &mut self,
+        units: &[U],
+        store: &Store,
+        radix: u32,
+        part: Part,
+        first: usize,
+    ) -> Result<bool, SyntaxError> {
+        let end = units.len().min(self.at + PIECE);
+        let unit = |i: usize| units.get(i).map_or(0, |u| u.code());
+        while self.at < end {
+            let c = unit(self.at);
+            if let Some(d) = digit(c, radix) {
+                match part {
+                    Part::Exponent => self.exponent.digit(d),
+                    _ if radix != 10 => self.binary.digit(d),
+                    _ => self.decimal.digit(d),
                 }
-            }
-            if is(self.at, 'e') || is(self.at, 'E') {
-                self.at += 1;
-                digits.push('e');
-                if is(self.at, '+') || is(self.at, '-') {
-                    digits.push(if is(self.at, '-') { '-' } else { '+' });
-                    self.at += 1;
+                if part == Part::Whole {
+                    self.cooked.push(c as u16);
+                    if self.is_octal() {
+                        if d < 8 {
+                            self.binary.digit(d);
+                        } else {
+                            self.legacy = Some(Legacy {
+                                at: self.start,
+                                reason: LEADING_ZERO,
+                            });
+                        }
+                    }
                 }
-                let before = digits.len();
-                self.digits(units, 10, &mut digits)?;
-                if digits.len() == before {
+            } else if c == '_' as u32 {
+                if part == Part::Whole && self.legacy.is_some() {
+                    return self.error(self.at, AFTER_ZERO);
+                }
+                let next = unit(self.at + 1);
+                if next == '_' as u32 {
+                    return self.error(
+                        self.at + 1,
+                        "Only one underscore is allowed as numeric separator",
+                    );
+                }
+                if self.at == first {
                     return self.error(self.start, UNEXPECTED);
                 }
+                if digit(next, radix).is_none() {
+                    return self.error(
+                        self.at + 1,
+                        "Numeric separators are not allowed at the end of numeric literals",
+                    );
+                }
+            } else {
+                return self.digits_end(units, store, radix, part, first);
+            }
+            self.at += 1;
+        }
+        if self.at == units.len() {
+            return self.digits_end(units, store, radix, part, first);
+        }
+        Ok(false)
+    }
+
+    /// Whether the number is a LegacyOctalIntegerLiteral as far as it is read.
+    fn is_octal(&self) -> bool {
+        self.legacy.is_some_and(|l| l.reason == OCTAL_LITERAL)
+    }
+
+    /// Behind the digits of `part`: the literal's next part, or its end.
+    fn digits_end(
+        &mut self,
+        units: &[U],
+        store: &Store,
+        radix: u32,
+        part: Part,
+        first: usize,
+    ) -> Result<bool, SyntaxError> {
+        let unit = |i: usize| units.get(i).map_or(0, |u| u.code());
+        let is = |c: char| unit(self.at) == c as u32;
+        if self.at == first && (part == Part::Exponent || radix != 10) {
+            return self.error(self.start, UNEXPECTED);
+        }
+        if part == Part::Whole && self.legacy.is_none() && is('n') {
+            self.at += 1;
+            self.ends_number(units)?;
+            let name = store.intern(Text::from_units(&self.cooked));
+            return self.done(Token::BigInt(name));
+        }
+        if radix == 10 && !self.is_octal() && part != Part::Exponent {
+            if part == Part::Whole && is('.') {
+                self.at += 1;
+                self.decimal.point();
+                self.scan = Scan::Digits {
+                    radix,
+                    part: Part::Fraction,
+                    first: self.at,
+                };
+                return Ok(false);
+            }
+            if is('e') || is('E') {
+                self.at += 1;
+                self.exponent.negative = unit(self.at) == '-' as u32;
+                self.at += usize::from(self.exponent.negative || unit(self.at) == '+' as u32);
+                self.scan = Scan::Digits {
+                    radix,
+                    part: Part::Exponent,
+                    first: self.at,
+                };
+                return Ok(false);
             }
         }
         self.ends_number(units)?;
-        let value = value.unwrap_or_else(|| {
-            digits
-                .parse()
-                .expect("the digits, point and exponent of a decimal literal")
-        });
-        self.done(Token::Number(value))
+        self.done(Token::Number(if radix != 10 || self.is_octal() {
+            self.binary.value()
+        } else {
+            self.decimal.value(self.exponent.value())
+        }))
     }
 
     /// "The SourceCharacter immediately following a NumericLiteral must not be an IdentifierStart or DecimalDigit."
@@ -1006,63 +1094,6 @@ impl<U: Unit> Lexer<U> {
             _ => Ok(()),
         }
     }
-
-    /// The digits of `radix` from `at` on, which NumericLiteralSeparators may part, into `into`.
-    fn digits(&mut self, units: &[U], radix: u32, into: &mut String) -> Result<(), SyntaxError> {
-        let from = self.at;
-        loop {
-            let Some(c) = units.get(self.at).map(|u| u.code()) else {
-                return Ok(());
-            };
-            if c == '_' as u32 {
-                let next = units.get(self.at + 1).map_or(0, |u| u.code());
-                if next == '_' as u32 {
-                    return self.error(
-                        self.at + 1,
-                        "Only one underscore is allowed as numeric separator",
-                    );
-                }
-                if self.at == from || digit(next, radix).is_none() {
-                    return self.error(
-                        self.at + 1,
-                        "Numeric separators are not allowed at the end of numeric literals",
-                    );
-                }
-            } else if digit(c, radix).is_some() {
-                into.push(char::from_u32(c).expect("an ASCII digit"));
-            } else {
-                return Ok(());
-            }
-            self.at += 1;
-        }
-    }
-}
-
-/// The Number value for the mathematical value of `digits` in a radix that is a power of two: rounded once, to even.
-fn power_of_two_radix(digits: &str, radix: u32) -> f64 {
-    let bits_each = radix.ilog2();
-    let (mut v, mut exponent, mut sticky) = (0u64, 0i32, false);
-    for c in digits.chars() {
-        let d = c.to_digit(radix).expect("a digit of the radix");
-        for bit in (0..bits_each).rev() {
-            let bit = u64::from(d >> bit & 1);
-            if v >> 63 == 0 {
-                v = v << 1 | bit;
-            } else {
-                exponent = exponent.saturating_add(1);
-                sticky |= bit == 1;
-            }
-        }
-    }
-    // The bit below the 64 stands for every bit that was left out, so that the one rounding sees them.
-    let v = if sticky { v | 1 } else { v };
-    let mut v = v as f64;
-    while exponent > 0 && v.is_finite() {
-        let step = exponent.min(1000);
-        v *= 2f64.powi(step);
-        exponent -= step;
-    }
-    v
 }
 
 #[cfg(test)]
@@ -1218,8 +1249,13 @@ b' "\8" "it's""#,
     #[test]
     fn a_long_token_rests_inside() {
         let long = "x".repeat(10_000);
+        let digits = "7".repeat(10_000);
         for source in [
             format!("'{long}'"),
+            format!("0x{digits}"),
+            format!("0{digits}"),
+            format!("{digits}n"),
+            format!(".{digits}e{digits}"),
             format!("/*{long}*/a"),
             long.clone(),
             format!("`{long}`"),
