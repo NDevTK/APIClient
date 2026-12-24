@@ -86,6 +86,8 @@ pub struct Cookie<'s> {
     pub secure_only: bool,
     pub http_only: bool,
     pub same_site: SameSite,
+    /// CHIPS §2.1: whether it is kept by its top-level site too.
+    pub partitioned: bool,
 }
 
 /// §5.1.3 Domain Matching: whether `s` domain-matches `d`.
@@ -224,5 +226,6 @@ pub fn receive<'s>(
         secure_only,
         http_only,
         same_site,
+        partitioned: p.attrs.partitioned,
     })
 }

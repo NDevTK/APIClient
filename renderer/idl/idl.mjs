@@ -45,6 +45,8 @@ const INTERFACES = `
   CommandEvent
   Comment
   CompositionEvent
+  CookieChangeEvent
+  CookieStore
   CountQueuingStrategy
   Crypto
   CSSConditionRule

@@ -531,3 +531,8 @@ fn a_channel_reaches_those_of_its_name() {
 fn what_a_machine_at_rest_answers_is_what_chrome_says() {
     check("small");
 }
+
+#[test]
+fn the_cookie_store_has_the_cookies_of_the_document() {
+    check("cookie-store");
+}

@@ -194,6 +194,8 @@ pub struct Web {
     pub clone_node: Machine,
     /// `caches::came`.
     pub cache_came: Machine,
+    /// `cookie::read`.
+    pub cookies_read: Machine,
     /// `browser::calls_back`.
     pub calls_back: Machine,
     /// `broadcast::brings`.
@@ -846,6 +848,7 @@ pub fn tables() -> Tables {
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let cookies_read = machine(&mut tables, "cookies_read", 1, crate::cookie::read);
     let calls_back = machine(&mut tables, "calls_back", 1, crate::browser::calls_back);
     let broadcast = machine(&mut tables, "broadcast", 0, crate::broadcast::brings);
     let permission_asked = machine(
@@ -1025,6 +1028,7 @@ pub fn tables() -> Tables {
         clone_node,
         decode,
         cache_came,
+        cookies_read,
         calls_back,
         broadcast,
         permission_asked,

@@ -21,6 +21,7 @@ pub mod computed;
 pub mod control;
 pub mod convert;
 pub mod cookie;
+pub mod cookie_store;
 pub mod crypto;
 pub mod css;
 pub mod custom_elements;
@@ -202,6 +203,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
         (Home::CompositionEvent, &[event::NEW_ONE, keyboard::COMPOSITION]),
+    (Home::CookieChangeEvent, &[event::NEW_ONE]),
+    (Home::CookieStore, &[cookie_store::STORE]),
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CSSConditionRule, &[]),
@@ -482,6 +485,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         crypto::WINDOW,
         indexed_db::members::WINDOW,
         caches::WINDOW,
+        cookie_store::WINDOW,
         scheduler::WINDOW,
         speech::WINDOW,
         custom_elements::WINDOW,

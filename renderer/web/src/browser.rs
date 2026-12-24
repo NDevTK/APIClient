@@ -232,11 +232,7 @@ pub const NAVIGATOR: &[Built] = &[
 ];
 
 fn quota(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    platform::same(
-        call,
-        "webkitTemporaryStorage",
-        Home::DeprecatedStorageQuota,
-    )
+    platform::same(call, "webkitTemporaryStorage", Home::DeprecatedStorageQuota)
 }
 
 /// What `StorageManager` says too.
