@@ -53,6 +53,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "cookies"
+version = "0.0.0"
+
+[[package]]
 name = "cpufeatures"
 version = "0.2.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -152,6 +156,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-css"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-js",
+]
+
+[[package]]
 name = "renderer-dom"
 version = "0.0.0"
 dependencies = [
@@ -190,6 +205,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
+ "renderer-unicode",
 ]
 
 [[package]]
@@ -243,8 +259,10 @@ version = "0.0.0"
 name = "renderer-web"
 version = "0.0.0"
 dependencies = [
+ "cookies",
  "renderer-base",
  "renderer-content",
+ "renderer-css",
  "renderer-dom",
  "renderer-heap",
  "renderer-html",

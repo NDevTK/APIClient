@@ -31,7 +31,8 @@ step "sandbox probe" cargo run "${PROFILE[@]}" -p apiclient-sandbox --features p
 # A program in an engine's place that tries what native code could.
 step "hostile engine" cargo run "${PROFILE[@]}" -p apiclient-sandbox --example hostile_engine
 # The Rust renderer in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.
-step "renderer process" env -C ../renderer_process cargo test --locked
+# Without --locked: the lock keeps every version from outside, and a crate of renderer/ that takes another one changes it.
+step "renderer process" env -C ../renderer_process cargo test
 # Engine processes that break the conversation with the zone, fill its memory or keep the person from quitting.
 [ "$part" = sandbox ] && step "engine processes against the zone" \
   cargo test "${PROFILE[@]}" -p apiclient-engine --test engine_process_ends
