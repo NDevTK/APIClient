@@ -3,7 +3,7 @@
 
      node renderer/js/bench/compare.mjs --objects <directory> [--runs 2] [name...]
 
-   The C engine is compiled into the directory once, with the flags of engine/build.mjs's native release build. */
+   The C engine is compiled into the directory once a revision of engine/qjs, with the flags of engine/build.mjs's native release build. */
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
@@ -16,9 +16,10 @@ const option = (name, otherwise) => {
   const at = args.indexOf(name);
   return at < 0 ? otherwise : args.splice(at, 2)[1];
 };
-const objects = option("--objects");
+const kept = option("--objects");
 const runs = Number(option("--runs", "2"));
-if (!objects) throw new Error("--objects <directory> says where the C engine's objects are kept");
+if (!kept) throw new Error("--objects <directory> says where the C engine's objects are kept");
+const objects = join(kept, execFileSync("git", ["rev-parse", "HEAD:engine/qjs"], { cwd: HERE, encoding: "utf8" }).slice(0, 12));
 mkdirSync(objects, { recursive: true });
 
 const run = (program, rest, options) => execFileSync(program, rest, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...options });

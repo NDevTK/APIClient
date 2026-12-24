@@ -200,7 +200,7 @@ pub enum Op {
         value: Reg,
         site: u32,
     },
-    /// ECMAScript §9.1.1.4.17 CreateGlobalVarBinding ( N, D ).
+    /// ECMAScript §9.1.1.4.16 CreateGlobalVarBinding ( envRecord, name, deletable ).
     DeclareGlobal {
         site: u32,
     },
@@ -307,9 +307,18 @@ pub struct Handler {
     pub value: Reg,
 }
 
+/// The instructions from `op` on, up to the next entry's, are of what stands at `at` in the source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub op: u32,
+    pub at: u32,
+}
+
 pub struct Code {
     pub name: Name,
     pub ops: Box<[Op]>,
+    /// Where each instruction comes from, by which a question it asks is named and an error says its line.
+    pub places: Box<[Place]>,
     pub constants: Box<[Value]>,
     /// The property sites, and the number of the first among all of the instance's.
     pub sites: Box<[Site]>,
@@ -323,4 +332,19 @@ pub struct Code {
     /// Properties the function's text gives to `this`: the room an object made by `new` starts with.
     pub this_room: u8,
     pub arrow: bool,
+}
+
+impl Code {
+    /// The number behind that of its last property site.
+    #[inline]
+    pub fn last_site(&self) -> usize {
+        self.first_site as usize + self.sites.len()
+    }
+
+    /// Where the instruction `op` stands in the source.
+    pub fn place(&self, op: u32) -> u32 {
+        debug_assert!((op as usize) < self.ops.len(), "an instruction of the code");
+        let after = self.places.partition_point(|place| place.op <= op);
+        self.places[after - 1].at
+    }
 }

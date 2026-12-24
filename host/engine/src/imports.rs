@@ -330,6 +330,48 @@ fn font_read(mut caller: Caller<'_, Host>, key: i64, to: i64, len: i64) {
     .copy_from_slice(&file);
 }
 
+/// image_host.h's image_host_start: a decode of the `n` bytes at `bytes`.
+fn image_start(mut caller: Caller<'_, Host>, bytes: i64, n: i64, first_frame: i32) -> i32 {
+    let (data, host) = memory(&mut caller).data_and_store_mut(&mut caller);
+    let (at, n) = (addr(bytes, "image"), addr(n, "image length"));
+    let bytes = guest_range(data, at, n, "an image");
+    host.images.start(bytes, first_frame != 0) as i32
+}
+
+/// Its image_host_step: `work` more of a decode, drawn into the `len` bytes at `rgba`, and what it came to written at `out`.
+fn image_step(mut caller: Caller<'_, Host>, decode: i32, work: i32, rgba: i64, len: i64, out: i64) {
+    let (data, host) = memory(&mut caller).data_and_store_mut(&mut caller);
+    let (at, len) = (addr(rgba, "picture"), addr(len, "picture length"));
+    let rgba = guest_range_mut(data, at, len, "a picture");
+    let answer = host.images.step(decode as u32, work as u32, rgba);
+    let out = addr(out, "image step");
+    let out = guest_range_mut(data, out, size_of_val(&answer) as u64, "an image step");
+    for (word, value) in out.as_chunks_mut::<4>().0.iter_mut().zip(answer) {
+        *word = value.to_le_bytes();
+    }
+}
+
+/// Its image_host_profile: the conversion by the `n` bytes of an ICC profile at `icc`.
+fn image_profile(mut caller: Caller<'_, Host>, icc: i64, n: i64, samples: i32) -> i32 {
+    let (data, host) = memory(&mut caller).data_and_store_mut(&mut caller);
+    let (at, n) = (addr(icc, "profile"), addr(n, "profile length"));
+    let icc = guest_range(data, at, n, "a profile");
+    host.images.profile(icc, samples as u32) as i32
+}
+
+/// Its image_host_convert, of the `len` bytes at `rgba`.
+fn image_convert(mut caller: Caller<'_, Host>, profile: i32, rgba: i64, len: i64) {
+    let (data, host) = memory(&mut caller).data_and_store_mut(&mut caller);
+    let (at, len) = (addr(rgba, "picture"), addr(len, "picture length"));
+    let rgba = guest_range_mut(data, at, len, "a picture");
+    host.images.convert(profile as u32, rgba);
+}
+
+/// Its image_host_end.
+fn image_end(mut caller: Caller<'_, Host>, number: i32) {
+    caller.data_mut().images.end(number as u32);
+}
+
 /// ram_limit.c's rl_platform_room_js, the import a JS realm's Module.platformRoom answers: the bytes the platform
 /// would still commit beside everything this instance holds, at most `cap`. The zone grants the room
 /// (process.rs) and the heap's growth since the grant has taken its part; a negative answer, a room above
@@ -424,6 +466,11 @@ pub const IMPORTS: &[&str] = &[
     "env.spill_js_drop_import (i64,i64)",
     "env.font_js_ask (i64,i64,i64)",
     "env.font_js_read (i64,i64,i64)",
+    "env.image_host_start i32(i64,i64,i32)",
+    "env.image_host_step (i32,i32,i64,i64,i64)",
+    "env.image_host_profile i32(i64,i64,i32)",
+    "env.image_host_convert (i32,i64,i64)",
+    "env.image_host_end (i32)",
     "env.__asyncjs__qjs_host_turn_wait ()",
     "env._abort_js ()",
     "wasi_snapshot_preview1.clock_time_get i32(i32,i64,i64)",
@@ -569,6 +616,31 @@ pub fn define(l: &mut Linker<Host>) {
         l.func_wrap(ENV, "font_js_read", font_read),
         ENV,
         "font_js_read",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_start", image_start),
+        ENV,
+        "image_host_start",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_step", image_step),
+        ENV,
+        "image_host_step",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_profile", image_profile),
+        ENV,
+        "image_host_profile",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_convert", image_convert),
+        ENV,
+        "image_host_convert",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_end", image_end),
+        ENV,
+        "image_host_end",
     );
     define_or_die(
         l.func_wrap(ENV, "__asyncjs__qjs_host_turn_wait", || {

@@ -14,7 +14,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "=0.4.13"
 apiclient-net-stack = { path = ".." }
+apiclient-compression = { path = "../../compression" }
 apiclient-net = { path = "../../net" }
+# The image process's decoders, whose bytes are a server's too.
+apiclient-images = { path = "../../images" }
 # The key shares a target generates draw from the stack's own CSPRNG, the versions apiclient-net-stack pins.
 getrandom = { version = "=0.4.3", features = ["sys_rng"] }
 rand_core = "=0.10.1"
@@ -368,6 +371,20 @@ bench = false
 [[bin]]
 name = "res_ninit"
 path = "fuzz_targets/res_ninit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "png_decoder"
+path = "fuzz_targets/png_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "color_profile"
+path = "fuzz_targets/color_profile.rs"
 test = false
 doc = false
 bench = false

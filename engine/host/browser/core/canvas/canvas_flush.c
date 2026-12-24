@@ -14,6 +14,7 @@
 #include "core/graphics/affine.h"
 #include "core/graphics/filter_effect.h"
 #include "core/graphics/raster_stroke.h"
+#include "core/image/bitmap_image.h"
 #include <lexbor/core/base.h>   /* lexbor_calloc: the allocator the engine gives its refusal edge */
 
 /* What a step paints before it rests, in pixels. */
@@ -163,6 +164,16 @@ static CanvasRegion flush_bounds(const RasterEdges *e, CanvasRegion within)
     return (CanvasRegion){ (int)x0, (int)y0, (int)x1, (int)y1 };
 }
 
+/* The bitmap of an image paint, for the running step: core/image/bitmap_image.h's bytes stand no longer. */
+static CanvasPixels flush_image(JSContext *ctx, JSValueConst pixels, int width, int height)
+{
+    size_t len = 0;
+    const uint8_t *px = bitmap_image_pixel_bytes(ctx, pixels, &len);
+
+    CHECK(px != NULL && len == (size_t)width * (size_t)height * 4, "a canvas paint's pixels are not its size");
+    return (CanvasPixels){ .px = (uint8_t *)(uintptr_t)px, .width = width, .height = height };
+}
+
 /* The paint of an operation's shape. False where it paints nothing: a gradient of no stops, a matrix with no inverse. */
 static bool flush_paint(JSContext *ctx, const CanvasOp *o, const CanvasState *s, CanvasPaint *p)
 {
@@ -171,14 +182,8 @@ static bool flush_paint(JSContext *ctx, const CanvasOp *o, const CanvasState *s,
     memset(p, 0, sizeof *p);
     p->alpha = s->global_alpha;
     if (o->kind == CANVAS_OP_IMAGE) {
-        size_t len = 0;
-
         p->kind = CANVAS_PAINT_IMAGE;
-        p->image.px = JS_GetArrayBuffer(ctx, &len, o->pixels);
-        p->image.width = o->width;
-        p->image.height = o->height;
-        CHECK(p->image.px != NULL && len == (size_t)o->width * (size_t)o->height * 4,
-              "a canvas image operation's pixels are not its size");
+        p->image = flush_image(ctx, o->pixels, o->width, o->height);
         memcpy(p->src, o->src, sizeof p->src);
         p->extend = true;
         p->straight = o->straight;
@@ -193,14 +198,10 @@ static bool flush_paint(JSContext *ctx, const CanvasOp *o, const CanvasState *s,
     if (JS_IsObject(o->paint)) {
         const CanvasPatternValue *v = canvas_pattern_value_of(o->paint);
         double m[6];
-        size_t len = 0;
 
         CHECK(v != NULL, "a canvas operation's paint is neither a gradient's value nor a pattern's");
         p->kind = CANVAS_PAINT_IMAGE;
-        p->image.px = JS_GetArrayBuffer(ctx, &len, v->pixels);
-        p->image.width = v->width;
-        p->image.height = v->height;
-        CHECK(p->image.px != NULL && len == (size_t)v->width * (size_t)v->height * 4, "a pattern's pixels are not its size");
+        p->image = flush_image(ctx, v->pixels, v->width, v->height);
         p->src[2] = v->width;
         p->src[3] = v->height;
         p->straight = v->straight;
@@ -628,6 +629,11 @@ static void flush_run(JSContext *ctx, CanvasFlush *f, bool opaque)
     CanvasRegion r;
     size_t i, at, n;
 
+    if (f->stage != FLUSH_CLIP && f->stage != FLUSH_SHAPE && f->stage != FLUSH_NEXT && s != NULL &&
+        o->kind != CANVAS_OP_CLEAR && f->mark.paint.kind == CANVAS_PAINT_IMAGE)
+        f->mark.paint.image = flush_image(ctx, o->kind == CANVAS_OP_IMAGE ? o->pixels
+                                                                          : canvas_pattern_value_of(o->paint)->pixels,
+                                          f->mark.paint.image.width, f->mark.paint.image.height);
     switch (f->stage) {
     case FLUSH_CLIP:
         flush_clip(f);

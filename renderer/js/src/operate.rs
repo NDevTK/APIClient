@@ -3,7 +3,8 @@
 //! not compile without the unknown.
 
 use crate::object::{Object, tag};
-use crate::store::Name;
+use crate::store::{Name, Store};
+use crate::text::{self, PIECE};
 use crate::unknown::Unknown;
 use renderer_content::code::{Compare, Math};
 use renderer_heap::{Mem, Ref, Value};
@@ -16,7 +17,7 @@ pub enum Kind {
     Null,
     Boolean(bool),
     Number(f64),
-    Text(Name),
+    Text(Value),
     Object(Ref<Object>),
     Unknown(Ref<Unknown>),
 }
@@ -32,8 +33,8 @@ pub fn kind(v: Value) -> Kind {
         Value::FALSE => return Kind::Boolean(false),
         _ => {}
     }
-    if let Some(name) = v.as_name() {
-        Kind::Text(Name(name))
+    if text::is_text(v) {
+        Kind::Text(v)
     } else if let Some(r) = v.as_handle::<{ tag::OBJECT }, _>() {
         Kind::Object(r)
     } else if let Some(r) = v.as_handle::<{ tag::UNKNOWN }, _>() {
@@ -72,13 +73,87 @@ fn number(v: Value) -> f64 {
     }
 }
 
-/// The operator on two known values.
-pub fn math(math: Math, a: Value, b: Value) -> Value {
-    if let (Math::Add, Kind::Text(_), _) | (Math::Add, _, Kind::Text(_)) = (math, kind(a), kind(b))
-    {
-        panic!(
-            "ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator on texts is not built: a text record of the heap"
-        );
+/// ECMAScript §6.1.6.1.20 Number::toString ( x, radix ) for radix 10: Rust writes the shortest digits that read back as
+/// the number, as the section asks, and the form follows from where the point is.
+pub fn number_text(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".to_owned();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
+    }
+    if v == 0.0 {
+        return "0".to_owned();
+    }
+    let text = format!("{:e}", v.abs());
+    let (digits, exponent) = text.split_once('e').expect("Rust writes an exponent");
+    let digits = digits.replace('.', "");
+    let (k, n) = (
+        digits.len() as i32,
+        exponent.parse::<i32>().expect("an exponent") + 1,
+    );
+    let sign = if v < 0.0 { "-" } else { "" };
+    if k <= n && n <= 21 {
+        format!("{sign}{digits}{}", "0".repeat((n - k) as usize))
+    } else if 0 < n && n <= 21 {
+        format!("{sign}{}.{}", &digits[..n as usize], &digits[n as usize..])
+    } else if -6 < n && n <= 0 {
+        format!("{sign}0.{}{digits}", "0".repeat(-n as usize))
+    } else {
+        let e = n - 1;
+        let (first, rest) = digits.split_at(1);
+        let point = if rest.is_empty() { "" } else { "." };
+        format!(
+            "{sign}{first}{point}{rest}e{}{}",
+            if e < 0 { '-' } else { '+' },
+            e.abs()
+        )
+    }
+}
+
+fn int_text(mem: &mut Mem, v: i32) -> Value {
+    let mut units = [0; 11];
+    let mut at = units.len();
+    let mut left = v.unsigned_abs();
+    while left != 0 || at == units.len() {
+        at -= 1;
+        units[at] = u16::from(b'0') + (left % 10) as u16;
+        left /= 10;
+    }
+    if v < 0 {
+        at -= 1;
+        units[at] = u16::from(b'-');
+    }
+    text::short(mem, &units[at..])
+}
+
+/// ECMAScript §7.1.17 ToString ( argument ).
+fn to_text(mem: &mut Mem, v: Value) -> Value {
+    let name = |name: Name| Value::name(name.0);
+    match kind(v) {
+        Kind::Text(v) => v,
+        Kind::Undefined => name(Name::UNDEFINED),
+        Kind::Null => name(Name::NULL),
+        Kind::Boolean(v) => name(if v { Name::TRUE } else { Name::FALSE }),
+        Kind::Number(number) => match v.as_int() {
+            Some(int) => int_text(mem, int),
+            None => {
+                let units: Vec<u16> = number_text(number).encode_utf16().collect();
+                text::short(mem, &units)
+            }
+        },
+        Kind::Object(_) => {
+            panic!("ECMAScript §7.1.1 ToPrimitive is not built: a step machine that calls the page")
+        }
+        Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
+    }
+}
+
+/// The operator on two known values: ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator ( lVal, opText, rVal ).
+pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value {
+    if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
+        let (a, b) = (to_text(mem, a), to_text(mem, b));
+        return text::join(store, mem, a, b);
     }
     let (a, b) = (number(a), number(b));
     let (x, y) = (int32(a), int32(b));
@@ -115,52 +190,98 @@ pub fn truthy(v: Value) -> bool {
         Kind::Undefined | Kind::Null => false,
         Kind::Boolean(v) => v,
         Kind::Number(v) => v != 0.0 && !v.is_nan(),
-        Kind::Text(name) => name != Name::EMPTY,
+        // No text made at run time is empty.
+        Kind::Text(v) => v != Value::name(Name::EMPTY.0),
         Kind::Object(_) => true,
         Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
     }
 }
 
+/// Whether two texts are long and may be equal, so that a machine compares them.
+pub fn are_long_texts(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) -> bool {
+    if !text::is_text(a) || !text::is_text(b) || a == b {
+        return false;
+    }
+    let (x, y) = (text::len(store, mem, a), text::len(store, mem, b));
+    let order = !matches!(
+        compare,
+        Compare::Equal | Compare::NotEqual | Compare::StrictEqual | Compare::StrictNotEqual
+    );
+    (order || x == y) && x.min(y) as usize > PIECE
+}
+
+/// How two texts stand to each other. A step asks it of short ones; of long ones the solver does, for an example.
+fn text_order(store: &Store, mem: &Mem, a: Value, b: Value) -> Ordering {
+    let (x, y) = (
+        text::len(store, mem, a) as usize,
+        text::len(store, mem, b) as usize,
+    );
+    if x.max(y) > PIECE {
+        return text::whole(store, mem, a)
+            .units()
+            .cmp(text::whole(store, mem, b).units());
+    }
+    let (mut left, mut right) = ([0; PIECE], [0; PIECE]);
+    text::read(store, mem, a, 0, &mut left[..x]);
+    text::read(store, mem, b, 0, &mut right[..y]);
+    left[..x].cmp(&right[..y])
+}
+
 /// ECMAScript §7.2.15 IsStrictlyEqual ( x, y ).
 #[inline]
-pub fn strictly_equal(a: Value, b: Value) -> bool {
+pub fn strictly_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
+    if a.tag() == tag::TEXT || b.tag() == tag::TEXT {
+        return texts_equal(store, mem, a, b);
+    }
     match (a.as_number(), b.as_number()) {
         (Some(a), Some(b)) => a == b,
         _ => a == b,
     }
 }
 
+#[inline(never)]
+fn texts_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
+    if let Some(same) = text::same_rows(store, mem, a, b) {
+        return same;
+    }
+    text::is_text(a)
+        && text::is_text(b)
+        && text::len(store, mem, a) == text::len(store, mem, b)
+        && text_order(store, mem, a, b) == Ordering::Equal
+}
+
 /// ECMAScript §7.2.14 IsLooselyEqual ( x, y ).
-fn loosely_equal(a: Value, b: Value) -> bool {
+fn loosely_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
     match (kind(a), kind(b)) {
         (Kind::Undefined | Kind::Null, Kind::Undefined | Kind::Null) => true,
         (Kind::Undefined | Kind::Null, _) | (_, Kind::Undefined | Kind::Null) => false,
         (Kind::Number(_), Kind::Number(_))
         | (Kind::Text(_), Kind::Text(_))
         | (Kind::Boolean(_), Kind::Boolean(_))
-        | (Kind::Object(_), Kind::Object(_)) => strictly_equal(a, b),
+        | (Kind::Object(_), Kind::Object(_)) => strictly_equal(store, mem, a, b),
         _ => number(a) == number(b),
     }
 }
 
 /// ECMAScript §7.2.13 IsLessThan ( x, y, LeftFirst ), as the order it asks for; none where a side is NaN.
-fn order(a: Value, b: Value) -> Option<Ordering> {
-    if let (Kind::Text(_), Kind::Text(_)) = (kind(a), kind(b)) {
-        panic!("ECMAScript §7.2.13 IsLessThan of two texts is not built: compare their code units");
+fn order(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<Ordering> {
+    if text::is_text(a) && text::is_text(b) {
+        return Some(text_order(store, mem, a, b));
     }
     number(a).partial_cmp(&number(b))
 }
 
-pub fn compare(compare: Compare, a: Value, b: Value) -> bool {
+pub fn compare(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) -> bool {
+    let order = || order(store, mem, a, b);
     match compare {
-        Compare::Less => order(a, b) == Some(Ordering::Less),
-        Compare::Greater => order(a, b) == Some(Ordering::Greater),
-        Compare::LessEqual => matches!(order(a, b), Some(Ordering::Less | Ordering::Equal)),
-        Compare::GreaterEqual => matches!(order(a, b), Some(Ordering::Greater | Ordering::Equal)),
-        Compare::StrictEqual => strictly_equal(a, b),
-        Compare::StrictNotEqual => !strictly_equal(a, b),
-        Compare::Equal => loosely_equal(a, b),
-        Compare::NotEqual => !loosely_equal(a, b),
+        Compare::Less => order() == Some(Ordering::Less),
+        Compare::Greater => order() == Some(Ordering::Greater),
+        Compare::LessEqual => matches!(order(), Some(Ordering::Less | Ordering::Equal)),
+        Compare::GreaterEqual => matches!(order(), Some(Ordering::Greater | Ordering::Equal)),
+        Compare::StrictEqual => strictly_equal(store, mem, a, b),
+        Compare::StrictNotEqual => !strictly_equal(store, mem, a, b),
+        Compare::Equal => loosely_equal(store, mem, a, b),
+        Compare::NotEqual => !loosely_equal(store, mem, a, b),
     }
 }
 

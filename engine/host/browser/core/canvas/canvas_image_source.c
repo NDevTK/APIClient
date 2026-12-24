@@ -1,4 +1,5 @@
 /* A CanvasImageSource's pixels — see canvas_image_source.h. */
+#include <stdlib.h>
 #include <string.h>
 
 #include <lexbor/html/html.h>
@@ -27,15 +28,15 @@ bool canvas_image_source_is(JSContext *ctx, JSValueConst v)
     return cis_tag(v, LXB_TAG_IMG) || cis_tag(v, LXB_TAG_CANVAS) || cis_tag(v, LXB_TAG_VIDEO);
 }
 
-static void cis_decoder_destroy(JSContext *ctx, void *p)
+static void cis_hint_destroy(JSContext *ctx, void *p)
 {
     (void)ctx;
-    image_decoder_free(p);
+    free(p);
 }
 
 void canvas_image_work_visit(JSContext *ctx, CanvasImageWork *w, JSStepVisit *v)
 {
-    v->cache(ctx, (void **)&w->decoder, cis_decoder_destroy);
+    v->cache(ctx, (void **)&w->image, cis_hint_destroy);
     v->cache(ctx, (void **)&w->flush, canvas_flush_destroy);
 }
 
@@ -75,7 +76,7 @@ static CanvasImageUsability cis_image(JSContext *ctx, JSValueConst source, Canva
     if (state == HTML_IMAGE_BROKEN) return CANVAS_IMAGE_BROKEN;
     img = html_image_bitmap(ctx, el);
     if (JS_IsUndefined(img)) return CANVAS_IMAGE_BAD;
-    if (!bitmap_image_decode_step(ctx, img, &work->decoder)) {
+    if (!bitmap_image_decode_step(ctx, img, &work->image)) {
         JS_FreeValue(ctx, img);
         return CANVAS_IMAGE_NOT_YET;
     }

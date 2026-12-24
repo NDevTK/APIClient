@@ -23,6 +23,7 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-heap",
+ "renderer-regexp",
 ]
 
 [[package]]
@@ -45,6 +46,14 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-unicode",
+]
+
+[[package]]
+name = "renderer-string-domain"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-regexp",
 ]
 
 [[package]]

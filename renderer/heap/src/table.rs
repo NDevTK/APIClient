@@ -1,46 +1,84 @@
-//! The persistent table from block numbers to units: a radix tree of nodes of 64 entries, each node a unit and each entry
-//! the number of a unit below it, 0 where nothing is. Two worlds share every node neither has written below since they
-//! parted. A node or a block may be written when it and every node above it has one holder.
+//! The persistent table from block numbers to units: a radix tree of nodes of 16 entries, each node a unit of 64 bytes
+//! and each entry the number of a unit below it, 0 where nothing is. Two worlds share every node neither has written
+//! below since they parted. A node or a block may be written when it and every node above it has one holder.
 
-use crate::arena::{Arena, RECORDS, UNIT, Units, ZERO};
-use std::ptr;
-use std::sync::atomic::Ordering;
+use crate::arena::{Arena, GRAIN, RECORDS, Units, WHOLE, WRITTEN, ZERO};
+use crate::packed;
+use std::sync::atomic::Ordering::Relaxed;
 
-pub const BITS: u32 = 6;
+pub const BITS: u32 = 4;
 pub const ENTRIES: usize = 1 << BITS;
-const _: () = assert!(ENTRIES * size_of::<u32>() == UNIT, "a node fills its unit");
+/// The size class of a node.
+const NODE: usize = ENTRIES * size_of::<u32>() / GRAIN;
 
 #[derive(Default)]
 pub struct Table {
     /// The top node, or 0 for a table that holds nothing.
     pub top: u32,
-    /// Levels of nodes, at most 8: a table of `height` levels names 64 to the power `height` blocks.
+    /// Levels of nodes, at most 11: a table of `height` levels names 16 to the power `height` blocks.
     pub height: u32,
+}
+
+/// The place of an entry: its node, which one world alone holds, and its index there.
+#[derive(Clone, Copy)]
+pub struct Entry {
+    pub node: u32,
+    pub index: usize,
 }
 
 fn index(block: u64, level: u32) -> usize {
     (block >> (BITS * level)) as usize % ENTRIES
 }
 
-/// Copies `unit`, which another world also holds, for the caller alone, and lets go of the shared one. `level` is the
-/// level of a node, or `None` for a block.
+/// The entry `index` of `node`. A word holds two.
+#[inline(always)]
+pub fn entry(arena: &Arena, node: u32, index: usize) -> u32 {
+    (arena.words(node)[index / 2].load(Relaxed) >> (index % 2 * 32)) as u32
+}
+
+pub fn set_entry(arena: &Arena, at: Entry, unit: u32) {
+    debug_assert!(arena.alone(at.node), "a shared node is written");
+    let word = &arena.words(at.node)[at.index / 2];
+    let shift = at.index % 2 * 32;
+    word.store(
+        word.load(Relaxed) & !(0xFFFF_FFFF << shift) | u64::from(unit) << shift,
+        Relaxed,
+    );
+}
+
+/// The entries of `node` that name something, each with its index.
+pub fn below(arena: &Arena, node: u32) -> impl Iterator<Item = (usize, u32)> {
+    let words = arena.words(node);
+    (0..ENTRIES).filter_map(move |i| {
+        let unit = (words[i / 2].load(Relaxed) >> (i % 2 * 32)) as u32;
+        (unit != ZERO).then_some((i, unit))
+    })
+}
+
+/// Copies the node `unit` of level `level`, which another world also holds, for the caller alone.
 #[cold]
-fn part(arena: &Arena, units: &mut Units, unit: u32, level: Option<u32>) -> u32 {
-    let own = units.take(arena);
-    // SAFETY: both are whole units; the shared one is not written while it has more than one holder, and `own` is new.
-    unsafe { ptr::copy_nonoverlapping(arena.unit(unit), arena.unit(own), UNIT) };
-    let state = arena.state(unit).load(Ordering::Relaxed);
-    arena
-        .state(own)
-        .store(state & !crate::arena::WRITTEN, Ordering::Relaxed);
-    if level.is_some() {
-        for &below in node(arena, own) {
-            if below != ZERO {
-                arena.hold(below);
-            }
+fn part_node(arena: &Arena, units: &mut Units, unit: u32, level: u32) -> u32 {
+    let own = units.take(arena, NODE, RECORDS);
+    arena.copy(unit, own);
+    for (_, below) in below(arena, own) {
+        arena.hold(below);
+    }
+    release(arena, units, unit, Some(level));
+    own
+}
+
+/// The block `unit` as a whole one of the caller's alone, in place of the shared or packed one.
+#[cold]
+fn part_block(arena: &Arena, units: &mut Units, unit: u32) -> u32 {
+    let own = units.take(arena, WHOLE, arena.state(unit) & !WRITTEN);
+    if arena.class(unit) == WHOLE {
+        arena.copy(unit, own);
+    } else {
+        for (into, word) in arena.words(own).iter().zip(packed::unpack(arena, unit)) {
+            into.store(word, Relaxed);
         }
     }
-    release(arena, units, unit, level);
+    release(arena, units, unit, None);
     own
 }
 
@@ -50,19 +88,26 @@ pub fn release(arena: &Arena, units: &mut Units, unit: u32, level: Option<u32>) 
         return;
     }
     if let Some(level) = level {
-        // The recursion is as deep as the table is high, at most eight.
-        for &below in node(arena, unit) {
-            if below != ZERO {
-                release(arena, units, below, level.checked_sub(1));
-            }
+        // The recursion is as deep as the table is high, at most eleven.
+        for (_, below) in below(arena, unit) {
+            release(arena, units, below, level.checked_sub(1));
         }
     }
     units.give(arena, unit);
 }
 
-pub fn node(arena: &Arena, unit: u32) -> &[u32; ENTRIES] {
-    // SAFETY: a node is a unit of 64 numbers, aligned to 256; it is written only by a sole holder with no such reference.
-    unsafe { &*arena.unit(unit).cast() }
+/// A node with no entry.
+fn new_node(arena: &Arena, units: &mut Units) -> u32 {
+    let unit = units.take(arena, NODE, RECORDS);
+    arena.clear(unit);
+    unit
+}
+
+/// A block of zeros.
+pub fn new_block(arena: &Arena, units: &mut Units, state: u32) -> u32 {
+    let unit = units.take(arena, WHOLE, state);
+    arena.clear(unit);
+    unit
 }
 
 impl Table {
@@ -80,48 +125,95 @@ impl Table {
             if at == ZERO {
                 return ZERO;
             }
-            at = node(arena, at)[index(block, level)];
+            at = entry(arena, at, index(block, level));
         }
         at
     }
 
-    /// The entry of `block`, with every node above it the caller's alone. It stays writable until the table is next
+    /// The entry of `block`, with every node above it the caller's alone. It may be written until the table is next
     /// shared, swept or released.
-    pub fn entry(&mut self, arena: &Arena, units: &mut Units, block: u64) -> *mut u32 {
+    pub fn entry(&mut self, arena: &Arena, units: &mut Units, block: u64) -> Entry {
         while !self.covers(block) {
             if self.top != ZERO {
-                let top = empty(arena, units);
-                // SAFETY: `top` is a new node nobody else names.
-                unsafe { *arena.unit(top).cast::<u32>() = self.top };
-                self.top = top;
+                let node = new_node(arena, units);
+                set_entry(arena, Entry { node, index: 0 }, self.top);
+                self.top = node;
             }
             self.height += 1;
         }
-        let mut entry: *mut u32 = &raw mut self.top;
-        for level in (0..self.height).rev() {
-            // SAFETY: `entry` is the top or an entry of a node this loop made the caller's alone.
-            unsafe {
-                if *entry == ZERO {
-                    *entry = empty(arena, units);
-                } else if !arena.alone(*entry) {
-                    *entry = part(arena, units, *entry, Some(level));
-                }
-                entry = arena.unit(*entry).cast::<u32>().add(index(block, level));
+        let own = |units: &mut Units, unit, level| match unit {
+            ZERO => new_node(arena, units),
+            unit if arena.alone(unit) => unit,
+            unit => part_node(arena, units, unit, level),
+        };
+        self.top = own(units, self.top, self.height - 1);
+        let mut at = Entry {
+            node: self.top,
+            index: index(block, self.height - 1),
+        };
+        for level in (0..self.height - 1).rev() {
+            let unit = entry(arena, at.node, at.index);
+            let node = own(units, unit, level);
+            if node != unit {
+                set_entry(arena, at, node);
             }
+            at = Entry {
+                node,
+                index: index(block, level),
+            };
         }
-        entry
+        at
     }
 
-    /// The unit of `block` as the caller's alone, copied if it was shared. An absent block stays absent.
-    pub fn own(&mut self, arena: &Arena, units: &mut Units, block: u64) -> u32 {
-        let entry = self.entry(arena, units, block);
-        // SAFETY: `entry` gave the only pointer to it, just now.
-        unsafe {
-            if *entry != ZERO && !arena.alone(*entry) {
-                *entry = part(arena, units, *entry, None);
-            }
-            *entry
+    /// The unit of `block` as a whole one of the caller's alone, and whether it was made so now. An absent block stays
+    /// absent.
+    pub fn own(&mut self, arena: &Arena, units: &mut Units, block: u64) -> (u32, bool) {
+        let at = self.entry(arena, units, block);
+        let unit = entry(arena, at.node, at.index);
+        if unit == ZERO || arena.alone(unit) && arena.class(unit) == WHOLE {
+            return (unit, false);
         }
+        let own = part_block(arena, units, unit);
+        set_entry(arena, at, own);
+        (own, true)
+    }
+
+    /// Packs `block` if this world alone holds it, and it is whole and smaller packed.
+    pub fn pack(&mut self, arena: &Arena, units: &mut Units, block: u64) {
+        let Some(at) = self.mine(arena, block) else {
+            return;
+        };
+        let unit = entry(arena, at.node, at.index);
+        if unit == ZERO || !arena.alone(unit) || arena.class(unit) != WHOLE {
+            return;
+        }
+        let packed = packed::pack(
+            arena,
+            units,
+            &packed::unpack(arena, unit),
+            arena.state(unit),
+        );
+        if let Some(packed) = packed {
+            set_entry(arena, at, packed);
+            release(arena, units, unit, None);
+        }
+    }
+
+    /// The entry of `block`, if there are nodes down to it and all are this world's alone. It makes and parts none: an
+    /// empty node that a fork shares would be one the next trace can neither take out nor leave.
+    fn mine(&self, arena: &Arena, block: u64) -> Option<Entry> {
+        let mut node = self.covers(block).then_some(self.top)?;
+        for level in (0..self.height).rev() {
+            if node == ZERO || !arena.alone(node) {
+                return None;
+            }
+            let index = index(block, level);
+            if level == 0 {
+                return Some(Entry { node, index });
+            }
+            node = entry(arena, node, index);
+        }
+        None
     }
 
     /// Another holder of the same table.
@@ -141,13 +233,4 @@ impl Table {
         }
         *self = Table::default();
     }
-}
-
-/// A node with no entry, or a block of zeros.
-pub fn empty(arena: &Arena, units: &mut Units) -> u32 {
-    let unit = units.take(arena);
-    debug_assert_eq!(arena.state(unit).load(Ordering::Relaxed), RECORDS);
-    // SAFETY: a unit just taken has no other holder.
-    unsafe { ptr::write_bytes(arena.unit(unit), 0, UNIT) };
-    unit
 }

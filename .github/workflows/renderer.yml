@@ -1,4 +1,5 @@
-# The checks of renderer/ (its README.md) on Linux and Windows: tests, clippy, fmt and the recursion census.
+# The checks of renderer/ (its README.md) on Linux and Windows: tests, clippy, fmt, the recursion census,
+# and the heap crate under Miri, which finds undefined behaviour and data races.
 # Started by hand, like the others:
 #   gh api repos/<owner>/<repo>/actions/workflows/renderer.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
 # The verdict is the jobs' own; no file is written.
@@ -52,3 +53,30 @@ jobs:
       - name: No recursion a page can grow
         if: runner.os == 'Linux'
         run: node ../engine/recgate.mjs --renderer
+
+  # No change of the heap crate goes in without this one: its `unsafe` is judged here.
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      RUSTUP_TOOLCHAIN: nightly
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      - name: Toolchain
+        run: rustup toolchain install nightly --profile minimal --component miri,rust-src
+      - name: Stacked borrows, five orders of threads
+        working-directory: renderer
+        run: cargo miri test --locked -p renderer-heap --lib --tests
+        env:
+          MIRIFLAGS: -Zmiri-many-seeds=0..5
+      - name: Tree borrows
+        working-directory: renderer
+        run: cargo miri test --locked -p renderer-heap --lib --tests
+        env:
+          MIRIFLAGS: -Zmiri-tree-borrows
