@@ -110,10 +110,11 @@ pub enum Next {
         example: Value,
     },
     /// Rests, so that the driver can have a text read: the cell that `INTO` names gets the number of its code, or a text that
-    /// says why it is wrong.
+    /// says why it is wrong. `given`: the text as the path has it.
     Read {
         text: Arc<Text>,
         entry: Entry,
+        given: Value,
     },
     /// Rests, so that the driver can make the program of this pattern of the store.
     Pattern(u32),

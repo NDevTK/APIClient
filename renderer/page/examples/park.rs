@@ -44,7 +44,7 @@ fn main() {
                 Rest::Script(Script::Pattern(id)) => {
                     renderer_js::pattern::make(&store, id, u32::MAX >> 1);
                 }
-                Rest::Script(Script::Read { text, entry }) => {
+                Rest::Script(Script::Read { text, entry, .. }) => {
                     if renderer_js::read(&store, &mut world, text, entry, u32::MAX >> 1).is_err() {
                         pages.abandon(&mut world);
                     }

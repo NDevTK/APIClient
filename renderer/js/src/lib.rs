@@ -112,7 +112,7 @@ pub fn finish_within(
                 }
             }
             interpret::Rest::Pattern(id) => pattern::make(interpreter.store, id, quantum),
-            interpret::Rest::Read { text, entry } => {
+            interpret::Rest::Read { text, entry, .. } => {
                 if let Err(gap) = read(interpreter.store, world, text, entry, quantum) {
                     return Some(interpret::Rest::Gap(gap));
                 }

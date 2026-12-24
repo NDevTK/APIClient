@@ -170,12 +170,24 @@ impl Texts {
             self.0.push(of);
             return;
         }
-        let spelled = decoded.into_iter().map(|(unit, from)| {
+        // The places where another text has units stay between those that stand beside them.
+        let mut at = 0;
+        let empty = of.iter().filter_map(|unit| {
+            at += u32::from(unit.is.is_some());
+            unit.is.is_none().then(|| (at, unit.clone()))
+        });
+        let mut empty = empty.collect::<Vec<_>>().into_iter().peekable();
+        let mut spelled = Vec::new();
+        for (unit, from) in decoded {
+            while let Some((_, unit)) = empty.next_if(|(at, _)| *at <= from.start) {
+                spelled.push(unit);
+            }
             let spells = &known[from.start as usize..from.end as usize];
             if let [one] = spells
                 && one.is == Some(unit)
             {
-                return (*one).clone();
+                spelled.push((*one).clone());
+                continue;
             }
             let mut of = joined(spells.iter().flat_map(|unit| stretches(&unit.from)));
             for stretch in &mut of {
@@ -186,12 +198,12 @@ impl Texts {
                 1 => Origin::One(of.remove(0)),
                 _ => Origin::Many(of.into()),
             };
-            Unit {
+            spelled.push(Unit {
                 is: Some(unit),
                 from,
-            }
-        });
-        let spelled = spelled.collect();
+            });
+        }
+        spelled.extend(empty.map(|(_, unit)| unit));
         self.0.push(spelled);
     }
 

@@ -223,6 +223,22 @@ fn read<U: Unit>(
     Ok(done.then(|| parser.take_tree()))
 }
 
+/// Whether the text is one of the language, in one go. The store keeps nothing of it but its names.
+pub fn is_program(store: &Store, text: Arc<Text>, entry: Entry) -> bool {
+    fn reads<U: Unit>(mut parser: Parser<U>, store: &Store) -> bool {
+        loop {
+            match parser.step(store, &mut Work::new(u32::MAX)) {
+                Ok(false) => {}
+                read => return read.is_ok(),
+            }
+        }
+    }
+    match &*text {
+        Text::Latin1(_) => reads(Parser::<u8>::new(text, entry), store),
+        Text::Units(_) => reads(Parser::<u16>::new(text, entry), store),
+    }
+}
+
 /// Makes the code of a script's top level without a rest and returns its number.
 pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
     let mut compiler = Compiler::text(Arc::new(Text::from(source)), Entry::Script);

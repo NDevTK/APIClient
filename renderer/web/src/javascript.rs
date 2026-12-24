@@ -22,14 +22,20 @@ const SCHEME: &str = "javascript:";
 
 /// Whether the address is one that runs, and then its task is queued.
 ///
-/// Residual: CSP §4.2.4 "should navigation request of type be blocked" comes with the policies of a document.
+/// Residual: a text with an escape that is none, as `%zz`, is not known to come from what the address was made of. The diff that decodes such
+/// a text with its origin ends that; until then no attack is sought where the page goes to an address with one. CSP §4.2.4 "should navigation request of type be blocked" comes with the policies of a document.
 pub fn queue(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) -> bool {
     let store = interpreter.store;
     let whole = text::whole(store, mem, address).to_string();
     let Some(source) = whole.strip_prefix(SCHEME) else {
         return false;
     };
-    let source = Value::name(store.intern(source_of(source)).0);
+    let (known, count) = (source_of(source), whole.encode_utf16().count() as u32);
+    let from = SCHEME.len() as u32;
+    let given = text::cut(store, mem, address, from, count - from);
+    let same =
+        text::decode(store, mem, given, false).filter(|v| text::whole(store, mem, *v) == known);
+    let source = same.unwrap_or_else(|| Value::name(store.intern(known).0));
     tasks::queue(interpreter, mem, web(store).javascript, [source]);
     true
 }

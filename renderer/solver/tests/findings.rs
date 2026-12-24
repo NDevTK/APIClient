@@ -6,6 +6,7 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
+use renderer_js::store::Store;
 use renderer_page::{Answer, Pages, Rest, Visit};
 use renderer_solver::{Came, Explorer, Finding, Sink, Step, Waits};
 
@@ -65,7 +66,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
                     .edit(path)
                     .answer(likely.expect("a text answers every question about it"));
             }
-            Rest::Script(Script::Read { text, entry }) => {
+            Rest::Script(Script::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
@@ -273,16 +274,10 @@ fn what_is_only_assumed_is_said() {
     );
 }
 
-/// The attack on a page at `https://a.test/p/x` that has a program run from an address, and what the attacker does for it.
-fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
-    let store = renderer_page::store();
-    let markup = format!("<!doctype html><body><script>{script}</script>");
-    let visit = [
-        ("location.href", "https://a.test/p/x?q#a"),
-        ("location.hash", "#a"),
-        ("location.search", "?q"),
-    ];
-    let mut explorer = Explorer::new(&store, &markup, &Visit::of(&visit));
+/// The explorer once it rests on a page with this script, of which no request is answered.
+fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) -> Explorer<'s> {
+    let markup = format!("<!doctype html><body><p id=p></p><script>{script}</script>");
+    let mut explorer = Explorer::new(store, &markup, &Visit::of(visit));
     for _ in 0..1000 {
         let waits = explorer.turn(1000);
         for ask in explorer.asks() {
@@ -292,6 +287,18 @@ fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
             break;
         }
     }
+    explorer
+}
+
+/// The attack on a page at `https://a.test/p/x` that has a program run from an address, and what the attacker does for it.
+fn check_address(script: &str, sink: Sink, opened: &str, served: &str) {
+    let store = renderer_page::store();
+    let visit = [
+        ("location.href", "https://a.test/p/x?q#a"),
+        ("location.hash", "#a"),
+        ("location.search", "?q"),
+    ];
+    let explorer = solved(&store, script, &visit);
     let mut steps = Vec::new();
     if !served.is_empty() {
         steps.push(Step::Serve {
@@ -362,6 +369,71 @@ fn an_address_runs_a_program_or_loads_one() {
         let script = format!("{text} {before} {load}");
         check_address(&script, Sink::Script, &format!("?q#{opened}"), served);
     }
+}
+
+/// A text that the page has compiled, wherever in it the attacker's stands.
+#[test]
+fn a_text_that_is_compiled_runs() {
+    let store = renderer_page::store();
+    let mut wrong = Vec::new();
+    for (script, sink, runs) in [
+        ("eval(text)", Sink::Eval, "alert(1)"),
+        (
+            "eval('var a = ' + text + ', b = 2')",
+            Sink::Eval,
+            "alert(1)",
+        ),
+        ("eval(\"f('\" + text + \"')\")", Sink::Eval, "'-alert(1)-'"),
+        ("(0, eval)('`' + text + '`')", Sink::Eval, "${alert(1)}"),
+        ("(0, eval)('var a = b' + text)", Sink::Eval, "a=alert(1),b"),
+        ("(0, eval)('// ' + text)", Sink::Eval, "\nalert(1)\n"),
+        (
+            "new Function('a', 'return a.' + text)({})",
+            Sink::Function,
+            "a=alert(1),b",
+        ),
+        (
+            "Function('return \"' + text + '\"')()",
+            Sink::Function,
+            "\"-alert(1)-\"",
+        ),
+        ("setTimeout(text)", Sink::Timer, "alert(1)"),
+        ("setTimeout('f(' + text + ')', 5)", Sink::Timer, "alert(1)"),
+        (
+            "p.setAttribute('onclick', text); p.click()",
+            Sink::Handler,
+            "alert(1)",
+        ),
+        (
+            "p.setAttribute('onclick', 'f(\"' + text + '\")'); p.click()",
+            Sink::Handler,
+            "\"-alert(1)-\"",
+        ),
+        (
+            "location = 'javascript:f(' + text + ')'",
+            Sink::Location,
+            "alert(2)",
+        ),
+        (
+            "var s = document.createElement('script'); s.text = 'var x = ' + text; p.append(s)",
+            Sink::ScriptText,
+            "alert(1)",
+        ),
+    ] {
+        let script = format!("function f() {{}} var text = name; {script}");
+        let explorer = solved(&store, &script, VISIT);
+        let found = explorer.findings.iter();
+        let found: Vec<_> = found.map(|of| (of.sink, of.set.clone())).collect();
+        let set = vec![("window.name".to_owned(), runs.to_owned())];
+        let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
+        let mut unsought = explorer.unsought();
+        // What the page clicks itself nobody clicked.
+        unsought.retain(|what| sink != Sink::Handler || !what.ends_with(": click"));
+        if (&found, &unsought, &gaps) != (&vec![(sink, set)], &Vec::new(), &Vec::new()) {
+            wrong.push(format!("{script}: {found:?} {unsought:?} {gaps:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A page whose text cannot leave its path is not attacked, and one that nobody could attack says so.

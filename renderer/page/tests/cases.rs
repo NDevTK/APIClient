@@ -136,7 +136,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
             Rest::Script(interpret::Rest::Pattern(id)) => {
                 renderer_js::pattern::make(&store, id, u32::MAX >> 1)
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             Rest::Ask(asked) => {

@@ -34,7 +34,7 @@ fn goes_on(store: &Store, world: &mut World, rest: Rest) {
         Rest::Script(interpret::Rest::Missing(code)) => {
             renderer_js::make(store, code, u32::MAX).expect("built")
         }
-        Rest::Script(interpret::Rest::Read { text, entry }) => {
+        Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
             renderer_js::read(store, world, text, entry, u32::MAX).expect("built")
         }
         Rest::Script(interpret::Rest::Pattern(id)) => {

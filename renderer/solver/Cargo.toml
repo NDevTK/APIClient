@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 renderer-base = { workspace = true }
+renderer-compile = { workspace = true }
 renderer-content = { workspace = true }
 renderer-heap = { workspace = true }
 renderer-html = { workspace = true }
@@ -18,7 +19,6 @@ url = { workspace = true }
 
 [dev-dependencies]
 renderer-dom = { workspace = true }
-renderer-compile = { workspace = true }
 
 [lints]
 workspace = true

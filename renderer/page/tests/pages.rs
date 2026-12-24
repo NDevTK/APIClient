@@ -34,7 +34,7 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, 1000).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
             Rest::Ask(asked) => pages.answer(&mut world, asked.id, Answer::Failed),
@@ -131,7 +131,7 @@ fn a_member_that_parses_says_where_its_text_goes() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, 1000).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, 1000).expect("built")
             }
             Rest::Write { sink, parser, text } => {
@@ -219,7 +219,7 @@ fn a_request_says_what_of_its_address_is_unknown() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             rest => panic!("{rest:?}"),
@@ -270,7 +270,7 @@ fn a_navigation_says_what_of_its_address_is_unknown() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             rest => panic!("{rest:?}"),
@@ -326,7 +326,7 @@ fn an_address_says_what_it_takes_of_an_unknown_base() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             rest => panic!("{rest:?}"),
@@ -354,7 +354,7 @@ fn an_unknown_that_has_no_example_is_named_where_a_text_is_taken() {
     Parser::feed(&mut world.mem, parser, markup);
     let rest = loop {
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             rest => break rest,

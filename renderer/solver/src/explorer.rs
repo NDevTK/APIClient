@@ -625,7 +625,7 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Pattern(id)) => {
                     renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
                 }
-                Rest::Script(Script::Read { text, entry }) => {
+                Rest::Script(Script::Read { text, entry, .. }) => {
                     let quantum = u32::MAX >> 1;
                     let world = &mut self.world;
                     if renderer_js::read(self.store, world, text, entry, quantum).is_err() {
@@ -829,7 +829,8 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Pattern(id)) => {
                     renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
                 }
-                Rest::Script(Script::Read { text, entry }) => {
+                Rest::Script(Script::Read { text, entry, given }) => {
+                    self.compiles(&here, &entry, &text, given);
                     let quantum = u32::MAX >> 1;
                     let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
                     if let Err(what) = read {

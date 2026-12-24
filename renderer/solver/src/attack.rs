@@ -6,14 +6,16 @@
 
 use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
-use crate::fact::{self, Fact, Learned, Step, steps};
+use crate::fact::{Fact, Learned, Step, steps};
+use crate::program;
 use crate::step::{self, ATTACKER};
 use crate::trail::Trail;
+use crate::units;
 use crate::way::{Source, Unforced, Way};
 use renderer_base::{Text, decode};
+use renderer_content::source::Entry;
 use renderer_heap::{Ref, Value};
 use renderer_html::Parser;
-use renderer_js::object::tag;
 use renderer_js::origin::Bound;
 use renderer_js::store::Name;
 use renderer_js::unknown::{self, Holds};
@@ -62,6 +64,8 @@ struct Use {
     /// The path that came there, and what makes the text.
     way: Way,
     steps: Vec<Step>,
+    /// The unit where the first of the attacker's stands.
+    at: u32,
 }
 
 /// Where a text becomes a program.
@@ -80,6 +84,16 @@ pub enum Sink {
     Form,
     /// The address that a script is loaded from.
     Script,
+    /// The text that a script element holds.
+    ScriptText,
+    /// What is given to `eval`.
+    Eval,
+    /// The parameters and the body of `Function` and its like.
+    Function,
+    /// The text that a timer runs.
+    Timer,
+    /// An attribute that listens.
+    Handler,
 }
 
 impl Sink {
@@ -94,6 +108,11 @@ impl Sink {
             Sink::Link => "a.href",
             Sink::Form => "form.action",
             Sink::Script => "script.src",
+            Sink::ScriptText => "script.text",
+            Sink::Eval => "eval",
+            Sink::Function => "Function",
+            Sink::Timer => "setTimeout",
+            Sink::Handler => "an attribute that listens",
         }
     }
 }
@@ -113,12 +132,15 @@ enum Stands {
     Markup(renderer_html::Place),
     /// In an address, behind this.
     Address(String),
+    /// In a program, where these fit.
+    Program(Vec<usize>),
 }
 
-/// What is to stand in a text so that a program runs, and at which unit of it, if that matters.
-struct Shot {
-    payload: Text,
-    at: Option<u32>,
+/// How a sink uses its text.
+enum Takes<'a> {
+    Markup(Ref<Parser>),
+    Address,
+    Program(&'a Entry),
 }
 
 /// What an address holds that brings a program, the likeliest first: one that runs itself where the page goes there, and one of the
@@ -126,19 +148,14 @@ struct Shot {
 ///
 /// Residual: an address that leads the page to another site with no program is said as no more than the request that it is. The diff that
 /// states an open redirect seeks the attacker's address at a navigation too.
-fn addresses(sink: Sink, before: &str, program: &str) -> Vec<Shot> {
-    let at = Some(before.encode_utf16().count() as u32);
-    let shot = |text: String| Shot {
-        payload: Text::from(&text[..]),
-        at,
-    };
+fn addresses(sink: Sink, before: &str, program: &str) -> Vec<String> {
     // URL §4.4: what stands before an address and is no more than U+0020 is dropped.
     let begins = before.trim_matches(|c| c <= ' ');
     if sink != Sink::Script {
         // The second passes a filter that looks for the scheme as it is written: the parser drops what is no letter in it.
         let schemes = ["javascript:", "\u{1}jAva\tscript:"];
         let schemes = schemes.iter().filter(|_| begins.is_empty());
-        return schemes.map(|of| shot(format!("{of}{program}//"))).collect();
+        return schemes.map(|of| format!("{of}{program}//")).collect();
     }
     let behind = match begins {
         "" => vec!["https://", "//"],
@@ -154,7 +171,7 @@ fn addresses(sink: Sink, before: &str, program: &str) -> Vec<Shot> {
         },
     };
     let address = behind.into_iter().map(|of| format!("{of}{ATTACKER}/"));
-    address.map(shot).collect()
+    address.collect()
 }
 
 /// Which use of a text it is. One that differs in any of this is another, and may be found beside it.
@@ -244,7 +261,7 @@ impl Explorer<'_> {
         let sinks = SINKS.into_iter();
         let mut sinks = sinks.filter(|(name, _)| self.store.name(name) == sink);
         let (_, sink) = sinks.next().expect("a member that parses markup");
-        self.reach(here, sink, text, Some(parser));
+        self.reach(here, sink, text, &Takes::Markup(parser));
     }
 
     /// The page goes to the address `text` by the member.
@@ -255,16 +272,42 @@ impl Explorer<'_> {
             () if named("action") => Sink::Form,
             () => Sink::Location,
         };
-        self.reach(here, sink, text, None);
+        self.reach(here, sink, text, &Takes::Address);
     }
 
     /// The page asks for a script at the address `text`.
     pub(crate) fn loads(&mut self, here: &Here, text: Value) {
-        self.reach(here, Sink::Script, text, None);
+        self.reach(here, Sink::Script, text, &Takes::Address);
+    }
+
+    /// The page makes a program of the text `given`.
+    pub(crate) fn compiles(&mut self, here: &Here, entry: &Entry, text: &Text, given: Value) {
+        if !text::has_parts(self.store, &self.world.mem, given) {
+            return;
+        }
+        let sink = match entry {
+            Entry::Script | Entry::Module => Sink::ScriptText,
+            Entry::Valued => Sink::Location,
+            // A timer calls it from no code.
+            Entry::Eval(_) if self.calls().is_empty() => Sink::Timer,
+            Entry::Eval(_) => Sink::Eval,
+            Entry::Function { .. } => {
+                let mut head = text
+                    .units()
+                    .skip(1)
+                    .take_while(|unit| *unit != u16::from(b'('));
+                let head = String::from_utf16_lossy(&head.by_ref().collect::<Vec<_>>());
+                match head.ends_with(" anonymous") {
+                    true => Sink::Function,
+                    false => Sink::Handler,
+                }
+            }
+        };
+        self.reach(here, sink, given, &Takes::Program(entry));
     }
 
     /// A text comes to where one may bring a program. An attack on it is sought by itself; the page goes on as it would.
-    fn reach(&mut self, here: &Here, sink: Sink, text: Value, parser: Option<Ref<Parser>>) {
+    fn reach(&mut self, here: &Here, sink: Sink, text: Value, takes: &Takes<'_>) {
         // Where another text is not the visit's, no attack is a finding.
         //
         // Residual: what such a path would run is not said. The diff that states what a sink's attack rested on seeks it too.
@@ -288,25 +331,36 @@ impl Explorer<'_> {
             within.filter_map(|name| way.source(name)).chain([*of])
         });
         let read: Vec<(Name, u64)> = read.map(|of| (of.name, of.asked)).collect();
-        // The first unit that is an attacker's.
-        let length = text::len(self.store, &self.world.mem, text);
-        let runs = text::runs(self.store, &self.world.mem, text, 0, length);
-        let first = runs.iter().find(|run| {
-            let of = Value::handle::<{ tag::UNKNOWN }, _>(run.of);
-            let of = unknown::example(&self.world.mem, of);
-            let of = of.map(|of| fact::steps(self.store, &self.world.mem, of).0);
-            let of = of.unwrap_or_default();
-            set.iter().any(|source| of.contains(&Step::Of(source.name)))
-        });
-        let Some(at) = first.map(|run| run.at) else {
+        // The first units that are an attacker's.
+        let held = |name| way.source(name).map(|of| of.held.clone());
+        let mut first = None;
+        let mut end = 0;
+        for part in units::of_steps(&steps, &held) {
+            let at = end;
+            end += part.text.map_or(0, |text| text.len() as u32);
+            if part
+                .from
+                .iter()
+                .any(|of| set.iter().any(|source| source.name == of.source))
+            {
+                first = Some([at, end]);
+                break;
+            }
+        }
+        let Some([at, end]) = first else {
             return;
         };
-        let (place, calls) = match parser {
-            Some(parser) => {
-                let (place, calls) = self.stands(parser, text, at);
+        let (place, calls) = match takes {
+            Takes::Markup(parser) => {
+                let (place, calls) = self.stands(*parser, text, at);
                 (Stands::Markup(place), calls)
             }
-            None => {
+            Takes::Program(entry) => {
+                let whole = text::whole(self.store, &self.world.mem, text);
+                let places = program::places(self.store, &whole, entry, [at, end]);
+                (Stands::Program(places), self.calls())
+            }
+            Takes::Address => {
                 let units = text::units(self.store, &self.world.mem, text);
                 let before = String::from_utf16_lossy(&units[..at as usize]);
                 (Stands::Address(before), self.calls())
@@ -340,6 +394,7 @@ impl Explorer<'_> {
                 site,
                 way,
                 steps,
+                at,
             }),
             turn: 0,
             is_open: false,
@@ -388,28 +443,34 @@ impl Explorer<'_> {
             return;
         }
         let program = format!("alert({})", attack.number);
-        let shots = match &of.site.place {
-            Stands::Address(before) => addresses(of.sink, before, &program),
+        let exact = |texts: Vec<String>| {
+            let texts = texts.iter().map(|text| Text::from(&text[..]));
+            (texts.collect(), Place::At(of.at))
+        };
+        let (shots, place): (Vec<Text>, _) = match &of.site.place {
+            Stands::Address(before) => exact(addresses(of.sink, before, &program)),
+            Stands::Program(places) => exact(
+                places
+                    .iter()
+                    .map(|at| program::text(*at, &program))
+                    .collect(),
+            ),
             Stands::Markup(place) => {
                 let runs = of.sink == Sink::DocumentWrite;
-                let texts = breakouts(self.store, *place, &program, runs).into_iter();
-                texts.map(|payload| Shot { payload, at: None }).collect()
+                let anywhere = Place::First {
+                    from: 0,
+                    least: 0,
+                    most: u32::MAX,
+                };
+                (breakouts(self.store, *place, &program, runs), anywhere)
             }
         };
-        let Some(Shot { payload, at }) = shots.into_iter().nth(attack.turn) else {
+        let Some(payload) = shots.into_iter().nth(attack.turn) else {
             if attack.is_open {
                 self.sites.open.insert(of.site.clone(), of.sink);
             }
             return;
         };
-        let place = at.map_or(
-            Place::First {
-                from: 0,
-                least: 0,
-                most: u32::MAX,
-            },
-            Place::At,
-        );
         let fact = Fact {
             test: Test::Holds {
                 text: payload.clone(),

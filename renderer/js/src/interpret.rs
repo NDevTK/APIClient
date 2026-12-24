@@ -60,8 +60,12 @@ pub enum Rest {
         threw: bool,
     },
     /// The path evaluates a text: the driver has the store read it and gives the machine that rests its code's number, or why
-    /// it is wrong, with [`crate::read`].
-    Read { text: Arc<Text>, entry: Entry },
+    /// it is wrong, with [`crate::read`]. `given`: the text as the path has it.
+    Read {
+        text: Arc<Text>,
+        entry: Entry,
+        given: Value,
+    },
     /// The path needs the program of this pattern of the store: the driver makes it with [`crate::pattern::make`].
     Pattern(u32),
     /// The path needs what is asked for outside of it, and what every world shares then. It goes on once that may have come.
@@ -623,7 +627,9 @@ impl<'s> Interpreter<'s> {
                 Next::Source { source, example } => {
                     return Leave::Rest(Rest::Source { source, example });
                 }
-                Next::Read { text, entry } => return Leave::Rest(Rest::Read { text, entry }),
+                Next::Read { text, entry, given } => {
+                    return Leave::Rest(Rest::Read { text, entry, given });
+                }
                 Next::Pattern(id) => {
                     if self.store.pattern(id).made().is_none() {
                         return Leave::Rest(Rest::Pattern(id));
