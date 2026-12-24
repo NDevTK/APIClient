@@ -23,6 +23,6 @@ pub use mem::Mem;
 pub use record::{Field, Head, Kind, Record, Ref, Tail};
 pub use stack::{FRAME, Stack};
 pub use value::Value;
-pub use world::{Heap, Root, World};
+pub use world::{APART, Heap, Root, World};
 
 pub use collect::Tracer;

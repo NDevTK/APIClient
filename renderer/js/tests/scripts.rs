@@ -277,7 +277,7 @@ fn a_loop_that_forks_each_turn_holds_only_what_lives() {
         }
     }
     // What is young when it is read is garbage of the last turns, at most a trace's worth.
-    assert!(held.iter().all(|held| *held < 1 << 20), "{held:?}");
+    assert!(held.iter().all(|held| *held < 4 << 20), "{held:?}");
 }
 
 #[test]

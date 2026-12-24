@@ -2,122 +2,112 @@
 //! so blocks thin out as their records die, and a world's part of the stack is seldom a whole block. A packed block is
 //! read where it is and written only once it is a whole one again.
 
-use crate::arena::{Arena, BLOCK, CONTENT, GRAIN, RECORDS, Units, VALUES, WHOLE};
-use crate::mem::{Heads, PLACES};
-use crate::record::{Head, PLACE};
-use std::ptr;
+use crate::arena::{Arena, CONTENT, GRAIN, RECORDS, Units, VALUES, WHOLE, WORDS};
+use crate::record::Head;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-/// The classes a block is packed into: one that would need more stays whole.
-const MOST: usize = WHOLE - 1;
-
-/// The bytes at the place `offset` of a block, which are a whole record's if one begins there.
+/// The words of `unit` from the place `offset` of its block on, which are at least a whole record if one begins there;
+/// none if the place is not in use.
 #[inline]
-pub fn at(arena: &Arena, unit: u32, offset: usize) -> *const u8 {
-    let class = arena.class(unit);
-    let bytes = arena.unit(unit, class).cast_const();
-    if class == WHOLE {
-        // SAFETY: an offset is less than a block's places.
-        return unsafe { bytes.add(offset * PLACE) };
+pub fn at(arena: &Arena, unit: u32, offset: usize) -> &[AtomicU64] {
+    let words = arena.words(unit);
+    if words.len() == WORDS {
+        &words[offset..]
+    } else {
+        in_packed(words, offset)
     }
-    in_packed(bytes, offset)
 }
 
-/// `at` in the packed block at `bytes`. A place not in use reads as the head of its map, which no record has.
+/// `at` in a packed block of these words: its map, then the places in use.
 #[inline]
-pub fn in_packed(bytes: *const u8, offset: usize) -> *const u8 {
-    // SAFETY: a packed block begins with its map, and has as many places behind it as the map has bits.
-    unsafe {
-        let map = *bytes.cast::<u32>();
+pub fn in_packed(words: &[AtomicU64], offset: usize) -> &[AtomicU64] {
+    let map = words[0].load(Relaxed) as u32;
+    if map >> offset & 1 == 0 {
+        return &[];
+    }
+    let before = (map & ((1 << offset) - 1)).count_ones() as usize;
+    &words[1 + before..]
+}
+
+/// The word at the place `offset` of `unit`'s block, zero if the place is not in use.
+#[inline]
+pub fn word(arena: &Arena, unit: u32, offset: usize) -> u64 {
+    at(arena, unit, offset)
+        .first()
+        .map_or(0, |word| word.load(Relaxed))
+}
+
+/// The whole block that `unit` holds, with dead heads where records are gone.
+pub fn unpack(arena: &Arena, unit: u32) -> [u64; WORDS] {
+    let words = arena.words(unit);
+    let mut whole = [0; WORDS];
+    if words.len() == WORDS {
+        for (into, word) in whole.iter_mut().zip(words) {
+            *into = word.load(Relaxed);
+        }
+        return whole;
+    }
+    let map = words[0].load(Relaxed) as u32;
+    let records = arena.state(unit) & CONTENT == RECORDS;
+    let mut from = words[1..].iter();
+    let mut gap = 0;
+    for offset in 0..WORDS {
         if map >> offset & 1 == 0 {
-            return NOTHING.0.as_ptr().cast();
+            gap += 1;
+            continue;
         }
-        let before = (map & ((1 << offset) - 1)).count_ones() as usize;
-        bytes.add(PLACE + before * PLACE)
+        if gap != 0 && records {
+            whole[offset - gap] = Head::dead(gap).word();
+        }
+        gap = 0;
+        whole[offset] = from
+            .next()
+            .expect("as many places as the map has bits")
+            .load(Relaxed);
     }
+    whole
 }
 
-/// A place of zeros. What is read there is one place long: a record's head of kind 0, or a hole.
-#[repr(align(8))]
-struct Nothing([u64; 1]);
-const NOTHING: &Nothing = &Nothing([0]);
-
-/// Writes the whole block `unit` holds to `into`, with dead heads where records are gone.
-pub fn unpack(arena: &Arena, unit: u32, into: *mut u8) {
-    let class = arena.class(unit);
-    let bytes = arena.unit(unit, class).cast_const();
-    // SAFETY: `into` is a whole block the caller holds alone, and `unit` is a block somebody holds.
-    unsafe {
-        if class == WHOLE {
-            return ptr::copy_nonoverlapping(bytes, into, BLOCK);
+/// The heads in the words of a whole block of records: each record's first place, kind and size.
+pub fn heads(whole: &[u64; WORDS]) -> impl Iterator<Item = (usize, u8, usize)> {
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        let head = Head::of(*whole.get(at)?);
+        if head.places == 0 {
+            return None;
         }
-        ptr::write_bytes(into, 0, BLOCK);
-        let map = *bytes.cast::<u32>();
-        let mut from = bytes.add(PLACE);
-        let mut offset = 0;
-        while offset < PLACES as u32 && map >> offset != 0 {
-            let gap = (map >> offset).trailing_zeros();
-            if gap != 0 && arena.state(unit) & CONTENT == RECORDS {
-                *into.add(offset as usize * PLACE).cast::<Head>() = Head {
-                    kind: 0,
-                    places: gap as u8,
-                };
-            }
-            offset += gap;
-            let row = (!(map >> offset))
-                .trailing_zeros()
-                .min(PLACES as u32 - offset);
-            ptr::copy_nonoverlapping(
-                from,
-                into.add(offset as usize * PLACE),
-                row as usize * PLACE,
-            );
-            from = from.add(row as usize * PLACE);
-            offset += row;
-        }
-    }
+        let found = (at, head.kind, head.places as usize);
+        at += head.places as usize;
+        assert!(at <= WORDS, "a record's size reaches past its block");
+        Some(found)
+    })
 }
 
-/// The places in use of a whole block at `bytes`.
-fn map(bytes: *const u8, content: u32) -> u32 {
-    if content == VALUES {
-        // SAFETY: a block is 32 numbers.
-        let cells = unsafe { &*bytes.cast::<[u64; PLACES as usize]>() };
-        return cells
-            .iter()
-            .enumerate()
-            .fold(0, |map, (i, cell)| map | u32::from(*cell != 0) << i);
-    }
-    // SAFETY: a whole block of records.
-    let heads = unsafe { Heads::new(bytes) };
-    heads
-        .filter(|head| head.1 != 0)
-        .fold(0, |map, (offset, _, places)| {
-            map | (((1u64 << places) - 1) as u32) << offset
-        })
-}
-
-/// A new unit with the block at `bytes` in packed form, or none if it is no smaller.
-pub fn pack(arena: &Arena, units: &mut Units, bytes: *const u8, state: u32) -> Option<u32> {
-    let content = state & CONTENT;
-    if content != RECORDS && content != VALUES {
-        return None;
-    }
-    let map = map(bytes, content);
-    let class = (PLACE + map.count_ones() as usize * PLACE).div_ceil(GRAIN);
-    if class > MOST {
+/// A new unit with the whole block `whole` in packed form, or none if it is no smaller.
+pub fn pack(arena: &Arena, units: &mut Units, whole: &[u64; WORDS], state: u32) -> Option<u32> {
+    let map = match state & CONTENT {
+        VALUES => (0..WORDS).fold(0, |map, i| map | u32::from(whole[i] != 0) << i),
+        RECORDS => {
+            let live = heads(whole).filter(|head| head.1 != 0);
+            live.fold(0, |map, (offset, _, places)| {
+                map | (((1u64 << places) - 1) as u32) << offset
+            })
+        }
+        _ => return None,
+    };
+    let class = (8 + map.count_ones() as usize * 8).div_ceil(GRAIN);
+    if class >= WHOLE {
         return None;
     }
     let unit = units.take(arena, class, state);
-    // SAFETY: a new unit with room for the map and every place in use.
-    unsafe {
-        let into = arena.unit(unit, class);
-        ptr::write_bytes(into, 0, class * GRAIN);
-        *into.cast::<u32>() = map;
-        let mut into = into.add(PLACE);
-        for offset in (0..PLACES as usize).filter(|offset| map >> offset & 1 != 0) {
-            ptr::copy_nonoverlapping(bytes.add(offset * PLACE), into, PLACE);
-            into = into.add(PLACE);
-        }
+    let places = (0..WORDS)
+        .filter(|offset| map >> offset & 1 != 0)
+        .map(|offset| whole[offset]);
+    let words = std::iter::once(u64::from(map))
+        .chain(places)
+        .chain(std::iter::repeat(0));
+    for (into, word) in arena.words(unit).iter().zip(words) {
+        into.store(word, Relaxed);
     }
     Some(unit)
 }

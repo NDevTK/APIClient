@@ -62,7 +62,7 @@ impl List {
     #[inline(always)]
     pub fn set(self, mem: &mut Mem, index: u32, value: Value) {
         assert!(index < self.len, "a write past a list's end");
-        *mem.cell_mut(self.place, index) = value;
+        mem.set_cell(self.place, index, value);
     }
 
     /// The list with `value` at its end, which the caller stores where it read the list.
@@ -73,7 +73,7 @@ impl List {
         if list.len == list.room {
             list = list.moved(mem);
         }
-        *mem.cell_mut(list.place, list.len) = value;
+        mem.set_cell(list.place, list.len, value);
         list.len += 1;
         list
     }
@@ -106,7 +106,7 @@ impl List {
         for i in 0..self.len {
             let value = mem.cell(self.place + u64::from(i));
             if value != Value::HOLE {
-                *mem.cell_mut(list.place, i) = value;
+                mem.set_cell(list.place, i, value);
             }
         }
         list

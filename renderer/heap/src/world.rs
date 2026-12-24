@@ -42,6 +42,12 @@ impl Heap {
     pub fn held(&self) -> usize {
         self.arena.used()
     }
+
+    /// Gives memory nobody uses back to the system. Without it the heap keeps what it once took for what it needs next:
+    /// the scheduler asks for it after it dropped or parked many worlds at once.
+    pub fn trim(&self) {
+        self.arena.trim();
+    }
 }
 
 /// A fork: both sides point at it, so it says by its count whether the other side still stands.
@@ -120,6 +126,20 @@ impl Drop for Root {
         self.stack.release(&self.heap.arena, &mut units);
         units.give_all(&self.heap.arena);
     }
+}
+
+/// Whether the two sides of a fork hand out places far apart, as they do in a dev build: a handle of one side then names
+/// nothing on the other, and a use of it there ends the run. A park says which its places were made with, since a build
+/// of the other kind would give the replayed records other places.
+pub const APART: bool = cfg!(debug_assertions);
+
+/// The first place that the new side of a fork at the place `next` hands out. It follows from the path like any other.
+fn apart(next: u64) -> u64 {
+    if !APART {
+        return next;
+    }
+    let far = next.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 44;
+    (next / PLACES + 1 + far) * PLACES
 }
 
 /// Blocks a world holds alone before all of them are traced for the first time.
@@ -226,7 +246,8 @@ impl World {
             .collect()
     }
 
-    /// Another world that stands where this one does. Neither sees what the other does from here on.
+    /// Another world that stands where this one does. Neither sees what the other does from here on, and a handle made on
+    /// one side means nothing on the other.
     pub fn fork(&mut self) -> Root {
         self.fork_holding(&|_| Vec::new())
     }
@@ -274,7 +295,7 @@ impl World {
             records: self.mem.table.share(arena),
             stack: self.stack.table.share(arena),
             rest: Rest {
-                next: self.mem.next,
+                next: apart(self.mem.next),
                 stood,
                 anchor: self.anchor,
                 parted: Some(parted),

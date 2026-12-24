@@ -3,7 +3,7 @@
 
 use renderer_heap::{Heap, Kind, List, Ref, Root, Value, World, record};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 record! {
     struct Node = 1 {
@@ -25,6 +25,11 @@ record! {
 const NODE: u64 = 1;
 const WIDE: u64 = 2;
 const GLOBALS: usize = 24;
+
+/// Miri runs few steps, over smaller chunks and caches (`cfg!(miri)` in the crate): it asks whether each is sound.
+const fn sized(all: usize, under_miri: usize) -> usize {
+    if cfg!(miri) { under_miri } else { all }
+}
 
 #[derive(Clone, Default, PartialEq, Debug)]
 struct Plain {
@@ -322,17 +327,19 @@ fn run(seed: u64, steps: usize, most: usize) {
 
 #[test]
 fn random_worlds_equal_a_model_that_copies_everything() {
-    for seed in 0..60 {
-        run(seed, 3000, 1 + seed as usize % 12);
+    for seed in 0..sized(60, 3) {
+        run(seed as u64, sized(3000, 120), 1 + seed % 12);
     }
 }
+
+const DEPTH: i32 = sized(5000, 40) as i32;
 
 #[test]
 fn a_deep_stack_returns_to_what_every_frame_held() {
     let heap = heap();
     let mut world = World::new(&heap);
     let World { mem, stack, .. } = &mut world;
-    for depth in 0..5000 {
+    for depth in 0..DEPTH {
         stack.push(
             mem,
             10,
@@ -346,7 +353,7 @@ fn a_deep_stack_returns_to_what_every_frame_held() {
     }
     let mut other = Some(world.fork());
     loop {
-        for depth in (0..5000).rev() {
+        for depth in (0..DEPTH).rev() {
             assert_eq!(world.stack.frame()[5], Value::int(depth));
             assert_eq!(world.stack.frame()[3], Value::int(-depth));
             world.stack.pop(&world.mem);
@@ -383,6 +390,72 @@ fn a_reclaimed_record_is_not_read() {
     let (dead, _) = world.mem.make::<Node>(0);
     world.collect();
     world.mem.get(dead);
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "names a record of kind 0")]
+fn a_handle_of_a_sister_world_is_not_read() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    world.mem.make::<Node>(0);
+    let sister = world.fork();
+    let (r, _) = world.mem.make::<Node>(0);
+    world.switch(sister);
+    world.mem.make::<Node>(0);
+    world.mem.get(r);
+}
+
+/// Threads take worlds that share blocks from one list, run each a while, fork it and put both sides back, so every world
+/// is run by many threads in turn while its sisters run on others.
+#[test]
+fn threads_run_worlds_that_share_blocks() {
+    let heap = heap();
+    let empty = heap.held();
+    let mut first = World::new(&heap);
+    let mut random = Random(1);
+    let mut model = begin(&mut first);
+    for _ in 0..sized(500, 25) {
+        step(&mut first, &mut model, &mut random);
+    }
+    let list = Mutex::new(vec![(first.fork(), model.clone()), (first.fork(), model)]);
+    drop(first);
+    std::thread::scope(|scope| {
+        for seed in 0..sized(4, 3) {
+            let (heap, list) = (&heap, &list);
+            scope.spawn(move || {
+                let mut random = Random(seed as u64 + 2);
+                let mut world = World::new(heap);
+                for _ in 0..sized(300, 4) {
+                    let Some((root, mut model)) = list.lock().expect("no thread failed").pop()
+                    else {
+                        std::thread::yield_now();
+                        continue;
+                    };
+                    world.switch(root);
+                    check(&mut world, &mut model);
+                    for _ in 0..random.below(sized(100, 12)) {
+                        step(&mut world, &mut model, &mut random);
+                    }
+                    if random.below(3) == 0 {
+                        world.collect_all();
+                    }
+                    let mut back = vec![(world.fork(), model.clone())];
+                    if random.below(4) != 0 {
+                        back.push((world.switch(World::new(heap).fork()), model));
+                    }
+                    let mut list = list.lock().expect("no thread failed");
+                    list.append(&mut back);
+                    let place = random.below(list.len());
+                    list.rotate_left(place);
+                    list.truncate(8);
+                }
+            });
+        }
+    });
+    drop(list);
+    assert_eq!(heap.held(), empty, "units left after every world is gone");
+    heap.trim();
 }
 
 #[test]

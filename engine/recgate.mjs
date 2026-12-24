@@ -149,9 +149,8 @@ async function renderer() {
     functions += own.length;
     for (const comp of cycles(edges)) {
       const names = execFileSync('c++filt', comp, { encoding: 'utf8' }).trim().split('\n').map((n) => n.replace(/\[[0-9a-f]+\]/g, ''));
-      if (!names.some((n) => n.includes('renderer_'))) continue;
-      /* The standard library's sort reaches itself to a depth of the length's logarithm. */
-      if (names.every((n) => /^core::slice::sort::/.test(n))) continue;
+      /* A library's own cycle over a closure of ours has our name in its type alone; if the closure is in it, by itself. */
+      if (!names.some((n) => /^<?renderer_/.test(n))) continue;
       const known = fixed.find((f) => names.includes(f.name));
       if (known) known.met = true; else bad.add(names.join(' -> '));
     }

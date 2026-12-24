@@ -1,15 +1,12 @@
 //! What the units of a heap are spent on, counted over worlds that share them: a measurement, not a part of the engine.
 
-use crate::arena::{BLOCK, CONTENT, RECORDS, ZERO, cost};
-use crate::mem::Heads;
+use crate::arena::{CONTENT, RECORDS, ZERO, cost};
 use crate::packed;
-use crate::record::{PLACE, Record};
-use crate::table::{Table, node};
+use crate::record::{PLACE, Record, words_as};
+use crate::table::{Table, below};
 use crate::world::{Heap, Root, World};
 use std::collections::HashSet;
-
-#[repr(align(8))]
-struct Whole([u8; BLOCK]);
+use std::sync::atomic::AtomicU64;
 
 /// Bytes, each unit counted once.
 #[derive(Default, Debug, Clone, Copy)]
@@ -56,31 +53,18 @@ impl Census {
             }
             if level > 0 {
                 self.nodes += cost(heap.arena.class(unit));
-                left.extend(
-                    node(&heap.arena, unit)
-                        .iter()
-                        .map(|below| (*below, level - 1)),
-                );
+                left.extend(below(&heap.arena, unit).map(|(_, unit)| (unit, level - 1)));
                 continue;
             }
             self.blocks += cost(heap.arena.class(unit));
-            let mut whole = Whole([0; BLOCK]);
-            packed::unpack(&heap.arena, unit, whole.0.as_mut_ptr());
+            let whole = packed::unpack(&heap.arena, unit);
             if heap.arena.state(unit) & CONTENT != RECORDS {
-                self.runs += whole
-                    .0
-                    .chunks(PLACE)
-                    .filter(|cell| cell.iter().any(|b| *b != 0))
-                    .count()
-                    * PLACE;
+                self.runs += whole.iter().filter(|word| **word != 0).count() * PLACE;
                 continue;
             }
-            let at = whole.0.as_mut_ptr();
-            // SAFETY: a whole block of records.
-            for (offset, kind, places) in unsafe { Heads::new(at) }.filter(|head| head.1 != 0) {
-                // SAFETY: the walk has checked that the record ends inside the block.
-                let of = |at: *mut u8| lives(unsafe { &*T::cast(at.add(offset * PLACE), places) });
-                let live = kind != T::KIND || of(at);
+            let words = whole.map(AtomicU64::new);
+            for (offset, kind, places) in packed::heads(&whole).filter(|head| head.1 != 0) {
+                let live = kind != T::KIND || lives(words_as::<T>(&words[offset..offset + places]));
                 *(if live { &mut self.live } else { &mut self.dead }) += places * PLACE;
             }
         }

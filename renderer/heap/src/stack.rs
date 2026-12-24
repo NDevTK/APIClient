@@ -3,16 +3,17 @@
 //! in one row of cells, the window, and writes it to the table when the world forks, is switched out or calls past the
 //! window's end: the window is bounded, so that costs the same however deep the stack is.
 
-use crate::arena::{BLOCK, VALUES, WHOLE, ZERO};
+use crate::arena::{VALUES, ZERO};
 use crate::mem::{Mem, PLACES};
 use crate::packed;
-use crate::table::{Table, new_block};
+use crate::table::{Table, entry, new_block, release, set_entry};
 use crate::value::Value;
+use std::sync::atomic::Ordering::Relaxed;
 
 /// Cells a frame can have.
 pub const FRAME: usize = 256;
 /// Cells of the window a frame can begin in.
-const WINDOW: usize = 2048;
+const WINDOW: usize = if cfg!(miri) { 128 } else { 2048 };
 /// The cell of a frame that says how many cells below it the caller's frame begins, 0 for the first frame.
 const LINK: usize = 0;
 
@@ -166,9 +167,11 @@ impl Stack {
         for (i, cell) in self.cells[..self.top].iter_mut().enumerate() {
             let depth = base + i as u64;
             let unit = self.table.find(&mem.heap.arena, depth / PLACES);
-            let at = packed::at(&mem.heap.arena, unit, (depth % PLACES) as usize);
-            // SAFETY: any eight bytes of a block are a value.
-            *cell = unsafe { *at.cast::<Value>() };
+            *cell = Value::of(packed::word(
+                &mem.heap.arena,
+                unit,
+                (depth % PLACES) as usize,
+            ));
         }
     }
 
@@ -180,26 +183,26 @@ impl Stack {
             let offset = (depth % PLACES) as usize;
             let count = (PLACES as usize - offset).min(end - at);
             let into = self.own(mem, depth / PLACES);
-            // SAFETY: `count` cells from `offset` on stay inside the block, which `own` made this world's alone.
-            let into =
-                unsafe { std::slice::from_raw_parts_mut(into.cast::<Value>().add(offset), count) };
-            into.copy_from_slice(&self.cells[at..at + count]);
+            let cells = &self.cells[at..at + count];
+            for (into, cell) in mem.heap.arena.words(into)[offset..].iter().zip(cells) {
+                into.store(cell.word(), Relaxed);
+            }
             at += count;
         }
         self.high = self.high.max(self.low + end as u64);
     }
 
-    /// The bytes of `block`, whole and this world's alone.
-    fn own(&mut self, mem: &mut Mem, block: u64) -> *mut u8 {
+    /// The unit of `block`, whole and this world's alone.
+    fn own(&mut self, mem: &mut Mem, block: u64) -> u32 {
         let arena = &mem.heap.arena;
         let (mut unit, _) = self.table.own(arena, &mut mem.units, block);
         if unit == ZERO {
             unit = new_block(arena, &mut mem.units, VALUES);
-            // SAFETY: the entry is this world's alone and nothing touched the table since.
-            unsafe { *self.table.entry(arena, &mut mem.units, block) = unit };
+            let at = self.table.entry(arena, &mut mem.units, block);
+            set_entry(arena, at, unit);
         }
         self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
-        arena.unit(unit, WHOLE)
+        unit
     }
 
     /// Writes the window to the table, which then holds the whole stack and nothing above it.
@@ -209,21 +212,18 @@ impl Stack {
         let top = self.low + self.top as u64;
         let arena = &mem.heap.arena;
         for block in top.div_ceil(PLACES)..self.high.div_ceil(PLACES) {
-            let entry = self.table.entry(arena, &mut mem.units, block);
-            // SAFETY: the entry is this world's alone.
-            let unit = unsafe { std::mem::take(&mut *entry) };
+            let at = self.table.entry(arena, &mut mem.units, block);
+            let unit = entry(arena, at.node, at.index);
             if unit != ZERO {
-                crate::table::release(arena, &mut mem.units, unit, None);
+                set_entry(arena, at, ZERO);
+                release(arena, &mut mem.units, unit, None);
             }
         }
         if !top.is_multiple_of(PLACES) {
-            let block = self.own(mem, top / PLACES);
-            // SAFETY: the bytes from the top to the block's end.
-            unsafe {
-                block
-                    .add((top % PLACES) as usize * 8)
-                    .write_bytes(0, BLOCK - (top % PLACES) as usize * 8)
-            };
+            let last = self.own(mem, top / PLACES);
+            for word in &mem.heap.arena.words(last)[(top % PLACES) as usize..] {
+                word.store(0, Relaxed);
+            }
         }
         self.high = top;
         Stood {
