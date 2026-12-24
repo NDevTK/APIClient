@@ -7285,6 +7285,7 @@ static long park_rebuild(JSContext *ctx, const char *p, ColdResumed *c)
             DCHECK(m.restores || last_flow->resume_stub,
                    "a replaying member's parked counters reached a flow that is not its unwritten stub");
             if (!m.restores) last_flow->pc = pc;
+            last_flow->journal.foreign = !c->same_build;
             c->counters++;
         } else if (kind == 'u') {
             /* The scalars of the flow written immediately before (park_rec_scalars): read, bounded, written again.

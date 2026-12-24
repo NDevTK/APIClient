@@ -16474,7 +16474,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                        "a flow rests with an arrival held and a suspension that cannot be cloned — the resting "
                        "arm is reached with no frame, no parked continuation and no compile in flight");
                 if ((di >= 0 && flow_decline_held(ctx, f, di)) || (ready && flow_reply_held(f))) {
-                    DCHECKF(!flow_in_prefix(f),
+                    DCHECKF(!flow_in_prefix(f) || f->journal.foreign,
                             "a replay at path work %lld below its parked coordinate %lld rests with nothing to run "
                             "but an arrival its record takes later — its recording ran on from here, so a step "
                             "before this one ran or was answered otherwise", (long long)f->pc.path_work,

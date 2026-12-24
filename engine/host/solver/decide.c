@@ -464,14 +464,7 @@ static void dec_leave_path(void) {
            "a flow diverged from its recorded path at a cursor inside its OWN head — the head holds only "
            "decisions this run took and appended, each of which it asked for itself, so a slot there cannot "
            "answer a different question than the branch consuming it");
-    /* A rebuilt member below its parked coordinate re-executes the path it recorded (flow.c's flow_resume_meet
-       asserts the series it reaches), so it leaves that path only on an input answered otherwise than in the
-       recording. */
     DCHECK(flow_running() != NULL, "a flow's recorded path was left with no flow running");
-    if (engine_below_coordinate(flow_running()))
-        DFAIL("a rebuilt member left its recorded path below its parked coordinate — an input of its path was "
-              "answered otherwise than in the recording (engine_provide's residual names the inputs a path keeps "
-              "no record of). Build: that input answered from the recipe at the replay's park");
     /* Counted before anything moves and above the `g_c == 0` arm, which returns: a flow whose first branch
        disagreed abandons its whole vector. `dec_total() - g_c >= 1` by the assert above, so
        `replayLeftArms >= replayLeft` holds of the printed numbers. */
@@ -480,6 +473,7 @@ static void dec_leave_path(void) {
     flow_priced_truncate(g_c);   /* the slots above the cursor are no longer this flow's */
     flow_born_cut(g_c);
     dec_cut_at_cursor();
+    flow_resume_leave();
     solve_candidate_left(flow_running());
 }
 
@@ -1675,8 +1669,10 @@ int decide_arrival_held(const char *why, uint64_t what) { return decide_arrival_
 
 /* See decide.h. */
 void decide_leave_path(void) {
-    DCHECK(g_running && g_c < dec_total(), "a flow was taken off its recorded path with no recorded slot at its cursor");
-    dec_leave_path();
+    DCHECK(g_running && (g_c < dec_total() || engine_below_coordinate(flow_running())),
+           "a flow was taken off its recorded path with no recorded slot at its cursor and its parked coordinate reached");
+    if (g_c < dec_total()) dec_leave_path();
+    else flow_resume_leave();
 }
 
 /* See decide.h. */
