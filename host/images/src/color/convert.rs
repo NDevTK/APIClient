@@ -29,6 +29,7 @@ pub struct Conversion {
 /// A curve from a light to a byte, which is one of 256: found by where each of them begins.
 #[derive(Clone)]
 struct Encoder {
+    curve: Transfer,
     /// The least light of each byte from 1 on; the last is none's.
     from: [f32; 256],
     /// The byte of the least light of each part of 0 to 1.
@@ -38,13 +39,13 @@ struct Encoder {
 /// So many parts of 0 to 1 that few hold where more than one byte begins.
 const PARTS: usize = 4096;
 
+/// How near to where a byte begins a light is, for a curve that does not rise at every step there: the logarithm is of 24 bits of a
+/// number of 31.
+const UNSURE: f32 = 1.0 / 16384.0;
+
 impl Encoder {
     fn new(curve: &Transfer) -> Encoder {
-        let byte = |light: f32| {
-            let mut v = [light; LANE];
-            stated(curve, &mut v);
-            (v[0].clamp(0.0, 1.0) * 255.0 + 0.5) as usize
-        };
+        let byte = |light: f32| usize::from(encoded(curve, light));
         let from = std::array::from_fn(|b| {
             // Lights over 0 are in the order of their bits.
             let (mut low, mut high) = (0, f32::INFINITY.to_bits());
@@ -64,6 +65,7 @@ impl Encoder {
         });
         let at = |i: usize| from.partition_point(|f| *f <= i as f32 / PARTS as f32);
         Encoder {
+            curve: *curve,
             from,
             near: (0..=PARTS).map(|i| at(i).min(255) as u8).collect(),
         }
@@ -76,8 +78,22 @@ impl Encoder {
         while light >= self.from[usize::from(b)] && b < 255 {
             b += 1;
         }
+        let begins = if b == 0 {
+            0.0
+        } else {
+            self.from[usize::from(b) - 1]
+        };
+        if light < begins * (1.0 + UNSURE) || light >= self.from[usize::from(b)] * (1.0 - UNSURE) {
+            return encoded(&self.curve, light);
+        }
         b
     }
+}
+
+fn encoded(curve: &Transfer, light: f32) -> u8 {
+    let mut v = [light; LANE];
+    stated(curve, &mut v);
+    (v[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8
 }
 
 /// What a profile's samples are converted to: its linear colours from XYZ, and its curves from linear.
@@ -314,7 +330,7 @@ impl Step {
 fn hlg_scale(v: &mut [Lane; 4], before: f32, gamma: f32, after: f32) {
     each_color(v, |[x, y, z, _]| {
         let c = [x, y, z].map(|c| c * before);
-        let light = -0.028_316_55 * c[0] + 1.009_954_5 * c[1] + 0.021_023_82 * c[2];
+        let light = -0.028_316_55 * c[0] + 1.009_954_6 * c[1] + 0.021_023_82 * c[2];
         let scale = signed(power(light.abs(), gamma), light);
         c.map(|c| c * scale * after)
     });
@@ -380,24 +396,27 @@ fn stated(t: &Transfer, v: &mut Lane) {
 impl Grid {
     /// The colour at `v`, between the up to sixteen of the table around it.
     fn at(&self, v: [f32; 4]) -> [f32; 3] {
-        let mut corners = [(0, 1.0); 16];
-        let mut n = 1;
+        // In each dimension the two table steps around the colour, each with its weight.
+        let mut sides = [[(0, 0.0); 2]; 4];
         let mut stride = 1;
-        for (points, v) in self.points.iter().zip(v).rev() {
+        for (side, (points, v)) in sides.iter_mut().zip(self.points.iter().zip(v)).rev() {
             let points = usize::from(*points);
             let at = v.clamp(0.0, 1.0) * (points - 1) as f32;
             let (low, high) = around(at);
             let part = at - low as f32;
-            for i in 0..n {
-                let (index, weight) = corners[i];
-                corners[i] = (index + low * stride, weight * (1.0 - part));
-                corners[i + n] = (index + high * stride, weight * part);
-            }
-            n *= 2;
+            *side = [(low * stride, 1.0 - part), (high * stride, part)];
             stride *= points;
         }
+        let of = self.points.len();
         let mut out = [0.0; 3];
-        for (index, weight) in &corners[..n] {
+        for corner in 0..1_usize << of {
+            let (mut index, mut weight) = sides[0][corner & 1];
+            // From the last to the second: the products and the sums are rounded in skcms's order.
+            for dimension in (1..of).rev() {
+                let (more, by) = sides[dimension][corner >> dimension & 1];
+                index += more;
+                weight *= by;
+            }
             for (i, out) in out.iter_mut().enumerate() {
                 *out += weight * self.colors.at(3 * index + i);
             }
