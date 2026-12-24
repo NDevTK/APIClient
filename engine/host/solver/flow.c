@@ -2991,6 +2991,7 @@ void flow_resume_leave(void) {
         g_resume_left++;
         if (f->resume_moot) { f->resume_moot = 0; g_resume_moot--; }
     }
+    f->journal.left = true;
     /* What the recording was answered past here answers nothing this path asks. */
     f->trail = reply_trail_cut(f->trail, f->park_slots);
     journal_cut(&f->journal, JOURNAL_REFUSAL, (uint64_t)f->park_slots);

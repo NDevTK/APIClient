@@ -35,10 +35,11 @@ typedef struct JournalEntry {
 
 typedef struct JournalRow JournalRow;
 /* `foreign`: another build's run recorded the path, or one on another baseline, so a replay finds an entry by what it
-   says and not by where the recording stood (engine.c's refusal_answer), and may leave the path (flow_resume_leave). */
+   says and not by where the recording stood (engine.c's refusal_answer), and may leave the path (flow_resume_leave).
+   `left`: the path, or one it was forked from, did, so it may be one another member stands on. */
 typedef struct Journal {
     JournalRow *newest[JOURNAL_KINDS];
-    bool foreign;
+    bool foreign, left;
 } Journal;
 
 void journal_push(Journal *j, JournalKind k, JournalEntry e);

@@ -1686,7 +1686,8 @@ BUCKETS_DEFINE(ParkTwinBuckets, ParkTwin, calloc)
    An invariant of the solver and not of the store: the document parses and resumes either way, and twins cost
    repeated work, never a wrong record. So it is a DFAIL, and its release arm keeps both records (dropping one on
    the strength of this comparison would shed the only copy of a flow the comparison could not tell apart) and
-   reports the site as a gap the session crossed. */
+   reports the site as a gap the session crossed. A path that left its recording (journal.h's `left`) goes on as the
+   member would whose path was refused there from the start, which may stand beside it: no error of either. */
 static void park_twins_check(void)
 {
     const Flow *f;
@@ -1716,6 +1717,7 @@ static void park_twins_check(void)
             const Flow *a = x->f, *b = y->f;
             char loc[17] = "-";
 
+            if (a->journal.left || b->journal.left) continue;
             if (x->hash != y->hash || park_recipe_cmp(&a, &b) != 0) continue;
             if (a->orphan_chain_n) park_orphan_hex(a->orphan_chain[a->orphan_chain_n - 1], loc);
             if (!(park_path_equal(a, b) && park_rows_equal(a, b))) continue;

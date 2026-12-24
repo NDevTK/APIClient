@@ -96,6 +96,7 @@ void journal_share(Journal *dst, const Journal *src)
 {
     for (int k = 0; k < JOURNAL_KINDS; k++) journal_share_kind(dst, src, k);
     dst->foreign = src->foreign;
+    dst->left = src->left;
 }
 
 void journal_cut(Journal *j, JournalKind k, uint64_t last)

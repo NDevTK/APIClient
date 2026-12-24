@@ -32,16 +32,26 @@ function draw(when) {
     blob: url.split('/').pop(), form, entry: navigation.currentEntry.key }));
 }
 draw('load'); setTimeout(draw, 300, 'later'); onclick = () => draw('press');`;
+// The parks in `store` as another module of the engine left them: its digest, which stands beside a park and, its first eight
+// bytes, in the park's own first record.
+function asAnotherBuilds(store) {
+  for (const f of readdirSync(store).filter((n) => statSync(join(store, n)).isFile())) {
+    const park = readFileSync(join(store, f), 'latin1'), writer = park.split('\n')[1], claim = BigInt('0x' + writer.slice(0, 16)).toString();
+    if (park.split(`,${claim},`).length !== 2) throw new Error('a park does not state its writer once');
+    writeFileSync(join(store, f), park.replace(writer, '0'.repeat(63) + '1').replace(`,${claim},`, ',0,'), 'latin1');
+  }
+}
 let frame = 0, session = 0;
 const page = () => `<!doctype html><title>page</title><style>body{margin:0;height:900px}iframe{position:fixed;left:0;top:400px;width:600px;height:300px;border:0}</style>
 <iframe src="http://localhost:${frame}/frame"></iframe><script>const NAME = 'page'; ${DRAWS}
 let n = 0; setInterval(() => fetch('/tick?n=' + ++n + '&id=' + crypto.randomUUID()), 500);
 const q = new URLSearchParams(location.search); for (const k of 'abcdef') if (q.get(k)) fetch('/api/' + k + '?v=' + q.get(k));</script>`;
 const FRAME = `<!doctype html><title>frame</title><style>body{margin:0;height:300px}</style><script>const NAME = 'frame'; ${DRAWS}</script>`;
-const drawn = [], ticks = [];
+const drawn = [], ticks = [], forced = [];
 const answer = (req, res) => {
   const u = new URL(req.url, 'http://x'), q = Object.fromEntries(u.searchParams);
   if (u.pathname === '/draw') drawn.push({ session, ...q });
+  if (u.pathname.startsWith('/api/')) forced.push(`${session}:${u.pathname}`);
   if (u.pathname === '/tick') ticks.push({ session, ...q });
   const html = { '/': page, '/frame': () => FRAME }[u.pathname];
   res.writeHead(200, { 'Content-Type': html ? 'text/html' : 'application/json', 'Cache-Control': 'no-store' });
@@ -61,7 +71,9 @@ const dir = mkdtempSync(join(tmpdir(), 'random-key-')), profile = join(dir, 'pro
 const click = (x, y) => [`move ${x} ${y}`, 'press', 'release'], PAGE = click(300, 200), INNER = click(300, 600), RELOAD = click(86, 54);
 async function run() {
   session++;
-  const script = join(dir, 'script');
+  const script = join(dir, 'script'), store = join(profile, 'Default', 'Park Documents');
+  // The third session meets what an update of the product meets.
+  if (session === 3) asAnotherBuilds(store);
   const acts = session === 1 ? [PAGE, INNER, RELOAD, PAGE, INNER] : [PAGE, INNER];
   writeFileSync(script, ['wait 9000', ...acts.flatMap((a) => [...a, 'wait 6000']), 'close', ''].join('\n'));
   const host = spawn(args.host, ['--engine', args.engine, '--net-process', net, '--user-data-dir', profile, '--scripted-window', script,
@@ -76,7 +88,6 @@ async function run() {
   const code = await new Promise((r) => host.on('close', (c, sig) => r(sig || c)));
   clearTimeout(stop);
   const ending = closed ? (Date.now() - closed) / 1000 : Infinity;
-  const store = join(profile, 'Default', 'Park Documents');
   const parks = readdirSync(store).filter((f) => statSync(join(store, f)).isFile()).map((f) => readFileSync(join(store, f), 'latin1'));
   return { code, out, ending, keys: parks.map((p) => [p.split('\n')[0], (/random-key 0 ([0-9a-f]{64})/.exec(p) ?? [])[1]]) };
 }
@@ -119,6 +130,8 @@ rows.push(['the solving instance has the key the page it re-executes drew under'
 rows.push(['a resumed solving instance keeps the key it was parked under', !!k1 && k1 === k2, `keys ${k1 === k2 ? 'the same' : 'differ'}`]);
 rows.push(['the pages of the later sessions do not have it', !!k1 && under(k1, 2) + under(k1, 3) === 0,
            `${under(k1, 2)} and ${under(k1, 3)} of their ${ids(2).size} and ${ids(3).size} ids`]);
+rows.push(['nothing a solving instance asked on a forced path reached the server', forced.length === 0, forced.join(' ') || 'none']);
+rows.push(['the third session resumed what another build parked', /"resumedBinaryDiffers":1/.test(runs[2].out), '']);
 const keys = [...new Set(runs.flatMap((r) => r.keys.map((k) => k[1])).filter(Boolean))];
 rows.push(['no line the host writes and no result holds a key', keys.length > 0 && keys.every((k) => runs.every((r) => !r.out.includes(k))), `${keys.length} keys`]);
 if (process.platform !== 'win32') rows.push(['no other user enters the profile', mode === 0o700, `mode ${mode.toString(8)}`]);
