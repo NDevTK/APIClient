@@ -1,0 +1,204 @@
+//! Display lists: what is drawn, in its order, each item with its place in the trees of transforms and of clips.
+
+use crate::clip::{Masked, Region};
+use crate::fill::fill;
+use crate::gradient::{Color, Gradient, Made};
+use crate::matrix::Matrix;
+use crate::path::{Area, Path, Rect, Rule};
+use crate::rect;
+use crate::rows::Sink;
+use crate::tile::{Ink, Painter, Tile, premultiplied};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+/// A place in a tree. A node names its parent, which stands before it.
+pub type Node = Option<u32>;
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct List {
+    pub transforms: Vec<Transform>,
+    pub clips: Vec<Clip>,
+    pub items: Vec<Item>,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Transform {
+    pub parent: Node,
+    pub matrix: Matrix,
+}
+
+/// Leaves of what is in it only what the shape holds as well.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Clip {
+    pub parent: Node,
+    /// That of the shape.
+    pub transform: Node,
+    pub shape: Shape,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Shape {
+    Rect(Rect),
+    Path(Path, Rule),
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Item {
+    pub transform: Node,
+    pub clip: Node,
+    pub shape: Shape,
+    pub paint: Paint,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Paint {
+    /// Red, green, blue and alpha, not multiplied.
+    Color([u8; 4]),
+    /// With an alpha for all of it.
+    Gradient(Box<Gradient>, f32),
+}
+
+/// The picture is drawn in squares of this size, so that every coordinate in one has the bits that Skia's numbers have.
+const SQUARE: i32 = 1 << 14;
+
+/// A list with the area that it is drawn on. Any number of threads may draw tiles of it. What a pixel becomes depends on the area
+/// of the picture, and not on that of a tile.
+pub struct Picture<'l> {
+    list: &'l List,
+    area: Area,
+    /// What each clip leaves of a square, by the square's origin.
+    regions: Mutex<Regions>,
+}
+
+type Regions = HashMap<([i32; 2], u32), Arc<Region>>;
+
+impl<'l> Picture<'l> {
+    pub fn new(list: &'l List, area: Area) -> Picture<'l> {
+        Picture {
+            list,
+            area,
+            regions: Mutex::default(),
+        }
+    }
+
+    pub fn draw(&self, tile: &mut Tile) {
+        if self.area.width() <= SQUARE && self.area.height() <= SQUARE {
+            return self.draw_square(self.area, [self.area.left, self.area.top], tile);
+        }
+        let seen = self.area.meet(tile.area);
+        let of = |v: i32| v.div_euclid(SQUARE);
+        if seen.is_empty() {
+            return;
+        }
+        for y in of(seen.top)..=of(seen.bottom - 1) {
+            for x in of(seen.left)..=of(seen.right - 1) {
+                let (left, top) = (x * SQUARE, y * SQUARE);
+                let square = Area {
+                    left,
+                    top,
+                    right: left + SQUARE,
+                    bottom: top + SQUARE,
+                };
+                self.draw_square(self.area.meet(square), [left, top], tile);
+            }
+        }
+    }
+
+    /// Draws a part of the picture with the origin of its coordinates here.
+    fn draw_square(&self, area: Area, origin: [i32; 2], tile: &mut Tile) {
+        let [x, y] = origin;
+        let seen = tile.area.shifted(-x, -y);
+        let shift = Matrix::shift(-x as f32, -y as f32);
+        for item in &self.list.items {
+            let region = self.region(item.clip, area.shifted(-x, -y), origin);
+            if region.area.meet(seen).is_empty() {
+                continue;
+            }
+            let matrix = shift.after(&self.matrix(item.transform));
+            let made;
+            let ink = match &item.paint {
+                Paint::Color(color) => Ink::Flat(premultiplied(*color)),
+                Paint::Gradient(gradient, alpha) => {
+                    made = gradient.made(&matrix);
+                    match &made {
+                        Made::Shades(shades) => Ink::Shades(shades, *alpha),
+                        Made::Flat(color) => Ink::Flat(premultiplied(bytes(*color, *alpha))),
+                        Made::Nothing => continue,
+                    }
+                }
+            };
+            let mut painter = Painter { tile, ink, origin };
+            match &region.mask {
+                None => draw_shape(&item.shape, &matrix, region.area, false, &mut painter),
+                Some(mask) => {
+                    let mut sink = Masked {
+                        mask,
+                        sink: &mut painter,
+                    };
+                    draw_shape(&item.shape, &matrix, region.area, true, &mut sink);
+                }
+            }
+        }
+    }
+
+    fn matrix(&self, mut node: Node) -> Matrix {
+        let mut chain = Vec::new();
+        while let Some(at) = node {
+            let of = &self.list.transforms[at as usize];
+            debug_assert!(of.parent.is_none_or(|parent| parent < at), "a parent first");
+            chain.push(&of.matrix);
+            node = of.parent;
+        }
+        let all = chain.iter().rev();
+        all.fold(Matrix::IDENTITY, |all, matrix| all.after(matrix))
+    }
+
+    /// What a clip and those above it leave of an area.
+    fn region(&self, node: Node, area: Area, origin: [i32; 2]) -> Arc<Region> {
+        let regions = || self.regions.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut chain = Vec::new();
+        let mut at = node;
+        let mut region = loop {
+            let Some(number) = at else {
+                break Arc::new(Region { area, mask: None });
+            };
+            if let Some(known) = regions().get(&(origin, number)) {
+                break known.clone();
+            }
+            chain.push(number);
+            at = self.list.clips[number as usize].parent;
+        };
+        let shift = Matrix::shift(-origin[0] as f32, -origin[1] as f32);
+        for number in chain.into_iter().rev() {
+            let clip = &self.list.clips[number as usize];
+            let mut cut = Region::clone(&region);
+            cut.cut(&clip.shape, &shift.after(&self.matrix(clip.transform)));
+            region = Arc::new(cut);
+            regions().insert((origin, number), region.clone());
+        }
+        region
+    }
+}
+
+/// A colour in bytes, with a part of its alpha.
+fn bytes([r, g, b, a]: Color, alpha: f32) -> [u8; 4] {
+    [r, g, b, a * alpha].map(|v| (v * 255.0 + 0.5) as u8)
+}
+
+fn draw_shape(shape: &Shape, matrix: &Matrix, area: Area, sums: bool, sink: &mut dyn Sink) {
+    match shape {
+        Shape::Rect(of) if matrix.keeps_rects() => {
+            rect::fill(matrix.map_rect(*of).meet(area.into()), sink);
+        }
+        Shape::Rect(of) => {
+            fill(
+                &Path::rect(*of).mapped(matrix),
+                Rule::NonZero,
+                area,
+                sums,
+                sink,
+            );
+        }
+        Shape::Path(path, rule) => fill(&path.mapped(matrix), *rule, area, sums, sink),
+    }
+}
