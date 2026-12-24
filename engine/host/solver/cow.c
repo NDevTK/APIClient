@@ -1771,6 +1771,9 @@ void cow_capture_body_mark(JSContext *ctx, JSValueConst body, JSBodyMark *mark) 
     COW_REFUSE_COMPILE_STINT("a body's entered mark");
     CowDelta *d = cow_state_ask(COW_STATE_BODY);
     if (!d) return;
+    /* A session of one timeline has no other to keep the mark from, and calls no body for it: an entry would hold the realm of a
+       document the timeline left. */
+    if (!engine_session_forks()) return;
     DCHECK(JS_VALUE_GET_TAG(body) == JS_TAG_FUNCTION_BYTECODE && mark != NULL && mark->entered < JS_BODY_RAN,
            "a body mark was captured with no bytecode owner, or at its highest value — the entry would hold "
            "nothing alive under the byte, or the mark was raised past JS_BODY_RAN without the hook");
