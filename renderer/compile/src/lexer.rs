@@ -741,11 +741,14 @@ impl<U: Unit> Lexer<U> {
                 None => return self.error(at, "Invalid Unicode escape sequence"),
             },
             Some('0') if digit(next, 10).is_none() => 0,
-            Some('0'..='9') if template => {
+            Some('0'..='7') if template => {
                 return self.error(
                     at,
-                    "Octal escape sequences are not allowed in template strings",
+                    "Octal escape sequences are not allowed in template strings.",
                 );
+            }
+            Some('8' | '9') if template => {
+                return self.error(at, "\\8 and \\9 are not allowed in template strings.");
             }
             // Annex B's LegacyOctalEscapeSequence: up to three digits, below 256.
             Some('0'..='7') => {

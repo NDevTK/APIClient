@@ -263,3 +263,58 @@ fn a_loop_that_forks_each_turn_holds_only_what_lives() {
     // What is young when it is read is garbage of the last turns, at most a trace's worth.
     assert!(held.iter().all(|held| *held < 1 << 20), "{held:?}");
 }
+
+#[test]
+fn a_jump_leaves_what_it_names() {
+    check(
+        r#"
+            function pick(v) {
+              let out = 0;
+              switch (v) {
+                case 1: out = out * 10 + 1;
+                case 2: out = out * 10 + 2; break;
+                default: out = out * 10 + 9;
+                case 3: { let k = 3; out = out * 10 + k; }
+              }
+              return out;
+            }
+            print(pick(1)); print(pick(2)); print(pick(3)); print(pick(4));
+            let seen = [];
+            outer: for (let i = 0; i < 4; i++) {
+              for (let j = 0; j < 4; j++) {
+                if (j === 2) continue outer;
+                if (i === 2) break outer;
+                seen[seen.length] = function () { return i * 10 + j; };
+              }
+            }
+            print(seen.length); print(seen[0]()); print(seen[3]());
+            block: { print("in"); if (seen) break block; print("never"); }
+            for (let i = 0; i < 3; i++) {
+              switch (i) { case 1: let f = function () { return i * 100; }; print(f()); continue; }
+              print(i);
+            }
+            switch (5) { case 6: print("no"); }
+            print(typeof late); { print(late()); function late() { return "late"; } } print(late());
+            let commas = (1, 2, 3); print(commas);
+            print((function twice(a, a) { return a; })(1, 2));
+            "#,
+        &[
+            "12",
+            "2",
+            "3",
+            "93",
+            "4",
+            "0",
+            "11",
+            "in",
+            "0",
+            "100",
+            "2",
+            "undefined",
+            "late",
+            "late",
+            "3",
+            "2",
+        ],
+    );
+}

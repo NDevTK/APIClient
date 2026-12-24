@@ -2,12 +2,16 @@
 //! goals. Every binding has a cell of the frame, unless a function inside its scope uses it: then it has one of an
 //! environment, which the scope's entry makes.
 
-use crate::lexer::SyntaxError;
-use crate::parser::{At, Declared, List, Logical, Node, Parser, Script, UNBOUND, Unary};
-use renderer_base::Text;
+use crate::lexer::{SyntaxError, Unit};
+use crate::parser::{Entry, Parser};
+use crate::tree::{
+    At, Declared, FunctionKind, List, Logical, Meaning, Node, PropertyKind, Tree, Unary,
+};
+use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Reg, Site, cell};
 use renderer_content::store::{Name, Store};
 use renderer_heap::{FRAME, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A place in the code whose number is known once it is reached.
@@ -57,10 +61,13 @@ enum Task {
     },
 }
 
+/// What a `break` or a `continue` names: a loop, a `switch` or a labelled statement.
 struct Loop {
+    jump: u32,
     leave: Label,
+    /// The label of a loop's next turn.
     next: Label,
-    /// Environments open where the loop's body begins.
+    /// Environments open where its body begins.
     environments: u32,
 }
 
@@ -72,12 +79,16 @@ enum Home {
 
 struct Compiler<'a> {
     store: &'a Store,
-    script: &'a Script,
+    script: &'a Tree,
+    /// Beside each node, whether evaluating it can write a binding of the function it stands in.
+    writes: &'a [bool],
     first_code: u32,
     /// Where each binding of the script lives, and how many cells the environment of each scope has.
     homes: Vec<Option<Home>>,
     sizes: Vec<u8>,
     function: u32,
+    /// The cell each parameter's binding gets its value in.
+    parameters: HashMap<u32, Reg>,
     ops: Vec<Op>,
     labels: Vec<u32>,
     jumps: Vec<usize>,
@@ -100,13 +111,70 @@ struct Compiler<'a> {
     failed: Option<&'static str>,
 }
 
+fn parse<U: Unit>(store: &Store, source: Arc<Text>) -> Result<Tree, SyntaxError> {
+    let mut parser = Parser::<U>::new(source, Entry::Script);
+    while !parser.step(store, &mut Work::new(u32::MAX))? {}
+    Ok(parser.into_tree())
+}
+
+/// Whether each node writes a binding, from those inside of it, which stand before it.
+fn writes(tree: &Tree) -> Vec<bool> {
+    let mut writes = Vec::with_capacity(tree.nodes.len());
+    for node in &tree.nodes {
+        let w = |at: At| writes[at as usize];
+        let any = |list: List| tree.items(list).iter().any(|at| w(*at));
+        writes.push(match *node {
+            Node::Nothing
+            | Node::Number(_)
+            | Node::BigInt(_)
+            | Node::Text(_)
+            | Node::Undefined
+            | Node::Null
+            | Node::Boolean(_)
+            | Node::Identifier { .. }
+            | Node::ImportMeta
+            | Node::Regexp(_)
+            | Node::Piece { .. }
+            | Node::Function(_)
+            | Node::Super { .. } => false,
+            Node::Group(a)
+            | Node::Computed(a)
+            | Node::Spread(a)
+            | Node::Member { object: a, .. }
+            | Node::PrivateMember { object: a, .. }
+            | Node::Optional(a)
+            | Node::Chain(a)
+            | Node::Unary { a, .. } => w(a),
+            Node::Property {
+                key: a, value: b, ..
+            }
+            | Node::Index { object: a, key: b }
+            | Node::Math { a, b, .. }
+            | Node::Compare { a, b, .. }
+            | Node::In { a, b }
+            | Node::InstanceOf { a, b }
+            | Node::Logical { a, b, .. } => w(a) || w(b),
+            Node::Conditional { test, then, other } => w(test) || w(then) || w(other),
+            Node::Call { callee, arguments } | Node::New { callee, arguments } => {
+                w(callee) || any(arguments)
+            }
+            Node::Object(list) | Node::Array(list) | Node::Template(list) | Node::Comma(list) => {
+                any(list)
+            }
+            _ => true,
+        });
+    }
+    writes
+}
+
 /// Compiles a script and puts its functions into the store. Returns the number of its top level.
 pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
     let source = Arc::new(Text::from(source));
     let script = match &*source {
-        Text::Latin1(_) => Parser::<u8>::new(store, source)?.parse()?,
-        Text::Units(_) => Parser::<u16>::new(store, source)?.parse()?,
+        Text::Latin1(_) => parse::<u8>(store, source)?,
+        Text::Units(_) => parse::<u16>(store, source)?,
     };
+    let writes = writes(&script);
     let first_code = store.code_numbers(script.functions.len() as u32);
     let mut sizes = vec![0; script.scopes.len()];
     let mut homes = vec![None; script.bindings.len()];
@@ -117,7 +185,7 @@ pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
             let size: &mut u8 = &mut sizes[binding.scope as usize];
             if *size as usize == ENVIRONMENT {
                 return Err(SyntaxError::new(
-                    binding.ready,
+                    binding.ready as usize,
                     "a scope with more bindings used by inner functions than one environment holds: split it",
                 ));
             }
@@ -129,10 +197,12 @@ pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
         let mut compiler = Compiler {
             store,
             script: &script,
+            writes: &writes,
             first_code,
             homes: homes.clone(),
             sizes: sizes.clone(),
             function,
+            parameters: HashMap::new(),
             ops: Vec::new(),
             labels: Vec::new(),
             jumps: Vec::new(),
@@ -158,34 +228,61 @@ pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
     Ok(first_code)
 }
 
+// What the compiler does not have yet, where more than one place finds it.
+const ASKED: &str = "a name in a `with` or beside a sloppy direct eval is not compiled yet";
+const CHAINS: &str = "optional chains and `super` are not compiled yet";
+const CLASSES: &str = "classes are not compiled yet";
+const PATTERNS: &str = "patterns are not compiled yet: the iteration protocol's instructions";
+const SPREAD: &str = "spread elements, properties and arguments are not compiled yet";
+
 /// Cells an environment can have beside its head and its outer one.
 const ENVIRONMENT: usize = 30;
 
 impl Compiler<'_> {
     fn run(&mut self) -> Result<Code, &'static str> {
         let function = &self.script.functions[self.function as usize];
-        let parameters = u8::try_from(function.parameters)
+        if function.is_async || function.generator {
+            return Err(
+                "async functions and generators are not compiled yet: a call that rests in the middle",
+            );
+        }
+        if !function.simple {
+            return Err(
+                "parameters that are no names are not compiled yet: defaults, patterns and a rest",
+            );
+        }
+        if matches!(
+            function.kind,
+            FunctionKind::Fields
+                | FunctionKind::Statics
+                | FunctionKind::Constructor
+                | FunctionKind::Derived
+        ) {
+            return Err(CLASSES);
+        }
+        let parameters = u8::try_from(function.parameters.count)
             .map_err(|_| "a function with more than 255 parameters")?;
+        for i in 0..function.parameters.count {
+            let name = self.items(function.parameters)[i as usize];
+            let binding = self.binding(name).expect("a parameter is bound");
+            let at = self.take();
+            // The last of several with one name has it.
+            self.parameters.insert(binding, at);
+        }
         for &binding in &self.script.scopes[function.scope as usize].bindings {
-            match self.script.bindings[binding as usize].declared {
-                Declared::Parameter => {
-                    let at = self.take();
-                    if self.homes[binding as usize].is_none() {
-                        self.homes[binding as usize] = Some(Home::Cell(at));
-                    }
-                }
-                Declared::This if self.homes[binding as usize].is_none() => {
-                    self.homes[binding as usize] = Some(Home::Cell(cell::THIS));
-                }
-                Declared::Itself if self.homes[binding as usize].is_none() => {
-                    self.homes[binding as usize] = Some(Home::Cell(cell::FUNCTION));
-                }
-                _ => {}
-            }
+            let cell = match self.script.bindings[binding as usize].declared {
+                Declared::This => cell::THIS,
+                Declared::Itself => cell::FUNCTION,
+                _ => match self.parameters.get(&binding) {
+                    Some(at) => *at,
+                    None => continue,
+                },
+            };
+            self.homes[binding as usize].get_or_insert(Home::Cell(cell));
         }
         if self.function == 0 {
-            for &name in &self.script.globals {
-                let site = self.site(name);
+            for global in &self.script.globals {
+                let site = self.site(global.name);
                 self.ops.push(Op::DeclareGlobal { site });
             }
         }
@@ -238,7 +335,7 @@ impl Compiler<'_> {
             frame: self.most as u16,
             parameters,
             this_room: function.this_names.len().min(24) as u8,
-            arrow: function.arrow,
+            arrow: function.kind == FunctionKind::Arrow,
         })
     }
 
@@ -285,8 +382,20 @@ impl Compiler<'_> {
         self.constants.len() as u32 - 1
     }
 
+    /// The node, without the parentheses around it.
     fn node(&self, at: At) -> Node {
-        self.script.nodes[at as usize]
+        self.script.node(self.script.bare(at))
+    }
+
+    /// The binding an identifier names, if the text says which.
+    fn binding(&self, at: At) -> Option<u32> {
+        match self.node(at) {
+            Node::Identifier {
+                meaning: Meaning::Binding(binding),
+                ..
+            } => Some(binding),
+            _ => None,
+        }
     }
 
     fn items(&self, list: List) -> &[At] {
@@ -295,10 +404,8 @@ impl Compiler<'_> {
 
     /// The cell a node's value already lies in: a binding of the frame that has its value.
     fn cell_of(&self, at: At) -> Option<Reg> {
-        let Node::Identifier { binding, .. } = self.node(at) else {
-            return None;
-        };
-        if binding == UNBOUND || self.script.bindings[binding as usize].early {
+        let binding = self.binding(at)?;
+        if self.script.bindings[binding as usize].early {
             return None;
         }
         match self.homes[binding as usize] {
@@ -310,7 +417,7 @@ impl Compiler<'_> {
     /// A cell for the value of `at` while `then` is evaluated: the binding's own if that cannot be written meanwhile, or
     /// a new one the first task fills.
     fn operand(&mut self, at: At, then: &[At], tasks: &mut Vec<Task>) -> Reg {
-        let written = then.iter().any(|at| self.script.writes[*at as usize]);
+        let written = then.iter().any(|at| self.writes[*at as usize]);
         if let (Some(cell), false) = (self.cell_of(at), written) {
             return cell;
         }
@@ -329,7 +436,7 @@ impl Compiler<'_> {
                 | Node::Update { .. }
                 | Node::Assign { .. }
                 | Node::Compound { .. }
-                | Node::Comma { .. }
+                | Node::Comma(_)
         )
     }
 
@@ -419,19 +526,31 @@ impl Compiler<'_> {
             self.environments += 1;
             self.ops.push(Op::PushEnvironment { cells: size });
         }
-        let mut parameter = cell::FIRST;
         for &i in &of.bindings {
             let binding = &script.bindings[i as usize];
             let value = match binding.declared {
-                Declared::Parameter => {
-                    parameter += 1;
-                    parameter - 1
-                }
+                Declared::Parameter => self.parameters.get(&i).copied().unwrap_or(self.undefined),
                 Declared::This => cell::THIS,
                 Declared::Itself => cell::FUNCTION,
                 _ => self.undefined,
             };
-            let lexical = matches!(binding.declared, Declared::Let | Declared::Const);
+            let lexical = binding.declared.is_late();
+            if !lexical
+                && !matches!(
+                    binding.declared,
+                    Declared::Parameter
+                        | Declared::Var
+                        | Declared::Function
+                        | Declared::BlockFunction
+                        | Declared::Caught
+                        | Declared::This
+                        | Declared::Itself
+                )
+            {
+                return self.fail(
+                    "`arguments`, `new.target`, `super` and imports are not compiled yet: what a call is given beside its cells",
+                );
+            }
             match self.homes[i as usize] {
                 Some(Home::Environment(index)) if !lexical => self.ops.push(Op::InitCell {
                     value,
@@ -474,6 +593,7 @@ impl Compiler<'_> {
                     Task::CloseScope(scope),
                 ]);
             }
+            Node::Declare { value: 0, .. } | Node::Debugger => {}
             Node::Declare { target, value } => {
                 if let (Some(Home::Cell(to)), true) = (self.home(target), self.writes_last(value)) {
                     self.plan(&[Task::Value(value, to)]);
@@ -508,19 +628,23 @@ impl Compiler<'_> {
                 }
                 self.plan(&tasks);
             }
-            Node::While { test, body } => {
-                let tasks = self.turns(Some(test), test, 0, body, None);
+            Node::While { test, body, jump } => {
+                let tasks = self.turns(jump, Some(test), test, 0, body, None);
                 self.plan(&tasks);
             }
-            Node::DoWhile { body, test } => {
-                let tasks = self.turns(None, test, 0, body, None);
+            Node::DoWhile { body, test, jump } => {
+                let tasks = self.turns(jump, None, test, 0, body, None);
                 self.plan(&tasks);
             }
-            Node::For { scope, parts } => {
-                let &[init, test, update, body] = self.items(parts) else {
+            Node::For { scope, parts, jump } => {
+                let list = List {
+                    first: parts,
+                    count: 4,
+                };
+                let &[init, test, update, body] = self.items(list) else {
                     unreachable!("a for statement has four parts");
                 };
-                let turns = self.turns(Some(test), test, update, body, Some(scope));
+                let turns = self.turns(jump, Some(test), test, update, body, Some(scope));
                 self.plan(&[Task::CloseScope(scope)]);
                 self.plan(&turns);
                 self.plan(&[Task::OpenScope(scope), Task::Statement(init)]);
@@ -539,11 +663,10 @@ impl Compiler<'_> {
                 let a = self.take();
                 self.plan(&[Task::Value(value, a), Task::Emit(Op::Throw { a })]);
             }
-            node @ (Node::Break | Node::Continue) => {
-                let Some(inner) = self.loops.last() else {
-                    return self.fail("Illegal break or continue statement");
-                };
-                let at = if node == Node::Break {
+            node @ (Node::Break(jump) | Node::Continue(jump)) => {
+                let inner = self.loops.iter().rfind(|l| l.jump == jump);
+                let inner = inner.expect("a jump names what it stands in");
+                let at = if matches!(node, Node::Break(_)) {
                     inner.leave
                 } else {
                     inner.next
@@ -603,14 +726,99 @@ impl Compiler<'_> {
                     Task::Place(end),
                 ]);
             }
+            Node::Labelled { body, jump } => {
+                let leave = self.enter(jump);
+                self.plan(&[Task::Statement(body), Task::Place(leave), Task::EndLoop]);
+            }
+            Node::Switch {
+                subject,
+                cases,
+                jump,
+            } => self.switch(subject, cases, jump),
+            Node::Hoist(hoist) => {
+                let hoist = self.script.hoists[hoist as usize];
+                if hoist.to != 0 {
+                    let value = self.take();
+                    self.plan(&[
+                        Task::Value(hoist.from, value),
+                        Task::Initialize {
+                            target: hoist.to,
+                            value,
+                        },
+                    ]);
+                }
+            }
+            Node::Using { .. } => {
+                self.fail("`using` is not compiled yet: disposal where a scope ends")
+            }
+            Node::With { .. } => {
+                self.fail("`with` is not compiled yet: names that are asked of an object first");
+            }
+            Node::ForIn { .. } | Node::ForOf { .. } | Node::ForAwait { .. } => {
+                self.fail(
+                    "for-in and for-of are not compiled yet: the iteration protocol's instructions",
+                );
+            }
             node => unreachable!("{node:?} is no statement"),
         }
+    }
+
+    /// Lets a `break` that names `jump` leave what is compiled next.
+    fn enter(&mut self, jump: u32) -> Label {
+        let leave = self.label();
+        self.loops.push(Loop {
+            jump,
+            leave,
+            next: leave,
+            environments: self.environments,
+        });
+        leave
+    }
+
+    /// ECMAScript §14.12.2 Runtime Semantics: CaseBlockEvaluation: the tests in their order, then the bodies in theirs.
+    fn switch(&mut self, subject: At, cases: At, jump: u32) {
+        let Node::Block { scope, list } = self.node(cases) else {
+            unreachable!("the cases are a block");
+        };
+        let leave = self.enter(jump);
+        let (a, b) = (self.take(), self.take());
+        let mut tasks = vec![Task::Value(subject, a), Task::OpenScope(scope)];
+        let mut bodies = Vec::new();
+        let mut otherwise = leave;
+        // The scope is left on one way, and a `break` that leaves it pops its environment itself.
+        let end = self.label();
+        for i in 0..list.count {
+            let Node::Case { test, body } = self.node(self.items(list)[i as usize]) else {
+                unreachable!("a block of cases");
+            };
+            let at = self.label();
+            if test == 0 {
+                otherwise = at;
+            } else {
+                let op = Op::JumpStrictEqual { a, b, at };
+                tasks.extend([Task::Value(test, b), Task::Jump(op)]);
+            }
+            bodies.extend([Task::Place(at), Task::Statement(body)]);
+        }
+        if otherwise == leave {
+            otherwise = end;
+        }
+        tasks.push(Task::Jump(Op::Jump { at: otherwise }));
+        tasks.append(&mut bodies);
+        tasks.extend([
+            Task::Place(end),
+            Task::CloseScope(scope),
+            Task::Place(leave),
+            Task::EndLoop,
+        ]);
+        self.plan(&tasks);
     }
 
     /// The tasks of a loop, whose test stands behind its body, and before it too where `first` asks it. `iteration` is
     /// the scope of a `for`, whose bindings each turn has its own of.
     fn turns(
         &mut self,
+        jump: u32,
         first: Option<At>,
         test: At,
         update: At,
@@ -648,6 +856,7 @@ impl Compiler<'_> {
         });
         tasks.extend([Task::Place(leave), Task::EndLoop]);
         self.loops.push(Loop {
+            jump,
             leave,
             next,
             environments: self.environments + u32::from(copied),
@@ -656,24 +865,25 @@ impl Compiler<'_> {
     }
 
     fn home(&self, target: At) -> Option<Home> {
-        match self.node(target) {
-            Node::Identifier { binding, .. } if binding != UNBOUND => self.homes[binding as usize],
-            _ => None,
-        }
+        self.homes[self.binding(target)? as usize]
     }
 
     fn initialize(&mut self, target: At, value: Reg) {
-        let Node::Identifier { name, binding } = self.node(target) else {
-            unreachable!("a declaration binds a name");
+        let Node::Identifier { name, meaning } = self.node(target) else {
+            return self.fail(PATTERNS);
         };
         match self.home(target) {
             Some(Home::Cell(to)) if to == value => {}
             Some(Home::Cell(to)) => self.ops.push(Op::Move { to, from: value }),
             Some(Home::Environment(index)) => {
+                let binding = self.binding(target).expect("it has a home");
                 let up = self.up(self.script.bindings[binding as usize].scope);
                 self.ops.push(Op::InitCell { value, up, index });
             }
             None => {
+                if meaning != Meaning::Free {
+                    return self.fail(ASKED);
+                }
                 let site = self.site(name);
                 self.ops.push(Op::SetGlobal { value, site });
             }
@@ -691,11 +901,13 @@ impl Compiler<'_> {
                 });
             }
             Node::Index { .. } => self.ops.push(Op::SetItem { object, key, value }),
-            Node::Identifier { name, binding } => {
-                if binding != UNBOUND {
+            Node::Identifier { name, .. } => {
+                if let Some(binding) = self.binding(target) {
                     let bound = &self.script.bindings[binding as usize];
                     match (bound.declared, self.home(target)) {
-                        (Declared::Const, _) => return self.ops.push(Op::ConstantAssigned),
+                        (Declared::Const | Declared::Using | Declared::AwaitUsing, _) => {
+                            return self.ops.push(Op::ConstantAssigned);
+                        }
                         // §10.2.11: the name of a function expression is immutable, and sloppy code writes it in vain.
                         (Declared::Itself, _) => return,
                         (_, Some(Home::Environment(index))) => {
@@ -711,7 +923,9 @@ impl Compiler<'_> {
                 }
                 self.initialize(target, value);
             }
-            _ => unreachable!("the parser refuses other targets"),
+            Node::ArrayPattern(_) | Node::ObjectPattern(_) => self.fail(PATTERNS),
+            _ => self
+                .fail("an assignment to a private member, `super` or a call is not compiled yet"),
         }
     }
 
@@ -738,7 +952,10 @@ impl Compiler<'_> {
                     Task::Place(end),
                 ]);
             }
-            Node::Comma { a, b } => self.plan(&[Task::Effect(a), Task::Effect(b)]),
+            Node::Comma(list) => {
+                let tasks: Vec<Task> = self.items(list).iter().map(|a| Task::Effect(*a)).collect();
+                self.plan(&tasks);
+            }
             _ => {
                 let free = self.free;
                 let to = self.take();
@@ -749,15 +966,11 @@ impl Compiler<'_> {
 
     /// The cell of a binding that an assignment writes without asking anything.
     fn plain_cell(&self, target: At) -> Option<Reg> {
-        let Node::Identifier { binding, .. } = self.node(target) else {
-            return None;
-        };
-        if binding == UNBOUND
-            || matches!(
-                self.script.bindings[binding as usize].declared,
-                Declared::Const | Declared::Itself
-            )
-        {
+        let binding = self.binding(target)?;
+        if matches!(
+            self.script.bindings[binding as usize].declared,
+            Declared::Const | Declared::Itself
+        ) {
             return None;
         }
         self.cell_of(target)
@@ -823,14 +1036,17 @@ impl Compiler<'_> {
         }
     }
 
-    fn identifier(&mut self, at: At, name: Name, binding: u32, to: Reg) {
-        if binding == UNBOUND {
+    fn identifier(&mut self, at: At, name: Name, meaning: Meaning, to: Reg) {
+        if matches!(meaning, Meaning::AskedFree | Meaning::AskedBinding(_)) {
+            return self.fail(ASKED);
+        }
+        let Meaning::Binding(binding) = meaning else {
             if name == Name::UNDEFINED {
                 return self.emit_constant(to, Value::UNDEFINED);
             }
             let site = self.site(name);
             return self.ops.push(Op::GetGlobal { to, site });
-        }
+        };
         let bound = &self.script.bindings[binding as usize];
         match self.home(at) {
             Some(Home::Cell(from)) => {
@@ -862,11 +1078,14 @@ impl Compiler<'_> {
             Node::Undefined | Node::Nothing => self.emit_constant(to, Value::UNDEFINED),
             Node::Null => self.emit_constant(to, Value::NULL),
             Node::Boolean(v) => self.emit_constant(to, Value::boolean(v)),
-            Node::Identifier { name, binding } => self.identifier(at, name, binding, to),
+            Node::Identifier { name, meaning } => self.identifier(at, name, meaning, to),
             Node::Function(function) => self.ops.push(Op::Closure {
                 to,
                 function: self.first_code + function,
             }),
+            Node::Member { object, .. } | Node::Index { object, .. } if self.is_special(object) => {
+                return self.fail(CHAINS);
+            }
             Node::Member { object, name } => {
                 let object = self.operand(object, &[], &mut tasks);
                 let site = self.site(name);
@@ -901,7 +1120,7 @@ impl Compiler<'_> {
                     Unary::TypeOf,
                     Node::Identifier {
                         name,
-                        binding: UNBOUND,
+                        meaning: Meaning::Free,
                     },
                 ) = (unary, self.node(a))
                 {
@@ -917,6 +1136,9 @@ impl Compiler<'_> {
                     Unary::BitNot => Task::Emit(Op::BitNot { to, a }),
                     Unary::TypeOf => Task::Emit(Op::TypeOf { to, a }),
                     Unary::Void => Task::Value(0, to),
+                    Unary::Delete => {
+                        return self.fail("`delete` is not compiled yet: its instruction");
+                    }
                 });
             }
             Node::Logical { logical, a, b } => {
@@ -947,7 +1169,11 @@ impl Compiler<'_> {
                     Task::Place(end),
                 ]);
             }
-            Node::Comma { a, b } => tasks.extend([Task::Effect(a), Task::Value(b, to)]),
+            Node::Comma(list) => {
+                let (last, before) = self.items(list).split_last().expect("two or more");
+                tasks.extend(before.iter().map(|a| Task::Effect(*a)));
+                tasks.push(Task::Value(*last, to));
+            }
             Node::Assign { target, value } => return self.assign(target, value, Some(to)),
             Node::Compound {
                 math,
@@ -998,6 +1224,11 @@ impl Compiler<'_> {
                 let from = self.take();
                 let this = self.take();
                 match self.node(callee) {
+                    Node::Member { object, .. } | Node::Index { object, .. }
+                        if self.is_special(object) =>
+                    {
+                        return self.fail(CHAINS);
+                    }
                     Node::Member { object, name } => {
                         let site = self.site(name);
                         tasks.extend([
@@ -1036,9 +1267,16 @@ impl Compiler<'_> {
                 let mut names = Vec::new();
                 let from = self.free as Reg;
                 for i in 0..list.count {
-                    let Node::Property { name, value } = self.node(self.items(list)[i as usize])
+                    let Node::Property { key, value, kind } =
+                        self.node(self.items(list)[i as usize])
                     else {
-                        unreachable!("an object literal is a list of properties");
+                        return self.fail(SPREAD);
+                    };
+                    let accessor = matches!(kind, PropertyKind::Getter | PropertyKind::Setter);
+                    let (Node::Text(name), false) = (self.node(key), accessor) else {
+                        return self.fail(
+                            "an object literal with an accessor or a key that is no name is not compiled yet",
+                        );
                     };
                     if names.contains(&name) || name == Name::PROTO || i == 100 {
                         return self.fail(
@@ -1077,10 +1315,40 @@ impl Compiler<'_> {
                 }
                 tasks.push(Task::Emit(Op::Move { to, from: array }));
             }
+            Node::Spread(_) => return self.fail(SPREAD),
+            Node::Class(_) => return self.fail(CLASSES),
+            Node::Eval(_) => {
+                return self.fail("a direct eval is not compiled yet: its text's names");
+            }
+            Node::BigInt(_) => {
+                return self.fail("BigInt literals are not compiled yet: their values");
+            }
+            Node::Regexp(_) => return self.fail("regular expressions are not compiled yet"),
+            Node::Template(_) | Node::Tagged { .. } => {
+                return self.fail("templates are not compiled yet: ToString and the call of a tag");
+            }
+            Node::Chain(_) | Node::Optional(_) | Node::Super { .. } | Node::SuperCall { .. } => {
+                return self.fail(CHAINS);
+            }
+            Node::PrivateMember { .. } | Node::PrivateName { .. } => return self.fail(CLASSES),
+            Node::In { .. } | Node::InstanceOf { .. } => {
+                return self.fail("`in` and `instanceof` are not compiled yet: their instructions");
+            }
+            Node::LogicalAssign { .. } => {
+                return self.fail("`&&=`, `||=` and `??=` are not compiled yet");
+            }
+            Node::ImportMeta | Node::ImportCall { .. } => {
+                return self.fail("import() and import.meta are not compiled yet: modules");
+            }
             node => unreachable!("{node:?} is no expression"),
         }
         tasks.push(Task::Free(free));
         self.plan(&tasks);
+    }
+
+    /// Whether an object is one of a chain or `super`, whose members are read in another way.
+    fn is_special(&self, object: At) -> bool {
+        matches!(self.node(object), Node::Optional(_) | Node::Super { .. })
     }
 
     fn int(&self, at: At) -> Option<i32> {

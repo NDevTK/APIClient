@@ -3,4 +3,6 @@
 
 pub mod compiler;
 pub mod lexer;
+mod names;
 pub mod parser;
+pub mod tree;

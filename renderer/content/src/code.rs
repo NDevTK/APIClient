@@ -200,7 +200,7 @@ pub enum Op {
         value: Reg,
         site: u32,
     },
-    /// ECMAScript §9.1.1.4.17 CreateGlobalVarBinding ( N, D ).
+    /// ECMAScript §9.1.1.4.16 CreateGlobalVarBinding ( envRecord, name, deletable ).
     DeclareGlobal {
         site: u32,
     },
