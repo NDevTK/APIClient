@@ -7,23 +7,35 @@
 use crate::error::{Reason, SyntaxError};
 use crate::flags::Flags;
 use crate::tree::{Captures, Kind, Link, List, Operation, Shorthand, Tree};
-use crate::{Program, error};
 use renderer_base::{Text, Work};
 use renderer_unicode::{Property, is_id_continue, is_id_start, property};
 use std::collections::BTreeMap;
 
+/// What is read of a pattern.
+#[derive(Debug)]
+pub(crate) struct Syntax {
+    pub flags: Flags,
+    pub groups: u32,
+    pub names: Vec<(Text, u32)>,
+    pub tree: Tree,
+    /// The pattern's own disjunction.
+    pub alternatives: Link,
+    /// The groups of each name a reference has, and for each reference the place of its own among them.
+    pub lists: Vec<Box<[u32]>>,
+    pub references: Vec<u32>,
+}
+
 /// What a step came to.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Step {
-    /// The work given is used up; step again.
+pub(crate) enum Read {
+    /// The work given is used up.
     More,
-    Done(Program),
+    Done(Syntax),
     Wrong(SyntaxError),
 }
 
 /// Reads a pattern and its flags.
-#[derive(Clone, Debug)]
-pub struct Compiler {
+#[derive(Debug)]
+pub(crate) struct Parser {
     pattern: Text,
     spelled: Text,
     flags: Flags,
@@ -42,8 +54,9 @@ pub struct Compiler {
     /// The classes open here, more than one only with `v`.
     classes: Vec<Class>,
     names: Vec<(Text, u32)>,
-    /// The number each name was given last.
-    numbers: BTreeMap<Box<[u16]>, u32>,
+    named_groups: BTreeMap<Box<[u16]>, Named>,
+    lists: Vec<Box<[u32]>>,
+    found: Vec<u32>,
     /// The name of each `\k<…>`, and where it stands.
     references: Vec<(Box<[u16]>, usize)>,
     tree: Tree,
@@ -51,7 +64,7 @@ pub struct Compiler {
     runs: Vec<Run>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 enum Stage {
     Flags,
     /// Counts the groups. `classes`: how many are open here.
@@ -92,7 +105,7 @@ enum Opened {
     Look { behind: bool, inverted: bool },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Frame {
     opened: Opened,
     alternatives: List,
@@ -107,7 +120,7 @@ struct Frame {
     namesake: Option<u32>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Class {
     inverted: bool,
     members: List,
@@ -131,6 +144,13 @@ enum Expects {
     Follower(Option<u32>),
 }
 
+/// The groups of one name so far. Once a reference has the name they are in `lists`, at `list`.
+#[derive(Default, Debug)]
+struct Named {
+    groups: Vec<u32>,
+    list: Option<u32>,
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Run {
     begin: usize,
@@ -145,10 +165,10 @@ enum Stop {
     Wrong(SyntaxError),
 }
 
-type Read<T> = Result<T, Stop>;
+type Piece<T> = Result<T, Stop>;
 
-fn wrong<T>(at: usize, reason: Reason) -> Read<T> {
-    Err(Stop::Wrong(error::SyntaxError::new(at, reason)))
+fn wrong<T>(at: usize, reason: Reason) -> Piece<T> {
+    Err(Stop::Wrong(SyntaxError::new(at, reason)))
 }
 
 /// Chrome's end of a count, which the numbers of a quantifier are held to before they are compared: 159.0.8154.112 takes
@@ -182,9 +202,9 @@ const SET_PUNCTUATOR: &[u8] = b"&-!#%,:;<=>@`~";
 /// §22.2.1 ClassSetReservedDoublePunctuator, one of each two.
 const SET_DOUBLE: &[u8] = b"&!#$%*+,.:;<=>?@^`~";
 
-impl Compiler {
-    pub fn new(pattern: Text, flags: Text) -> Compiler {
-        Compiler {
+impl Parser {
+    pub fn new(pattern: Text, flags: Text) -> Parser {
+        Parser {
             pattern,
             spelled: flags,
             flags: Flags::default(),
@@ -197,7 +217,9 @@ impl Compiler {
             frames: Vec::new(),
             classes: Vec::new(),
             names: Vec::new(),
-            numbers: BTreeMap::new(),
+            named_groups: BTreeMap::new(),
+            lists: Vec::new(),
+            found: Vec::new(),
             references: Vec::new(),
             tree: Tree::default(),
             runs: Vec::new(),
@@ -205,31 +227,33 @@ impl Compiler {
     }
 
     /// Reads on until the work is used up or the pattern is.
-    pub fn step(&mut self, work: &mut Work) -> Step {
-        loop {
-            if matches!(self.stage, Stage::Done) {
-                return Step::Done(Program {
-                    flags: self.flags,
-                    groups: self.groups,
-                    names: std::mem::take(&mut self.names).into(),
-                });
-            }
+    pub fn step(&mut self, work: &mut Work) -> Read {
+        while !matches!(self.stage, Stage::Done) {
             if work.is_done() {
-                return Step::More;
+                return Read::More;
             }
             match self.piece(work) {
                 Ok(()) => {
                     work.charge(1);
                     self.runs.clear();
                 }
-                Err(Stop::Rest) => return Step::More,
-                Err(Stop::Wrong(error)) => return Step::Wrong(error),
+                Err(Stop::Rest) => return Read::More,
+                Err(Stop::Wrong(error)) => return Read::Wrong(error),
             }
         }
+        Read::Done(Syntax {
+            flags: self.flags,
+            groups: self.groups,
+            names: std::mem::take(&mut self.names),
+            tree: std::mem::take(&mut self.tree),
+            alternatives: self.frame().alternatives.first,
+            lists: std::mem::take(&mut self.lists),
+            references: std::mem::take(&mut self.found),
+        })
     }
 
     /// Reads one piece. Where it is not read, nothing but `runs` has changed.
-    fn piece(&mut self, work: &mut Work) -> Read<()> {
+    fn piece(&mut self, work: &mut Work) -> Piece<()> {
         match self.stage {
             Stage::Flags => {
                 self.flags = Flags::read(&self.spelled).map_err(Stop::Wrong)?;
@@ -290,7 +314,7 @@ impl Compiler {
         radix: u32,
         most: u32,
         work: &mut Work,
-    ) -> Read<(u32, usize)> {
+    ) -> Piece<(u32, usize)> {
         let index = self.runs.iter().position(|run| run.begin == begin);
         let index = index.unwrap_or_else(|| {
             self.runs.push(Run {
@@ -404,7 +428,7 @@ impl Compiler {
     }
 
     /// §22.2.1 Term.
-    fn term(&mut self, work: &mut Work) -> Read<()> {
+    fn term(&mut self, work: &mut Work) -> Piece<()> {
         let at = self.at;
         let Some((character, end)) = self.character(at) else {
             if self.frames.len() > 1 {
@@ -484,7 +508,7 @@ impl Compiler {
     }
 
     /// At a `(`.
-    fn open(&mut self) -> Read<()> {
+    fn open(&mut self) -> Piece<()> {
         let (at, after, modifiers) = (self.at, self.opened, self.modifiers);
         if !self.has(at + 1, b'?') {
             let number = self.number();
@@ -519,7 +543,7 @@ impl Compiler {
     }
 
     /// §22.2.1 RegularExpressionModifiers, from `at` to behind the `:`. No letter stands twice, so they are at most five units.
-    fn modifiers(&self, at: usize) -> Read<(Flags, usize)> {
+    fn modifiers(&self, at: usize) -> Piece<(Flags, usize)> {
         let (mut on, mut off, mut dash, mut at) = (Flags::default(), Flags::default(), false, at);
         loop {
             match self.unit(at).and_then(|c| u8::try_from(c).ok()) {
@@ -544,7 +568,7 @@ impl Compiler {
     }
 
     /// At the `)` of an open group.
-    fn close(&mut self) -> Read<()> {
+    fn close(&mut self) -> Piece<()> {
         self.end_alternative();
         let frame = self.frames.pop().expect("term saw a group open");
         if let Some(namesake) = frame.namesake {
@@ -586,7 +610,7 @@ impl Compiler {
     }
 
     /// §22.2.1 Quantifier, or none.
-    fn quantifier(&mut self, refused: bool, after: u32, work: &mut Work) -> Read<()> {
+    fn quantifier(&mut self, refused: bool, after: u32, work: &mut Work) -> Piece<()> {
         let at = self.at;
         let (min, max, end) = match self.unit(at).and_then(|c| u8::try_from(c).ok()) {
             Some(b'*') => (0, u32::MAX, at + 1),
@@ -629,7 +653,7 @@ impl Compiler {
     }
 
     /// The `{n}`, `{n,}` or `{n,m}` at `at`: its two counts and its end. `None` where the `{` begins none.
-    fn interval(&mut self, at: usize, work: &mut Work) -> Read<Option<(u32, u32, usize)>> {
+    fn interval(&mut self, at: usize, work: &mut Work) -> Piece<Option<(u32, u32, usize)>> {
         let (min, end) = self.digits(at + 1, 10, COUNT_END, work)?;
         if end == at + 1 {
             return Ok(None);
@@ -651,7 +675,7 @@ impl Compiler {
     // ---- escapes ----
 
     /// §22.2.1 AtomEscape and the two assertions that are spelled as one, at the `\`.
-    fn atom_escape(&mut self, work: &mut Work) -> Read<()> {
+    fn atom_escape(&mut self, work: &mut Work) -> Piece<()> {
         let at = self.at;
         let end = at + 2;
         let letter = self
@@ -711,7 +735,7 @@ impl Compiler {
     }
 
     /// §22.2.1 CharacterClassEscape at the `\` at `at`: the set and its end. A property that is none is `refused`.
-    fn class_escape(&self, at: usize, refused: Reason) -> Read<Option<(Kind, usize)>> {
+    fn class_escape(&self, at: usize, refused: Reason) -> Piece<Option<(Kind, usize)>> {
         let letter = self
             .unit(at + 1)
             .and_then(|c| u8::try_from(c).ok())
@@ -761,7 +785,7 @@ impl Compiler {
     }
 
     /// §22.2.1 CharacterEscape and Annex B's additions, at the `\` at `at`: §22.2.1.7 CharacterValue and the end.
-    fn character_escape(&mut self, at: usize, class: bool, work: &mut Work) -> Read<(u32, usize)> {
+    fn character_escape(&mut self, at: usize, class: bool, work: &mut Work) -> Piece<(u32, usize)> {
         let strict = self.flags.code_points();
         let Some((character, end)) = self.character(at + 1) else {
             return wrong(at, Reason::EscapeAtEnd);
@@ -839,7 +863,7 @@ impl Compiler {
         at: usize,
         code_points: bool,
         work: &mut Work,
-    ) -> Read<Option<(u32, usize)>> {
+    ) -> Piece<Option<(u32, usize)>> {
         if code_points && self.has(at, b'{') {
             let (value, end) = self.digits(at + 1, 16, renderer_unicode::END, work)?;
             let ends = end > at + 1 && self.has(end, b'}');
@@ -863,7 +887,7 @@ impl Compiler {
     // ---- group names ----
 
     /// §22.2.1 GroupName, a code point at a time, from behind its `<`.
-    fn name(&mut self, reference: bool, work: &mut Work) -> Read<()> {
+    fn name(&mut self, reference: bool, work: &mut Work) -> Piece<()> {
         let at = self.at;
         let first = matches!(&self.stage, Stage::Name { units, .. } if units.is_empty());
         let Some((mut character, mut end)) = self.joined(at) else {
@@ -914,14 +938,16 @@ impl Compiler {
         let after = self.opened;
         let number = self.number();
         self.names.push((Text::from_units(&name), number));
-        let namesake = self.numbers.insert(name, number);
+        let groups = &mut self.named_groups.entry(name).or_default().groups;
+        let namesake = groups.last().copied();
+        groups.push(number);
         self.enter(Opened::Group(Some(number)), after, self.modifiers, self.at);
         self.frame().namesake = namesake;
     }
 
     /// §22.2.1.4 MightBothParticipate of a group that closes and the last before it that has its name. The others need no
     /// asking: one that may stand beside this group may stand beside that last one too, which was refused then.
-    fn part(&self, namesake: u32) -> Read<()> {
+    fn part(&self, namesake: u32) -> Piece<()> {
         // The innermost frame that holds both: the two are apart where the other stood in an earlier alternative.
         let holds = self.frames.partition_point(|frame| frame.begin < namesake);
         if namesake > self.frames[holds - 1].alternative {
@@ -937,18 +963,24 @@ impl Compiler {
         self.atom(Kind::NamedReference(index), self.at);
     }
 
-    fn reference(&mut self, index: usize) -> Read<()> {
-        self.stage = match self.references.get(index) {
-            None => {
-                debug_assert_eq!(
-                    self.opened, self.groups,
-                    "the count ahead saw other groups than were read"
-                );
-                Stage::Done
-            }
-            Some((name, _)) if self.numbers.contains_key(name) => Stage::References(index + 1),
-            Some(&(_, at)) => return wrong(at, Reason::UnknownGroupName),
+    fn reference(&mut self, index: usize) -> Piece<()> {
+        let Some((name, at)) = self.references.get(index) else {
+            debug_assert_eq!(
+                self.opened, self.groups,
+                "the count ahead saw other groups than were read"
+            );
+            self.stage = Stage::Done;
+            return Ok(());
         };
+        let Some(Named { groups, list }) = self.named_groups.get_mut(name) else {
+            return wrong(*at, Reason::UnknownGroupName);
+        };
+        let lists = &mut self.lists;
+        self.found.push(*list.get_or_insert_with(|| {
+            lists.push(std::mem::take(groups).into());
+            u32::try_from(lists.len() - 1).expect("fewer names than units of the text")
+        }));
+        self.stage = Stage::References(index + 1);
         Ok(())
     }
 
@@ -985,7 +1017,7 @@ impl Compiler {
     }
 
     /// §22.2.1 NonemptyClassRanges, one ClassAtom or one range at a time.
-    fn ranges(&mut self, work: &mut Work) -> Read<()> {
+    fn ranges(&mut self, work: &mut Work) -> Piece<()> {
         let at = self.at;
         if self.has(at, b']') {
             let class = self
@@ -1033,7 +1065,7 @@ impl Compiler {
     }
 
     /// §22.2.1 ClassAtom, a character or a set.
-    fn class_atom(&mut self, at: usize, work: &mut Work) -> Read<(Kind, usize)> {
+    fn class_atom(&mut self, at: usize, work: &mut Work) -> Piece<(Kind, usize)> {
         let Some((character, end)) = self.character(at) else {
             return wrong(at, Reason::UnterminatedClass);
         };
@@ -1054,7 +1086,7 @@ impl Compiler {
     }
 
     /// §22.2.1 ClassSetExpression, one member or operator at a time.
-    fn members(&mut self, work: &mut Work) -> Read<()> {
+    fn members(&mut self, work: &mut Work) -> Piece<()> {
         let at = self.at;
         let class = self
             .classes
@@ -1130,7 +1162,7 @@ impl Compiler {
     }
 
     /// §22.2.1 ClassSetOperand.
-    fn operand(&mut self, work: &mut Work) -> Read<()> {
+    fn operand(&mut self, work: &mut Work) -> Piece<()> {
         let at = self.at;
         if self.has(at, b'[') {
             let inverted = self.has(at + 1, b'^');
@@ -1168,7 +1200,7 @@ impl Compiler {
     }
 
     /// Gives the innermost class its next member, which ends at `end`.
-    fn take(&mut self, kind: Kind, strings: bool, end: usize) -> Read<()> {
+    fn take(&mut self, kind: Kind, strings: bool, end: usize) -> Piece<()> {
         let at = self.at;
         let class = self.class();
         let follower = match (class.expects, kind) {
@@ -1204,7 +1236,7 @@ impl Compiler {
     }
 
     /// At the `]` of a class with `v`.
-    fn close_members(&mut self) -> Read<()> {
+    fn close_members(&mut self) -> Piece<()> {
         let end = self.at + 1;
         let class = self.class();
         let (inverted, strings) = (class.inverted, class.strings);
@@ -1226,7 +1258,7 @@ impl Compiler {
     }
 
     /// §22.2.1 ClassSetCharacter.
-    fn set_character(&mut self, at: usize, work: &mut Work) -> Read<(u32, usize)> {
+    fn set_character(&mut self, at: usize, work: &mut Work) -> Piece<(u32, usize)> {
         let Some((character, end)) = self.character(at) else {
             return wrong(at, Reason::UnterminatedClass);
         };
@@ -1247,7 +1279,7 @@ impl Compiler {
     }
 
     /// §22.2.1 ClassStringDisjunctionContents, a character at a time.
-    fn strings(&mut self, work: &mut Work) -> Read<()> {
+    fn strings(&mut self, work: &mut Work) -> Piece<()> {
         let at = self.at;
         let ends = self.has(at, b'}');
         let read = if ends || self.has(at, b'|') {

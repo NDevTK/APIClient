@@ -6,7 +6,8 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
     node engine/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
-    node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns, each as Chrome judges it
+    node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
+    node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
 
@@ -18,7 +19,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
 | `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap` |
-| `regexp` | a pattern's syntax and early errors, resumable; the program and the matcher follow | `base`, `unicode` |
+| `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
 
 To come: `string_domain`, `html`, `dom`. A crate of its own for each part that can be tested alone.
 

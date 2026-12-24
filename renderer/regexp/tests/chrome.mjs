@@ -1,19 +1,19 @@
-// Asks real Chrome which of many patterns are wrong and with which message, and compares the crate's answers.
+// Asks real Chrome about many patterns and compares the crate's answers: which are wrong and with which message, and what the
+// right ones match.
 //
-// Usage: node renderer/regexp/tests/chrome.mjs <chrome> [--patterns <file>]
-//   Without --patterns the patterns are every text of up to three pieces of the grammar, alone and inside what gives them
-//   another meaning, and random longer ones. With it they are the file's, a JSON list of [pattern, flags].
+// Usage: node renderer/regexp/tests/chrome.mjs <chrome> [--syntax | --matches | --questions <file>]
+//   --syntax asks what is wrong with every text of up to three pieces of the grammar, alone and inside what gives them another
+//   meaning, and with random longer ones. --matches asks for the match of random patterns in random texts, with the bounds of
+//   every group. --questions asks what the file holds, a JSON list of [pattern, flags] and [pattern, flags, text, lastIndex].
+//   Without one of them it is --syntax and then --matches.
 "use strict";
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { readFileSync } from 'node:fs';
+import { answer, ask, compare } from './oracle.mjs';
 
-const args = process.argv.slice(2);
-const chrome = args.shift();
-if (!chrome || (args.length && (args[0] !== '--patterns' || args.length !== 2))) throw new Error('usage: chrome.mjs <chrome> [--patterns <file>]');
+const [chrome, mode, file] = process.argv.slice(2);
+if (!chrome || !(mode === undefined || (mode === '--questions' && file) || mode === '--syntax' || mode === '--matches')) {
+  throw new Error('usage: chrome.mjs <chrome> [--syntax | --matches | --questions <file>]');
+}
 
 const LETTERS = [...'ab|()?:*+{}1,2[]^-\\&<>=!kcu08xq/.$dpi'];
 const FRAMES = [['', ''], ['[', ']'], ['[^', ']'], ['[a-', ']'], ['(?<a>.)', ''], ['(?<', '>.)'], ['a{', '}'], ['\\u{', '}'], ['\\p{', '}'],
@@ -27,58 +27,55 @@ function* patterns() {
   for (const a of ['', ...LETTERS]) for (const b of a ? ['', ...LETTERS] : ['']) for (const c of b ? ['', ...LETTERS] : ['']) {
     for (const [i, [before, after]] of FRAMES.entries()) if (i < 3 || !c) yield before + a + b + c + after;
   }
-  // The same texts on every run: a linear congruential generator, and no more random than the choice of fragments needs.
-  let seed = 1;
+  const { of } = random(1);
+  for (let i = 0; i < 150000; i++) yield of(FRAGMENTS, 2, 10);
+}
+
+// The same choices on every run: a linear congruential generator, and no more random than the choice of fragments needs.
+function random(seed) {
   const below = (n) => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0, (seed >>> 8) % n);
-  for (let i = 0; i < 150000; i++) yield Array.from({ length: 2 + below(9) }, () => FRAGMENTS[below(FRAGMENTS.length)]).join('');
+  const pick = (list) => list[below(list.length)];
+  return { below, pick, of: (list, least, most) => Array.from({ length: least + below(most - least + 1) }, () => pick(list)).join('') };
 }
 
-const asked = args.length ? JSON.parse(readFileSync(args[1], 'utf8')) : [...patterns()].flatMap((p) => ['', 'u', 'v'].map((f) => [p, f]));
-const page = `<!doctype html><script type=module>
-const asked = await (await fetch('/asked')).json();
-const answers = asked.map(([p, f]) => { try { new RegExp(p, f); return ''; } catch (e) { return e.message; } });
-await fetch('/answers', { method: 'POST', body: JSON.stringify(answers) });
-</script>`;
-let done;
-const answers = new Promise((resolve) => { done = resolve; });
-const server = createServer((req, res) => {
-  if (req.method === 'POST') {
-    const body = [];
-    req.on('data', (d) => body.push(d)).on('end', () => { res.end(); done(JSON.parse(Buffer.concat(body).toString('utf8'))); });
-    return;
+const ATOMS = ['a', 'b', 'A', 'k', '1', ' ', '.', '\\w', '\\W', '\\d', '\\s', '\\S', '[ab]', '[^a]', '[a-k]', '[A-K1]', '\\1', '\\2', '\\u212a', '\u017f', '\u00df',
+  '\u00e9', '\n', '\\ud83d', '\\ude00', '\u{1F600}', '[\u{1F600}-\u{1F610}]', '[^\\W]', '[]', '[^]',
+  '[a\\d]', '[^\\sA-K]', '[\\Sa]'];
+const CODE_POINT_ATOMS = [...ATOMS, '\\p{L}', '\\P{Lu}', '\\p{Lu}', '[^\\p{Ll}]', '[\\W\\d]', '[\\S\\p{sc=Latn}]'];
+const SET_ATOMS = [...CODE_POINT_ATOMS, '[\\q{ab|a|bk}]', '[\\w--[a-b]]', '[\\w&&[^k]]', '\\p{RGI_Emoji}', '[\\q{ab|}a]', '[^[^a]b]', '[\\p{L}--\\p{Lu}]'];
+const ASSERTIONS = ['\\b', '\\B', '^', '$'];
+const OPENERS = ['(', '(', '(?:', '(?=', '(?!', '(?<=', '(?<!', '(?i:', '(?-i:', '(?s:', '(?m:'];
+const COUNTS = ['', '', '', '*', '+', '?', '*?', '+?', '??', '{2}', '{1,2}', '{2,}', '{0,2}?', '{2,}?', '{0}'];
+const TEXTS = [...'aaabbbkkAK1 ,\n', 'ab', '\u{1F600}', '\u{1F600}', '\ud83d', '\ude00', '\u212a', '\u017f', 's', 'S', '\u00df', '\u00e9', '\u00c9', '\u2028'];
+
+function* matches(count, seed) {
+  const { below, pick, of } = random(seed);
+  const pattern = (atoms, depth) => {
+    const terms = Array.from({ length: 1 + below(3) }, () => {
+      if (below(9) === 0) return pick(ASSERTIONS);
+      if (!depth || below(3)) return pick(atoms) + pick(COUNTS);
+      const opener = pick(OPENERS), look = /[=!]/.test(opener);
+      return opener + pattern(atoms, depth - 1) + ')' + (look ? '' : pick(COUNTS));
+    }).join('');
+    return below(4) === 0 ? `${terms}|${depth ? pattern(atoms, depth - 1) : pick(atoms)}` : terms;
+  };
+  for (let i = 0; i < count; i++) {
+    const mode = pick(['', 'u', 'v']), atoms = { '': ATOMS, u: CODE_POINT_ATOMS, v: SET_ATOMS }[mode];
+    const flags = ['i', 'm', 's'].filter(() => below(3) === 0).join('') + mode + (below(8) ? '' : 'y');
+    const text = of(TEXTS, 0, 10);
+    yield [pattern(atoms, 3), flags, text, below(4) ? 0 : below(text.length + 1)];
   }
-  res.setHeader('content-type', req.url === '/asked' ? 'application/json' : 'text/html; charset=utf-8');
-  res.end(req.url === '/asked' ? JSON.stringify(asked) : page);
-});
-await new Promise((r) => server.listen(0, '127.0.0.1', r));
-const profile = mkdtempSync(join(tmpdir(), 'regexp-'));
-const child = spawn(chrome, ['--headless=new', '--no-sandbox', '--no-proxy-server', `--user-data-dir=${profile}`,
-  `http://127.0.0.1:${server.address().port}/`], { stdio: 'ignore' });
-const gone = new Promise((r) => child.on('exit', () => r(null)));
-const theirs = await Promise.race([answers, gone]);
-child.kill();
-await gone;
-server.close();
-rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
-if (!theirs) throw new Error('Chrome ended without an answer');
-
-const hex = (s) => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i).toString(16).padStart(4, '0')).join('');
-const crate = join(dirname(fileURLToPath(import.meta.url)), '..');
-const run = spawnSync('cargo', ['run', '-q', '--release', '--example', 'check'], { cwd: crate, encoding: 'utf8', maxBuffer: 1 << 30,
-  input: asked.map(([p, f]) => `${hex(p)}\t${f}\n`).join(''), stdio: ['pipe', 'pipe', 'inherit'] });
-if (run.status !== 0) throw new Error(`the crate's run ended with ${run.status}`);
-const ours = run.stdout.split('\n').slice(0, -1).map((l) => l.replace(/..../g, (d) => String.fromCharCode(parseInt(d, 16))));
-if (ours.length !== asked.length) throw new Error(`${ours.length} answers to ${asked.length} patterns`);
-
-// A pattern that is wrong for one and right for the other is a fault. Two messages that differ are one too, counted apart.
-let verdicts = 0, messages = 0;
-for (const [i, [p, f]] of asked.entries()) {
-  if (ours[i] === theirs[i]) continue;
-  const verdict = !ours[i] !== !theirs[i];
-  if ((verdict ? ++verdicts : ++messages) > 40) continue;
-  const tail = (m) => (m ? m.slice(m.lastIndexOf(': ') + 2) : 'right');
-  console.log(`${verdict ? 'VERDICT' : 'message'} /${JSON.stringify(p).slice(1, -1)}/${f}: Chrome ${tail(theirs[i])}, here ${tail(ours[i])}`);
 }
-const wrong = theirs.filter(Boolean).length;
-console.log(`${asked.length} patterns, ${wrong} wrong in Chrome: ${verdicts} other verdicts, ${messages} other messages`);
-process.exit(verdicts + messages ? 1 : 0);
+
+// What takes the crate too long is not asked of Chrome, whose own search would take as long.
+async function check(all) {
+  const answers = answer(all), questions = all.filter((_, i) => answers[i] !== 'long');
+  if (questions.length < all.length) console.log(`${all.length - questions.length} searches too long to finish`);
+  return compare(questions, await ask(chrome, questions), answers.filter((a) => a !== 'long'));
+}
+
+let same = true;
+if (mode === '--questions') same = await check(JSON.parse(readFileSync(file, 'utf8')));
+if (!mode || mode === '--syntax') same = await check([...patterns()].flatMap((p) => ['', 'u', 'v'].map((f) => [p, f])));
+if (!mode || mode === '--matches') same = await check([...matches(60000, 1)]) && same;
+process.exit(same ? 0 : 1);

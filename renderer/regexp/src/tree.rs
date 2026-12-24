@@ -34,7 +34,7 @@ pub(crate) struct Captures {
 }
 
 /// The sets of §22.2.1 CharacterClassEscape that have a letter of their own.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Shorthand {
     Digit,
     Space,
@@ -111,7 +111,7 @@ pub(crate) struct Node {
     pub next: Link,
 }
 
-#[derive(Clone, Default, Debug)]
+#[derive(Default, Debug)]
 pub(crate) struct Tree {
     nodes: Vec<Node>,
 }
