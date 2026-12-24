@@ -178,11 +178,13 @@ impl Table {
         (own, true)
     }
 
-    /// Packs `block`, which this world alone holds, if it is whole and smaller packed.
+    /// Packs `block` if this world alone holds it, and it is whole and smaller packed.
     pub fn pack(&mut self, arena: &Arena, units: &mut Units, block: u64) {
-        let at = self.entry(arena, units, block);
+        let Some(at) = self.mine(arena, block) else {
+            return;
+        };
         let unit = entry(arena, at.node, at.index);
-        if unit == ZERO || arena.class(unit) != WHOLE || !arena.alone(unit) {
+        if unit == ZERO || !arena.alone(unit) || arena.class(unit) != WHOLE {
             return;
         }
         let packed = packed::pack(
@@ -195,6 +197,23 @@ impl Table {
             set_entry(arena, at, packed);
             release(arena, units, unit, None);
         }
+    }
+
+    /// The entry of `block`, if there are nodes down to it and all are this world's alone. It makes and parts none: an
+    /// empty node that a fork shares would be one the next trace can neither take out nor leave.
+    fn mine(&self, arena: &Arena, block: u64) -> Option<Entry> {
+        let mut node = self.covers(block).then_some(self.top)?;
+        for level in (0..self.height).rev() {
+            if node == ZERO || !arena.alone(node) {
+                return None;
+            }
+            let index = index(block, level);
+            if level == 0 {
+                return Some(Entry { node, index });
+            }
+            node = entry(arena, node, index);
+        }
+        None
     }
 
     /// Another holder of the same table.

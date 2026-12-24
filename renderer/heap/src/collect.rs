@@ -7,7 +7,7 @@
 //! and a block with nothing alive leaves the table.
 
 use crate::arena::{Arena, CONTENT, RECORDS, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
-use crate::mem::{Mem, PLACES, RUN_BYTES, RUN_VALUES};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, RUN_VALUES};
 use crate::packed;
 use crate::record::{Head, Kind};
 use crate::stack::Stack;
@@ -100,7 +100,7 @@ impl Tracer<'_> {
                         }
                     }
                 }
-                RUN_BYTES => {}
+                RUN_PLAIN => {}
                 _ => self.record(words, Head::of(head)),
             }
         }

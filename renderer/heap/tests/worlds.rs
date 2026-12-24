@@ -1,7 +1,7 @@
 //! Random programs over many worlds, each held against a plain model that copies everything at a fork. The model knows no
 //! block, no table and no window, so what the heap shares, copies, remembers or reclaims wrongly shows as a difference.
 
-use renderer_heap::{Heap, Kind, List, Ref, Root, Value, World, record};
+use renderer_heap::{Heap, Item, Kind, List, Ref, Root, Value, World, record};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -24,7 +24,8 @@ record! {
 
 const NODE: u64 = 1;
 const WIDE: u64 = 2;
-const GLOBALS: usize = 24;
+/// So many that their record fills its block, which is then shared whole and not packed.
+const GLOBALS: usize = 30;
 
 /// Miri runs few steps, over smaller chunks and caches (`cfg!(miri)` in the crate): it asks whether each is sound.
 const fn sized(all: usize, under_miri: usize) -> usize {
@@ -404,6 +405,121 @@ fn a_handle_of_a_sister_world_is_not_read() {
     world.switch(sister);
     world.mem.make::<Node>(0);
     world.mem.get(r);
+}
+
+record! {
+    struct Lists = 3 {
+        gap: u16,
+        gap2: u32,
+        bytes: List<u8>,
+        halves: List<u16>,
+        words: List<u32>,
+        values: List,
+    }
+}
+
+/// The field of `Lists` that a type of items has.
+trait Field: Item + PartialEq + std::fmt::Debug {
+    fn of(random: u64) -> Self;
+    fn field(lists: &mut Lists) -> &mut List<Self>;
+}
+macro_rules! fields {
+    ($($t:ty, $field:ident, $of:expr;)*) => { $(
+        impl Field for $t {
+            fn of(random: u64) -> $t { $of(random) }
+            fn field(lists: &mut Lists) -> &mut List<$t> { &mut lists.$field }
+        }
+    )* };
+}
+fields! {
+    u8, bytes, |v| v as u8;
+    u16, halves, |v| v as u16;
+    u32, words, |v| v as u32;
+    Value, values, |v| Value::int(v as i32);
+}
+
+/// Lists against vectors, in two worlds that change them in turn, through traces and forks.
+fn lists_equal_vectors<T: Field>(seed: u64) {
+    let heap = Heap::new(&[Kind::of::<Lists>()]);
+    let mut random = Random(seed);
+    let mut world = World::new(&heap);
+    let (owner, _) = world.mem.make::<Lists>(0);
+    world.set_anchor(owner);
+    let mut plain: Vec<T> = Vec::new();
+    let mut other: Option<(Root, Vec<T>)> = None;
+    for turn in 0..sized(4000, 80) {
+        let mem = &mut world.mem;
+        let mut list = *T::field(mem.edit(owner));
+        match random.below(40) {
+            0..=24 => {
+                let item = T::of(random.next());
+                list = list.push(mem, item);
+                plain.push(item);
+            }
+            25..=33 if !plain.is_empty() => {
+                let (i, item) = (random.below(plain.len()), T::of(random.next()));
+                list.set(mem, i as u32, item);
+                plain[i] = item;
+            }
+            34 => {
+                let len = random.below(plain.len() + 1);
+                list = list.cut(mem, len as u32);
+                plain.truncate(len);
+            }
+            35 => world.collect_all(),
+            36 => other = Some((world.fork(), plain.clone())),
+            _ => {
+                if let Some((root, theirs)) = other.take() {
+                    other = Some((world.switch(root), std::mem::replace(&mut plain, theirs)));
+                    continue;
+                }
+            }
+        }
+        *T::field(world.mem.edit(owner)) = list;
+        if turn % sized(50, 20) == 0 {
+            assert_eq!(list.len() as usize, plain.len());
+            assert_eq!(list.get(&world.mem, list.len()), None);
+            let read: Vec<T> = (0..list.len())
+                .filter_map(|i| list.get(&world.mem, i))
+                .collect();
+            assert_eq!(read, plain);
+        }
+    }
+}
+
+#[test]
+fn lists_equal_plain_vectors() {
+    for seed in 0..sized(20, 1) as u64 {
+        lists_equal_vectors::<u8>(seed);
+        lists_equal_vectors::<u16>(seed);
+        lists_equal_vectors::<u32>(seed);
+        lists_equal_vectors::<Value>(seed);
+    }
+}
+
+/// A block that is copied and then dies leaves nothing in the table for the next fork to share: the other side, whose
+/// places begin elsewhere, would find a node with nothing in it that is not its own to take out.
+#[test]
+fn a_fork_shares_no_empty_node() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    let (anchor, _) = world.mem.make::<Wide>(4);
+    world.set_anchor(anchor);
+    // Sixteen blocks of 21 places in use, the last filled to its end by a record that dies, so that no block is open.
+    let last = (0..16).map(|_| world.mem.make::<Wide>(20).0).last();
+    let last = last.expect("sixteen records");
+    world.mem.make::<Wide>(10);
+    world.mem.edit(anchor).cells[0] = Value::handle::<WIDE, _>(last);
+    drop(world.fork());
+    world.mem.edit(last).count = 1;
+    world.mem.edit(anchor).cells[0] = Value::HOLE;
+    world.collect_all();
+    let other = world.fork();
+    let _one = world.switch(other);
+    let (r, _) = world.mem.make::<Node>(0);
+    world.mem.edit(anchor).cells[1] = Value::handle::<NODE, _>(r);
+    world.collect_all();
+    assert!(world.mem.stands(r));
 }
 
 /// Threads take worlds that share blocks from one list, run each a while, fork it and put both sides back, so every world

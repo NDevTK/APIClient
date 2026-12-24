@@ -18,7 +18,7 @@ mod value;
 mod world;
 
 pub use census::Census;
-pub use list::List;
+pub use list::{Item, List};
 pub use mem::Mem;
 pub use record::{Field, Head, Kind, Record, Ref, Tail};
 pub use stack::{FRAME, Stack};

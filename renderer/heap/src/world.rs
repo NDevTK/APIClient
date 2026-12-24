@@ -3,8 +3,8 @@
 
 use crate::arena::Arena;
 use crate::collect::collect;
-use crate::list::Row;
-use crate::mem::{Mem, PLACES, RUN_BYTES};
+use crate::list::{Plain, Row};
+use crate::mem::{Mem, PLACES, RUN_PLAIN};
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
@@ -21,10 +21,13 @@ impl Heap {
     /// A heap of the record types `kinds`, which are all it can hold.
     pub fn new(kinds: &[Kind]) -> Arc<Heap> {
         let mut all = [None; 256];
-        for kind in kinds.iter().chain(&[Kind::of::<Row>()]) {
+        for kind in kinds
+            .iter()
+            .chain(&[Kind::of::<Row>(), Kind::of::<Plain>()])
+        {
             let place = &mut all[kind.kind as usize];
             assert!(
-                kind.kind != 0 && kind.kind < RUN_BYTES,
+                kind.kind != 0 && kind.kind < RUN_PLAIN,
                 "{} has a kind that is the heap's own",
                 kind.name
             );

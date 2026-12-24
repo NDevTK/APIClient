@@ -35,11 +35,12 @@ const BATCH: usize = if cfg!(miri) { 8 } else { 256 };
 /// The unit that is always zero: what an absent block reads as.
 pub const ZERO: u32 = 0;
 
-/// What a block holds: records, each with its head; or a part of a run of values or of bytes, which has none. It stands
+/// What a block holds: records, each with its head; or a part of a run of values or of plain
+/// numbers, which has none. It stands
 /// above the count of holders.
 pub const RECORDS: u32 = 0;
 pub const VALUES: u32 = 1 << 28;
-pub const BYTES: u32 = 2 << 28;
+pub const PLAIN: u32 = 2 << 28;
 pub const CONTENT: u32 = 3 << 28;
 /// The block is on its world's list of old blocks written since the last trace.
 pub const WRITTEN: u32 = 1 << 30;

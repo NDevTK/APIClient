@@ -6,11 +6,10 @@
 //! `record::words_as`. It rests on two facts. Any bytes are a `T` once `sound` has seen that they end inside their block,
 //! because a `Field` is any bits. And a reference lives as long as a borrow of `Mem`, whose blocks nobody else writes.
 
-use crate::arena::{BYTES, RECORDS, Units, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
+use crate::arena::{PLAIN, RECORDS, Units, VALUES, WHOLE, WORDS, WRITTEN, ZERO};
 use crate::packed;
 use crate::record::{Head, Record, Ref};
 use crate::table::{ENTRIES, Entry, Table, entry, new_block, set_entry};
-use crate::value::Value;
 use crate::world::Heap;
 use std::cell::{Cell, OnceCell};
 use std::ptr::{null, without_provenance};
@@ -33,7 +32,12 @@ const ONE_RUN: u64 = 4;
 
 /// The kinds of the head of a run, above those of records.
 pub(crate) const RUN_VALUES: u8 = 255;
-pub(crate) const RUN_BYTES: u8 = 254;
+pub(crate) const RUN_PLAIN: u8 = 254;
+
+/// What the blocks of a run hold, by the kind in its head.
+fn content(kind: u8) -> u32 {
+    if kind == RUN_VALUES { VALUES } else { PLAIN }
+}
 
 /// Blocks a world makes between two traces of its young records.
 const YOUNG: usize = 2048;
@@ -230,11 +234,11 @@ impl Mem {
             let (kind, blocks) = self.run_head(run);
             let first = run / PLACES;
             assert!(
-                kind == RUN_VALUES && (first..first + blocks).contains(&block),
+                kind >= RUN_PLAIN && (first..first + blocks).contains(&block),
                 "a write to block {block} of a list whose room was reclaimed or is another world's"
             );
             let arena = &self.heap.arena;
-            unit = new_block(arena, &mut self.units, VALUES);
+            unit = new_block(arena, &mut self.units, content(kind));
             let at = self.table.entry(arena, &mut self.units, block);
             set_entry(arena, at, unit);
         }
@@ -393,7 +397,7 @@ impl Mem {
         self.fresh >= YOUNG
     }
 
-    /// A new run of zeros with room for `places` places behind its head, and the place of the first of them. Only its
+    /// A new run of zeros, of values or of plain numbers, with room for `places` places behind its head, and the place of the first of them. Only its
     /// first block takes memory until the others are written.
     pub(crate) fn make_run(&mut self, kind: u8, places: u64) -> u64 {
         let blocks = (places + 1).div_ceil(PLACES);
@@ -402,7 +406,7 @@ impl Mem {
             blocks < 1 << 40 && (first + blocks) * PLACES < HANDLES_END,
             "a run past a path's 2^48 places"
         );
-        self.begin(first, if kind == RUN_VALUES { VALUES } else { BYTES });
+        self.begin(first, content(kind));
         // The head as a value is none that names a record.
         self.set_word(first * PLACES, None, u64::from(kind) | blocks << 8);
         self.next = (first + blocks) * PLACES;
@@ -411,8 +415,9 @@ impl Mem {
         first * PLACES + 1
     }
 
+    /// The word at `place`, zero where a run has none yet.
     #[inline(always)]
-    fn word(&self, place: u64) -> u64 {
+    pub(crate) fn word(&self, place: u64) -> u64 {
         // SAFETY: `read` gives at least one word, of a block that stays until a `&mut self`.
         unsafe { (*self.read(place)).load(Relaxed) }
     }
@@ -425,16 +430,10 @@ impl Mem {
         unsafe { (*at.add((place % PLACES) as usize)).store(word, Relaxed) };
     }
 
-    /// The value at `place` of a run of values; a hole where none was written.
+    /// Writes the word `index` places behind `first`, the first place of a run or a row behind its head.
     #[inline(always)]
-    pub(crate) fn cell(&self, place: u64) -> Value {
-        Value::of(self.word(place))
-    }
-
-    /// Writes the value `index` places behind `first`, the first place of a run's or a row's values.
-    #[inline(always)]
-    pub(crate) fn set_cell(&mut self, first: u64, index: u32, value: Value) {
-        self.set_word(first + u64::from(index), Some(first), value.word());
+    pub(crate) fn set_run_word(&mut self, first: u64, index: u32, word: u64) {
+        self.set_word(first + u64::from(index), Some(first), word);
     }
 
     /// The kind and the size in blocks of the run whose first place behind the head is `place`; anything else where that

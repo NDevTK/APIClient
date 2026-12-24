@@ -231,7 +231,7 @@ pub(crate) fn words_as<T: Record + ?Sized>(words: &[AtomicU64]) -> &T {
 
 /// Declares a record type: `record! { struct Pair = 7 { flags: u16, count: u32, left: Value, right: Value, } }`.
 ///
-/// The number is the type's kind, 1 to 252, one for each type of the renderer. The fields follow a head of two bytes and
+/// The number is the type's kind, 1 to 251, one for each type of the renderer. The fields follow a head of two bytes and
 /// leave no padding: the declaration does not compile otherwise, and says so. The last field may be a row such as
 /// `cells: [Value]`, whose length is given where the record is made. `refused.rs` holds what does not compile.
 #[macro_export]

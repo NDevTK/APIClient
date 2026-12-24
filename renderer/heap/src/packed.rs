@@ -2,7 +2,7 @@
 //! so blocks thin out as their records die, and a world's part of the stack is seldom a whole block. A packed block is
 //! read where it is and written only once it is a whole one again.
 
-use crate::arena::{Arena, CONTENT, GRAIN, RECORDS, Units, VALUES, WHOLE, WORDS};
+use crate::arena::{Arena, CONTENT, GRAIN, RECORDS, Units, WHOLE, WORDS};
 use crate::record::Head;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -85,15 +85,13 @@ pub fn heads(whole: &[u64; WORDS]) -> impl Iterator<Item = (usize, u8, usize)> {
 
 /// A new unit with the whole block `whole` in packed form, or none if it is no smaller.
 pub fn pack(arena: &Arena, units: &mut Units, whole: &[u64; WORDS], state: u32) -> Option<u32> {
-    let map = match state & CONTENT {
-        VALUES => (0..WORDS).fold(0, |map, i| map | u32::from(whole[i] != 0) << i),
-        RECORDS => {
-            let live = heads(whole).filter(|head| head.1 != 0);
-            live.fold(0, |map, (offset, _, places)| {
-                map | (((1u64 << places) - 1) as u32) << offset
-            })
-        }
-        _ => return None,
+    let map = if state & CONTENT == RECORDS {
+        let live = heads(whole).filter(|head| head.1 != 0);
+        live.fold(0, |map, (offset, _, places)| {
+            map | (((1u64 << places) - 1) as u32) << offset
+        })
+    } else {
+        (0..WORDS).fold(0, |map, i| map | u32::from(whole[i] != 0) << i)
     };
     let class = (8 + map.count_ones() as usize * 8).div_ceil(GRAIN);
     if class >= WHOLE {
