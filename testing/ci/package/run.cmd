@@ -20,5 +20,5 @@ if not defined APICLIENT_DATA set "APICLIENT_DATA=%LOCALAPPDATA%\APIClient"
 set "ANCHORS="
 if defined APICLIENT_CA_BUNDLE set ANCHORS=--additional-trust-anchors "%APICLIENT_CA_BUNDLE%"
 if not exist "%APICLIENT_DATA%\profile" mkdir "%APICLIENT_DATA%\profile"
-"%HERE%apiclient-host.exe" --engine "%HERE%qjs.cwasm" --user-data-dir "%APICLIENT_DATA%\profile" --net-process "%HERE%apiclient-net-process.exe" %ANCHORS% --window --seed "%SEED%"
+"%HERE%apiclient-host.exe" --user-data-dir "%APICLIENT_DATA%\profile" %ANCHORS% --window --seed "%SEED%"
 exit /b %ERRORLEVEL%

@@ -6,14 +6,17 @@ use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_page::{Answer, Pages, Rest};
+use renderer_page::{Answer, Leaves, Pages, Rest, Visit};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &[("location.hash", "#b"), ("window.name", "w")]);
+    pages.open(
+        &mut world,
+        &Visit::of(&[("location.hash", "#b"), ("window.name", "w")]),
+    );
     let mut texts = markup.split('|');
     let mut fired = 0;
     loop {
@@ -106,7 +109,7 @@ fn a_member_that_parses_says_where_its_text_goes() {
     let mut pages = Pages::new(&store);
     pages.asks_writes = true;
     let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &[]);
+    pages.open(&mut world, &Visit::of(&[]));
     let markup = r#"<p id=p></p><script>var p = document.getElementById("p");
         p.innerHTML = "<script>fired(1)<\/script><a title='x"; p.outerHTML = "<textarea>";
         document.body.insertAdjacentHTML("beforeend", "<!--"); print(document.body.outerHTML);</script>"#;
@@ -185,7 +188,7 @@ fn a_request_says_what_of_its_address_is_unknown() {
         ("location.href", "http://a.example/p/q#b%20c"),
         ("location.hash", "#b%20c"),
     ];
-    pages.open(&mut world, &sources);
+    pages.open(&mut world, &Visit::of(&sources));
     let markup = r#"<img src="../r?known"><script>var i = document.createElement("img"); i.src = "r?" + location.hash; i = document.createElement("img"); i.src = "./r?" + location.hash; print(i.src);</script>"#;
     let parser = Pages::parser(&world);
     let markup = Value::name(store.name(markup).0);
@@ -234,7 +237,7 @@ fn a_navigation_says_what_of_its_address_is_unknown() {
         ("location.href", "http://a.example/p"),
         ("window.name", "print(1)"),
     ];
-    pages.open(&mut world, &sources);
+    pages.open(&mut world, &Visit::of(&sources));
     let markup = r#"<body><script>var a = document.createElement("a"); a.setAttribute("href", "javascript:" + name); a.click(); print("goes on");
         location = "known"; location = " javascript:" + name; location.replace("/r?" + name); location.search = name; location.pathname = "known";</script>"#;
     let parser = Pages::parser(&world);
@@ -249,10 +252,9 @@ fn a_navigation_says_what_of_its_address_is_unknown() {
                 let text = text::whole(&store, &world.mem, text);
                 told.push(format!("{} {text}", store.text(member)));
             }
-            Rest::Ask(of) => {
+            Rest::Leaves(Leaves::To(of)) => {
                 let address = world.mem.get(of.request).address;
                 told.push(format!("asks {}", text::whole(&store, &world.mem, address)));
-                pages.answer(&mut world, of.id, Answer::Failed);
             }
             Rest::Missed(_) | Rest::Waits { .. } => {}
             Rest::Done => break,

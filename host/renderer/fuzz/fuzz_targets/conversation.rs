@@ -17,6 +17,8 @@ fn hear(stream: &[u8], cut: usize) -> (Vec<Heard>, Result<(), Broken>) {
             document: Document(number),
             address: Str::new("http://a.test/").expect("short"),
             name: Str::new("").expect("short"),
+            time: 0,
+            seed: 0,
             work: 1,
         });
         conversation.say(&ToRenderer::Body {

@@ -14,6 +14,7 @@ use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Row, tag};
+use renderer_js::store::Store;
 use renderer_js::text;
 
 record! {
@@ -40,8 +41,10 @@ record! {
         how: u32,
         /// 1 once its body was read.
         pub is_used: u32,
-        pub integrity: Value,
+                pub integrity: Value,
         pub signal: Value,
+        /// Of a navigation, a `Row` that has its `Aim`, and else a hole.
+        aim: Value,
         /// The answer: a hole before it, null for a failure, else a `Row` of an image's width and height or a `Reply`. False: nobody
         /// waits for it any more.
         pub answer: Value,
@@ -178,7 +181,7 @@ impl Request {
         (new.purpose, new.address, new.how) = (Use::Fetch as u16, address, how.packed());
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
-        new.module = Value::HOLE;
+        (new.module, new.aim) = (Value::HOLE, Value::HOLE);
         new.method = Value::name(interpreter.store.name("GET").0);
         new.integrity = empty;
         r
@@ -186,6 +189,50 @@ impl Request {
 
     pub fn set_how(mem: &mut Mem, r: Ref<Request>, how: How) {
         mem.edit(r).how = how.packed();
+    }
+}
+
+/// What of a navigation its request does not say: HTML §7.4.2.2 "navigate" and §7.3.1.7 "choose a navigable".
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Aim {
+    /// "History handling behavior" is "replace".
+    pub replaces: bool,
+    /// The name of the navigable that gets the document, `_blank` for a new one, or nothing for the page's own.
+    pub window: String,
+    /// HTML §4.6.5 `noopener`: the new window does not know of this one.
+    pub is_alone: bool,
+    /// The referrer policy that the element states, or nothing.
+    pub policy: String,
+    /// HTML §4.6.6 Downloading resources: the document is kept as a file, of this name if it is one.
+    pub download: Option<String>,
+}
+
+impl Aim {
+    pub(crate) fn give(&self, store: &Store, mem: &mut Mem, r: Ref<Request>) {
+        let text = |of: &str| Value::name(store.name(of).0);
+        let cells = [
+            Value::boolean(self.replaces),
+            text(&self.window),
+            Value::boolean(self.is_alone),
+            text(&self.policy),
+            self.download.as_deref().map_or(Value::NULL, text),
+        ];
+        let cells = List::default().extend(mem, cells);
+        let aim = Row::value(Row::of(mem, cells));
+        mem.edit(r).aim = aim;
+    }
+
+    pub fn of(store: &Store, mem: &Mem, r: Ref<Request>) -> Aim {
+        let cells = mem.get(Row::at(mem.get(r).aim)).cells;
+        let at = |i| cells.get(mem, i).expect("each part of an aim");
+        let text = |v| text::whole(store, mem, v).to_string();
+        Aim {
+            replaces: at(0) == Value::TRUE,
+            window: text(at(1)),
+            is_alone: at(2) == Value::TRUE,
+            policy: text(at(3)),
+            download: Some(at(4)).filter(|v| *v != Value::NULL).map(text),
+        }
     }
 }
 
@@ -241,12 +288,15 @@ pub fn ask_for(
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let all = tasks::of(interpreter, mem);
     let requests = mem.get(all).requests;
+    let is_heard = mem.get(r).purpose() != Use::Navigation;
     let id = requests.len() + 1;
     mem.edit(r).id = id;
     let me = value(r);
     let requests = requests.push(mem, me);
     let of = mem.edit(all);
-    (of.requests, of.open) = (requests, of.open + 1);
+    // Nothing of the page hears of what a navigation brings.
+    let waits = u32::from(is_heard);
+    (of.requests, of.open) = (requests, of.open + waits);
 }
 
 pub fn request(v: Value) -> Ref<Request> {
@@ -278,7 +328,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     let found = mem.get(all).requests.get(mem, id - 1);
     let me = found.expect("an answer names a request that was made");
     let r = request(me);
-    if mem.get(r).answer != Value::HOLE {
+    if mem.get(r).answer != Value::HOLE || mem.get(r).purpose() == Use::Navigation {
         return;
     }
     mem.edit(all).open -= 1;
@@ -288,7 +338,8 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation | Use::Pauses => mem.edit(r).answer = answer,
+        Use::Navigation => unreachable!("nothing waits for a navigation"),
+        Use::Pauses => mem.edit(r).answer = answer,
         Use::Exchange => {
             mem.edit(r).answer = answer;
             exchange::answered(interpreter, mem, r);

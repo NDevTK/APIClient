@@ -1,9 +1,7 @@
 //! The trusted zone's egress decision: one rule over one computed signal vector, for every act that reaches
 //! another party (a fetch, a navigation, a program or subresource load, a cross-document post). Whose act it is
-//! rests on the instance's role, which the zone stamps from its own registry: the person's instance performs
-//! the observed world's acts, a solving instance's act is answered from the person's record of it or is the
-//! tool's own, and no fact an engine states about its own act makes a request leave. A request leaves by a
-//! default arm (the person's own act, or one reaching the attacker site this zone answers) or because the person
+//! rests on its role: a visit's, which is the person's, or a solving path's, which is the tool's own. A request leaves
+//! by a default arm (the person's own act, or one reaching the attacker site this zone answers) or because the person
 //! permitted every gating signal's value at its origin; otherwise it is refused, naming the fact that decided.
 
 use crate::egress_url::{EgressUrl, widenable};
@@ -16,9 +14,9 @@ pub enum Reach {
     Forced,
 }
 
-/// Whose instance asks: the person's own, which runs the observed world and forks nothing (main.c's
-/// qjs_set_observed_world), or a solving one. The zone stamps it from its registry's record of the instance's
-/// browsing context group; no engine statement sets it.
+/// Whose act a page's request is: the person's, whose visit of the page comes to it by itself, or the tool's, on a path that
+/// it forced or gave another text. Which path asks is the renderer's statement, and there is no other witness of it: one
+/// that lies has the visit's permissions, which are those of the one document that it holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Role {
     Person,
@@ -31,34 +29,30 @@ pub fn method_is_safe(method: &str) -> bool {
     matches!(method, "GET" | "HEAD" | "OPTIONS" | "TRACE")
 }
 
-/// Who asks: an instance, by the role its registry record stamps, or the person, whose click on the solver panel's Send
-/// sends one request the zone composed. An instance's role is a `Role`, which has no word for the second, so no
-/// instance's act can be judged as the person's send.
+/// Who asks: a page, or the person, whose click on the solver panel's Send sends one request the zone composed. A page's
+/// role is a `Role`, which has no word for the second, so no page's act can be judged as the person's send.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Asker {
-    Instance(Role),
+    Page(Role),
     PersonSend,
 }
 
 impl From<Role> for Asker {
     fn from(role: Role) -> Asker {
-        Asker::Instance(role)
+        Asker::Page(role)
     }
 }
 
 /// Who answers an act, computed by the decision from the asker and the act's stated facts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Answerer {
-    /// The person's instance performs it: it leaves where admitted, and its answer is the observed world's.
+    /// The visit makes it: it leaves where admitted, and its answer is the visit's.
     Person,
-    /// A solving instance re-executes an act of the person's unforced run: the person's record of that act
-    /// answers it, whatever its admission, and it never leaves.
-    Record,
     /// The person's send from the solver panel: it leaves each time, whatever was already answered, and its answer is the
-    /// panel's to show and the tool's acts' to be answered from, never the observed world's.
+    /// panel's to show and the tool's acts' to be answered from, never the visit's.
     Send,
-    /// The tool's own act (a forced, driven or pinned path, or a document one reached): an identical observed
-    /// act's record answers it where one exists; otherwise it leaves only where admitted.
+    /// The tool's own act (a forced, driven or pinned path, or a document one reached): the record of an identical act of
+    /// the visit answers it where one exists; otherwise it leaves only where admitted.
     Tool,
 }
 
@@ -106,89 +100,6 @@ pub struct DocRecord {
     pub reach: Reach,
     pub driven: bool,
     pub pinned: bool,
-}
-
-/// What an instance states about its own act's path: its provenance, drive mark and witness mark.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct Marks {
-    pub provenance: Reach,
-    pub driven: Driven,
-    pub pinned: Pinned,
-}
-
-impl Marks {
-    /// solver/engine.c's engine_record_head word, `<derived|forced>,<driven|undriven>,<pinned|unpinned>`; None
-    /// for any other.
-    pub fn of_word(w: &str) -> Option<Marks> {
-        let mut m = w.split(',');
-        let marks = Marks {
-            provenance: match m.next()? {
-                "derived" => Reach::Derived,
-                "forced" => Reach::Forced,
-                _ => return None,
-            },
-            driven: match m.next()? {
-                "driven" => Driven::Driven,
-                "undriven" => Driven::Undriven,
-                _ => return None,
-            },
-            pinned: match m.next()? {
-                "pinned" => Pinned::Pinned,
-                "unpinned" => Pinned::Unpinned,
-                _ => return None,
-            },
-        };
-        m.next().is_none().then_some(marks)
-    }
-}
-
-/// Which act a statement of marks is about: a request or a cross-document act, or one that makes a document (a
-/// navigable's create, open or provision record), whose path the engine states from engine_prov_of_running_path.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Stated {
-    Act,
-    Document,
-}
-
-/// The typed contract over an instance's statement of its own act's marks, against the role the zone stamps and
-/// its records of the asking documents; Err names the broken clause, which the host answers as a bad message.
-/// The person's instance forks and drives nothing (main.c's qjs_set_observed_world), so it states no forced,
-/// driven or pinned mark. Every timeline of a document takes its arrival's marks before it parks a request
-/// (engine.c's engine_seed_root_flow, flow_join_take) and a line's marks fold over its askers, so a mark every
-/// asker's record carries is stated.
-pub fn marks_contract(
-    role: Role,
-    act: Stated,
-    m: Marks,
-    askers: &[DocRecord],
-) -> Result<(), &'static str> {
-    if role == Role::Person
-        && (m.provenance == Reach::Forced
-            || m.driven == Driven::Driven
-            || m.pinned == Pinned::Pinned)
-    {
-        return Err(
-            "the person's instance stated a forced, driven or pinned act, which a world that forks and \
-                    drives nothing cannot take",
-        );
-    }
-    if act == Stated::Document && m.provenance == Reach::Observed {
-        return Err("a document-making act stated `observed`, which no running path is");
-    }
-    if !askers.is_empty() {
-        if askers.iter().all(|d| d.reach == Reach::Forced) && m.provenance != Reach::Forced {
-            return Err(
-                "an act of documents a forced path reached stated a provenance short of `forced`",
-            );
-        }
-        if askers.iter().all(|d| d.driven) && m.driven != Driven::Driven {
-            return Err("an act of documents a drive reached stated no drive mark");
-        }
-        if askers.iter().all(|d| d.pinned) && m.pinned != Pinned::Pinned {
-            return Err("an act of documents a pin reached stated no witness mark");
-        }
-    }
-    Ok(())
 }
 
 /// The facts one request is judged on. `asker`, `actor` and `doc` are the zone's own; provenance, witness,
@@ -325,7 +236,7 @@ const SIGNALS: [SignalDecl; SIGNAL_COUNT] = [
         never: &[],
         default_only: &[],
     },
-    // solver/engine.h's witness mark: whether the flow had determined a source's value on an arm nothing
+    // The witness mark: whether the flow had determined a source's value on an arm nothing
     // observed before building the address; a document reached on a pin makes every request of it `pinned`.
     SignalDecl {
         name: "witness",
@@ -418,8 +329,8 @@ const ARMS: [DefaultArm; 3] = [
     },
     DefaultArm {
         when: &[(Signal::Role, &["person"])],
-        why: "the person's own instance made this request: the person named the address, or the page they navigated \
-              to made it on the one run that instance executes — this browser being a browser",
+        why: "the person's own visit made this request: the person named the address, or the page they navigated \
+              to made it on its unforced run — this browser being a browser",
     },
     DefaultArm {
         when: &[(Signal::Role, &["person-send"])],
@@ -427,11 +338,8 @@ const ARMS: [DefaultArm; 3] = [
     },
 ];
 
-/// The stated facts of an act on the page's own unforced run, from a document that run reached. A solving
-/// instance's act holding every one re-executes an act of the person's world (Answerer::Record); one failing any
-/// is the tool's own (Answerer::Tool), and its refusal names the first it fails that the origin does not permit.
-/// Each conjunct parts one population of the tool's acts from the person's, so none may be dropped: a load the
-/// zone composes in a solving world (`actor=tool`) is no act of the page's run.
+/// The stated facts of an act on the page's own unforced run, from a document that run reached. The refusal of an act of
+/// the tool names the first of these that it fails and that the origin does not permit.
 const UNFORCED: [(Signal, &[&str]); 4] = [
     (Signal::Provenance, &["observed", "derived"]),
     (Signal::DocReach, &["observed", "derived"]),
@@ -486,36 +394,9 @@ pub struct Decision {
 }
 
 impl Decision {
-    /// Whether the act may reach its destination itself: never for a re-execution, which the person's record
-    /// answers; otherwise where admitted (a tool's act once no identical observed act's record answers it).
+    /// Whether the act may reach its destination itself: a tool's act once no identical act of the visit answers it.
     pub fn may_leave(&self) -> bool {
-        self.answerer != Answerer::Record && !matches!(self.admitted, Admission::Refused(_))
-    }
-
-    /// The grant a widened admission relied on, as solver/recipe.h's grant line: the origin whose row admitted
-    /// it, then a `signal=value` pair for each gating signal's value the act holds, sorted by signal name, so a
-    /// recipe names a grant by what it permits and never by the table's layout. None for a default arm or a
-    /// refusal, which rely on no grant.
-    pub fn relied_grant(&self) -> Option<String> {
-        let Admission::Widened(origin) = &self.admitted else {
-            return None;
-        };
-        let mut pairs: Vec<(&str, &str)> = ALL_SIGNALS
-            .into_iter()
-            .filter(|&s| SIGNALS[s as usize].gates)
-            .map(|s| {
-                (
-                    signal_name(s),
-                    signal_value_name(s, self.vector[s as usize]),
-                )
-            })
-            .collect();
-        pairs.sort_unstable();
-        let mut line = origin.clone();
-        for (s, v) in pairs {
-            line.push_str(&format!(" {s}={v}"));
-        }
-        Some(line)
+        !matches!(self.admitted, Admission::Refused(_))
     }
 }
 
@@ -828,7 +709,7 @@ impl Zone {
         );
         let mut v: Vector = [0; SIGNAL_COUNT];
         v[Signal::Role as usize] = match f.asker {
-            Asker::Instance(role) => role as usize,
+            Asker::Page(role) => role as usize,
             Asker::PersonSend => SEND_ROLE,
         };
         v[Signal::Destination as usize] = destination_index(f.destination);
@@ -924,15 +805,12 @@ impl Zone {
             .all(|(&(s, _), &mask)| mask & (1 << v[s as usize]) != 0)
     }
 
-    /// Who answers an act of vector `v`: the role decides whose instance it is, and only a solving instance's
-    /// statement of its own facts parts its re-executions of the person's world from the tool's own acts.
+    /// Who answers an act of vector `v`, by whose act it is.
     fn answerer(&self, v: &Vector) -> Answerer {
         if v[Signal::Role as usize] == Role::Person as usize {
             Answerer::Person
         } else if v[Signal::Role as usize] == SEND_ROLE {
             Answerer::Send
-        } else if Zone::holds(&UNFORCED, &self.unforced_masks, v) {
-            Answerer::Record
         } else {
             Answerer::Tool
         }
@@ -995,40 +873,6 @@ impl Zone {
         }
         decided(Admission::Refused(ALL_SIGNALS[first]))
     }
-
-    /// A cross-document act (HTML §9.3.3 Posting messages, a cross-agent operation) of an instance of `role`,
-    /// judged by the same rule as a fetch: the receiving instance's serialized origin, the sending timeline's
-    /// marks and the acting document's record.
-    pub fn decide_cross_document(
-        &self,
-        role: Role,
-        target_origin: &str,
-        marks: Marks,
-        doc: DocRecord,
-    ) -> Result<Decision, crate::egress_url::NoAddress> {
-        // It carries no address, so its URL is the receiving document's origin; an opaque origin, which no widening
-        // can name, is asked as about:blank's.
-        let url = if target_origin.contains("://") {
-            format!("{target_origin}/")
-        } else {
-            String::from("about:blank")
-        };
-        self.decide(&Facts {
-            asker: role.into(),
-            url: &url,
-            destination: "",
-            provenance: marks.provenance,
-            doc,
-            pinned: marks.pinned,
-            actor: Actor::Page,
-            driven: marks.driven,
-            address: Bytes::Concrete,
-            body: Body::None,
-            method: "GET",
-            credentialed: false,
-            headers: None,
-        })
-    }
 }
 
 impl Default for Zone {
@@ -1084,10 +928,9 @@ mod tests {
         zone.decide(f).expect("the address parses")
     }
 
-    /// The unconfigured default sends the person's instance's act, whatever kind of act it is; a solving
-    /// instance's act on the unforced run is answered from the person's record and never leaves; the tool's own
-    /// act is refused, naming the stated fact that makes it the tool's, until the person widens the origin; a
-    /// part with no example never leaves, widened or not.
+    /// The unconfigured default sends the visit's act, whatever kind of act it is; the tool's own act is refused, naming
+    /// the stated fact that makes it the tool's, until the person widens the origin; a part with no example never leaves,
+    /// widened or not.
     #[test]
     fn the_default_sends_the_person_own_act_only() {
         let mut zone = Zone::new();
@@ -1096,13 +939,9 @@ mod tests {
             let person = decided(&zone, &own_act(Role::Person, d));
             assert!(matches!(person.admitted, Admission::Default(1, _)));
             assert_eq!(person.answerer, Answerer::Person);
-            let replay = decided(&zone, &own_act(Role::Solving, d));
-            assert_eq!(
-                replay.answerer,
-                Answerer::Record,
-                "`{d}` re-executes the person's act"
-            );
-            assert!(!replay.may_leave());
+            let tool = decided(&zone, &own_act(Role::Solving, d));
+            assert_eq!(tool.answerer, Answerer::Tool);
+            assert!(!tool.may_leave());
         }
         let composed = Facts {
             actor: Actor::Tool,
@@ -1135,20 +974,6 @@ mod tests {
             Admission::Widened(ORIGIN.to_owned())
         );
         assert_eq!(
-            decided(&zone, &forced).relied_grant().as_deref(),
-            Some(
-                "https://app.test actor=page bytes=concrete cookies=yes destination=value \
-                 doc-reach=observed header-authority=unknown lineage=unknown method=GET \
-                 provenance=forced reaches=another-party url-authority=unknown witness=unpinned"
-            ),
-            "a widened admission names its origin and every gating value it held, by signal name"
-        );
-        assert_eq!(
-            decided(&zone, &own_act(Role::Person, "")).relied_grant(),
-            None
-        );
-        assert!(!decided(&zone, &own_act(Role::Solving, "")).may_leave());
-        assert_eq!(
             decided(&zone, &unknown).admitted,
             Admission::Refused(Signal::Bytes)
         );
@@ -1176,7 +1001,6 @@ mod tests {
         let d = decided(&zone, &forced_post(Asker::PersonSend));
         assert_eq!(d.answerer, Answerer::Send);
         assert!(d.may_leave() && matches!(d.admitted, Admission::Default(2, _)));
-        assert_eq!(d.relied_grant(), None);
         let unfilled = Facts {
             body: Body::Unknown,
             ..forced_post(Asker::PersonSend)
@@ -1318,81 +1142,5 @@ mod tests {
             }
         }
         assert_eq!(asked, 3 * 2 * 2 * 2 * 2 * 2 * 2 * 3 * 9 * 3 * 3 * 4 * 2 * 2);
-    }
-
-    /// The typed contract: the person's instance states no forced, driven or pinned act, no document-making act is
-    /// `observed`, and an act whose asking documents all carry a mark states it.
-    #[test]
-    fn stated_marks_answer_to_the_zone_records() {
-        let plain = Marks {
-            provenance: Reach::Derived,
-            driven: Driven::Undriven,
-            pinned: Pinned::Unpinned,
-        };
-        let observed = DocRecord {
-            reach: Reach::Observed,
-            driven: false,
-            pinned: false,
-        };
-        let forced = DocRecord {
-            reach: Reach::Forced,
-            driven: true,
-            pinned: true,
-        };
-        assert_eq!(
-            marks_contract(Role::Person, Stated::Act, plain, &[observed]),
-            Ok(())
-        );
-        for m in [
-            Marks {
-                provenance: Reach::Forced,
-                ..plain
-            },
-            Marks {
-                driven: Driven::Driven,
-                ..plain
-            },
-            Marks {
-                pinned: Pinned::Pinned,
-                ..plain
-            },
-        ] {
-            assert!(marks_contract(Role::Person, Stated::Act, m, &[]).is_err());
-            assert_eq!(marks_contract(Role::Solving, Stated::Act, m, &[]), Ok(()));
-        }
-        let seen = Marks {
-            provenance: Reach::Observed,
-            ..plain
-        };
-        assert_eq!(
-            marks_contract(Role::Solving, Stated::Act, seen, &[]),
-            Ok(())
-        );
-        assert!(marks_contract(Role::Solving, Stated::Document, seen, &[]).is_err());
-        assert!(marks_contract(Role::Solving, Stated::Act, seen, &[forced]).is_err());
-        assert!(marks_contract(Role::Solving, Stated::Act, plain, &[forced]).is_err());
-        assert_eq!(
-            marks_contract(Role::Solving, Stated::Act, seen, &[forced, observed]),
-            Ok(())
-        );
-        let all = Marks {
-            provenance: Reach::Forced,
-            driven: Driven::Driven,
-            pinned: Pinned::Pinned,
-        };
-        assert_eq!(
-            marks_contract(Role::Solving, Stated::Act, all, &[forced]),
-            Ok(())
-        );
-        assert_eq!(Marks::of_word("forced,driven,pinned"), Some(all));
-        assert_eq!(Marks::of_word("derived,undriven,unpinned"), Some(plain));
-        for w in [
-            "observed,undriven,unpinned",
-            "derived,undriven",
-            "derived,undriven,unpinned,x",
-            "",
-        ] {
-            assert_eq!(Marks::of_word(w), None);
-        }
     }
 }

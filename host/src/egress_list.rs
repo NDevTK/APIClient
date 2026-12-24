@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use apiclient_view::surface::{Change, Feed, RefusedRow, Row, RowKey};
 
 use crate::fetch::Grant;
-use crate::panel_document::{
-    self, Count, Detail, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Tab,
+use crate::panel_state::{
+    Count, Detail, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Tab,
 };
 use crate::person_send::stripped;
 use crate::plain_words;
@@ -218,7 +218,7 @@ impl EgressList {
                 }
             })
             .collect();
-        let n = panel_document::lines(room.slots);
+        let n = room.lines();
         let detail = self.detail.as_ref().map(|g| {
             let grant = grants(&g.0, &g.1, &g.2);
             let lines = self.detail_lines(g, &grant, room.columns);
@@ -306,8 +306,7 @@ impl EgressList {
             PanelIntent::Sort | PanelIntent::Attacker => {
                 return Err("the list has one order".to_owned());
             }
-            PanelIntent::Close
-            | PanelIntent::Tab(_)
+            PanelIntent::Tab(_)
             | PanelIntent::Filter
             | PanelIntent::FilterClear
             | PanelIntent::PageUp
@@ -324,7 +323,7 @@ impl EgressList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_document::room;
+    use crate::panel_state::room;
     use apiclient_view::surface::RefusedWitness;
 
     fn refused(seq: u64, origin: &str, value: &str) -> Row {

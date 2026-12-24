@@ -74,8 +74,9 @@ record! {
     /// What a path is, beside its realm: the record its world's anchor names.
     pub struct Path = 6 {
         /// The answer the driver gave to the question the path stands at: 1 for no, 2 for yes, 0 for none.
-        answer: u16,
-        gap: u32,
+                answer: u16,
+        /// 1 for a path on which nothing is unknown: what it reads from outside is the text that the visit found.
+        pub is_plain: u32,
         pub realm: Ref<Realm>,
         /// Symbols and private names the path has made.
         pub symbols: u64,

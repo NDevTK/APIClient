@@ -26,13 +26,11 @@ pub struct AttackPage<'a> {
     pub origin: &'a str,
     /// What no run asked the server of the address the steps open.
     pub not_asked: Option<String>,
-    pub look: Look<'a>,
+    pub look: Look,
 }
 
 /// What tells that it worked.
-pub enum Look<'a> {
-    /// The payload posts this number to the window that opened its page, or to the one that frames it.
-    Marker(&'a str),
+pub enum Look {
     /// The target's page sends a request, said in words.
     Request(String),
     /// The payload shows an alert on the target's page, which nothing tells this one.
@@ -242,10 +240,6 @@ impl AttackPage<'_> {
             place = format!("Host this page on {o}. The target reads who sent the message.");
         }
         let look = match &self.look {
-            Look::Marker(m) => {
-                block_of["look"] = json!({"marker": m});
-                "When it works, the proof tells this page and a line appears here."
-            }
             Look::Request(said) => said,
             Look::Alert => "When it works, the target's page shows an alert.",
         };
@@ -290,7 +284,7 @@ mod tests {
             page: "https://v.test/p",
             origin: "https://v.test",
             not_asked: None,
-            look: Look::Marker("123456789012345"),
+            look: Look::Alert,
         }
     }
 
@@ -332,7 +326,6 @@ mod tests {
             json!({"k": [1, null, "x"], "__proto__": 2, "in": {"$": "object", "value": [["$", "y"]]}})
         );
         assert_eq!(poc["target"], "https://v.test");
-        assert_eq!(poc["look"]["marker"], "123456789012345");
         assert!(poc.get("host").is_none() && !page.contains("Host this page"));
     }
 

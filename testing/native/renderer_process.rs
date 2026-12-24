@@ -85,6 +85,8 @@ impl Heard {
             document: Document(number),
             address: Str::new(address).expect("a short address"),
             name: Str::new(name).expect("a short name"),
+            time: 0,
+            seed: 0,
             work: WORK,
         });
         self.renderer.body(Document(number), bytes);
@@ -514,6 +516,7 @@ fn stand_in(mode: &str) -> ! {
         frame(&ToHost::Ask {
             document: Document(1),
             request: Request(request),
+            at: 0,
             way: Way {
                 forced: false,
                 pinned: false,
@@ -588,6 +591,8 @@ fn a_renderer_that_breaks_the_conversation_is_ended() {
             document: Document(2),
             address: Str::new("http://a.test/").expect("short"),
             name: Str::new("").expect("short"),
+            time: 0,
+            seed: 0,
             work: WORK,
         });
         heard.renderer.say(&ToRenderer::Body {

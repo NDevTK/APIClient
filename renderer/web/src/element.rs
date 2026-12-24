@@ -1,6 +1,7 @@
 //! DOM §4.9 Interface Element, its attributes.
 
 use crate::collection::{self, Filter};
+use crate::control;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
@@ -184,11 +185,15 @@ pub fn change_of(
     name: QName,
     value: Option<Value>,
 ) {
+    let before = control::before(interpreter.store, mem, element, name);
     match value {
         Some(value) => attributes::set(interpreter.store, mem, element, name, value),
         None => {
             attributes::remove(mem, element, name);
         }
+    }
+    if let Some(before) = before {
+        control::changed(interpreter, mem, element, name, before);
     }
     script::changed(interpreter, mem, element, name, value.is_some());
     let value = value.unwrap_or(Value::NULL);

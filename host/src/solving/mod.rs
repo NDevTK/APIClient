@@ -1,23 +1,23 @@
-//! The solving of pages: each in a renderer of its own (host/renderer), which is given a page's bytes and work, and says what it
-//! found. The person's page is served apart from it and waits for none of it.
+//! The pages of the person's visits: each in a renderer of its own (host/renderer), which is given a page's bytes and work, runs
+//! the path that the visit takes beside all others, and says what it found.
 
 mod requests;
 mod rows;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::records::Long;
 use apiclient_messages::{Credentials, Destination, Document, Str, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_renderer::{Asked, Event, Renderer};
-use apiclient_sandbox::pump::{PeerEvent, Pump};
+use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Priority, Refused};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
 
-use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch};
-use crate::registry::serialized_origin;
+use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch, serialized_origin};
+
 use rows::{AskedFor, Solved};
 
 /// The one document of each renderer. A document that another one makes comes with the frames.
@@ -90,6 +90,9 @@ struct Solver {
     renderer: Renderer,
     document: DocumentRecord,
     top_level_site: String,
+    /// The moment that the page's own clock counts from. It lies behind the one that the page began at by as much as a request of the
+    /// visit came later than that clock had it, since what follows on that request is as much later too.
+    began: Instant,
     state: State,
     /// How many slices of work it was given.
     slices: u64,
@@ -106,6 +109,7 @@ struct Solver {
 pub struct Owed {
     page: PageId,
     asked: Box<Asked>,
+    /// When it left, or would have.
     since: Instant,
 }
 
@@ -126,11 +130,52 @@ pub struct Solving {
     paused: Option<PageId>,
 }
 
+/// Milliseconds since 1970.
+fn now() -> u64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    let since = since.expect("the machine's clock is past 1970");
+    u64::try_from(since.as_millis()).expect("it is not so late")
+}
+
+/// A number of the system's own randomness, so that no visit draws what another did.
+fn random() -> u64 {
+    let mut bytes = [0; 8];
+    apiclient_sandbox::platform::fill_random(&mut bytes);
+    u64::from_le_bytes(bytes)
+}
+
 /// The renderer's program, which stands beside this one.
 fn program() -> PathBuf {
-    let host = std::env::current_exe().expect("a program has a path");
-    let name = format!("apiclient-renderer-process{}", std::env::consts::EXE_SUFFIX);
-    host.with_file_name(name)
+    crate::beside("apiclient-renderer-process")
+}
+
+/// Has a renderer start, seal itself and solve an empty page. Why it did not.
+pub fn selftest(pump: &Pump) -> Result<(), String> {
+    let mut renderer = Renderer::start(pump, &program(), &[], Priority::BestEffort);
+    let renderer = renderer.as_mut().map_err(|refused| refused.0.clone())?;
+    renderer.say(&ToRenderer::Commit {
+        document: DOCUMENT,
+        address: Str::new("https://a.test/").expect("it is short"),
+        name: Str::new("").expect("it is short"),
+        time: 0,
+        seed: 0,
+        work: SLICE,
+    });
+    renderer.body(DOCUMENT, b"<!doctype html>");
+    loop {
+        let Some(Next::Peer(_, event)) = pump.next_any(None) else {
+            return Err("nothing came of it".to_owned());
+        };
+        match renderer.hear(event).into_iter().next() {
+            // A part of a message.
+            None => {}
+            Some(Event::Said(ToHost::Resting { .. })) => {
+                renderer.end();
+                return Ok(());
+            }
+            Some(event) => return Err(format!("{event:?}")),
+        }
+    }
 }
 
 impl Solving {
@@ -144,6 +189,8 @@ impl Solving {
             document: DOCUMENT,
             address,
             name: Str::new("").expect("it is short"),
+            time: now(),
+            seed: random(),
             work: SLICE,
         });
         renderer.body(DOCUMENT, &page.body);
@@ -152,6 +199,7 @@ impl Solving {
             renderer,
             document: page.document,
             top_level_site: page.top_level_site,
+            began: Instant::now(),
             state: State::Runs,
             slices: 1,
             open: 0,
@@ -196,8 +244,7 @@ impl Solving {
                 Event::Said(ToHost::Crashed { what }) => page.crashed = Some(what.to_string()),
                 Event::Said(message) => unreachable!("{message:?} is a part of a request"),
                 Event::Asked(asked) => match page.ask(&asked, zone) {
-                    Ok(fetch) => {
-                        let since = Instant::now();
+                    Ok((fetch, since)) => {
                         let page = id;
                         owed.push((fetch, Owed { page, asked, since }));
                     }
@@ -352,8 +399,16 @@ impl Solver {
         })
     }
 
-    fn ask(&mut self, asked: &Asked, zone: &mut Zone<'_>) -> Result<FetchId, String> {
-        let request = requests::request(asked, &self.document, Instant::now())?;
+    /// Begins the fetch for a request, which leaves when real time comes to the moment that the page's clock had: that clock may
+    /// be ahead, and no server is asked sooner than a browser would. With the moment.
+    fn ask(&mut self, asked: &Asked, zone: &mut Zone<'_>) -> Result<(FetchId, Instant), String> {
+        let since = Duration::from_millis(asked.at.into());
+        let now = Instant::now();
+        if !asked.way.forced && !asked.way.pinned {
+            self.began += now.saturating_duration_since(self.began + since);
+        }
+        let at = now.max(self.began + since);
+        let request = requests::request(asked, &self.document, at)?;
         self.open += 1;
         let of = AskedFor {
             destination: match asked.destination {
@@ -369,7 +424,7 @@ impl Solver {
         };
         self.asked.insert(asked.request.0, of);
         let site = Some(self.top_level_site.clone());
-        Ok(zone.fetch.begin(zone.net, request, site))
+        Ok((zone.fetch.begin(zone.net, request, site), at))
     }
 
     fn end(&mut self) {

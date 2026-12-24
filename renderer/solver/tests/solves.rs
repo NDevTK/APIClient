@@ -7,8 +7,10 @@ use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::machine;
 use renderer_js::store::Store;
-use renderer_page::{Pages, Rest};
+use renderer_page::{Pages, Rest, Visit};
 use renderer_solver::{Counts, End, Explorer, NO_ROOM, Waits};
+
+const VISIT: [(&str, &str); 1] = [("location.href", "https://a.test/")];
 
 /// The document whose only script this is.
 fn document(source: &str) -> String {
@@ -17,7 +19,7 @@ fn document(source: &str) -> String {
 
 fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
     let store = renderer_page::store();
-    let mut explorer = Explorer::new(&store, &document(source), &[]);
+    let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     // A text has any number of pieces, so a script that splits one has paths without end.
     let most = if source.contains("split") {
         400
@@ -42,7 +44,7 @@ impl<'s> Page<'s> {
         let mut world = World::new(&renderer_page::heap(1 << 32));
         let mut pages = Pages::new(store);
         pages.interpreter.asks_sources = true;
-        pages.open(&mut world, &[]);
+        pages.open(&mut world, &Visit::of(&VISIT));
         let parser = Pages::parser(&world);
         let markup = Value::name(store.name(&document(source)).0);
         Parser::feed(&mut world.mem, parser, markup);
@@ -829,7 +831,7 @@ fn worlds_that_have_no_room_are_made_again() {
     );
     let ends = |ceiling| {
         let store = renderer_page::store();
-        let mut explorer = Explorer::within(ceiling, &store, &document(&source), &[]);
+        let mut explorer = Explorer::within(ceiling, &store, &document(&source), &Visit::of(&[]));
         let mut turns = 0;
         while explorer.turn(1000) == Waits::New {
             turns += 1;
@@ -854,7 +856,7 @@ fn a_path_that_takes_all_memory_ends() {
     let store = renderer_page::store();
     let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
         if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
-    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &[]);
+    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &Visit::of(&[]));
     while explorer.turn(1000) != Waits::Nothing {}
     let ends = explorer.ended.iter();
     let mut ends: Vec<_> = ends
@@ -937,5 +939,80 @@ fn an_address_made_of_an_unknown_is_solved() {
             ("#k", "/ some"),
             ("#new", "/ new"),
         ],
+    );
+}
+
+/// The document's own address, whose path, query and fragment are from outside: what is read of the whole is read of its parts, and
+/// an address made of the whole asks nothing.
+#[test]
+fn the_document_s_address_is_made_of_its_parts() {
+    let printed = "https: a.test https://a.test";
+    leads(
+        "print(location.protocol, location.host, location.origin);",
+        &[("", printed)],
+    );
+    leads(
+        "var u = new URL(location.href); print(u.protocol, u.host, u.origin);",
+        &[("/  ", printed)],
+    );
+    leads(
+        "var u = new URL(location.href);
+        print(u.pathname === '/new' ? 'new' : 'some', u.hash === '#x' ? 'x' : 'other');",
+        &[
+            ("/  ", "some other"),
+            ("/  #x", "some x"),
+            ("/new  ", "new other"),
+            ("/new  #x", "new x"),
+        ],
+    );
+    // One that a script changed says no more what it was made of but by its text.
+    leads(
+        "var u = new URL(location.href); u.hash = ''; u = new URL(u.toString()); print(u.host, u.pathname === '/new' ? 'new' : 'some');",
+        &[
+            ("/  ", "a.test some"),
+            ("/ ?a ", "a.test some"),
+            ("/new  ", "a.test new"),
+            ("/new ?a ", "a.test new"),
+        ],
+    );
+    leads(
+        "var u = new URL('//' + location.host + location.pathname + '?q', location.href);
+        print(u.host, u.search ? 'search' : 'none', u.pathname === '/new' ? 'new' : 'some');",
+        &[
+            ("/  ", "a.test search some"),
+            ("/new  ", "a.test search new"),
+        ],
+    );
+    leads(
+        "var u = new URL('/static/a.js', location.href);
+        print(u.href, new URL('b.js', document.baseURI).host);",
+        &[("/  ", "https://a.test/static/a.js a.test")],
+    );
+    leads(
+        "print(location.href.indexOf('#new') > 0 ? 'new' : 'some');",
+        &[("/  ", "some"), ("/  #new", "new")],
+    );
+}
+
+/// A text without a scheme is no address of its own, and one with a scheme is taken apart as the text at hand.
+#[test]
+fn an_address_that_is_all_unknown_is_asked_for_its_scheme() {
+    let source = "var is = 'none'; try { is = new URL(unknown('window.name', '')).protocol; } catch (thrown) {} print(is);";
+    let (ends, _) = explore(source, 1000);
+    let mut found: Vec<_> = ends
+        .iter()
+        .map(|end| (&end.held[0].1[..], end.printed.join(" "), end.gap.is_some()))
+        .collect();
+    found.sort();
+    let printed = str::to_owned;
+    let expected = [
+        ("", printed("none"), false),
+        ("a:", printed(""), true),
+        ("a:", printed("a:"), false),
+    ];
+    assert_eq!(found, expected);
+    leads(
+        "var is = 'none'; try { is = new URL(location.pathname).protocol; } catch (thrown) {} print(is);",
+        &[("/", "none")],
     );
 }

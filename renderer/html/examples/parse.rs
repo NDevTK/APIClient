@@ -1,5 +1,4 @@
-//! Parses each page given and writes the processor time a parse took and what it holds: this engine's half of
-//! html/bench/compare.mjs.
+//! Parses each page given and writes the processor time a parse took and what it holds.
 
 use renderer_base::Work;
 use renderer_dom::node;

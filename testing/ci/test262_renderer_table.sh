@@ -6,7 +6,7 @@ set -euo pipefail
 runs="$1/runs.txt" summary="$1/summary.txt"
 echo "# test262 on the renderer's JavaScript engine"
 echo "revision: $(git rev-parse HEAD)"
-echo "corpus: $(git ls-tree HEAD engine/qjs/test262 | awk '{ print $3 }')"
+echo "corpus: $(git ls-tree HEAD testing/test262 | awk '{ print $3 }')"
 echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
 echo
 if [ -s "$runs" ]; then

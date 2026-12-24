@@ -1,11 +1,11 @@
 # The renderer
 
 The page engine, the JavaScript engine and the solver in Rust, on one heap made for many worlds. `docs/renderer-design.md` is
-the design and holds its marks; this page says what lies where. Nothing here ships yet: `engine/` is the product until the switch.
+the design and holds its marks; this page says what lies where.
 
     cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
     node tools/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
-    node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
+    cargo run --release --example bench -- js/bench/*.js          # the processor time of small scripts, one a line
     cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out;
                                                                   # with --rests also at every rest, on forks
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
@@ -14,7 +14,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/idl/idl.mjs --check                             # the tables of the interfaces are what the Web IDL files say
     node renderer/idl/idl.mjs --ask <chrome>                      # which members Chrome lacks, asked anew for a new version
     node renderer/web/tests/chrome.mjs <chrome> [<case>]...       # what Chrome prints for the cases `cargo test -p renderer-web` runs
-    node renderer/html/bench/compare.mjs --objects <directory> <page.html>...    # the parser's mark, against Lexbor
+    cargo run --release --example parse -- <page.html>...         # the processor time of a page's parse
     node renderer/page/tests/chrome.mjs <chrome> [<page>]...      # what Chrome prints for the pages `cargo test -p renderer-page` loads
     cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 

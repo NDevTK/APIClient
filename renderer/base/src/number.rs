@@ -1,6 +1,8 @@
 //! Text to number and back, in one place for every language that writes one. A numeral is taken digit by digit and keeps
 //! what decides its value and no more, so who reads one of a megabyte may rest at any digit.
 
+use crate::math::power_of_two;
+
 /// The digits of a decimal numeral that can decide its double, 767 for the longest halfway case, and one more that says
 /// whether anything stood behind them.
 const DECISIVE: usize = 768;
@@ -120,7 +122,7 @@ impl Binary {
         let mut scale = self.scale.min(2_000);
         while scale > 0 {
             let step = scale.min(1_000);
-            value *= 2f64.powi(i32::try_from(step).expect("at most a thousand"));
+            value *= power_of_two(i32::try_from(step).expect("at most a thousand"));
             scale -= step;
         }
         value
@@ -200,10 +202,13 @@ mod tests {
         };
         assert_eq!(value("20000000000001"), 9007199254740992.0);
         assert_eq!(value("20000000000003"), 9007199254740996.0);
-        assert_eq!(value("80000000000004000000"), 2f64.powi(79));
-        assert_eq!(value("80000000000004000001"), 2f64.powi(79) + 2f64.powi(27));
+        assert_eq!(value("80000000000004000000"), power_of_two(79));
+        assert_eq!(
+            value("80000000000004000001"),
+            power_of_two(79) + power_of_two(27)
+        );
         assert_eq!(value(&"f".repeat(256)), f64::INFINITY);
         assert_eq!(value(&"f".repeat(100_000)), f64::INFINITY);
-        assert_eq!(value(&format!("1{}", "0".repeat(255))), 2f64.powi(1020));
+        assert_eq!(value(&format!("1{}", "0".repeat(255))), power_of_two(1020));
     }
 }

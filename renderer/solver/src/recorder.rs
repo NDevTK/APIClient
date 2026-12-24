@@ -225,7 +225,9 @@ impl Explorer<'_> {
             headers.map(|(name, value)| (text::whole(store, mem, name).to_string(), runs(value)));
         let headers: Vec<(String, Runs)> = headers.collect();
         let body = parts.body.map(|body| {
-            let kind = headers.iter().find(|(name, _)| name == "content-type");
+            let kind = headers
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case("content-type"));
             let kind =
                 kind.map(|(_, runs)| runs.iter().filter_map(|run| run.text.as_deref()).collect());
             let kind = kind.unwrap_or_default();

@@ -1,5 +1,5 @@
 //! `matches <text> <pattern> <flags>`: finds every match of the pattern in the file's text, over and over for a fifth of a second,
-//! and writes how many there are, and the processor time in milliseconds and the work that finding them all once took. ../bench/compare.mjs runs it beside the C engine.
+//! and writes how many there are, and the processor time in milliseconds and the work that finding them all once took.
 
 use renderer_base::{Text, Work};
 use renderer_regexp::{Compiler, Match, Outcome, Step};

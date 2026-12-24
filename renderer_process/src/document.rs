@@ -6,7 +6,7 @@ use apiclient_messages::{
 use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
-use renderer_solver::{Ask, Came, Explorer};
+use renderer_solver::{Ask, Came, Explorer, Visit};
 use std::collections::HashSet;
 
 enum State<'s> {
@@ -21,6 +21,8 @@ enum State<'s> {
 pub struct Document<'s> {
     /// What the sources of the page hold on the visit, by their names in the renderer (renderer/page/src/source.rs).
     sources: Vec<(&'static str, String)>,
+    /// When it begins, in milliseconds since 1970, and what its random numbers are drawn from.
+    clock: (f64, u64),
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
@@ -50,12 +52,13 @@ impl Said {
 }
 
 impl<'s> Document<'s> {
-    pub fn new(address: &str, name: &str, work: u32) -> Document<'s> {
+    pub fn new(address: &str, name: &str, clock: (f64, u64), work: u32) -> Document<'s> {
         let sources = [("location.href", address), ("window.name", name)].into_iter();
         Document {
             sources: sources
                 .map(|(name, text)| (name, text.to_owned()))
                 .collect(),
+            clock,
             work,
             state: State::Loading {
                 decoder: Decoder::default(),
@@ -85,7 +88,12 @@ impl<'s> Document<'s> {
                 .iter()
                 .map(|(name, text)| (*name, &text[..]))
                 .collect();
-            let explorer = Explorer::new(store, markup, &sources);
+            let visit = Visit {
+                time: Some(self.clock.0),
+                seed: Some(self.clock.1),
+                ..Visit::of(&sources)
+            };
+            let explorer = Explorer::new(store, markup, &visit);
             self.state = State::Solving(Box::new(explorer));
             self.runs = true;
         }

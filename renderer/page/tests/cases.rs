@@ -4,7 +4,7 @@ use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Asked, Pages, Reply, Rest, Sent, Use};
+use renderer_page::{Answer, Asked, Pages, Reply, Rest, Sent, Use, Visit};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
@@ -24,13 +24,17 @@ fn kind_of(name: &str) -> String {
     kind.to_owned()
 }
 
-/// What the server says to `echo`: what it was asked.
+/// What the server says to `echo`: what it was asked, with header names in small letters, as the server Chrome was measured on reads
+/// them.
 fn echo(sent: Sent) -> Reply {
     let text = |text: &str| {
         let text = text.replace('\\', "\\\\").replace('"', "\\\"");
         format!("\"{text}\"")
     };
-    let mut headers = sent.headers;
+    let headers = sent.headers.into_iter();
+    let mut headers: Vec<_> = headers
+        .map(|(name, value)| (name.to_ascii_lowercase(), value))
+        .collect();
     headers.sort();
     let headers = headers
         .iter()
@@ -79,7 +83,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
-    pages.open(&mut world, &sources);
+    pages.open(&mut world, &Visit::of(&sources));
     let next = world.fork();
     let mut opened = world.switch(next);
     let parser = Pages::parser(&world);
@@ -193,7 +197,9 @@ fn check(name: &str) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
-        let found = run(name, quantum, parks);
+        // What is made of the page's address prints as one from outside.
+        let found = run(name, quantum, parks).into_iter();
+        let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
         let wrong = expected.iter().enumerate().filter_map(|(i, line)| {
             let found = found.get(i).map_or("nothing", |line| line);
             (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))

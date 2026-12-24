@@ -88,8 +88,7 @@ fn stat_key(stat: &str, key: &str) -> u64 {
         .map_or(0, |v| v.trim().parse().unwrap_or(0))
 }
 
-/// Every memory cgroup level this process sits under, deepest first, with whether it is cgroup v2: the walk
-/// engine/host/solver/ram_limit.c's rl_levels_read makes.
+/// Every memory cgroup level this process sits under, deepest first, with whether it is cgroup v2.
 fn cgroup_levels() -> Vec<(String, bool)> {
     let Ok(text) = std::fs::read_to_string("/proc/self/cgroup") else {
         return Vec::new();

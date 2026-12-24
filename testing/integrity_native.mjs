@@ -2,20 +2,20 @@
 // and right and wrong ones on a style sheet, a preload, a module, an import map's modules, a redirect, an opaque reply, a reply with
 // no body and a data: URL, and says which of them loaded.
 //
-//   node testing/integrity_native.mjs --host <apiclient-host> (--engine <qjs.cwasm> | --engine-native <qjs-native-none>) --chrome <Chrome's binary>
+//   node testing/integrity_native.mjs --host <apiclient-host> --chrome <Chrome's binary>
 "use strict";
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
 
 const args = {};
 for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
-if (!args.host || !args.chrome || !(args.engine || args['engine-native'])) {
-  console.log('usage: node testing/integrity_native.mjs --host <apiclient-host> (--engine <qjs.cwasm> | --engine-native <qjs-native-none>) --chrome <binary>');
+if (!args.host || !args.chrome) {
+  console.log('usage: node testing/integrity_native.mjs --host <apiclient-host> --chrome <binary>');
   process.exit(2);
 }
 // Answers that differ from Chrome's for a reason stated at the site: a response the engine answers itself is compared with nothing.
@@ -62,8 +62,7 @@ const hash = (a, text, form = 'base64') => createHash(a).update(text).digest(for
 const ours = await answers((port) => {
   const profile = mkdtempSync(join(tmpdir(), 'integrity-')), env = { ...process.env };
   for (const k of Object.keys(env)) if (/^https?_proxy$/i.test(k)) delete env[k];
-  const engine = args.engine ? ['--engine', args.engine] : ['--engine-native', args['engine-native']];
-  const host = spawn(args.host, [...engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'), '--user-data-dir', profile,
+  const host = spawn(args.host, ['--user-data-dir', profile,
                                  '--host-resolver-rules', 'MAP * 127.0.0.1', '--seed', `http://127.0.0.1:${port}/`],
                      { stdio: ['ignore', 'ignore', 'ignore'], env });
   const ended = new Promise((r) => host.on('close', r));

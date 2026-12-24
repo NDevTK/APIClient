@@ -7,7 +7,7 @@
 pub mod source;
 
 use renderer_base::{Text, Work};
-use renderer_dom::Node;
+use renderer_dom::{Changes, Node};
 use renderer_heap::{Heap, Kind, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
@@ -18,10 +18,12 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::member::{thread, web};
 use renderer_web::request::{self, Request};
-pub use renderer_web::request::{Filter, Parts, Reply, Sent, Use};
+pub use renderer_web::request::{Aim, Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
+pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-use renderer_web::{body, exchange, history, javascript, markup, window};
+pub use renderer_web::visit::{Entry, Happened, How, Visit};
+use renderer_web::{body, document, exchange, history, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -46,6 +48,10 @@ record! {
         running: Ref<Request>,
         /// How many of the scripts for the end of the document had their turn.
         deferred: f64,
+                /// The title that who runs the page was told, and the number of the document's change that was the last by then.
+        title: Value,
+                titled_at: u32,
+        gap: u32,
         /// The text a script writes, while the driver that asked for it looks, or a hole.
         written: Value,
     }
@@ -122,6 +128,9 @@ pub enum Rest {
         parser: Ref<Parser>,
         text: Value,
     },
+    /// A script or a click takes the page to another document. It goes on until who runs it ends it, and hears nothing of what came
+    /// of that.
+    Leaves(Leaves),
     /// A script or a click takes the page to an address that holds something unknown, for a driver that asked with
     /// [`Pages::asks_writes`]: the text as the page gave it, before it is parsed, and the member that did: `location` for that and
     /// what a Location has, whose setters of a part give the whole address, and `href` for a link.
@@ -147,6 +156,17 @@ pub struct Asked {
     pub request: Ref<Request>,
 }
 
+/// Where a page goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Leaves {
+    /// To what this request brings ([`Pages::sent`], [`Pages::parts`]), as [`Pages::aim`] says.
+    To(Asked),
+    /// To its own address once more.
+    Reload,
+    /// To the entry of the session history that is so many on, and of another document.
+    Go(i32),
+}
+
 /// What came of a request.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
@@ -166,6 +186,8 @@ pub struct Pages<'s> {
     pub asks_writes: bool,
     /// Whether the text of an exception that nobody caught or canceled is printed.
     pub prints_errors: bool,
+    /// Whether what a page does is noted for [`Pages::happened`].
+    pub notes: bool,
 }
 
 /// What the clock of a page shows first, in milliseconds since 1970: the 24th of December 2026.
@@ -183,13 +205,14 @@ impl<'s> Pages<'s> {
             interpreter,
             asks_writes: false,
             prints_errors: false,
+            notes: false,
         }
     }
 
-    /// Opens a page in an empty world. `sources`: what `window.name` and the parts of `location` hold, by these names.
-    pub fn open(&mut self, world: &mut World, sources: &[(&str, &str)]) {
+    /// Opens a page in an empty world.
+    pub fn open(&mut self, world: &mut World, visit: &Visit<'_>) {
         let path = self.interpreter.path(&mut world.mem);
-        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, sources);
+        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, visit);
         self.load(world, path, document);
     }
 
@@ -226,6 +249,7 @@ impl<'s> Pages<'s> {
         );
         let (page, new) = world.mem.make::<Page>(0);
         (new.path, new.document, new.parser) = (path, document, parser);
+        new.title = Value::name(Name::EMPTY.0);
         world.set_anchor(page);
     }
 
@@ -244,6 +268,40 @@ impl<'s> Pages<'s> {
     /// What the page asks for, as who sends it reads it.
     pub fn sent(&self, world: &World, asked: Asked) -> Sent {
         Sent::of(&self.interpreter, &world.mem, asked.request)
+    }
+
+    /// What a navigation says beside its request.
+    pub fn aim(&self, world: &World, asked: Asked) -> Aim {
+        Aim::of(self.store, &world.mem, asked.request)
+    }
+
+    /// What the page did since this was asked last, in its order: asked behind each run of a world with [`Pages::notes`], since it is
+    /// kept outside of worlds.
+    pub fn happened(&mut self, world: &mut World) -> Vec<Happened> {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let mut all = std::mem::take(&mut thread(&mut self.interpreter).happened);
+        let page = world.anchor::<Page>();
+        let of = world.mem.get(page);
+        let (document, before) = (of.document, of.title);
+        let changes = Changes::count(&world.mem, document);
+        if self.notes && of.titled_at != changes {
+            world.mem.edit(page).titled_at = changes;
+            let now = document::title_of(self.store, &mut world.mem, document);
+            let [is, was] = [now, before].map(|v| text::whole(self.store, &world.mem, v));
+            if is != was {
+                world.mem.edit(page).title = now;
+                all.push(Happened::Title(is.to_string()));
+            }
+        }
+        all
+    }
+
+    /// Goes so many entries on in the session history, as who runs the page asks for it: a [`Rest::Leaves`] follows where that is
+    /// the entry of another document, and nothing where there is none.
+    pub fn go(&mut self, world: &mut World, delta: i32) {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        history::go_on(&self.interpreter, &mut world.mem, delta.into());
+        self.waits_again(world);
     }
 
     /// The texts of what the page asks for, which say where their units came from.
@@ -306,17 +364,29 @@ impl<'s> Pages<'s> {
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
         self.interpreter.stand(&world.mem, Self::path(world));
-        thread(&mut self.interpreter).prints_errors = self.prints_errors;
+        let of = thread(&mut self.interpreter);
+        (of.prints_errors, of.notes) = (self.prints_errors, self.notes);
         loop {
             if let Some(missed) = thread(&mut self.interpreter).missed.pop() {
                 return Rest::Missed(missed);
             }
             if let Some(asked) = tasks::untold(&self.interpreter, &mut world.mem) {
                 let of = world.mem.get(asked);
-                return Rest::Ask(Asked {
+                let purpose = of.purpose();
+                let asked = Asked {
                     id: of.id,
-                    purpose: of.purpose(),
+                    purpose,
                     request: asked,
+                };
+                return match purpose {
+                    Use::Navigation => Rest::Leaves(Leaves::To(asked)),
+                    _ => Rest::Ask(asked),
+                };
+            }
+            if let Some(delta) = tasks::left(&self.interpreter, &mut world.mem) {
+                return Rest::Leaves(match delta {
+                    0 => Leaves::Reload,
+                    delta => Leaves::Go(delta),
                 });
             }
             let page = world.anchor::<Page>();

@@ -326,7 +326,7 @@ pub const NATIVES: &[Native] = &[
     // visitor in ten shows it in all of its paths or in none.
     now(Math, "random", 0, |call| {
         let v = call.interpreter.draw(call.mem);
-        Ok(Value::number((v >> 11) as f64 * 2f64.powi(-53)))
+        Ok(Value::number((v >> 11) as f64 * math::power_of_two(-53)))
     }),
     of_number("round", |call| {
         let v = call.number(0);
@@ -784,7 +784,7 @@ pub fn half(v: f64) -> f64 {
     }
     // One in the last place, of the 11 bits a number has or of the least ones.
     let exponent = ((size.to_bits() >> 52) as i32 - 1023).max(-14);
-    let one = 2f64.powi(exponent - 10);
+    let one = math::power_of_two(exponent - 10);
     let whole = (size / one).floor();
     let rest = size / one - whole;
     let up = rest > 0.5 || rest == 0.5 && whole % 2.0 == 1.0;

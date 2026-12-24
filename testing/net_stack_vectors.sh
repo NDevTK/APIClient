@@ -25,6 +25,6 @@ while read -r digest path; do
 done < "$here/net_stack_vectors.sha256"
 unzip -oq "$dir/cavp/shabytetestvectors.zip" -d "$dir/cavp"
 cd "$here/../host"
-APICLIENT_REVISION="$(node ../engine/native_host.mjs --revision)"
+APICLIENT_REVISION="$(node ../tools/host_build.mjs --revision)"
 export APICLIENT_REVISION
 NET_STACK_VECTORS="$dir" cargo test --locked --release -p apiclient-net-stack -- --ignored --nocapture vectors::

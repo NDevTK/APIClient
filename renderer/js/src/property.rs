@@ -314,7 +314,7 @@ impl Interpreter<'_> {
                     _ => {}
                 }
             }
-            Class::Platform => {
+            Class::Platform | Class::NamedElement => {
                 let own = self.store.tables.exotic.own;
                 if let Some(found) = own(self, mem, r, key) {
                     return Some(found);
@@ -457,7 +457,7 @@ impl Interpreter<'_> {
             let ends =
                 object.is(Class::TypedArray) && typed_array::index(self.store, key).is_some();
             let above = object.prototype;
-            if object.is(Class::Platform)
+            if object.class().is_exotic()
                 && let Some(getter) = (self.store.tables.exotic.reads)(self, mem, at, key)
             {
                 return Got::Getter(getter);
@@ -529,7 +529,7 @@ impl Interpreter<'_> {
         receiver: Value,
     ) -> Put {
         // Web IDL §3.9.2 [[Set]]: the named property setter, where the receiver is the object itself.
-        if mem.get(into).is(Class::Platform)
+        if mem.get(into).class().is_exotic()
             && receiver == Value::object(into)
             && let Some(setter) = (self.store.tables.exotic.writes)(self, mem, into, key)
         {
@@ -842,7 +842,7 @@ impl Interpreter<'_> {
             };
         }
         // Web IDL §3.9.3 [[DefineOwnProperty]].
-        if mem.get(r).is(Class::Platform)
+        if mem.get(r).class().is_exotic()
             && let Some(setter) = (self.store.tables.exotic.writes)(self, mem, r, key)
         {
             return if to.is_accessor() {
@@ -1042,7 +1042,7 @@ impl Interpreter<'_> {
         let Some(old) = self.own(mem, r, key) else {
             return true;
         };
-        if old.place == Place::Computed && mem.get(r).is(Class::Platform) {
+        if old.place == Place::Computed && mem.get(r).class().is_exotic() {
             return (self.store.tables.exotic.deletes)(self, mem, r, key);
         }
         if !old.has(CONFIGURABLE) || matches!(old.place, Place::Length | Place::Computed) {
@@ -1133,7 +1133,7 @@ impl Interpreter<'_> {
     /// Whether the object has named properties that script writes. Web IDL §3.9.5 [[PreventExtensions]]: it always takes more.
     pub fn has_names(&self, mem: &Mem, r: Ref<Object>) -> bool {
         let names = self.store.tables.exotic.names;
-        mem.get(r).is(Class::Platform) && names(self, mem, r).is_some()
+        mem.get(r).class().is_exotic() && names(self, mem, r).is_some()
     }
 
     /// Whether a key is one no script sees.

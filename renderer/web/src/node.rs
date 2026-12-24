@@ -351,7 +351,11 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
                 .flat_map(|(name, value)| [name.value(), value])
                 .collect();
             let copy = Attributes::of(mem, &pairs, renderer_heap::List::default(), false);
-            node::element(store, mem, document, name, copy, flags)
+            let copy = node::element(store, mem, document, name, copy, flags);
+            if name != QName::html(Name::OPTION) {
+                node::copy_control(mem, r, copy);
+            }
+            copy
         }
         Kind::Text => node::text(mem, document, node.data()),
         Kind::CDataSection => node::cdata_section(mem, document, node.data()),

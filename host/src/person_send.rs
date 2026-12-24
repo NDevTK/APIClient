@@ -6,7 +6,7 @@ use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_policy::{Actor, Asker, Body, Bytes, Driven, Pinned, Reach};
-use apiclient_zone::pending::forbidden_request_header;
+use apiclient_zone::forbidden_header::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
 use fetch_metadata::Mode;
 
@@ -98,7 +98,6 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         cache_mode: CacheMode::Default,
         not_before: Instant::now(),
         client: Some(s.record.clone()),
-        again: false,
         asker: Asker::PersonSend,
         // A redirect's target is another request, which the person has not been shown.
         asks_redirects: true,

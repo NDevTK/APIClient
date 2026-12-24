@@ -1,0 +1,116 @@
+//! What who shows a page gives it when it opens, and what of it that one hears: Chromium's `CommitNavigationParams` and
+//! `LocalFrameHost`, as far as they are built.
+
+use crate::cookie;
+use crate::history;
+use crate::kept;
+use crate::member::thread;
+use crate::storage::{self, Kind};
+use crate::window;
+use renderer_dom::node::Node;
+use renderer_heap::{Mem, Ref, Value};
+use renderer_js::interpret::Interpreter;
+
+/// What a page finds. Its default is a page of no address that was never there before.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Visit<'a> {
+    /// What `window.name`, `document.referrer` and `location` with its parts hold, by these names. Parts that are not given are
+    /// those of `location.href`.
+    pub sources: &'a [(&'a str, &'a str)],
+    /// A set-cookie-string for each cookie that a script may see, the first created first.
+    pub cookies: &'a [&'a str],
+    /// The items of `localStorage` and of `sessionStorage`.
+    pub local: &'a [(&'a str, &'a str)],
+    pub session: &'a [(&'a str, &'a str)],
+    pub entry: Entry<'a>,
+    /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
+    pub time: Option<f64>,
+    /// What its random numbers are drawn from, or none for the interpreter's own seed.
+    pub seed: Option<u64>,
+    /// Whether nothing on its path is unknown, so that no question is asked.
+    pub is_plain: bool,
+}
+
+/// HTML §7.4.1.1: the "session history entry" that the page is opened at.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Entry<'a> {
+    /// Its "classic history API state", as [`Happened::Entry`] gave it, or nothing for null.
+    pub state: &'a [u8],
+    /// How many entries of other documents are before and behind it.
+    pub before: u32,
+    pub behind: u32,
+}
+
+impl<'a> Visit<'a> {
+    pub fn of(sources: &'a [(&'a str, &'a str)]) -> Visit<'a> {
+        Visit {
+            sources,
+            ..Visit::default()
+        }
+    }
+}
+
+/// How an entry of the session history came to be the active one.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum How {
+    /// Behind the one that was, and those that were there are gone.
+    Pushed,
+    Replaced,
+    /// So many entries on, or back.
+    Went(i32),
+}
+
+impl How {
+    pub fn of(replaces: bool) -> How {
+        if replaces { How::Replaced } else { How::Pushed }
+    }
+}
+
+/// What a page did that who shows it has to know of.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Happened {
+    /// `document.title` is another.
+    Title(String),
+    /// The page's document has this address and state now, without a new document.
+    Entry {
+        address: String,
+        state: Vec<u8>,
+        how: How,
+    },
+    /// Its DOMContentLoaded event and its load event were fired.
+    ContentLoaded,
+    Loaded,
+    /// A script set a cookie by this set-cookie-string.
+    Cookie(String),
+    /// A script wrote an item, or took it away where there is no value, or all items where there is no key.
+    Stored {
+        kind: Kind,
+        key: Option<String>,
+        value: Option<String>,
+    },
+}
+
+/// Notes it for who runs the page, if that one asks for it.
+pub fn happened(interpreter: &mut Interpreter<'_>, what: impl FnOnce() -> Happened) {
+    let thread = thread(interpreter);
+    if thread.notes {
+        thread.happened.push(what());
+    }
+}
+
+/// Makes the interpreter's realm, which was just made, one of a Window with a new HTML document, which finds what the visit has.
+pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>) -> Ref<Node> {
+    let path = interpreter.path;
+    let of = mem.edit(path);
+    of.is_plain = visit.is_plain.into();
+    of.time = visit.time.unwrap_or(of.time);
+    of.draws = visit.seed.unwrap_or(of.draws);
+    let document = window::open(interpreter, mem, visit.sources);
+    cookie::fill(interpreter, mem, visit.cookies);
+    storage::fill(interpreter, mem, Kind::Local, visit.local);
+    storage::fill(interpreter, mem, Kind::Session, visit.session);
+    let state = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
+    let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
+    history::stands(interpreter, mem, [state, given], visit.entry);
+    document
+}

@@ -1,5 +1,6 @@
 //! DOM §4.2.3 Mutation algorithms, as machines: how far one is lies in its frame, and a piece of a walk is one step.
 
+use crate::control;
 use crate::exception;
 use crate::member::web;
 use crate::node::name_of;
@@ -295,6 +296,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let list = s.mem.get(s.row(ADDED)).cells;
             let next = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             node::link(s.mem, parent, next, child);
+            control::inserted(s.interpreter.store, s.mem, next);
             s.work.charge(1);
             s.to(4)
         }

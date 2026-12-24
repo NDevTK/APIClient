@@ -1,7 +1,7 @@
 # The Rust renderer
 
 The renderer (page engine, JavaScript engine and solver) is rewritten in Rust, in `renderer/`, on a design made for many
-worlds from its first line. The C engine ships until the new one replaces it whole. This file is the design and the marks its
+worlds from its first line. This file is the design and the marks its
 first slice is judged by. A sentence marked *open* is a hypothesis the slice settles.
 
 ## Why not a translation
@@ -254,22 +254,17 @@ bounds, because the address space around the memory is reserved. As the engine s
 
 1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and Chrome. 3. The
 solver: constraints, domains, scheduler, journal, findings. 4. Fetch, navigation, workers and storage. 5. CSS, layout and
-paint. 6. The switch, in two steps, neither of which waits for a corpus, for what the C engine passes, or for the new engine to
-draw.
+paint.
 
-**Solving first.** The solver's processes become this renderer as soon as a page's requests, its modules and the records of its API
-cross the edge (section 12). The same diff deletes what the host has for solving on the C engine, so there is one solver and no choice
-between two. What it finds less than before is listed and is work, and no reason to wait: real pages under it say what to build next.
+Both steps are done. All pages are solved, and visited, by this renderer: its unforced path is the page's own run, whose requests go out
+as the visit's. It does not draw yet, so for a while the window shows no page and no panel, and a run is read on the command line.
+Frames, then the toolbar and the panel, come back as section 15 is built, judged by pictures of live and saved sites beside Chrome.
 
-**The person's page and the end of the C engine right behind it.** The person's page runs in the renderer: it makes the visit, whose
-requests, answers, cookies and storage solving takes. It is not drawn yet, so for a while the window shows no page and no panel, and
-a run is read on the command line. The same step deletes `engine/`, WebAssembly and the rest of what section 14 lists. Frames, then
-the toolbar and the panel, come back as section 15 is built, judged by pictures of live and saved sites beside Chrome.
+## 8. The C engine
 
-## 8. The C engine until then
-
-It is closed. `engine/` takes a repair of a security fault or of a crash that ends a real site's page, and nothing else. Tests,
-measurements in Chrome, the solver's rules, the host, the zone and the sandboxed decoders go on, because they carry over.
+It is deleted. The renderer is written from the standard's text and from what Chrome does, measured, and the C engine is no reference
+for it: not its code in the history, not its comments, not what its test documents expected. The marks below that name it were
+measured beside it while it stood.
 
 ## 9. What can be built beside the first slice
 
@@ -278,28 +273,17 @@ each part a crate of its own: the JavaScript lexer, parser and compiler; the reg
 automata of the string domain; number and text conversion; the CSS tokenizer and the parser of a sheet. A part that walks
 page-sized input still yields at the quantum.
 
-## 10. What leaves with the C engine
+## 10. What stands in `testing/` and `tools/`
 
-`engine/` goes whole right behind the switch of solving (section 7), and nothing is kept in it for later. Until then it only shrinks:
-what no workflow, landing check or build calls goes at once.
-
-| In `engine/` today | At the switch |
-|---|---|
-| `host/`, `qjs/`, `lexbor/`, the C libraries and their build (`build.mjs`, `obj_store.mjs`, `provision.sh`) | deleted; `cargo` builds the renderer and the host |
-| What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
-| `wpt`, `idlgen`, `ghtest`, `getbuild` and the generators of C tables | deleted; WPT's runner is written anew over the messages of section 12. `test262` runs on the renderer already (`js/examples/test262.rs`, daily) |
-| `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
-| The fixture documents (`host/fixture/`) and `engine/tests/` | deleted |
-
-A script in `testing/` stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command.
-Any other is deleted.
+A script stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command. Any other is
+deleted. The web platform tests need a runner over the messages of section 12, which is not written yet.
 
 ## 11. One sandbox
 
 The new renderer is a native program in the OS sandbox and in no other. WebAssembly was the second wall of an engine written in C,
 where a page's bytes can turn a fault into a write anywhere. Here `unsafe` stays in the heap crate, and the second wall costs 1.5 to
 2.5 times the processor time (section 6), the runtime that compiles it, and a mapping of machine code in each engine process.
-WebAssembly goes in the diff that ships this renderer, with wasmtime; until then the C engine keeps it.
+WebAssembly is gone with the C engine that needed it.
 
 What is lost with it: a fault in the heap crate reads and writes the whole process, and tries the system calls the sandbox still
 allows. So the process holds nothing but its own agent cluster's data, and the sandbox is judged as if the engine were hostile. Each

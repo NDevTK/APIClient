@@ -1,5 +1,5 @@
 //! A Protocol Buffers message, or gRPC's length-prefixed messages, written as bytes from the structure an endpoint record
-//! states of one (solver/body_wire.h): what a person's edit of a field is sent as, and what a copied request carries.
+//! states of one: what a person's edit of a field is sent as, and what a copied request carries.
 
 use apiclient_view::body::{ByteSpan, Composed, Node, NodeValue, Wire, WireKind};
 use base64::Engine as _;

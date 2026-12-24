@@ -3,11 +3,8 @@
 //! directory holds a profile directory, `Default`, and each store is a directory of its own inside it. One host at a
 //! time stands on a user data directory (process_singleton.rs).
 //!
-//! The content-digest object store (`--store`: the compiled engine module, bodies stored once by digest) is not
-//! in the profile. It holds nothing a person's session wrote, only what a digest names, so profiles share it.
-//!
-//! The HTTP cache (modules/http_cache) names its move here at its own site. Named residual. Not covered: the cookie jar's persistent cookies, which live no longer than the
-//! session. Next diff builds the jar as a store in the profile directory. Its absence shows as a second session's
+//! The HTTP cache (modules/http_cache) names its move here at its own site. Named residual. Not covered: the cookie jar's
+//! persistent cookies, which live no longer than the session. Next diff builds the jar as a store in the profile directory. Its absence shows as a second session's
 //! request carrying none of the persistent cookies Chrome would send.
 
 use std::io;
@@ -55,15 +52,5 @@ impl Profile {
     /// The person's per-origin egress grants (grant_store.rs).
     pub fn egress_grants(&self) -> PathBuf {
         self.dir.join("Egress Grants")
-    }
-
-    /// The width the person gave the solver panel (panel_width.rs).
-    pub fn panel_width(&self) -> PathBuf {
-        self.dir.join("Panel Width")
-    }
-
-    /// What is in the machine's font files, as they were last read (apiclient_fonts).
-    pub fn font_list(&self) -> PathBuf {
-        self.dir.join("Font List")
     }
 }

@@ -940,6 +940,9 @@ fn read_source(step: &mut Step<'_, '_>) -> Next {
         .as_name()
         .expect("a source is named by a text");
     let source = Name(source);
+    if step.mem.get(step.interpreter.path).is_plain != 0 {
+        return Next::Return(step.frame[B]);
+    }
     if step.stage() == 0 && step.interpreter.asks_sources {
         step.enter(1);
         return Next::Source {

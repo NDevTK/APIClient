@@ -8,6 +8,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, web};
 use crate::named;
 use crate::platform;
+use crate::visit::{self, Happened};
 use crate::window;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -43,6 +44,12 @@ pub enum Kind {
     Session = 1,
 }
 
+impl Area {
+    fn kind(&self) -> Kind {
+        [Kind::Local, Kind::Session][usize::from(self.kind)]
+    }
+}
+
 const QUOTA: &str = "QuotaExceededError";
 const NAMES: [&str; 2] = ["localStorage", "sessionStorage"];
 
@@ -72,14 +79,14 @@ pub const MEMBERS: &[Built] = &[
     does("setItem", |call| {
         let (of, key) = (area(call.mem, call.this_node()), call.name_of(0));
         let value = call.given(1);
-        match write(call.interpreter.store, call.mem, of, key, value) {
+        match write(call.interpreter, call.mem, of, key, value) {
             Ok(()) => Ok(Value::UNDEFINED),
             Err(full) => Err(exception::throw(call, QUOTA, &full)),
         }
     }),
     does("removeItem", |call| {
         let (this, key) = (call.this_node(), call.name_of(0));
-        remove(call.interpreter.store, call.mem, area(call.mem, this), key);
+        remove(call.interpreter, call.mem, area(call.mem, this), key);
         Ok(Value::UNDEFINED)
     }),
     does("clear", |call| {
@@ -89,6 +96,8 @@ pub const MEMBERS: &[Built] = &[
         Map::clear(call.mem, absent);
         let of = call.mem.edit(of);
         (of.size, of.is_cleared) = (0, 1);
+        let kind = of.kind();
+        note(call.interpreter, call.mem, kind, None, None);
         Ok(Value::UNDEFINED)
     }),
 ];
@@ -206,12 +215,13 @@ fn read(s: &mut Step<'_, '_>, of: Ref<Area>, key: Value, otherwise: Value) -> Ne
 /// Residual: QuotaExceededError is an interface of its own since 2025, with `quota` and `requested`; here it is a DOMException of
 /// that name, until the tables of interfaces have it.
 fn write(
-    store: &Store,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     of: Ref<Area>,
     key: Name,
     value: Value,
 ) -> Result<(), String> {
+    let store = interpreter.store;
     let named = Value::name(key.0);
     let area = mem.get(of);
     let (items, absent) = (area.items, area.absent);
@@ -238,11 +248,34 @@ fn write(
             }
         }
     }
+    let kind = mem.get(of).kind();
+    note(interpreter, mem, kind, Some(key), Some(value));
     Ok(())
 }
 
+/// Notes a change of an area for who keeps it.
+fn note(
+    interpreter: &mut Interpreter<'_>,
+    mem: &Mem,
+    kind: Kind,
+    key: Option<Name>,
+    value: Option<Value>,
+) {
+    let store = interpreter.store;
+    visit::happened(interpreter, || Happened::Stored {
+        kind,
+        key: key.map(|key| store.text(key).to_string()),
+        value: value.map(|v| {
+            let v = renderer_js::unknown::example(mem, v).filter(|v| text::is_text(*v));
+            v.map_or(String::new(), |v| text::whole(store, mem, v).to_string())
+        }),
+    });
+}
+
 /// Whether there was an item. The path knows from here on that there is none.
-fn remove(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
+    let (store, kind) = (interpreter.store, mem.get(of).kind());
+    let name = key;
     let (items, absent, key) = (mem.get(of).items, mem.get(of).absent, Value::name(key.0));
     let found = Map::find(store, mem, items, key);
     if let Some(position) = found {
@@ -257,6 +290,9 @@ fn remove(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
         None => {
             Map::add(store, mem, absent, key, Value::NULL, Value::HOLE);
         }
+    }
+    if found.is_some() {
+        note(interpreter, mem, kind, Some(name), None);
     }
     found.is_some()
 }
@@ -312,7 +348,7 @@ pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>,
         return false;
     };
     let of = area(mem, r);
-    remove(interpreter.store, mem, of, name)
+    remove(interpreter, mem, of, name)
 }
 
 /// The function that reads the property: none where the path knows its item, or that there is none.
@@ -350,12 +386,12 @@ pub fn reads_name(s: &mut Step<'_, '_>) -> Next {
 
 /// Sets the item of the name to a text, or gives why not.
 pub fn set(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     r: Ref<Object>,
     name: Name,
     value: Value,
 ) -> Result<(), (&'static str, String)> {
     let full = |why| (QUOTA, why);
-    write(interpreter.store, mem, area(mem, r), name, value).map_err(full)
+    write(interpreter, mem, area(mem, r), name, value).map_err(full)
 }

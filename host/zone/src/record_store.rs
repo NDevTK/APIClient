@@ -11,7 +11,6 @@ use apiclient_view::endpoint::GroupKey;
 use apiclient_view::surface::{
     ApiRow, Construct, Feed, FindingRow, GapRow, RefusedRow, Row, RowKey, SentHere,
 };
-use serde_json::Value;
 
 use crate::groups::{self, Groups, Moved};
 use crate::observed::{self, Endpoint, Exchange, Kept};
@@ -20,42 +19,11 @@ use crate::splits::{self, Splits};
 /// The reader's splits, in the store's directory.
 const SPLITS_FILE: &str = "profile.splits";
 
-/// One engine instance's account with the store: the partition the zone stamped on it, and its latest crossing count of each gap
-/// construct, since the engine states its counts whole in every result.
-#[derive(Debug)]
-pub struct Reporter {
-    partition: String,
-    gaps: HashMap<Construct, u64>,
-}
-
-impl Reporter {
-    /// A new instance's account, in the partition `partition` the zone stamped on its cluster (HTML §7.1.1's serialization of its
-    /// origin).
-    pub fn new(partition: &str) -> Reporter {
-        Reporter {
-            partition: partition.to_owned(),
-            gaps: HashMap::new(),
-        }
-    }
-
-    pub fn partition(&self) -> &str {
-        &self.partition
-    }
-}
-
-/// A line of an engine's statement the store refused, with why. The statement is input, so a refusal changes
-/// nothing and is reported, never asserted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Refusal {
-    pub line: String,
-    pub reason: String,
-}
-
 #[derive(Debug)]
 pub struct RecordStore {
     /// The solver panel's rows.
     feed: Feed,
-    /// Each gap row's crossings summed over the reporters, by partition and construct.
+    /// How often each gap was come to, by partition and construct.
     gap_totals: HashMap<(String, Construct), u64>,
     /// The guesses of an endpoint's unknowns the reader split.
     splits: Splits,
@@ -109,7 +77,6 @@ impl RecordStore {
         self.feed.upsert(Row::Gap(GapRow {
             partition: partition.to_owned(),
             construct,
-            site_line: 0,
             reached: total,
         }));
         total
@@ -286,64 +253,6 @@ impl RecordStore {
     /// The solver panel's rows and their changes.
     pub fn feed(&self) -> &Feed {
         &self.feed
-    }
-
-    /// The DFAIL constructs `r`'s instance states it crossed (a result document's `_instanceGaps`,
-    /// solver/gap_report.h: `[{siteFile, siteLine, message, composed, reached}]`, lifetime counts of the
-    /// instance) folded into the Gaps rows of its partition, each row's count the sum of its reporters' latest.
-    /// The list is the engine's statement: one of another shape is refused whole, and a row alone where its
-    /// count falls below what `r` stated before.
-    pub fn gaps(&mut self, r: &mut Reporter, list: &Value) -> Vec<Refusal> {
-        let refuse = |v: &Value, reason: &str| Refusal {
-            line: v.to_string().chars().take(200).collect(),
-            reason: reason.to_owned(),
-        };
-        let Some(rows) = list.as_array() else {
-            return vec![refuse(list, "`_instanceGaps` is not an array")];
-        };
-        let mut refused = Vec::new();
-        for v in rows {
-            let fields = (
-                v.get("siteFile").and_then(Value::as_str),
-                v.get("message").and_then(Value::as_str),
-                v.get("siteLine")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok()),
-                v.get("reached").and_then(Value::as_u64).filter(|&n| n > 0),
-            );
-            let (Some(site_file), Some(message), Some(site_line), Some(reached)) = fields else {
-                refused.push(refuse(
-                    v,
-                    "not {siteFile, siteLine, message, reached} with a crossing",
-                ));
-                continue;
-            };
-            let construct = Construct {
-                site_file: site_file.to_owned(),
-                message: message.to_owned(),
-            };
-            let last = r.gaps.get(&construct).copied().unwrap_or(0);
-            if reached < last {
-                refused.push(refuse(
-                    v,
-                    "a crossing count below the one this instance stated",
-                ));
-                continue;
-            }
-            r.gaps.insert(construct.clone(), reached);
-            let total = self
-                .gap_totals
-                .entry((r.partition.clone(), construct.clone()))
-                .or_insert(0);
-            *total += reached - last;
-            self.feed.upsert(Row::Gap(GapRow {
-                partition: r.partition.clone(),
-                construct,
-                site_line,
-                reached: *total,
-            }));
-        }
-        refused
     }
 }
 
@@ -743,38 +652,25 @@ mod tests {
         assert_eq!(s.seen_in(&at(&other)), [7]);
     }
 
-    /// A gap row sums its reporters' latest counts; a re-stated count changes nothing; a falling count and a
-    /// malformed row are refused.
+    /// What two pages of an origin come to is one row, which counts both.
     #[test]
-    fn gaps_sum_their_reporters() {
+    fn a_gap_is_counted_by_origin() {
         let dir = Scratch::new("gaps");
         let mut s = dir.open();
-        let (mut one, mut two) = (Reporter::new("o"), Reporter::new("o"));
-        let g = |n: u64| serde_json::json!([{"siteFile": "a.c", "siteLine": 3, "message": "m", "composed": false, "reached": n}]);
-        assert!(s.gaps(&mut one, &g(2)).is_empty());
-        assert!(s.gaps(&mut two, &g(1)).is_empty());
-        let rev = s.feed().revision();
-        assert!(s.gaps(&mut one, &g(2)).is_empty());
-        assert_eq!(s.feed().revision(), rev, "a re-stated count is no change");
+        let gap = || Construct {
+            message: "m".to_owned(),
+        };
+        assert_eq!((s.lacks("o", gap()), s.lacks("o", gap())), (1, 2));
+        assert_eq!(s.lacks("p", gap()), 1);
         let rows: Vec<_> = s.feed().rows().cloned().collect();
-        assert_eq!(
-            rows,
-            vec![Row::Gap(GapRow {
-                partition: "o".to_owned(),
-                construct: Construct {
-                    site_file: "a.c".to_owned(),
-                    message: "m".to_owned()
-                },
-                site_line: 3,
-                reached: 3,
-            })]
-        );
-        assert_eq!(s.gaps(&mut one, &g(1)).len(), 1);
-        assert_eq!(
-            s.gaps(&mut one, &serde_json::json!([{"siteFile": "a.c"}]))
-                .len(),
-            1
-        );
-        assert_eq!(s.gaps(&mut one, &serde_json::json!({})).len(), 1);
+        let row = |partition: &str, reached| {
+            Row::Gap(GapRow {
+                partition: partition.to_owned(),
+                construct: gap(),
+                reached,
+            })
+        };
+        assert_eq!(rows.len(), 2);
+        assert!(rows.contains(&row("o", 2)) && rows.contains(&row("p", 1)));
     }
 }

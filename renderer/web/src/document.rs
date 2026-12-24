@@ -24,6 +24,7 @@ use renderer_js::builtins::Call;
 use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
+use renderer_js::store::Store;
 use renderer_js::text;
 
 pub const MEMBERS: &[Built] = &[
@@ -354,33 +355,55 @@ pub fn body(mem: &Mem, document: Ref<Node>) -> Ref<Node> {
     html(mem, document).map_or(Ref::NONE, |html| child_of(mem, html, &names))
 }
 
-/// HTML §3.1.5 "the title element" that decides what `title` says, looked for from the node in the cell on, or none as long as more
-/// of the tree is to be seen.
-fn title_element(s: &mut Step<'_, '_>, at: usize) -> Option<Ref<Node>> {
-    let document = s.object(B);
-    let root = document_element(s.mem, document);
+/// HTML §3.1.5 "the title element" of the document from the node `at` on: found, or none, or how far the search came.
+fn title_element(
+    mem: &Mem,
+    document: Ref<Node>,
+    at: Ref<Node>,
+) -> Result<Option<Ref<Node>>, Ref<Node>> {
+    let root = document_element(mem, document);
     let svg = QName::svg(Name::SVG);
-    if root
-        .some()
-        .is_some_and(|root| s.mem.get(root).name() == svg)
-    {
-        let is_title = |r: &Ref<Node>| s.mem.get(*r).name() == QName::svg(Name::TITLE);
-        let found = node::children(s.mem, root).find(is_title);
-        return Some(found.unwrap_or(Ref::NONE));
+    if root.some().is_some_and(|root| mem.get(root).name() == svg) {
+        let is_title = |r: &Ref<Node>| mem.get(*r).name() == QName::svg(Name::TITLE);
+        return Ok(node::children(mem, root).find(is_title));
     }
-    let mut next = s.object(at);
+    let mut next = at;
     for _ in 0..PIECE {
-        let Some((after, _)) = node::after(s.mem, document, next) else {
-            return Some(Ref::NONE);
+        let Some((after, _)) = node::after(mem, document, next) else {
+            return Ok(None);
         };
         next = after;
-        if s.mem.get(next).name() == QName::html(Name::TITLE) {
-            return Some(next);
+        if mem.get(next).name() == QName::html(Name::TITLE) {
+            return Ok(Some(next));
         }
     }
-    s.set(at, Value::object(next));
-    s.work.charge(PIECE as u64);
-    None
+    Err(next)
+}
+
+/// The document's title at once, for who shows it.
+pub fn title_of(store: &Store, mem: &mut Mem, document: Ref<Node>) -> Value {
+    let mut found = Err(document);
+    while let Err(at) = found {
+        found = title_element(mem, document, at);
+    }
+    let found = found.unwrap_or(None);
+    let whole = found.and_then(|found| child_text(store, mem, found).ok());
+    whole.map_or(Value::name(Name::EMPTY.0), |whole| {
+        collapsed(store, mem, whole)
+    })
+}
+
+/// Infra §4.7 "strip and collapse ASCII whitespace".
+fn collapsed(store: &Store, mem: &mut Mem, whole: Value) -> Value {
+    let units = text::units(store, mem, whole);
+    let is_space = |unit: &u16| matches!(*unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20);
+    let words = units.split(is_space).filter(|word| !word.is_empty());
+    let words = words.collect::<Vec<_>>().join(&0x20);
+    if words[..] == units[..] {
+        whole
+    } else {
+        text::of_units(mem, &words)
+    }
 }
 
 /// The getter steps of `title`.
@@ -390,10 +413,15 @@ fn title(s: &mut Step<'_, '_>) -> Next {
         let document = s.object(B);
         return s.give(AT, Value::object(document), 1);
     }
-    let Some(found) = title_element(s, AT) else {
-        return Next::More;
+    let (document, at) = (s.object(B), s.object(AT));
+    let found = match title_element(s.mem, document, at) {
+        Ok(found) => found,
+        Err(at) => {
+            s.work.charge(PIECE as u64);
+            return s.give(AT, Value::object(at), 1);
+        }
     };
-    let Some(found) = found.some() else {
+    let Some(found) = found else {
         return Next::Return(Value::name(Name::EMPTY.0));
     };
     let store = s.interpreter.store;
@@ -401,16 +429,7 @@ fn title(s: &mut Step<'_, '_>) -> Next {
         Ok(whole) => whole,
         Err(fault) => return s.fault(fault),
     };
-    // Infra §4.7 "strip and collapse ASCII whitespace".
-    let units = text::units(store, s.mem, whole);
-    let is_space = |unit: &u16| matches!(*unit, 0x09 | 0x0A | 0x0C | 0x0D | 0x20);
-    let words = units.split(is_space).filter(|word| !word.is_empty());
-    let words = words.collect::<Vec<_>>().join(&0x20);
-    Next::Return(if words[..] == units[..] {
-        whole
-    } else {
-        text::of_units(s.mem, &words)
-    })
+    Next::Return(collapsed(store, s.mem, whole))
 }
 
 /// The setter steps of `title`.
@@ -422,8 +441,13 @@ fn set_title(s: &mut Step<'_, '_>) -> Next {
         return s.give(AT, Value::object(document), 1);
     }
     if s.stage() != FOUND {
-        let Some(found) = title_element(s, AT) else {
-            return Next::More;
+        let at = s.object(AT);
+        let found = match title_element(s.mem, document, at) {
+            Ok(found) => found.unwrap_or(Ref::NONE),
+            Err(at) => {
+                s.work.charge(PIECE as u64);
+                return s.give(AT, Value::object(at), 1);
+            }
         };
         let root = document_element(s.mem, document);
         let is_of = |space: Space| {

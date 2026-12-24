@@ -19,22 +19,14 @@ use crate::record_row::{self, counted};
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::send_form::LineAct;
 
-/// The advance of the face a label and a value are drawn in, in 2048ths of a CSS pixel: the engine's monospace
-/// face (DejaVu Sans Mono, fonts/font_matching.c) advances 1233/2048 em, 6.62 pixels at the detail's 11px. Both
-/// cells are drawn in it, so a column count is a width.
-const ADVANCE: u32 = 11 * 1233;
-
-/// How many columns a label holds, the label column's CSS width (the first whole pixel past them), and the gap
-/// of about one column between a label and its value.
+/// The columns of a label, and of the gap between it and its value.
 pub const LABEL_COLUMNS: usize = 16;
-pub const LABEL_WIDTH: u32 = (LABEL_COLUMNS as u32 * ADVANCE).div_ceil(2048);
-pub const LABEL_GAP: u32 = 6;
+pub const LABEL_GAP: usize = 1;
 
-/// How many columns a value holds in a panel `width` CSS pixels wide: the value column is the panel's width less its 1px left
-/// border, a line's two 8px paddings, the label column and its gap, and one column leaves the line's end clear.
-pub fn columns_in(width: u32) -> usize {
-    let value = width.saturating_sub(1 + 2 * 8 + LABEL_WIDTH + LABEL_GAP);
-    (value * 2048 / ADVANCE).saturating_sub(1).max(1) as usize
+/// How many columns a value holds in an area of so many: those behind the label and its gap, less one that leaves the edge of the
+/// area clear on either side.
+pub fn columns_in(columns: usize) -> usize {
+    columns.saturating_sub(2 + LABEL_COLUMNS + LABEL_GAP).max(1)
 }
 
 /// One line of a detail: a heading, or a label and a value; a label wider than LABEL_COLUMNS or a value wider
@@ -81,7 +73,7 @@ pub enum Tone {
 
 /// The columns `c` takes: two for an East Asian wide or fullwidth character, which the engine's CJK fallback
 /// draws a full em wide (UAX 11's W and F ranges that face covers), one otherwise.
-fn columns(c: char) -> usize {
+pub fn columns(c: char) -> usize {
     match c as u32 {
         0x1100..=0x115F
         | 0x2E80..=0x303E
@@ -821,7 +813,7 @@ pub fn finding_sentence(f: &FindingRow) -> String {
 
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
-fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
+fn finding(l: &mut Lines, f: &FindingRow) {
     l.heading("Proven");
     l.toned("", &finding_sentence(f), Tone::Attacker);
     l.opt("not asked", &plain_words::not_asked(&f.not_asked));
@@ -829,9 +821,6 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
         "how",
         "the solver delivered this payload, and it ran in this browser",
     );
-    if let Some((said, tone)) = run.map(proof_run) {
-        l.toned("in your page", said, tone);
-    }
     l.toned("payload", &f.poc, Tone::Plain);
     l.heading("Steps");
     steps(l, f.acts.as_deref(), Some(&f.attack));
@@ -878,7 +867,7 @@ pub const COPY_FORMS: [(CopyForm, &str); 5] = [
     (CopyForm::Page, "PoC page"),
 ];
 
-/// The address of an attack (solver/attack.h) whose one step is to open it, under no name and from no page of the
+/// The address of an attack whose one step is to open it, under no name and from no page of the
 /// attacker's.
 fn opened_address(attack: &str) -> Option<String> {
     let steps: serde_json::Value = serde_json::from_str(attack).ok()?;
@@ -896,38 +885,6 @@ pub fn proof_address(f: &FindingRow) -> Option<String> {
     f.acts.is_none().then(|| opened_address(&f.attack))?
 }
 
-/// The marker a proof's witness posts (solver/solve.h's SOLVE_WITNESS_MARKER_DIGITS), as `poc` states it.
-pub fn proof_marker(poc: &str) -> Option<&str> {
-    let (_, rest) = poc.split_once("postMessage(")?;
-    let (marker, _) = rest.split_once(',')?;
-    let digits = marker.len() == 15 && marker.bytes().all(|b| b.is_ascii_digit());
-    (digits && !marker.starts_with('0')).then_some(marker)
-}
-
-/// What became of a proof the person opened in their page.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProofRun {
-    Opening,
-    Ran,
-    /// The page's load ended and it has not run.
-    NotRun,
-    /// No page of that address was shown, or its process ended.
-    NoPage,
-}
-
-/// `run` as the finding's detail says it, with its tone.
-pub fn proof_run(run: ProofRun) -> (&'static str, Tone) {
-    match run {
-        ProofRun::Opening => ("opening it", Tone::Plain),
-        ProofRun::Ran => ("it ran in your page", Tone::Attacker),
-        ProofRun::NotRun => (
-            "not on this visit. It ran on the solver's visit, so the proof stands; the page can answer another visit differently",
-            Tone::Plain,
-        ),
-        ProofRun::NoPage => ("the page did not load", Tone::Plain),
-    }
-}
-
 /// The attacker's page that performs the steps of finding `row` (poc_page.rs), as they fired. None for a record that is none.
 fn attack_page(row: &Row) -> Option<String> {
     match row {
@@ -937,13 +894,12 @@ fn attack_page(row: &Row) -> Option<String> {
             page: &f.partition,
             origin: &f.partition,
             not_asked: plain_words::not_asked(&f.not_asked),
-            look: match (&f.request, proof_marker(&f.poc)) {
-                (Some(r), _) => Look::Request(format!(
+            look: match &f.request {
+                Some(r) => Look::Request(format!(
                     "Look for the request {} {} from the target's page. Your server gets it, and nothing tells this page.",
                     r.method, r.url
                 )),
-                (None, Some(m)) => Look::Marker(m),
-                (None, None) => Look::Alert,
+                None => Look::Alert,
             },
         }
         .page(),
@@ -972,13 +928,13 @@ pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
     }
 }
 
-/// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
-/// opened of it; a row whose list details it (a gap, a refused request) has none.
-pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>, columns: usize) -> Vec<DetailLine> {
+/// `row`'s detail lines, those of the engine's own record where it is `opened`; a row whose list details it (a gap, a refused
+/// request) has none.
+pub fn lines(row: &Row, opened: bool, columns: usize) -> Vec<DetailLine> {
     let mut l = Lines::new(columns);
     match row {
         Row::Api(a) => api(&mut l, a),
-        Row::Finding(f) => finding(&mut l, f, run),
+        Row::Finding(f) => finding(&mut l, f),
         Row::Observed(o) => observed(&mut l, o),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
     }
@@ -1117,19 +1073,6 @@ mod tests {
         );
     }
 
-    /// A proof's marker is read where its witness states it, and nothing else is one.
-    #[test]
-    fn a_proofs_marker() {
-        let w = |m: &str| {
-            format!("<img onerror=void(top.opener||top).postMessage({m},String.fromCharCode(42))>")
-        };
-        assert_eq!(proof_marker(&w("123456789012345")), Some("123456789012345"));
-        for m in ["023456789012345", "12345678901234", "12345678901234x", ""] {
-            assert_eq!(proof_marker(&w(m)), None);
-        }
-        assert_eq!(proof_marker("alert(1)"), None);
-    }
-
     /// A value's exact bytes stay readable: control characters and the backslash are escaped.
     #[test]
     fn exact_bytes_are_escaped() {
@@ -1142,7 +1085,7 @@ mod tests {
     /// A value breaks at COLUMNS columns, a wide character taking two, and only its first line is labelled.
     #[test]
     fn values_wrap_by_columns() {
-        assert_eq!(columns_in(crate::panel_document::WIDTH), COLUMNS);
+        assert_eq!(columns_in(crate::panel_state::TEST_COLUMNS), COLUMNS);
         let mut l = Lines::new(COLUMNS);
         l.field("k", &"x".repeat(COLUMNS + 1));
         l.field("w", &"\u{6f22}".repeat(COLUMNS / 2 + 1));

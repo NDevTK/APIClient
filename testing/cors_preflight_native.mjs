@@ -6,7 +6,7 @@
 // leaves. With `--chrome`, real Chrome loads the same page from a fresh profile, the oracle the rows are read
 // against.
 //
-//   node testing/cors_preflight_native.mjs --host <apiclient-host> --engine <qjs.cwasm>
+//   node testing/cors_preflight_native.mjs --host <apiclient-host>
 //   node testing/cors_preflight_native.mjs --chrome <binary>
 "use strict";
 import { createServer } from 'node:http';

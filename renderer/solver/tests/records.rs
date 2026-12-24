@@ -1,7 +1,7 @@
 //! What is said of the requests that a page's paths make.
 
 use renderer_solver::record::{At, Body, Kept, Need, Record, Runs, What};
-use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
+use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
 use std::fmt::Write;
 
 const ADDRESS: &str = "https://a.test/p/";
@@ -66,7 +66,7 @@ fn records(script: &str, reply: &str) -> (Vec<Record>, Vec<String>) {
 fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>, Vec<String>) {
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
-    let mut explorer = Explorer::new(&store, &markup, visit);
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(visit));
     for _ in 0..100_000 {
         let waits = explorer.turn(1000);
         let asks = explorer.asks();
@@ -124,11 +124,11 @@ fn a_request_says_where_its_units_came_from() {
         ),
         (
             "fetch('u', { method: 'PUT', headers: { 'X-A': decodeURIComponent(location.hash) } })",
-            "PUT u x-a: {#a b: location.hash 0..6%}",
+            "PUT u X-A: {#a b: location.hash 0..6%}",
         ),
         (
             "fetch('u', { method: 'POST', body: JSON.stringify({ a: name, b: 1 }) })",
-            "POST u content-type: text/plain;charset=UTF-8 = {\"a\":\"{n: window.name 0..1}\",\"b\":1}",
+            "POST u Content-Type: text/plain;charset=UTF-8 = {\"a\":\"{n: window.name 0..1}\",\"b\":1}",
         ),
         (
             "fetch('u/' + (parseInt(location.search.slice(3)) + 1))",

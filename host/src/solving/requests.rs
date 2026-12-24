@@ -8,7 +8,7 @@ use apiclient_renderer::{Answer, Asked, Reply};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
-use apiclient_zone::pending::forbidden_request_header;
+use apiclient_zone::forbidden_header::forbidden_request_header;
 use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response};
@@ -27,9 +27,8 @@ fn is_value(bytes: &[u8]) -> bool {
 /// The request that the zone judges and sends for what a page asked, `document` being the zone's record of the page. An error says
 /// which rule of Fetch the renderer broke that a page cannot break.
 ///
-/// Residual: the page's cache mode goes no further, so its act is the one that the person's page did, whose engine states none. It
-/// comes with the person's page in this renderer. Until then a request with `cache: "no-store"` leaves without the header that Chrome
-/// adds.
+/// Residual: the page's cache mode goes no further. The next diff gives it to the zone's composition of a request and to its HTTP
+/// cache. It shows as a request with `cache: "no-store"` that leaves without the header that Chrome adds.
 /// Residual: the referrer policy of the document's response is not looked at, nor that of the request or an element, which `Ask` has
 /// no place for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
 pub fn request(
@@ -54,7 +53,9 @@ pub fn request(
     if asked.body.is_some() && matches!(&asked.method[..], "GET" | "HEAD") {
         return Err(format!("a body with the method {}", asked.method));
     }
+    // The visit's own act, by this browser, is the person's; what another path asks is the tool's.
     let own = !asked.way.forced && !asked.way.pinned;
+    let role = if own { Role::Person } else { Role::Solving };
     // What a path computed from a text that is not the visit's holds an example.
     let bytes = if own { Bytes::Concrete } else { Bytes::Example };
     let headers = asked.headers.iter();
@@ -108,8 +109,7 @@ pub fn request(
         cache_mode: CacheMode::Default,
         not_before,
         client: Some(document.clone()),
-        again: false,
-        asker: Role::Solving.into(),
+        asker: role.into(),
         asks_redirects: asked.redirect != Redirect::Follow,
         keepalive: false,
     })
@@ -218,6 +218,7 @@ mod tests {
         Asked {
             document: Document(1),
             request: Request(1),
+            at: 0,
             way: Way {
                 forced: false,
                 pinned: false,
@@ -254,9 +255,6 @@ mod tests {
             body: b"body".to_vec(),
             tainting,
             computed_type: String::new(),
-            how: "sent",
-            grants: String::new(),
-            referrer: String::new(),
         }
     }
 
@@ -273,7 +271,7 @@ mod tests {
             (own.address, own.body_class),
             (Bytes::Concrete, Body::Concrete)
         );
-        assert_eq!(own.asker, Role::Solving.into());
+        assert_eq!(own.asker, Role::Person.into());
         assert_eq!(own.client.expect("its document").url, document().url);
         let way = Way {
             forced: true,
@@ -284,6 +282,7 @@ mod tests {
             (other.provenance, other.pinned),
             (Reach::Forced, Pinned::Pinned)
         );
+        assert_eq!(other.asker, Role::Solving.into());
         assert_eq!(
             (other.address, other.body_class),
             (Bytes::Example, Body::Example)

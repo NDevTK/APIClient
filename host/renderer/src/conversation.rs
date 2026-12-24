@@ -213,6 +213,8 @@ mod tests {
                 document: Document(number),
                 address: Str::new("https://a.test/").unwrap(),
                 name: Str::new("").unwrap(),
+                time: 0,
+                seed: 0,
                 work: 1,
             });
             conversation.say(&ToRenderer::Body {
@@ -232,6 +234,7 @@ mod tests {
                 forced: false,
                 pinned: true,
             },
+            at: 0,
             method: Str::new("PUT").unwrap(),
             address: Str::new("https://a.test/x").unwrap(),
             mode: Mode::Cors,

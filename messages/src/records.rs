@@ -15,6 +15,8 @@ pub type Runs = List<Run, { LONGEST / 5 }>;
 
 choice! {
     /// What is longer than a message and is said in parts of it.
+    // One is alive at a time, so its size is nobody's room.
+    #[allow(clippy::large_enum_variant)]
     pub enum Long {
         Record { record: Record, } = 1,
         Sighting { sighting: Sighting, } = 2,
@@ -202,15 +204,14 @@ impl From<Real> for f64 {
 }
 
 impl Field for Real {
-    const MOST: usize = 2 * u32::MOST;
+    const MOST: usize = u64::MOST;
 
     fn write(&self, to: &mut Vec<u8>) {
-        to.extend_from_slice(&self.0.to_le_bytes());
+        self.0.write(to);
     }
 
     fn read(from: &mut Piece<'_>) -> Result<Real, Wrong> {
-        let (low, high) = (u32::read(from)?, u32::read(from)?);
-        Ok(Real(u64::from(high) << 32 | u64::from(low)))
+        u64::read(from).map(Real)
     }
 }
 

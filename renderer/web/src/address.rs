@@ -14,9 +14,6 @@ use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use url::Url;
 
-/// The place of the page's whole address among the sources of a window.
-const HREF: usize = 1;
-
 /// DOM §4.5 "URL" of a document, as text.
 fn of_document(store: &Store, mem: &Mem, document: Ref<Node>) -> Text {
     match node::address(mem, document) {
@@ -182,7 +179,7 @@ fn of_base(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 pub fn url(s: &mut Step<'_, '_>) -> Next {
     let this = s.object(B);
     if this == window::document(s.interpreter, s.mem) {
-        return window::read::<HREF>(s);
+        return window::href(s);
     }
     let address = of_document(s.interpreter.store, s.mem, this);
     Next::Return(Value::name(s.interpreter.store.intern(address).0))
@@ -195,7 +192,7 @@ pub fn base_uri(s: &mut Step<'_, '_>) -> Next {
     let store: &Store = s.interpreter.store;
     let (base, is_given) = base(store, s.mem, document);
     if !is_given && document == window::document(s.interpreter, s.mem) {
-        return window::read::<HREF>(s);
+        return window::href(s);
     }
     let base = base.as_ref().map_or("about:blank", Url::as_str);
     Next::Return(Value::name(store.name(base).0))

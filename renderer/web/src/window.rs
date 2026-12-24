@@ -9,6 +9,7 @@ use crate::history::{self, Past};
 use crate::member::{Act, Built, does};
 use crate::platform;
 use crate::tasks::{self, Loop};
+use crate::url_record::{self, Address, Written};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node, prototype_home};
 use renderer_dom::observe::Watch;
@@ -17,11 +18,13 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Machine, Next, OWN, Step, operands};
+use renderer_js::need;
 use renderer_js::object::{ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
 use renderer_js::unknown::example;
+use url::Url;
 
 record! {
     /// What the global object of a realm keeps.
@@ -49,6 +52,9 @@ record! {
         pub body: Ref<Node>,
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.
         held: List,
+        /// The document's address as an `url_record::Address` made of what the path read of its parts, or a hole before a script
+        /// asked for the whole.
+        address: Value,
         pub location: Value,
         /// Of each `storage::Kind`: a hole, its area, or the object that a script found it by.
         pub areas: [Value; 2],
@@ -56,7 +62,8 @@ record! {
     }
 }
 
-/// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address.
+/// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address. The
+/// scheme and the host of its address are those of the visit on every path, and `location.href` is made of its parts.
 const SOURCES: [(&str, &str); 11] = [
     ("window.name", ""),
     ("location.href", "about:blank"),
@@ -120,15 +127,75 @@ pub fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
         if read != Value::HOLE {
             return Next::Return(given_back(s.interpreter.store, s.mem, read));
         }
-        let text = held
-            .get(s.mem, SOURCE as u32)
-            .expect("a text for each source");
-        let name = s.store().name(SOURCES[SOURCE].0);
-        return s.run(Machine::ReadSource, [Value::name(name.0), text], OWN, 1);
+        return s.run(Machine::ReadSource, source(s, SOURCE), OWN, 1);
     }
     let read = s.frame[OWN];
     held.set(s.mem, place, read);
     Next::Return(read)
+}
+
+/// What `location.href` and the document's own address give: the visit's scheme and host with the path, the query and the fragment
+/// that the path of the script reads there.
+pub fn href(s: &mut Step<'_, '_>) -> Next {
+    let store: &Store = s.interpreter.store;
+    let window = window(s.interpreter, s.mem);
+    let (address, held) = (s.mem.get(window).address, s.mem.get(window).held);
+    if let Some(address) = url_record::at(address) {
+        return Next::Return(need!(url_record::href(s, address)));
+    }
+    if s.stage() > 0 {
+        let read = s.frame[OWN];
+        let place = SOURCES.len() + PARTS[s.stage() as usize - 1].0;
+        held.set(s.mem, place as u32, read);
+    }
+    for (i, (place, _)) in PARTS.into_iter().enumerate() {
+        let read = held.get(s.mem, (SOURCES.len() + place) as u32);
+        if read.expect("a place for each source") == Value::HOLE {
+            return s.run(Machine::ReadSource, source(s, place), OWN, i as i32 + 1);
+        }
+    }
+    let visit = visited(s.interpreter, s.mem, "location.href");
+    let visit = Url::parse(&visit, None).expect("a document's address is one");
+    let made = url_record::of_url(s.mem, &visit);
+    for (place, part) in PARTS {
+        let read = held.get(s.mem, (SOURCES.len() + place) as u32);
+        let read = given_back(store, s.mem, read.expect("read just now"));
+        // A mark with nothing behind it is in the address and not in the part that a script reads.
+        if Some(read) != held.get(s.mem, place as u32) {
+            url_record::put(s.mem, made, part, read);
+        }
+    }
+    s.mem.edit(window).address = url_record::value(made);
+    Next::Return(need!(url_record::href(s, made)))
+}
+
+/// The places in `SOURCES` of the parts of an address that a path may read as unknown.
+const PARTS: [(usize, Written); 3] = [
+    (6, Written::Path),
+    (7, Written::Query),
+    (8, Written::Fragment),
+];
+
+/// What the read of a source is given: its name, and what it holds.
+fn source(s: &Step<'_, '_>, place: usize) -> [Value; 2] {
+    let held = s.mem.get(window(s.interpreter, s.mem)).held;
+    let text = held.get(s.mem, place as u32);
+    let name = s.store().name(SOURCES[place].0);
+    [Value::name(name.0), text.expect("a text for each source")]
+}
+
+/// The document's address, if a script has the whole of it here.
+pub fn address_with(s: &Step<'_, '_>, whole: Value) -> Option<Ref<Address>> {
+    let address = s.mem.get(window(s.interpreter, s.mem)).address;
+    url_record::at(address).filter(|address| url_record::is(s.mem, *address, whole))
+}
+
+/// A part that the visit's address says on every path: its place in `SOURCES`.
+pub fn fixed<const SOURCE: usize>(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let held = call.mem.get(window(call.interpreter, call.mem)).held;
+    Ok(held
+        .get(call.mem, SOURCE as u32)
+        .expect("a text for each source"))
 }
 
 /// Makes the interpreter's realm, which was just made, one of a Window with a new HTML document. `sources`: what is held outside,
@@ -197,7 +264,7 @@ fn make(
     let (state, new) = mem.make::<Window>(0);
     (new.tasks, new.past) = (tasks, past);
     (new.document, new.held, new.location) = (document, held, Value::object(location));
-    new.event = Value::UNDEFINED;
+    (new.event, new.address) = (Value::UNDEFINED, Value::HOLE);
     new.areas = [Value::HOLE; 2];
     platform::unforgeable(interpreter, mem, document, Home::Document);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
@@ -228,7 +295,8 @@ pub fn visited_value(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Va
 pub fn target_name(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
     let held = mem.get(window(interpreter, mem)).held;
     let given = held.get(mem, SOURCES.len() as u32);
-    match given.and_then(|given| example(mem, given)) {
+    let given = given.and_then(|given| example(mem, given));
+    match given.filter(|given| text::is_text(*given)) {
         Some(given) => text::whole(interpreter.store, mem, given).to_string(),
         None => visited(interpreter, mem, "window.name"),
     }
@@ -241,6 +309,7 @@ pub fn set_address(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value)
     let window = window(interpreter, mem);
     let (document, held) = (mem.get(window).document, mem.get(window).held);
     node::set_address(mem, document, address);
+    mem.edit(window).address = Value::HOLE;
     let whole = text::whole(store, mem, address).to_string();
     for (name, part) in address::parts(&whole) {
         if ![

@@ -35,6 +35,10 @@ choice! {
             address: Str<{ ToRenderer::ADDRESS }>,
             /// HTML §7.3.1: the target name of the navigable that shows it.
             name: Str<{ ToRenderer::NAME }>,
+            /// When the page begins, in milliseconds since 1970, which its clock counts from.
+            time: u64,
+            /// What its random numbers are drawn from, another one at each visit.
+            seed: u64,
             /// In the solver's units (renderer/base/src/work.rs), each turn of the solver counted whole.
             work: u32,
         } = 1,
@@ -123,6 +127,9 @@ choice! {
             document: Document,
             request: Request,
             way: Way,
+            /// When the path asked, in milliseconds since the page began, by the page's own clock, which may be ahead of the
+            /// zone's: the request leaves no sooner.
+            at: u32,
             method: Str<256>,
             address: Str<{ ToRenderer::ADDRESS }>,
             mode: Mode,

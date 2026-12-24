@@ -20,9 +20,5 @@ mime_sniff = { path = "../modules/mime_sniff" }
 [dev-dependencies]
 url.workspace = true
 
-[[example]]
-name = "zone_url_rows"
-path = "../../testing/native/zone_url_rows.rs"
-
 [lints]
 workspace = true

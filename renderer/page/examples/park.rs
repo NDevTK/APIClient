@@ -5,7 +5,7 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_page::{Answer, Pages, Rest};
+use renderer_page::{Answer, Pages, Rest, Visit};
 
 /// How often each is done, since the scheduler counts in steps of milliseconds.
 const TURNS: u32 = 200;
@@ -24,7 +24,7 @@ fn main() {
         let mut pages = Pages::new(&store);
         let heap = renderer_page::heap(1 << 31);
         let mut world = World::new(&heap);
-        pages.open(&mut world, &[]);
+        pages.open(&mut world, &Visit::of(&[]));
         let next = world.fork();
         let opened = world.switch(next);
         let parser = Pages::parser(&world);

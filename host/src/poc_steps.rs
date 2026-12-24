@@ -1,5 +1,5 @@
 //! A PoC written out as the steps a person performs to reproduce it: the attacker's acts with their exact bytes
-//! (solver/attack.h) and the person's acts (solver/act_list.h's `acts`, in performance order), one ordered list.
+//! and the person's acts, one ordered list.
 //! The person stands in for the victim, so each act the engine states for a page user is an instruction to them:
 //! a click, a scroll, typing, a drop or a key names what to do and where. The attack's serve steps come first,
 //! since the attacker's server holds its answer before the victim is opened, then its open step, then the acts,
@@ -124,7 +124,7 @@ fn act_step(act: &Value) -> Option<Step> {
                 format!("Click inside the frame {}", frames.join(" > "))
             })
         }
-        // engine.c's open_reader_act: a page of the site that uses what the one before it stored.
+        // A page of the site that uses what the one before it stored.
         "open" if o.contains_key("address") => {
             let page = get(o, "address").unwrap_or_default();
             if get(o, "window").as_deref() == Some("same") {
@@ -138,7 +138,7 @@ fn act_step(act: &Value) -> Option<Step> {
                 ))
             }
         }
-        // engine.c's OPEN_AGAIN_ACT: the attacker's page opens the address only with transient activation.
+        // The attacker's page opens the address only with transient activation.
         "open" => person("Click the attacker's page: its click opens the address again".to_owned()),
         // person_gesture.c: what the person did in the visit the solver ran again.
         "keys" => person(format!(
@@ -190,7 +190,7 @@ fn unsolved_post(act: &Value) -> Step {
     }
 }
 
-/// An attack step (solver/attack.h): a serve, an open, what a person types or hands over, or a post.
+/// An attack step: a serve, an open, what a person types or hands over, or a post.
 fn attack_step(step: &Value) -> Step {
     let g = |name: &str| step.get(name).map(text);
     let text = match g("step").as_deref() {
@@ -248,9 +248,9 @@ fn attack_step(step: &Value) -> Step {
 /// One step as the engine states it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Part {
-    /// An attack step (solver/attack.h).
+    /// An attack step.
     Attack(Value),
-    /// An act (solver/act_list.h): a person's, the attacker's open, or the post of a world that has no attack.
+    /// An act: a person's, the attacker's open, or the post of a world that has no attack.
     Act(Value),
 }
 

@@ -14,12 +14,12 @@ use apiclient_window::clipboard;
 use url::Url;
 
 use crate::fetch::site_host;
-use crate::panel_document::{
+use crate::panel_state::{
     self, Detail, Heading, PanelIntent, PanelState, Room, RowRef, RowTone, RowView, Section, Site,
     Sort, Tab,
 };
 use crate::person_send::Speaker;
-use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines, ProofRun};
+use crate::record_detail::{self, Act, COPY_FORMS, CopyForm, DetailLine, Lines};
 use crate::record_row::{self, Record};
 use crate::send_form::{SendForm, SendView};
 use crate::text_filter::Words;
@@ -62,18 +62,14 @@ pub enum Paged {
     Detail(usize),
 }
 
-/// The view of the panel that showed `seen` in `slots` slots moved by `by` rows or lines, at most to the one that ends
+/// The view of the panel that showed `seen` in `room` moved by `by` rows or lines, at most to the one that ends
 /// with the last; None where it stands there already.
-pub fn moved(seen: &PanelState, slots: usize, by: isize) -> Option<Paged> {
+pub fn moved(seen: &PanelState, room: Room, by: isize) -> Option<Paged> {
     let (first, total, n) = match &seen.detail {
-        Some(d) => (d.first, d.total, panel_document::lines(slots)),
-        None => (seen.first, seen.total, slots),
+        Some(d) => (d.first, d.total, room.lines()),
+        None => (seen.first, seen.total, room.slots),
     };
-    let last = match (&seen.detail, seen.last) {
-        (None, Some(last)) => last,
-        _ => total.saturating_sub(n),
-    };
-    let last = last.max(first);
+    let last = total.saturating_sub(n).max(first);
     let to = first.saturating_add_signed(by).min(last);
     (to != first).then_some(match seen.detail {
         Some(_) => Paged::Detail(to),
@@ -126,8 +122,6 @@ pub struct RecordList {
     split: Option<(GroupKey, usize, bool)>,
     /// Whether the person asked for the shown finding's address to be opened.
     open: bool,
-    /// The finding whose proof the person opened last, and what became of it.
-    proof: Option<(RowKey, ProofRun)>,
 }
 
 /// The heading of all of `section`.
@@ -139,7 +133,7 @@ fn all_of(section: Section) -> Heading {
 /// The heading `h`, which holds `n` rows the filter passes, all of which say `common`.
 fn heading(h: &Heading, n: usize, common: &[&str], folded: bool) -> RowView {
     let arrow = if folded { '\u{25b8}' } else { '\u{25be}' };
-    let (name, sub) = panel_document::section_words(h.section);
+    let (name, sub) = panel_state::section_words(h.section);
     let (name, sub) = match &h.site {
         Site::Own => (name.to_owned(), sub),
         Site::Other(site) => (format!("{name} to {site}"), "another site than the page's"),
@@ -201,7 +195,6 @@ impl RecordList {
             engine_record: false,
             split: None,
             open: false,
-            proof: None,
         }
     }
 
@@ -507,16 +500,13 @@ impl RecordList {
         if !self.detail {
             return None;
         }
-        let (n, columns) = (panel_document::lines(room.slots), room.columns);
+        let (n, columns) = (room.lines(), room.columns);
         let key = self.shown().expect("a detail is shown of the selected row");
         let row = feed.get(key);
         let lines = match &self.form {
             None => {
                 let mut l = self.members(key, feed, columns);
-                let own = row.map(|r| {
-                    let run = self.proof_of(key);
-                    record_detail::lines(r, self.engine_record, run, columns)
-                });
+                let own = row.map(|r| record_detail::lines(r, self.engine_record, columns));
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
                 l.splice(
@@ -566,19 +556,15 @@ impl RecordList {
                         .collect()
                 })
                 .unwrap_or_default(),
-            open: matches!(row, Some(Row::Finding(f)) if record_detail::proof_address(f).is_some()
-                && record_detail::proof_marker(&f.poc).is_some()),
+            open: matches!(row, Some(Row::Finding(f)) if record_detail::proof_address(f).is_some()),
             said: self.said.clone(),
         })
     }
 
     /// The panel's state with `slots` row slots, a selected row's detail read from `feed`.
     pub fn view(&self, room: Room, feed: &Feed, speakers: &[Speaker]) -> PanelState {
-        let mut rows = self.rows(self.first, room.slots);
-        rows.truncate(room.holds(rows.iter()));
+        let rows = self.rows(self.first, room.slots);
         let total = self.total();
-        let tail = self.rows(total.saturating_sub(room.slots), room.slots);
-        let last = total - room.holds(tail.iter().rev()).min(total);
         let selected = self.selected.as_ref().and_then(|key| {
             rows.iter()
                 .position(|v| matches!(&v.key, RowRef::Row(k) if k == key))
@@ -589,43 +575,19 @@ impl RecordList {
             selected,
             first: self.first,
             total,
-            last: Some(last),
             detail: self.detail(feed, room, speakers),
             ..PanelState::of(self.tab, rows)
         }
     }
 
-    /// What became of the proof of finding `key`, where it is the one the person opened last.
-    fn proof_of(&self, key: &RowKey) -> Option<ProofRun> {
-        let (opened, run) = self.proof.as_ref()?;
-        (opened == key).then_some(*run)
-    }
-
-    /// The opened proof is now `run`: it runs, its page loads without it or never does, or it runs after the load.
-    pub fn proof_is(&mut self, run: ProofRun) {
-        if let Some((_, held)) = &mut self.proof
-            && matches!(
-                (*held, run),
-                (ProofRun::Opening, _) | (ProofRun::NotRun, ProofRun::Ran)
-            )
-        {
-            *held = run;
-        }
-    }
-
-    /// The address the person asked to open, of the shown finding as it stands in `feed`, with its proof's marker.
-    pub fn take_opened(&mut self, feed: &Feed) -> Option<(String, String)> {
+    /// The address the person asked to open, of the shown finding as it stands in `feed`.
+    pub fn take_opened(&mut self, feed: &Feed) -> Option<String> {
         let key = self
             .selected
             .as_ref()
             .filter(|_| std::mem::take(&mut self.open))?;
         match feed.get(key)? {
-            Row::Finding(f) => {
-                let marker = record_detail::proof_marker(&f.poc)?.to_owned();
-                let address = record_detail::proof_address(f)?;
-                self.proof = Some((key.clone(), ProofRun::Opening));
-                Some((address, marker))
-            }
+            Row::Finding(f) => record_detail::proof_address(f),
             _ => None,
         }
     }
@@ -834,8 +796,7 @@ impl RecordList {
                     }
                 }
             }
-            PanelIntent::Close
-            | PanelIntent::Tab(_)
+            PanelIntent::Tab(_)
             | PanelIntent::Filter
             | PanelIntent::FilterClear
             | PanelIntent::PageUp
@@ -852,7 +813,7 @@ impl RecordList {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::panel_document::room;
+    use crate::panel_state::room;
     use apiclient_view::endpoint::{
         Basis, GroupParam, GroupRow, ObservedRequest, ObservedRow, Operation, Outcome, Part,
     };
@@ -1068,7 +1029,7 @@ mod tests {
             victim_act: None,
         };
         a.safe_method = false;
-        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, None, 200)
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, 200)
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
             .collect();
@@ -1545,7 +1506,7 @@ mod tests {
                 let to = first + seen.rows.len();
                 assert_eq!(seen.rows, whole[first..to], "{first}");
                 // The view the pager stops at, and none before it, ends with the last row.
-                assert_eq!(to == whole.len(), Some(first) >= seen.last, "{first}");
+                assert_eq!(to == whole.len(), first + 7 >= whole.len(), "{first}");
             }
             if !folded {
                 l.folded[0].insert(all_of(Section::Proven));
@@ -1581,20 +1542,20 @@ mod tests {
         }
         l.fold(&feed);
         let shown = l.view(room(2), &feed, &[]);
-        assert!(moved(&shown, 2, -2).is_none());
+        assert!(moved(&shown, room(2), -2).is_none());
         assert!(
             l.act(PanelIntent::Row(2), &shown).is_err(),
             "slot 2 showed nothing"
         );
         assert!(l.act(PanelIntent::List, &shown).is_err());
         assert!(l.act(PanelIntent::Send, &shown).is_err());
-        l.show_from(moved(&shown, 2, 9).expect("rows stand below"));
+        l.show_from(moved(&shown, room(2), 9).expect("rows stand below"));
         let shown = l.view(room(2), &feed, &[]);
         assert_eq!(
             (mains(&shown), shown.first, shown.total),
             (vec!["/b", "/c"], 2, 4)
         );
-        assert!(moved(&shown, 2, 2).is_none());
+        assert!(moved(&shown, room(2), 2).is_none());
     }
 
     /// A slot opens its record's detail in place of the list; the engine's record opens below it, the detail pages,
@@ -1621,8 +1582,8 @@ mod tests {
         let d = shown.detail.clone().expect("the detail is shown");
         assert!(d.total > d.lines.len(), "the small area pages the detail");
         assert!(l.act(PanelIntent::Sort, &shown).is_err());
-        assert!(moved(&shown, 2, -1).is_none());
-        l.show_from(moved(&shown, 2, 1).expect("lines stand below"));
+        assert!(moved(&shown, room(2), -1).is_none());
+        l.show_from(moved(&shown, room(2), 1).expect("lines stand below"));
         assert_eq!(l.view(room(2), &feed, &[]).detail.unwrap().first, 1);
         gone(&mut feed, api(1, "/s"));
         l.fold(&feed);

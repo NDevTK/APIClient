@@ -4,7 +4,7 @@
 // and trusting that certificate, and `/g`'s cookie fields (each field named `cookie`, in order, and the field
 // before the first) are compared: RFC 9113 §8.2.3 lets a client send one field per cookie-pair.
 //
-//   node testing/cookie_h2_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.cwasm>
+//   node testing/cookie_h2_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';

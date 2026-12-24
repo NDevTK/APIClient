@@ -78,6 +78,19 @@ impl Field for u32 {
     }
 }
 
+impl Field for u64 {
+    const MOST: usize = 2 * u32::MOST;
+
+    fn write(&self, to: &mut Vec<u8>) {
+        to.extend_from_slice(&self.to_le_bytes());
+    }
+
+    fn read(from: &mut Piece<'_>) -> Result<u64, Wrong> {
+        let (low, high) = (u32::read(from)?, u32::read(from)?);
+        Ok(u64::from(high) << 32 | u64::from(low))
+    }
+}
+
 impl Field for bool {
     const MOST: usize = 1;
 

@@ -19,5 +19,5 @@ mod way;
 pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
 pub use explorer::{Counts, End, Explorer, NO_ROOM, Waits};
-pub use network::{Ask, Came, Marks};
-pub use renderer_page::{Answer, Filter, Reply, Sent};
+pub use network::{Ask, Came, Left, Marks};
+pub use renderer_page::{Aim, Answer, Area, Entry, Filter, Happened, How, Reply, Sent, Visit};

@@ -318,7 +318,10 @@ impl<'s> Interpreter<'s> {
             }
             let above = object.prototype;
             remembers &= object.shape() != DICTIONARY
-                && !matches!(object.class(), Class::TypedArray | Class::Namespace);
+                && !matches!(
+                    object.class(),
+                    Class::TypedArray | Class::Namespace | Class::NamedElement
+                );
             if depth == 1 {
                 first = (at, object.shape());
             }

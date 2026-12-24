@@ -43,7 +43,7 @@ fn address(call: &Call<'_, '_>) -> Ref<Address> {
     call.mem.get(of(call.mem, this(call))).address
 }
 
-/// Gives the URL whose query changed for its list the new one, a text or an unknown, or null.
+/// Gives the URL whose query changed for its list the new one with its mark, a text or an unknown.
 pub fn take_query(mem: &mut Mem, url: Value, query: Value) {
     let of = of(mem, url.as_object().expect("a URL"));
     let address = mem.get(of).address;
@@ -285,27 +285,21 @@ fn set_pathname(s: &mut Step<'_, '_>) -> Next {
         false => {
             let mut url = url_record::url(store, s.mem, address);
             url.set_pathname(&example);
-            url_record::remade(s.mem, v, url.path())
+            url_record::remade(s.mem, &[v], url.path())
         }
     };
     url_record::put(s.mem, address, Written::Path, path);
     Next::Return(Value::UNDEFINED)
 }
 
-/// The query or the fragment with its mark, or an empty text where nothing is behind it.
+/// The query or the fragment with its mark, or an empty text where nothing is behind that.
 fn marked(s: &mut Step<'_, '_>, mark: &str, part: Value) -> Next {
-    let store = s.interpreter.store;
-    if part == Value::NULL {
-        return Next::Return(Value::name(Name::EMPTY.0));
+    let equal = renderer_content::code::Compare::StrictEqual;
+    let mark = Value::name(s.interpreter.store.name(mark).0);
+    match need!(url_record::answer(s, Question::Compare(equal, part, mark))) {
+        true => Next::Return(Value::name(Name::EMPTY.0)),
+        false => Next::Return(part),
     }
-    let empty = Value::name(Name::EMPTY.0);
-    let is_empty = Question::Compare(renderer_content::code::Compare::StrictEqual, part, empty);
-    if need!(url_record::answer(s, is_empty)) {
-        return Next::Return(empty);
-    }
-    let part = url_record::text_of(store, s.mem, part);
-    let whole = need!(s.join(Value::name(store.name(mark).0), part));
-    Next::Return(unknown::whole(store, s.mem, whole))
 }
 
 fn search(s: &mut Step<'_, '_>) -> Next {
@@ -371,7 +365,7 @@ fn set_marked(
             let empty = Value::name(Name::EMPTY.0);
             let equal = renderer_content::code::Compare::StrictEqual;
             if need!(url_record::answer(s, Question::Compare(equal, v, empty))) {
-                url_record::put(s.mem, address, written, Value::NULL);
+                url_record::put(s.mem, address, written, empty);
                 return Next::Return(Value::UNDEFINED);
             }
             let (machine, given) = url_record::encodes(store, v, part);
@@ -379,6 +373,9 @@ fn set_marked(
         }
         _ => {
             let v = s.at(OWN);
+            let v = url_record::text_of(store, s.mem, v);
+            let v = need!(s.join(Value::name(store.name(mark).0), v));
+            let v = unknown::whole(store, s.mem, v);
             url_record::put(s.mem, address, written, v);
             Next::Return(Value::UNDEFINED)
         }

@@ -59,6 +59,30 @@ pub const SYSTEM: &[&str] = &[
     "transparent",
 ];
 
+/// The channels of a color that is written with digits or by its name, for who has no more than a text of it.
+///
+/// Residual: `rgb()` and the other functions, for which the color of a declaration has to be computed here; a color input that is given
+/// one is black until then.
+pub fn known(text: &str) -> Option<[u8; 4]> {
+    let text = text.trim_matches(|c: char| c.is_ascii_whitespace());
+    let Some(digits) = text.strip_prefix('#') else {
+        let text = text.to_ascii_lowercase();
+        let named = NAMED.iter().find(|of| of.0 == text);
+        return named.map(|of| of.1.to_be_bytes());
+    };
+    let digits: Option<Vec<u8>> = (digits.chars())
+        .map(|c| c.to_digit(16).map(|digit| digit as u8))
+        .collect();
+    let two = |high: u8, low: u8| high << 4 | low;
+    match digits?[..] {
+        [r, g, b] => Some([two(r, r), two(g, g), two(b, b), 255]),
+        [r, g, b, a] => Some([two(r, r), two(g, g), two(b, b), two(a, a)]),
+        [r, s, g, h, b, c] => Some([two(r, s), two(g, h), two(b, c), 255]),
+        [r, s, g, h, b, c, a, d] => Some([two(r, s), two(g, h), two(b, c), two(a, d)]),
+        _ => None,
+    }
+}
+
 /// §5.2 The RGB Hexadecimal Notations, and quirks §3.1 The hashless hex color quirk where it holds.
 pub fn hex<U: CodeUnit>(text: Text<'_, U>, token: Token, quirk: bool) -> Option<[u8; 4]> {
     let units: Vec<u16> = match token.kind {

@@ -1,10 +1,9 @@
-# The native host: the trusted zone and the embedder of the shipped engine. It handles untrusted input outside any
-# sandbox, so it is memory-safe Rust; the engine stays C inside its WASM sandbox (engine/build.mjs's production
-# ABI link). One workspace, one lock, one target directory: each component is its own crate so a component's
+# The native host: the trusted zone and what starts the sandboxed programs. It handles untrusted input outside any
+# sandbox, so it is memory-safe Rust. One workspace, one lock, one target directory: each component is its own crate so a component's
 # oracle driver (testing/native) links that component alone, and this package is the browser process that links
-# them all. Built `--locked` by engine/native_host.mjs.
+# them all. Built `--locked` by tools/host_build.mjs.
 [workspace]
-members = ["check", "compositor", "compression", "engine", "fonts", "images", "images/native", "view", "zone", "net", "net_process", "net_stack", "renderer", "sandbox", "window", "modules/*"]
+members = ["check", "compression", "fonts", "images", "view", "zone", "net", "net_process", "net_stack", "renderer", "sandbox", "window", "modules/*"]
 resolver = "3"
 
 [workspace.package]
@@ -15,7 +14,6 @@ publish = false
 [workspace.dependencies]
 apiclient-check = { path = "check" }
 apiclient-compression = { path = "compression" }
-apiclient-engine = { path = "engine" }
 apiclient-images = { path = "images" }
 apiclient-messages = { path = "../messages" }
 apiclient-zone = { path = "zone" }
@@ -24,17 +22,12 @@ apiclient-net = { path = "net" }
 apiclient-net-stack = { path = "net_stack" }
 apiclient-renderer = { path = "renderer" }
 apiclient-sandbox = { path = "sandbox" }
-apiclient-compositor = { path = "compositor" }
 apiclient-fonts = { path = "fonts" }
 apiclient-window = { path = "window" }
-# Only the features the engine module needs: the Cranelift compiler, and gc with its default collector because
-# the exception-handling proposal (the engine's setjmp lowering) is gated on it. No WASI: an engine instance
-# reaches nothing but the host ABI the engine crate defines.
-wasmtime = { version = "=51.0.0", default-features = false, features = ["runtime", "std", "cranelift", "gc", "gc-drc", "parallel-compilation"] }
 libc = "0.2.191"
-# The Windows backend's Win32 bindings; the version wasmtime already locks.
+# The Windows backend's Win32 bindings.
 windows-sys = "=0.61.2"
-# The compiled-module cache's name (engine/src/module_cache.rs); the version wasmtime already locks.
+# The digests that name a record (src/solving/rows.rs) and a font file (fonts/).
 sha2 = "=0.10.9"
 base64 = "0.22.1"
 unicode = { path = "../unicode" }
@@ -60,8 +53,6 @@ path = "src/main.rs"
 
 [dependencies]
 apiclient-check.workspace = true
-apiclient-compositor.workspace = true
-apiclient-engine.workspace = true
 apiclient-fonts.workspace = true
 apiclient-window.workspace = true
 apiclient-sandbox.workspace = true

@@ -1,0 +1,48 @@
+# The browser's release programs of one revision, built on Linux for a run on a live site or beside Chrome (tools/ghtest.mjs starts
+# it, tools/getbuild.mjs fetches what it built). The packages of the three systems are host-matrix.yml's.
+name: programs
+run-name: "programs ${{ inputs.lane }} ${{ inputs.ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to build (branch, tag or full SHA)"
+        required: true
+        default: main
+      lane:
+        description: "Whose run this is (tools/ghtest.mjs)"
+        default: person
+
+permissions:
+  contents: read
+
+jobs:
+  programs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      # What the programs compile of others' code. An entry is written once for the lock files.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            host/target
+            renderer_process/target
+          key: programs-${{ hashFiles('rust-toolchain.toml', 'host/Cargo.lock', 'renderer_process/Cargo.lock') }}
+          restore-keys: programs-
+      - name: Build
+        run: |
+          node tools/host_build.mjs
+          git rev-parse HEAD > out/REVISION
+          echo "ARTIFACT=programs-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: out
+          retention-days: 5
