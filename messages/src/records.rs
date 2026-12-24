@@ -15,6 +15,8 @@ pub type Runs = List<Run, { LONGEST / 5 }>;
 
 choice! {
     /// What is longer than a message and is said in parts of it.
+    // One is alive at a time, so its size is nobody's room.
+    #[allow(clippy::large_enum_variant)]
     pub enum Long {
         Record { record: Record, } = 1,
         Sighting { sighting: Sighting, } = 2,

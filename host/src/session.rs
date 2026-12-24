@@ -3423,9 +3423,9 @@ impl Session {
         for a in answers {
             if v.prompts.front().is_some_and(|p| p.ask == a.ask) {
                 prompted.push(a.confirmed);
-            } else if v.panel.answered_send(&mut self.zone, a) {
-                v.panel.show(feed, &self.zone, &self.speakers);
-            } else if v.panel.answered(&mut self.zone, a) {
+            } else if v.panel.answered_send(&mut self.zone, a)
+                || v.panel.answered(&mut self.zone, a)
+            {
                 v.panel.show(feed, &self.zone, &self.speakers);
             }
         }
