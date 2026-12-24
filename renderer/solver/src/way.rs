@@ -29,6 +29,8 @@ pub(crate) struct Source {
     pub class: Class,
     /// What the path was asked of that. A fact about two sources is in the list of each.
     pub facts: Trail<Rc<Fact>>,
+    /// A digest of what it was asked and answered, in order.
+    pub asked: u64,
     pub read: Rc<Read>,
 }
 
@@ -83,8 +85,15 @@ impl Way {
         for source in &mut self.sources {
             if fact.is_about(source.name) {
                 source.facts = source.facts.with(fact.clone());
+                source.asked = fact.digest(source.asked);
             }
         }
+    }
+
+    /// The sources that are no attacker's and hold another text than on the visit.
+    pub fn others(&self) -> impl Iterator<Item = &Source> {
+        let changed = |of: &&Source| !of.class.is_attackers() && of.held != of.visit;
+        self.sources.iter().filter(changed)
     }
 
     /// The path as a visit of the page, if it is one.
@@ -123,10 +132,12 @@ impl Way {
 pub(crate) struct Unforced<'a>(&'a Way);
 
 impl Unforced<'_> {
-    /// The texts that an attacker has to set for it, or `None` where one that is not theirs to set differs from the visit's.
-    pub fn attack(&self) -> Option<Vec<(Name, Text)>> {
+    /// The sources whose texts an attacker has to set for it, or `None` where one that is not theirs to set differs from the
+    /// visit's.
+    pub fn attack(&self) -> Option<Vec<&Source>> {
         let others = self.0.sources.iter().filter(|of| of.held != of.visit);
-        let set = |of: &Source| (of.class == Class::Attacker).then(|| (of.name, of.held.clone()));
-        others.map(set).collect()
+        others
+            .map(|of| of.class.is_attackers().then_some(of))
+            .collect()
     }
 }

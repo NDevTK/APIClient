@@ -1230,16 +1230,12 @@ mod probe {
                 null_mut(),
             )
         };
-        let mut opens = vec![format!("KsecDD={}", device("KsecDD"))];
-        for path in ["DeviceApi", r"DeviceApi\CMApi"] {
-            opens.push(format!(
-                "{path}={} {:?}",
-                device(path),
-                open_objects_for_probe()
-            ));
-        }
-        opens.push(format!("counters={counters:#x}"));
-        opens.join(" ")
+        // The bare DeviceApi answers ERROR_INVALID_PARAMETER; a handle to its CMApi is named `\Device\DeviceApi`.
+        format!(
+            "DeviceApi={} KsecDD={} counters={counters:#x}",
+            device(r"DeviceApi\CMApi"),
+            device("KsecDD"),
+        )
     }
 
     /// Gives this process's own objects an entry for its logon session, as an interactive session's tokens give them
@@ -1284,9 +1280,10 @@ mod probe {
         }
     }
 
-    /// The TOKEN_GROUPS of this process's logon session, which `logon_sid` reads.
-    fn logon_session() -> [u64; 32] {
-        let mut logon = [0u64; 32];
+    /// The TOKEN_GROUPS of this process's logon session, which `logon_sid` reads. It holds a pointer into itself, so it
+    /// stays where it was written.
+    fn logon_session() -> Box<[u64; 32]> {
+        let mut logon = Box::new([0u64; 32]);
         let mut n = 0u32;
         // SAFETY: GetCurrentProcessToken's pseudo-handle (-4) and a buffer writable for the size passed that receives
         // a TOKEN_GROUPS of one group.
@@ -1295,7 +1292,7 @@ mod probe {
                 -4isize as HANDLE,
                 TokenLogonSid,
                 logon.as_mut_ptr().cast(),
-                size_of_val(&logon) as u32,
+                size_of_val(&*logon) as u32,
                 &mut n,
             )
         };

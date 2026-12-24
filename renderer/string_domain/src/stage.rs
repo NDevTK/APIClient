@@ -9,6 +9,10 @@ pub enum Stage {
     Around(Text, Text),
     Cut(Cut),
     Split(Split),
+    /// The text that this one spells with escapes: `renderer_base::decode`. A text that spells none has no answer to anything.
+    Decode {
+        plus: bool,
+    },
 }
 
 /// The units of a text between two places counted by the units in it that are this one. The places are numbered: 0 is the start,
@@ -104,7 +108,7 @@ impl Cut {
 pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
     let cuts = stages.iter().filter_map(|stage| match stage {
         Stage::Cut(cut) => Some(cut),
-        Stage::Around(..) | Stage::Split(_) => None,
+        Stage::Around(..) | Stage::Split(_) | Stage::Decode { .. } => None,
     });
     let cuts: Vec<&Cut> = cuts.collect();
     let last = cuts.iter().rposition(|cut| cut.asks_end())?;
@@ -118,14 +122,18 @@ pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
     Some(reach)
 }
 
-/// Whether a search can count these stages. None counts from the end of a text that a split ends, or counts so in units that
-/// were put before what a split left: how long that is, no count says.
+/// Whether a search can count these stages. None counts from the end of a text that a split ends or that was decoded, or counts
+/// so in units that were put before what a split left: how long that is, no count says. None
+/// decodes twice, since the second one takes escapes of escapes that no list of characters names.
 pub fn is_counted(stages: &[Stage]) -> bool {
     let mut left = false;
     let mut unknown = false;
+    let mut decoded = false;
     for stage in stages {
         match stage {
             Stage::Split(split) => (left, unknown) = (true, unknown || split.to.is_some()),
+            Stage::Decode { .. } if decoded => return false,
+            Stage::Decode { .. } => (unknown, decoded) = (true, true),
             Stage::Around(before, _) => unknown |= left && !before.is_empty(),
             Stage::Cut(cut) if unknown && cut.asks_end() => return false,
             Stage::Cut(_) => {}

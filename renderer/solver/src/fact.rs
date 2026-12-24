@@ -5,13 +5,15 @@ use renderer_content::code::Compare;
 use renderer_heap::{Mem, Value};
 use renderer_js::measure::{self, Measured};
 use renderer_js::origin::{self, Cutting};
+use renderer_js::reads;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Holds, Question};
 use renderer_string_domain::{Interval, Place, Test};
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// What makes the text a question was about, in the order in which it is put together: see [`origin::Step`].
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Step {
     Known(Text),
     /// What the source holds.
@@ -20,6 +22,10 @@ pub(crate) enum Step {
     Made,
     Join,
     Cut(Cutting),
+    /// The text that it spells with escapes, where a `+` is a space if so.
+    Decode {
+        plus: bool,
+    },
 }
 
 /// A question a test of the string domain asks, and its answer.
@@ -40,6 +46,25 @@ impl Fact {
             Step::Of(source) => Some(*source),
             _ => None,
         })
+    }
+
+    /// Whether both ask the same and have the same answer.
+    pub fn is_same(&self, other: &Fact) -> bool {
+        self.yes == other.yes && self.test == other.test && self.steps == other.steps
+    }
+
+    /// The digest of a path's facts, which it had before this one.
+    pub fn digest(&self, before: u64) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        // Residual: a fact is hashed by how it is printed, which costs its known units at each. The diff that names a long
+        // text by its content hashes names.
+        (
+            before,
+            self.yes,
+            format!("{:?} {:?}", self.test, self.steps),
+        )
+            .hash(&mut hasher);
+        hasher.finish()
     }
 
     pub fn is_about(&self, source: Name) -> bool {
@@ -185,6 +210,20 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         }
         Question::Nullish(_) => return Said::Nothing,
         Question::Match(_, _, 1..) => return Said::Untold,
+        // A text that has a decoding: the stage that decodes holds that by itself, whatever the decoding is.
+        Question::Match(pattern, v, 0) if yes && pattern == reads::spells(store) => {
+            let any = Test::Length {
+                least: 0,
+                most: u32::MAX,
+            };
+            return match about(v, any) {
+                Said::Fact(mut fact) => {
+                    fact.steps.push(Step::Decode { plus: false });
+                    Said::Fact(fact)
+                }
+                other => other,
+            };
+        }
         Question::Match(pattern, v, 0) => {
             let made = store.pattern(pattern).made().map(|made| &made.program);
             let Some(Ok(program)) = made else {
@@ -249,6 +288,7 @@ pub(crate) fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
             origin::Step::Made(_) => Step::Made,
             origin::Step::Join => Step::Join,
             origin::Step::Cut(places) => Step::Cut(places),
+            origin::Step::Decode { plus } => Step::Decode { plus },
         })
         .collect()
 }

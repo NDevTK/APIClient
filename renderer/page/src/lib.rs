@@ -248,6 +248,7 @@ impl<'s> Pages<'s> {
                 call: Name::WRITE,
                 value: Value::HOLE,
                 threw,
+                ..
             } => {
                 // What the script wrote had a script, which has run.
                 let page = world.anchor::<Page>();

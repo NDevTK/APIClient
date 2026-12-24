@@ -5,9 +5,10 @@ use crate::interpret::push;
 use crate::machine::{Machine, Next, Step};
 use crate::measure::{self, Negative};
 use crate::object::ObjectValue;
+use crate::pattern;
 use crate::store::{Name, Store};
 use crate::text;
-use crate::unknown::{self, Question, example, known};
+use crate::unknown::{self, Made, Question, example, known};
 use renderer_content::code::Compare;
 use renderer_heap::{Mem, Value};
 
@@ -159,4 +160,51 @@ pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
     }
     push(step.mem, array, left);
     Next::Return(Value::object(array))
+}
+
+/// The texts that spell one with escapes: `%XX` alone or in Unicode §3.9 UTF-8's well-formed sequences, and anything else.
+const SPELLS: &str = concat!(
+    "^(?:[^%]|%[0-7][\\dA-F]|%(?:C[2-9A-F]|D[\\dA-F])%[89AB][\\dA-F]",
+    "|%(?:E0%[AB]|E[1-9A-CEF]%[89AB]|ED%[89])[\\dA-F]%[89AB][\\dA-F]",
+    "|%(?:F0%[9AB]|F[1-3]%[89AB]|F4%8)[\\dA-F](?:%[89AB][\\dA-F]){2})*$"
+);
+
+/// The pattern of the texts that spell one: whoever is asked it learns that the text has a decoding.
+pub fn spells(store: &Store) -> u32 {
+    let pattern = store.pattern_of(store.name(SPELLS), store.name("i"));
+    if store.pattern(pattern).made().is_none() {
+        pattern::make(store, pattern, u32::MAX >> 1);
+    }
+    pattern
+}
+
+/// ECMAScript §19.2.6.2 decodeURIComponent of a text: whether it spells one is asked of the path, which throws where it does
+/// not.
+pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
+    let store = step.interpreter.store;
+    let [of, ..] = step.operands();
+    let Some(text) = example(step.mem, of).filter(|v| text::is_text(*v)) else {
+        // Residual: a value that is no text is decoded once ToString is a machine; until then it comes back as it is.
+        return Next::Return(of);
+    };
+    if known(step.mem, of).is_none() {
+        let spells = Question::Match(spells(store), of, 0);
+        if unknown::fixed(store, step.mem, spells).is_none() {
+            return Next::Ask(spells);
+        }
+        if unknown::fixed(store, step.mem, spells) == Some(false) {
+            return Next::Throw(Value::name(Name::EMPTY.0));
+        }
+    }
+    let decoded = text::decode(store, step.mem, text, false);
+    if known(step.mem, of).is_some() {
+        // Residual: §19.2.6.5 throws a URIError, which the realm does not have yet. A page that looks at what it caught sees an
+        // empty text until the realm has all errors.
+        return decoded.map_or(Next::Throw(Value::name(Name::EMPTY.0)), Next::Return);
+    }
+    // The path was given that it spells one, where the text at hand does not.
+    let decoded = decoded.unwrap_or(Value::HOLE);
+    let v = unknown::derived(step.mem, &[of], decoded);
+    unknown::made(store, step.mem, v, Made::Decoded(of));
+    Next::Return(v)
 }

@@ -36,6 +36,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<text::Cut>(),
     Kind::of::<text::Part>(),
     Kind::of::<text::Laying>(),
+    Kind::of::<text::Decoded>(),
     Kind::of::<origin::Window>(),
     Kind::of::<matching::Matching>(),
     Kind::of::<measure::Measure>(),

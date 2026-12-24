@@ -101,6 +101,7 @@ known! {
     UNKNOWN = "unknown",
     WRITE = "write",
     FIRED = "fired",
+    DECODE_URI_COMPONENT = "decodeURIComponent",
     CHAR_CODE_AT = "charCodeAt",
     SLICE = "slice",
     INDEX_OF = "indexOf",

@@ -129,8 +129,8 @@ traces what it alone holds and takes what it shares as alive.
 
 ## 5. What stays
 
-- The host ABI (`qjs_abi.h`). The new engine speaks it unchanged, so the zone, the window and the panel do not see the change,
-  and both engines run under one harness.
+- The host: the zone and its policies, the network stack, the sandbox, the window and the panel. The C engine's ABI does not stay
+  (section 12).
 - The fixture documents and their expected rows, WPT, test262, and what was measured in Chrome. A row judges the engine's
   output text, so the C judges run over the Rust engine's output.
 - The rules of `CLAUDE.md` and `docs/spec/`. Where one describes today's mechanism (the delta swap, the DOM capture), the diff
@@ -252,8 +252,7 @@ pictures and findings on the saved sites are no worse.
 
 ## 8. The C engine until then
 
-It is frozen. It takes a repair of a security fault, of a crash or of a wrong result a real site shows, and nothing new, however
-small. Tests, measurements in Chrome, the solver's rules, the host, the zone and the sandboxed decoders go on, because they
+It is closed. `engine/` takes a repair of a security fault or of a crash that ends a real site's page, and nothing else. Tests, measurements in Chrome, the solver's rules, the host, the zone and the sandboxed decoders go on, because they
 carry over.
 
 ## 9. What can be built beside the first slice
@@ -294,8 +293,30 @@ row stands before the switch, on Linux, Windows and macOS:
 |---|---|
 | Every layer the OS offers refuses what it names | `testing/native/sandbox_probe.rs`: each row beside a control where the same act succeeds. A control that has nothing to refuse on a test machine is made to have it, never left out |
 | A hostile engine gets nothing | a test program in the engine's place, with machine code of its own: files, the network, other processes and their memory, the person's windows, input and clipboard, devices, new programs, new executable memory |
-| A hostile engine gets nothing from the zone | every message of the host ABI checked by the zone before it is used, and fuzzed from the engine's side: wrong lengths, handles, orders and origins end that engine and nothing else |
+| A hostile engine gets nothing from the zone | every message (section 12) checked by the zone before it is used, and fuzzed from the engine's side: wrong lengths, handles, orders and origins end that engine and nothing else |
 | No machine code but the program's own | Linux: no mapping or protection with PROT_EXEC after the seal. Windows: dynamic code prohibited, and hardware shadow stacks, which wasmtime could not have. macOS: a signed program without the right to make code |
 | A ceiling on memory | the heap refuses its next block at the ceiling the zone gave and the instance ends as a stated result; the OS holds a limit above it where it has one |
 | No other site's data to read, by a fault or by timing | one process for one agent cluster, and no process kept for another after its end |
 | No less than the followed Chrome's renderer | its sandbox policy at the followed version read beside ours for each OS, and each difference where ours allows more is closed or stated with its reason |
+
+## 12. The edge to the host
+
+`qjs_abi.h` is a hundred C functions for a WebAssembly instance that the host steps: it calls in, waits, and copies text out of linear
+memory. None of its reasons outlives that instance, so nothing of it is kept, and no layer translates for it.
+
+- **Messages between two processes, both ways, and no calls.** The renderer runs its own loop and sends what it has. The host never
+  waits for an answer to go on with a frame, an input or another renderer, so no solving holds the person's page.
+- **One crate states the types**, and both programs build with it, so a field that one side lacks does not compile. Encoding is a
+  macro over plain structs and enums, as `record!` is; no text formats, and no library.
+- **The host does not trust a message.** Reading one checks its length, each enum, each index and each text's form, and gives a typed
+  value or ends that renderer. Which document asks is taken from the host's record of the channel and never from the message.
+- **A few families, not a function each:** a document to load and its replies; input and the window's size; requests, with all that
+  egress judges; storage; frames of the display list and damage; findings and the API's records; a path's parked bytes; messages to
+  other renderers with the sender's clock; memory's ceiling and its use.
+- **Large bytes travel once.** A reply's body, a decoded picture and a glyph atlas are shared memory that its writer can no longer
+  change when the other side maps it.
+- **Time travel sees none of it.** A message in is an input of the paths it reaches, written to the journal; a message out names the
+  world it left and how that world came to be, and egress judges from that whether it goes further than the record.
+
+The crate comes before the page is shown: first the families that loading a page and stating its findings need, so that tests drive
+the renderer as the host will.
