@@ -101,6 +101,18 @@ fn the_stack_of_an_error() {
 }
 
 #[test]
+fn of_two_shortest_texts_of_a_number_the_even_one_is_taken() {
+    check(
+        "print(-3.05255889892578125, 883.61694335937500 / 1, 88.363616943359375 * 10, 719.54180908203125, 1845.61309814453125);
+         print(2 ** -24, 1e23, 5e-324, 2 ** 60, 1.7976931348623157e308, (3.05255889892578125).toExponential());",
+        &[
+            "-3.0525588989257812 883.616943359375 883.6361694335938 719.5418090820312 1845.6130981445312",
+            "5.960464477539063e-8 1e+23 5e-324 1152921504606847000 1.7976931348623157e+308 3.0525588989257812e+0",
+        ],
+    );
+}
+
+#[test]
 fn an_order_that_the_table_has_not_is_refused_by_name() {
     let store = Store::new();
     let source = "new Intl.Collator('ko-u-co-searchjl'); new Intl.Collator('ja-u-co-unihan')";
