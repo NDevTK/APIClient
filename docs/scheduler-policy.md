@@ -77,6 +77,8 @@ Starting assumed flows earlier cost observed endpoints on twitch in both arms, a
 | orphan take, us an entry | 0.26 | 0.19 | | 0.26 | 1.1 |
 | string domain, us a word | | | 0.003 | 0.026 | 0.016 |
 
+A picture that host/images decodes is charged 7 units a KiB read and made. The rate is of its own processor time over the PNGs of three saved pages, the least of seven decodes each, natively at 1802f89bc with a load of 9, on 2026-12-24: 1.4 us a KiB on deno.com (2 files), 0.6 on getbootstrap.com's (1) and 2.1 on a page of 212 made for the tests, many of them small or with a colour profile; their mean over 0.2 is 6.9. The host's call around each step is not in it.
+
 The collector took 0.035 us a unit of its work, 0.18 units where 0.23 was charged; its work per birth was 8 and 14 units on two of the sites and 293 on helix, so a birth is charged 1.9 units where 0.38 was. The style ask is the CPU of the style change event's walk over the asks charged. A fork took 23, 72 and 380 us (react.dev, linear, helix, whose worlds stand on deep async frames), 117 to 1900 units, against the 64 charged; that charge is also how the path's length counts, so it stands until the two are told apart. Not measured on a site: a sale's items, a park's bytes and visits, a box read, a header pair, a canvas pixel.
 
 ## For the next scheduler: what one uncalled function forked on
