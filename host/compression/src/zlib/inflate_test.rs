@@ -132,3 +132,26 @@ fn reset_returns_to_the_window_asked_for() {
         s.reset();
     }
 }
+
+/// A stream cut within a code: up to 14 bits are held when the next call, with much input, starts in the fast loop.
+#[test]
+fn cut_within_a_code() {
+    // RFC 1951 §3.2.6: one last block of fixed codes, 800 of the literal 255 in nine bits of 1, and the end's seven of 0.
+    let mut stream = vec![0b1111_1011];
+    stream.extend([0xff; 899]);
+    stream.extend([0b0000_0111, 0]);
+    for cut in 1..32 {
+        let mut s = InflateState::new(-15).expect("raw deflate's window bits");
+        let mut out = [0; 1000];
+        let mut next_out = &mut out[..];
+        let (first, rest) = stream.split_at(cut);
+        assert_eq!(s.inflate(&mut { first }, &mut next_out), Z_OK);
+        assert_eq!(
+            s.inflate(&mut { rest }, &mut next_out),
+            Z_STREAM_END,
+            "{cut}"
+        );
+        let left = next_out.len();
+        assert_eq!(out[..1000 - left], [255; 800], "{cut}");
+    }
+}

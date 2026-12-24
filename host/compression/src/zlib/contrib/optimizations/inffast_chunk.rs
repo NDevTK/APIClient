@@ -16,8 +16,9 @@ pub(super) const INFLATE_FAST_MIN_OUTPUT: usize = 260;
 /// inflate_fast_chunk_: decodes from `inp[*next..]` into `out[*put..]` until the end of a block, an error, or
 /// too little input or room for another pair. Preconditions (asserted): the state is in Len, at least
 /// INFLATE_FAST_MIN_INPUT bytes of input and INFLATE_FAST_MIN_OUTPUT of room remain, and the accumulator holds
-/// fewer than 8 bits. On return the state is in Len, Type (the block ended) or Bad, and whole bytes the
-/// accumulator did not use are handed back to the input.
+/// fewer bits than the next code has: at most 14, where the last input ended within a code of 15. So reading that
+/// code leaves nothing of an earlier input in it. On return the state is in Len, Type (the block ended) or Bad, and
+/// whole bytes the accumulator did not use are handed back to the input.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn inflate_fast(
     state: &mut InflateState,
@@ -30,7 +31,7 @@ pub(super) fn inflate_fast(
 ) {
     assert!(state.mode == Mode::Len, "the fast loop starts at a code");
     assert!(*have >= INFLATE_FAST_MIN_INPUT && *left >= INFLATE_FAST_MIN_OUTPUT);
-    debug_assert!(state.bits < 8 && state.hold >> state.bits == 0);
+    debug_assert!(state.bits < 15 && state.hold >> state.bits == 0);
     let mut in_pos = *next;
     let last = in_pos + (*have - (INFLATE_FAST_MIN_INPUT - 1));
     let mut out_pos = *put;
