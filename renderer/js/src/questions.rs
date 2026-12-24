@@ -57,7 +57,7 @@ fn as_pattern(store: &Store, mem: &Mem, question: Question) -> Option<(Value, St
     match question {
         Question::Match(id, v, 0) => {
             let pattern = store.pattern(id);
-            let plain = store.text(pattern.flags).is_empty();
+            let plain = store.text(pattern.flags).is_empty() && pattern.group == 0;
             plain.then(|| (v, store.text(pattern.source).to_string()))
         }
         Question::Compare(Compare::StrictEqual, v, other) => {

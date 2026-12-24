@@ -9,6 +9,7 @@ use crate::matching::{self, Matching};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, tag};
 use crate::operate;
+use crate::pattern;
 use crate::property::Key;
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN, Store, WRITABLE};
@@ -661,10 +662,45 @@ impl Found {
 
     /// The text of a group, or undefined.
     fn group(&self, s: &mut Step<'_, '_>, group: u32) -> Value {
+        let store = s.interpreter.store;
+        if let Some(asks) = self.took_part(s, group) {
+            let answer = unknown::fixed(store, s.mem, asks);
+            if answer != asks.likely(store, s.mem) {
+                // The path was given an answer that its text does not have.
+                return match answer {
+                    Some(true) => unknown::derived(s.mem, &[self.text], Value::HOLE),
+                    _ => Value::UNDEFINED,
+                };
+            }
+        }
         match self.bounds(s.mem, group) {
-            Some((from, to)) => piece(s.interpreter.store, s.mem, self.text, from, to),
+            Some((from, to)) => piece(store, s.mem, self.text, from, to),
             None => Value::UNDEFINED,
         }
+    }
+
+    /// Of a group that a match may leave out, whether an unknown text has a match with it: as good as whether this one has,
+    /// but where another way of the pattern comes first. Its value is the match's own in any case.
+    fn took_part(&self, s: &Step<'_, '_>, group: u32) -> Option<Question> {
+        let store = s.interpreter.store;
+        let program = program(store, self.pattern);
+        if unknown::known(s.mem, self.text).is_some() || !program.optional.contains(&group) {
+            return None;
+        }
+        let moves = program.flags.has(Flags::GLOBAL) || program.flags.has(Flags::STICKY);
+        let from = match self.bounds(s.mem, 0) {
+            Some((from, _)) if moves => from,
+            _ => 0,
+        };
+        let pattern = pattern::made(store, store.pattern_taking(self.pattern, group));
+        Some(Question::Match(pattern, self.text, from))
+    }
+
+    /// What the path has to be asked before the groups are given to the page.
+    fn asks(&self, s: &Step<'_, '_>) -> Result<(), Next> {
+        let mut all = (1..=self.groups()).filter_map(|group| self.took_part(s, group));
+        let open = all.find(|asks| unknown::fixed(s.interpreter.store, s.mem, *asks).is_none());
+        open.map_or(Ok(()), |asks| Err(Next::Ask(asks)))
     }
 
     /// The object of the named groups, each with what `value` gives of the group that has the name, or undefined.
@@ -713,6 +749,7 @@ fn array_of(s: &mut Step<'_, '_>, cell: usize) -> Next {
     if v == Value::NULL || v.as_object().is_some() {
         return Next::Return(v);
     }
+    need!(Found::of(s.mem, v).asks(s));
     Next::Return(array(s, v))
 }
 
@@ -898,6 +935,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
     let give = |s: &mut Step<'_, '_>| {
         let mut v = s.at(FOUND);
         if v.as_object().is_none() {
+            need!(Found::of(s.mem, v).asks(s));
             v = array(s, v);
         }
         Next::Return(s.interpreter.iterator_result(s.mem, v, false))
@@ -1063,6 +1101,9 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
                 let out = s.at(OUT);
                 return Next::Return(need!(joined(s, out, rest)));
             };
+            if found.as_object().is_none() && names_groups(s, with) {
+                need!(Found::of(s.mem, found).asks(s));
+            }
             s.set_number(I, f64::from(i) + 1.0);
             s.set(FOUND, found);
             let groups = Row::of(s.mem, List::default());
@@ -1181,6 +1222,13 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
 fn length_of(s: &Step<'_, '_>, v: Value) -> u32 {
     let v = unknown::example(s.mem, v).expect("a text that was matched");
     text::len(s.interpreter.store, s.mem, v)
+}
+
+/// Whether what stands for a match depends on more of it than its place: a function gets its groups, and `$` may name one.
+fn names_groups(s: &Step<'_, '_>, with: Value) -> bool {
+    let store = s.interpreter.store;
+    let example = unknown::example(s.mem, with).filter(|v| text::is_text(*v));
+    example.is_none_or(|v| text::units(store, s.mem, v).contains(&u16::from(b'$')))
 }
 
 /// The names of groups that a replacement asks for with `$<name>`, in its order.

@@ -465,6 +465,30 @@ fn a_text_inside_json_is_solved() {
     println!("{counts:?} {given}");
 }
 
+/// The function that most pages without a library read a parameter with, by a pattern made of its name.
+#[test]
+fn a_parameter_that_a_pattern_finds_is_solved() {
+    let source = "function get(name, url) {
+          name = name.replace(/[\\[\\]]/g, '\\\\$&');
+          var found = new RegExp('[?&]' + name + '(=([^&#]*)|&|#|$)').exec(url);
+          if (!found) return null;
+          if (!found[2]) return '';
+          return decodeURIComponent(found[2].replace(/\\+/g, ' '));
+        }
+        var id = get('id', location.search), tab = location.hash.match(/^#tab-(\\w+)$/);
+        print(id === null ? 'none' : id === '7' ? 'seven' : id === 'a b' ? 'spaced' : 'other');
+        if (tab && tab[1] === 'x') print('x');";
+    let (ends, _) = explore(source, 1000);
+    for printed in ["none", "other", "seven", "spaced", "none / x", "seven / x"] {
+        let found = |end: &&End| end.given == 0 && end.printed.join(" / ") == printed;
+        let end = ends.iter().find(found);
+        let held = &end
+            .unwrap_or_else(|| panic!("nothing leads to {printed}: {ends:?}"))
+            .held;
+        println!("{held:?} leads to {printed}");
+    }
+}
+
 /// Chooses by a fixed row of numbers.
 struct Chance(u64);
 

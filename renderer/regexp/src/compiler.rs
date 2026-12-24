@@ -17,7 +17,10 @@ pub enum Step {
 
 /// A pattern that is being compiled.
 #[derive(Debug)]
-pub struct Compiler(Phase);
+pub struct Compiler {
+    phase: Phase,
+    group: Option<u32>,
+}
 
 #[derive(Debug)]
 enum Phase {
@@ -27,19 +30,32 @@ enum Phase {
 
 impl Compiler {
     pub fn new(pattern: Text, flags: Text) -> Compiler {
-        Compiler(Phase::Read(Parser::new(pattern, flags).into()))
+        Compiler::taking(pattern, flags, None)
+    }
+
+    /// Of a pattern whose match has this capturing group, where one is given: of the alternatives around the group only its own
+    /// stand, and what repeats it runs at least once. It matches where the pattern does with the group, and maybe where the
+    /// pattern goes another way first.
+    pub fn taking(pattern: Text, flags: Text, group: Option<u32>) -> Compiler {
+        let parser = Parser::new(pattern, flags);
+        Compiler {
+            phase: Phase::Read(parser.into()),
+            group,
+        }
     }
 
     /// Goes on until the work is used up or the program stands. Nothing is left to step after an error or a program.
     pub fn step(&mut self, work: &mut Work) -> Step {
-        if let Phase::Read(parser) = &mut self.0 {
+        if let Phase::Read(parser) = &mut self.phase {
             match parser.step(work) {
                 Read::More => return Step::More,
                 Read::Wrong(error) => return Step::Wrong(error),
-                Read::Done(syntax) => self.0 = Phase::Write(Emitter::new(syntax).into()),
+                Read::Done(syntax) => {
+                    self.phase = Phase::Write(Emitter::new(syntax, self.group).into());
+                }
             }
         }
-        let Phase::Write(emitter) = &mut self.0 else {
+        let Phase::Write(emitter) = &mut self.phase else {
             unreachable!("a pattern that is read is written next")
         };
         while !work.is_done() {

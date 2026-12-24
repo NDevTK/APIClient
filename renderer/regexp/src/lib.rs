@@ -10,6 +10,7 @@ mod compiler;
 mod emit;
 mod error;
 mod flags;
+mod groups;
 mod matcher;
 mod program;
 mod set;

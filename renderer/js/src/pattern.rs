@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 pub struct Pattern {
     pub source: Name,
     pub flags: Name,
+    /// The capturing group that every match is to have, or 0.
+    pub group: u32,
     made: OnceLock<Made>,
 }
 
@@ -33,19 +35,30 @@ impl Pattern {
 #[derive(Default)]
 pub struct Patterns {
     all: Shelf<Pattern>,
-    index: Mutex<HashMap<(Name, Name), u32>>,
+    index: Mutex<HashMap<(Name, Name, u32), u32>>,
 }
 
 impl Store {
     /// The number of the pattern with this source and these flags.
     pub fn pattern_of(&self, source: Name, flags: Name) -> u32 {
+        self.pattern_with(source, flags, 0)
+    }
+
+    /// The number of the pattern that matches as this one does with a match that has the group.
+    pub fn pattern_taking(&self, id: u32, group: u32) -> u32 {
+        let of = self.pattern(id);
+        self.pattern_with(of.source, of.flags, group)
+    }
+
+    fn pattern_with(&self, source: Name, flags: Name, group: u32) -> u32 {
         let index = &self.patterns.index;
         let mut index = index.lock().unwrap_or_else(PoisonError::into_inner);
         let next = u32::try_from(index.len()).expect("2^32 patterns");
-        *index.entry((source, flags)).or_insert_with(|| {
+        *index.entry((source, flags, group)).or_insert_with(|| {
             let pattern = Pattern {
                 source,
                 flags,
+                group,
                 made: OnceLock::new(),
             };
             self.patterns.all.put(next, pattern);
@@ -65,7 +78,14 @@ pub fn literal(text: &Text) -> String {
 
 /// The pattern of these texts with its program, made in one go: the solver's own patterns are short.
 pub fn ready(store: &Store, source: &str, flags: &str) -> u32 {
-    let id = store.pattern_of(store.name(source), store.name(flags));
+    made(
+        store,
+        store.pattern_of(store.name(source), store.name(flags)),
+    )
+}
+
+/// The same pattern, made if it was not.
+pub(crate) fn made(store: &Store, id: u32) -> u32 {
     if store.pattern(id).made().is_none() {
         make(store, id, u32::MAX >> 1);
     }
@@ -76,7 +96,8 @@ pub fn ready(store: &Store, source: &str, flags: &str) -> u32 {
 pub fn make(store: &Store, id: u32, quantum: u32) {
     let pattern = store.pattern(id);
     let text = |name| store.text(name).clone();
-    let mut compiler = Compiler::new(text(pattern.source), text(pattern.flags));
+    let group = Some(pattern.group).filter(|group| *group != 0);
+    let mut compiler = Compiler::taking(text(pattern.source), text(pattern.flags), group);
     let mut charged = 0;
     let program = loop {
         let mut work = Work::new(quantum);

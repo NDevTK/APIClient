@@ -112,6 +112,8 @@ pub struct Program {
     pub flags: Flags,
     /// The capturing groups, the whole match not among them.
     pub groups: u32,
+    /// Those that may take no part in a match, by number.
+    pub optional: Box<[u32]>,
     /// The named groups in the pattern's order, each with its number from 1 on. Groups of one name stand in different
     /// alternatives.
     pub names: Box<[(Text, u32)]>,
