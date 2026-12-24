@@ -18,7 +18,7 @@ use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::member::{thread, web};
 use renderer_web::request::{self, Request};
-pub use renderer_web::request::{Aim, Filter, Parts, Reply, Sent, Use};
+pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};

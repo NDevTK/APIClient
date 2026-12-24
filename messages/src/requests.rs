@@ -83,6 +83,24 @@ choice! {
         Image = 2,
         /// The empty one, of `fetch()`.
         None = 3,
+        Style = 4,
+        /// Of a module script that is JSON, or a text.
+        Json = 5,
+        Text = 6,
+    }
+}
+
+impl Destination {
+    /// As Fetch spells it.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Destination::None => "",
+            Destination::Script => "script",
+            Destination::Image => "image",
+            Destination::Style => "style",
+            Destination::Json => "json",
+            Destination::Text => "text",
+        }
     }
 }
 

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::records::Long;
-use apiclient_messages::{Credentials, Destination, Document, Str, ToHost, ToRenderer, Waits};
+use apiclient_messages::{Credentials, Document, Str, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_renderer::{Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -411,11 +411,7 @@ impl Solver {
         let request = requests::request(asked, &self.document, at)?;
         self.open += 1;
         let of = AskedFor {
-            destination: match asked.destination {
-                Destination::None => "",
-                Destination::Script => "script",
-                Destination::Image => "image",
-            },
+            destination: asked.destination.name(),
             credentials: match asked.credentials {
                 Credentials::Omit => "omit",
                 Credentials::SameOrigin => "same-origin",

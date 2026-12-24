@@ -459,6 +459,19 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     }
 }
 
+/// §2.2.5 "destination", of the requests that a page makes.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Destination {
+    /// The empty one, of `fetch()`.
+    None,
+    Script,
+    Image,
+    Style,
+    Json,
+    Text,
+    Document,
+}
+
 /// The parts of a request as who sends it reads them.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Sent {
@@ -471,8 +484,7 @@ pub struct Sent {
     pub cache: &'static str,
     pub redirect: &'static str,
     pub integrity: String,
-    /// §2.2.5 "destination".
-    pub destination: &'static str,
+    pub destination: Destination,
 }
 
 impl Sent {
@@ -491,13 +503,13 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             destination: match of.purpose() {
-                Use::Fetch | Use::Exchange | Use::Pauses => "",
-                Use::Image | Use::LazyImage => "image",
-                Use::Style | Use::BlockingStyle => "style",
-                Use::JsonModule => "json",
-                Use::TextModule => "text",
-                Use::Navigation => "document",
-                _ => "script",
+                Use::Fetch | Use::Exchange | Use::Pauses => Destination::None,
+                Use::Image | Use::LazyImage => Destination::Image,
+                Use::Style | Use::BlockingStyle => Destination::Style,
+                Use::JsonModule => Destination::Json,
+                Use::TextModule => Destination::Text,
+                Use::Navigation => Destination::Document,
+                _ => Destination::Script,
             },
         }
     }
