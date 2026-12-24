@@ -13,6 +13,7 @@ use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::machine::{B, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -261,7 +262,7 @@ fn text_content(s: &mut Step<'_, '_>) -> Next {
         let node = s.mem.get(at);
         if node.is_a(Kind::Text) || node.is_a(Kind::CDataSection) {
             let (before, data) = (s.frame[TEXT], node.data());
-            s.frame[TEXT] = text::join(store, s.mem, before, data);
+            s.frame[TEXT] = need!(s.join(before, data));
         }
     }
     s.work.charge(PIECE as u64);
@@ -320,7 +321,7 @@ fn normalize(s: &mut Step<'_, '_>) -> Next {
         match before.some() {
             Some(before) if s.mem.get(before).is_a(Kind::Text) => {
                 let old = s.mem.get(before).data();
-                let joined = text::join(store, s.mem, old, data);
+                let joined = need!(s.join(old, data));
                 node::set_data(s.mem, before, joined);
                 tree::remove(s.mem, next);
             }

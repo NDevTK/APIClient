@@ -1,0 +1,408 @@
+//! ECMAScript §25.1 ArrayBuffer Objects and §10.4.5 TypedArray Exotic Objects as storage: the bytes of a buffer, and what an
+//! element of each kind makes of them. Bytes lie as on Chrome's machines, the lowest first.
+
+use crate::bigint;
+use crate::object::{Class, Object, ObjectValue, tag};
+use renderer_heap::{List, Mem, Ref, Value, record};
+
+record! {
+    /// The bytes of a buffer, eight to a word.
+    pub struct Bytes = 32 {
+        /// 1 once they were given to another buffer, 2 where the length may change.
+        flags: u16,
+        length: u32,
+        /// The most it may be made.
+        pub most: u32,
+        gap: u32,
+        words: List<u64>,
+    }
+}
+
+const DETACHED: u16 = 1;
+const RESIZABLE: u16 = 2;
+
+/// Bytes a buffer may have.
+///
+/// Residual: Chrome's have up to 2^33 - 1. The diff that counts them by 64 bits allows that; until then a buffer of 4 GiB is
+/// refused as one that finds no memory.
+pub const MOST: f64 = u32::MAX as f64;
+
+impl Bytes {
+    pub fn of(mem: &mut Mem, length: u32, most: Option<u32>) -> Ref<Bytes> {
+        let words = List::of_defaults(mem, length.div_ceil(8));
+        let (r, new) = mem.make::<Bytes>(0);
+        (new.length, new.words) = (length, words);
+        new.flags = if most.is_some() { RESIZABLE } else { 0 };
+        new.most = most.unwrap_or(length);
+        r
+    }
+
+    /// The bytes of an ArrayBuffer.
+    #[inline]
+    pub fn at(mem: &Mem, buffer: Ref<Object>) -> Ref<Bytes> {
+        let bytes = mem
+            .get(buffer)
+            .own_cell(0)
+            .as_handle::<{ tag::STATE }, Bytes>();
+        bytes.expect("a buffer has its bytes")
+    }
+
+    pub fn is_detached(&self) -> bool {
+        self.flags & DETACHED != 0
+    }
+
+    pub fn is_resizable(&self) -> bool {
+        self.flags & RESIZABLE != 0
+    }
+
+    #[inline]
+    pub fn length(&self) -> u32 {
+        self.length
+    }
+
+    /// ECMAScript §25.1.3.5 DetachArrayBuffer ( arrayBuffer [ , key ] ).
+    pub fn detach(mem: &mut Mem, r: Ref<Bytes>) {
+        let bytes = mem.edit(r);
+        bytes.flags |= DETACHED;
+        (bytes.length, bytes.most, bytes.words) = (0, 0, List::default());
+    }
+
+    pub fn resize(mem: &mut Mem, r: Ref<Bytes>, length: u32) {
+        let old = mem.get(r).length;
+        let mut words = mem.get(r).words;
+        let count = length.div_ceil(8);
+        if count < words.len() {
+            words = words.cut(mem, count);
+        } else {
+            words = words.extend(mem, (words.len()..count).map(|_| 0));
+        }
+        let bytes = mem.edit(r);
+        (bytes.words, bytes.length) = (words, length);
+        // What was cut off comes back as zeros.
+        for at in length..old.min(length.next_multiple_of(8)) {
+            Bytes::write(mem, r, at, 1, 0);
+        }
+    }
+
+    /// `size` bytes, at most eight, as a number.
+    #[inline]
+    pub fn read(mem: &Mem, r: Ref<Bytes>, at: u32, size: u32) -> u64 {
+        let words = mem.get(r).words;
+        let word = |i| words.get(mem, i).expect("inside of the bytes");
+        let shift = at % 8 * 8;
+        let mut bits = word(at / 8) >> shift;
+        if at % 8 + size > 8 {
+            bits |= word(at / 8 + 1) << (64 - shift);
+        }
+        if size == 8 {
+            bits
+        } else {
+            bits & ((1 << (size * 8)) - 1)
+        }
+    }
+
+    #[inline]
+    pub fn write(mem: &mut Mem, r: Ref<Bytes>, at: u32, size: u32, bits: u64) {
+        let words = mem.get(r).words;
+        let mask = if size == 8 {
+            u64::MAX
+        } else {
+            (1 << (size * 8)) - 1
+        };
+        let (i, shift) = (at / 8, at % 8 * 8);
+        let mut put = |i: u32, mask: u64, bits: u64| {
+            let old = words.get(mem, i).expect("inside of the bytes");
+            words.set(mem, i, old & !mask | bits & mask);
+        };
+        put(i, mask << shift, bits << shift);
+        if at % 8 + size > 8 {
+            put(i + 1, mask >> (64 - shift), bits >> (64 - shift));
+        }
+    }
+
+    /// Copies bytes as if through a third place, as far as they do not lie in the same buffer one over the other.
+    pub fn copy(mem: &mut Mem, from: Ref<Bytes>, at: u32, into: Ref<Bytes>, to: u32, count: u32) {
+        let step = |i: u32| {
+            // Whole words where both lie alike.
+            let whole = (at + i).is_multiple_of(8) && (to + i).is_multiple_of(8) && i + 8 <= count;
+            if whole { 8 } else { 1 }
+        };
+        if from == into && at < to {
+            let mut i = count;
+            while i > 0 {
+                let size = if i >= 8 && step(i - 8) == 8 { 8 } else { 1 };
+                i -= size;
+                let bits = Bytes::read(mem, from, at + i, size);
+                Bytes::write(mem, into, to + i, size, bits);
+            }
+            return;
+        }
+        let mut i = 0;
+        while i < count {
+            let size = step(i);
+            let bits = Bytes::read(mem, from, at + i, size);
+            Bytes::write(mem, into, to + i, size, bits);
+            i += size;
+        }
+    }
+}
+
+/// ECMAScript §23.2 table 71: The TypedArray Constructors.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u8)]
+pub enum Element {
+    Int8,
+    Uint8,
+    Uint8Clamped,
+    Int16,
+    Uint16,
+    Int32,
+    Uint32,
+    BigInt64,
+    BigUint64,
+    Float16,
+    Float32,
+    Float64,
+}
+
+pub const ELEMENTS: [Element; 12] = [
+    Element::Int8,
+    Element::Uint8,
+    Element::Uint8Clamped,
+    Element::Int16,
+    Element::Uint16,
+    Element::Int32,
+    Element::Uint32,
+    Element::BigInt64,
+    Element::BigUint64,
+    Element::Float16,
+    Element::Float32,
+    Element::Float64,
+];
+
+impl Element {
+    #[inline]
+    pub fn size(self) -> u32 {
+        match self {
+            Element::Int8 | Element::Uint8 | Element::Uint8Clamped => 1,
+            Element::Int16 | Element::Uint16 | Element::Float16 => 2,
+            Element::Int32 | Element::Uint32 | Element::Float32 => 4,
+            Element::BigInt64 | Element::BigUint64 | Element::Float64 => 8,
+        }
+    }
+
+    pub fn is_big(self) -> bool {
+        matches!(self, Element::BigInt64 | Element::BigUint64)
+    }
+
+    /// The name of its constructor.
+    pub fn name(self) -> &'static str {
+        match self {
+            Element::Int8 => "Int8Array",
+            Element::Uint8 => "Uint8Array",
+            Element::Uint8Clamped => "Uint8ClampedArray",
+            Element::Int16 => "Int16Array",
+            Element::Uint16 => "Uint16Array",
+            Element::Int32 => "Int32Array",
+            Element::Uint32 => "Uint32Array",
+            Element::BigInt64 => "BigInt64Array",
+            Element::BigUint64 => "BigUint64Array",
+            Element::Float16 => "Float16Array",
+            Element::Float32 => "Float32Array",
+            Element::Float64 => "Float64Array",
+        }
+    }
+
+    /// §25.1.3.14 RawBytesToNumeric ( type, rawBytes, isLittleEndian ).
+    #[inline]
+    pub fn value(self, mem: &mut Mem, bits: u64) -> Value {
+        match self {
+            Element::Int8 => Value::int(i32::from(bits as i8)),
+            Element::Uint8 | Element::Uint8Clamped => Value::int(i32::from(bits as u8)),
+            Element::Int16 => Value::int(i32::from(bits as i16)),
+            Element::Uint16 => Value::int(i32::from(bits as u16)),
+            Element::Int32 => Value::int(bits as i32),
+            Element::Uint32 => Value::number(f64::from(bits as u32)),
+            Element::BigInt64 => bigint::of_int(mem, bits as i64),
+            Element::BigUint64 => bigint::of_unsigned(mem, bits),
+            Element::Float16 => Value::number(half_to_double(bits as u16)),
+            Element::Float32 => Value::number(f64::from(f32::from_bits(bits as u32))),
+            Element::Float64 => Value::number(f64::from_bits(bits)),
+        }
+    }
+
+    /// §25.1.3.17 NumericToRawBytes ( type, value, isLittleEndian ) of a value that was converted.
+    #[inline]
+    pub fn bits(self, mem: &Mem, v: Value) -> u64 {
+        if self.is_big() {
+            let r = v.as_handle::<{ tag::BIGINT }, bigint::BigInt>();
+            return bigint::low_bits(mem, r.expect("converted to a BigInt"));
+        }
+        if let Some(v) = v.as_int()
+            && self.size() <= 4
+            && !matches!(
+                self,
+                Element::Uint8Clamped | Element::Float16 | Element::Float32
+            )
+        {
+            return u64::from(v as u32);
+        }
+        let v = v.as_number().expect("converted to a number");
+        match self {
+            // §7.1.12 ToUint8Clamp: a half goes to the even one.
+            Element::Uint8Clamped => v.clamp(0.0, 255.0).round_ties_even() as u64,
+            Element::Float16 => u64::from(double_to_half(v)),
+            Element::Float32 => u64::from((v as f32).to_bits()),
+            Element::Float64 => v.to_bits(),
+            _ => u64::from(crate::operate::int32(v) as u32),
+        }
+    }
+}
+
+/// The value of an IEEE 754 binary16.
+pub fn half_to_double(bits: u16) -> f64 {
+    let sign = if bits >> 15 == 1 { -1.0 } else { 1.0 };
+    let (exponent, part) = (i32::from(bits >> 10 & 31), f64::from(bits & 1023));
+    sign * match exponent {
+        0 => part * 2f64.powi(-24),
+        31 if part == 0.0 => f64::INFINITY,
+        31 => return f64::NAN,
+        _ => (1024.0 + part) * 2f64.powi(exponent - 25),
+    }
+}
+
+/// The nearest IEEE 754 binary16, of two the even one.
+pub fn double_to_half(v: f64) -> u16 {
+    let sign = if v.is_sign_negative() { 1 << 15 } else { 0 };
+    let v = v.abs();
+    if v.is_nan() {
+        return 0x7E00;
+    }
+    // Halfway from the largest one to the next power of two, and behind.
+    if v >= 65520.0 {
+        return sign | 0x7C00;
+    }
+    if v < 2f64.powi(-14) {
+        // A product with a power of two is exact, so there is one rounding.
+        return sign | (v * 2f64.powi(24)).round_ties_even() as u16;
+    }
+    let exponent = (v.to_bits() >> 52) as i32 - 1023;
+    let part = (v * 2f64.powi(10 - exponent)).round_ties_even() as u16;
+    sign | ((exponent + 15) as u16 * 1024 + (part - 1024))
+}
+
+/// A typed array or a DataView as its cells say it.
+#[derive(Clone, Copy, Debug)]
+pub struct Window {
+    pub buffer: Ref<Object>,
+    pub offset: u32,
+    /// Elements, or none where it goes as far as the buffer does.
+    pub length: Option<u32>,
+    pub element: Element,
+}
+
+/// The cells of a typed array and a DataView.
+const BUFFER: u32 = 0;
+const OFFSET: u32 = 1;
+const LENGTH: u32 = 2;
+const KIND: u32 = 3;
+
+impl Window {
+    /// Of an object that is one of the two.
+    #[inline]
+    pub fn of(mem: &Mem, r: Ref<Object>) -> Window {
+        let object = mem.get(r);
+        debug_assert!(
+            object.is(Class::TypedArray) || object.is(Class::DataView),
+            "only these look at a buffer"
+        );
+        let number = |cell| object.own_cell(cell).as_number().map(|v| v as u32);
+        let buffer = object.own_cell(BUFFER).as_object();
+        let kind = object.own_cell(KIND).as_int();
+        Window {
+            buffer: buffer.expect("a window's buffer"),
+            offset: number(OFFSET).expect("where it begins"),
+            length: number(LENGTH),
+            element: ELEMENTS[kind.expect("the kind of its elements") as usize],
+        }
+    }
+
+    /// ECMAScript §10.4.5.1 [[PreventExtensions]] ( ): a typed array whose length may still change always takes new keys.
+    pub fn may_be_fixed(mem: &Mem, r: Ref<Object>) -> bool {
+        if !mem.get(r).is(Class::TypedArray) {
+            return true;
+        }
+        let window = Window::of(mem, r);
+        window.length.is_some() && !mem.get(Bytes::at(mem, window.buffer)).is_resizable()
+    }
+
+    pub fn cells(self) -> [Value; 4] {
+        let number = |v: u32| Value::number(f64::from(v));
+        [
+            Value::object(self.buffer),
+            number(self.offset),
+            self.length.map_or(Value::HOLE, number),
+            Value::int(self.element as i32),
+        ]
+    }
+
+    /// How many elements it has now, or none where its buffer was detached or made too short: §10.4.5.12 TypedArrayLength ( taRecord
+    /// ) and §10.4.5.13 IsTypedArrayOutOfBounds ( taRecord ).
+    #[inline]
+    pub fn now(&self, mem: &Mem) -> Option<u32> {
+        let bytes = mem.get(Bytes::at(mem, self.buffer));
+        if bytes.is_detached() {
+            return None;
+        }
+        let room = bytes.length().checked_sub(self.offset)?;
+        let size = self.element.size();
+        match self.length {
+            None => Some(room / size),
+            Some(length) => {
+                (u64::from(length) * u64::from(size) <= u64::from(room)).then_some(length)
+            }
+        }
+    }
+
+    #[inline]
+    pub fn read(&self, mem: &mut Mem, index: u32) -> Value {
+        let size = self.element.size();
+        let bytes = Bytes::at(mem, self.buffer);
+        let bits = Bytes::read(mem, bytes, self.offset + index * size, size);
+        self.element.value(mem, bits)
+    }
+
+    #[inline]
+    pub fn write(&self, mem: &mut Mem, index: u32, v: Value) {
+        let size = self.element.size();
+        let bytes = Bytes::at(mem, self.buffer);
+        let bits = self.element.bits(mem, v);
+        Bytes::write(mem, bytes, self.offset + index * size, size, bits);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{double_to_half, half_to_double};
+
+    #[test]
+    fn halves_come_back_and_the_even_one_is_taken() {
+        for bits in 0..=u16::MAX {
+            let v = half_to_double(bits);
+            let back = double_to_half(v);
+            assert!(back == bits || v.is_nan() && back == 0x7E00, "{bits:x} {v}");
+        }
+        // Between two neighbours, and a little beside the middle.
+        for bits in 0..0x7BFFu16 {
+            let (a, b) = (half_to_double(bits), half_to_double(bits + 1));
+            let middle = (a + b) / 2.0;
+            assert_eq!(double_to_half(middle), bits + bits % 2);
+            assert_eq!(double_to_half(middle.next_down()), bits);
+            assert_eq!(double_to_half(middle.next_up()), bits + 1);
+        }
+        assert_eq!(double_to_half(65519.99), 0x7BFF);
+        assert_eq!(double_to_half(65520.0), 0x7C00);
+        assert_eq!(double_to_half(-1e300), 0xFC00);
+        assert_eq!(double_to_half(2f64.powi(-25)), 0);
+    }
+}

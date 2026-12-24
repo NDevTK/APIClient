@@ -5,18 +5,16 @@
 //! matching for the rules of a shadow tree, its host featureless. Absence shows as: a shadow tree's host without the styles its
 //! sheet gives `:host`.
 
+use crate::memo::{Chain, ChainId, Memo};
 use crate::pseudo::State;
 use crate::selector::{Attribute, Combinator, Complex, ListId, Prefix, Selectors, Simple, Test};
 use crate::unit::{is_space, lower};
-use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_content::store::Name;
-use renderer_dom::{Kind, Node, QName, Tree, node};
-use renderer_heap::{Derived, Heap, Mem, Ref, Value};
+use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node};
+use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
 use renderer_js::text;
-use std::collections::HashMap;
-use std::sync::Arc;
 use std::task::Poll;
 
 /// What an element is beside its place in the tree, its name and its attributes: asked of who holds that.
@@ -38,7 +36,9 @@ pub trait Elements {
 pub struct Matching<'a> {
     pub store: &'a Store,
     pub mem: &'a Mem,
+    /// Those of the sheet with the number.
     pub selectors: &'a Selectors,
+    pub sheet: u32,
     pub elements: &'a dyn Elements,
     /// selectors-4 §3.3 Scoped Selectors: what `:scope` is, none for the root element.
     pub scope: Ref<Node>,
@@ -47,113 +47,9 @@ pub struct Matching<'a> {
     pub quirks: bool,
 }
 
-/// What of an element selectors ask first.
-#[derive(Clone)]
-struct Facts {
-    name: QName,
-    id: Option<Name>,
-    classes: Arc<[Name]>,
-}
-
-/// What was found out about a tree, good until it changes.
-pub struct Memo {
-    facts: Derived<Node, Facts>,
-    /// Class lists by the text of the attribute.
-    lists: HashMap<Text, Arc<[Name]>, Seeded>,
-    places: HashMap<(Ref<Node>, bool, bool), u32, Seeded>,
-    has: HashMap<(ListId, Ref<Node>), bool, Seeded>,
-    id: QName,
-}
-
-impl Memo {
-    /// That of a document. The numbers of lists in it are those of one `Selectors`.
-    pub fn new(heap: &Arc<Heap>, store: &Store) -> Memo {
-        Memo {
-            facts: Derived::new(heap),
-            lists: HashMap::default(),
-            places: HashMap::default(),
-            has: HashMap::default(),
-            id: QName::plain(store.name("id")),
-        }
-    }
-
-    /// The children, the attributes or the text of the nodes changed.
-    pub fn changed(&mut self, nodes: &[Ref<Node>]) {
-        for r in nodes {
-            self.facts.remove(*r);
-        }
-        self.places.clear();
-        self.has.clear();
-    }
-
-    fn facts(&mut self, of: Matching<'_>, r: Ref<Node>) -> &Facts {
-        let (lists, facts, id) = (&mut self.lists, &mut self.facts, self.id);
-        facts.entry(r, || {
-            let attributes = node::attributes(of.mem, r);
-            let find = |name| renderer_dom::Attributes::find(of.mem, attributes, name);
-            let id = find(id).filter(|v| text::len(of.store, of.mem, *v) > 0);
-            Facts {
-                name: of.mem.get(r).name(),
-                id: id.map(|v| of.name(&text::units(of.store, of.mem, v))),
-                classes: find(QName::plain(Name::CLASS))
-                    .map_or_else(Arc::default, |v| words(of, lists, v)),
-            }
-        })
-    }
-
-    /// The element's place among its siblings, or among those of its type, from 1; `last`: counted from the last.
-    fn place(
-        &mut self,
-        of: Matching<'_>,
-        r: Ref<Node>,
-        last: bool,
-        typed: bool,
-        work: &mut Work,
-    ) -> u32 {
-        if let Some(place) = self.places.get(&(r, last, typed)) {
-            return *place;
-        }
-        // All of them are counted at once, or a long list would be walked for each of its elements.
-        let mut counts: HashMap<Option<QName>, u32, Seeded> = HashMap::default();
-        let ahead = |r: Ref<Node>| if last { of.next(r) } else { of.previous(r) };
-        let mut at = Some(r);
-        while let Some(before) = at.and_then(ahead) {
-            at = Some(before);
-        }
-        while let Some(r) = at {
-            let name = typed.then(|| of.mem.get(r).name());
-            let count = counts.entry(name).or_default();
-            *count += 1;
-            self.places.insert((r, last, typed), *count);
-            at = if last { of.previous(r) } else { of.next(r) };
-            work.charge(1);
-        }
-        self.places[&(r, last, typed)]
-    }
-}
-
-/// The class list of the attribute's value.
-fn words(
-    of: Matching<'_>,
-    lists: &mut HashMap<Text, Arc<[Name]>, Seeded>,
-    v: Value,
-) -> Arc<[Name]> {
-    let units = text::units(of.store, of.mem, v);
-    let text = Text::from_units(&units);
-    if let Some(list) = lists.get(&text) {
-        return list.clone();
-    }
-    let words = units
-        .split(|unit| is_space(*unit))
-        .filter(|word| !word.is_empty());
-    let list: Arc<[Name]> = words.map(|word| of.name(word)).collect();
-    lists.insert(text, list.clone());
-    list
-}
-
 impl Matching<'_> {
     /// An id or a class as it is compared.
-    fn name(self, units: &[u16]) -> Name {
+    pub(crate) fn name(self, units: &[u16]) -> Name {
         if self.quirks && units.iter().any(|unit| lower(*unit) != *unit) {
             let units: Vec<u16> = units.iter().map(|unit| lower(*unit)).collect();
             return self.store.intern(Text::from_units(&units));
@@ -165,7 +61,33 @@ impl Matching<'_> {
         r.some().filter(|r| self.mem.get(*r).is_a(Kind::Element))
     }
 
-    fn parent(self, r: Ref<Node>) -> Option<Ref<Node>> {
+    /// Whether the units, which are an id or a class as it stands, are the name as it is compared.
+    fn is_named(self, units: &[u16], name: Name) -> bool {
+        let name = self.store.text(name);
+        let fold = |unit: u16| if self.quirks { lower(unit) } else { unit };
+        units.len() == name.len() && units.iter().map(|unit| fold(*unit)).eq(name.units())
+    }
+
+    fn has_id(self, r: Ref<Node>, id: QName, name: Name) -> bool {
+        let value = Attributes::find(self.mem, node::attributes(self.mem, r), id);
+        value.is_some_and(|v| {
+            text::len(self.store, self.mem, v) as usize == self.store.text(name).len()
+                && self.is_named(&text::units(self.store, self.mem, v), name)
+        })
+    }
+
+    fn has_class(self, r: Ref<Node>, name: Name) -> bool {
+        let class = QName::plain(Name::CLASS);
+        let value = Attributes::find(self.mem, node::attributes(self.mem, r), class);
+        value.is_some_and(|v| {
+            text::len(self.store, self.mem, v) as usize >= self.store.text(name).len()
+                && text::units(self.store, self.mem, v)
+                    .split(|unit| is_space(*unit))
+                    .any(|word| self.is_named(word, name))
+        })
+    }
+
+    pub(crate) fn parent(self, r: Ref<Node>) -> Option<Ref<Node>> {
         self.element(self.mem.get(r).parent())
     }
 
@@ -177,11 +99,11 @@ impl Matching<'_> {
         at.some()
     }
 
-    fn previous(self, r: Ref<Node>) -> Option<Ref<Node>> {
+    pub(crate) fn previous(self, r: Ref<Node>) -> Option<Ref<Node>> {
         self.sibling(r, |node| node.previous())
     }
 
-    fn next(self, r: Ref<Node>) -> Option<Ref<Node>> {
+    pub(crate) fn next(self, r: Ref<Node>) -> Option<Ref<Node>> {
         self.sibling(r, |node| node.next())
     }
 
@@ -190,7 +112,7 @@ impl Matching<'_> {
         self.element(first).or_else(|| self.next(first))
     }
 
-    fn is_root(self, r: Ref<Node>) -> bool {
+    pub(crate) fn is_root(self, r: Ref<Node>) -> bool {
         let parent = self.mem.get(r).parent();
         !parent.is_none() && self.mem.get(parent).is_a(Kind::Document)
     }
@@ -250,18 +172,26 @@ impl Matching<'_> {
     fn has_attribute(self, r: Ref<Node>, of: &Attribute) -> bool {
         let element = self.mem.get(r).name();
         let in_html = self.html && element.is_in_html(self.store);
-        let mut all = renderer_dom::Attributes::all(self.mem, node::attributes(self.mem, r));
-        all.any(|(name, value)| {
+        let is = |name: QName| {
+            if matches!(of.space, Prefix::Implied(_) | Prefix::None) && name.space() == Space::None
+            {
+                // §6.4: in no namespace, and not in the default one.
+                return name.local() == of.name
+                    || of.name != of.lower
+                        && self.is_cased(element, name.local(), [of.name, of.lower])
+                    || self.html && !in_html && self.is_folded(name.local(), of.lower);
+            }
+            let own = name.local_name(self.store);
+            let is = own == of.name || self.is_cased(element, own, [of.name, of.lower]);
             let space = match &of.space {
-                // §6.4: no namespace, and not the default one.
                 Prefix::Implied(_) => &Prefix::None,
                 space => space,
             };
-            let own = name.local_name(self.store);
-            let is = own == of.name || self.is_cased(element, own, [of.name, of.lower]);
             is && self.is_in(name, space)
-                && self.has_value(value, of, of.insensitive || of.in_html && in_html)
-        })
+        };
+        let folds = of.insensitive || of.in_html && in_html;
+        let mut all = Attributes::all(self.mem, node::attributes(self.mem, r));
+        all.any(|(name, value)| is(name) && self.has_value(value, of, folds))
     }
 
     fn has_value(self, value: Value, of: &Attribute, folds: bool) -> bool {
@@ -293,23 +223,58 @@ impl Matching<'_> {
     }
 }
 
+/// An element, with its chain once something was asked that the chain says.
+#[derive(Clone, Copy, Debug)]
+struct Here {
+    element: Ref<Node>,
+    chain: Option<ChainId>,
+}
+
+impl Here {
+    fn at(element: Ref<Node>) -> Here {
+        Here {
+            element,
+            chain: None,
+        }
+    }
+
+    fn parent(self, of: Matching<'_>, memo: &Memo) -> Option<Here> {
+        of.parent(self.element).map(|element| Here {
+            element,
+            chain: self.chain.and_then(|chain| memo.get(chain).around),
+        })
+    }
+
+    fn previous(self, of: Matching<'_>) -> Option<Here> {
+        of.previous(self.element).map(Here::at)
+    }
+
+    fn link<'m>(&mut self, of: Matching<'_>, memo: &'m mut Memo) -> &'m Chain {
+        let chain = self.chain.unwrap_or_else(|| memo.chain(of, self.element));
+        self.chain = Some(chain);
+        memo.get(chain)
+    }
+}
+
 /// A list being tried on an element, one selector behind the other until one matches.
 #[derive(Debug)]
 struct Select {
     /// The selector being tried, and the end of the list, in `complexes`.
     complex: u32,
     end: u32,
-    subject: Ref<Node>,
+    subject: Here,
     /// The element whose `:has()` it is.
     anchor: Ref<Node>,
+    /// How a question is answered that goes beyond the element's chain: as it is, or as this for a selector that could match.
+    assume: Option<bool>,
     /// The part that is next, and the element it is asked of.
     part: u32,
-    at: Ref<Node>,
+    at: Here,
     /// Where to go on if the selector fails here: behind a descendant combinator with the parent of this element, and behind a
     /// subsequent-sibling one with the sibling before this one. The nearest that matches leaves most room for what stands to the left,
     /// so nothing before the last of each is tried again.
-    above: Option<(u32, Ref<Node>)>,
-    before: Option<(u32, Ref<Node>)>,
+    above: Option<(u32, Here)>,
+    before: Option<(u32, Here)>,
 }
 
 /// `:has()` being looked for from its anchor: the elements that its list may match, one behind the other.
@@ -345,7 +310,7 @@ enum Frame {
 }
 
 /// One question: whether an element matches a selector or a list. A plain value, which rests between any two parts.
-#[derive(Debug)]
+#[derive(Default, Debug)]
 pub struct Matcher {
     frames: Vec<Frame>,
     /// What the frame that ended last found.
@@ -355,29 +320,37 @@ pub struct Matcher {
 impl Matcher {
     pub fn list(of: Matching<'_>, list: ListId, element: Ref<Node>) -> Matcher {
         let list = of.selectors.list(list);
-        Matcher::new(of, list.start, list.end, element)
-    }
-
-    /// That of the selector `complex` alone.
-    pub fn complex(of: Matching<'_>, complex: u32, element: Ref<Node>) -> Matcher {
-        Matcher::new(of, complex, complex + 1, element)
-    }
-
-    fn new(of: Matching<'_>, start: u32, end: u32, element: Ref<Node>) -> Matcher {
-        let mut matcher = Matcher {
-            frames: Vec::new(),
-            found: None,
-        };
-        matcher.select(of, (start, end), element, Ref::NONE);
+        let mut matcher = Matcher::default();
+        let element = Here::at(element);
+        matcher.select(of, (list.start, list.end), element, Ref::NONE, None);
         matcher
+    }
+
+    /// Asks another question: whether the element matches the selector `complex` from its part `part` on, or, with `any`, whether some
+    /// element of its chain could.
+    pub fn ask(&mut self, complex: u32, part: u32, element: Ref<Node>, any: bool) {
+        self.frames.clear();
+        self.found = None;
+        self.frames.push(Frame::Select(Select {
+            complex,
+            end: complex + 1,
+            subject: Here::at(element),
+            anchor: Ref::NONE,
+            assume: any.then_some(true),
+            part,
+            at: Here::at(element),
+            above: None,
+            before: None,
+        }));
     }
 
     fn select(
         &mut self,
         of: Matching<'_>,
         (start, end): (u32, u32),
-        subject: Ref<Node>,
+        subject: Here,
         anchor: Ref<Node>,
+        assume: Option<bool>,
     ) {
         if start == end {
             self.found = Some(false);
@@ -388,6 +361,7 @@ impl Matcher {
             end,
             subject,
             anchor,
+            assume,
             part: of.parts_of(start).start,
             at: subject,
             above: None,
@@ -409,14 +383,27 @@ impl Matcher {
                         continue;
                     }
                     let part = of.selectors.parts[select.part as usize];
+                    let beyond = found.is_none() && part.asks_beyond(of, memo);
+                    memo.beyond |= beyond;
+                    if let Some(assume) = select.assume.filter(|_| beyond) {
+                        // Behind a sibling nothing is known, and all of the rest is assumed.
+                        if assume && !matches!(part, Simple::Combinator(_)) {
+                            select.part += 1;
+                        } else if assume || !select.again(of, memo) {
+                            self.end(assume);
+                        }
+                        continue;
+                    }
                     let holds = match found {
                         Some(found) => found != matches!(part, Simple::Not(_)),
                         None => match select.part(of, memo, part, work) {
                             Asked::Is(holds) => holds,
                             Asked::List(list) => {
                                 let (at, anchor) = (select.at, select.anchor);
+                                let negated = matches!(part, Simple::Not(_));
+                                let assume = select.assume.map(|assume| assume != negated);
                                 let list = of.selectors.list(list);
-                                self.select(of, (list.start, list.end), at, anchor);
+                                self.select(of, (list.start, list.end), at, anchor, assume);
                                 continue;
                             }
                             Asked::Frame(frame) => {
@@ -427,22 +414,22 @@ impl Matcher {
                     };
                     if holds {
                         select.part += 1;
-                    } else if !select.again(of) {
+                    } else if !select.again(of, memo) {
                         self.end(false);
                     }
                 }
                 Frame::Has(has) => {
                     if found == Some(true) {
-                        memo.has.insert((has.list, has.anchor), true);
+                        memo.has.insert((of.sheet, has.list, has.anchor), true);
                         self.end(true);
                         continue;
                     }
                     if has.next(of, memo) {
                         let list = of.selectors.list(has.list);
-                        let (at, anchor) = (has.at, has.anchor);
-                        self.select(of, (list.start, list.end), at, anchor);
+                        let (at, anchor) = (Here::at(has.at), has.anchor);
+                        self.select(of, (list.start, list.end), at, anchor, None);
                     } else {
-                        memo.has.insert((has.list, has.anchor), false);
+                        memo.has.insert((of.sheet, has.list, has.anchor), false);
                         self.end(false);
                     }
                 }
@@ -471,8 +458,8 @@ impl Matcher {
                         None => {}
                     }
                     let list = of.selectors.list(count.list);
-                    let at = count.at;
-                    self.select(of, (list.start, list.end), at, Ref::NONE);
+                    let at = Here::at(count.at);
+                    self.select(of, (list.start, list.end), at, Ref::NONE, None);
                 }
             }
         }
@@ -492,18 +479,46 @@ enum Asked {
     Frame(Frame),
 }
 
+impl Simple {
+    /// Whether it asks of an element what its chain does not say.
+    fn asks_beyond(self, of: Matching<'_>, memo: &Memo) -> bool {
+        match self {
+            Simple::State(State::Root) | Simple::Host | Simple::HostIs(_) => false,
+            Simple::Attribute(at) => {
+                let name = of.selectors.attributes[at as usize].lower;
+                !memo.attributes.contains(&name)
+            }
+            Simple::Combinator(combinator) => {
+                matches!(
+                    combinator,
+                    Combinator::NextSibling | Combinator::SubsequentSibling
+                )
+            }
+            Simple::Universal | Simple::Tag(_) | Simple::CasedTag(_) | Simple::Space(_) => false,
+            Simple::Id(_) | Simple::CasedId(_) | Simple::Class(_) | Simple::CasedClass(_) => false,
+            Simple::Is(_)
+            | Simple::Where(_)
+            | Simple::WebkitAny(_)
+            | Simple::Not(_)
+            | Simple::Nesting(_) => false,
+            _ => true,
+        }
+    }
+}
+
 impl Select {
     fn part(&mut self, of: Matching<'_>, memo: &mut Memo, part: Simple, work: &mut Work) -> Asked {
-        let r = self.at;
+        let r = self.at.element;
+
         let mut place = |last, typed| memo.place(of, r, last, typed, work);
         let holds = match part {
             Simple::Universal => true,
             Simple::Tag(tag) => {
-                let name = memo.facts(of, r).name;
+                let name = of.mem.get(r).name();
                 name.local() == tag && name.is_html() || of.is_tag(name, tag)
             }
             Simple::CasedTag(tag) => {
-                let name = memo.facts(of, r).name;
+                let name = of.mem.get(r).name();
                 of.is_cased(
                     name,
                     name.local_name(of.store),
@@ -511,15 +526,31 @@ impl Select {
                 )
             }
             Simple::Space(space) => {
-                let name = memo.facts(of, r).name;
-                of.is_in(name, &of.selectors.spaces[space as usize])
+                of.is_in(of.mem.get(r).name(), &of.selectors.spaces[space as usize])
             }
-            Simple::Id(id) => memo.facts(of, r).id == Some(id),
-            Simple::CasedId(id) => memo.facts(of, r).id == Some(of.selectors.cased[id as usize][1]),
-            Simple::Class(class) => memo.facts(of, r).classes.contains(&class),
-            Simple::CasedClass(class) => {
-                let class = of.selectors.cased[class as usize][1];
-                memo.facts(of, r).classes.contains(&class)
+            Simple::Id(_) | Simple::CasedId(_) => {
+                let id = match part {
+                    Simple::CasedId(id) => of.selectors.cased[id as usize][1],
+                    Simple::Id(id) => id,
+                    _ => unreachable!("one of the two"),
+                };
+                if memo.chained {
+                    self.at.link(of, memo).id == Some(id)
+                } else {
+                    of.has_id(r, memo.id, id)
+                }
+            }
+            Simple::Class(_) | Simple::CasedClass(_) => {
+                let class = match part {
+                    Simple::CasedClass(class) => of.selectors.cased[class as usize][1],
+                    Simple::Class(class) => class,
+                    _ => unreachable!("one of the two"),
+                };
+                if memo.chained {
+                    self.at.link(of, memo).classes.contains(&class)
+                } else {
+                    of.has_class(r, class)
+                }
             }
             Simple::Attribute(at) => of.has_attribute(r, &of.selectors.attributes[at as usize]),
             Simple::State(State::FirstChild) => of.previous(r).is_none(),
@@ -577,7 +608,7 @@ impl Select {
             }
             Simple::Custom(state) => of.elements.has_state(r, state),
             Simple::Anchor => r == self.anchor,
-            Simple::Combinator(combinator) => return Asked::Is(self.follow(of, combinator)),
+            Simple::Combinator(combinator) => return Asked::Is(self.follow(of, memo, combinator)),
             // There are no view transitions yet, and no element is one.
             Simple::TransitionType(_) | Simple::Element(..) | Simple::Unread(_) => false,
             Simple::Host | Simple::HostIs(_) | Simple::HostContext(_) => false,
@@ -586,14 +617,14 @@ impl Select {
     }
 
     /// Goes to the first element that a combinator leads to.
-    fn follow(&mut self, of: Matching<'_>, combinator: Combinator) -> bool {
+    fn follow(&mut self, of: Matching<'_>, memo: &Memo, combinator: Combinator) -> bool {
         let to = match combinator {
             Combinator::Descendant | Combinator::Child => {
                 // Every sibling has the same parent, so none of them does better.
                 self.before = None;
-                of.parent(self.at)
+                self.at.parent(of, memo)
             }
-            Combinator::NextSibling | Combinator::SubsequentSibling => of.previous(self.at),
+            Combinator::NextSibling | Combinator::SubsequentSibling => self.at.previous(of),
             Combinator::Pseudo => None,
         };
         let Some(to) = to else {
@@ -609,14 +640,14 @@ impl Select {
     }
 
     /// Finds where to go on after a part did not hold. False if no selector of the list is left.
-    fn again(&mut self, of: Matching<'_>) -> bool {
-        let next = |place: &mut Option<(u32, Ref<Node>)>, to: Option<Ref<Node>>| {
+    fn again(&mut self, of: Matching<'_>, memo: &Memo) -> bool {
+        let next = |place: &mut Option<(u32, Here)>, to: Option<Here>| {
             *place = place.zip(to).map(|((part, _), to)| (part, to));
             *place
         };
-        let before = self.before.and_then(|(_, at)| of.previous(at));
+        let before = self.before.and_then(|(_, at)| at.previous(of));
         let place = next(&mut self.before, before).or_else(|| {
-            let above = self.above.and_then(|(_, at)| of.parent(at));
+            let above = self.above.and_then(|(_, at)| at.parent(of, memo));
             next(&mut self.above, above)
         });
         if let Some((part, at)) = place {
@@ -668,12 +699,12 @@ impl Has {
 
     /// The answer, if one that was found for an element around has it.
     fn known(&self, of: Matching<'_>, memo: &Memo) -> Option<bool> {
-        if let Some(found) = memo.has.get(&(self.list, self.anchor)) {
+        if let Some(found) = memo.has.get(&(of.sheet, self.list, self.anchor)) {
             return Some(*found);
         }
         let mut around = of.parent(self.anchor).filter(|_| self.flat);
         while let Some(r) = around {
-            match memo.has.get(&(self.list, r)) {
+            match memo.has.get(&(of.sheet, self.list, r)) {
                 Some(false) => return Some(false),
                 Some(true) => return None,
                 None => around = of.parent(r),
@@ -687,7 +718,8 @@ impl Has {
         let (mut at, anchor) = (self.at, self.anchor);
         let goes_in = if self.aside { self.deep } else { self.below };
         // Nothing in an element is looked at again that an answer for it has.
-        let known = self.flat && at != anchor && memo.has.get(&(self.list, at)) == Some(&false);
+        let known =
+            self.flat && at != anchor && memo.has.get(&(of.sheet, self.list, at)) == Some(&false);
         if let Some(first) = of.first_child(at).filter(|_| goes_in && !known) {
             self.at = first;
             return true;

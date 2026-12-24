@@ -6,10 +6,21 @@ use renderer_heap::{Heap, Value, World};
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::machine;
 use renderer_js::store::Store;
+use renderer_web::cookie;
+use renderer_web::storage::{self, Kind};
 use std::path::Path;
 
-/// What the script prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
-fn run(source: &str, quantum: u32) -> Vec<String> {
+fn run(source: &str, at: &[(&str, &str)], quantum: u32) -> Vec<String> {
+    run_with(source, at, quantum, |_, _| {})
+}
+
+/// What the script prints behind what `before` does with a new page, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
+fn run_with(
+    source: &str,
+    at: &[(&str, &str)],
+    quantum: u32,
+    before: impl FnOnce(&mut Interpreter<'_>, &mut World),
+) -> Vec<String> {
     let store = Store::with(renderer_web::tables());
     let kinds = [
         renderer_js::KINDS,
@@ -20,9 +31,12 @@ fn run(source: &str, quantum: u32) -> Vec<String> {
     .concat();
     let mut world = World::new(&Heap::new(&kinds, 1 << 32));
     let mut interpreter = Interpreter::new(&store);
+    // 2027 in UTC: some cookies are over by then and others are not.
+    interpreter.start = 1_800_000_000_000.0;
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
-    renderer_web::open(&mut interpreter, &mut world.mem, &[]);
+    renderer_web::open(&mut interpreter, &mut world.mem, at);
+    before(&mut interpreter, &mut world);
     let code = compiler::compile(&store, source).expect("a script that is read");
     interpreter.enter(&mut world.mem, &mut world.stack, path, code);
     loop {
@@ -57,10 +71,23 @@ fn check(name: &str) {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/cases/{name}.{end}"));
         std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
     };
-    let expected = of("txt");
+    let (expected, source) = (of("txt"), of("js"));
+    // The first line may say where the page is.
+    let at = source
+        .strip_prefix("// at ")
+        .and_then(|rest| rest.lines().next());
+    let parts = at.map(|at| at.split_at(at.find('/').expect("an address has a path")));
+    let parts = parts.map_or(Vec::new(), |(host, path)| {
+        let http = ("location.protocol", "http:");
+        vec![
+            http,
+            ("location.hostname", host),
+            ("location.pathname", path),
+        ]
+    });
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for quantum in [1 << 20, 100] {
-        let found = run(&of("js"), quantum).join("\n");
+        let found = run(&source, &parts, quantum).join("\n");
         let found: Vec<&str> = found.split('\n').collect();
         for (i, line) in expected.iter().enumerate() {
             let found = found.get(i).map_or("nothing", |line| line);
@@ -73,6 +100,53 @@ fn check(name: &str) {
         }
         assert_eq!(found.len(), expected.len(), "lines of {name}");
     }
+}
+
+#[test]
+fn storage_keeps_what_it_is_given() {
+    check("storage");
+}
+
+#[test]
+fn cookies_are_set_as_in_chrome() {
+    check("cookie");
+}
+
+/// What was there before the page is found, once each, and is no longer behind a write.
+#[test]
+fn what_the_visit_finds_comes_from_outside() {
+    let at = [
+        ("location.protocol", "https:"),
+        ("location.hostname", "www.a.test"),
+        ("location.pathname", "/dir/page"),
+    ];
+    let items = [("k", "from outside"), ("other", "stays")];
+    let cookies = [
+        "a=1; Path=/",
+        "b=22; Path=/dir; Secure",
+        "gone=3; Path=/other",
+        "c=4; Domain=a.test; Path=/",
+    ];
+    let before = |interpreter: &mut Interpreter<'_>, world: &mut World| {
+        storage::fill(interpreter, &mut world.mem, Kind::Local, &items);
+        cookie::fill(interpreter, &mut world.mem, &cookies);
+    };
+    let source = "
+        var first = localStorage.getItem('k');
+        print(localStorage.length, first === localStorage.k, localStorage.key(1), 'other' in localStorage);
+        localStorage.k = 'own'; delete localStorage.other;
+        print(localStorage.k, localStorage.getItem('other'), localStorage.length);
+        document.cookie = 'a=mine; Path=/'; document.cookie = 'c=; Domain=a.test; Path=/; Max-Age=0';
+        print(document.cookie.length, document.cookie);";
+    let found = run_with(source, &at, 1 << 20, before);
+    assert_eq!(
+        found,
+        [
+            "2 unknown() true other true",
+            "own null 1",
+            "12 b=22; a=mine"
+        ]
+    );
 }
 
 #[test]
@@ -103,4 +177,9 @@ fn markup_is_read_and_written_as_in_chrome() {
 #[test]
 fn events_go_as_in_chrome() {
     check("events");
+}
+
+#[test]
+fn selectors_find_what_they_do_in_chrome() {
+    check("select");
 }

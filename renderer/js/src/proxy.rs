@@ -1,6 +1,7 @@
 //! ECMAScript §10.5 Proxy Object Internal Methods and Internal Slots. Each begins with the trap of its handler, and without
 //! one does the same to the target.
 
+use crate::bytes::Window;
 use crate::call::{Args, Invoke};
 use crate::convert::{Unary, descriptor_of, descriptor_row, from_descriptor};
 use crate::keys::ALL;
@@ -558,6 +559,9 @@ pub fn is_extensible(s: &mut Step<'_, '_>) -> Next {
 pub fn prevent_extensions(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
     if !s.mem.get(r).is(Class::Proxy) {
+        if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
+            return Next::Return(Value::FALSE);
+        }
         s.mem.edit(r).raise(flag::FIXED);
         return Next::Return(Value::TRUE);
     }

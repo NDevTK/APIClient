@@ -1,6 +1,7 @@
 //! ECMAScript §7.1 Type Conversion and the operators that convert: as steps where an object's own conversion runs the
 //! page's code, and at once where nothing does.
 
+use crate::bytes::Window;
 use crate::call::{Args, Invoke, is_constructor};
 use crate::interpret::Interpreter;
 use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step, flatten};
@@ -166,7 +167,6 @@ impl To {
     fn hint(self) -> Hint {
         match self {
             To::Text | To::MaybeText | To::ThisText => Hint::Text,
-            To::Primitive => Hint::Default,
             _ => Hint::Number,
         }
     }
@@ -776,6 +776,8 @@ pub fn needs_machine(mem: &Mem, on: Ref<Object>, key: Key, to: &Descriptor) -> b
         Class::Proxy => true,
         Class::Array => key == Key::Name(Name::LENGTH) && to.value.is_some(),
         Class::TypedArray => to.value.is_some(),
+        // A setter of its named properties may run.
+        Class::Platform => true,
         _ => false,
     }
 }
@@ -830,6 +832,10 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
                 s.set(OWN, to.value.expect("an element is given"));
                 s.convert(how, OWN, 5)
             }
+            Put::Setter(setter) => {
+                let value = to.value.unwrap_or(Value::UNDEFINED);
+                s.call(setter, s.frame[A], &[value], OWN, 6)
+            }
             Put::Refused(_) if !throws => Next::Return(Value::FALSE),
             Put::Refused(why) => {
                 let error = s.interpreter.refused(s.mem, why, key, s.frame[A]);
@@ -837,6 +843,7 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
             }
             put => unreachable!("a definition came to {put:?}"),
         },
+        6 => Next::Return(Value::TRUE),
         _ => {
             crate::builtins::typed_array::set_element(
                 s.interpreter.store,
@@ -1026,6 +1033,10 @@ impl Interpreter<'_> {
             }
             Refusal::Fixed => format!("Cannot add property {key}, object is not extensible"),
             Refusal::Redefined => format!("Cannot redefine property: {key}"),
+            Refusal::NoIndex => "Invalid typed array index".to_owned(),
+            Refusal::Named => format!(
+                "Failed to set a named property '{key}': Accessor properties are not allowed."
+            ),
             Refusal::ByProxy => {
                 format!("'set' on proxy: trap returned falsish for property '{key}'")
             }
@@ -1047,7 +1058,22 @@ impl Interpreter<'_> {
         let (of, text) = match fault {
             Fault::Type(text) => (Intrinsic::TypeErrorPrototype, text),
             Fault::Range(text) => (Intrinsic::RangeErrorPrototype, text),
-            Fault::Syntax(text) => (Intrinsic::SyntaxErrorPrototype, text),
+            Fault::NoBigInt(v) => {
+                let text = format!("Cannot convert {} to a BigInt", self.show(mem, v));
+                let of = if text::is_text(v) {
+                    Intrinsic::SyntaxErrorPrototype
+                } else {
+                    Intrinsic::TypeErrorPrototype
+                };
+                return Ok(self.error(mem, of, &text));
+            }
+            Fault::Fraction(v) => {
+                let v = crate::number::text(v);
+                let text = format!(
+                    "The number {v} cannot be converted to a BigInt because it is not an integer"
+                );
+                return Ok(self.error(mem, Intrinsic::RangeErrorPrototype, &text));
+            }
             Fault::Unknown => return Err("a built-in function converts an unknown"),
             Fault::Object => unreachable!("an object is converted by a machine"),
         };
@@ -1070,6 +1096,9 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
     let (frozen, tests) = (s.at(B) == Value::int(2), s.at(C) == Value::TRUE);
     let proxy = s.mem.get(r).is(Class::Proxy);
     if !proxy && !tests {
+        if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
+            return Next::Return(Value::FALSE);
+        }
         s.interpreter.restrict(s.mem, r, frozen);
         return Next::Return(Value::TRUE);
     }
@@ -1125,7 +1154,11 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
             }
             let own = descriptor_of(s.mem, s.at(NOW));
             if tests {
-                let open = own.configurable == Some(true) || frozen && own.writable == Some(true);
+                // §10.4.5.1 has the elements of a typed array configurable; Chrome 159 says such an array is sealed all the same.
+                let element = s.mem.get(r).is(Class::TypedArray)
+                    && matches!(Key::from_kept(key), Key::Index(_));
+                let open = own.configurable == Some(true) && !element
+                    || frozen && own.writable == Some(true);
                 return if open {
                     Next::Return(Value::FALSE)
                 } else {

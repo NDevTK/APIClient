@@ -196,6 +196,13 @@ impl Map {
         mem.edit(r).count -= 1;
     }
 
+    /// Has every entry stand at its number among those that do, which costs their number if one was taken out.
+    pub fn compact(store: &Store, mem: &mut Mem, r: Ref<Map>) {
+        if mem.get(r).count < mem.get(r).end() {
+            Map::rebuild(store, mem, r);
+        }
+    }
+
     /// Takes every entry out.
     pub fn clear(mem: &mut Mem, r: Ref<Map>) {
         let map = mem.edit(r);

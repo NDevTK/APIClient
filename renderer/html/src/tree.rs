@@ -294,7 +294,8 @@ impl Step<'_> {
                     let more = self.value(source, at, to);
                     self.table_text = match self.table_text {
                         Value::HOLE => more,
-                        before => text::join(self.store, self.mem, before, more),
+                        before => text::join(self.store, self.mem, before, more)
+                            .expect("a document shorter than the longest text"),
                     };
                     return;
                 }
@@ -378,7 +379,8 @@ impl Step<'_> {
         if let Some(previous) = previous.some() {
             let node = self.mem.get(previous);
             if node.is_a(Kind::Text) {
-                let data = text::join(self.store, self.mem, node.data(), data);
+                let data = text::join(self.store, self.mem, node.data(), data)
+                    .expect("a document shorter than the longest text");
                 return node::set_data(self.mem, previous, data);
             }
         }

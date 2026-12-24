@@ -1027,7 +1027,11 @@ impl Emitter<'_> {
         if scope == 0 && of.kind == ScopeKind::Script {
             for &i in &of.bindings {
                 let binding = &script.bindings[i as usize];
-                let Some(Home::Environment(index)) = self.home_of(i) else {
+                // The scope's `this` is each script's own.
+                let Some(Home::Environment(index)) = self
+                    .home_of(i)
+                    .filter(|_| binding.declared != Declared::This)
+                else {
                     continue;
                 };
                 let site = self.site(binding.name);
@@ -2133,8 +2137,21 @@ impl Emitter<'_> {
                     Task::Emit(Op::Move { to, from: a }),
                 ]);
             }
-            Node::ImportMeta | Node::ImportCall { .. } => {
-                return self.fail("import() and import.meta are not compiled yet: modules");
+            Node::ImportMeta => tasks.push(Task::Emit(Op::ImportMeta { to })),
+            Node::ImportCall { specifier, options } => {
+                let (a, b) = (self.take(), self.take());
+                let options = match options {
+                    0 => Task::Emit(Op::Move {
+                        to: b,
+                        from: self.undefined,
+                    }),
+                    options => Task::Value(options, b),
+                };
+                tasks.extend([
+                    Task::Value(specifier, a),
+                    options,
+                    Task::Emit(Op::Import { to, a }),
+                ]);
             }
             node => unreachable!("{node:?} is no expression"),
         }

@@ -16,7 +16,8 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/html/bench/compare.mjs --objects <directory> <page.html>...    # the parser's mark, against Lexbor
     cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
-`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
+`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. One crate comes from outside this
+directory: `cookies`, the rules of a cookie that is set, which the zone's store and `document.cookie` must have alike.
 
 | Crate | Holds | Uses |
 |---|---|---|
@@ -32,8 +33,8 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `idl` | the web's interfaces as the Web IDL files declare them, but for what Chrome lacks: written by `idl.mjs` | nothing |
 | `dom` | nodes, which are objects of script, their attributes, changes to trees, and what a document remembers of them | `base`, `content`, `heap`, `idl`, `js` |
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
-| `css` | style sheets: the tokenizer, the parser, the selectors and matching, each a machine that rests | `base`, `content`, `dom`, `heap`, `js` |
-| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `dom`, `heap`, `html`, `idl`, `js` |
+| `css` | style sheets: the tokenizer, the parser, the rules of a sheet and their selectors, the index of rules, and matching, each a machine that rests | `base`, `content`, `dom`, `heap`, `js` |
+| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `css`, `dom`, `heap`, `html`, `idl`, `js` |
 | `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js`, `web` |
 
 A crate of its own for each part that can be tested alone.

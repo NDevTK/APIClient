@@ -620,7 +620,7 @@ impl Interpreter<'_> {
         };
         if let Some(prefix) = prefix {
             let prefix = Value::name(self.store.name(prefix).0);
-            name = text::join(self.store, mem, prefix, name);
+            name = text::join(self.store, mem, prefix, name).unwrap_or(name);
         }
         self.define_own(mem, r, Key::Name(Name::NAME), name, CONFIGURABLE);
     }

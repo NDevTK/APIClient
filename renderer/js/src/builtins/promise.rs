@@ -1,6 +1,6 @@
 //! ECMAScript §27.2 Promise Objects, and the jobs they make.
 
-use crate::builtins::{Call, ConstantOf, Native, Role, Stop, now, steps, tag, tail};
+use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag, tail};
 use crate::call::{Args, is_constructor};
 use crate::generator::{self, NEXT, RETURN, THROW};
 use crate::interpret::Interpreter;
@@ -11,7 +11,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, *};
-use crate::store::{Name, PLAIN};
+use crate::store::{CONFIGURABLE, Name, PLAIN};
 use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -106,6 +106,31 @@ pub const NATIVES: &[Native] = &[
 
 pub const CONSTANTS: &[ConstantOf] = &[
     tag(PromisePrototype, "Promise"),
+    // §27.3.3.1 and §27.5.1.1, and those of §27.4.3.1 and §27.6.1.1: each pair has the other.
+    (
+        GeneratorPrototype,
+        "constructor",
+        Constant::Object(GeneratorFunctionPrototype),
+        CONFIGURABLE,
+    ),
+    (
+        AsyncGeneratorPrototype,
+        "constructor",
+        Constant::Object(AsyncGeneratorFunctionPrototype),
+        CONFIGURABLE,
+    ),
+    (
+        GeneratorFunctionPrototype,
+        "prototype",
+        Constant::Object(GeneratorPrototype),
+        CONFIGURABLE,
+    ),
+    (
+        AsyncGeneratorFunctionPrototype,
+        "prototype",
+        Constant::Object(AsyncGeneratorPrototype),
+        CONFIGURABLE,
+    ),
     tag(GeneratorPrototype, "Generator"),
     tag(GeneratorFunctionPrototype, "GeneratorFunction"),
     tag(AsyncFunctionPrototype, "AsyncFunction"),

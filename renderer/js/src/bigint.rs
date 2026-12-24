@@ -461,6 +461,17 @@ pub fn of_literal(store: &Store, mem: &mut Mem, name: crate::store::Name) -> Val
     write(mem, v).expect("a literal has fewer than 2^30 bits")
 }
 
+/// From what `text` writes with the radix 16.
+pub fn of_hex(mem: &mut Mem, digits: &str) -> Value {
+    let (negative, digits) = match digits.strip_prefix('-') {
+        Some(digits) => (true, digits),
+        None => (false, digits),
+    };
+    let mut v = Big::read(digits.encode_utf16(), 16).expect("hexadecimal digits");
+    v.negative = negative;
+    write(mem, v).expect("it was a BigInt before")
+}
+
 pub fn of_int(mem: &mut Mem, v: i64) -> Value {
     let size = v.unsigned_abs();
     let v = Big::of(v < 0, vec![size as u32, (size >> 32) as u32]);
@@ -484,13 +495,10 @@ pub fn of_value(store: &Store, mem: &mut Mem, v: Value) -> Result<Value, Fault> 
         Kind::Boolean(v) => Ok(of_int(mem, i64::from(v))),
         Kind::Text(v) => {
             let units = text::units(store, mem, v);
-            let v = of_units(&units).ok_or(Fault::Syntax("Cannot convert the text to a BigInt"))?;
-            write(mem, v)
+            let big = of_units(&units).ok_or(Fault::NoBigInt(v))?;
+            write(mem, big)
         }
-        Kind::Undefined => Err(Fault::Type("Cannot convert undefined to a BigInt")),
-        Kind::Null => Err(Fault::Type("Cannot convert null to a BigInt")),
-        Kind::Number(_) => Err(Fault::Type("Cannot convert a Number to a BigInt")),
-        Kind::Symbol(_) => Err(Fault::Type("Cannot convert a Symbol to a BigInt")),
+        Kind::Undefined | Kind::Null | Kind::Number(_) | Kind::Symbol(_) => Err(Fault::NoBigInt(v)),
         Kind::Object(_) => Err(Fault::Object),
         Kind::Unknown(_) => Err(Fault::Unknown),
     }
@@ -498,10 +506,8 @@ pub fn of_value(store: &Store, mem: &mut Mem, v: Value) -> Result<Value, Fault> 
 
 /// ECMAScript §21.2.1.1.1 NumberToBigInt ( number ).
 pub fn of_number(mem: &mut Mem, v: f64) -> Result<Value, Fault> {
-    if v.is_nan() || v.trunc() != v {
-        return Err(Fault::Range(
-            "The number cannot be converted to a BigInt because it is not an integer",
-        ));
+    if !v.is_finite() || v.trunc() != v {
+        return Err(Fault::Fraction(v));
     }
     write(mem, Big::of_number(v))
 }

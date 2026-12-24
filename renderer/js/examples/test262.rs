@@ -1,6 +1,7 @@
 //! Runs the standard's own tests (test262, INTERPRETING.md) and counts what ran, passed and was left out:
-//! `test262 <the corpus's directory> <where the results go> [a part of a path, or @ and a file of paths]...`. The results
-//! are one line for each run: the path, the mode, and what came of it, in the order of the paths.
+//! `test262 <the corpus's directory> <where the results go> [-j<threads>] [<i>/<n>] [a part of a path, or @ and a file of
+//! paths]...`. `2/8` is the second of eight parts of the files, each of which takes as long as the others. The results are one
+//! line for each run: the path, the mode, and what came of it, in the order of the paths. It ends with 1 where a run panicked.
 
 use renderer_base::{Text, Work};
 use renderer_compile::compiler::{Compiler, Step};
@@ -22,8 +23,13 @@ const QUANTA: u32 = 300;
 const QUANTUM: u32 = 1_000_000;
 const HELD: usize = 1 << 30;
 
-/// Features that Chrome 159 does not have either; whatever else the corpus names is run.
+/// Features that a page of Chrome 159 does not have either, SharedArrayBuffer where the page is not isolated; whatever else the
+/// corpus names is run.
 const LEFT_OUT: &[&str] = &[
+    "SharedArrayBuffer",
+    "ShadowRealm",
+    "await-dictionary",
+    "immutable-arraybuffer",
     "decorators",
     "import-defer",
     "import-bytes",
@@ -258,7 +264,19 @@ fn main() {
     let given: Vec<String> = std::env::args().skip(1).collect();
     let root = PathBuf::from(&given[0]);
     let mut wanted: Vec<String> = Vec::new();
+    let (mut threads, mut part_of) = (2, (1, 1));
     for part in &given[2..] {
+        if let Some(count) = part.strip_prefix("-j") {
+            threads = count.parse().expect("a number of threads");
+            continue;
+        }
+        let numbers = part.split_once('/');
+        let numbers = numbers.and_then(|(i, n)| Some((i.parse().ok()?, n.parse().ok()?)));
+        if let Some((i, n)) = numbers {
+            assert!((1..=n).contains(&i), "one of the parts");
+            part_of = (i, n);
+            continue;
+        }
         match part.strip_prefix('@') {
             Some(file) => {
                 let list = std::fs::read_to_string(file).expect("a list of paths");
@@ -282,7 +300,8 @@ fn main() {
     }
     harness.insert(
         "$262".to_string(),
-        "var $262 = { global: globalThis, gc() {} };".to_string(),
+        "var $262 = { global: globalThis, gc() {}, detachArrayBuffer(b) { b.transfer() } };"
+            .to_string(),
     );
     collect(&root.join("test"), &mut all);
     all.sort();
@@ -293,6 +312,11 @@ fn main() {
                 .any(|w| p.to_string_lossy().contains(w.as_str()))
         });
     }
+    let mut number = 0;
+    all.retain(|_| {
+        number += 1;
+        number % part_of.1 == part_of.0 % part_of.1
+    });
     let next = AtomicUsize::new(0);
     // Names the test each hand is at, for the one that ends the process.
     let work = |hand: usize| {
@@ -309,7 +333,9 @@ fn main() {
         }
     };
     let mut results = std::thread::scope(|scope| {
-        let hands: Vec<_> = (0..2).map(|hand| scope.spawn(move || work(hand))).collect();
+        let hands: Vec<_> = (0..threads)
+            .map(|hand| scope.spawn(move || work(hand)))
+            .collect();
         let made = hands.into_iter().map(|h| h.join().expect("a runner"));
         made.flatten().collect::<Vec<_>>()
     });

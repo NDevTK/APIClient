@@ -7,7 +7,7 @@ use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_page::{Pages, Rest};
-use renderer_solver::{Explorer, Finding, Sink, Waits};
+use renderer_solver::{End, Explorer, Finding, Sink, Waits};
 
 const VISIT: &[(&str, &str)] = &[
     ("location.hash", "#a"),
@@ -203,4 +203,25 @@ fn a_write_is_attacked_once_for_all_that_differs_in_nothing() {
     assert_eq!(counts(other, "if (!name.includes('<'))"), (0, 1));
     let (found, attacks) = counts(asked, "");
     assert!(found == 1 && attacks < 32, "{found} {attacks}");
+}
+
+/// HTML §13.4 Parsing HTML fragments: a script that `innerHTML` makes does not run, so the text that is tried is an image's. It
+/// comes to its place on a path that a visit takes; until an image that fails says so, nothing ran, and nothing is stated.
+#[test]
+fn what_a_member_parses_is_attacked_without_a_script() {
+    for (member, ends) in [
+        ("innerHTML = name", ""),
+        ("outerHTML = '<b title=\"' + name + '\">'", "\">"),
+        ("insertAdjacentHTML('beforeend', '<!--' + name)", "-->"),
+    ] {
+        let store = renderer_page::store();
+        let page = format!("<p id=p></p><script>document.getElementById('p').{member}</script>");
+        let mut explorer = Explorer::new(&store, &page, VISIT);
+        while explorer.turn(1000) == Waits::New {}
+        let tried = format!("{ends}<img src=x onerror=fired(1)>");
+        let came = |end: &&End| end.given == 0 && end.held.iter().any(|held| held.1 == tried);
+        assert_eq!(explorer.attacks, 1, "{member}");
+        assert_eq!(explorer.ended.iter().filter(came).count(), 1, "{member}");
+        assert!(explorer.findings.is_empty(), "{member}");
+    }
 }

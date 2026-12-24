@@ -152,6 +152,9 @@ intrinsics! {
     DataViewConstructor = Native FunctionPrototype,
     // Functions that algorithms ask for by themselves.
     ArrayValues = Native FunctionPrototype,
+    ArrayFrom = Native FunctionPrototype,
+    ObjectToText = Native FunctionPrototype,
+    ErrorToText = Native FunctionPrototype,
     ArrayIteratorNext = Native FunctionPrototype,
     MapEntries = Native FunctionPrototype,
     SetValues = Native FunctionPrototype,
@@ -367,7 +370,10 @@ impl Interpreter<'_> {
                     Some(place) => unreachable!("a new object's accessor lies at {place:?}"),
                     None => {
                         // Web IDL §3.7.6 Attributes: those of an interface are enumerable.
-                        let shown = if native.home < HOMES { 0 } else { ENUMERABLE };
+                        // ECMAScript gives the global object no accessor: those that it has are a Window's.
+                        let is_own =
+                            native.home < HOMES && native.home != Intrinsic::Global as Home;
+                        let shown = if is_own { 0 } else { ENUMERABLE };
                         self.add(mem, home, key, accessor, CONFIGURABLE | ACCESSOR | shown);
                     }
                 }
@@ -380,9 +386,13 @@ impl Interpreter<'_> {
                     let prototype = prototype.as_object().expect("a prototype is an object");
                     let constructor = Key::Name(Name::CONSTRUCTOR);
                     // Those of the generator functions cannot be written.
-                    let hidden = matches!(native.role, Role::Constructor(_));
+                    let hidden = matches!(native.role, Role::Constructor(_))
+                        || native.is == Some(Intrinsic::TypedArrayConstructor as Home);
                     let attributes = if hidden { HIDDEN } else { CONFIGURABLE };
-                    self.define_own(mem, prototype, constructor, Value::object(r), attributes);
+                    // That of iterators is an accessor, which stands already.
+                    if self.own(mem, prototype, constructor).is_none() {
+                        self.define_own(mem, prototype, constructor, Value::object(r), attributes);
+                    }
                 }
                 if matches!(native.role, Role::Constructor(_))
                     && native.is != Some(Intrinsic::TypedArrayConstructor as Home)
@@ -421,24 +431,6 @@ mod tests {
         };
         let absent = (0..INTRINSICS.len() as u32).filter(is_absent);
         let absent: Vec<&str> = absent.map(|i| &NOT_BUILT[i as usize][14..]).collect();
-        let expected = [
-            "IteratorConstructor",
-            "BufferConstructor",
-            "TypedArrayConstructor",
-            "Int8ArrayConstructor",
-            "Uint8ArrayConstructor",
-            "Uint8ClampedArrayConstructor",
-            "Int16ArrayConstructor",
-            "Uint16ArrayConstructor",
-            "Int32ArrayConstructor",
-            "Uint32ArrayConstructor",
-            "BigInt64ArrayConstructor",
-            "BigUint64ArrayConstructor",
-            "Float16ArrayConstructor",
-            "Float32ArrayConstructor",
-            "Float64ArrayConstructor",
-            "DataViewConstructor",
-        ];
-        assert_eq!(absent, expected);
+        assert_eq!(absent, [""; 0]);
     }
 }

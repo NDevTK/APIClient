@@ -84,6 +84,8 @@ record! {
         pub jobs_run: u64,
         /// Milliseconds since 1970 in UTC: what the path's clock shows.
         pub time: f64,
+        /// What the next draw of Math.random follows from.
+        pub draws: u64,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
     }

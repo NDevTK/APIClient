@@ -5,6 +5,7 @@
 //! for its turn, and scripts with a `src` are fetched then; until then such a script does nothing, and a page ends with its parser.
 #![forbid(unsafe_code)]
 
+mod script;
 pub mod source;
 
 use renderer_base::{Text, Work};
@@ -85,6 +86,8 @@ pub struct Pages<'s> {
     pub interpreter: Interpreter<'s>,
     /// Whether a page rests at each write.
     pub asks_writes: bool,
+    /// Whether what a script throws that nothing catches is printed.
+    pub prints_errors: bool,
     /// What scripts threw that nothing caught, on whatever path, until the driver takes it.
     pub threw: Vec<String>,
 }
@@ -95,6 +98,7 @@ impl<'s> Pages<'s> {
             store,
             interpreter: Interpreter::new(store),
             asks_writes: false,
+            prints_errors: false,
             threw: Vec::new(),
         }
     }
@@ -202,8 +206,11 @@ impl<'s> Pages<'s> {
         }
     }
 
-    /// HTML §4.12.1.1 "prepare the script element", for a classic inline one, which runs at once.
+    /// HTML §4.12.1.1 Processing model, "prepare the script element", for a classic inline one, which runs at once.
     fn start(&mut self, world: &mut World, node: Ref<Node>) {
+        if !script::is_classic_inline(self.store, &world.mem, node) {
+            return Self::script_ran(world);
+        }
         let mem = &mut world.mem;
         let mut source: Vec<u16> = Vec::new();
         let mut child = mem.get(node).first();
@@ -225,6 +232,10 @@ impl<'s> Pages<'s> {
                 self.threw.push(format!("SyntaxError: {}", error.reason));
                 let page = world.anchor::<Page>();
                 world.mem.edit(page).thrown += 1;
+                if self.prints_errors {
+                    let line = format!("Uncaught {error:?}");
+                    self.interpreter.printed.push(line);
+                }
                 Self::script_ran(world);
             }
         }
@@ -239,7 +250,11 @@ impl<'s> Pages<'s> {
             interpret::Rest::Done(_) | interpret::Rest::Thrown(_) => {
                 let page = world.anchor::<Page>();
                 if let interpret::Rest::Thrown(error) = rest {
-                    self.threw.push(self.interpreter.show(&world.mem, error));
+                    let what = self.interpreter.show(&world.mem, error);
+                    if self.prints_errors {
+                        self.interpreter.printed.push(format!("Uncaught {what}"));
+                    }
+                    self.threw.push(what);
                     world.mem.edit(page).thrown += 1;
                 }
                 // HTML §8.1.4.3 "clean up after running script": the jobs run before anything else does.

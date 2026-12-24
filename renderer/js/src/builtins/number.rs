@@ -305,11 +305,20 @@ pub const NATIVES: &[Native] = &[
         Ok(Value::number(math::pow(call.number(0), call.number(1))))
     })
     .takes(To::Any, &[To::Number, To::Number]),
-    // §21.3.2.27 Math.random ( ): what comes from outside is a source like any other.
-    now(Math, "random", 0, |_| {
-        Err(Stop::Gap(
-            "Math.random: a draw that the path's journal names",
-        ))
+    // §21.3.2.27 Math.random ( ). The draws are the path's: a step of SplitMix64 (Steele, Lea and Flood, 2014) each, of which
+    // the upper bits are a multiple of 2^-53.
+    //
+    // Residual: a draw is a number and no unknown, so of what a page does by chance only one side is seen. The diff that lets
+    // the built-ins take an unknown number names each draw as a source; until then a page that shows a part of itself to one
+    // visitor in ten shows it in all of its paths or in none.
+    now(Math, "random", 0, |call| {
+        let path = call.mem.edit(call.interpreter.path);
+        path.draws = path.draws.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut v = path.draws;
+        v = (v ^ v >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        v = (v ^ v >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        v ^= v >> 31;
+        Ok(Value::number((v >> 11) as f64 * 2f64.powi(-53)))
     }),
     of_number("round", |call| {
         let v = call.number(0);

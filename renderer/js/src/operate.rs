@@ -27,14 +27,16 @@ pub enum Kind {
 }
 
 /// Why an operation gives no value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fault {
     /// It converts an object first, which may run the page's code: a machine does.
     Object,
-    /// It throws a TypeError, a RangeError or a SyntaxError with this message.
+    /// It throws a TypeError or a RangeError with this message.
     Type(&'static str),
     Range(&'static str),
-    Syntax(&'static str),
+    /// ECMAScript §7.1.13 ToBigInt ( argument ) of this value throws, and §21.2.1.1.1 NumberToBigInt ( number ) of this one.
+    NoBigInt(Value),
+    Fraction(f64),
     /// It asks an unknown what nobody asks the path.
     Unknown,
 }
@@ -154,7 +156,7 @@ pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Res
     }
     if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
         let (a, b) = (text_of(mem, a)?, text_of(mem, b)?);
-        return Ok(text::join(store, mem, a, b));
+        return text::join(store, mem, a, b);
     }
     if let (Kind::BigInt(a), Kind::BigInt(b)) = (kind(a), kind(b)) {
         return bigint::math(mem, math, a, b);

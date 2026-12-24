@@ -5,12 +5,18 @@ mod page;
 
 use page::Page;
 use renderer_base::Work;
-use renderer_css::matching::{Matcher, Memo};
+use renderer_css::matching::Matcher;
+use renderer_css::memo::Memo;
 use renderer_css::parser::Text;
+use renderer_css::rules::{Finding, Rules};
 use renderer_css::selector::{ListId, Namespaces, Selectors};
-use renderer_css::selector_parser::{Reading, SelectorParser};
+use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
+use renderer_css::sheet::Reader;
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
+use renderer_dom::{QName, attributes};
+use renderer_js::text;
+use std::sync::Arc;
 use std::task::Poll;
 
 fn parse(page: &Page, to: &mut Selectors, text: &str) -> ListId {
@@ -29,7 +35,7 @@ fn parse(page: &Page, to: &mut Selectors, text: &str) -> ListId {
         quirks: page.quirks(),
         nesting: None,
     };
-    let mut parser = SelectorParser::new(0..tokens.end(), false, to);
+    let mut parser = SelectorParser::new(0..tokens.end(), Relative::No, true, to);
     let list = parser.step(tokens, reading, to, &mut Work::new(u32::MAX));
     let Poll::Ready(Some(list)) = list else {
         panic!("{text} is no selector");
@@ -58,17 +64,7 @@ fn found(page: &Page, all: &Selectors, list: ListId, memo: &mut Memo, work: u32)
 /// 159.0.8154.112, in what its `DOMParser` makes of the page. The first of the two pages is in quirks mode.
 #[test]
 fn as_chrome_finds_them() {
-    let mut pages: Vec<(Page, Vec<[&str; 2]>)> = Vec::new();
-    for line in include_str!("chrome/matches.txt").lines() {
-        match line.split_once('\t') {
-            Some((selector, numbers)) => pages
-                .last_mut()
-                .expect("a page")
-                .1
-                .push([selector, numbers]),
-            None => pages.push((Page::parse(line), Vec::new())),
-        }
-    }
+    let pages = pages();
     assert_eq!(
         pages.iter().map(|page| page.0.quirks()).collect::<Vec<_>>(),
         [true, false]
@@ -80,7 +76,7 @@ fn as_chrome_finds_them() {
             .map(|case| parse(page, &mut all, case[0]))
             .collect();
         for work in [u32::MAX, 1] {
-            let mut memo = Memo::new(&page.heap, &page.store);
+            let mut memo = Memo::new(&page.heap, &page.store, &Rules::default());
             for ([selector, numbers], list) in cases.iter().zip(&lists) {
                 assert_eq!(
                     found(page, &all, *list, &mut memo, work),
@@ -119,11 +115,82 @@ fn case_of_names() {
         let page = Page::parse(html);
         let mut all = Selectors::default();
         let list = parse(&page, &mut all, selector);
-        let mut memo = Memo::new(&page.heap, &page.store);
+        let mut memo = Memo::new(&page.heap, &page.store, &Rules::default());
         assert_eq!(
             found(&page, &all, list, &mut memo, 1),
             numbers,
             "{selector}"
         );
+    }
+}
+
+/// The pages of the file, and each with its lines.
+fn pages() -> Vec<(Page, Vec<[&'static str; 2]>)> {
+    let mut pages: Vec<(Page, Vec<[&str; 2]>)> = Vec::new();
+    for line in include_str!("chrome/matches.txt").lines() {
+        match line.split_once('\t') {
+            Some((selector, numbers)) => pages
+                .last_mut()
+                .expect("a page")
+                .1
+                .push([selector, numbers]),
+            None => pages.push((Page::parse(line), Vec::new())),
+        }
+    }
+    pages
+}
+
+/// The rules of each element, by the index.
+fn rules_of(page: &Page, rules: &Rules, memo: &mut Memo, work: u32) -> Vec<Vec<u32>> {
+    let (plain, none) = (page.plain(), Selectors::default());
+    let of = page.matching(&none, &plain);
+    let mut finding = Finding::default();
+    let of_one = |r: &renderer_heap::Ref<renderer_dom::Node>| {
+        finding.begin(rules, of, memo, *r);
+        loop {
+            if let Poll::Ready(found) = finding.step(rules, of, memo, *r, &mut Work::new(work)) {
+                return found.iter().map(|found| found.rule).collect();
+            }
+        }
+    };
+    page.elements().iter().map(of_one).collect()
+}
+
+/// The same selectors as the rules of a sheet, found by the index, and once more after the tree changed.
+#[test]
+fn by_the_index() {
+    for (mut page, cases) in pages() {
+        let text: String = cases
+            .iter()
+            .map(|case| format!("{}{{left:0}}", case[0]))
+            .collect();
+        let mut reader = Reader::new(page.quirks());
+        let sheet = reader.step(text.as_bytes(), &page.store, &mut Work::new(u32::MAX));
+        let Poll::Ready(sheet) = sheet else {
+            panic!("it rests with work left");
+        };
+        let rules = Rules::new(vec![Arc::new(sheet)], &|_, _| true);
+        let elements = page.elements();
+        let mut expected = vec![Vec::new(); elements.len()];
+        for (rule, case) in cases.iter().enumerate() {
+            for number in case[1].split(',').filter(|number| !number.is_empty()) {
+                expected[number.parse::<usize>().expect("a number")].push(rule as u32);
+            }
+        }
+        let mut memo = Memo::new(&page.heap, &page.store, &rules);
+        for work in [u32::MAX, 1] {
+            assert_eq!(rules_of(&page, &rules, &mut memo, work), expected);
+        }
+        let mem = &mut page.world.mem;
+        for (i, r) in elements.iter().enumerate().skip(3).step_by(7) {
+            let class = QName::plain(page.store.name(["class", "id", "data-k", "lang"][i % 4]));
+            let value = text::of_str(mem, ["a b", "x1", "v", "en"][i % 4]);
+            attributes::set(mem, *r, class, value);
+        }
+        memo.changed();
+        let mut fresh = Memo::new(&page.heap, &page.store, &rules);
+        let after = rules_of(&page, &rules, &mut memo, 3);
+        assert_eq!(after, rules_of(&page, &rules, &mut fresh, u32::MAX));
+        assert_ne!(after, expected);
     }
 }

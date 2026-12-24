@@ -5,6 +5,7 @@ pub mod abort;
 pub mod character_data;
 pub mod collection;
 pub mod convert;
+pub mod cookie;
 pub mod document;
 pub mod element;
 pub mod event;
@@ -17,6 +18,9 @@ pub mod node;
 pub mod parent;
 pub mod platform;
 pub mod reflect;
+pub mod select;
+pub mod state;
+pub mod storage;
 pub mod target;
 pub mod tree;
 pub mod window;
@@ -36,6 +40,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
+    Kind::of::<storage::Area>(),
+    Kind::of::<cookie::Cookies>(),
 ];
 
 /// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
@@ -50,15 +56,16 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS]),
+    (Home::Window, &[window::MEMBERS, storage::WINDOW]),
+    (Home::Storage, &[storage::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
-    (Home::Document, &[document::MEMBERS, window::WRITES, parent::PARENT, parent::BY_ID]),
+    (Home::Document, &[document::MEMBERS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
     (Home::HTMLDocument, &[]),
     (Home::XMLDocument, &[]),
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
-    (Home::DocumentFragment, &[character_data::FRAGMENT, parent::PARENT, parent::BY_ID]),
-    (Home::Element, &[element::MEMBERS, markup::ELEMENT, parent::PARENT, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::DocumentFragment, &[character_data::FRAGMENT, parent::PARENT, select::PARENT, parent::BY_ID]),
+    (Home::Element, &[element::MEMBERS, markup::ELEMENT, select::ELEMENT, parent::PARENT, select::PARENT, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Text, &[character_data::TEXT]),
     (Home::CDATASection, &[]),

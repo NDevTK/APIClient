@@ -4,6 +4,7 @@ use crate::builtins::{Constant, ConstantOf, Native, now, steps};
 use crate::convert::Unary;
 use crate::machine::native::{A, B, C, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
+use crate::need;
 use crate::object::{Class, Object, ObjectValue};
 use crate::property::Key;
 use crate::realm::Intrinsic::*;
@@ -26,7 +27,7 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "URIError", 1, 3, construct).constructor(UriErrorConstructor, UriErrorPrototype),
     steps(Global, "AggregateError", 2, 3, construct_aggregate)
         .constructor(AggregateErrorConstructor, AggregateErrorPrototype),
-    steps(ErrorPrototype, "toString", 0, 2, to_text),
+    steps(ErrorPrototype, "toString", 0, 2, to_text).is(ErrorToText),
     // Error.isError ( arg ), which Chrome has.
     now(ErrorConstructor, "isError", 1, |call| {
         let v = call.known(call.argument(0))?;
@@ -198,11 +199,11 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
             let (name, message) = (s.at(NAME), s.at(MESSAGE));
             let store = s.interpreter.store;
             if text::len(store, s.mem, name) == 0 || text::len(store, s.mem, message) == 0 {
-                return Next::Return(text::join(store, s.mem, name, message));
+                return Next::Return(need!(s.join(name, message)));
             }
             let between = text::of_str(s.mem, ": ");
-            let v = text::join(store, s.mem, name, between);
-            Next::Return(text::join(store, s.mem, v, message))
+            let v = need!(s.join(name, between));
+            Next::Return(need!(s.join(v, message)))
         }
     }
 }

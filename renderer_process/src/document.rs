@@ -19,7 +19,7 @@ enum State<'s> {
 
 pub struct Document<'s> {
     /// What the sources of the page hold on the visit, by their names in the renderer (renderer/page/src/source.rs).
-    sources: [(&'static str, String); 3],
+    sources: Vec<(&'static str, String)>,
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
@@ -48,25 +48,45 @@ impl Said {
     }
 }
 
-/// HTML §7.2.4: what the `hash` and the `search` getter of a Location answer for this address, which is a serialized URL.
-fn hash_and_search(address: &str) -> (&str, &str) {
-    let hash = address.find('#').unwrap_or(address.len());
-    let (rest, hash) = address.split_at(hash);
-    let search = &rest[rest.find('?').unwrap_or(rest.len())..];
+/// HTML §7.2.4: what the getters of a Location answer for this address, which the zone gives as URL §4.5 "URL serializing" writes it:
+/// a scheme, `//` and a host where it has one, a path, a query and a fragment.
+fn location(address: &str) -> [(&'static str, &str); 9] {
     // One that is there and empty is answered as one that is not.
-    let answer = |part: &'_ str| if part.len() == 1 { 0 } else { part.len() };
-    (&hash[..answer(hash)], &search[..answer(search)])
+    let told = |part: &'_ str| part.len() > 1;
+    let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
+    let (rest, search) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let (protocol, rest) = rest.split_at(rest.find(':').map_or(0, |at| at + 1));
+    let (host, path) = match rest.strip_prefix("//") {
+        Some(rest) => rest.split_at(rest.find('/').unwrap_or(rest.len())),
+        None => ("", rest),
+    };
+    let host = host.rsplit('@').next().expect("one part at least");
+    // The colon of a port stands behind the bracket of an IPv6 address.
+    let port = host.rfind(':').filter(|at| host[*at..].find(']').is_none());
+    let (hostname, port) = host.split_at(port.unwrap_or(host.len()));
+    let is_tuple = matches!(protocol, "http:" | "https:" | "ws:" | "wss:" | "ftp:");
+    let origin = &address[..protocol.len() + 2 * usize::from(is_tuple) + host.len()];
+    [
+        ("location.href", address),
+        ("location.protocol", protocol),
+        ("location.host", host),
+        ("location.hostname", hostname),
+        ("location.port", port.strip_prefix(':').unwrap_or(port)),
+        ("location.pathname", path),
+        ("location.search", if told(search) { search } else { "" }),
+        ("location.hash", if told(hash) { hash } else { "" }),
+        ("location.origin", if is_tuple { origin } else { "null" }),
+    ]
 }
 
 impl<'s> Document<'s> {
     pub fn new(address: &str, name: &str, work: u32) -> Document<'s> {
-        let (hash, search) = hash_and_search(address);
+        let sources = location(address).into_iter();
+        let sources = sources.chain([("window.name", name)]);
         Document {
-            sources: [
-                ("location.hash", hash.to_owned()),
-                ("location.search", search.to_owned()),
-                ("window.name", name.to_owned()),
-            ],
+            sources: sources
+                .map(|(name, text)| (name, text.to_owned()))
+                .collect(),
             work,
             state: State::Loading {
                 decoder: Decoder::default(),
@@ -173,18 +193,55 @@ fn said(finding: &renderer_solver::Finding) -> Said {
 
 #[cfg(test)]
 mod tests {
-    use super::hash_and_search;
+    use super::location;
 
+    /// As `new URL(address)` and a document at the address have them in Chrome 159.
     #[test]
-    fn an_address_has_its_hash_and_its_search() {
-        for (address, hash, search) in [
-            ("http://a.test/p?q=1#a", "#a", "?q=1"),
-            ("http://a.test/p#a?b#c", "#a?b#c", ""),
-            ("http://a.test/p?a?b", "", "?a?b"),
-            ("http://a.test/p?#", "", ""),
-            ("about:blank", "", ""),
+    fn an_address_has_its_parts() {
+        for (address, parts) in [
+            (
+                "http://a.test:81/p/q?q=1#a?b#c",
+                [
+                    "http:",
+                    "a.test:81",
+                    "a.test",
+                    "81",
+                    "/p/q",
+                    "?q=1",
+                    "#a?b#c",
+                    "http://a.test:81",
+                ],
+            ),
+            (
+                "https://[::1]/?#",
+                ["https:", "[::1]", "[::1]", "", "/", "", "", "https://[::1]"],
+            ),
+            (
+                "https://[::1]:8/",
+                [
+                    "https:",
+                    "[::1]:8",
+                    "[::1]",
+                    "8",
+                    "/",
+                    "",
+                    "",
+                    "https://[::1]:8",
+                ],
+            ),
+            (
+                "about:blank",
+                ["about:", "", "", "", "blank", "", "", "null"],
+            ),
+            (
+                "data:text/html,a?b",
+                ["data:", "", "", "", "text/html,a", "?b", "", "null"],
+            ),
+            ("file:///a/b", ["file:", "", "", "", "/a/b", "", "", "null"]),
         ] {
-            assert_eq!(hash_and_search(address), (hash, search), "{address}");
+            let found = location(address).map(|part| part.1);
+            assert_eq!(found[0], address);
+            assert_eq!(found[1..], parts, "{address}");
         }
     }
 }

@@ -54,7 +54,7 @@ macro_rules! numbers {
         }
     )* };
 }
-numbers!(u8 u16 u32);
+numbers!(u8 u16 u32 u64);
 
 impl Item for Value {
     const BITS: u32 = u64::BITS;

@@ -4,6 +4,7 @@
 //! unknown it came from. A text without such a part pays nothing for that.
 
 use crate::object::tag;
+use crate::operate::Fault;
 use crate::origin::{Bound, Cutting, Places, Window};
 use crate::store::{Name, Store};
 use crate::unknown::Unknown;
@@ -341,29 +342,31 @@ pub fn has_parts(store: &Store, mem: &Mem, v: Value) -> bool {
     head(store, mem, v).1 & PARTS != 0
 }
 
+/// The length past which Chromium throws "Invalid string length": V8's String::kMaxLength on a machine of 64 bits.
+pub const LONGEST: u32 = 536_870_888;
+
 /// `left` and `right` as one text: ECMAScript §6.1.4 "string-concatenation".
-pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
+pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Result<Value, Fault> {
     let ((a, some), (b, other)) = (head(store, mem, left), head(store, mem, right));
     // An empty part stays: it says where the units would be that another text of its source has.
     if a == 0 && some & PARTS == 0 {
-        return right;
+        return Ok(right);
     }
     if b == 0 && other & PARTS == 0 {
-        return left;
+        return Ok(left);
     }
     let marks = some | other;
-    let len = a
-        .checked_add(b)
-        .expect("ECMAScript §13.15.3 asks for a RangeError past the longest text: 2^32 units here");
+    let len = a.checked_add(b).filter(|len| *len <= LONGEST);
+    let len = len.ok_or(Fault::Range("Invalid string length"))?;
     if len <= SHORT && marks & PARTS == 0 {
         let mut units = [0; SHORT as usize];
         read(store, mem, left, 0, &mut units[..a as usize]);
         read(store, mem, right, 0, &mut units[a as usize..len as usize]);
-        return short(mem, &units[..len as usize]);
+        return Ok(short(mem, &units[..len as usize]));
     }
     let (r, new) = mem.make::<Join>(0);
     (new.marks, new.len, new.left, new.right) = (marks, len, left, right);
-    handle(r)
+    Ok(handle(r))
 }
 
 /// The text that `v` spells with escapes, or `None` where it spells none: see `renderer_base::decode`.

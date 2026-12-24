@@ -133,6 +133,7 @@ impl Gather {
             more
         } else {
             text::join(store, mem, self.rope, more)
+                .expect("a document shorter than the longest text")
         };
         self.rope_length = text::len(store, mem, self.rope);
     }

@@ -160,7 +160,7 @@ classes! {
     /// ECMAScript §21.4.6 Properties of Date Instances: the time value.
     Date = 1,
     /// ECMAScript §27.1.3 iterator helpers and the wrapper of Iterator.from: the iterator, its `next`, and the helper's own.
-    IteratorHelper = 7,
+    IteratorHelper = 8,
     WrappedIterator = 2,
     /// ECMAScript §25.1.6 Properties of ArrayBuffer Instances.
     Buffer = 1,

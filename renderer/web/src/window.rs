@@ -2,6 +2,7 @@
 //! outside, so the first read of each on a path asks who holds it (`Machine::ReadSource`), and the later ones find it.
 
 use crate::convert::given_back;
+use crate::cookie::Cookies;
 use crate::given::Given;
 use crate::member::{Act, Built, does};
 use crate::platform;
@@ -15,7 +16,6 @@ use renderer_js::machine::{Machine, Next, OWN, Step, operands};
 use renderer_js::object::{ObjectValue, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::Store;
-use renderer_js::text;
 
 record! {
     /// What the global object of a realm keeps.
@@ -33,6 +33,9 @@ record! {
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.
         held: List,
         location: Value,
+        /// Of each `storage::Kind`: a hole, its area, or the object that a script found it by.
+        pub areas: [Value; 2],
+        pub cookies: Ref<Cookies>,
     }
 }
 
@@ -161,6 +164,7 @@ pub fn open(
     let (state, new) = mem.make::<Window>(0);
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     new.event = Value::UNDEFINED;
+    new.areas = [Value::HOLE; 2];
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     platform::set(
         mem,
@@ -169,6 +173,15 @@ pub fn open(
         Value::handle::<{ tag::STATE }, _>(state),
     );
     document
+}
+
+/// What the visit has for one of `SOURCES`, whatever the path read there.
+pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
+    let place = SOURCES.iter().position(|of| of.0 == name);
+    let held = mem.get(window(interpreter, mem)).held;
+    let place = place.expect("one of the sources") as u32;
+    let text = held.get(mem, place).expect("a text for each source");
+    renderer_js::text::whole(interpreter.store, mem, text).to_string()
 }
 
 /// The state of the global object.
@@ -196,9 +209,9 @@ fn write(call: &mut Call<'_, '_>, end: &str) -> Result<Value, Stop> {
     let store: &Store = call.interpreter.store;
     let mut whole = Value::name(Name::EMPTY.0);
     for i in 0..call.arguments.len() {
-        whole = text::join(store, call.mem, whole, call.given(i));
+        whole = call.join(whole, call.given(i))?;
     }
-    let whole = text::join(store, call.mem, whole, Value::name(store.name(end).0));
+    let whole = call.join(whole, Value::name(store.name(end).0))?;
     let given = operands([Value::name(Name::WRITE.0), whole]);
     Err(Stop::Run(Machine::Host, given))
 }

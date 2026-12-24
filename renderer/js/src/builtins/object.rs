@@ -1,6 +1,7 @@
 //! ECMAScript §20.1 Object Objects.
 
-use crate::builtins::{Call, Native, Role, now, quick, steps};
+use crate::builtins::{Call, Native, Role, now, quick, steps, typed_array};
+use crate::bytes::Window;
 use crate::convert::{Unary, descriptor_of, from_descriptor};
 use crate::keys::{ALL, SYMBOLS, TEXTS, VISIBLE};
 use crate::machine::native::{A, B, C, CALLEE, NEW_TARGET, OWN, THIS};
@@ -11,7 +12,9 @@ use crate::object::{Class, ObjectValue, Row, flag};
 use crate::operate::{self, Kind};
 use crate::property::{Descriptor, Key};
 use crate::proxy;
-use crate::realm::Intrinsic::{self, ObjectConstructor as OF, ObjectPrototype as PROTOTYPE};
+use crate::realm::Intrinsic::{
+    self, ObjectConstructor as OF, ObjectPrototype as PROTOTYPE, ObjectToText,
+};
 use crate::store::{ENUMERABLE, Name, PLAIN};
 use crate::text;
 use crate::unknown::as_unknown;
@@ -61,7 +64,7 @@ pub const NATIVES: &[Native] = &[
     steps(PROTOTYPE, "isPrototypeOf", 1, 1, is_prototype_of),
     steps(PROTOTYPE, "propertyIsEnumerable", 1, 1, is_enumerable),
     steps(PROTOTYPE, "toLocaleString", 0, 1, to_locale_text),
-    steps(PROTOTYPE, "toString", 0, 2, to_text),
+    steps(PROTOTYPE, "toString", 0, 2, to_text).is(ObjectToText),
     steps(PROTOTYPE, "valueOf", 0, 0, |s| {
         let r = need!(s.to_object(s.frame[THIS], "Object.prototype.valueOf"));
         Next::Return(Value::object(r))
@@ -416,7 +419,19 @@ fn restrict(s: &mut Step<'_, '_>, level: i32, text: &str) -> Next {
             OWN,
             1,
         ),
+        _ if s.at(OWN) == Value::FALSE && s.mem.get(s.object(A)).is(Class::Proxy) => {
+            s.type_error("'preventExtensions' on proxy: trap returned falsish")
+        }
         _ if s.at(OWN) == Value::FALSE => s.type_error(text),
+        // §7.3.14 step 5 redefines each element, which §10.4.5.3 refuses.
+        _ if typed_array::typed(s.mem, s.frame[A]).is_some_and(|r| {
+            Window::of(s.mem, r)
+                .now(s.mem)
+                .is_some_and(|length| length > 0)
+        }) =>
+        {
+            s.type_error(&format!("{text} array buffer views with elements"))
+        }
         _ => Next::Return(s.at(A)),
     }
 }
@@ -434,7 +449,12 @@ fn prevent_extensions(s: &mut Step<'_, '_>) -> Next {
         0 if s.at(A).as_object().is_none() => Next::Return(s.at(A)),
         0 => s.run(Machine::ProxyPreventExtensions, [s.at(A)], OWN, 1),
         _ if s.at(OWN) == Value::FALSE => {
-            s.type_error("'preventExtensions' on proxy: trap returned falsish")
+            let proxy = s.mem.get(s.object(A)).is(Class::Proxy);
+            s.type_error(if proxy {
+                "'preventExtensions' on proxy: trap returned falsish"
+            } else {
+                "Cannot prevent extensions"
+            })
         }
         _ => Next::Return(s.at(A)),
     }
@@ -798,8 +818,8 @@ fn to_text(s: &mut Step<'_, '_>) -> Next {
             let tag = s.at(OWN);
             if text::is_text(tag) {
                 let (before, after) = (text::of_str(s.mem, "[object "), text::of_str(s.mem, "]"));
-                let v = text::join(s.interpreter.store, s.mem, before, tag);
-                return Next::Return(text::join(s.interpreter.store, s.mem, v, after));
+                let v = need!(s.join(before, tag));
+                return Next::Return(need!(s.join(v, after)));
             }
             let mut r = s.object(THIS);
             // §7.2.2 IsArray ( argument ) looks through proxies.

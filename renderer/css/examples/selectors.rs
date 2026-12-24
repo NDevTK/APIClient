@@ -5,7 +5,7 @@ use renderer_base::Work;
 use renderer_content::store::Store;
 use renderer_css::parser::Text;
 use renderer_css::selector::{ListId, Namespaces, Selectors};
-use renderer_css::selector_parser::{Reading, SelectorParser};
+use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::serialize;
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
@@ -25,7 +25,7 @@ fn parse(store: &Store, to: &mut Selectors, text: &str, nesting: Option<ListId>)
         nesting,
         quirks: false,
     };
-    let mut parser = SelectorParser::new(0..text.end(), nesting.is_some(), to);
+    let mut parser = SelectorParser::new(0..text.end(), relative(nesting), true, to);
     loop {
         if let Poll::Ready(list) = parser.step(text, reading, to, &mut Work::new(3)) {
             return list;
@@ -54,5 +54,13 @@ fn main() {
             format!("{},{},{}", all >> 20, all >> 10 & 0x3FF, all & 0x3FF)
         });
         println!("{line}\t{plain}\t{nested}\t{is}");
+    }
+}
+
+fn relative(nesting: Option<ListId>) -> Relative {
+    if nesting.is_some() {
+        Relative::Nested
+    } else {
+        Relative::No
     }
 }

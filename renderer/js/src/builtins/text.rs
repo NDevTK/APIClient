@@ -11,14 +11,14 @@ use crate::machine::{Next, Step};
 use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
-use crate::operate;
+use crate::operate::{self, Fault};
 use crate::property::Key;
 use crate::realm::Intrinsic::{
     Global, TextConstructor as OF, TextIterate, TextIteratorPrototype, TextPrototype as PROTOTYPE,
 };
-use crate::store::{HIDDEN, Name};
+use crate::store::{HIDDEN, Name, Store};
 use crate::text;
-use renderer_heap::Value;
+use renderer_heap::{Mem, Value};
 
 const THIS_TEXT: To = To::ThisText;
 
@@ -93,7 +93,7 @@ pub const NATIVES: &[Native] = &[
     now(PROTOTYPE, "concat", 1, |call| {
         let mut v = call.this;
         for next in call.arguments {
-            v = text::join(call.interpreter.store, call.mem, v, *next);
+            v = call.join(v, *next)?;
         }
         Ok(v)
     })
@@ -170,10 +170,10 @@ pub const NATIVES: &[Native] = &[
             let text = format!("Invalid count value: {}", number::text(count));
             return Err(call.range_error(&text));
         }
-        if call.length() * count > LONGEST {
+        if call.length() * count > f64::from(text::LONGEST) {
             return Err(call.range_error("Invalid string length"));
         }
-        Ok(repeated(call, call.this, count as u32))
+        repeated(call, call.this, count as u32)
     }),
     steps(PROTOTYPE, "replace", 2, 4, |s| replace(s, false)),
     steps(PROTOTYPE, "replaceAll", 2, 4, |s| replace(s, true)),
@@ -274,9 +274,6 @@ pub const CONSTANTS: &[ConstantOf] = &[
     ),
 ];
 
-/// The length past which Chromium throws "Invalid string length": V8's String::kMaxLength on a machine of 64 bits.
-pub const LONGEST: f64 = 536870888.0;
-
 impl Call<'_, '_> {
     /// The length of `this`, which was converted to a text.
     fn length(&self) -> f64 {
@@ -318,6 +315,24 @@ pub fn find(units: &[u16], what: &[u16], from: usize) -> Option<usize> {
             return Some(at);
         }
         at += 1;
+    }
+    None
+}
+
+/// `find` in a text, of which it reads no more than it looks at.
+fn find_in(store: &Store, mem: &Mem, of: Value, what: &[u16], from: u32) -> Option<u32> {
+    const WINDOW: usize = 512;
+    let all = text::len(store, mem, of) as usize;
+    let mut units = vec![0; WINDOW + what.len()];
+    let mut at = from as usize;
+    while at + what.len() <= all {
+        let count = units.len().min(all - at);
+        text::read(store, mem, of, at as u32, &mut units[..count]);
+        if let Some(found) = find(&units[..count], what, 0) {
+            return Some((at + found) as u32);
+        }
+        // What may begin here and end behind the window is looked for again.
+        at += count + 1 - what.len();
     }
     None
 }
@@ -374,10 +389,10 @@ fn raw(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN + 2;
     const NOW: usize = OWN + 3;
     const TEXT: usize = OWN + 4;
-    let join = |s: &mut Step<'_, '_>| {
-        let (text, v) = (s.at(TEXT), s.at(NOW));
-        let text = text::join(s.interpreter.store, s.mem, text, v);
+    let join = |s: &mut Step<'_, '_>| -> Result<(), Next> {
+        let text = s.join(s.frame[TEXT], s.frame[NOW])?;
         s.set(TEXT, text);
+        Ok(())
     };
     match s.stage() {
         0 => {
@@ -402,7 +417,7 @@ fn raw(s: &mut Step<'_, '_>) -> Next {
         }
         4 => s.convert(Unary::Text, NOW, 5),
         5 => {
-            join(s);
+            need!(join(s));
             let at = s.number(AT) as usize + 1;
             s.set_number(AT, at as f64);
             if at as f64 >= s.number(LENGTH) || at >= s.count() {
@@ -413,7 +428,7 @@ fn raw(s: &mut Step<'_, '_>) -> Next {
             s.convert(Unary::Text, NOW, 6)
         }
         _ => {
-            join(s);
+            need!(join(s));
             s.to(3)
         }
     }
@@ -656,41 +671,36 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
         // The next place, and the text up to it.
         8 => {
             let store = s.interpreter.store;
-            let (this, sought) = (
-                text::units(store, s.mem, s.at(THIS)),
-                text::units(store, s.mem, what),
-            );
-            let found = find(&this, &sought, s.number(AT) as usize);
-            s.work.charge(1 + (this.len() / 16) as u64);
-            let done = s.number(DONE) as usize;
+            let sought = text::units(store, s.mem, what);
+            let from = s.number(AT) as u32;
+            let found = find_in(store, s.mem, s.at(THIS), &sought, from);
+            let end = found.unwrap_or_else(|| text::len(store, s.mem, s.at(THIS)));
+            s.work.charge(1 + u64::from(end.saturating_sub(from) / 16));
+            let done = s.number(DONE) as u32;
             let Some(found) = found.filter(|_| all || s.at(AT) == Value::int(0) && done == 0)
             else {
                 return s.to(10);
             };
-            let before = text::cut(
-                store,
-                s.mem,
-                s.frame[THIS],
-                done as u32,
-                (found - done) as u32,
-            );
-            let text = text::join(store, s.mem, s.frame[OWN], before);
+            let before = text::cut(store, s.mem, s.frame[THIS], done, found - done);
+            let text = need!(s.join(s.frame[OWN], before));
             s.set(OWN, text);
-            s.set_number(DONE, (found + sought.len()) as f64);
-            s.set_number(AT, (found + sought.len().max(1)) as f64);
-            let place = Value::number(found as f64);
+            let count = sought.len() as u32;
+            s.set_number(DONE, f64::from(found + count));
+            s.set_number(AT, f64::from(found + count.max(1)));
+            let place = Value::number(f64::from(found));
             if operate::is_callable(s.mem, with) {
                 return s.call(with, Value::UNDEFINED, &[what, place, s.at(THIS)], NOW, 9);
             }
-            let units = text::units(store, s.mem, with);
-            let v = substitution(&units, &sought, &this, found, &[], None);
-            let v = text::of_units(s.mem, &v);
-            s.give(NOW, v, 12)
+            s.work.charge(u64::from(text::len(store, s.mem, with) / 16));
+            match substitution(store, s.mem, with, s.frame[THIS], found, &[what], None) {
+                Ok(v) => s.give(NOW, v, 12),
+                Err(fault) => s.fault(fault),
+            }
         }
         9 => s.convert(Unary::Text, NOW, 12),
         12 => {
             let (text, v) = (s.at(OWN), s.at(NOW));
-            let text = text::join(s.interpreter.store, s.mem, text, v);
+            let text = need!(s.join(text, v));
             s.set(OWN, text);
             s.to(if all { 8 } else { 10 })
         }
@@ -700,78 +710,77 @@ fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
             let rest = text::len(store, s.mem, this) - done;
             let rest = text::cut(store, s.mem, this, done, rest);
             let text = s.at(OWN);
-            Next::Return(text::join(store, s.mem, text, rest))
+            Next::Return(need!(s.join(text, rest)))
         }
     }
 }
 
-/// ECMAScript §22.1.3.19.1 GetSubstitution ( matched, str, position, captures, namedCaptures, replacementTemplate ). `named`
-/// has the texts of the groups that `with` names, in its order.
+/// ECMAScript §22.1.3.19.1 GetSubstitution ( matched, str, position, captures, namedCaptures, replacementTemplate ): the first of
+/// the captures is what was matched, and `named` has the texts of the groups that `with` names, in its order. The result is made
+/// of pieces of what is given, so it costs the template's length.
 pub fn substitution(
-    with: &[u16],
-    matched: &[u16],
-    this: &[u16],
-    at: usize,
-    captures: &[Option<Vec<u16>>],
-    named: Option<&[Vec<u16>]>,
-) -> Vec<u16> {
+    store: &Store,
+    mem: &mut Mem,
+    with: Value,
+    this: Value,
+    at: u32,
+    captures: &[Value],
+    named: Option<&[Value]>,
+) -> Result<Value, Fault> {
     let mut named = named.map(|named| named.iter());
     const DOLLAR: u16 = b'$' as u16;
+    let units = text::units(store, mem, with);
     let digit = |i: usize| {
-        let unit = with.get(i)?;
-        unit.checked_sub(u16::from(b'0'))
-            .filter(|d| *d < 10)
-            .map(usize::from)
+        let digit = units.get(i)?.checked_sub(u16::from(b'0'))?;
+        (digit < 10).then_some(digit as usize)
     };
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < with.len() {
-        if with[i] != DOLLAR || i + 1 == with.len() {
-            out.push(with[i]);
+    let group = |n: usize| (1..captures.len()).contains(&n);
+    let mut out = Value::name(Name::EMPTY.0);
+    // Where the units begin that stand for themselves.
+    let (mut plain, mut i) = (0, 0);
+    while i < units.len() {
+        if units[i] != DOLLAR || i + 1 == units.len() {
             i += 1;
             continue;
         }
-        match u8::try_from(with[i + 1]).unwrap_or(0) {
-            b'$' => out.push(DOLLAR),
-            b'&' => out.extend_from_slice(matched),
-            b'`' => out.extend_from_slice(&this[..at]),
-            b'\'' => out.extend_from_slice(&this[(at + matched.len()).min(this.len())..]),
-            b'<' if let Some(named) = &mut named => {
-                let end = with[i..].iter().position(|unit| *unit == u16::from(b'>'));
-                let Some(end) = end else {
-                    out.push(DOLLAR);
-                    i += 1;
-                    continue;
-                };
-                out.extend(named.next().into_iter().flatten());
-                i += end + 1;
-                continue;
+        let (part, end) = match u8::try_from(units[i + 1]).unwrap_or(0) {
+            b'$' => (text::cut(store, mem, with, i as u32, 1), i + 2),
+            b'&' => (captures[0], i + 2),
+            b'`' => (text::cut(store, mem, this, 0, at), i + 2),
+            b'\'' => {
+                let all = text::len(store, mem, this);
+                let from = (at + text::len(store, mem, captures[0])).min(all);
+                (text::cut(store, mem, this, from, all - from), i + 2)
+            }
+            b'<' if let Some(named) = &mut named
+                && let Some(end) = units[i..].iter().position(|unit| *unit == u16::from(b'>')) =>
+            {
+                let value = named.next().copied();
+                (value.unwrap_or(Value::UNDEFINED), i + end + 1)
             }
             _ => {
                 let one = digit(i + 1);
                 let two = one.zip(digit(i + 2)).map(|(a, b)| a * 10 + b);
-                let two = two
-                    .filter(|n| (1..=captures.len()).contains(n))
-                    .map(|n| (n, 3));
-                let one = one
-                    .filter(|n| (1..=captures.len()).contains(n))
-                    .map(|n| (n, 2));
+                let two = two.filter(|n| group(*n)).map(|n| (n, 3));
+                let one = one.filter(|n| group(*n)).map(|n| (n, 2));
                 match two.or(one) {
-                    Some((n, count)) => {
-                        out.extend(captures[n - 1].iter().flatten());
-                        i += count;
-                    }
+                    Some((n, count)) => (captures[n], i + count),
                     None => {
-                        out.push(DOLLAR);
                         i += 1;
+                        continue;
                     }
                 }
-                continue;
             }
+        };
+        let before = text::cut(store, mem, with, plain as u32, (i - plain) as u32);
+        out = text::join(store, mem, out, before)?;
+        if part != Value::UNDEFINED {
+            out = text::join(store, mem, out, part)?;
         }
-        i += 2;
+        (plain, i) = (end, end);
     }
-    out
+    let rest = text::cut(store, mem, with, plain as u32, (units.len() - plain) as u32);
+    text::join(store, mem, out, rest)
 }
 
 /// §22.1.3.17.1 StringPaddingBuiltinsImpl ( O, maxLength, fillString, placement ).
@@ -786,31 +795,31 @@ fn pad(call: &mut Call<'_, '_>, before: bool) -> Result<Value, Stop> {
     if end <= length || each == 0.0 {
         return Ok(call.this);
     }
-    if end > LONGEST {
+    if end > f64::from(text::LONGEST) {
         return Err(call.range_error("Invalid string length"));
     }
     let missing = end - length;
-    let filled = repeated(call, with, (missing / each).ceil() as u32);
-    let filled = text::cut(store, call.mem, filled, 0, missing as u32);
+    let filled = repeated(call, with, (missing / each) as u32)?;
+    let rest = text::cut(store, call.mem, with, 0, (missing % each) as u32);
+    let filled = call.join(filled, rest)?;
     let (left, right) = if before {
         (filled, call.this)
     } else {
         (call.this, filled)
     };
-    Ok(text::join(store, call.mem, left, right))
+    call.join(left, right)
 }
 
 /// The text so many times in a row, joined of halves.
-fn repeated(call: &mut Call<'_, '_>, v: Value, count: u32) -> Value {
-    let store = call.interpreter.store;
+fn repeated(call: &mut Call<'_, '_>, v: Value, count: u32) -> Result<Value, Stop> {
     let mut out = Value::name(Name::EMPTY.0);
     for bit in (0..u32::BITS - count.leading_zeros()).rev() {
-        out = text::join(store, call.mem, out, out);
+        out = call.join(out, out)?;
         if count >> bit & 1 == 1 {
-            out = text::join(store, call.mem, out, v);
+            out = call.join(out, v)?;
         }
     }
-    out
+    Ok(out)
 }
 
 /// §22.1.3.28 String.prototype.toLowerCase ( ) and §22.1.3.30 toUpperCase, by the Unicode Default Case Conversion with
@@ -883,9 +892,8 @@ fn html(call: &mut Call<'_, '_>, tag: &str, attribute: &str) -> Result<Value, St
     }
     open.push('>');
     let (open, close) = (call.text(&open), call.text(&format!("</{tag}>")));
-    let store = call.interpreter.store;
-    let v = text::join(store, call.mem, open, call.this);
-    Ok(text::join(store, call.mem, v, close))
+    let v = call.join(open, call.this)?;
+    call.join(v, close)
 }
 
 /// The order of two texts by the root collation of the Unicode Collation Algorithm, as ICU has it: the characters that are

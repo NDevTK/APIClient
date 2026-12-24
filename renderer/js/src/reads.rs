@@ -70,7 +70,7 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
                 match from < 0.0 {
                     false => Some(run_slice(this, first, last, Negative::Zero)),
                     true if to >= 0.0 => Some(run_slice(this, first, whole, Negative::FromEnd)),
-                    true => None,
+                    true => Some(Read::Run(Machine::Substr, operands([this, first, last]))),
                 }
             }
         },
@@ -186,23 +186,44 @@ pub(crate) fn slice(step: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// The unit of an unknown's text at a known place, counted from the end where that is negative, or `undefined` where the path
-/// says that the text is not so long. The operands are the text, the place, and the text's length once it was read.
-pub(crate) fn unit(step: &mut Step<'_, '_>) -> Next {
+/// `substr` of an unknown's text from a place counted from the end to another, both negative: a text that is not so long begins
+/// before it.
+pub(crate) fn substr(step: &mut Step<'_, '_>) -> Next {
     let store = step.interpreter.store;
-    let [of, at] = [step.at(A), step.at(B)];
-    if step.at(C) == Value::HOLE {
+    let [of, from, to] = [step.at(A), step.at(B), step.at(C)];
+    let number = |v: Value| v.as_number().expect("a place is a number");
+    let long = is_as_long(step, D, -number(from));
+    let places = match unknown::fixed(store, step.mem, long) {
+        None => return Next::Ask(long),
+        Some(true) => [from, to],
+        Some(false) => [Value::int(0), Value::number(number(to) - number(from))],
+    };
+    Next::Return(measure::cut(store, step.mem, of, places, Negative::FromEnd))
+}
+
+/// Whether the text in the first cell has so many units. Its length stays in `cell`.
+fn is_as_long(step: &mut Step<'_, '_>, cell: usize, least: f64) -> Question {
+    let of = step.at(A);
+    if step.at(cell) == Value::HOLE {
+        let store = step.interpreter.store;
         let units = example(step.mem, of).map_or(0, |v| text::len(store, step.mem, v));
         let mut length = Value::number(units.into());
         if known(step.mem, of).is_none() {
             length = unknown::derived(step.mem, &[of], length);
             measure::measure(step.mem, length, of, None);
         }
-        step.set(C, length);
+        step.set(cell, length);
     }
+    Question::Compare(Compare::GreaterEqual, step.at(cell), Value::number(least))
+}
+
+/// The unit of an unknown's text at a known place, counted from the end where that is negative, or `undefined` where the path
+/// says that the text is not so long. The operands are the text, the place, and the text's length once it was read.
+pub(crate) fn unit(step: &mut Step<'_, '_>) -> Next {
+    let store = step.interpreter.store;
+    let [of, at] = [step.at(A), step.at(B)];
     let place = at.as_number().expect("a place is a number");
-    let least = if place < 0.0 { -place } else { place + 1.0 };
-    let long = Question::Compare(Compare::GreaterEqual, step.at(C), Value::number(least));
+    let long = is_as_long(step, C, if place < 0.0 { -place } else { place + 1.0 });
     match unknown::fixed(store, step.mem, long) {
         None => Next::Ask(long),
         Some(false) => Next::Return(Value::UNDEFINED),

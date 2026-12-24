@@ -6,10 +6,11 @@ mod page;
 
 use page::Page;
 use renderer_base::Work;
-use renderer_css::matching::{Matcher, Memo};
+use renderer_css::matching::Matcher;
+use renderer_css::memo::Memo;
 use renderer_css::parser::Text;
 use renderer_css::selector::{ListId, Namespaces, Selectors};
-use renderer_css::selector_parser::{Reading, SelectorParser};
+use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
 use std::task::Poll;
@@ -29,7 +30,7 @@ fn parse(page: &Page, to: &mut Selectors, text: &str) -> Option<ListId> {
         quirks: page.quirks(),
         nesting: None,
     };
-    let mut parser = SelectorParser::new(0..text.end(), false, to);
+    let mut parser = SelectorParser::new(0..text.end(), Relative::No, true, to);
     loop {
         if let Poll::Ready(list) = parser.step(text, reading, to, &mut Work::new(1000)) {
             return list;
@@ -53,7 +54,7 @@ fn main() {
         .collect();
     let plain = page.plain();
     let of = page.matching(&all, &plain);
-    let mut memo = Memo::new(&page.heap, &page.store);
+    let mut memo = Memo::of_elements(&page.heap, &page.store);
     let begun = Instant::now();
     let mut found = Vec::new();
     for list in &lists {

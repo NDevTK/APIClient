@@ -46,7 +46,7 @@ pub const NATIVES: &[Native] = &[
             let slash = text::of_str(s.mem, "/");
             let mut v = slash;
             for part in [s.at(OWN), slash, s.at(OWN + 1)] {
-                v = joined(s, v, part);
+                v = need!(joined(s, v, part));
             }
             Next::Return(v)
         }
@@ -108,7 +108,7 @@ pub const NATIVES: &[Native] = &[
         } else if operate::truthy(s.interpreter.store, s.mem, s.at(OWN + 1)) {
             let letter = text::of_str(s.mem, FLAGS[stage - 1].1);
             let all = s.at(OWN);
-            let all = text::join(s.interpreter.store, s.mem, all, letter);
+            let all = need!(s.join(all, letter));
             s.set(OWN, all);
         }
         match FLAGS.get(stage) {
@@ -158,6 +158,23 @@ pub const NATIVES: &[Native] = &[
     last("$`", |call| last_side(call, true)),
     last("rightContext", |call| last_side(call, false)),
     last("$'", |call| last_side(call, false)),
+    unmoved("lastMatch"),
+    unmoved("$&"),
+    unmoved("lastParen"),
+    unmoved("$+"),
+    unmoved("leftContext"),
+    unmoved("$`"),
+    unmoved("rightContext"),
+    unmoved("$'"),
+    unmoved("$1"),
+    unmoved("$2"),
+    unmoved("$3"),
+    unmoved("$4"),
+    unmoved("$5"),
+    unmoved("$6"),
+    unmoved("$7"),
+    unmoved("$8"),
+    unmoved("$9"),
 ];
 
 pub const CONSTANTS: &[ConstantOf] = &[tag(RegexpTextIteratorPrototype, "RegExp String Iterator")];
@@ -168,6 +185,11 @@ const fn flag(name: &'static str, run: super::Now) -> Native {
 
 /// The properties of the constructor that say what matched last, which browsers keep from before the standard: Legacy RegExp
 /// features in JavaScript, without its look at the receiver, which Chrome 159 does not take.
+/// The setter of a property that a match sets: Chrome 159 has one that does nothing.
+const fn unmoved(name: &'static str) -> Native {
+    now(RegexpConstructor, name, 1, |_| Ok(Value::UNDEFINED)).role(Role::Setter)
+}
+
 const fn last(name: &'static str, run: super::Now) -> Native {
     now(RegexpConstructor, name, 0, run).getter()
 }
@@ -676,9 +698,9 @@ fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
 }
 
 /// Two texts as one, either of which may be an unknown's.
-fn joined(s: &mut Step<'_, '_>, a: Value, b: Value) -> Value {
+fn joined(s: &mut Step<'_, '_>, a: Value, b: Value) -> Result<Value, Next> {
     let v = s.interpreter.math(s.mem, Math::Add, a, b);
-    v.unwrap_or_else(|_| unreachable!("texts are joined"))
+    v.map_err(|fault| s.fault(fault))
 }
 
 /// Returns the array of the match in a cell, or null: §22.2.7.2 RegExpBuiltinExec, steps 18 to 34.
@@ -1033,7 +1055,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
                 }
                 let rest = piece(store, s.mem, v, done, length);
                 let out = s.at(OUT);
-                return Next::Return(joined(s, out, rest));
+                return Next::Return(need!(joined(s, out, rest)));
             };
             s.set_number(I, f64::from(i) + 1.0);
             s.set(FOUND, found);
@@ -1127,7 +1149,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             s.to(22)
         }
         25 => {
-            let v = replacement(s, [B, A, PLACE, GROUPS, NAMES, VALUES]);
+            let v = need!(replacement(s, [B, A, PLACE, GROUPS, NAMES, VALUES]));
             s.give(NOW, v, 30)
         }
         _ => {
@@ -1138,8 +1160,8 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             let v = s.at(A);
             let before = piece(store, s.mem, v, done as u32, place as u32);
             let out = s.at(OUT);
-            let out = joined(s, out, before);
-            let out = joined(s, out, s.frame[NOW]);
+            let out = need!(joined(s, out, before));
+            let out = need!(joined(s, out, s.frame[NOW]));
             s.set(OUT, out);
             let groups = s.mem.get(s.row(GROUPS)).cells;
             let matched = groups.get(s.mem, 0).expect("the match itself");
@@ -1183,49 +1205,32 @@ fn names_in(s: &Step<'_, '_>, with: Value) -> Vec<Value> {
 
 /// ECMAScript §22.1.3.19.1 GetSubstitution of the cells: the replacement, the text, the place, the match with its groups, and
 /// the named groups' names and values.
-fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Value {
+fn replacement(s: &mut Step<'_, '_>, cells: [usize; 6]) -> Result<Value, Next> {
     let store = s.interpreter.store;
-    let [with, this, place, groups, _, values] = cells.map(|cell| s.at(cell));
+    let [with, this, place, groups, names, values] = cells.map(|cell| s.at(cell));
+    let of: Vec<Value> = {
+        let captures = s.mem.get(Row::at(groups)).cells;
+        let captures = (0..captures.len()).filter_map(|i| captures.get(s.mem, i));
+        [with, this].into_iter().chain(captures).collect()
+    };
     let known = |mem: &Mem, v| unknown::example(mem, v).expect("a text that was matched");
-    let units = text::units(store, s.mem, known(s.mem, with));
-    if as_unknown(with).is_none() && !units.contains(&u16::from(b'$')) {
-        return with;
-    }
-    let mut of = vec![with, this];
-    let captures = s.mem.get(Row::at(groups)).cells;
-    let captures: Vec<Option<Vec<u16>>> = (0..captures.len())
-        .map(|i| {
-            let v = captures.get(s.mem, i).expect("a group");
-            of.push(v);
-            (v != Value::UNDEFINED).then(|| text::units(store, s.mem, known(s.mem, v)))
-        })
-        .collect();
-    let named = (s.at(cells[4]) != Value::HOLE).then(|| {
+    let captures: Vec<Value> = of[2..].iter().map(|v| known(s.mem, *v)).collect();
+    let named: Vec<Value> = {
         let values = s.mem.get(Row::at(values)).cells;
-        let units = |i| {
-            let v = values.get(s.mem, i).expect("a value of a name");
-            text::units(store, s.mem, known(s.mem, v))
-        };
-        (0..values.len()).map(units).collect::<Vec<_>>()
-    });
-    let this = text::units(store, s.mem, known(s.mem, this));
-    let place = place.as_number().expect("a place") as usize;
-    let whole = captures[0].as_deref().expect("the match itself");
-    let named = named.filter(|named| !named.is_empty());
-    let made = substitution(
-        &units,
-        whole,
-        &this,
-        place,
-        &captures[1..],
-        named.as_deref(),
-    );
-    s.work.charge(1 + (made.len() / 16) as u64);
-    let made = text::of_units(s.mem, &made);
+        let values = (0..values.len()).filter_map(|i| values.get(s.mem, i));
+        values.map(|v| known(s.mem, v)).collect()
+    };
+    let named = (names != Value::HOLE && !named.is_empty()).then_some(&named[..]);
+    let place = place.as_number().expect("a place") as u32;
+    let (template, whole) = (known(s.mem, with), known(s.mem, this));
+    s.work
+        .charge(1 + u64::from(text::len(store, s.mem, template) / 16));
+    let made = substitution(store, s.mem, template, whole, place, &captures, named);
+    let made = made.map_err(|fault| s.fault(fault))?;
     if of.iter().all(|v| unknown::known(s.mem, *v).is_some()) {
-        return made;
+        return Ok(made);
     }
-    unknown::derived(s.mem, &of, made)
+    Ok(unknown::derived(s.mem, &of, made))
 }
 
 /// §22.2.6.14 RegExp.prototype [ %Symbol.split% ] ( string, limit ).
@@ -1264,7 +1269,7 @@ fn split(s: &mut Step<'_, '_>) -> Next {
             let mut flags = s.at(FLAGS);
             if !has_letter(s, FLAGS, b'y') {
                 let y = text::of_str(s.mem, "y");
-                flags = text::join(store, s.mem, flags, y);
+                flags = need!(s.join(flags, y));
             }
             s.construct(s.at(NOW), &[this, flags], SPLITTER, 5)
         }

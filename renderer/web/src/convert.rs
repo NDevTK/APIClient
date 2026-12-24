@@ -31,8 +31,9 @@ impl From<Result<Value, Fault>> for Now {
         match result {
             Ok(v) => Now::Is(v),
             Err(Fault::Object) => Now::Runs,
-            Err(Fault::Type(text) | Fault::Range(text) | Fault::Syntax(text)) => {
-                Now::Wrong(text.to_owned())
+            Err(Fault::Type(text) | Fault::Range(text)) => Now::Wrong(text.to_owned()),
+            Err(Fault::NoBigInt(_) | Fault::Fraction(_)) => {
+                Now::Wrong("is not of type 'bigint'.".to_owned())
             }
             Err(Fault::Unknown) => Now::Gap("Web IDL: a conversion of an unknown"),
         }

@@ -4,6 +4,7 @@
 pub mod access;
 pub mod bigint;
 pub mod builtins;
+pub mod bytes;
 pub mod call;
 pub mod convert;
 pub mod date;
@@ -24,6 +25,7 @@ pub mod property;
 pub mod proxy;
 pub mod reads;
 pub mod realm;
+pub mod show;
 pub mod store;
 pub mod text;
 pub mod unknown;
@@ -61,6 +63,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<map::Map>(),
     Kind::of::<access::Lexical>(),
     Kind::of::<bigint::BigInt>(),
+    Kind::of::<bytes::Bytes>(),
 ];
 
 /// A heap of the records of this crate, of so many bytes at most.

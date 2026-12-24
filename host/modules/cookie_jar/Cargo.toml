@@ -9,6 +9,7 @@ build = "../../build_revision.rs"
 path = "src/lib.rs"
 
 [dependencies]
+cookies = { path = "../../../cookies" }
 public_suffix = { path = "../public_suffix" }
 
 [lints]

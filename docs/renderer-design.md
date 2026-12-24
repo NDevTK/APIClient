@@ -279,7 +279,7 @@ no workflow, landing check or build calls goes at once.
 |---|---|
 | `host/`, `qjs/`, `lexbor/`, the C libraries and their build (`build.mjs`, `obj_store.mjs`, `provision.sh`) | deleted; `cargo` builds the renderer and the host |
 | What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
-| The corpora's runners (`wpt`, `test262`, `test262_browser`), `chrome_roll`, the generators of tables the Rust reads (`pslgen`, `idnagen`) and `idlgen` | moved to `tools/`, and pointed at the new engine |
+| `wpt`, `idlgen`, `ghtest`, `getbuild` and the generators of C tables | deleted; WPT's runner is written anew over the messages of section 12. `test262` runs on the renderer already (`js/examples/test262.rs`, daily) |
 | `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
 | The fixture documents (`host/fixture/`) and `engine/tests/` | deleted |
 
@@ -399,7 +399,12 @@ of style is derived. An answer found by its content, whether a sheet, a list of 
 compared whole on a hit. Its digest only says where to look.
 
 - **Rules.** The sheets in use, with the conditions of theirs that hold for the document, make one index: each selector lies
-  under what its subject must have, an id, a class, an attribute, a tag, or nothing.
+  under what its subject must have, an id, a class, an attribute, a state few elements are in, a tag, or nothing. It says too
+  what the subject's ancestors must have, which a filter for each element refuses at once.
+- **Chains.** An element and its ancestors, each by its name, its id, its class list and those of its attributes that selectors
+  ask of ancestors, are a chain. What a selector finds out by these alone holds for every element of the chain, so a chain has
+  one row: the rules that match all of them, and the selectors that ask something else, a place among siblings or a state, which
+  are asked of each.
 - **A style** is found by its parent's style, the blocks of declarations that matched, in order, and what computing it asked
   outside of the two: the viewport, a font's metrics, a container's size, each with its answer. So elements that match alike
   share one.
@@ -459,8 +464,9 @@ The list holds every name whose answer could change what was read, alone or toge
 fork. One left out lets the solver claim that no text changes the read, so what is unsure is listed. How the list is asked, all
 at once or name by name, is the solver's.
 
-A map's memory counts against the heap's ceiling. A world's maps go with its last root, and when memory is short they go before
-anything else does, those that were not asked for longest first.
+A map's memory counts against the heap's ceiling, and maps go before anything else does when memory is short, those that were
+not asked for longest first. The map as of the last style change event goes last: only with its world, when that is parked,
+which writes down what no one could make again. A world's maps go with its last root.
 
 | Question | Passes when |
 |---|---|

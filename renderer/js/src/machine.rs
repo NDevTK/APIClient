@@ -176,6 +176,10 @@ machines! {
     In = convert::is_in, 0;
     /// ECMAScript §13.10.2 InstanceofOperator ( V, target ).
     InstanceOf = convert::instance_of, 2;
+    /// ECMAScript §7.4.5 GetIteratorFlattenable ( obj, primitiveHandling ).
+    Flattenable = builtins::helper::flattenable, 2;
+    /// ECMAScript §7.4.15 IteratorCloseAll ( iters, completion ).
+    CloseAll = builtins::helper::close_all, 2;
     /// ECMAScript §7.3.20 OrdinaryHasInstance ( C, O ).
     HasInstance = convert::has_instance, 2;
     /// ECMAScript §7.3.12 HasProperty ( O, P ), the key as it is kept.
@@ -248,6 +252,8 @@ machines! {
     /// `reads::slice` of the text in the first cell, between the places in the next two, negative ones being 0 where the
     /// fourth is true.
     Slice = reads::slice, 0;
+    /// `reads::substr` of the text in the first cell between the places in the next two.
+    Substr = reads::substr, 0;
     /// `reads::unit` of the text in the first cell at the place in the second.
     UnitOf = reads::unit, 0;
     /// `reads::split` of the text in the first cell at the unit in the second.
@@ -261,6 +267,8 @@ machines! {
     ReadJson = builtins::json::read, 1;
     /// ECMAScript §25.5.1.1 InternalizeJSONProperty ( holder, name, reviver ).
     Revive = builtins::json::revive, 4;
+    /// ECMAScript §23.2.4.1 TypedArraySpeciesCreate ( exemplar, argumentList ).
+    TypedSpecies = builtins::typed_array::species, 1;
     /// Finds a pattern of the store in a text.
     Find = builtins::regexp::find, 1;
     /// ECMAScript §22.2.7.2 RegExpBuiltinExec ( R, S ), without the array.
@@ -309,6 +317,12 @@ impl Machine {
     }
 
     #[inline]
+    /// The built-in function that it is, if it is one.
+    pub fn native_of(self, store: &Store) -> Option<&builtins::Native> {
+        let number = self.0.checked_sub(NATIVE).filter(|number| *number >= 0);
+        number.map(|number| store.tables.native(number as u32))
+    }
+
     pub fn number(self) -> i32 {
         self.0
     }
@@ -543,6 +557,16 @@ impl Step<'_, '_> {
         then: i32,
     ) -> Next {
         let arguments = Args::of_slice(self.mem, given);
+        self.construct_with(constructor, arguments, into, then)
+    }
+
+    pub fn construct_with(
+        &mut self,
+        constructor: Value,
+        arguments: Args,
+        into: usize,
+        then: i32,
+    ) -> Next {
         self.expect(into, then);
         Next::Invoke(Invoke {
             callee: constructor,
@@ -668,6 +692,26 @@ impl Step<'_, '_> {
         }
         let text = format!("{} is not a function", self.show(v));
         Err(self.type_error(&text))
+    }
+
+    /// The TypeError of a value that a built-in would call and cannot, with what kind of value it is.
+    pub fn uncallable(&mut self, v: Value) -> Next {
+        let kind = operate::type_of(self.mem, v);
+        let (kind, shown) = (self.show(kind), self.show(v));
+        let text = match operate::kind(v) {
+            Kind::Text(_) => format!("string \"{shown}\" is not a function"),
+            Kind::Null | Kind::Boolean(_) | Kind::Number(_) => {
+                format!("{kind} {shown} is not a function")
+            }
+            _ => format!("{kind} is not a function"),
+        };
+        self.type_error(&text)
+    }
+
+    /// Two texts as one.
+    pub fn join(&mut self, left: Value, right: Value) -> Early<Value> {
+        let joined = text::join(self.interpreter.store, self.mem, left, right);
+        joined.map_err(|fault| self.fault(fault))
     }
 
     /// ECMAScript §7.1.18 ToObject ( argument ).
