@@ -450,9 +450,9 @@ void css_cascade_element_reach_written_at(const lxb_dom_node_t *n, const Element
                                           const char *file, int line)
 {
     cp_state_write_check(n, file, line);
-    flow_running_cascade_reach_written(reached, reach == CSS_REACH_LAYOUT);
+    flow_running_cascade_reach_written(reached, reach);
     if (reach == CSS_REACH_LAYOUT) visual_update_document_ink_changed(n->owner_document);
-    for (size_t i = 0; reach == CSS_REACH_INK && i < reached->cap; i++)
+    for (size_t i = 0; (reach == CSS_REACH_INK || reach == CSS_REACH_PLANE) && i < reached->cap; i++)
         if (reached->v[i] != NULL) visual_update_element_ink_changed(reached->v[i]);
 }
 
@@ -462,7 +462,7 @@ void css_cascade_effect_written(lxb_dom_element_t *el, CssPropertyReach reach)
 
     DCHECK(!css_cascade_record_is_held() || !css_cascade_pass_animations_apply(),
            "an animated value was written while a layout job held the styles it is part of");
-    flow_running_effect_written(pe != NULL ? pe->originating : el, reach == CSS_REACH_LAYOUT);
+    flow_running_effect_written(pe != NULL ? pe->originating : el, reach);
 }
 
 void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach)
@@ -471,7 +471,7 @@ void css_cascade_effect_shown(lxb_dom_element_t *el, CssPropertyReach reach)
 
     if (pe != NULL) el = pe->originating;
     if (reach == CSS_REACH_LAYOUT) visual_update_element_box_changed(el);
-    else if (reach == CSS_REACH_INK) visual_update_element_ink_changed(el);
+    else if (reach != CSS_REACH_NOTHING) visual_update_element_ink_changed(el);
 }
 
 struct CssAuthorSheets *css_cascade_pass_author(lxb_dom_node_t *root)
