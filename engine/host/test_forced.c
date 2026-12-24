@@ -4187,6 +4187,7 @@ TF_DOCS[] = {
     { "metarefresh", HTML_METAREFRESH },
     { "refreshstated", HTML_REFRESHSTATED },
     { "refreshended", HTML_REFRESHENDED },
+    { "refreshstopped", HTML_REFRESHSTOPPED },
     { "refreshagain", HTML_REFRESHAGAIN },
     { "metaredirect", HTML_METAREDIRECT, .fragment = "/api/mt/to" },
     { "urlbase", HTML_URLBASE },

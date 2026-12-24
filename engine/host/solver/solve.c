@@ -569,6 +569,18 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
     e->ngate++;
 }
 
+/* Whether a gate of search `e` sets the component `ask` tests. A source has one value in one world, and the gate's is kept: a
+   pin the path made, or the address that brought the request to the attacker's server, whose own fire passed the tests before
+   that request. The probe then asks nothing there.
+   Named residual. Not covered: a test of that component made after the request, which the gate's value may fail. Next diff
+   builds: the request's address composed under those tests too. Absence shows as: a parked search on a reply of the attacker's
+   whose page also compares the address with a text of its own. */
+static int ask_is_gated(const Cand *e, const InputAsk *ask) {
+    for (int i = 0; i < e->ngate; i++)
+        if (concolic_same_gate(e->gate_src[i], ask->src)) return 1;
+    return 0;
+}
+
 /* One component's tests (concolic_path_asks), of search `ud`. */
 static void ask_take(void *ud, InputAsk *ask) {
     Cand *e = ud;
@@ -599,7 +611,7 @@ static void asks_settle(Cand *e) {
     for (int i = 0; i < f->cand_gn; i++) owed += input_is_probe(f->cand_gval[i]);
     e->asks_settled = 1;
     for (int i = 0; i < e->asks->n; i++) {
-        char *read = input_ask_solve(e->asks, &e->asks->ask[i]);
+        char *read = ask_is_gated(e, &e->asks->ask[i]) ? NULL : input_ask_solve(e->asks, &e->asks->ask[i]);
 
         if (read) { gate_learn(e, e->asks->ask[i].src, read, 1); e->asks_gated = 1; }
         owed -= read != NULL;
@@ -4965,8 +4977,10 @@ static void cand_delivery_fix(Flow *f, const Cand *e)
     for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
     /* A probe reads the tested components as input_map.h's probe: gates of its record, told by their bytes (cand_install). */
     for (int i = 0; e->asks && !e->asks_settled && cand_kind_of(e, f->cand_payload) == CAND_PROBE && i < e->asks->n; i++) {
-        char *read = input_probe_read(e->asks->ask[i].lead);
+        char *read;
 
+        if (ask_is_gated(e, &e->asks->ask[i])) continue;
+        read = input_probe_read(e->asks->ask[i].lead);
         flow_gate_add(f, e->asks->ask[i].src, read);
         free(read);
     }
