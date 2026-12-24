@@ -219,21 +219,15 @@ fn read<U: Unit>(
     Ok(done.then(|| parser.take_tree()))
 }
 
-/// Makes all code of a script without a rest, for a caller that cannot make a function's at its call yet. Returns the
-/// number of its top level.
+/// Makes the code of a script's top level without a rest and returns its number.
 pub fn compile(store: &Store, source: &str) -> Result<u32, SyntaxError> {
-    let finish = |mut compiler: Compiler| loop {
+    let mut compiler = Compiler::text(Arc::new(Text::from(source)), Entry::Script);
+    loop {
         match compiler.step(store, &mut Work::new(u32::MAX)) {
             Step::More => {}
             Step::Done(code) => return Ok(code),
             Step::Wrong(error) => return Err(error),
             Step::Gap(gap) => return Err(SyntaxError::new(gap.at as usize, gap.what)),
         }
-    };
-    let first = finish(Compiler::text(Arc::new(Text::from(source)), Entry::Script))?;
-    let count = store.source_of(first).0.tree.functions.len();
-    for code in first + 1..first + u32::try_from(count).expect("2^32 functions") {
-        finish(Compiler::function(store, code))?;
     }
-    Ok(first)
 }

@@ -27,6 +27,10 @@ fn step(interpreter: &mut Interpreter<'_>, world: &mut World) -> bool {
     let path = world.anchor();
     match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
         Rest::Quantum | Rest::Full => false,
+        Rest::Missing(code) => {
+            renderer_js::make(interpreter.store, code, 1);
+            false
+        }
         Rest::Done(_) => true,
         rest => panic!("the script ended in {rest:?}"),
     }
@@ -171,6 +175,7 @@ fn explore(source: &str, quantum: u32) -> Vec<Vec<String>> {
         let mut work = Work::new(quantum);
         match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
             Rest::Quantum | Rest::Full => world.collect_all(),
+            Rest::Missing(code) => renderer_js::make(&store, code, 100),
             Rest::Fork { likely, .. } => {
                 let mut other = world.fork();
                 let first = likely.unwrap_or(true);
@@ -312,6 +317,7 @@ fn a_loop_that_forks_each_turn_holds_only_what_lives() {
             let mut work = Work::new(100);
             match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
                 Rest::Quantum => {}
+                Rest::Missing(code) => renderer_js::make(&store, code, 100),
                 Rest::Full => world.collect(),
                 Rest::Fork { likely, .. } => {
                     assert_eq!(likely, Some(true));

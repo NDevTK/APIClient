@@ -335,6 +335,12 @@ pub struct Code {
 }
 
 impl Code {
+    /// The number behind that of its last property site.
+    #[inline]
+    pub fn last_site(&self) -> usize {
+        self.first_site as usize + self.sites.len()
+    }
+
     /// Where the instruction `op` stands in the source.
     pub fn place(&self, op: u32) -> u32 {
         debug_assert!((op as usize) < self.ops.len(), "an instruction of the code");

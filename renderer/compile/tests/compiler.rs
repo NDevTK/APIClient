@@ -66,6 +66,7 @@ fn a_rest_after_every_unit_of_work_changes_no_code() {
     assert_eq!(first, rested);
     assert!(steps > 500, "{steps} steps");
     for code in first..first + 4 {
+        finish(&one, Compiler::function(&one, code), u32::MAX);
         finish(&other, Compiler::function(&other, code), 1);
         assert_eq!(says(one.code(code)), says(other.code(code)));
     }

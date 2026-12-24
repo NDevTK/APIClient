@@ -26,12 +26,12 @@ fn run(source: &str, worlds: usize, quantum: u32, total: u64) -> (f64, u64) {
     world.set_anchor(path);
     interpreter.enter(&mut world.mem, &mut world.stack, path, code);
     // Every world makes what the script makes at its start before the first switch.
-    interpreter.run(
-        &mut world.mem,
-        &mut world.stack,
-        path,
-        &mut Work::new(400_000),
-    );
+    let mut work = Work::new(400_000);
+    while let Rest::Missing(code) =
+        interpreter.run(&mut world.mem, &mut world.stack, path, &mut work)
+    {
+        renderer_js::make(&store, code, quantum);
+    }
     let mut others: VecDeque<_> = (1..worlds).map(|_| world.fork()).collect();
     let (mut done, mut turns) = (0, 0);
     let before = processor();
@@ -39,6 +39,7 @@ fn run(source: &str, worlds: usize, quantum: u32, total: u64) -> (f64, u64) {
         let mut work = Work::new(quantum);
         match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
             Rest::Quantum => {}
+            Rest::Missing(code) => renderer_js::make(&store, code, quantum),
             Rest::Full => world.collect(),
             end => panic!("the script ended before {total} instructions: {end:?}"),
         }
