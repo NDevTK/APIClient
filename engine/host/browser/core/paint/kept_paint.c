@@ -4,6 +4,7 @@
 
 #include "check.h"
 #include "core/css/css_computed_value.h"
+#include "core/css/css_transform_matrix.h"
 #include "core/dom/element_view.h"
 #include "core/paint/kept_paint.h"
 
@@ -51,6 +52,16 @@ bool kept_paint_order_stands(const KeptPaint *k, uint64_t writes)
             grouped++;
         }
     return groups == grouped;
+}
+
+bool kept_paint_written_on_plane(const KeptPaint *k)
+{
+    for (size_t i = 0; i < k->written.cap; i++) {
+        if (k->written.v[i] == NULL) continue;
+        for (lxb_dom_element_t *el = css_parent_element(k->written.v[i]); el != NULL; el = css_parent_element(el))
+            if (css_transform_paints_apart(el) && !element_table_has(&k->written, el)) return true;
+    }
+    return false;
 }
 
 void kept_paint_index(KeptPaint *k)

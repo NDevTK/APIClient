@@ -193,9 +193,10 @@ DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx)
 
     if (whole != NULL && whole->walked && whole->serial == kept->serial && viewport_canvas_region(ctx, region) &&
         display_px(region[2]).px == whole->rect[2].px && display_px(region[3]).px == whole->rect[3].px &&
-        viewport_device_pixel_ratio(ctx) == whole->dpr && kept_paint_order_stands(kept, flow_running_ink_writes()) &&
+        viewport_device_pixel_ratio(ctx) == whole->dpr && kept->bars == flow_running_bar_moves() &&
+        kept_paint_order_stands(kept, flow_running_ink_writes()) &&
         (scroll = document_paint_scroll_ask(whole, ctx, &n)) != NULL &&
-        display_list_lays_beside(&whole->dl, (const double (*)[2])scroll)) {
+        (!kept_paint_written_on_plane(kept) || display_list_lays_beside(&whole->dl, (const double (*)[2])scroll))) {
         f = dp_frame_new(ctx);
         f->region = f->walked = true;
         memcpy(f->rect, whole->rect, sizeof f->rect);
@@ -215,6 +216,20 @@ DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx)
     free(scroll);
     JS_FreeValue(ctx, object);
     return f;
+}
+
+bool document_paint_patch_stands(const DocumentPaintFrame *f, const KeptPaint *kept)
+{
+    const DocumentPaintFrame *whole = painted_frame_of(f->whole);
+
+    if (!f->complete) return true;
+    DCHECK(f->scroll_n == f->dl.scroller_n + 1 && whole->scroll_n == whole->dl.scroller_n + 1,
+           "a finished frame does not hold how far each box it names scrolls");
+    if (kept->bars != flow_running_bar_moves() || f->scroll_end[0] != whole->scroll_end[0]) return false;
+    for (uint32_t i = 0; i < f->dl.scroller_n; i++)
+        for (uint32_t j = 0; j < whole->dl.scroller_n; j++)
+            if (node_of(f->scroller[i]) == node_of(whole->scroller[j]) && f->scroll_end[i + 1] != whole->scroll_end[j + 1]) return false;
+    return true;
 }
 
 DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc)

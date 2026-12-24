@@ -235,8 +235,6 @@ pub struct Content {
     pub headers: Vec<(Vec<u8>, Vec<u8>, Bytes)>,
     pub body: Option<Vec<u8>>,
     pub body_class: Body,
-    /// Fetch §2.2.5's integrity metadata, empty for none.
-    pub integrity: String,
 }
 
 impl Content {
@@ -244,19 +242,14 @@ impl Content {
         headers: Vec::new(),
         body: None,
         body_class: Body::None,
-        integrity: String::new(),
     };
 
     /// `qjs_request`'s JSON for `line`, checked against the line's digest words.
     pub fn parse(json: &str, line: &PendingLine) -> Result<Content, String> {
         let v: serde_json::Value = serde_json::from_str(json)
             .map_err(|e| format!("a request's content is not JSON: {e}"))?;
-        let mut c = Content::of_record(&v)?;
-        let Some(integrity) = v.get("integrity").and_then(|i| i.as_str()) else {
-            return Err("a request's content states no integrity metadata".to_owned());
-        };
-        integrity.clone_into(&mut c.integrity);
-        if (c.headers.is_empty() && c.integrity.is_empty()) != (line.headers_key == "-") {
+        let c = Content::of_record(&v)?;
+        if c.headers.is_empty() != (line.headers_key == "-") {
             return Err("a request's content contradicts its header list digest".to_owned());
         }
         if c.body.is_none() != (line.body_key == "-") {
@@ -321,7 +314,6 @@ impl Content {
             headers,
             body,
             body_class,
-            integrity: String::new(),
         })
     }
 }
@@ -405,7 +397,7 @@ mod tests {
         let mut p = PendingLine::parse(LINE).unwrap();
         p.headers_key = "a".repeat(64);
         let c = Content::parse(
-            r#"{"headers":[["X-A","1","concrete"]],"body":null,"bodyClass":"none","integrity":""}"#,
+            r#"{"headers":[["X-A","1","concrete"]],"body":null,"bodyClass":"none"}"#,
             &p,
         )
         .unwrap();
@@ -413,13 +405,7 @@ mod tests {
             c.headers,
             [(b"X-A".to_vec(), b"1".to_vec(), Bytes::Concrete)]
         );
-        assert!(
-            Content::parse(
-                r#"{"headers":[],"body":null,"bodyClass":"none","integrity":""}"#,
-                &p
-            )
-            .is_err()
-        );
+        assert!(Content::parse(r#"{"headers":[],"body":null,"bodyClass":"none"}"#, &p).is_err());
         assert!(forbidden_request_header(b"Sec-Fetch-Site", b"x"));
         assert!(forbidden_request_header(
             b"X-HTTP-Method-Override",

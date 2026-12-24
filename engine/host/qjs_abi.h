@@ -153,8 +153,9 @@ QJS_EXPORT const char *qjs_pending(void);
    that send's record or refuses it, and never sends it. */
 QJS_EXPORT const char *qjs_pending_awaits(void);
 /* The header list and body of one line of qjs_pending, named by the line's identity fields: the JSON text
-   `{"headers":[[name,value,class],…],"body":<RFC 4648 §4 base64>|null,"bodyClass":<word>,"integrity":<text>}`, or `null` for an
-   identity with no outstanding park. Valid until the next call. */
+   `{"headers":[[name,value,class],…],"body":<RFC 4648 §4 base64>|null,"bodyClass":<word>}`, or `null` for an
+   identity
+   with no outstanding park. Valid until the next call. */
 QJS_EXPORT const char *qjs_request(const char *method, const char *mode, const char *referrer_policy,
                                    const char *referrer, const char *headers, const char *body,
                                    const char *occurrence, const char *url);

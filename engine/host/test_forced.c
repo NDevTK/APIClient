@@ -2491,6 +2491,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scrollahead.h"
 #include "fixture/childunseen.h"
 #include "fixture/framepatch.h"
+#include "fixture/planepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
@@ -2656,6 +2657,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputreverse.h"
 #include "fixture/urlsinks.h"
 #include "fixture/selfnavigate.h"
+#include "fixture/metarefresh.h"
+#include "fixture/handlerhole.h"
+#include "fixture/attrtext.h"
+#include "fixture/callspell.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
 #include "fixture/listraised.h"
@@ -3491,6 +3496,7 @@ TF_DOCS[] = {
     { "childunseen", HTML_CHILDUNSEEN },
     { "childkept", HTML_CHILDKEPT },
     { "framepatch", HTML_FRAMEPATCH },
+    { "planepatch", HTML_PLANEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },
@@ -4186,6 +4192,17 @@ TF_DOCS[] = {
     { "inputmaps", HTML_INPUTMAPS },
     { "inputreverse", HTML_INPUTREVERSE },
     { "selfnavigate", HTML_SELFNAVIGATE },
+    { "pathrequest", HTML_PATHREQUEST },
+    { "handlerhole", HTML_HANDLERHOLE },
+    { "attrtext", HTML_ATTRTEXT },
+    { "callspell", HTML_CALLSPELL },
+    { "callleave", HTML_CALLLEAVE },
+    { "metarefresh", HTML_METAREFRESH },
+    { "refreshstated", HTML_REFRESHSTATED },
+    { "refreshended", HTML_REFRESHENDED },
+    { "refreshstopped", HTML_REFRESHSTOPPED },
+    { "refreshagain", HTML_REFRESHAGAIN },
+    { "metaredirect", HTML_METAREDIRECT, .fragment = "/api/mt/to" },
     { "urlbase", HTML_URLBASE },
     { "urlframe", HTML_URLFRAME },
     { "urlsvga", HTML_URLSVGA },
@@ -8894,6 +8911,22 @@ static int hostreq_answer_all(JSContext *ctx)
                             header_list_append(&framing, FRAMING_FIELDS[fi].field, FRAMING_FIELDS[fi].value);
                     CHECK(framing.n > 0, "a framing document was asked for by a name no row states");
                 }
+                /* `/refresh/<name>` answers its row's Refresh field and body (fixture/metarefresh.h). */
+                static const char REFRESH[] = "https://x.test/refresh/";
+                const char *refresh_doc = NULL;
+
+                if ((size_t)(end - asked) > sizeof REFRESH - 1 && !memcmp(asked, REFRESH, sizeof REFRESH - 1)) {
+                    const char *name = asked + sizeof REFRESH - 1;
+                    const char *query = memchr(name, '?', (size_t)(end - name));
+                    size_t name_n = (size_t)((query ? query : end) - name);
+
+                    for (size_t ri = 0; ri < COUNTOF(REFRESH_ROWS); ri++)
+                        if (strlen(REFRESH_ROWS[ri].name) == name_n && !memcmp(name, REFRESH_ROWS[ri].name, name_n)) {
+                            refresh_doc = REFRESH_ROWS[ri].body;
+                            if (REFRESH_ROWS[ri].header) header_list_append(&framing, "refresh", REFRESH_ROWS[ri].header);
+                        }
+                    CHECK(refresh_doc != NULL, "a refreshing document was asked for by a name no row states");
+                }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
                 bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false, chain = false;
                 size_t ask_len = (size_t)(end - asked), ak;
@@ -8924,13 +8957,13 @@ static int hostreq_answer_all(JSContext *ctx)
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
                                      : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B : chain_tab ? CHAINREAD_TAB : chain ? CHAINREAD
-                                     : framing_doc ? FRAMING_BODY : DOC;
+                                     : framing_doc ? FRAMING_BODY : refresh_doc ? refresh_doc : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
                                 : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1 : chain_tab ? sizeof CHAINREAD_TAB - 1 : chain ? sizeof CHAINREAD - 1
-                                : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
+                                : framing_doc ? sizeof FRAMING_BODY - 1 : refresh_doc ? strlen(refresh_doc) : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
 
                     CHECK(url != NULL, "the fixture could not copy a document load's address");

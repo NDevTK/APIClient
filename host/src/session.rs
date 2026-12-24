@@ -415,7 +415,6 @@ fn navigation_request(
         actor: Actor::Page,
         unsafe_request: false,
         use_cors_preflight: false,
-        integrity: String::new(),
         cache_mode: CacheMode::Default,
         not_before,
         client: Some(client.record.clone()),
@@ -2866,6 +2865,10 @@ impl Session {
             mouse: Mouse::default(),
         });
         self.environment.push_str(&display.environment);
+        if let Some(fonts) = &self.limits.fonts {
+            self.environment
+                .push_str(&environment::font_table(fonts.name()));
+        }
     }
 
     /// A re-execution of a recorded run: every instance runs under `environment`, the `api call value` lines of
@@ -6023,6 +6026,13 @@ impl Session {
     /// person's world runs its page once and resumes nothing.
     fn residue(&self, key: &str, solving: bool) -> Option<Residue> {
         let r = self.parks.as_ref().filter(|_| solving)?.residue(key)?;
+        if environment::fonts_of(&r.environment) != environment::fonts_of(&self.environment) {
+            // Named residual. Not covered: a park made on another font table, whose text may have been laid out in fonts the
+            // machine no longer has, so its document is explored anew. Next diff builds: the table's answers and the files they
+            // named kept with the park. Absence shows as: this record after the person installs a font.
+            eprintln!("[host] @RESIDUEFONTS {}", serde_json::json!({"key": key}));
+            return None;
+        }
         eprintln!(
             "[host] @RESIDUE {}",
             serde_json::json!({"key": key, "bytes": r.recipes.len(), "writer": r.writer,

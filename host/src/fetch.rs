@@ -42,7 +42,6 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::egress_url::widenable;
 use apiclient_zone::observed;
-use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
 use crate::grant_store::GrantStore;
@@ -105,8 +104,6 @@ pub struct FetchRequest {
     pub unsafe_request: bool,
     /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
     pub use_cors_preflight: bool,
-    /// Fetch §2.2.5's integrity metadata, empty for none.
-    pub integrity: String,
     /// Fetch §2.2.5's cache mode: "default" but for the person's reload (chrome_request.rs's CacheMode).
     pub cache_mode: CacheMode,
     /// When real time reaches the moment its asking world's clock stood at (session.rs's Instance::asked_at): it
@@ -2423,16 +2420,6 @@ impl ZoneFetch {
                 how,
                 grants,
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
-            });
-        }
-        // Fetch §4.1 Main fetch's last steps. An opaque response's body is null, and Chrome takes the null body of a 204 or of a
-        // HEAD for an empty one.
-        let integrity = Integrity::parse(&f.r.integrity);
-        if integrity.asks() && (f.tainting == Tainting::Opaque || !integrity.matches(&reply.body)) {
-            return Next::Done(Outcome::NetworkError {
-                how,
-                grants,
-                why: format!("{current} is not what the request's integrity metadata names"),
             });
         }
         let computed_type = computed_type(&headers, &reply.body);

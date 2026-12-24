@@ -1258,7 +1258,7 @@ void cow_capture_hook(JSContext *ctx, JSValueConst obj, JSAtom atom) {
     cow_note_engine_write(obj);
     /* The engine's cow_capture routes a typed array's index to the buffer's byte entry before this hook, so a
        slot entry here would name storage that entry owns. */
-    DCHECK(!(JS_GetTypedArrayType(obj) >= 0 && JS_AtomIsIndexName(atom)),
+    DCHECK(JS_IsConcolic(obj) || !(JS_GetTypedArrayType(obj) >= 0 && JS_AtomIsIndexName(atom)),
            "a COW delta is capturing a typed-array element as a property SLOT: its storage is the buffer's "
            "BYTES, which no JSValue round-trips (a NaN payload normalises), so route this capture through "
            "cow_capture_bytes");

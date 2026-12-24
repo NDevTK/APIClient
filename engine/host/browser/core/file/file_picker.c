@@ -315,7 +315,7 @@ static int picker_check_accept_entry(JSContext *ctx, PickerAsk *ask, JSValueCons
 suffixes:
     /* §3.2.23 gave the value ONE of the union's two arms, so "is a string" is the arm and not a guess: the
        sequence arm produced an Array and the string arm a String, and nothing else can be here. */
-    if (!JS_IsArray(suffixes))                                        /* step 2.1.4 */
+    if (JS_IsConcolic(suffixes) || !JS_IsArray(suffixes))                                        /* step 2.1.4 */
         return picker_validate_suffix(ctx, ask, suffixes);
     {                                                                 /* step 2.1.5 */
         uint32_t n = 0, i;
@@ -542,7 +542,7 @@ static int picker_filter_matches(JSContext *ctx, PickerSel *sel, JSValueConst ac
         if (!hit && !r) {
             /* steps 2.2.2.3 and 2.2.2.4 — a lone string is treated as a one-element list, so the two arms
                share the tail rather than spelling `ends with` twice. */
-            bool one = !JS_IsArray(suffixes);
+            bool one = JS_IsConcolic(suffixes) || !JS_IsArray(suffixes);
             uint32_t sn = one ? 1 : picker_list_len(ctx, suffixes), k;
 
             for (k = 0; k < sn && !hit && !r; k++) {

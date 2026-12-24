@@ -20,11 +20,15 @@
  */
 #ifndef ENGINE_HOST_BROWSER_CORE_HTML_EVENT_HANDLER_ATTRIBUTE_H
 #define ENGINE_HOST_BROWSER_CORE_HTML_EVENT_HANDLER_ATTRIBUTE_H
+#include <stdbool.h>
 #include <stddef.h>
 
 #include <lexbor/dom/dom.h>
 
 #include "quickjs.h"
+
+/* Whether an attribute named `name` in no namespace is an event handler content attribute on `el`. */
+bool event_handler_attribute_is(const lxb_dom_element_t *el, const char *name, size_t n);
 
 /* HTML §8.1.8.1's five ATTRIBUTE CHANGE STEPS, as one of DOM §4.9's — registered on core/dom/element.c's
  * element_attr_changed beside html_link_attr_changed and custom_elements_attribute_changed, and there rather

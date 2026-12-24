@@ -39,8 +39,6 @@ const STOPS = [
 ];
 // Text a page shows in one of the two only, and why that is no fault: [page, a part of the text, why].
 const TEXT = [];
-// Heights that differ for a known reason; the row fails until it is gone.
-const HEIGHTS = { mdn: 'the content of a multi-column container is laid out in one column (css-multicol-2 §3)' };
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -128,7 +126,7 @@ function compare(name, ours, theirs) {
   row(!more.length && !less.length, `${name}: shows the text Chrome shows`,
       `${theirs.text.length} pieces; only ours ${some(more)}; only Chrome's ${some(less)}`);
   row(Math.abs(ours.height - theirs.height) <= theirs.height / 100, `${name}: is as tall as in Chrome, to a hundredth`,
-      `${theirs.height} px at ${theirs.width}, ours ${ours.height} at ${ours.width}${HEIGHTS[name] ? `; known: ${HEIGHTS[name]}` : ''}`);
+      `${theirs.height} px at ${theirs.width}, ours ${ours.height} at ${ours.width}`);
 }
 
 /** The person's page tells what it shows, again and again: the last word before the end counts. */
@@ -166,9 +164,7 @@ async function serve(dir) {
   const first = kept && Object.keys(kept)[0], origin = kept && new URL(first).origin;
   // Another origin's address becomes one of this server's, the longest first, since one can begin another.
   const elsewhere = kept ? Object.keys(kept).filter((u) => !u.startsWith(origin)).sort((x, y) => y.length - x.length) : [];
-  // A copy's bytes are not the ones its `integrity` is of.
   const here = (s) => {
-    s = s.replace(/(<(?:link|script)\b[^>]*?)\sintegrity=("[^"]*"|'[^']*')/g, '$1');
     for (const u of elsewhere)
       for (const said of [u, u.replace(/&/g, '&amp;'), u.replace(/^https:/, '')]) s = s.split(said).join(`/__at/${kept[u].file}`);
     return kept ? s.split(origin).join('') : s;

@@ -52,7 +52,7 @@ fn kept(role: Role, code: bool) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
         Role::Engine | Role::Chrome if code => &[CHANNEL_FD, code_file::CODE_FD],
-        Role::Engine | Role::Chrome => &[CHANNEL_FD],
+        Role::Engine | Role::Chrome | Role::Fonts => &[CHANNEL_FD],
     }
 }
 
@@ -87,8 +87,8 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }
     if let Some(c) = spec.code {
         assert!(
-            spec.role != Role::Network,
-            "the network role maps no code of its spawner's"
+            matches!(spec.role, Role::Engine | Role::Chrome),
+            "only an engine maps code of its spawner's"
         );
         fds.push((c.0.fd(), code_file::CODE_FD));
     }
@@ -102,9 +102,20 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     }))
 }
 
-/// `spawn` under a soft RLIMIT_DATA of `bytes`, which the program inherits from this process, given it for the
-/// spawn alone.
-pub(crate) fn spawn_within(spec: crate::Spec<'_>, bytes: u64) -> Result<Process, crate::Refused> {
+/// This process's soft RLIMIT_DATA.
+fn data_limit() -> libc::rlimit {
+    let mut own = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: an integer resource and a writable rlimit.
+    let rc = unsafe { libc::getrlimit(libc::RLIMIT_DATA, &mut own) };
+    assert!(rc == 0, "RLIMIT_DATA is unreadable");
+    own
+}
+
+/// What `start` starts, under a soft RLIMIT_DATA of `bytes`, which it inherits from this process, given it for that alone.
+fn within<T>(bytes: u64, start: impl FnOnce() -> T) -> T {
     let set = |r: &libc::rlimit| {
         // SAFETY: an integer resource and a live rlimit.
         let rc = unsafe { libc::setrlimit(libc::RLIMIT_DATA, r) };
@@ -115,13 +126,7 @@ pub(crate) fn spawn_within(spec: crate::Spec<'_>, bytes: u64) -> Result<Process,
             std::io::Error::last_os_error()
         );
     };
-    let mut own = libc::rlimit {
-        rlim_cur: 0,
-        rlim_max: 0,
-    };
-    // SAFETY: an integer resource and a writable rlimit.
-    let rc = unsafe { libc::getrlimit(libc::RLIMIT_DATA, &mut own) };
-    assert!(rc == 0, "RLIMIT_DATA is unreadable");
+    let own = data_limit();
     assert!(
         bytes <= own.rlim_cur,
         "a limit of {bytes} bytes tightens this process's own, {}",
@@ -131,20 +136,40 @@ pub(crate) fn spawn_within(spec: crate::Spec<'_>, bytes: u64) -> Result<Process,
         rlim_cur: bytes,
         rlim_max: own.rlim_max,
     });
-    let spawned = spawn(spec);
+    let started = start();
     set(&own);
-    spawned
+    started
 }
 
-/// A development vehicle's process, outside any sandbox, holding its channel where a sandboxed one does.
+/// `spawn` under a soft RLIMIT_DATA of `bytes`.
+pub(crate) fn spawn_within(spec: crate::Spec<'_>, bytes: u64) -> Result<Process, crate::Refused> {
+    within(bytes, || spawn(spec))
+}
+
+/// A development vehicle's process, outside any sandbox, holding its channel where a sandboxed one does. It may hold what a
+/// WASM instance's linear memory can (solver/ram_limit.h reads the limit), so it sells as the product does; a sanitizer's
+/// program maps a shadow that no limit leaves room for, and has none.
 pub(crate) fn spawn_unconfined(spec: crate::Spec<'_>) -> Process {
-    Process::spawn_unconfined(
-        spec.program,
-        spec.args,
-        spec.channel.0.as_raw_fd(),
-        CHANNEL_FD,
-        spec.priority,
-    )
+    const WASM_MEMORY: u64 = 4 << 30;
+    let name = spec.program.to_string_lossy();
+    let sanitized = ["address", "memory", "thread", "leak"]
+        .iter()
+        .any(|kind| name.contains(&format!("qjs-native-{kind}")));
+    let start = || {
+        Process::spawn_unconfined(
+            spec.program,
+            spec.args,
+            spec.channel.0.as_raw_fd(),
+            CHANNEL_FD,
+            spec.priority,
+        )
+    };
+    let own = data_limit().rlim_cur;
+    if sanitized {
+        start()
+    } else {
+        within(own.min(WASM_MEMORY), start)
+    }
 }
 
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (UnixStream, Option<File>) {

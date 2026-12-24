@@ -46,6 +46,10 @@ There is a package for Linux (x64), Windows (x64) and macOS (Apple silicon). Eac
 system it runs on. On a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to start and
 says what is missing.
 
+On Linux a page is drawn in the fonts of the machine, as Chrome draws it there. On Windows and macOS it is drawn in the ones the
+browser brings, DejaVu, Liberation and Noto Sans CJK, so text looks different from Chrome's until those systems' fonts are read too. Colour emoji are not drawn on any system yet: a black
+sign, a box or a gap stands in their place, as the font of the text has it.
+
 ### Linux
 
 1. Pick a run's result on the `ci-results` branch: `ci/<revision>/package-linux-x64.md` names the artifact and

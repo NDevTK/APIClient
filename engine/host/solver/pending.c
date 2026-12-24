@@ -1599,32 +1599,17 @@ static void pend_digest_word(const uint8_t digest[32], char word[PEND_DIGEST_WOR
     word[64] = 0;
 }
 
-JSValue pending_integrity(JSValueConst e)
-{
-    JSContext *ctx = pend_ctx();
-    JSValue md = pending_get(e, PEND_METADATA), v;
-
-    v = JS_IsArray(md) ? JS_GetPropertyUint32(ctx, md, 1) : JS_NewString(ctx, "");
-    DCHECK(JS_IsString(v), "a parked request's integrity metadata is no string (engine.c's request_metadata_hold)");
-    JS_FreeValue(ctx, md);
-    return v;
-}
-
 void pending_request_digests(JSValueConst e, char headers[PEND_DIGEST_WORD], char body[PEND_DIGEST_WORD])
 {
     JSContext *ctx = pend_ctx();
     JSValue hl = pending_get(e, PEND_HEADERS), bv = pending_get(e, PEND_BODY);
-    JSValue iv = pending_integrity(e);
     int n = pend_len(hl);
     uint8_t digest[32];
-    size_t in = 0;
-    const char *integrity = JS_ToCStringLen(ctx, &in, iv);
     SecureHash h;
 
-    CHECK(integrity != NULL, "engine: OOM reading a parked request's integrity metadata");
     strcpy(headers, "-");
     strcpy(body, "-");
-    if (n > 0 || in > 0) {
+    if (n > 0) {
         /* Fetch §2.2.2 "Headers": a name is a token and a value holds no newline, so `name:value\nclass\n` per
            header, in list order, spells one list only. The class is in the key, so lists that differ only in
            what a value's bytes are are two requests, each judged as itself. */
@@ -1657,11 +1642,6 @@ void pending_request_digests(JSValueConst e, char headers[PEND_DIGEST_WORD], cha
             JS_FreeValue(ctx, cv);
             JS_FreeValue(ctx, pair);
         }
-        /* No name is empty, so a line that begins with a newline is no header's. */
-        if (in > 0) {
-            secure_hash_update(&h, (const uint8_t *)"\n", 1);
-            secure_hash_update(&h, (const uint8_t *)integrity, in);
-        }
         secure_hash_finish(&h, digest, sizeof digest);
         pend_digest_word(digest, headers);
     }
@@ -1677,8 +1657,6 @@ void pending_request_digests(JSValueConst e, char headers[PEND_DIGEST_WORD], cha
         secure_hash_finish(&h, digest, sizeof digest);
         pend_digest_word(digest, body);
     }
-    JS_FreeCString(ctx, integrity);
-    JS_FreeValue(ctx, iv);
     JS_FreeValue(ctx, bv);
     JS_FreeValue(ctx, hl);
 }

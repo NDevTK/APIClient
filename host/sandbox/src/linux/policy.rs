@@ -94,8 +94,22 @@ fn engine_filter() -> Filter {
     f
 }
 
+/// The font process: the engine's calls, and those that take a font file off its channel (recvmsg) and read it at places
+/// (pread64, which Rust's read_exact_at is). It opens no file: what a page's fonts are is decided from what it answers, so it
+/// reads what the zone handed it and nothing else.
+fn fonts_filter() -> Filter {
+    let mut f = engine_filter();
+    f.allow_if(
+        libc::SYS_recvmsg,
+        &[ArgMask::eq(0, super::CHANNEL_FD as u64)],
+    )
+    .allow(libc::SYS_pread64);
+    f
+}
+
 pub(super) fn filter(role: Role) -> Filter {
     match role {
+        Role::Fonts => fonts_filter(),
         Role::Network => network_filter(),
         // The chrome process is an engine instance over the chrome's own document, so it makes the engine's
         // calls and no other.
@@ -109,7 +123,7 @@ mod tests {
 
     /// How a forked child ends after making syscall `nr` (arguments zero) under `role`'s filter: the signal
     /// that killed it, or the errno its call answered (0 for success).
-    #[derive(Debug, PartialEq)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     enum Under {
         Killed(i32),
         Answered(i32),
@@ -248,6 +262,61 @@ mod tests {
             ),
         ] {
             let got = under_filter(Role::Network, nr, args);
+            if got != want {
+                wrong.push(format!("{name}: {got:?}, not {want:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
+    }
+
+    /// The font role takes files and reads them, and has no way to open one, to hand one on or to reach anything else.
+    #[test]
+    fn fonts_policy_opens_nothing() {
+        let path = c"/dev/zero".as_ptr() as libc::c_long;
+        let at = libc::c_long::from(libc::AT_FDCWD);
+        let killed = Under::Killed(libc::SIGSYS);
+        let refused = |e| Under::Answered(e);
+        let mut wrong = Vec::new();
+        for (name, nr, args, want) in [
+            (
+                "openat",
+                libc::SYS_openat,
+                [at, path, 0],
+                refused(libc::EPERM),
+            ),
+            (
+                "pread64",
+                libc::SYS_pread64,
+                [-1, 0, 0],
+                refused(libc::EBADF),
+            ),
+            (
+                "recvmsg on another descriptor",
+                libc::SYS_recvmsg,
+                [4, 0, 0],
+                killed,
+            ),
+            ("sendmsg", libc::SYS_sendmsg, [3, 0, 0], killed),
+            ("read", libc::SYS_read, [0, 0, 0], killed),
+            ("write", libc::SYS_write, [1, path, 0], killed),
+            ("newfstatat", libc::SYS_newfstatat, [at, path, 0], killed),
+            ("getdents64", libc::SYS_getdents64, [0, 0, 0], killed),
+            ("memfd_create", libc::SYS_memfd_create, [path, 0, 0], killed),
+            (
+                "socket",
+                libc::SYS_socket,
+                [libc::AF_INET.into(), libc::SOCK_STREAM.into(), 0],
+                killed,
+            ),
+            (
+                "clone",
+                libc::SYS_clone,
+                [libc::SIGCHLD.into(), 0, 0],
+                killed,
+            ),
+            ("ptrace", libc::SYS_ptrace, [0, 0, 0], killed),
+        ] {
+            let got = under_filter(Role::Fonts, nr, args);
             if got != want {
                 wrong.push(format!("{name}: {got:?}, not {want:?}"));
             }

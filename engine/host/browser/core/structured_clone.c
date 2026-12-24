@@ -423,7 +423,7 @@ enum { SY_SHAPE = 0, SY_SRC, SY_EXAMPLE, SY_ROOT, SY_IDENT, SY_N };
    non-transferable — the DataCloneError §2.7.8's IsSharedArrayBuffer test also gives it. */
 static bool ab_is(JSValueConst v)
 {
-    return JS_IsArrayBuffer(v);
+    return !JS_IsConcolic(v) && JS_IsArrayBuffer(v);
 }
 
 struct StructuredRecordSymbols {

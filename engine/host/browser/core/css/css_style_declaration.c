@@ -5309,26 +5309,31 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     return s;
 }
 
+/* What a change of the declaration of `name` on `el` reaches. */
+static CssomChangeEffect cssd_name_effect(const char *name, const lxb_dom_element_t *el)
+{
+    const CssPropertyReach reach = css_property_effect_reach(name, el);
+
+    return reach == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : reach == CSS_REACH_PLANE ? CSSOM_CHANGE_PLANE : CSSOM_CHANGE_INK;
+}
+
 /* What the declarations of rule `rule` of `view`, parsed as `p`, reach on `el`. */
 static CssomChangeEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule,
                                          const lxb_dom_element_t *el)
 {
     const CssomExactDeclarations *sd = view->decls != NULL ? view->decls[rule] : NULL;
-    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE, here;
     CssdBlock *k;
     unsigned j;
 
     if (sd != NULL) {
-        for (j = 0; j < sd->n; j++) {
-            if (sd->value[j] == NULL) continue;
-            if (css_property_effect_reach(sd->name[j], el) == CSS_REACH_LAYOUT) return CSSOM_CHANGE_LAYOUT;
-            effect = CSSOM_CHANGE_INK;
-        }
+        for (j = 0; j < sd->n && effect != CSSOM_CHANGE_LAYOUT; j++)
+            if (sd->value[j] != NULL && (here = cssd_name_effect(sd->name[j], el)) > effect) effect = here;
         return effect;
     }
     k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
     for (j = 0; j < k->d.n && effect != CSSOM_CHANGE_LAYOUT; j++)
-        effect = css_property_effect_reach(k->d.v[j].name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;
+        if ((here = cssd_name_effect(k->d.v[j].name, el)) > effect) effect = here;
     css_matched_block_unref(&k->shared);
     return effect;
 }
@@ -5576,7 +5581,7 @@ static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const 
                                                                   cssd_before_in_group(of[!side], (unsigned)k)))
                 continue;
             if (x->exact != NULL && (y == NULL || y->exact != NULL))
-                here = css_property_effect_reach(x->name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;
+                here = cssd_name_effect(x->name, el);
             if (here > effect) effect = here;
         }
     cssd_decls_free(&was);

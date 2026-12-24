@@ -95,7 +95,7 @@ if (reads('LAYOUT', tokenOf('invented-property'))) failures.push('the negative c
 for (let i = 1; i < rows.length; i++)
   if (rows[i - 1][1] >= rows[i][1]) failures.push(`the rows are not in byte order at \`${rows[i][1]}\``);
 for (const [, name, consumer, reach, reader] of rows) {
-  if (reach !== 'LAYOUT' && reads('LAID', tokenOf(name, reader), APART.get(name)))
+  if (reach !== 'LAYOUT' && reach !== 'PLANE' && reads('LAID', tokenOf(name, reader), APART.get(name)))
     failures.push(`\`${name}\` claims to reach no layout, and a layout source ${reader ? `calls ${reader}()` : 'names it'}`);
   if (UNREAD.has(consumer)) continue;
   if (!SOURCES[consumer]) failures.push(`\`${name}\` names ${consumer}, which this gate has no sources for`);

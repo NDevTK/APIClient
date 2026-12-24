@@ -1419,6 +1419,7 @@ bool media_query_length_px(JSContext *ctx, double n, const char *unit, size_t un
     u[unit_len] = '\0';
     mq_env(ctx, &e);
     *px = mq_unit_px(u, n, &e, &ok);
+    font_fallback_list_free(&e.faces);
     lexbor_free(u);
     return ok;
 }
@@ -1614,11 +1615,11 @@ bool media_query_matches(JSContext *ctx, const MediaQuerySet *set)
     int i;
 
     DCHECK(set != NULL, "a media query list was evaluated after it was freed");
-    mq_env(ctx, &e);
     if (set->n == 0) return true;                         /* the empty list matches everything */
-    for (i = 0; i < set->n; i++)
-        if (query_matches(&set->q[i], &e)) return true;
-    return false;
+    mq_env(ctx, &e);
+    for (i = 0; i < set->n && !query_matches(&set->q[i], &e); i++) { }
+    font_fallback_list_free(&e.faces);
+    return i < set->n;
 }
 
 /* ---- CSS Conditional 5 §5.4's `<container-query>` over §6.1's size features -------------------------------- */
@@ -1702,6 +1703,7 @@ int media_query_container_matches(JSContext *ctx, const MediaQuerySet *set, cons
     e.length = c->length;
     e.length_ctx = c->length_ctx;
     r = eval_cond(set->q[0].cond, &e);
+    font_fallback_list_free(&e.faces);
     return r == MQ_TRUE ? 1 : r == MQ_FALSE ? 0 : -1;
 }
 

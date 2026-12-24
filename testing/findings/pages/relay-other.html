@@ -1,0 +1,6 @@
+<!doctype html><body><iframe src="http://relay.test/relay-peer.html"></iframe><p id=out></p><script>
+addEventListener('message', function (e) {
+  if (e.origin !== 'http://trusted.test') return;
+  out.innerHTML = e.data.view.title;
+});
+</script>
