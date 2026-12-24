@@ -33,10 +33,12 @@ pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
+pub mod hyperlink;
 pub mod import_map;
 pub mod iterable;
 pub mod javascript;
 pub mod kept;
+pub mod links;
 pub mod markup;
 pub mod media;
 pub mod member;
@@ -166,6 +168,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::FormData, &[form_data::FORM_DATA]),
     (Home::Headers, &[headers::MEMBERS]),
     (Home::History, &[history::HISTORY]),
+        (Home::HTMLAnchorElement, &[hyperlink::LINK, hyperlink::TEXT]),
+    (Home::HTMLAreaElement, &[hyperlink::LINK]),
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
@@ -212,6 +216,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
         (Home::PointerEvent, &[event::NEW_ONE, mouse::POINTER]),
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
+        (Home::PromiseRejectionEvent, &[event::NEW_ONE]),
     (Home::RadioNodeList, &[forms::RADIOS]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),

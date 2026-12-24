@@ -188,6 +188,8 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             For::Style => Destination::Style,
             For::Json => Destination::Json,
             For::Text => Destination::Text,
+            For::Font => Destination::Font,
+            For::Track => Destination::Track,
             For::Document => unreachable!("a page leaves for a document"),
         },
         integrity: Str::new(integrity)?,

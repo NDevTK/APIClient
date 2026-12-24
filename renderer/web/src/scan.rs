@@ -1,17 +1,18 @@
 //! HTML §13.2.8 Speculative HTML parsing: what markup asks for is asked as soon as it comes, before the parser is there and whatever
-//! holds that up. The element that asks for it later takes the request that is out (`request::ask_for`).
+//! holds that up. The element that asks for it later takes the answer of the request that is out (`request::ask`).
 //!
 //! Chrome 159 reads each piece of a document ahead before a script in it runs. It asks for scripts, images and style sheets, and
 //! leaves out images that are lazy, scripts that it would not run, and what lies in a template or a comment.
 //!
-//! Residual: preloads, `srcset`, the poster of a video, `<input type=image>` and what a style element imports, which come with the
+//! Residual: `srcset`, the poster of a video, `<input type=image>` and what a style element imports, which come with the
 //! elements that ask for them; until then a server is asked for these later than Chrome asks. What a script writes is not read ahead either: of a page whose script writes others, those behind
 //! the first are asked for one by one.
 
 use crate::address::{self, Resolved};
+use crate::links;
 use crate::request::{self, How, Use};
 use crate::script::{self, Sort};
-use crate::sheets;
+
 use crate::tasks;
 use crate::window;
 use renderer_dom::node::{self, Node};
@@ -70,7 +71,10 @@ pub fn found(interpreter: &mut Interpreter<'_>, mem: &mut Mem, made: Vec<Ref<Nod
             continue;
         };
         if let Resolved::Is(to) = address::resolve_with(interpreter, mem, given, src) {
-            request::ask_ahead(interpreter, mem, purpose, to, how);
+            let integrity = QName::plain(interpreter.store.name("integrity"));
+            let integrity = attributes::get(mem, r, integrity).filter(|_| purpose != Use::Image);
+            let integrity = integrity.unwrap_or(Value::name(Name::EMPTY.0));
+            request::ask_ahead(interpreter, mem, purpose, to, how, integrity);
         }
     }
 }
@@ -86,9 +90,9 @@ fn wanted(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<(Use
         let is_lazy = word("loading").is_some_and(|word| word == "lazy");
         return (!is_lazy).then(|| (Use::Image, src, How::of_element(crossorigin.as_deref())));
     }
-    if mem.get(r).name() == QName::html(Name::LINK) {
-        let (href, how) = sheets::ahead(interpreter, mem, r)?;
-        return Some((Use::Style, href, how));
+    if links::may_load(mem, r) {
+        let of = links::ahead(interpreter, mem, r)?;
+        return Some((of.purpose, of.href, of.how));
     }
     let is_script =
         [QName::html(Name::SCRIPT), QName::svg(Name::SCRIPT)].contains(&mem.get(r).name());

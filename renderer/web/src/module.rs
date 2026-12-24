@@ -1,17 +1,20 @@
 //! HTML §8.1.4.2 Fetching scripts, of module scripts and what they import, and §8.1.6.7 JavaScript specification host hooks for
 //! modules.
 //!
-//! Residual: `<link rel=modulepreload>` loads nothing, and a module of CSS or of another type is refused by its type.
+//! Residual: a module of CSS or of another type is refused by its type. The diff that gives scripts a CSSStyleSheet makes one of it;
+//! until then a page that imports a style sheet fails there.
 
 use crate::address;
 use crate::body;
 use crate::headers::Headers;
 use crate::import_map;
+use crate::links;
 use crate::member::web;
 use crate::request::{self, How, Request, Use, request};
 use crate::script;
 use crate::tasks;
 use crate::window;
+use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::builtins::promise::Reaction;
 use renderer_js::builtins::{Call, Stop};
@@ -37,8 +40,10 @@ record! {
         error: Value,
         /// The scripts that it imports, by the places of its requests.
         requests: List<Value>,
-        /// The graphs that wait for it.
+                /// The graphs that wait for it.
         waits: List<Value>,
+        /// The link elements that do: `modulepreload`.
+        links: List<Value>,
     }
 }
 
@@ -137,16 +142,35 @@ fn load(
         Kind::Json => Use::JsonModule,
         Kind::Text => Use::TextModule,
     };
-    let out = request::taken(interpreter, mem, purpose, address, how);
-    let request = out.unwrap_or_else(|| Request::new(interpreter, mem, address, how));
+    let request = Request::new(interpreter, mem, address, how);
     let of = mem.edit(request);
     of.set_purpose(purpose);
     of.module = value(r);
     of.integrity = integrity;
-    if out.is_none() {
-        request::ask(interpreter, mem, request);
-    }
+    request::ask(interpreter, mem, request);
     r
+}
+
+/// HTML §8.1.4.2 "fetch a modulepreload module script graph", of the script alone, for a link element.
+pub fn preload(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    address: Value,
+    wanted: links::Wanted,
+    integrity: Option<Value>,
+    link: Ref<Node>,
+) {
+    let kind = match wanted.purpose {
+        Use::JsonModule => Kind::Json,
+        _ => Kind::Script,
+    };
+    let r = load(interpreter, mem, address, kind, wanted.how, integrity);
+    if !is(mem, r, State::Fetching) {
+        let is_there = is(mem, r, State::Ready);
+        return links::tell(interpreter, mem, link, is_there);
+    }
+    let links = mem.get(r).links.push(mem, Value::object(link));
+    mem.edit(r).links = links;
 }
 
 /// The request of a module was answered.
@@ -421,6 +445,11 @@ pub fn arrived(s: &mut Step<'_, '_>) -> Next {
                 of.state = State::Ready as u16;
             }
             let (waits, requests) = (std::mem::take(&mut of.waits), of.requests);
+            let (hear, is_there) = (
+                std::mem::take(&mut of.links),
+                of.state == State::Ready as u16,
+            );
+            links::tell_all(s.interpreter, s.mem, hear, is_there);
             for graph in (0..waits.len())
                 .filter_map(|i| waits.get(s.mem, i))
                 .collect::<Vec<_>>()

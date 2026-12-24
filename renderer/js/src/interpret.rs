@@ -192,6 +192,7 @@ impl<'s> Interpreter<'s> {
         let path = mem.edit(self.path);
         (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
         (path.modules, path.imports) = (Ref::NONE, Ref::NONE);
+        (path.rejected, path.handled_late) = (Ref::NONE, Ref::NONE);
     }
 
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.

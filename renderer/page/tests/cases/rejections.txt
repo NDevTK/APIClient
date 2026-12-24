@@ -1,0 +1,52 @@
+# Google Chrome for Testing 159.0.8154.112
+--
+sync
+job
+timer
+unhandledrejection 1 PromiseRejectionEvent true false true true true
+handler 1
+--
+sync
+caught 1
+rejectionhandled 1 PromiseRejectionEvent false false true true true
+--
+caught late
+--
+inner
+unhandledrejection missing is not defined PromiseRejectionEvent true false true true true
+handler ReferenceError: missing is not defined
+--
+finally
+unhandledrejection a PromiseRejectionEvent true false true true true
+handler a
+unhandledrejection b PromiseRejectionEvent true false true true true
+handler b
+--
+unhandledrejection one PromiseRejectionEvent true false true true true
+handler one
+--
+unhandledrejection thrown PromiseRejectionEvent true false true true true
+handler Error: thrown
+unhandledrejection undefined PromiseRejectionEvent true false true true true
+handler undefined
+--
+unhandledrejection before it PromiseRejectionEvent true false true true true
+handler before it
+unhandledrejection in a job PromiseRejectionEvent true false true true true
+handler in a job
+--
+unhandledrejection handled in the event PromiseRejectionEvent true false true true true
+handler handled in the event
+--
+unhandledrejection stopped PromiseRejectionEvent true false true true true
+handler stopped
+--
+x 4 function
+Failed to construct 'PromiseRejectionEvent': 2 arguments required, but only 1 present.
+Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.
+undefined
+--
+unhandledrejection Failed to execute 'fetch' on 'Window': Failed to parse URL from http://[ PromiseRejectionEvent true false true true true
+handler TypeError: Failed to execute 'fetch' on 'Window': Failed to parse URL from http://[
+unhandledrejection Failed to fetch dynamically imported module: http://127.0.0.1/none.js PromiseRejectionEvent true false true true true
+handler TypeError: Failed to fetch dynamically imported module: http://127.0.0.1/none.js

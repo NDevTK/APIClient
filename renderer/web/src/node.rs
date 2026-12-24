@@ -235,7 +235,7 @@ fn node_value(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 }
 
 /// The textContent getter: "descendant text content".
-fn text_content(s: &mut Step<'_, '_>) -> Next {
+pub fn text_content(s: &mut Step<'_, '_>) -> Next {
     const TEXT: usize = OWN;
     const AT: usize = OWN + 1;
     let this = s.object(B);

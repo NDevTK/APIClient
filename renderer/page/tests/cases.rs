@@ -245,6 +245,21 @@ fn check(name: &str) {
 }
 
 #[test]
+fn links_have_the_parts_of_their_addresses_as_in_chrome() {
+    check("hyperlinks");
+}
+
+#[test]
+fn what_a_link_names_is_fetched_as_in_chrome() {
+    check("links");
+}
+
+#[test]
+fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
+    check("rejections");
+}
+
+#[test]
 fn a_document_is_opened_again_as_in_chrome() {
     check("reopened");
 }

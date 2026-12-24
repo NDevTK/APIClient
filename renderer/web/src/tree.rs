@@ -3,11 +3,11 @@
 use crate::control;
 use crate::details;
 use crate::exception;
+use crate::links;
 use crate::member::web;
 use crate::node::name_of;
 use crate::refresh;
 use crate::script::{self, Prepared};
-use crate::sheets;
 use crate::window;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Kind, Tree, observe};
@@ -342,8 +342,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                         }
                         if script::may_start(s.mem, next) {
                             Row::push(s.mem, scripts, Value::object(next));
-                        } else if sheets::may_load(s.mem, next) {
-                            sheets::load(s.interpreter, s.mem, next, false);
+                        } else if links::may_load(s.mem, next) {
+                            links::load(s.interpreter, s.mem, next, false);
                         }
                         s.set(AT, Value::object(next));
                     }

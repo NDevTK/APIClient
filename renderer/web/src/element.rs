@@ -6,12 +6,12 @@ use crate::details;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
+use crate::links;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
 use crate::reflect::{is_space, lower};
 use crate::refresh;
 use crate::script;
-use crate::sheets;
 use crate::tokens;
 use crate::tree::{self, Mode};
 use renderer_base::Text;
@@ -215,8 +215,8 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
         name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
         // One that a script took away meanwhile loads where it goes in again.
-        _ if sheets::may_load(mem, r) && tree::is_connected(mem, r) => {
-            sheets::load(interpreter, mem, r, true);
+        _ if links::may_load(mem, r) && tree::is_connected(mem, r) => {
+            links::load(interpreter, mem, r, true);
         }
         _ => {}
     }

@@ -10,13 +10,14 @@ use crate::handler;
 use crate::member::{Built, NEW, does, steps, thread, web};
 use crate::module;
 use crate::platform;
+use crate::tasks;
 use crate::tree::PIECE;
 use crate::window;
 use renderer_dom::node;
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
-use renderer_js::builtins::Call;
+use renderer_js::builtins::{Call, promise};
 use renderer_js::convert::Unary;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -745,9 +746,6 @@ fn print(s: &mut Step<'_, '_>, known: &str) {
 }
 
 /// HTML §8.1.7.3 "perform a microtask checkpoint".
-///
-/// Residual: "notify about rejected promises", which comes with the diff that keeps the promises that nobody handled; until then a
-/// page's `unhandledrejection` is not heard.
 pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const THREW: i32 = 1;
@@ -764,7 +762,64 @@ pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
         None => match module::next_import(s.interpreter, s.mem) {
             Some(Some(ends)) => s.run(Machine::EndImport, ends, GOT, 0),
             Some(None) => s.to(0),
-            None => Next::Return(Value::UNDEFINED),
+            None => {
+                let [rejected, handled] = s.interpreter.take_rejected(s.mem);
+                for (row, is_late) in [(handled, true), (rejected, false)] {
+                    if let Some(row) = row.some() {
+                        let given = [Row::value(row), Value::boolean(is_late)];
+                        let rejections = web(s.interpreter.store).rejections;
+                        tasks::queue(s.interpreter, s.mem, rejections, given);
+                    }
+                }
+                Next::Return(Value::UNDEFINED)
+            }
         },
     }
+}
+
+/// HTML §8.1.4.7 "notify about rejected promises", its task: `unhandledrejection` for each promise of the `Row` in `A` that nobody
+/// handles by now. `B`: true for `rejectionhandled`, which §8.1.6.4 has for those that somebody handled since.
+///
+/// Residual: the task of `rejectionhandled` is queued with the checkpoint and not where the handler came, so one task that a script
+/// queued in between goes first. Each promise queues its own once the engine has a hook there.
+pub fn rejections(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const AT: usize = OWN + 1;
+    const TOLD: i32 = 1;
+    let (list, is_late) = (s.mem.get(s.row(A)).cells, s.at(B) == Value::TRUE);
+    let at = s.at(AT).as_int().unwrap_or(0) as u32;
+    let Some(promise) = list.get(s.mem, at) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    let r = promise.as_object().expect("a promise");
+    if s.stage() == TOLD {
+        if s.at(GOT) == Value::TRUE && !is_late {
+            let known = exception::show(s, promise::result(s.mem, r));
+            let known = known.unwrap_or("[object]".to_owned());
+            print(s, &format!("(in promise) {known}"));
+            let window = window::window(s.interpreter, s.mem);
+            s.mem.edit(window).thrown += 1;
+        }
+        if promise::is_unhandled(s.mem, r) {
+            promise::tell_rejected(s.mem, r);
+        }
+        return s.give(AT, Value::int(at as i32 + 1), 0);
+    }
+    if !is_late && !promise::is_unhandled(s.mem, r) {
+        return s.give(AT, Value::int(at as i32 + 1), 0);
+    }
+    let (kind, flags) = match is_late {
+        true => ("rejectionhandled", 0),
+        false => ("unhandledrejection", event_flag::CANCELABLE),
+    };
+    let given = [("promise", promise), ("reason", promise::result(s.mem, r))];
+    let home = Home::PromiseRejectionEvent;
+    let of = event::create(s.interpreter, s.mem, home, kind, flags, &given);
+    let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+    let given = [
+        Value::object(of),
+        Value::object(global),
+        Value::int(OUTSIDE),
+    ];
+    s.run(web(s.interpreter.store).dispatch, given, GOT, TOLD)
 }

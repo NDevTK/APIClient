@@ -18,7 +18,7 @@ const PRINT = `const kept = sessionStorage.getItem("printed"), lines = JSON.pars
   let leaves = false; const keep = () => { if (leaves) { sessionStorage.setItem("printed", JSON.stringify(lines)); } };
   window.addEventListener("pagehide", () => { leaves = true; keep(); });
   window.print = (...values) => { lines.push(values.map(String).join(" ")); keep(); };
-  window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 4500));`;
+  window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 6500));`;
 const TYPES = { css: "text/css", json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
 
 async function load(name) {

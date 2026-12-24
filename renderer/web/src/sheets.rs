@@ -104,7 +104,7 @@ fn word(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
 }
 
 /// Whether the `media` of a link or a style element holds.
-fn applies(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+pub fn applies(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
     let Some(media) = attributes::get(mem, r, QName::plain(store.name("media"))) else {
         return true;
     };
@@ -172,10 +172,7 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
     let Some(new) = request::ask_for(interpreter, mem, purpose, r, href, how) else {
         return script::fail(interpreter, mem, r);
     };
-    let integrity = attributes::get(mem, r, QName::plain(interpreter.store.name("integrity")));
-    if let Some(integrity) = integrity {
-        mem.edit(new).integrity = integrity;
-    }
+
     let all = tasks::of(interpreter, mem);
     let of = mem.edit(all);
     of.sheets += 1;

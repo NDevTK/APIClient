@@ -124,6 +124,7 @@ pub struct Web {
     pub dispatch: Machine,
     pub report: Machine,
     pub checkpoint: Machine,
+    pub rejections: Machine,
     pub compile: Machine,
     pub abort: Machine,
     pub time_out: Machine,
@@ -628,6 +629,7 @@ pub fn tables() -> Tables {
     let dispatch = machine(&mut tables, "dispatch", 8, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
+    let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
     let compile = machine(&mut tables, "compile", 1, handler::compile);
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
     let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
@@ -764,6 +766,7 @@ pub fn tables() -> Tables {
         dispatch,
         report,
         checkpoint,
+        rejections,
         compile,
         abort,
         time_out,

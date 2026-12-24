@@ -4,11 +4,11 @@
 use crate::address::{self, Resolved};
 use crate::element;
 use crate::given::{Given, GivenText};
+use crate::links;
 use crate::member::{Act, Built, FACTORY, attribute, does, thread, web};
 use crate::module;
 use crate::platform;
 use crate::request::{self, How, Request, Use, request};
-use crate::sheets;
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
 use crate::window;
@@ -104,7 +104,7 @@ pub fn changed(
     is_set: bool,
 ) {
     const SRC: QName = QName::plain(Name::SRC);
-    sheets::changed(interpreter, mem, r, name);
+    links::changed(interpreter, mem, r, name);
     let is_image = mem.get(r).name() == QName::html(Name::IMG);
     if name == SRC && is_image {
         update_image(interpreter, mem, r);
@@ -317,9 +317,6 @@ fn ask(
         fail(interpreter, mem, element);
         return None;
     };
-    if let Some(integrity) = attribute_of(interpreter, mem, element, "integrity") {
-        mem.edit(r).integrity = integrity;
-    }
     waits(interpreter, mem, purpose, r);
     Some(r)
 }
