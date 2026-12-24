@@ -1,0 +1,1 @@
+print("link.js");

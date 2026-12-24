@@ -198,6 +198,10 @@ impl FontTable {
 
     /// The bytes of a font that an answer named, without the others of its collection. None where they cannot be read any more: its
     /// file was changed in its place since it was named.
+    ///
+    /// Residual. Not covered: a font's outlines apart from what a text is measured by, so a renderer that only solves is given both. The
+    /// next diff builds: two parts of a font, of which painting asks for the second. Absence shows as: a renderer that holds 55 MB for a
+    /// Chinese page on macOS, whose PingFang has outlines of that size.
     pub fn file(&self, file: File) -> Option<Vec<u8>> {
         let Named { file, face } = &self.named[file.0 as usize];
         face.alone(file.stamp.size(), |at, b| file.read(at, b))

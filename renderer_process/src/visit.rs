@@ -45,7 +45,9 @@ impl<'a> Found<'a> {
                 behind: self.of.behind,
             },
             time: Some(self.of.time as f64),
+            refresh: &self.of.refresh,
             seed: Some(self.of.seed),
+            secret: Some(self.of.secret),
             is_plain: false,
         }
     }

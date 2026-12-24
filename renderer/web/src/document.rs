@@ -203,7 +203,7 @@ pub const LOADING: &[Built] = &[
         let is_ours = call.this_node() == window::document(call.interpreter, call.mem);
         let all = tasks::of(call.interpreter, call.mem);
         let ready = if is_ours {
-            call.mem.get(all).ready
+            call.mem.get(all).ready.into()
         } else {
             Ready::Complete as u32
         };

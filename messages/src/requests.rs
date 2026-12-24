@@ -86,7 +86,10 @@ choice! {
         Style = 4,
         /// Of a module script that is JSON, or a text.
         Json = 5,
-        Text = 6,
+                Text = 6,
+        Font = 7,
+        /// Of a text track.
+        Track = 8,
     }
 }
 
@@ -100,6 +103,8 @@ impl Destination {
             Destination::Style => "style",
             Destination::Json => "json",
             Destination::Text => "text",
+            Destination::Font => "font",
+            Destination::Track => "track",
         }
     }
 }

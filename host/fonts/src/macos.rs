@@ -22,7 +22,7 @@ fn generic(kind: Generic) -> &'static [&'static str] {
 
 /// The families that macOS has for a script (Apple's list of the fonts included with macOS).
 #[rustfmt::skip]
-const SCRIPTS: &[(&str, &[&str])] = &[
+pub const SCRIPTS: &[(&str, &[&str])] = &[
     ("Latin", &["Helvetica", "Lucida Grande"]),
     ("Greek", &["Helvetica", "Lucida Grande"]),
     ("Cyrillic", &["Helvetica", "Lucida Grande"]),

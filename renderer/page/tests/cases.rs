@@ -245,6 +245,26 @@ fn check(name: &str) {
 }
 
 #[test]
+fn links_have_the_parts_of_their_addresses_as_in_chrome() {
+    check("hyperlinks");
+}
+
+#[test]
+fn what_a_link_names_is_fetched_as_in_chrome() {
+    check("links");
+}
+
+#[test]
+fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
+    check("rejections");
+}
+
+#[test]
+fn a_document_is_opened_again_as_in_chrome() {
+    check("reopened");
+}
+
+#[test]
 fn a_page_loads_in_the_order_of_chrome() {
     check("load");
 }
@@ -287,6 +307,11 @@ fn a_javascript_address_runs_as_in_chrome() {
 #[test]
 fn a_page_that_loads_keeps_no_entry_as_in_chrome() {
     check("loading");
+}
+
+#[test]
+fn a_beacon_is_sent_as_in_chrome() {
+    check("beacon");
 }
 
 /// A form goes to the frame `f`, which there is none of here: the page is told by the harness what the server was asked.

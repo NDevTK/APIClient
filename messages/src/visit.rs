@@ -30,8 +30,12 @@ record! {
         pub behind: u32,
         /// When the page begins, in milliseconds since 1970, which its clock counts from.
         pub time: u64,
-        /// What its random numbers are drawn from, another one at each visit.
+        /// The value of the response's header `Refresh`, or empty.
+        pub refresh: Text,
+        /// What its random numbers are drawn from, another one at each visit: `Math.random`'s, and `crypto`'s, whose key no number
+        /// of the former tells.
         pub seed: u64,
+        pub secret: [u64; 4],
     }
 }
 
@@ -141,7 +145,9 @@ impl Opens {
             before: 0,
             behind: 0,
             time: 0,
+            refresh: none(),
             seed: 0,
+            secret: [0; 4],
         })
     }
 
@@ -174,6 +180,7 @@ mod tests {
             session: List::new(vec![item]).expect("it is short"),
             state: Bytes::new([1, 2]).expect("it is short"),
             before: 3,
+            secret: [1, 2, 3, u64::MAX],
             ..Opens::at("https://a.test/").expect("it is short")
         };
         let bytes = opens.bytes();

@@ -124,11 +124,10 @@ pub fn resolve(
 ) -> Result<Value, String> {
     let store: &Store = interpreter.store;
     let (given, from) = (said(store, mem, specifier), said(store, mem, base));
-    let base = Url::parse(&from, None);
-    let url = url_like(&given, base.as_ref());
+    let url = url_like(&given, Url::parse(&from, None).as_ref());
     let all = tasks::of(interpreter, mem);
     let Some(map) = mem.get(all).import_map.some() else {
-        let result = plain(interpreter, mem, base.as_ref(), specifier, &given)?;
+        let result = plain(interpreter, mem, base, specifier, &given)?;
         note(interpreter, mem, &from, &given, url.as_ref());
         return Ok(result);
     };
@@ -150,7 +149,7 @@ pub fn resolve(
     }
     let result = match found {
         Some(found) => Value::name(store.name(&found).0),
-        None => plain(interpreter, mem, base.as_ref(), specifier, &given)?,
+        None => plain(interpreter, mem, base, specifier, &given)?,
     };
     note(interpreter, mem, &from, &given, url.as_ref());
     Ok(result)
@@ -184,14 +183,14 @@ pub fn meta_resolve(s: &mut Step<'_, '_>) -> Next {
 fn plain(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    base: Option<&Url>,
+    base: Value,
     specifier: Value,
     given: &str,
 ) -> Result<Value, String> {
     let is_relative = ["/", "./", "../"]
         .iter()
         .any(|start| given.starts_with(start));
-    let base = base.filter(|_| is_relative);
+    let base = if is_relative { base } else { Value::HOLE };
     match address::resolve_with(interpreter, mem, base, specifier) {
         Resolved::Is(address) => Ok(address),
         Resolved::Bad if is_relative => {
@@ -335,7 +334,8 @@ pub fn register(s: &mut Step<'_, '_>) -> Next {
 fn merge(interpreter: &mut Interpreter<'_>, mem: &mut Mem, read: &[Value]) {
     let store: &Store = interpreter.store;
     let document = window::document(interpreter, mem);
-    let base = Url::parse(&address::base_of(store, mem, document), None);
+    let base = address::base_of(interpreter, mem, document);
+    let base = Url::parse(&said(store, mem, base), None);
     let base = base.as_ref();
     let is_text = |v: Value| text::is_text(v);
     let (mut imports, mut integrity): (Pairs, Pairs) = (Vec::new(), Vec::new());

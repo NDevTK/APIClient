@@ -294,9 +294,15 @@ mod tests {
         }
     }
 
-    /// Each script that a table names is one of Unicode's.
+    /// Each script that a table names is one of Unicode's, and any character has families to be looked for in.
     #[test]
     fn the_tables_name_scripts() {
+        for (script, families) in crate::windows::SCRIPTS.iter().chain(crate::macos::SCRIPTS) {
+            assert!(
+                !is_of(script, 0x10_FFFF) && !families.is_empty(),
+                "{script}"
+            );
+        }
         for system in [&crate::windows::SYSTEM, &crate::macos::SYSTEM] {
             for character in [0x41, 0x4E00, 0x20BB7, 0x1F600, 0x10_FFFD] {
                 let named = (system.character)(character, "zh-TW", &|_| true);

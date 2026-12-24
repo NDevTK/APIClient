@@ -187,7 +187,7 @@ pub fn isomorphic(b: &[u8]) -> String {
 }
 
 /// Fetch §2.2.2 Headers: get a header — every value of `name` joined by `, `, or None.
-fn get(headers: &[Header], name: &str) -> Option<Vec<u8>> {
+pub fn get(headers: &[Header], name: &str) -> Option<Vec<u8>> {
     let mut out: Option<Vec<u8>> = None;
     for h in headers
         .iter()

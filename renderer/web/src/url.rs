@@ -8,6 +8,7 @@ use renderer_content::store::Name;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
 use renderer_js::measure::{self, Negative};
 use renderer_js::need;
@@ -112,11 +113,7 @@ pub const URL: &[Built] = &[
         |front| { front.port().map_or(String::new(), |port| port.to_string()) },
         set_port
     ),
-    both(
-        "pathname",
-        Act::Now(|call| Ok(url_record::path(call.mem, address(call)))),
-        set_pathname,
-    ),
+    both("pathname", Act::Steps(0, pathname), set_pathname),
     both("search", Act::Steps(1, search), set_search),
     does("searchParams", |call| {
         let (object, of) = (this(call), of(call.mem, this(call)));
@@ -143,13 +140,22 @@ fn parses(s: &mut Step<'_, '_>, into: usize) -> Next {
     s.run(web(s.interpreter.store).parse_address, given, into, 1)
 }
 
+/// A URL object of the address.
+pub fn holder(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    address: Ref<Address>,
+) -> Ref<Object> {
+    let (r, new) = mem.make::<Of>(0);
+    (new.address, new.params) = (address, Value::HOLE);
+    let state = Value::handle::<{ tag::STATE }, _>(r);
+    platform::make(interpreter, mem, Home::URL, state)
+}
+
 /// The object of a new address, whose prototype is that of new.target if the member is the constructor.
 fn made(s: &mut Step<'_, '_>, address: Value) -> Next {
-    let (r, new) = s.mem.make::<Of>(0);
-    new.address = url_record::at(address).expect("an address");
-    new.params = Value::HOLE;
-    let state = Value::handle::<{ tag::STATE }, _>(r);
-    let r = platform::make(s.interpreter, s.mem, Home::URL, state);
+    let address = url_record::at(address).expect("an address");
+    let r = holder(s.interpreter, s.mem, address);
     let mut call = Call {
         interpreter: s.interpreter,
         mem: s.mem,
@@ -200,7 +206,7 @@ fn this_of(s: &Step<'_, '_>) -> Ref<Of> {
     of(s.mem, s.object(B))
 }
 
-fn address_of(s: &Step<'_, '_>) -> Ref<Address> {
+pub fn address_of(s: &Step<'_, '_>) -> Ref<Address> {
     s.mem.get(this_of(s)).address
 }
 
@@ -211,7 +217,7 @@ fn value(s: &mut Step<'_, '_>) -> Value {
     unknown::whole(s.interpreter.store, s.mem, v)
 }
 
-fn href(s: &mut Step<'_, '_>) -> Next {
+pub fn href(s: &mut Step<'_, '_>) -> Next {
     let address = address_of(s);
     Next::Return(need!(url_record::href(s, address)))
 }
@@ -238,7 +244,7 @@ fn renew(store: &Store, mem: &mut Mem, of: Ref<Of>) {
     }
 }
 
-fn write_front(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
+pub fn write_front(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
     let (store, v) = (s.interpreter.store, value(s));
     if !url_record::is_known(s.mem, v) {
         return Next::Gap("an unknown as the scheme, the authority or the port of an address");
@@ -247,10 +253,14 @@ fn write_front(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
     let mut url = url_record::url(store, s.mem, address);
     set(&mut url, &url_record::string(store, s.mem, v));
     url_record::write(s.mem, address, &url, Written::Front);
+    // Chrome 159 has `mailto:a` with another scheme become `https://a/`.
+    if url_record::has_opaque_path(s.mem, address) && !url.has_opaque_path() {
+        url_record::write(s.mem, address, &url, Written::Path);
+    }
     Next::Return(Value::UNDEFINED)
 }
 
-fn set_pathname(s: &mut Step<'_, '_>) -> Next {
+pub fn set_pathname(s: &mut Step<'_, '_>) -> Next {
     let store = s.interpreter.store;
     let address = address_of(s);
     if url_record::has_opaque_path(s.mem, address) {
@@ -302,17 +312,21 @@ fn marked(s: &mut Step<'_, '_>, mark: &str, part: Value) -> Next {
     }
 }
 
-fn search(s: &mut Step<'_, '_>) -> Next {
+pub fn pathname(s: &mut Step<'_, '_>) -> Next {
+    Next::Return(url_record::path(s.mem, address_of(s)))
+}
+
+pub fn search(s: &mut Step<'_, '_>) -> Next {
     let query = url_record::query(s.mem, address_of(s));
     marked(s, "?", query)
 }
 
-fn hash(s: &mut Step<'_, '_>) -> Next {
+pub fn hash(s: &mut Step<'_, '_>) -> Next {
     let fragment = url_record::fragment(s.mem, address_of(s));
     marked(s, "#", fragment)
 }
 
-fn set_search(s: &mut Step<'_, '_>) -> Next {
+pub fn set_search(s: &mut Step<'_, '_>) -> Next {
     let next = set_marked(s, "?", Part::Query, Written::Query, |url, v| {
         url.set_search(v)
     });
@@ -322,7 +336,7 @@ fn set_search(s: &mut Step<'_, '_>) -> Next {
     next
 }
 
-fn set_hash(s: &mut Step<'_, '_>) -> Next {
+pub fn set_hash(s: &mut Step<'_, '_>) -> Next {
     set_marked(s, "#", Part::Fragment, Written::Fragment, |url, v| {
         url.set_hash(v);
     })

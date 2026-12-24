@@ -312,7 +312,9 @@ impl Session {
             before: count(before),
             behind: count(behind),
             time: solving::now(),
+            refresh: Str::new(&document.refresh[..])?,
             seed: solving::random(),
+            secret: std::array::from_fn(|_| solving::random()),
             ..Opens::at(&document.record.url)?
         })
     }

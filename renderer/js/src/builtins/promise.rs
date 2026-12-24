@@ -175,6 +175,7 @@ pub const CONSTANTS: &[ConstantOf] = &[
 const STATE: u32 = 0;
 const RESULT: u32 = 1;
 const REACTIONS: u32 = 2;
+/// False, true, or null for one that the host was told of.
 const HANDLED: u32 = 3;
 /// Its states.
 const PENDING: i32 = 0;
@@ -202,6 +203,20 @@ const RUNS: i32 = 3;
 
 pub fn is_promise(mem: &Mem, v: Value) -> bool {
     v.as_object().is_some_and(|r| mem.get(r).is(Class::Promise))
+}
+
+/// Whether nobody handles the promise, and what it was settled with.
+pub fn is_unhandled(mem: &Mem, r: Ref<Object>) -> bool {
+    mem.get(r).own_cell(HANDLED) != Value::TRUE
+}
+
+pub fn result(mem: &Mem, r: Ref<Object>) -> Value {
+    mem.get(r).own_cell(RESULT)
+}
+
+/// The host said that nobody handles the promise: who does from now on is noted.
+pub fn tell_rejected(mem: &mut Mem, r: Ref<Object>) {
+    mem.edit(r).set_own_cell(HANDLED, Value::NULL);
 }
 
 fn job_of(mem: &mut Mem, job: &[Value]) -> Value {
@@ -257,6 +272,10 @@ impl Interpreter<'_> {
         object.set_own_cell(STATE, Value::int(state));
         object.set_own_cell(RESULT, value);
         object.set_own_cell(REACTIONS, Value::HOLE);
+        if state == REJECTED && object.own_cell(HANDLED) == Value::FALSE {
+            let row = mem.get(self.path).rejected;
+            mem.edit(self.path).rejected = self.noted(mem, row, promise);
+        }
         if reactions == Value::HOLE {
             return;
         }
@@ -294,7 +313,34 @@ impl Interpreter<'_> {
         } else {
             Row::push(mem, Row::at(waiting), reaction);
         }
+        self.handle(mem, promise);
+    }
+
+    /// Sets [[PromiseIsHandled]].
+    pub fn handle(&self, mem: &mut Mem, promise: Value) {
+        let r = promise.as_object().expect("a promise");
+        if mem.get(r).own_cell(HANDLED) == Value::NULL {
+            let row = mem.get(self.path).handled_late;
+            mem.edit(self.path).handled_late = self.noted(mem, row, promise);
+        }
         mem.edit(r).set_own_cell(HANDLED, Value::TRUE);
+    }
+
+    fn noted(&self, mem: &mut Mem, row: Ref<Row>, promise: Value) -> Ref<Row> {
+        let row = match row.some() {
+            Some(row) => row,
+            None => Row::of(mem, List::default()),
+        };
+        Row::push(mem, row, promise);
+        row
+    }
+
+    /// ECMAScript §27.2.1.9 HostPromiseRejectionTracker ( promise, operation ), as lists of what happened since this was asked last: the
+    /// promises that were rejected without a handler, of which some may have one by now, and those whose handler came after
+    /// [`tell_rejected`]. Each a `Row`, or none.
+    pub fn take_rejected(&self, mem: &mut Mem) -> [Ref<Row>; 2] {
+        let path = mem.edit(self.path);
+        [&mut path.rejected, &mut path.handled_late].map(|row| std::mem::replace(row, Ref::NONE))
     }
 
     /// ECMAScript §27.2.1.3 CreateResolvingFunctions ( promise ): the two share whether one of them was called.

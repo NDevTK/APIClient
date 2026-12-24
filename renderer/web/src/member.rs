@@ -124,6 +124,7 @@ pub struct Web {
     pub dispatch: Machine,
     pub report: Machine,
     pub checkpoint: Machine,
+    pub rejections: Machine,
     pub compile: Machine,
     pub abort: Machine,
     pub time_out: Machine,
@@ -162,6 +163,10 @@ pub struct Web {
     pub restore: Machine,
     /// That of `details`.
     pub toggle: Machine,
+    /// Those of `unload` and of `refresh`.
+    pub ask_to_leave: Machine,
+    pub hide: Machine,
+    pub refresh: Machine,
     /// Those of `submission` and of `validity`.
     pub submit: Machine,
     pub depart: Machine,
@@ -624,6 +629,7 @@ pub fn tables() -> Tables {
     let dispatch = machine(&mut tables, "dispatch", 8, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
+    let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
     let compile = machine(&mut tables, "compile", 1, handler::compile);
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
     let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
@@ -663,6 +669,9 @@ pub fn tables() -> Tables {
     let submit = machine(&mut tables, "submit", 3, crate::submission::submit);
     let depart = machine(&mut tables, "depart", 2, crate::history::depart);
     let validate = machine(&mut tables, "validate", 2, crate::validity::validate);
+    let ask_to_leave = machine(&mut tables, "ask_to_leave", 2, crate::unload::ask);
+    let hide = machine(&mut tables, "hide", 1, crate::unload::hide);
+    let refresh = machine(&mut tables, "refresh", 0, crate::refresh::refresh);
     let toggle = machine(&mut tables, "toggle", 0, crate::details::toggle);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let keep = machine(&mut tables, "keep", 4, crate::kept::write);
@@ -757,6 +766,7 @@ pub fn tables() -> Tables {
         dispatch,
         report,
         checkpoint,
+        rejections,
         compile,
         abort,
         time_out,
@@ -787,6 +797,9 @@ pub fn tables() -> Tables {
         activate,
         restore,
         toggle,
+        ask_to_leave,
+        hide,
+        refresh,
         submit,
         depart,
         validate,

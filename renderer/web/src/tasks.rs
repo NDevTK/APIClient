@@ -9,9 +9,11 @@ use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
 use crate::platform;
+use crate::refresh;
 use crate::request::{self, Request};
 use crate::visit::{self, Happened};
 use crate::window;
+use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -65,7 +67,12 @@ record! {
         pub modules: Ref<Map>,
         /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
         pub import_map: Ref<ImportMap>,
-                /// Where scripts go that ask for no address, as `leave` has them, and nobody was told yet.
+                        /// Those that were asked for ahead of their elements, and that none has taken yet: see `scan`.
+        pub ahead: List<Value>,
+        /// The document that is read ahead, and the address that its texts are relative to.
+        pub scouted: Ref<Node>,
+        pub scouted_base: Value,
+        /// Where scripts go that ask for no address, as `leave` has them, and nobody was told yet.
         leaves: List<Value>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
         pub deferred: List<Value>,
@@ -84,7 +91,17 @@ record! {
         /// HTML §8.4.3 "ignore-destructive-writes counter".
         pub keeps: u32,
         /// HTML §3.1.3 "document readiness", a `Ready`.
-        pub ready: u32,
+                        pub ready: u16,
+        /// Whether a script opened the document, an `Opened`.
+        pub opened: u16,
+
+    }
+}
+
+impl Loop {
+    /// HTML §13.2.7 step 8: whether something delays the load event.
+    pub fn delays_load(&self) -> bool {
+        self.scripts != 0 || self.images != 0 || self.sheets != 0
     }
 }
 
@@ -177,6 +194,7 @@ pub fn new(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Ref<Loop> {
     let start = time(interpreter, mem);
     let (r, new) = mem.make::<Loop>(0);
     (new.script, new.times, new.start) = (Value::NULL, times, start);
+    new.scouted_base = Value::HOLE;
     r
 }
 
@@ -658,7 +676,8 @@ pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Reques
     }
 }
 
-/// HTML §13.2.7 The end, one step of it at a time: what `A` says, a `Ready`. The document gets readiness and its events.
+/// HTML §13.2.7 The end, one step of it at a time: what `A` says, a `Ready`. The document gets readiness and its events. `B`: true where
+/// a script waits below, whose jobs wait for it.
 pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     let (ready, document) = (
@@ -669,7 +688,9 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     let send =
         |s: &mut Step<'_, '_>, home, kind, flags, given: &[(&str, Value)], target, how, then| {
             let new = event::create(s.interpreter, s.mem, home, kind, flags, given);
-            let how = Value::int(crate::target::OUTSIDE | how);
+            let is_nested = s.at(B) == Value::TRUE;
+            let outside = if is_nested { 0 } else { crate::target::OUTSIDE };
+            let how = Value::int(outside | how);
             let dispatch = web(s.interpreter.store).dispatch;
             s.run(dispatch, [Value::object(new), target, how], GOT, then)
         };
@@ -677,7 +698,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
     let is_complete = ready == Ready::Complete as u32;
     match s.stage() {
         0 => {
-            s.mem.edit(all).ready = ready;
+            s.mem.edit(all).ready = ready as u16;
             came(s, if is_complete { LOAD - 1 } else { 0 });
             let target = Value::object(document);
             send(s, Home::Event, "readystatechange", 0, &[], target, 0, 1)
@@ -696,11 +717,16 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             let overrides = crate::target::OVERRIDES;
             send(s, home, "pageshow", flags, &given, global, overrides, 3)
         }
-        _ => Next::Return(Value::UNDEFINED),
+        _ => {
+            if is_complete {
+                refresh::loaded(s.interpreter, s.mem);
+            }
+            Next::Return(Value::UNDEFINED)
+        }
     }
 }
 
-/// The task that fires DOMContentLoaded.
+/// The task that fires DOMContentLoaded. `A`: as `B` of `becomes`.
 pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         came(s, LOADED + 1);
@@ -712,7 +738,9 @@ pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     let (home, bubbles) = (Home::Event, event::flag::BUBBLES);
     let kind = "DOMContentLoaded";
     let new = event::create(s.interpreter, s.mem, home, kind, bubbles, &[]);
-    let outside = Value::int(crate::target::OUTSIDE);
+    let is_nested = s.at(A) == Value::TRUE;
+    let outside = if is_nested { 0 } else { crate::target::OUTSIDE };
+    let outside = Value::int(outside);
     let dispatch = web(s.interpreter.store).dispatch;
     s.run(dispatch, [Value::object(new), document, outside], OWN, 1)
 }

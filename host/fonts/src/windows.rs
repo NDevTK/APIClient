@@ -22,7 +22,7 @@ fn generic(kind: Generic) -> &'static [&'static str] {
 
 /// InitializeScriptFontMap: the families of a script, of which the first that is there is taken.
 #[rustfmt::skip]
-const SCRIPTS: &[(&str, &[&str])] = &[
+pub const SCRIPTS: &[(&str, &[&str])] = &[
     ("Arabic", &["Tahoma", "Segoe UI"]),
     ("Armenian", &["Segoe UI", "Sylfaen"]),
     ("Bengali", &["Nirmala UI", "Vrinda"]),
@@ -63,7 +63,7 @@ const SCRIPTS: &[(&str, &[&str])] = &[
     ("Lycian", &["Segoe UI Historic"]),
     ("Lydian", &["Segoe UI Historic"]),
     ("Malayalam", &["Nirmala UI", "Kartika"]),
-    ("Meitei_Mayek", &["Nirmala UI"]),
+    ("Meetei_Mayek", &["Nirmala UI"]),
     ("Meroitic_Cursive", &["Segoe UI Historic", "Segoe UI Symbol"]),
     ("Mongolian", &["Mongolian Baiti"]),
     ("Myanmar", &["Myanmar Text", "Padauk", "Parabaik", "Myanmar3", "Code2000"]),

@@ -88,14 +88,21 @@ record! {
         pub time: f64,
         /// A bit for each `Assumed` that it did.
         pub assumed: u64,
-        /// What the next draw of Math.random follows from.
+                /// What the next draw of Math.random follows from.
         pub draws: u64,
+        /// The key of the draws that no other is to be told from, and how many there were: see `Interpreter::draw_secret`.
+        pub secret: [u64; 4],
+        pub secrets: u64,
         /// How many modules began to wait: ECMAScript §9.7 [[ModuleAsyncEvaluationCount]].
         pub evaluated: u64,
         /// A `Row` of the `import()`s that the host has not taken yet, or none: see `modules::Wanted`.
         pub imports: Ref<crate::object::Row>,
         /// The modules of the path by the names the host gives them, or none: HTML §8.1.6.7's module map.
-        pub modules: Ref<crate::map::Map>,
+                pub modules: Ref<crate::map::Map>,
+        /// A `Row` of the promises that were rejected while nobody handled them, or none, and one of those that were handled after the
+        /// host had said so: see `Interpreter::take_rejected`.
+        pub rejected: Ref<crate::object::Row>,
+        pub handled_late: Ref<crate::object::Row>,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
     }

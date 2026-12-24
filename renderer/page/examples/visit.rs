@@ -97,7 +97,9 @@ fn main() {
                 println!("Missed {what}");
                 None
             }
-            Rest::Input => panic!("the document was given whole"),
+            Rest::Input | Rest::MayLeave(_) | Rest::Left => {
+                panic!("the document was given whole, and nobody asked the page to go")
+            }
             Rest::Done => break,
         };
         for line in pages.interpreter.printed.drain(..) {

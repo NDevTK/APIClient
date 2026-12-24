@@ -9,8 +9,8 @@ use fetch_metadata::Mode;
 use url::Url;
 
 use crate::fetch::{
-    DocumentRecord, FetchRequest, Outcome, UNASKED_REDIRECT, is_attachment, origin_of_url,
-    stated_policy,
+    DocumentRecord, FetchRequest, Outcome, UNASKED_REDIRECT, get, is_attachment, isomorphic,
+    origin_of_url, stated_policy,
 };
 
 /// The name of the document at the root of the person's page.
@@ -98,6 +98,8 @@ pub struct Document {
     pub record: DocumentRecord,
     /// `document.referrer`: that of the request, whose redirects may have cut it.
     pub referrer: String,
+    /// The value of the header `Refresh`, or empty.
+    pub refresh: String,
     pub computed_type: String,
     pub body: Vec<u8>,
 }
@@ -127,8 +129,10 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
     if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
         return Ok(None);
     }
+    let refresh = get(&response.headers, "Refresh").unwrap_or_default();
     Ok(Some(Document {
         referrer: response.referrer.unwrap_or_default(),
+        refresh: isomorphic(&refresh),
         record: DocumentRecord {
             name: ROOT.to_owned(),
             url,

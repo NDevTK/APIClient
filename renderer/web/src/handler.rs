@@ -8,6 +8,7 @@ use crate::document;
 use crate::event;
 use crate::given::Given;
 use crate::member::{thread, web};
+use crate::platform;
 use crate::target::{self, Listener, Listeners, flag, listeners};
 use crate::window;
 use renderer_dom::node::{self, Node};
@@ -15,6 +16,7 @@ use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::{Home, Member, Set, TYPES, Type, What};
 use renderer_js::builtins::{Call, Stop};
+use renderer_js::convert::{Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Next, OWN, Step, operands};
 use renderer_js::object::{Object, ObjectValue, tag};
@@ -323,6 +325,23 @@ pub fn arguments(s: &Step<'_, '_>, object: Ref<Object>) -> Vec<Value> {
 
 /// HTML §8.1.8.1 "the event handler processing algorithm" behind the call, whose result is in the cell.
 pub fn returned(s: &mut Step<'_, '_>, object: Ref<Object>, got: usize) {
+    let store = s.interpreter.store;
+    if platform::interface_of(store, s.mem, object) == Some(Home::BeforeUnloadEvent) {
+        let given = s.at(got);
+        if given == Value::UNDEFINED || given == Value::NULL {
+            return;
+        }
+        let of = event::of(s.mem, object);
+        event::cancel(s.mem, of);
+        let said = event::return_value(s.mem, object);
+        if text::len(store, s.mem, said) == 0 {
+            // Whoever asks the person does not show the text, so that an object is one is enough.
+            let given = at_once(store, s.mem, Unary::Text, given);
+            let given = given.unwrap_or(Value::name(store.name("[object Object]").0));
+            event::set_return_value(s.mem, object, given);
+        }
+        return;
+    }
     let cancels = if is_special(s, object) {
         Value::TRUE
     } else {

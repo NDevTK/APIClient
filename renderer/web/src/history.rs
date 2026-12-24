@@ -105,9 +105,81 @@ impl Past {
     }
 }
 
-pub const WINDOW: &[Built] = &[does("history", |call| {
-    platform::same(call, "history", Home::History)
-})];
+pub const WINDOW: &[Built] = &[
+    does("history", |call| {
+        platform::same(call, "history", Home::History)
+    }),
+    steps("open", 1, open),
+    does("closed", |_| Ok(Value::FALSE)),
+    // Scripts close what scripts opened, and that this window is not.
+    does("close", |_| Ok(Value::UNDEFINED)),
+];
+
+/// §7.2.2.1 "window open steps".
+///
+/// Residual: the window that opens is given to no script: null stands for it, as where a browser holds pop-ups back. The diff that
+/// builds the WindowProxy of another window gives it; until then a page that writes into its pop-up throws.
+pub fn open(s: &mut Step<'_, '_>) -> Next {
+    let (given, target, features) = (s.given(0), s.given(1), s.given(2));
+    let store: &Store = s.interpreter.store;
+    if s.stage() == 0 && text::has_parts(store, s.mem, given) {
+        return tell_host(s, "open", given, OWN, 1);
+    }
+    let document = window::document(s.interpreter, s.mem);
+    let to = if text::len(store, s.mem, given) == 0 {
+        Value::name(store.name("about:blank").0)
+    } else {
+        match address::resolve(s.interpreter, s.mem, document, given) {
+            Resolved::Is(to) => to,
+            Resolved::Bad => {
+                let given = text::whole(store, s.mem, given);
+                let why = format!("Unable to open a window with invalid URL '{given}'.");
+                return exception::next(s, "SyntaxError", &why);
+            }
+        }
+    };
+    let [target, features] = [target, features].map(|v| text::whole(store, s.mem, v).to_string());
+    let lowered = target.to_ascii_lowercase();
+    let is_own = ["_self", "_parent", "_top"].contains(&&lowered[..])
+        || !target.is_empty() && target == window::target_name(s.interpreter, s.mem);
+    if is_own {
+        let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
+        if text::len(store, s.mem, given) > 0 {
+            let aim = Aim {
+                replaces: !tasks::is_loaded(s.interpreter, s.mem),
+                ..Aim::default()
+            };
+            depart_now(s, to, aim);
+        }
+        return Next::Return(Value::object(global));
+    }
+    let word = |word: &str| {
+        let mut all = features.split([',', ' ']).map(str::trim);
+        all.any(|part| {
+            let (name, value) = part.split_once('=').unwrap_or((part, ""));
+            name.eq_ignore_ascii_case(word) && !matches!(value, "no" | "0" | "false")
+        })
+    };
+    let is_hidden = word("noreferrer");
+    let aim = Aim {
+        window: match &lowered[..] {
+            "" | "_blank" => "_blank".to_owned(),
+            _ => target,
+        },
+        is_alone: is_hidden || word("noopener"),
+        policy: if is_hidden { "no-referrer" } else { "" }.to_owned(),
+        ..Aim::default()
+    };
+    navigate(s, to, aim);
+    Next::Return(Value::NULL)
+}
+
+/// Plans to go to the address in a task of its own.
+fn depart_now(s: &mut Step<'_, '_>, to: Value, aim: Aim) {
+    let r = request(s.interpreter, s.mem, to, &aim);
+    let machine = web(s.interpreter.store).depart;
+    tasks::queue(s.interpreter, s.mem, machine, [request::value(r)]);
+}
 
 pub const HISTORY: &[Built] = &[
     does("length", |call| {
