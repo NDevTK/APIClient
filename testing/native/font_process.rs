@@ -395,6 +395,7 @@ fn the_machine() {
         (0xAC00, "ko"),
         (0x2200, "en"),
         (0x1F600, "en"),
+        (0x1F600, Question::EMOJI),
     ] {
         let language = Str::new(language).expect("it is short");
         let question = Question::Character {

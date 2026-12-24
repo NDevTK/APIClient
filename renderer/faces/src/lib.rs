@@ -33,8 +33,8 @@ pub enum Question {
     Family(String, Look),
     /// css-fonts-4 §2.1.3 `<generic-family>`, by its name. The empty one is what a text has that names no family of the machine's.
     Generic(&'static str, Look),
-    /// A font that has a character which no family of the text's has.
-    Character(char),
+    /// A font that has a character which no family of the text's has, and whether it is to be an emoji.
+    Character(char, bool),
 }
 
 /// A font of the machine: a number that stands for its bytes, and which named instance of a variable font it is, from 1 on, or 0.
@@ -210,18 +210,31 @@ impl FaceTable {
     }
 
     /// css-fonts-4 §5.3 Cluster Matching: the first face that has a character, and else what the machine has for it.
-    fn matching(&mut self, fonts: &[Font], c: char) -> Result<Option<Arc<Face>>, Waits> {
+    fn matching(
+        &mut self,
+        fonts: &[Font],
+        c: char,
+        wants: bool,
+    ) -> Result<Option<Arc<Face>>, Waits> {
         let has = |face: &Arc<Face>| face.glyph(c).is_some();
         for font in fonts {
             if let Some(face) = self.face(*font)?.filter(has) {
                 return Ok(Some(face));
             }
         }
-        let other = match self.ask(Question::Character(c))? {
-            Some(font) => self.face(font)?.filter(has),
-            None => None,
-        };
-        Ok(other)
+        for is_emoji in [true, false] {
+            // Any character that no emoji's font has is asked for as another is.
+            if is_emoji && !wants {
+                continue;
+            }
+            let Some(font) = self.ask(Question::Character(c, is_emoji))? else {
+                continue;
+            };
+            if let Some(face) = self.face(font)?.filter(has) {
+                return Ok(Some(face));
+            }
+        }
+        Ok(None)
     }
 
     /// The text cut where another face begins. A character that has a glyph nowhere stands in the first face, whose box it shows.
@@ -229,11 +242,14 @@ impl FaceTable {
         let fonts = self.fonts(font)?;
         let first = self.first(&fonts)?;
         let mut parts: Vec<Part> = Vec::new();
-        let mut known: HashMap<char, Option<Arc<Face>>, Seeded> = HashMap::default();
+        let mut known: HashMap<(char, bool), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
         let mut at = 0;
-        for c in char::decode_utf16(units.iter().copied()) {
-            let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+        let characters = char::decode_utf16(units.iter().copied());
+        let characters = characters.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
+        let mut characters = characters.peekable();
+        while let Some(c) = characters.next() {
+            let is_emoji = cluster::is_emoji(c, characters.peek().copied());
             let end = at + c.len_utf16();
             let last = parts.last_mut();
             // What belongs to the character before it is drawn with that one's face.
@@ -243,17 +259,17 @@ impl FaceTable {
                 (last.end, at) = (end, end);
                 continue;
             }
-            let face = match known.get(&c) {
+            let face = match known.get(&(c, is_emoji)) {
                 Some(face) => face.clone(),
                 None => {
                     let found = match cluster::is_drawn(c) {
-                        true => self.matching(&fonts, c),
+                        true => self.matching(&fonts, c, is_emoji),
                         false => Ok(None),
                     };
                     // The others are asked for as well, so that all come in one round.
                     waits |= found.is_err();
                     let face = found.unwrap_or(None).or(first.clone());
-                    known.insert(c, face.clone());
+                    known.insert((c, is_emoji), face.clone());
                     face
                 }
             };

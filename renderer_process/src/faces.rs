@@ -36,9 +36,9 @@ fn question(of: OwnQuestion) -> Option<Question> {
             };
             Question::Generic { kind, look }
         }
-        OwnQuestion::Character(c) => Question::Character {
+        OwnQuestion::Character(c, is_emoji) => Question::Character {
             character: c.into(),
-            language: Str::new("").expect("it is short"),
+            language: Str::new(if is_emoji { Question::EMOJI } else { "" }).expect("it is short"),
         },
     })
 }
