@@ -127,3 +127,8 @@ partial interface Selection {
   readonly attribute Node? extentNode;
   readonly attribute unsigned long extentOffset;
 };
+
+partial interface IDBVersionChangeEvent {
+  readonly attribute DOMString dataLoss;
+  readonly attribute DOMString dataLossMessage;
+};

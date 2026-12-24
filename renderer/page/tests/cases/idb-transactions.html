@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script src="idb-lib.js"></script>
+<script>
+const wait = time => new Promise(resolve => setTimeout(resolve, time));
+const names = async () => show((await indexedDB.databases()).map(({ name, version }) => name + " " + version).sort());
+const watch = (name, target, ...kinds) => { for (const kind of kinds) target.addEventListener(kind, event => { print(name, kind, "at", event.target.constructor.name, event.eventPhase, event.bubbles, event.cancelable); }); };
+(async () => {
+  say("version 0", () => indexedDB.open("a", 0)); say("version bad", () => indexedDB.open("a", -1)); say("version text", () => indexedDB.open("a", "x")); say("no name", () => indexedDB.open());
+  // The way of an event, and what an unhandled error does.
+  let db = await open("one", undefined, (db, tx, event) => { print("made", event.oldVersion, event.newVersion); db.createObjectStore("s"); });
+  print(db.version, await names());
+  watch("db", db, "abort", "error", "complete", "success", "close");
+  let tx = db.transaction("s", "readwrite"), store = tx.objectStore("s"); watch("tx", tx, "abort", "error", "complete", "success");
+  let request = store.add(1, 1); watch("request", request, "success", "error"); request = store.add(2, 1); watch("again", request, "success", "error"); const behind = store.add(3, 3); watch("behind", behind, "success", "error");
+  print(await over(tx), show(behind.error), show(request.error) === show(tx.error), request.error === tx.error, behind.readyState, behind.transaction === tx);
+  print("left", await done(db.transaction("s").objectStore("s").getAll()));
+  // An exception in a handler, a call to abort(), and one behind the handler.
+  tx = db.transaction("s", "readwrite"); request = tx.objectStore("s").put(1, 1); request.onsuccess = () => { throw new Error("mine"); }; window.onerror = message => { print("onerror", message); return true; }; print(await over(tx)); window.onerror = null;
+  tx = db.transaction("s", "readwrite"); store = tx.objectStore("s"); request = store.put(1, 1); watch("aborted", request, "error"); tx.abort(); say("put then", () => store.put(1, 2)); say("abort then", () => tx.abort()); print(await over(tx), show(request.error), show(tx.error));
+  tx = db.transaction("s", "readwrite"); store = tx.objectStore("s"); await done(store.put(1, 1)); store.put(2, 2); await null; store.put(3, 3); print("in jobs", await over(tx));
+  tx = db.transaction("s", "readwrite"); store = tx.objectStore("s"); await done(store.put(4, 4)); await wait(20); say("too late", () => store.put(5, 5)); print(await done(db.transaction("s").objectStore("s").count()));
+  tx = db.transaction("s", "readwrite"); store = tx.objectStore("s"); request = store.put(6, 6); tx.commit(); say("put behind commit", () => store.put(7, 7)); say("commit again", () => tx.commit()); say("abort behind commit", () => tx.abort()); watch("committed", request, "success"); print(await over(tx));
+  tx = db.transaction("s"); print("empty", await over(tx)); tx = db.transaction("s"); setTimeout(() => say("late", () => tx.objectStore("s").get(1)), 0); print("empty again", await over(tx));
+  tx = db.transaction("s", "readwrite"); store = tx.objectStore("s"); say("getter", () => store.put({ get a() { return store.put(8, 8); } }, 8)); say("still", () => store.put(9, 9).readyState); print(await over(tx));
+  tx = db.transaction("s", "readwrite"); request = tx.objectStore("s").add(1, 1); request.onerror = event => { event.preventDefault(); print("prevented"); }; print(await over(tx));
+  // Which transactions wait.
+  const order = [], step = (name, tx, run) => { const request = run(tx.objectStore("s")); request.onsuccess = () => order.push(name + " " + show(request.result)); tx.oncomplete = () => order.push(name + " over"); return tx; };
+  step("write", db.transaction("s", "readwrite"), store => store.put("w", 1)); step("read", db.transaction("s"), store => store.get(1)); step("read 2", db.transaction("s"), store => store.get(1)); step("write 2", db.transaction("s", "readwrite"), store => store.put("w2", 1)); await over(step("read 3", db.transaction("s"), store => store.get(1))); print(order.join(", "));
+  // Versions, blocking, and closing.
+  print(show(await open("one", 1)), show(await open("one", 0.5).catch(error => error))); 
+  const old = await open("two", 5, db => db.createObjectStore("s")); print(show(await open("two", 4))); watch("old", old, "versionchange", "close");
+  const upgrade = indexedDB.open("two", 6); for (const kind of ["blocked", "upgradeneeded", "success", "error"]) upgrade.addEventListener(kind, event => print("upgrade", kind, event.oldVersion, event.newVersion, upgrade.readyState, upgrade.transaction && upgrade.transaction.mode, String(event)));
+  await wait(50); print("closing"); old.close(); await done(upgrade); let next = upgrade.result; print(next.version, upgrade.transaction, upgrade.source, old.version, String(upgrade));
+  next.onversionchange = event => { print("versionchange", event.oldVersion, event.newVersion, event.target === next); next.close(); };
+  const gone = indexedDB.deleteDatabase("two"); gone.onblocked = () => print("never"); await new Promise(resolve => { gone.onsuccess = event => { print("deleted", String(event), event.oldVersion, event.newVersion, gone.result, gone.readyState); resolve(); }; });
+  await new Promise(resolve => { const none = indexedDB.deleteDatabase("nothing"); none.onsuccess = event => { print("deleted none", String(event), event.oldVersion, event.newVersion, none.result); resolve(); }; }); print(await names());
+  // An upgrade that ends otherwise.
+  request = indexedDB.open("three", 2); let made, handle; request.onupgradeneeded = () => { made = request.result; handle = made.createObjectStore("s"); handle.createIndex("i", "i"); request.transaction.abort(); print("in it", request.readyState); }; request.onerror = event => { event.preventDefault(); print("three", show(request.error), request.readyState, request.transaction); say("result", () => request.result); }; await wait(50);
+  print(made.version, show(made.objectStoreNames), handle.name, show(handle.indexNames)); say("dead", () => made.transaction("s")); print(await names());
+  let first = await open("three", 1, db => { db.createObjectStore("a").put(1, 1); db.createObjectStore("b"); }); first.close();
+  request = indexedDB.open("three", 2); request.onupgradeneeded = () => { const db = request.result, a = request.transaction.objectStore("a"); a.put(2, 2); a.name = "c"; a.createIndex("i", ""); db.deleteObjectStore("b"); db.createObjectStore("d"); print(show(db.objectStoreNames)); db.addEventListener("abort", () => print("abort at db", show(db.objectStoreNames), db.version, a.name, show(a.indexNames))); throw new Error("mine"); }; window.onerror = () => true; print(await new Promise(resolve => { request.onerror = event => { event.preventDefault(); resolve(show(request.error)); }; })); window.onerror = null;
+  first = await open("three"); print(first.version, show(first.objectStoreNames), await done(first.transaction("a").objectStore("a").getAllKeys())); first.close();
+  request = indexedDB.open("three", 3); request.onupgradeneeded = () => { request.result.close(); }; print(await done(request));
+  first = await open("three", 4, (db, tx) => { const a = tx.objectStore("a"); a.put({ k: 1 }, 5); a.put({ k: 1 }, 6); a.createIndex("k", "k"); tx.addEventListener("abort", () => print("never")); }); print(first.version, await done(first.transaction("a").objectStore("a").index("k").getAllKeys(1))); first.close();
+  print(show(await open("three", 5, (db, tx) => { tx.objectStore("a").createIndex("u", "k", { unique: true }); tx.addEventListener("abort", () => print("no index", show(tx.error))); })));
+  // Two requests for one name.
+  const both = [indexedDB.open("four", 1), indexedDB.open("four", 2)], kinds = []; both.forEach((request, i) => { for (const kind of ["upgradeneeded", "success", "blocked"]) request.addEventListener(kind, () => { kinds.push(i + " " + kind); if (kind === "success") request.result.onversionchange = () => { kinds.push(i + " versionchange"); request.result.close(); }; }); }); await new Promise(resolve => { both[1].addEventListener("success", resolve); }); print(kinds.join(", ")); both[1].result.close();
+})().catch(error => print("ends", error.name, error.message));
+</script>

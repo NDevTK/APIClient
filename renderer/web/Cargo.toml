@@ -21,6 +21,7 @@ renderer-idl.workspace = true
 renderer-js.workspace = true
 renderer-layout.workspace = true
 sha.workspace = true
+unicode.workspace = true
 url.workspace = true
 
 [dev-dependencies]

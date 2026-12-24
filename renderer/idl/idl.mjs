@@ -86,6 +86,7 @@ const INTERFACES = `
   DOMRectList
   DOMRectReadOnly
   DOMStringMap
+  DOMStringList
   DOMTokenList
   Element
   ErrorEvent
@@ -107,6 +108,7 @@ const INTERFACES = `
   HTMLDocument
   HTMLFormControlsCollection
   HTMLOptionsCollection
+  IDB*
   IdleDeadline
   InputEvent
   IntersectionObserver

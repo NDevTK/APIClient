@@ -72,6 +72,7 @@ pub type TypeId = u16;
 
 /// Those of `any` and of DOMString.
 pub const ANY: TypeId = table::T::Any as TypeId;
+pub const GET_ALL_OPTIONS: TypeId = table::T::IDBGetAllOptions as TypeId;
 pub const TEXT: TypeId = table::T::DOMString as TypeId;
 
 /// That of `sequence<DOMString>`, which `define` of custom elements makes of what the page's getters give.

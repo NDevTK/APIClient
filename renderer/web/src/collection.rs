@@ -490,8 +490,10 @@ pub fn own(
             place: Place::Computed,
         });
     }
-    if matches!(home, Home::FileList | Home::DOMRectList)
-        && let Key::Index(index) = key
+    if matches!(
+        home,
+        Home::FileList | Home::DOMRectList | Home::DOMStringList
+    ) && let Key::Index(index) = key
     {
         return blob::file(mem, r, index).map(|value| Property {
             value,
@@ -640,7 +642,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
         Some(Home::NamedNodeMap) => attr::count(mem, r),
         Some(home) if plugins::is_list(home) => plugins::count(home),
         Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
-        Some(Home::FileList | Home::DOMRectList) => blob::count(mem, r),
+        Some(Home::FileList | Home::DOMRectList | Home::DOMStringList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
         Some(Home::CSSRuleList | Home::StyleSheetList) => stylesheet::length(interpreter, mem, r),
         _ => 0,

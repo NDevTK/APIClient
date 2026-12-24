@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const show = key => key === undefined ? "undefined" : key === null ? "null" : Array.isArray(key) ? "[" + key.map(show).join() + "]" : key instanceof Date ? "Date " + key.getTime()
+  : key instanceof ArrayBuffer ? "bytes " + new Uint8Array(key) : typeof key === "string" ? JSON.stringify(key) : Object.is(key, -0) ? "-0" : String(key);
+const say = (name, run) => { try { print(name, run()); } catch (error) { print(name, "threw", error.name + ": " + error.message); } };
+const bytes = (...all) => new Uint8Array(all), own = [1], loop = []; loop.push(loop);
+const odd = [1, 2, 3]; Object.defineProperty(odd, 1, { get() { return "read"; } });
+const throws = [1]; Object.defineProperty(throws, 0, { get() { throw new RangeError("mine"); } });
+const kept = { "number": 5, "minus zero": -0, "infinity": -Infinity, "text": "a", "empty": "", "lone": "\ud800", "date": new Date(7), "buffer": bytes(1, 2).buffer, "view": bytes(1, 2, 3).subarray(1), "data view": new DataView(bytes(4, 5).buffer, 1),
+  "list": [1, "a", [], [new Date(1)]], "twice": [own, own], "getter": odd };
+const refused = { "nan": NaN, "no date": new Date(NaN), "undefined": undefined, "null": null, "true": true, "object": {}, "boxed": new Number(1), "boxed text": new String("a"), "bigint": 1n, "symbol": Symbol("a"), "function": () => 1, "hole": [1, , 2], "nested": [1, {}], "loop": loop, "throws": throws, "element": document.head,
+  "proxy": new Proxy([1], {}), "regexp": /a/ };
+for (const [name, key] of Object.entries(kept)) { say(name, () => show(IDBKeyRange.only(key).lower)); }
+for (const [name, key] of Object.entries(refused)) { say(name, () => show(IDBKeyRange.only(key).lower)); }
+const order = [-Infinity, -1, -0, 0, 1, Infinity, new Date(-1), new Date(0), "", "A", "a", "aa", "\ud83d\ude00", "\uffff", bytes().buffer, bytes(0).buffer, bytes(0, 1).buffer, bytes(255), [], [-1], [1], [1, 2], ["a"], [[]], [[], 1], [[1]]];
+print(order.map((a, i) => order.map((b, j) => indexedDB.cmp(a, b)).join()).join(" "));
+say("cmp", () => indexedDB.cmp(1)); say("cmp bad", () => indexedDB.cmp(1, {})); say("cmp bad first", () => indexedDB.cmp({}, throws));
+const range = r => [show(r.lower), show(r.upper), r.lowerOpen, r.upperOpen, Object.prototype.toString.call(r)].join(" ");
+say("only", () => range(IDBKeyRange.only(1))); say("lower", () => range(IDBKeyRange.lowerBound("a"))); say("lower open", () => range(IDBKeyRange.lowerBound("a", true)));
+say("upper", () => range(IDBKeyRange.upperBound([1]))); say("upper open", () => range(IDBKeyRange.upperBound([1], 1))); say("bound", () => range(IDBKeyRange.bound(1, 2, true))); say("bound of one", () => range(IDBKeyRange.bound(1, 1)));
+say("bound of one open", () => range(IDBKeyRange.bound(1, 1, true))); say("bound turned", () => range(IDBKeyRange.bound(2, 1))); say("bound bad", () => IDBKeyRange.bound(1, null)); say("bound short", () => IDBKeyRange.bound(1)); say("lower bad", () => IDBKeyRange.lowerBound());
+say("same", () => { const r = IDBKeyRange.only([1]); return r.lower === r.lower; });
+for (const key of [0, 1, 1.5, 2, "a", [1]]) say("includes " + show(key), () => [IDBKeyRange.bound(1, 2), IDBKeyRange.bound(1, 2, true, true), IDBKeyRange.lowerBound(1), IDBKeyRange.upperBound("a", true)].map(r => r.includes(key)));
+say("includes nothing", () => IDBKeyRange.only(1).includes()); say("includes bad", () => IDBKeyRange.only(1).includes({}));
+say("new", () => new IDBKeyRange); say("new factory", () => new IDBFactory); print(indexedDB === window.indexedDB, String(indexedDB));
+for (const name of Object.getOwnPropertyNames(window).filter(name => name.startsWith("IDB")).sort()) print(name, Object.getOwnPropertyNames(window[name].prototype).sort());
+</script>

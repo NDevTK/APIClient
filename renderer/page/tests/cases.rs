@@ -327,6 +327,21 @@ fn a_digest_is_that_of_chrome() {
 }
 
 #[test]
+fn keys_are_those_of_chrome() {
+    check("idb-keys");
+}
+
+#[test]
+fn stores_have_what_they_have_in_chrome() {
+    check("idb-stores");
+}
+
+#[test]
+fn transactions_go_as_in_chrome() {
+    check("idb-transactions");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }

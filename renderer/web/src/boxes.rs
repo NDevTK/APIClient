@@ -10,7 +10,7 @@ use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::tree::is_connected;
-use crate::{ambient, image, platform, rendering, script, window};
+use crate::{ambient, image, platform, rendering, window};
 use renderer_base::Work;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;

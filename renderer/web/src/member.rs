@@ -192,6 +192,15 @@ pub struct Web {
     pub range_contents: Machine,
     pub range_insert: Machine,
     pub clone_node: Machine,
+    /// Those of `indexed_db`.
+    pub to_key: Machine,
+    pub operate: Machine,
+    pub perform: Machine,
+    pub finish_transaction: Machine,
+    pub abort_transaction: Machine,
+    pub fail_request: Machine,
+    pub tell_abort: Machine,
+    pub proceed: Machine,
     /// `image::decode`.
     pub decode: Machine,
     /// `selection::tell`.
@@ -810,6 +819,44 @@ pub fn tables() -> Tables {
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let to_key = machine(&mut tables, "to_key", 2, crate::indexed_db::key::convert);
+    let operate = machine(
+        &mut tables,
+        "operate",
+        4,
+        crate::indexed_db::operations::operate,
+    );
+    let perform = machine(
+        &mut tables,
+        "perform",
+        4,
+        crate::indexed_db::transaction::perform,
+    );
+    let finish_transaction = machine(
+        &mut tables,
+        "finish_transaction",
+        2,
+        crate::indexed_db::transaction::finish,
+    );
+    let abort_transaction = machine(
+        &mut tables,
+        "abort_transaction",
+        0,
+        crate::indexed_db::transaction::abort,
+    );
+    let fail_request = machine(
+        &mut tables,
+        "fail_request",
+        2,
+        crate::indexed_db::transaction::fail,
+    );
+    let tell_abort = machine(
+        &mut tables,
+        "tell_abort",
+        2,
+        crate::indexed_db::transaction::tell_abort,
+    );
+    let proceed = machine(&mut tables, "proceed", 4, crate::indexed_db::open::proceed);
     let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
@@ -930,6 +977,14 @@ pub fn tables() -> Tables {
         range_insert,
         clone_node,
         decode,
+        to_key,
+        operate,
+        perform,
+        finish_transaction,
+        abort_transaction,
+        fail_request,
+        tell_abort,
+        proceed,
         selection_changed,
         streams,
         settings,

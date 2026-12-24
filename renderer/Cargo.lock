@@ -225,6 +225,7 @@ dependencies = [
  "renderer-js",
  "renderer-layout",
  "sha",
+ "unicode",
  "url",
 ]
 

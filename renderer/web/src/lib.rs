@@ -44,6 +44,7 @@ pub mod html_element;
 pub mod hyperlink;
 pub mod image;
 pub mod import_map;
+mod indexed_db;
 mod inner_text;
 pub mod intersection;
 pub mod iterable;
@@ -148,6 +149,16 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<streams::pipe::Pipe>(),
     Kind::of::<streams::iterate::Iter>(),
     Kind::of::<cookie::Cookies>(),
+    Kind::of::<indexed_db::records::Records>(),
+    Kind::of::<indexed_db::Factory>(),
+    Kind::of::<indexed_db::Database>(),
+    Kind::of::<indexed_db::ObjectStore>(),
+    Kind::of::<indexed_db::Index>(),
+    Kind::of::<indexed_db::Connection>(),
+    Kind::of::<indexed_db::Transaction>(),
+    Kind::of::<indexed_db::Request>(),
+    Kind::of::<indexed_db::Cursor>(),
+    Kind::of::<indexed_db::StoreHandle>(),
 ];
 
 /// The interfaces a page finds in alphabetical order, each with its algorithms: its own and those of the mixins it includes. An HTML
@@ -195,6 +206,19 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CSSScopeRule, &[]),
     (Home::CSSStartingStyleRule, &[]),
     (Home::SubtleCrypto, &[subtle::MEMBERS]),
+    (Home::DOMStringList, &[indexed_db::members::STRINGS]),
+    (Home::IDBCursor, &[indexed_db::members::CURSOR]),
+    (Home::IDBCursorWithValue, &[indexed_db::members::CURSOR_VALUE]),
+    (Home::IDBDatabase, &[indexed_db::members::DATABASE]),
+    (Home::IDBFactory, &[indexed_db::members::FACTORY]),
+    (Home::IDBIndex, &[indexed_db::members::INDEX]),
+    (Home::IDBKeyRange, &[indexed_db::members::RANGE]),
+    (Home::IDBObjectStore, &[indexed_db::members::STORE]),
+    (Home::IDBOpenDBRequest, &[]),
+    (Home::IDBRecord, &[indexed_db::members::RECORD]),
+    (Home::IDBRequest, &[indexed_db::members::REQUEST]),
+    (Home::IDBTransaction, &[indexed_db::members::TRANSACTION]),
+    (Home::IDBVersionChangeEvent, &[event::NEW_ONE, indexed_db::members::VERSION_CHANGE]),
     (Home::CSSStyleDeclaration, &[style::MEMBERS]),
     (Home::CSSStyleRule, &[stylesheet::STYLE_RULE, stylesheet::GROUP]),
     (Home::CSSStyleSheet, &[stylesheet::CSS_STYLE_SHEET]),
@@ -409,6 +433,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         fetch::WINDOW,
         tasks::TIMERS,
         crypto::WINDOW,
+        indexed_db::members::WINDOW,
         custom_elements::WINDOW,
         base64::WINDOW,
                 ambient::WINDOW,
