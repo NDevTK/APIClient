@@ -131,8 +131,12 @@ traces what it alone holds and takes what it shares as alive.
 
 - The host: the zone and its policies, the network stack, the sandbox, the window and the panel. The C engine's ABI does not stay
   (section 12).
-- The fixture documents and their expected rows, WPT, test262, and what was measured in Chrome. A row judges the engine's
-  output text, so the C judges run over the Rust engine's output.
+- WPT, test262, html5lib's cases, `testing/findings`, and what was measured in Chrome. They judge the renderer, and nothing of the C
+  engine does: its code is no reference, for a web feature as little as for the heap, and its fixtures' expected rows are what older
+  code was made to answer. Each part is written from the standard's text and from Chrome's answers, and a test's expected value is
+  taken from one of the two, with its source.
+- A red test is allowed while the renderer grows. The counts of WPT and test262 say how far it is; only a crate's own tests, which
+  state what the crate claims, hold a commit back.
 - The rules of `CLAUDE.md` and `docs/spec/`. Where one describes today's mechanism (the delta swap, the DOM capture), the diff
   that ships the new engine rewrites it.
 - Rust's own library only. No crate is added.
@@ -150,7 +154,7 @@ Both are measured against the C engine on the same machine in the same session, 
 
 | Question | Passes when |
 |---|---|
-| Correct trees | html5lib tree construction and WPT parsing: nothing the C engine passes fails, and every other difference is settled with Chrome |
+| Correct trees | html5lib tree construction and WPT parsing, and every difference is settled with Chrome |
 | Parsing the saved pages | no more processor time than Lexbor |
 | Property reads, calls and closures in loops | no more than 1.3 times the C interpreter's processor time, unknowns off |
 | The writes of real worlds, recorded from the C engine on helix, react.dev and linear, replayed on the heap | less memory a live world than the C engine's on each, and a switch whose cost does not grow with what a world wrote |
@@ -245,15 +249,16 @@ bounds, because the address space around the memory is reserved. As the engine s
 
 ## 7. Order after the slice
 
-1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and the fixtures. 3. The
+1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and Chrome. 3. The
 solver: constraints, domains, scheduler, journal, findings. 4. Fetch, navigation, workers and storage. 5. CSS, layout and
-paint. 6. The switch: one diff that ships the new engine and deletes the C one, once it passes what the C engine passes and its
-pictures and findings on the saved sites are no worse.
+paint. 6. The switch: one diff that ships the new engine and deletes the C one, once it is the
+better browser on real pages: judged on live and saved sites beside Chrome, by pictures, API records and findings. What the C engine
+passed and it does not is listed then, and is no condition.
 
 ## 8. The C engine until then
 
-It is closed. `engine/` takes a repair of a security fault or of a crash that ends a real site's page, and nothing else. Tests, measurements in Chrome, the solver's rules, the host, the zone and the sandboxed decoders go on, because they
-carry over.
+It is closed. `engine/` takes a repair of a security fault or of a crash that ends a real site's page, and nothing else. Tests,
+measurements in Chrome, the solver's rules, the host, the zone and the sandboxed decoders go on, because they carry over.
 
 ## 9. What can be built beside the first slice
 
@@ -273,7 +278,7 @@ no workflow, landing check or build calls goes at once.
 | What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
 | The corpora's runners (`wpt`, `test262`, `test262_browser`), `chrome_roll`, the generators of tables the Rust reads (`pslgen`, `idnagen`) and `idlgen` | moved to `tools/`, and pointed at the new engine |
 | `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
-| The fixture documents (`host/fixture/`) | their pages and expected rows moved to `testing/fixtures/`, judged from the new engine's output |
+| The fixture documents (`host/fixture/`) and `engine/tests/` | deleted |
 
 A script in `testing/` stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command.
 Any other is deleted.
