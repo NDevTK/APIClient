@@ -374,6 +374,17 @@ fn a_text_that_is_looked_for_in_a_list_is_solved() {
     assert_eq!((counts.solved, counts.proven), (3, 2));
 }
 
+/// A callback that answers with a comparison: the array's method asks the path what that is, once for each element.
+#[test]
+fn what_a_callback_answers_is_solved() {
+    check(
+        "var h = unknown('h', 'x');
+        print(['a', 'b'].some(n => n === h), ['a', 'b'].filter(n => n !== h).length);",
+        &[("a", "true 1"), ("b", "true 1"), ("x", "false 2")],
+        2,
+    );
+}
+
 /// How i18next-browser-languagedetector looks for the language in an address, as saved bundles hold it.
 #[test]
 fn a_library_that_reads_the_address_is_solved() {
