@@ -12,6 +12,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | Crate | Holds | Uses |
 |---|---|---|
 | `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
+| `unicode` | Unicode's properties and case mappings, as ECMAScript names them | nothing |
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
 | `js` | objects, shapes, unknowns, the interpreter; for now also the store, lexer, parser and compiler | `base`, `heap` |
 

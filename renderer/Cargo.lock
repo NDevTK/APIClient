@@ -17,3 +17,7 @@ dependencies = [
  "renderer-base",
  "renderer-heap",
 ]
+
+[[package]]
+name = "renderer-unicode"
+version = "0.0.0"
