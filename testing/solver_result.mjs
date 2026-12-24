@@ -17,7 +17,7 @@ export function solverResult() {
       else if (name === '@RECORD') records.set(body.identity, body);
       else if (name === '@GAP') gaps.add(body.what);
       else if (name === '@THREW') threw.add(body.what);
-      else if (name === '@SOLVERGONE') gone.push(body.why);
+      else if (name === '@SOLVERGONE' || name === '@PAGEGONE') gone.push(body.why);
       else if (name === '@SOLVING' && body.solved) solving++;
       else if (name === '@SOLVED') solved++;
     },

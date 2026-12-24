@@ -4,7 +4,7 @@ use crate::requests::{Asked, Asking};
 use apiclient_messages::fonts::File;
 use apiclient_messages::picture::{Frame, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::Long;
-use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong, frame};
+use apiclient_messages::{Document, Paths, Reader, Request, ToHost, ToRenderer, Way, Wrong, frame};
 use std::collections::{HashMap, HashSet};
 
 /// How a renderer broke the conversation.
@@ -17,6 +17,8 @@ pub enum Broken {
     /// It spoke of a document that was at rest, or let one rest whose bytes it does not have, or broke off what it said of it in
     /// parts, or said more than there may be.
     Order(Document),
+    /// It said of a document what only a renderer of its other paths says.
+    Paths(Document),
     /// It gave a request a number that is not greater than all before it, or did not say all of it in its order and nothing else,
     /// or more than a request may have.
     Request(Request),
@@ -70,6 +72,8 @@ pub struct Conversation {
     /// How many bytes it said of these.
     kept: usize,
     documents: HashMap<Document, State>,
+    /// Those of which it runs the visit alone, and those of which it runs all paths.
+    paths: HashMap<Document, Paths>,
     half: Option<Half>,
     /// The number of the last request, and those that have no answer yet.
     last: Request,
@@ -128,7 +132,12 @@ impl Conversation {
                 *shown = *frame;
                 return;
             }
-            ToRenderer::Commit { document, .. } => (document, None, State::Opening),
+            ToRenderer::Commit {
+                document, paths, ..
+            } => {
+                self.paths.insert(*document, paths.clone());
+                (document, None, State::Opening)
+            }
             ToRenderer::Opens { document, last, .. } => {
                 let to = if *last {
                     State::Loading
@@ -205,9 +214,15 @@ impl Conversation {
             },
             (None, message) => match message {
                 ToHost::Ask {
-                    document, request, ..
+                    document,
+                    request,
+                    way: Way { forced, pinned },
+                    ..
                 } => {
                     self.judge(document, &message)?;
+                    if forced || pinned {
+                        self.judge_paths(document, Paths::All)?;
+                    }
                     if request <= self.last {
                         return Err(Broken::Request(request));
                     }
@@ -277,7 +292,9 @@ impl Conversation {
             return Ok(None);
         }
         let long = Long::of(&whole).map_err(Broken::Bytes)?;
-        if matches!(long, Long::Did { .. }) {
+        let is_visits = matches!(long, Long::Did { .. });
+        self.judge_paths(document, if is_visits { Paths::Visit } else { Paths::All })?;
+        if is_visits {
             self.kept = self.kept.saturating_sub(whole.len());
         }
         Ok(Some(Heard::Long(document, Box::new(long))))
@@ -290,6 +307,7 @@ impl Conversation {
             Some(State::Opening | State::Loading) => return Err(Broken::Order(document)),
             Some(State::Solving | State::Resting) => {}
         }
+        self.judge_paths(document, Paths::Visit)?;
         let [last, shown] = self.frames.entry(document).or_default();
         let is_next = last.checked_add(1) == Some(frame.number);
         let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
@@ -299,6 +317,12 @@ impl Conversation {
         }
         *last = frame.number;
         Ok(())
+    }
+
+    /// Whether it runs these paths of a document that it was given.
+    fn judge_paths(&self, document: Document, paths: Paths) -> Result<(), Broken> {
+        let is_its = self.paths.get(&document) == Some(&paths);
+        is_its.then_some(()).ok_or(Broken::Paths(document))
     }
 
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
@@ -329,12 +353,17 @@ mod tests {
         Bytes, Cache, Credentials, Destination, End, List, Mode, On, Redirect, Str, Waits, Way,
     };
 
-    /// Document 1 has its bytes and document 2 waits for more.
+    /// Document 1 has its bytes and is visited, and document 2 waits for more and is solved.
     fn conversation() -> Conversation {
         let mut conversation = Conversation::default();
         for number in [1, 2] {
             conversation.say(&ToRenderer::Commit {
                 document: Document(number),
+                paths: if number == 1 {
+                    Paths::Visit
+                } else {
+                    Paths::All
+                },
                 work: 1,
             });
             conversation.say(&ToRenderer::Opens {
@@ -357,7 +386,7 @@ mod tests {
             request: Request(request),
             way: Way {
                 forced: false,
-                pinned: true,
+                pinned: document == 2,
             },
             at: 0,
             method: Str::new("PUT").unwrap(),
@@ -431,6 +460,7 @@ mod tests {
         ToHost::Resting {
             document: Document(document),
             waits: Waits::Nothing,
+            at: 0,
         }
     }
 
@@ -482,7 +512,7 @@ mod tests {
         assert_eq!(first.body, Some(b"abcde".to_vec()));
         let one = |value: &[u8]| ("x-a".to_owned(), value.to_vec());
         assert_eq!(first.headers, [one(b"a"), one(b"")]);
-        assert!(first.way.pinned && !first.way.forced);
+        assert!(!first.way.pinned && !first.way.forced);
         assert_eq!((second.document, second.body), (Document(2), None));
         assert_eq!(third.body, Some(Vec::new()));
     }

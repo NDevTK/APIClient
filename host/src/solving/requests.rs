@@ -31,11 +31,11 @@ fn is_value(bytes: &[u8]) -> bool {
 /// Residual: a referrer policy that a `<meta>`, the request itself or an element states is not looked at, which `Ask` has no place
 /// for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
 ///
-/// `is_visited`: whether the person has the page before them. What it asks for once they left it is no act of the visit.
+/// `is_visits`: whether the renderer that asks runs the visit, whose requests are the person's.
 pub fn request(
     asked: &Asked,
     document: &DocumentRecord,
-    is_visited: bool,
+    is_visits: bool,
     not_before: Instant,
 ) -> Result<FetchRequest, String> {
     let mut forbidden = ["CONNECT", "TRACE", "TRACK"].iter();
@@ -59,8 +59,11 @@ pub fn request(
     if asked.destination == Destination::Frame && asked.mode != Mode::SameOrigin {
         return Err(format!("a frame's document in the mode {:?}", asked.mode));
     }
-    // The visit's own act, by this browser, is the person's; what another path asks is the tool's.
-    let own = is_visited && !asked.way.forced && !asked.way.pinned;
+    // The visit's own act, by this browser, is the person's; what the solver's renderer asks is the tool's.
+    let own = is_visits;
+    if own && (asked.way.forced || asked.way.pinned) {
+        return Err("a request of another path from the visit's renderer".into());
+    }
     let role = if own { Role::Person } else { Role::Solving };
     // What a path computed from a text that is not the visit's holds an example.
     let bytes = if own { Bytes::Concrete } else { Bytes::Example };
@@ -206,7 +209,7 @@ fn filtered(asked: &Asked, response: Response) -> Reply {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use apiclient_messages::{Cache, Document, Request, Way};
     use apiclient_net::Header;
@@ -229,7 +232,7 @@ mod tests {
         }
     }
 
-    fn asked() -> Asked {
+    pub fn asked() -> Asked {
         Asked {
             document: Document(1),
             request: Request(1),
@@ -294,7 +297,7 @@ mod tests {
             forced: true,
             pinned: true,
         };
-        let other = request(&Asked { way, ..asked() }, &document(), true, now).expect("a request");
+        let other = request(&Asked { way, ..asked() }, &document(), false, now).expect("a request");
         assert_eq!(
             (other.provenance, other.pinned),
             (Reach::Forced, Pinned::Pinned)

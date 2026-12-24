@@ -46,7 +46,7 @@ fn crashed(panic: &std::panic::PanicHookInfo<'_>) {
     std::process::abort();
 }
 
-fn listen(to: &Sender<ToRenderer>, draw: &Sender<Told>) {
+fn listen(to: &Sender<ToRenderer>, draw: Option<&Sender<Told>>) {
     let mut channel = CHANNEL.get().expect("it is set before anything runs");
     let mut reader = Reader::default();
     let mut bytes = vec![0; 64 * 1024];
@@ -62,7 +62,10 @@ fn listen(to: &Sender<ToRenderer>, draw: &Sender<Told>) {
                     document,
                     frame,
                     wants,
-                } => draw.send(Told::Shown(document, frame, wants)).is_ok(),
+                } => {
+                    let draw = draw.expect("the zone is shown what it gave memory for");
+                    draw.send(Told::Shown(document, frame, wants)).is_ok()
+                }
                 message => to.send(message).is_ok(),
             };
             assert!(is_taken, "no thread of this process ends first");
@@ -70,7 +73,7 @@ fn listen(to: &Sender<ToRenderer>, draw: &Sender<Told>) {
     }
 }
 
-fn run(from: &Receiver<ToRenderer>, draw: &Sender<Told>) -> ! {
+fn run(from: &Receiver<ToRenderer>, draw: Option<&Sender<Told>>) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
@@ -86,8 +89,12 @@ fn run(from: &Receiver<ToRenderer>, draw: &Sender<Told>) -> ! {
             from.try_recv().ok()
         };
         match next {
-            Some(ToRenderer::Commit { document, work }) => {
-                let was = documents.insert(document, Document::new(work));
+            Some(ToRenderer::Commit {
+                document,
+                paths,
+                work,
+            }) => {
+                let was = documents.insert(document, Document::new(paths, work));
                 assert!(was.is_none(), "{document:?} was committed twice");
             }
             Some(ToRenderer::Opens {
@@ -138,6 +145,7 @@ fn run(from: &Receiver<ToRenderer>, draw: &Sender<Told>) -> ! {
                     let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
                     if let Some((at, picture)) = picture {
                         let told = Told::Page(*number, at, picture);
+                        let draw = draw.expect("a visit is given memory to draw in");
                         draw.send(told)
                             .expect("the drawing thread never ends first");
                     }
@@ -183,7 +191,12 @@ fn run(from: &Receiver<ToRenderer>, draw: &Sender<Told>) -> ! {
                 if of.runs {
                     running.push_back(document);
                 } else if of.rests(&waits) {
-                    say(&ToHost::Resting { document, waits });
+                    let at = of.visit_at();
+                    say(&ToHost::Resting {
+                        document,
+                        waits,
+                        at,
+                    });
                 }
             }
         }
@@ -199,15 +212,19 @@ fn main() {
     let mut locked = lockdown(Role::Renderer, &[]);
     assert!(CHANNEL.set(locked.channel()).is_ok(), "it is set once");
     std::panic::set_hook(Box::new(crashed));
-    let memory = locked.region().expect("the zone shares memory with it");
+    // Where it runs a visit, which it draws.
+    let memory = locked.region();
     let (to, from) = channel();
-    let (draw, drawn) = channel();
     let (up, is_up) = channel();
+    let mut draw = None;
+    let mut threads: Vec<Box<dyn FnOnce() + Send>> = Vec::new();
+    if let Some(memory) = memory {
+        let (tell, drawn) = channel();
+        draw = Some(tell);
+        threads.push(Box::new(move || raster::run(&drawn, &memory, &say)));
+    }
     let listens = draw.clone();
-    let threads: [Box<dyn FnOnce() + Send>; 2] = [
-        Box::new(move || listen(&to, &listens)),
-        Box::new(move || raster::run(&drawn, &memory, &say)),
-    ];
+    threads.push(Box::new(move || listen(&to, listens.as_ref())));
     // A sealed process makes no thread, and a thread that starts calls what a sealed one may not.
     for thread in threads {
         let up = up.clone();
@@ -218,5 +235,5 @@ fn main() {
         is_up.recv().expect("the thread starts");
     }
     locked.seal();
-    run(&from, &draw)
+    run(&from, draw.as_ref())
 }

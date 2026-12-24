@@ -8,11 +8,11 @@
 
 use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_messages::picture::{Area as Part, Frame, MEMORY, TILE, TILES, Tile};
-use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Step};
+use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Sighting, Step};
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Size, Target, Window};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, On, Reader, Redirect,
-    Request, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, On, Paths, Reader,
+    Redirect, Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -60,9 +60,9 @@ struct Heard {
 }
 
 impl Heard {
-    fn start(program: &Path, args: &[&OsStr]) -> Heard {
+    fn start(program: &Path, args: &[&OsStr], paths: Paths) -> Heard {
         let pump = Pump::new();
-        let renderer = Renderer::start(&pump, program, args, Priority::UserBlocking);
+        let renderer = Renderer::start(&pump, program, args, paths);
         Heard {
             renderer: renderer.unwrap_or_else(|refused| panic!("{}", refused.0)),
             pump,
@@ -72,7 +72,9 @@ impl Heard {
 
     fn stand_in(mode: &str) -> Heard {
         let me = std::env::current_exe().expect("this program has a path");
-        Heard::start(&me, &[OsStr::new(STAND_IN), OsStr::new(mode)])
+        let is_visits = matches!(mode, "jump" | "place" | "ahead" | "forces" | "finds");
+        let paths = if is_visits { Paths::Visit } else { Paths::All };
+        Heard::start(&me, &[OsStr::new(STAND_IN), OsStr::new(mode)], paths)
     }
 
     fn next(&mut self) -> Event {
@@ -285,7 +287,7 @@ fn rows_are_as_stated() {
         }
     }
     // One renderer solves them all, one behind the other.
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     let (mut found, mut wrong) = (BTreeSet::new(), Vec::new());
     for (number, (address, visit)) in (1..).zip(&visits) {
         let file = address
@@ -351,7 +353,7 @@ fn rows_are_as_stated() {
 
 /// Two documents of one renderer are told apart, each by its number, however their messages cross.
 fn two_documents_are_solved_beside_each_other() {
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     let page = b"<script>document.write(name)</script>";
     heard.commit(1, "http://a.test/", "", page);
     heard.commit(
@@ -382,7 +384,7 @@ fn two_documents_are_solved_beside_each_other() {
 
 /// A document larger than one message crosses in pieces, cut inside of a character too.
 fn a_long_document_is_whole() {
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     let long = "\u{20AC}".repeat(ToRenderer::BODY);
     let page = format!("<p>{long}</p><script>document.write(name)</script>");
     heard.commit(1, "http://a.test/", "", page.as_bytes());
@@ -430,7 +432,7 @@ fn requests_are_asked_and_answered() {
             _ => return Answer::Failed,
         })
     };
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     heard.commit(1, "http://a.test/", "", page.as_bytes());
     let said = solve_with(&mut heard, 1, server);
     heard.end();
@@ -495,7 +497,7 @@ fn a_size_waits_for_its_font() {
     let page = b"<body style='font: 20px Ahem'><b id=b>xxx</b><script>
         try { if (b.offsetWidth == 60 && getComputedStyle(b.parentNode).width == '1264px') document.write(name); }
         catch (e) { document.write(e + name); }</script>";
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     for number in [1, 2] {
         heard.commit(number, "http://a.test/", "", page);
         let said = solve(&mut heard, number);
@@ -532,7 +534,7 @@ fn each_destination_crosses() {
             _ => made("text/javascript", b""),
         }
     };
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::All);
     heard.commit(1, "http://a.test/", "", page);
     let said = solve_with(&mut heard, 1, server);
     heard.end();
@@ -579,7 +581,7 @@ fn a_visit_finds_what_another_left() {
         document.links[0].click(); location.reload();</script>";
     let text = |of: &str| Str::new(of).expect("short");
     let title = |of: &str| Did::Title { title: text(of) };
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
     let before = Opens {
         before: 2,
         ..opens("https://a.test/p")
@@ -692,8 +694,9 @@ fn a_visit_finds_what_another_left() {
 }
 
 /// What breaks the conversation, by how the stand-in does it. `None` where it speaks as it may: the control.
-fn breaks() -> [(&'static str, Option<IsExpected>); 17] {
+fn breaks() -> [(&'static str, Option<IsExpected>); 21] {
     let bytes = |broken: &Broken| matches!(broken, Broken::Bytes(_));
+    let paths = |broken: &Broken| *broken == Broken::Paths(Document(1));
     [
         ("honest", None),
         ("long", Some(bytes)),
@@ -712,6 +715,11 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 17] {
         ("jump", Some(|b| *b == Broken::Frame(2))),
         ("place", Some(|b| *b == Broken::Frame(1))),
         ("ahead", Some(|b| *b == Broken::Frame(3))),
+        // What only the renderer of the visit says, or only that of the solver.
+        ("acts", Some(paths)),
+        ("draws", Some(paths)),
+        ("forces", Some(paths)),
+        ("finds", Some(paths)),
     ]
 }
 
@@ -756,15 +764,24 @@ fn stand_in(mode: &str) -> ! {
         frame(&ToHost::Resting {
             document: Document(document),
             waits: Waits::Nothing,
+            at: 0,
         })
     };
-    let ask = |request, headers, bytes| {
+    let part = |long: Long| {
+        let bytes = long.bytes().expect("short");
+        frame(&ToHost::Part {
+            document: Document(1),
+            bytes: Bytes::new(bytes).expect("short"),
+            last: true,
+        })
+    };
+    let asks = |forced, request, headers, bytes| {
         frame(&ToHost::Ask {
             document: Document(1),
             request: Request(request),
             at: 0,
             way: Way {
-                forced: false,
+                forced,
                 pinned: false,
             },
             method: Str::new("GET").expect("short"),
@@ -780,6 +797,7 @@ fn stand_in(mode: &str) -> ! {
             bytes,
         })
     };
+    let ask = |request, headers, bytes| asks(false, request, headers, bytes);
     let bytes_of = |request| {
         frame(&ToHost::AskBytes {
             request: Request(request),
@@ -866,6 +884,18 @@ fn stand_in(mode: &str) -> ! {
         "jump" => drawn(2, 0),
         "place" => drawn(1, TILES as u32),
         "ahead" => [drawn(1, 0), drawn(2, 0), drawn(3, 0)].concat(),
+        "acts" => part(Long::Did {
+            at: 0,
+            did: Did::Loaded,
+        }),
+        "draws" => drawn(1, 0),
+        "forces" => asks(true, 1, 0, None),
+        "finds" => part(Long::Sighting {
+            sighting: Sighting {
+                record: 1,
+                held: List::new(Vec::new()).expect("short"),
+            },
+        }),
         mode => panic!("no stand-in is {mode}"),
     };
     channel.write_all(&said).expect("the zone's channel writes");
@@ -908,7 +938,7 @@ fn a_page_is_drawn_where_it_is_wanted() {
         <p id=p style='margin: 0; height: 200px; background: #f80'><script>setTimeout(() => p.style.background = '#0a0', 5000)</script>";
     const BLUE: Option<[u8; 3]> = Some([0, 136, 255]);
     const GREEN: Option<[u8; 3]> = Some([0, 170, 0]);
-    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let mut heard = Heard::start(Path::new(RENDERER), &[], Paths::Visit);
     let shown = |frame, top, bottom| ToRenderer::Shown {
         document: Document(1),
         frame,
@@ -937,13 +967,14 @@ fn a_page_is_drawn_where_it_is_wanted() {
 }
 
 fn a_renderer_that_breaks_the_conversation_is_ended() {
-    let mut beside = Heard::start(Path::new(RENDERER), &[]);
+    let mut beside = Heard::start(Path::new(RENDERER), &[], Paths::All);
     for (mode, is_expected) in breaks() {
         let mut heard = Heard::stand_in(mode);
         let page = b"<p>";
         heard.commit(1, "http://a.test/", "", page);
         heard.renderer.say(&ToRenderer::Commit {
             document: Document(2),
+            paths: Paths::All,
             work: WORK,
         });
         heard.renderer.say(&ToRenderer::Opens {
@@ -1032,7 +1063,7 @@ fn no_renderer_fills_or_holds_the_zone() {
             "{is_there:?}"
         );
         // Another one is solved meanwhile, on a pump of its own, and nothing of the flood is taken.
-        let mut honest = Heard::start(Path::new(RENDERER), &[]);
+        let mut honest = Heard::start(Path::new(RENDERER), &[], Paths::All);
         honest.commit(
             1,
             "http://a.test/",

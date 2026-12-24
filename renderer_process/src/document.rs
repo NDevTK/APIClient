@@ -3,7 +3,7 @@
 use crate::visit::{Found, did};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Opens;
-use apiclient_messages::{Document as Number, On, Str, ToHost, Waits};
+use apiclient_messages::{Document as Number, On, Paths, Str, ToHost, Waits};
 use renderer_faces::Shared;
 use renderer_html::Decoder;
 use renderer_js::store::Store;
@@ -25,6 +25,8 @@ enum State<'s> {
 }
 
 pub struct Document<'s> {
+    /// Which of its paths run here.
+    paths: Paths,
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
@@ -71,8 +73,9 @@ impl Said {
 }
 
 impl<'s> Document<'s> {
-    pub fn new(work: u32) -> Document<'s> {
+    pub fn new(paths: Paths, work: u32) -> Document<'s> {
         Document {
+            paths,
             work,
             state: State::Opening(Vec::new()),
             gaps: Told::default(),
@@ -114,9 +117,13 @@ impl<'s> Document<'s> {
             markup.push_str(&text.to_string());
         }
         if last {
-            let mut explorer = Explorer::new(store, markup, &Found::new(opens).visit());
+            let is_visit = self.paths == Paths::Visit;
+            let found = Found::new(opens);
+            let mut explorer = Explorer::new(store, markup, &found.visit(is_visit));
             explorer.measures_with(Box::new(faces.clone()));
-            explorer.paints_with(faces.clone());
+            if is_visit {
+                explorer.paints_with(faces.clone());
+            }
             self.state = State::Solving(Box::new(explorer));
             self.runs = true;
         }
@@ -157,6 +164,11 @@ impl<'s> Document<'s> {
         self.runs = true;
     }
 
+    /// How many milliseconds old the page is on the visit, by its own clock.
+    pub fn visit_at(&mut self) -> u32 {
+        self.solver().visit_at() as u32
+    }
+
     /// The requests that its paths made since this was asked last.
     pub fn asks(&mut self) -> Vec<Ask> {
         self.solver().asks()
@@ -167,13 +179,20 @@ impl<'s> Document<'s> {
     pub fn records(&mut self) -> (Vec<Record>, Vec<Sighting>) {
         let solver = self.solver();
         let records = std::mem::take(&mut solver.records);
-        (records, std::mem::take(&mut solver.sightings))
+        let sightings = std::mem::take(&mut solver.sightings);
+        match self.paths {
+            Paths::Visit => (Vec::new(), Vec::new()),
+            Paths::All => (records, sightings),
+        }
     }
 
     /// What the page did on the visit since this was asked last, in its order, none for what is longer than there may be.
     pub fn did(&mut self) -> Vec<Option<Long>> {
         let all = std::mem::take(&mut self.solver().did);
-        all.into_iter().map(did).collect()
+        match self.paths {
+            Paths::Visit => all.into_iter().map(did).collect(),
+            Paths::All => Vec::new(),
+        }
     }
 
     /// The attacks that ran their programs, since this was asked last.

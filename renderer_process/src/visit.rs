@@ -44,7 +44,8 @@ impl<'a> Found<'a> {
         }
     }
 
-    pub fn visit(&'a self) -> Visit<'a> {
+    /// `is_plain`: nothing of it is unknown.
+    pub fn visit(&'a self, is_plain: bool) -> Visit<'a> {
         Visit {
             sources: &self.sources,
             cookies: &self.cookies,
@@ -82,7 +83,7 @@ impl<'a> Found<'a> {
             refresh: &self.of.refresh,
             seed: Some(self.of.seed),
             secret: Some(self.of.secret),
-            is_plain: false,
+            is_plain,
         }
     }
 }

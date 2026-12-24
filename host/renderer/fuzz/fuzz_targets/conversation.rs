@@ -6,7 +6,7 @@
 
 #![no_main]
 
-use apiclient_messages::{Bytes, Document, Request, ToHost, ToRenderer, frame};
+use apiclient_messages::{Bytes, Document, Paths, Request, ToHost, ToRenderer, frame};
 use apiclient_renderer::{Broken, Conversation, Heard};
 use libfuzzer_sys::fuzz_target;
 
@@ -15,6 +15,11 @@ fn hear(stream: &[u8], cut: usize) -> (Vec<Heard>, Result<(), Broken>) {
     for number in [1, 2] {
         conversation.say(&ToRenderer::Commit {
             document: Document(number),
+            paths: if number == 1 {
+                Paths::Visit
+            } else {
+                Paths::All
+            },
             work: 1,
         });
         conversation.say(&ToRenderer::Opens {

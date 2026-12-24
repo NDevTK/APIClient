@@ -30,6 +30,7 @@ choice! {
         /// and then rests: a page may have paths without end, so how much of the machine it is worth is the host's to say.
         Commit {
             document: Document,
+            paths: Paths,
             /// In the solver's units (renderer/base/src/work.rs), each turn of the solver counted whole.
             work: u32,
         } = 1,
@@ -128,6 +129,8 @@ choice! {
         Resting {
             document: Document,
             waits: Waits,
+            /// How far the visit is, in milliseconds since the page began, by its own clock: what it did before was said.
+            at: u32,
         } = 3,
         /// The renderer ends at a check of its own, which it states with its place.
         Crashed {
@@ -187,6 +190,17 @@ choice! {
             document: Document,
             frame: Frame,
         } = 11,
+    }
+}
+
+choice! {
+    /// Which paths of a document a renderer runs. The person's page is in one renderer and the solver's work on it in another, so that
+    /// neither holds the other up, or ends with it.
+    pub enum Paths {
+        /// The visit alone: it says what the page did and what it shows, and nothing of what a solver learns.
+        Visit = 1,
+        /// All of them, that of the visit too, whose requests have the answers that the visit was given.
+        All = 2,
     }
 }
 

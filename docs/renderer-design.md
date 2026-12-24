@@ -364,6 +364,12 @@ side makes room for; a download is a request whose answer the zone keeps for the
   Windows and macOS the zone copies it once and checks the copy. Tiles need neither. The zone reads them as bytes, with bounds from its own
   record, and by volatile or atomic reads, never as a `&[u8]` over memory another process writes; a writer that changes one spoils its own
   area.
+- **The person's page and the solver's work on it are two renderers.** `Commit` says which paths each runs. The one with the visit alone
+  has nothing unknown on its path, draws, and is the only one whose words act for the person: what it asks for leaves as the person's, and
+  its cookies, history and navigations count. The other runs all paths. On the visit's own it is given the replies that the visit had,
+  matched in their order by what was asked, each as long behind as the visit's was, so it goes the same way and nothing is asked twice;
+  what it asks for there and the visit did not is the tool's request. Either may end without the other, and memory is won back from the
+  solvers.
 - **A document is solved for the work it was given.** A page may have paths without end, so a solving renderer rests when its work is
   done and says what waits: paths, searches that were given so many texts, or nothing. The host decides from that and from what was
   found which document goes on. The work is in the solver's unit, so the same page rests at the same place on every machine.

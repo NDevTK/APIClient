@@ -29,9 +29,11 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   address and origin decide every request that the renderer asks for, and no message names another document.
 - Every message is read as untrusted input (`host/renderer/src/conversation.rs`) and what it asks is checked against Fetch
   (`host/src/solving/requests.rs`); one that no renderer of ours says ends its process.
-- Whether a request is the visit's own or another path's is the renderer's statement, and nothing else witnesses it. A renderer
+- Whether a request is the visit's own is told by the process that asks (`host/src/solving/mod.rs`): the renderer that was given the
+  visit runs that path alone, and the one that solves the page is never the person, whatever it says. A visit's renderer
   that lies has the visit's permissions, which are those of the one document in its process: it sends what a script of that
-  page could, with that document's origin, cookies and referrer, and reads what Fetch lets that document read.
+  page could, with that document's origin, cookies and referrer, and reads what Fetch lets that document read. A solver's that
+  lies is given replies that the visit of the same page had, and acts for nobody.
 - What a page finds as it opens is the zone's to say: the cookies that a script of its address may see, never an `HttpOnly` one, and
   the storage of its origin (`host/src/web_storage.rs`). What it says that it wrote is kept under the origin of the zone's record,
   within Chrome's quota, and a page that says that it stands at an address of another origin is ended.
