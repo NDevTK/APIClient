@@ -396,6 +396,9 @@ known! {
     MARK = "mark",
     NOLAYER = "nolayer",
     SAMP = "samp",
+    // Attributes whose value holds for what is in the element.
+    LANG = "lang",
+    CONTENTEDITABLE = "contenteditable",
 }
 
 /// A text of the store, and what is asked of it often.

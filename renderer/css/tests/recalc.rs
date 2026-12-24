@@ -1,0 +1,260 @@
+//! Styles that followed changes of a tree are those that the tree has when all are made anew.
+
+#[path = "common/change.rs"]
+mod change;
+#[path = "common/page.rs"]
+mod page;
+
+use change::{Random, change};
+use page::Page;
+use renderer_base::Work;
+use renderer_css::cascade::Origin;
+use renderer_css::compute::Environment;
+use renderer_css::media::Machine;
+use renderer_css::pseudo::Element;
+use renderer_css::resolver::{Maker, Resolver};
+use renderer_css::rules::{Rules, Used};
+use renderer_css::selector::Selectors;
+use renderer_css::sheet::Reader;
+use renderer_css::style::Style;
+use renderer_dom::node::Changes;
+use renderer_dom::{Node, QName, attributes};
+use renderer_heap::Ref;
+use renderer_js::text;
+use std::sync::Arc;
+use std::task::Poll;
+
+/// What a rule asks, each with a declaration that nothing else has.
+const SELECTORS: [&str; 51] = [
+    ".a:has(.b) .c",
+    ".b:has(> .c) + *",
+    "p:is(:where(.a):has(.c) *)",
+    "div:has(:is(.a .b))",
+    "div:has(.a + .b)",
+    ".a",
+    "#x",
+    "div",
+    ".a .b",
+    ".a > .c",
+    ".b + .c",
+    ".a ~ .b",
+    ".a + p .c",
+    ".b ~ div > span",
+    ":first-child",
+    "p:last-child .a",
+    "span:only-child",
+    "li:nth-child(2n)",
+    "li:nth-last-of-type(2) .b",
+    ".c:nth-child(2 of .a)",
+    ":empty",
+    ".a:empty + *",
+    "[data-k]",
+    "[data-k=v] .a",
+    "[data-k=v] + .b",
+    ":is(.a .b, .c > p)",
+    ":not(.a, .b .c)",
+    ".b:not(.a *) span",
+    "div:has(.c)",
+    "div:has(> .a) .b",
+    "p:has(+ .b)",
+    ".a:has(~ .c) span",
+    ":lang(en) p",
+    ":dir(rtl)",
+    ":dir(rtl) + .a",
+    "fieldset:disabled",
+    "input:disabled + .c",
+    ":enabled",
+    ":where(.b) .c",
+    "#x ~ * .a",
+    "* + *",
+    ".b > :not(:last-child)",
+    "ul li",
+    "#y #x",
+    ".a.b.c span",
+    ".c::before",
+    ".a:hover .b::before",
+    ".b .c::before",
+    "[title] [data-k]",
+    "body.a *",
+    "html.b .c",
+];
+
+/// A third of the rules, so that one does not hide that another was not asked again.
+fn sheet(random: &mut Random) -> String {
+    let mut css = String::new();
+    for (i, selector) in SELECTORS.iter().enumerate() {
+        if random.below(3) != 0 {
+            continue;
+        }
+        // Some go on to what is in the element, some do not.
+        let sets = match i % 6 {
+            0 => format!("letter-spacing: {i}px"),
+            1 => format!("--v{}: {i}", i % 9),
+            2 => format!("top: {i}px"),
+            3 => format!("font-size: {}px", 10 + i),
+            4 => format!("left: calc(var(--v1, 3) * {i}px)"),
+            _ => format!("word-spacing: {i}rem; width: 2em"),
+        };
+        css += &format!("{selector} {{ {sets} }}\n");
+    }
+    css + "html.a { font-size: 20px } li { order: sibling-index() } ::before { content: attr(title) }\n\
+           p { width: inherit; color: currentcolor } .c { color: red } .b { all: unset }"
+}
+
+/// The style of an element and of its `::before`, or of none.
+type Own = [Arc<Style>; 2];
+
+fn styles(
+    page: &Page,
+    rules: &Rules,
+    (maker, resolver): (&mut Maker, &mut Resolver),
+    elements: &[Ref<Node>],
+    piece: u32,
+) -> Vec<Own> {
+    let (plain, none) = (page.plain(), Selectors::default());
+    let of = page.matching(&none, &plain);
+    let one = |r: &Ref<Node>| {
+        let own = loop {
+            let step = resolver.style(maker, rules, of, *r, &mut Work::new(piece));
+            if let Poll::Ready(style) = step {
+                break style;
+            }
+        };
+        let before = resolver.pseudo(maker, rules, of, *r, (Element::Before, 0));
+        [own, before]
+    };
+    elements.iter().map(one).collect()
+}
+
+/// Whether two styles say the same, however their custom properties are kept.
+fn is_same(one: &Style, other: &Style) -> bool {
+    let (names, others) = (one.custom(), other.custom());
+    let has = |name: &_| one.variables.get(*name) == other.variables.get(*name);
+    let rows = one.rows.iter().zip(&other.rows);
+    rows.into_iter().all(|(a, b)| Arc::ptr_eq(a, b))
+        && names.len() == others.len()
+        && names.iter().all(has)
+}
+
+#[test]
+fn styles_follow_changes() {
+    for seed in 1..=8 {
+        let mut random = Random::new(seed);
+        let css = sheet(&mut random);
+        let mut page = Page::parse(&change::html());
+        let read = Reader::new(false).step(css.as_bytes(), &page.store, &mut Work::new(u32::MAX));
+        let Poll::Ready(sheet) = read else {
+            unreachable!("it rests with work left");
+        };
+        let used = |origin, sheet| Used {
+            origin,
+            sheet,
+            base: None,
+        };
+        let sheets = vec![
+            used(
+                Origin::Browser,
+                renderer_css::browser_sheet::read(&page.store),
+            ),
+            used(Origin::Author, Arc::new(sheet)),
+        ];
+        let rules = Rules::new(sheets, &Machine::default());
+        let mut maker = Maker::new(&page.store, &rules, Environment::default());
+        let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+        let mut seen = Changes::count(&page.world.mem, page.document);
+        let mut outside = Vec::new();
+        for turn in 0..40 {
+            let changes: Vec<String> = (0..random.of(&[1, 1, 1, 2, 4]))
+                .map(|_| change(&mut page, &mut random, &mut outside))
+                .collect();
+            let nodes = Changes::since(&page.world.mem, page.document, seen);
+            seen = Changes::count(&page.world.mem, page.document);
+            resolver.changed(nodes.expect("few enough"));
+            let mut elements = page.elements();
+            if random.below(3) == 0 {
+                // The page asks one alone, and changes more before it goes on.
+                let piece = random.of(&[1, 40]);
+                let (plain, none) = (page.plain(), Selectors::default());
+                let of = page.matching(&none, &plain);
+                let work = &mut Work::new(piece);
+                let _ = resolver.style(&mut maker, &rules, of, random.of(&elements), work);
+                continue;
+            }
+            if random.below(3) == 0 {
+                resolver = resolver.clone();
+            }
+            if random.below(3) == 0 {
+                elements.retain(|_| random.below(3) != 0);
+            }
+            let piece = random.of(&[1, 7, u32::MAX]);
+            let ours = styles(&page, &rules, (&mut maker, &mut resolver), &elements, piece);
+            let mut fresh = Resolver::new(&page.heap, &page.store, &rules);
+            let theirs = styles(&page, &rules, (&mut maker, &mut fresh), &elements, u32::MAX);
+            for (i, (ours, theirs)) in ours.iter().zip(&theirs).enumerate() {
+                for (part, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
+                    let differs = |name: &&str| ours.named(name) != theirs.named(name);
+                    let names = ["letter-spacing", "top", "left", "font-size", "word-spacing"];
+                    assert!(
+                        is_same(ours, theirs),
+                        "seed {seed}, turn {turn}, behind {changes:?}: part {part} of element {i}: {:?}",
+                        names.iter().find(|name| differs(name)),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A class that no rule asks beside its own element is followed up without a look at the rest of the page.
+#[test]
+fn a_change_costs_what_it_reaches() {
+    const CSS: &[u8] = b".a { top: 1px } .open .menu { left: 1px } li + li { right: 1px } .row:hover .b { color: red }\n\
+                         :first-child { bottom: 0 } .none { transform: none }";
+    let items: String = (0..5000)
+        .map(|i| format!("<li><b id=x{i}>x</b><i>y</i>"))
+        .collect();
+    let html = format!("<!doctype html><body><p class=menu><u>x</u></p><ul>{items}</ul>");
+    let mut page = Page::parse(&html);
+    let read = Reader::new(false).step(CSS, &page.store, &mut Work::new(u32::MAX));
+    let Poll::Ready(sheet) = read else {
+        unreachable!("it rests with work left");
+    };
+    let sheets = vec![Used {
+        origin: Origin::Author,
+        sheet: Arc::new(sheet),
+        base: None,
+    }];
+    let rules = Rules::new(sheets, &Machine::default());
+    let mut maker = Maker::new(&page.store, &rules, Environment::default());
+    let mut resolver = Resolver::new(&page.heap, &page.store, &rules);
+    let elements = page.elements();
+    let row = (&mut maker, &mut resolver);
+    styles(&page, &rules, row, &elements, u32::MAX);
+    let class = QName::plain(page.store.name("class"));
+    let (body, last) = (elements[2], elements[elements.len() - 1]);
+    // What is set, and how many elements have another style behind it: one that is told of has another, or is the one that changed.
+    let menu = elements[3];
+    for (r, value, others) in [
+        (last, "a", vec![last]),
+        (last, "a", vec![last]),
+        (last, "none", vec![last]),
+        (body, "open", vec![body, menu]),
+        (body, "", vec![body, menu]),
+    ] {
+        let mem = &mut page.world.mem;
+        let value = text::of_str(mem, value);
+        attributes::set(&page.store, mem, r, class, value);
+        resolver.changed([r]);
+        let (plain, none) = (page.plain(), Selectors::default());
+        let of = page.matching(&none, &plain);
+        let mut work = Work::new(u32::MAX);
+        let done = resolver.follow(&mut maker, &rules, of, &mut work);
+        assert!(done.is_ready());
+        let mut told = resolver.take_told().expect("few");
+        let mut seen = std::collections::HashSet::new();
+        told.retain(|r| seen.insert(*r));
+        assert_eq!(told, others);
+        // Whoever has it above has another chain, which is all that is looked through.
+        assert!(r == body || work.charged() < 200, "{}", work.charged());
+    }
+}

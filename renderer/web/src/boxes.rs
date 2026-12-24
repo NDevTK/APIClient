@@ -39,6 +39,8 @@ use std::task::Poll;
 /// What documents of a thread were laid out with, which one alike finds again.
 #[derive(Default)]
 pub struct Layouts {
+    /// How many boxes the last document had when all of them were made.
+    whole: usize,
     contents: Contents,
     layouter: Layouter,
 }
@@ -49,6 +51,8 @@ const LEAST: usize = 1 << 14;
 
 /// How far the boxes of a document are.
 enum Stage {
+    /// What the changes since the last ones reach is not known yet.
+    Begins,
     Boxes(Builder),
     /// Until the faces of all texts are there.
     Faces(Asking, Boxes),
@@ -62,6 +66,8 @@ enum Stage {
 pub struct Making {
     layouts: Arc<Mutex<Layouts>>,
     stage: Mutex<Option<Stage>>,
+    /// Those of before the changes, without what these reach once it is known: they serve until there are others.
+    before: Mutex<Option<Boxes>>,
     /// It went by examples that the path has not settled: it serves for the faces that it asks for and for nothing else.
     by_examples: AtomicBool,
 }
@@ -69,21 +75,33 @@ pub struct Making {
 /// The work of one step, which the question paid for: see `Work::rest`.
 const PIECE: u32 = 1 << 15;
 const NO_FONT: &str = "a font, without which nothing has a size";
-/// What a node costs whose place is asked for: its box, its fragment and its lines.
-const NODE: u64 = 4;
+/// What a change costs behind which a place is asked for: the boxes that it reaches, their fragments and their lines.
+const CHANGE: u64 = 64;
 
 fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Making {
-    pub fn new(kept: &mut Option<Arc<Mutex<Layouts>>>, nodes: u32) -> Making {
-        let most = LEAST.max(nodes as usize * GROWTH);
-        let old = kept.take_if(|kept| held(kept).contents.len() > most);
+    /// For the document as it is now, where the styles go on from those that `before` has the boxes of.
+    pub fn new(kept: &mut Option<Arc<Mutex<Layouts>>>, before: Option<&Making>) -> Making {
+        let old = kept.take_if(|kept| {
+            let Layouts {
+                contents, whole, ..
+            } = &*held(kept);
+            contents.len().max(contents.styles.len()) > LEAST.max(whole * GROWTH)
+        });
         drop(old);
+        let layouts = kept.get_or_insert_default().clone();
+        let before = before.filter(|before| Arc::ptr_eq(&before.layouts, &layouts));
+        let boxes = before.and_then(|before| match &*held(&before.stage) {
+            Some(Stage::Done(_, boxes)) => Some(boxes.clone()),
+            _ => held(&before.before).clone(),
+        });
         Making {
-            layouts: kept.get_or_insert_default().clone(),
+            layouts,
             stage: Mutex::default(),
+            before: Mutex::new(boxes),
             by_examples: AtomicBool::new(false),
         }
     }
@@ -93,14 +111,25 @@ impl Making {
     fn step(&self, source: &mut Sized<'_>, faces: &mut dyn Faces, work: &mut Work) -> Poll<There> {
         let mut stage = held(&self.stage);
         let (mem, document) = (source.answers.states.mem, source.document);
-        let new = || match tree::root(mem, document) {
-            Some(root) => Stage::Boxes(Builder::new(mem, root)),
-            None => Stage::Nothing,
-        };
-        let mut now = stage.take().unwrap_or_else(new);
+        let mut now = stage.take().unwrap_or(Stage::Begins);
         let layouts = &mut *held(&self.layouts);
         let done = loop {
             now = match now {
+                Stage::Begins => {
+                    let Poll::Ready(told) = source.styled.told(source.answers, work) else {
+                        now = Stage::Begins;
+                        break Poll::Pending;
+                    };
+                    let mut before = held(&self.before);
+                    *before = before.take().zip(told).map(|(mut boxes, told)| {
+                        boxes.changed(mem, &told);
+                        boxes
+                    });
+                    match tree::root(mem, document) {
+                        Some(root) => Stage::Boxes(Builder::new(mem, root, before.clone())),
+                        None => Stage::Nothing,
+                    }
+                }
                 Stage::Faces(mut asking, boxes) => {
                     let step = asking.step(&boxes, &layouts.contents, faces, work);
                     let Poll::Ready(There::Yes) = step else {
@@ -124,10 +153,15 @@ impl Making {
                         now = Stage::Boxes(builder);
                         break Poll::Pending;
                     }
+                    if held(&self.before).is_none() {
+                        layouts.whole = builder.made;
+                    }
                     Stage::Faces(Asking::default(), builder.finish())
                 }
                 Stage::Lines(mut run, boxes) => {
-                    let Layouts { contents, layouter } = &mut *layouts;
+                    let Layouts {
+                        contents, layouter, ..
+                    } = &mut *layouts;
                     if layouter.step(&mut run, contents, faces, work).is_pending() {
                         now = Stage::Lines(run, boxes);
                         break Poll::Pending;
@@ -148,7 +182,7 @@ impl Making {
         self.by_examples.store(true, Ordering::Relaxed);
     }
 
-    fn took_examples(&self) -> bool {
+    pub fn took_examples(&self) -> bool {
         self.by_examples.load(Ordering::Relaxed)
     }
 
@@ -206,9 +240,14 @@ pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
     let styled = sheets::styled(s.interpreter, s.mem);
-    if node::laid(s.mem, document) != count {
+    let changes = u64::from(count.wrapping_sub(node::laid(s.mem, document)));
+    if changes != 0 {
         node::set_laid(s.mem, document, count);
-        s.work.charge(u64::from(styled.nodes) * NODE);
+        s.work.charge(changes * CHANGE);
+    }
+    if styled.boxes.took_examples() {
+        s.mem.forget_derived();
+        return Err(Next::More);
     }
     if styled.boxes.is_done() {
         return Ok(styled);
@@ -302,8 +341,10 @@ pub fn used(
     while !styled.boxes.is_done() {
         // Where the path has no answer the example's holds, since nothing can be asked here.
         let step = go_on(interpreter, mem, &styled, &mut Work::new(u32::MAX));
-        if let Ok(Poll::Ready(There::Comes | There::Never)) = step {
-            return None;
+        match step {
+            Ok(Poll::Ready(There::Comes | There::Never)) => return None,
+            Ok(_) => {}
+            Err(_) => styled.boxes.take_examples(),
         }
     }
     let used = |view: Option<View<'_>>| view.and_then(|view| view.own(r)).map(|own| used_of(&own));
@@ -384,7 +425,9 @@ pub fn view<R>(
         Some(Stage::Nothing) => return ask(None),
         _ => unreachable!("the boxes are made before they are asked"),
     };
-    let Layouts { contents, layouter } = &*held(&styled.boxes.layouts);
+    let Layouts {
+        contents, layouter, ..
+    } = &*held(&styled.boxes.layouts);
     let answers = Answers::new(store, mem);
     let style = |r| styled.whole_style(&answers, r, None);
     let kept = |r| kept(store, mem, scrolled, r);

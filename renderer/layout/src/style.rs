@@ -337,6 +337,15 @@ impl Styles {
         styled
     }
 
+    /// How many styles were read.
+    pub fn len(&self) -> usize {
+        self.read.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.read.is_empty()
+    }
+
     /// The window takes the overflow of the root or its body for its own.
     pub fn without_overflow(&mut self, of: &mut Styled) {
         let mut own = BoxStyle::clone(&of.own);

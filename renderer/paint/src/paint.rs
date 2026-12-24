@@ -359,12 +359,8 @@ impl Painter {
     fn paint_canvas(&mut self, page: Page<'_>) -> Option<Ref<Node>> {
         let boxes = page.laid.boxes;
         boxes.root?;
-        let root = &boxes.shown[boxes.first_shown as usize];
-        let body = root
-            .kids
-            .iter()
-            .flatten()
-            .map(|kid| &boxes.shown[*kid as usize]);
+        let root = boxes.shown(boxes.first_shown);
+        let body = root.kids.iter().flatten().map(|kid| boxes.shown(*kid));
         let body = body
             .into_iter()
             .find(|kid| Some(kid.of) == page.body && kid.style.is_some());
@@ -436,7 +432,7 @@ impl Painter {
         let place_in = (unit.space, unit.clip);
         let kids = &unit.shown(laid).kids;
         let shown = kids[piece.item as usize].expect("what is seen says how");
-        let Some(style) = laid.boxes.shown[shown as usize].style.as_deref() else {
+        let Some(style) = laid.boxes.shown(shown).style.as_deref() else {
             return;
         };
         if !is_visible(style) {
@@ -458,7 +454,7 @@ impl Painter {
                 let (mut under, mut over) = (Vec::new(), Vec::new());
                 while let Some(of) = decoration {
                     let of = self.found.decorations[of as usize];
-                    let own = laid.boxes.shown[of.shown as usize].style.as_deref();
+                    let own = laid.boxes.shown(of.shown).style.as_deref();
                     let own = own.expect("a box with a decoration has a style");
                     let along = decoration::Along {
                         at: [at[0].float(), at[1].float()],

@@ -14,7 +14,7 @@ use crate::module;
 use crate::script;
 use crate::sheets;
 use crate::tasks;
-use renderer_dom::node::Node;
+use renderer_dom::node::{Changes, Node};
 use renderer_dom::{QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
@@ -609,6 +609,9 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
         }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
+            // Its size is that of the element's box.
+            let element = mem.get(r).element;
+            Changes::note(mem, element);
             tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
         }
         Use::Style | Use::BlockingStyle => {

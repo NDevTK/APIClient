@@ -1,7 +1,7 @@
 //! A document with its styles, and where all its elements are, for the tests and the example.
 
 #[path = "../../../css/tests/common/page.rs"]
-mod page;
+pub mod page;
 
 use page::{Page, Plain};
 use renderer_base::Work;
@@ -40,6 +40,32 @@ pub struct Found {
     /// How many boxes and how many fragments were made.
     #[allow(dead_code, reason = "the example prints it")]
     pub counts: [usize; 2],
+}
+
+/// The rules of a sheet, behind the browser's own.
+pub fn rules(page: &Page, css: &str) -> Rules {
+    let mut reader = Reader::new(false);
+    let css: Vec<u16> = css.encode_utf16().collect();
+    let Poll::Ready(sheet) = reader.step(&css, &page.store, &mut Work::new(u32::MAX)) else {
+        panic!("it rests with work left");
+    };
+    let used = |origin, sheet| Used {
+        origin,
+        sheet,
+        base: None,
+    };
+    let browser = renderer_css::browser_sheet::read(&page.store);
+    let sheets = vec![
+        used(Origin::Browser, browser),
+        used(Origin::Author, Arc::new(sheet)),
+    ];
+    // Chrome without a window has no mouse.
+    let words = ["any-hover", "any-pointer", "hover", "pointer"].map(|feature| (feature, "none"));
+    let machine = Machine {
+        words: words.to_vec(),
+        ..Machine::default()
+    };
+    Rules::new(sheets, &machine)
 }
 
 /// Lays out a page with one sheet, resting after `piece` units of work each.
@@ -86,28 +112,7 @@ pub fn laid_out<R>(
     then: impl FnOnce(LaidOut<'_>, Vec<Ref<Node>>, [Duration; 2]) -> R,
 ) -> R {
     let page = Page::parse(html);
-    let mut reader = Reader::new(false);
-    let css: Vec<u16> = css.encode_utf16().collect();
-    let Poll::Ready(sheet) = reader.step(&css, &page.store, &mut Work::new(u32::MAX)) else {
-        panic!("it rests with work left");
-    };
-    let used = |origin, sheet| Used {
-        origin,
-        sheet,
-        base: None,
-    };
-    let browser = renderer_css::browser_sheet::read(&page.store);
-    let sheets = vec![
-        used(Origin::Browser, browser),
-        used(Origin::Author, Arc::new(sheet)),
-    ];
-    // Chrome without a window has no mouse.
-    let words = ["any-hover", "any-pointer", "hover", "pointer"].map(|feature| (feature, "none"));
-    let machine = Machine {
-        words: words.to_vec(),
-        ..Machine::default()
-    };
-    let rules = Rules::new(sheets, &machine);
+    let rules = rules(&page, css);
     let plain = page.plain();
     let mut source = Styled {
         page: &page,
@@ -118,9 +123,9 @@ pub fn laid_out<R>(
     };
     let mem = &page.world.mem;
     let root = root(mem, page.document).expect("a document has a root");
+    let (mut contents, mut layouter) = (Contents::default(), Layouter::default());
     let begun = Instant::now();
-    let mut contents = Contents::default();
-    let mut builder = Builder::new(mem, root);
+    let mut builder = Builder::new(mem, root, None);
     while builder
         .step(&mut source, &mut contents, &mut Work::new(piece))
         .is_pending()
@@ -132,7 +137,6 @@ pub fn laid_out<R>(
         .step(&boxes, &contents, faces, &mut Work::new(piece))
         .is_pending()
     {}
-    let mut layouter = Layouter::default();
     let own = boxes.root.expect("the root has a box");
     let window = Window {
         size: [LayoutUnit::whole(1280), LayoutUnit::whole(720)],
@@ -173,12 +177,12 @@ pub fn laid_out<R>(
 }
 
 /// The document with its styles.
-struct Styled<'a> {
-    page: &'a Page,
-    rules: &'a Rules,
-    plain: &'a Plain<'a>,
-    maker: Maker,
-    resolver: Resolver,
+pub struct Styled<'a> {
+    pub page: &'a Page,
+    pub rules: &'a Rules,
+    pub plain: &'a Plain<'a>,
+    pub maker: Maker,
+    pub resolver: Resolver,
 }
 
 impl Source for Styled<'_> {

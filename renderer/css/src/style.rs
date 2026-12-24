@@ -217,12 +217,12 @@ impl Style {
         self.get(longhand(name))
     }
 
-    /// Whether the two are of the same rows.
+    /// Whether the two say the same.
     pub fn is(&self, other: &Style) -> bool {
         let mut rows = self.rows.iter().zip(&other.rows);
         rows.all(|(a, b)| Arc::ptr_eq(a, b))
-            && Arc::ptr_eq(&self.variables, &other.variables)
-            && Arc::ptr_eq(&self.alone, &other.alone)
+            && Variables::are_same(&self.variables, &other.variables)
+            && Variables::are_same(&self.alone, &other.alone)
             && self.size_keyword == other.size_keyword
             && self.is_sized == other.is_sized
             && self.blockifies == other.blockifies
