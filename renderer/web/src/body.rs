@@ -108,6 +108,10 @@ pub fn of(v: Value) -> Ref<Response> {
     v.as_handle::<{ tag::STATE }, _>().expect("a response")
 }
 
+pub fn headers(mem: &Mem, r: Ref<Response>) -> Ref<Headers> {
+    mem.get(r).headers
+}
+
 fn value(r: Ref<Response>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
 }

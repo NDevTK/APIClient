@@ -7,6 +7,7 @@ use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::handler;
 use crate::member::{Built, NEW, does, steps, thread, web};
+use crate::module;
 use crate::platform;
 use crate::tree::PIECE;
 use crate::window;
@@ -710,6 +711,10 @@ pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
             s.expect(GOT, 0);
             Next::Call(Machine::Job, job)
         }
-        None => Next::Return(Value::UNDEFINED),
+        None => match module::next_import(s.interpreter, s.mem) {
+            Some(Some(ends)) => s.run(Machine::EndImport, ends, GOT, 0),
+            Some(None) => s.to(0),
+            None => Next::Return(Value::UNDEFINED),
+        },
     }
 }

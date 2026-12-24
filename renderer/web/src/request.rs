@@ -5,6 +5,7 @@ use crate::address::{self, Resolved};
 use crate::body;
 use crate::headers::{Guard, Headers};
 use crate::member::web;
+use crate::module;
 use crate::script;
 use crate::tasks;
 use renderer_dom::Tree;
@@ -24,6 +25,8 @@ record! {
         pub element: Ref<Node>,
         /// The promise of `fetch()`, or a hole.
         pub promise: Value,
+        /// The module script that waits for it, or a hole.
+        pub module: Value,
         pub method: Value,
         /// The serialized URL.
         pub address: Value,
@@ -60,17 +63,24 @@ pub enum Use {
     Image,
     /// The same of an image that delays no load event: its attribute `loading` says `lazy`.
     LazyImage,
+    /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
+    Module,
+    JsonModule,
+    TextModule,
     /// Fetch §5.6 fetch(), which nothing waits for but its promise.
     Fetch,
 }
 
-const USES: [Use; 7] = [
+const USES: [Use; 10] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
     Use::Ordered,
     Use::Image,
     Use::LazyImage,
+    Use::Module,
+    Use::JsonModule,
+    Use::TextModule,
     Use::Fetch,
 ];
 
@@ -142,6 +152,10 @@ impl Request {
         }
     }
 
+    pub fn set_purpose(&mut self, purpose: Use) {
+        self.purpose = purpose as u16;
+    }
+
     /// A request that is not sent yet, by GET and with nothing else.
     pub fn new(
         interpreter: &Interpreter<'_>,
@@ -155,6 +169,7 @@ impl Request {
         (new.purpose, new.address, new.how) = (Use::Fetch as u16, address, how.packed());
         (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
         (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
+        new.module = Value::HOLE;
         new.method = Value::name(interpreter.store.name("GET").0);
         new.integrity = empty;
         r
@@ -250,6 +265,10 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
+        Use::Module | Use::JsonModule | Use::TextModule => {
+            mem.edit(r).answer = answer;
+            module::answered(interpreter, mem, r, answer);
+        }
         Use::Image | Use::LazyImage => {
             mem.edit(r).answer = answer;
             tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
@@ -298,6 +317,8 @@ impl Sent {
             destination: match of.purpose() {
                 Use::Fetch => "",
                 Use::Image | Use::LazyImage => "image",
+                Use::JsonModule => "json",
+                Use::TextModule => "text",
                 _ => "script",
             },
         }

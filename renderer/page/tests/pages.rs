@@ -161,15 +161,15 @@ fn a_member_that_parses_says_where_its_text_goes() {
 
 /// HTML §4.12.1.1 Processing model: what the attributes of a script element say of its text.
 #[test]
-fn only_classic_scripts_run() {
+fn the_type_of_a_script_says_whether_it_runs() {
     check(
         "<script type='application/json'>{\"a\": 1}</script><script type=''>print(1)</script>
         <script type=' Text/JavaScript '>print(2)</script><script type='text/javascript;charset=utf-8'>print('no')</script>
         <script language=JavaScript>print(3)</script><script language=vbscript>print('no')</script>
-        <script type=module>print('no')</script><script nomodule>print('no')</script>
+        <script type=module>print(5)</script><script nomodule>print('no')</script>
         <script src=a.js>print('no')</script><script for=window event=onload()>print(4)</script>
         <script for=a event=onclick>print('no')</script>",
-        &["1", "2", "3", "4"],
+        &["1", "2", "3", "4", "5"],
         0,
         0,
     );

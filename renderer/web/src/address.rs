@@ -54,6 +54,12 @@ fn base(store: &Store, mem: &Mem, document: Ref<Node>) -> (Option<Url>, bool) {
     (own, false)
 }
 
+/// "Document base URL", serialized.
+pub fn base_of(store: &Store, mem: &Mem, document: Ref<Node>) -> String {
+    let base = base(store, mem, document).0;
+    base.map_or("about:blank".to_owned(), |base| base.as_str().to_owned())
+}
+
 /// An address that was given, against the base of a document.
 pub enum Resolved {
     Is(Value),
@@ -78,7 +84,7 @@ pub fn resolve(
     resolve_with(interpreter, mem, base.as_ref(), given)
 }
 
-fn resolve_with(
+pub fn resolve_with(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     base: Option<&Url>,

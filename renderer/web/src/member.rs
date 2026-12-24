@@ -4,7 +4,9 @@
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
-use crate::{BUILT, collection, event, handler, named, platform, reflect, script, storage, tasks};
+use crate::{
+    BUILT, collection, event, handler, module, named, platform, reflect, script, storage, tasks,
+};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -146,6 +148,10 @@ pub struct Web {
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
+    /// Those of `module`, and the native that reports a rejection.
+    pub arrived: Machine,
+    pub run_module: Machine,
+    pub rejects: u32,
     /// `forward`.
     forward: Machine,
     /// Those of `storage`, and the numbers of the functions that begin them.
@@ -599,6 +605,8 @@ pub fn tables() -> Tables {
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
+    let arrived = machine(&mut tables, "arrived", 1, module::arrived);
+    let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
     let forward = machine(&mut tables, "forward", 1, forward);
     let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
@@ -609,6 +617,7 @@ pub fn tables() -> Tables {
         tables.natives.push(native);
         number
     };
+    let rejects = function(module::rejects);
     let reads_named = function(named::read_named);
     let writes_named = function(named::write_named);
     for interface in &INTERFACES {
@@ -684,6 +693,9 @@ pub fn tables() -> Tables {
         deliver,
         notify,
         observe,
+        arrived,
+        run_module,
+        rejects,
         forward,
         read_named,
         write_named,

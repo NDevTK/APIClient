@@ -12,6 +12,18 @@ fn file(name: &str) -> PathBuf {
     cases.join(name.split('?').next().expect("a name"))
 }
 
+/// The type that `chrome.mjs` gives a file.
+fn kind_of(name: &str) -> String {
+    let path = name.split('?').next().expect("a first part");
+    let kind = match path.rsplit('.').next().expect("a last part") {
+        "js" => "text/javascript",
+        "json" => "application/json",
+        "svg" => "image/svg+xml",
+        _ => "text/html",
+    };
+    kind.to_owned()
+}
+
 /// What the server says to `echo`: what it was asked.
 fn echo(sent: Sent) -> Reply {
     let text = |text: &str| {
@@ -127,6 +139,7 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
                         Ok(source) => Answer::Reply(Reply {
                             url: format!("{origin}/{address}"),
                             status: 200,
+                            headers: vec![("content-type".to_owned(), kind_of(&address))],
                             body: source,
                             ..Reply::default()
                         }),
@@ -190,6 +203,11 @@ fn addresses_are_resolved_as_in_chrome() {
 #[test]
 fn entries_are_told_as_in_chrome() {
     check("timeline");
+}
+
+#[test]
+fn modules_run_in_the_order_of_chrome() {
+    check("modules");
 }
 
 #[test]

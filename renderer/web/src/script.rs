@@ -1,9 +1,11 @@
 //! HTML §4.12.1.1 Processing model of the script element, and what a page asks of outside: a request goes to who runs the page and
 //! waits for the answer, and what it was for goes on then.
 
+use crate::address::{self, Resolved};
 use crate::element;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, FACTORY, attribute, does, thread, web};
+use crate::module;
 use crate::platform;
 use crate::request::{self, How, Request, Use, request};
 use crate::tasks;
@@ -59,7 +61,7 @@ fn trimmed(store: &Store, mem: &Mem, v: Value) -> String {
 }
 
 /// MIME Sniffing §4.6 "JavaScript MIME type".
-fn is_javascript(kind: &str) -> bool {
+pub fn is_javascript(kind: &str) -> bool {
     const KINDS: [&str; 16] = [
         "application/ecmascript",
         "application/javascript",
@@ -119,8 +121,8 @@ pub fn changed(
 
 /// "Prepare the script element", which is connected. `by_parser`: its parser document is not null.
 ///
-/// Residual: a module script is passed over, and who runs the page is told so; import maps and speculation rules, which modules alone
-/// read, are passed over with it. The compiler's modules bring all three. CSP §4.2.3 "should element's inline behavior be blocked" comes with the policies of a document.
+/// Residual: an import map is passed over, and who runs the page is told so; speculation rules, which only say what may be loaded
+/// ahead, are passed over with it. CSP §4.2.3 "should element's inline behavior be blocked" comes with the policies of a document.
 pub fn prepare(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
@@ -178,40 +180,93 @@ pub fn prepare(
     if !is_ours || no_module && is_classic {
         return Prepared::Nothing;
     }
-    if !is_classic {
-        if kind == "module" {
-            thread(interpreter).missed.push("a module script");
+    let is_module = kind == "module";
+    if !is_classic && !is_module {
+        if kind == "importmap" {
+            thread(interpreter).missed.push("an import map");
         }
         return Prepared::Nothing;
     }
-    if let (Some(event), Some(for_)) = (event, for_) {
+    if is_classic && let (Some(event), Some(for_)) = (event, for_) {
         let (event, for_) = (trimmed(store, mem, event), trimmed(store, mem, for_));
         if for_ != "window" || event != "onload" && event != "onload()" {
             return Prepared::Nothing;
         }
     }
-    let Some(src) = src else {
-        return Prepared::Runs(source);
-    };
-    if text::len(store, mem, src) == 0 {
-        let error = Value::name(store.name("error").0);
-        let fire = web(store).fire;
-        tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
-        return Prepared::Nothing;
-    }
     let purpose = if is_async || forces_async {
         Use::Async
     } else if !by_parser {
         Use::Ordered
-    } else if defers {
+    } else if defers || is_module {
         Use::Deferred
     } else {
         Use::Blocks
     };
+    let Some(src) = src else {
+        if is_module {
+            let request = stands_for(interpreter, mem, purpose, r, Value::HOLE, How::FETCH);
+            module::load_text(interpreter, mem, source, request);
+            return Prepared::Nothing;
+        }
+        return Prepared::Runs(source);
+    };
+    if text::len(store, mem, src) == 0 {
+        fail(interpreter, mem, r);
+        return Prepared::Nothing;
+    }
+    if is_module {
+        load_module(interpreter, mem, purpose, r, src);
+        return Prepared::Nothing;
+    }
     match ask(interpreter, mem, purpose, r, src) {
         Some(request) if purpose == Use::Blocks => Prepared::Blocks(request),
         _ => Prepared::Nothing,
     }
+}
+
+/// The graph of a module script that an element names.
+fn load_module(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    element: Ref<Node>,
+    src: Value,
+) {
+    let document = mem.get(element).owner();
+    let Resolved::Is(address) = address::resolve(interpreter, mem, document, src) else {
+        return fail(interpreter, mem, element);
+    };
+    // HTML §2.5.4 "CORS settings attribute credentials mode".
+    let crossorigin = attribute_of(interpreter, mem, element, "crossorigin");
+    let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
+    let how = How::of_element(Some(crossorigin.as_deref().unwrap_or("")));
+    let request = stands_for(interpreter, mem, purpose, element, address, how);
+    module::load_for(interpreter, mem, address, how, request);
+}
+
+/// A request that is not sent, for a module script to wait among the others: its answer is what became of the graph. An inline one
+/// has no address.
+fn stands_for(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    element: Ref<Node>,
+    address: Value,
+    how: How,
+) -> Ref<Request> {
+    let r = Request::new(interpreter, mem, address, how);
+    let new = mem.edit(r);
+    new.set_purpose(purpose);
+    new.element = element;
+    waits(interpreter, mem, purpose, r);
+    r
+}
+
+/// Queues the task that fires `error` at an element whose attribute is no address.
+fn fail(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let error = Value::name(interpreter.store.name("error").0);
+    let fire = web(interpreter.store).fire;
+    tasks::queue(interpreter, mem, fire, [Value::object(r), error]);
 }
 
 /// Asks for what an element names, or tells it that the address is none.
@@ -226,14 +281,18 @@ fn ask(
     let crossorigin = crossorigin.map(|v| trimmed(interpreter.store, mem, v));
     let how = How::of_element(crossorigin.as_deref());
     let Some(r) = request::ask_for(interpreter, mem, purpose, element, address, how) else {
-        let error = Value::name(interpreter.store.name("error").0);
-        let fire = web(interpreter.store).fire;
-        tasks::queue(interpreter, mem, fire, [Value::object(element), error]);
+        fail(interpreter, mem, element);
         return None;
     };
     if let Some(integrity) = attribute_of(interpreter, mem, element, "integrity") {
         mem.edit(r).integrity = integrity;
     }
+    waits(interpreter, mem, purpose, r);
+    Some(r)
+}
+
+/// Puts a request where the page waits for its kind.
+fn waits(interpreter: &Interpreter<'_>, mem: &mut Mem, purpose: Use, r: Ref<Request>) {
     let (all, me) = (tasks::of(interpreter, mem), request::value(r));
     let of = mem.edit(all);
     match purpose {
@@ -248,9 +307,8 @@ fn ask(
             mem.edit(all).deferred = deferred;
         }
         Use::Image => of.images += 1,
-        Use::Blocks | Use::LazyImage | Use::Fetch => {}
+        _ => {}
     }
-    Some(r)
 }
 
 /// HTML §4.8.4.3.5 "update the image data" of an img element whose attribute `src` was set, or that was made with one.
@@ -431,7 +489,12 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
     const CLEANED: i32 = 5;
     const ENDED: i32 = 6;
     let all = tasks::of(s.interpreter, s.mem);
-    let is_outside = s.at(C) != Value::HOLE;
+    let is_module = module::parts(s.mem, s.at(B)).is_some();
+    let address = match s.at(C) {
+        Value::HOLE => Value::HOLE,
+        me => s.mem.get(request(me)).address,
+    };
+    let is_outside = address != Value::HOLE;
     match s.stage() {
         0 => {
             let element = s.object(A);
@@ -452,11 +515,16 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             for _ in 0..PIECE {
                 let Some(above) = s.mem.get(at).parent().some() else {
                     let is_hidden = s.mem.get(at).is(Class::ShadowRoot);
-                    let script = if is_hidden { Value::NULL } else { s.at(A) };
+                    let is_told = !is_hidden && !is_module;
+                    let script = if is_told { s.at(A) } else { Value::NULL };
                     let of = s.mem.edit(all);
                     of.script = script;
-                    of.keeps += u32::from(is_outside);
+                    of.keeps += u32::from(is_outside || is_module);
                     let source = s.at(B);
+                    if is_module {
+                        s.catch_at(THREW);
+                        return s.run(web(s.interpreter.store).run_module, [source], GOT, RAN);
+                    }
                     return s.read_script(source, GOT, READ);
                 };
                 at = above;
@@ -464,7 +532,14 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.work.charge(PIECE as u64);
             s.give(GOT, Value::object(at), ROOT)
         }
-        READ => match s.script_read(GOT) {
+        READ => match s.script_read(
+            GOT,
+            if is_outside {
+                address
+            } else {
+                Value::UNDEFINED
+            },
+        ) {
             Ok(script) => {
                 s.catch_at(THREW);
                 let global = s.interpreter.intrinsic(s.mem, Intrinsic::Global);
@@ -487,7 +562,7 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             let before = s.at(BEFORE);
             let of = s.mem.edit(all);
             of.script = before;
-            of.keeps -= u32::from(is_outside);
+            of.keeps -= u32::from(is_outside || is_module);
             if !is_outside {
                 return Next::Return(Value::UNDEFINED);
             }
@@ -496,7 +571,7 @@ pub fn execute(s: &mut Step<'_, '_>) -> Next {
             s.run(web(s.interpreter.store).fire, given, GOT, ENDED)
         }
         _ => {
-            if is_outside {
+            if s.at(C) != Value::HOLE {
                 let purpose = s.mem.get(request(s.at(C))).purpose();
                 let counts = matches!(purpose, Use::Async | Use::Ordered);
                 s.mem.edit(all).scripts -= u32::from(counts);

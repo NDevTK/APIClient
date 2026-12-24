@@ -24,6 +24,7 @@ pub mod headers;
 pub mod markup;
 pub mod media;
 pub mod member;
+pub mod module;
 pub mod named;
 pub mod node;
 pub mod observer;
@@ -62,6 +63,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<request::Request>(),
+    Kind::of::<module::Script>(),
+    Kind::of::<module::Graph>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<body::Response>(),
     Kind::of::<channel::Port>(),

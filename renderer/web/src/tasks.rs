@@ -15,6 +15,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
+use renderer_js::map::Map;
 use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
@@ -56,6 +57,8 @@ record! {
         times: List<Value>,
         /// All `Request`s that were made, by their numbers from 1 on.
         pub requests: List<Value>,
+        /// HTML §8.1.3.3 "module map": the module scripts by their addresses, once there is one.
+        pub modules: Ref<Map>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
         pub deferred: List<Value>,
         pub ordered: List<Value>,
