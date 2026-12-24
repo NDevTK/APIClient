@@ -59,9 +59,10 @@ fn echo(sent: Sent) -> Reply {
     }
 }
 
-/// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest. A request
+/// What the page prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest, and with
+/// `parks` it is parked there and goes on from its bytes. A request
 /// is answered after as many milliseconds of the page's clock as the number behind its `?` says.
-fn run(name: &str, quantum: u32) -> Vec<String> {
+fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let markup = std::fs::read_to_string(file(&format!("{name}.html"))).expect("a page");
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
@@ -70,7 +71,8 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
     pages.open(&mut world, &sources);
-
+    let next = world.fork();
+    let mut opened = world.switch(next);
     let parser = Pages::parser(&world);
     let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
     Parser::feed(&mut world.mem, parser, markup);
@@ -160,7 +162,13 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
         let other = world.fork();
-        drop(world.switch(other));
+        let stands = world.switch(other);
+        if parks {
+            let parked = stands.park(&opened);
+            drop((stands, world.switch(opened)));
+            let resumed = world.resume(&parked);
+            opened = world.switch(resumed);
+        }
         world.collect_all();
     }
 }
@@ -168,14 +176,14 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
 fn check(name: &str) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
-    for quantum in [1 << 20, 100] {
-        let found = run(name, quantum);
+    for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
+        let found = run(name, quantum, parks);
         for (i, line) in expected.iter().enumerate() {
             let found = found.get(i).map_or("nothing", |line| line);
             assert_eq!(
                 found,
                 *line,
-                "line {} of {name}, {quantum} units a turn",
+                "line {} of {name}, {quantum} units a turn, parked: {parks}",
                 i + 1
             );
         }

@@ -50,6 +50,16 @@ pub fn unpack(arena: &Arena, unit: u32) -> [u64; WORDS] {
     let map = words[0].load(Relaxed) as u32;
     let records = arena.state(unit) & CONTENT == RECORDS;
     let mut from = words[1..].iter();
+    spread(map, records, || {
+        let next = from.next();
+        next.expect("as many places as the map has bits")
+            .load(Relaxed)
+    })
+}
+
+/// The whole block whose places in use are those of the map, each given by `next`, with dead heads between the records.
+pub fn spread(map: u32, records: bool, mut next: impl FnMut() -> u64) -> [u64; WORDS] {
+    let mut whole = [0; WORDS];
     let mut gap = 0;
     for offset in 0..WORDS {
         if map >> offset & 1 == 0 {
@@ -60,12 +70,21 @@ pub fn unpack(arena: &Arena, unit: u32) -> [u64; WORDS] {
             whole[offset - gap] = Head::dead(gap).word();
         }
         gap = 0;
-        whole[offset] = from
-            .next()
-            .expect("as many places as the map has bits")
-            .load(Relaxed);
+        whole[offset] = next();
     }
     whole
+}
+
+/// The places in use of a whole block.
+pub fn map_of(whole: &[u64; WORDS], state: u32) -> u32 {
+    if state & CONTENT == RECORDS {
+        let live = heads(whole).filter(|head| head.1 != 0);
+        live.fold(0, |map, (offset, _, places)| {
+            map | (((1u64 << places) - 1) as u32) << offset
+        })
+    } else {
+        (0..WORDS).fold(0, |map, i| map | u32::from(whole[i] != 0) << i)
+    }
 }
 
 /// The heads in the words of a whole block of records: each record's first place, kind and size.
@@ -85,14 +104,7 @@ pub fn heads(whole: &[u64; WORDS]) -> impl Iterator<Item = (usize, u8, usize)> {
 
 /// A new unit with the whole block `whole` in packed form, or none if it is no smaller.
 pub fn pack(arena: &Arena, units: &mut Units, whole: &[u64; WORDS], state: u32) -> Option<u32> {
-    let map = if state & CONTENT == RECORDS {
-        let live = heads(whole).filter(|head| head.1 != 0);
-        live.fold(0, |map, (offset, _, places)| {
-            map | (((1u64 << places) - 1) as u32) << offset
-        })
-    } else {
-        (0..WORDS).fold(0, |map, i| map | u32::from(whole[i] != 0) << i)
-    };
+    let map = map_of(whole, state);
     let class = (8 + map.count_ones() as usize * 8).div_ceil(GRAIN);
     if class >= WHOLE {
         return None;

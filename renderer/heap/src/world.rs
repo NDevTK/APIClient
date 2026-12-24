@@ -5,6 +5,7 @@ use crate::arena::Arena;
 use crate::collect::collect;
 use crate::list::{Plain, Row};
 use crate::mem::{Mem, PLACES, RUN_PLAIN, YOUNG};
+use crate::park;
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
@@ -161,6 +162,31 @@ pub struct Root {
 impl Root {
     pub(crate) fn tables(&self) -> [&Table; 2] {
         [&self.records, &self.stack]
+    }
+}
+
+impl Root {
+    /// The world as bytes, on the baseline: the world it is resumed on, of the same heap and here still. What the two share is
+    /// not written, so a park costs what the world wrote since it left the baseline.
+    pub fn park(&self, baseline: &Root) -> Vec<u8> {
+        assert!(
+            Arc::ptr_eq(&self.heap, &baseline.heap),
+            "a world of another heap"
+        );
+        let (arena, rest) = (&self.heap.arena, &self.rest);
+        let mut out = Vec::new();
+        park::begin(&mut out);
+        let words = [
+            baseline.rest.next,
+            rest.next,
+            rest.stood.base,
+            rest.stood.top,
+            rest.anchor,
+        ];
+        words.into_iter().for_each(|word| park::put(&mut out, word));
+        park::write(arena, &baseline.records, &self.records, &mut out);
+        park::write(arena, &baseline.stack, &self.stack, &mut out);
+        out
     }
 }
 
@@ -356,6 +382,23 @@ impl World {
                 turn: None,
             },
         }
+    }
+
+    /// The world of a park whose baseline is the world that runs.
+    pub fn resume(&mut self, parked: &[u8]) -> Root {
+        let mut from = park::Words(parked);
+        park::check(&mut from);
+        assert_eq!(from.next(), self.mem.next, "a park of another baseline");
+        let mut root = self.fork();
+        let heap = self.mem.heap.clone();
+        let (arena, units) = (&heap.arena, &mut self.mem.units);
+        let [next, base, top, anchor] = [(); 4].map(|()| from.next());
+        let kept = park::read(arena, units, &mut root.records, &mut from);
+        park::read(arena, units, &mut root.stack, &mut from);
+        assert!(from.0.is_empty(), "a park ends with its last block");
+        let rest = &mut root.rest;
+        (rest.next, rest.stood, rest.anchor, rest.kept) = (next, Stood { base, top }, anchor, kept);
+        root
     }
 
     /// Runs `root` from here on. Returns the world that ran.

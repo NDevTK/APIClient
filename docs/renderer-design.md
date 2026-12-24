@@ -221,7 +221,7 @@ where a script reads a string, and a tenth takes and gives back blocks.
 | The writes of real worlds | a world holds less than half of what the C engine's holds on each site; a switch takes 0.5 to 1 µs whatever the world wrote | passed |
 | A loop that forks once a turn | flat | passed |
 | The same recordings at their end | 1.19 to 1.37 bytes for each byte alive | passed |
-| Parked at every step and resumed | not built | open |
+| Parked at every step and resumed | in one session: every page case, parked at each rest, prints the same lines. Five saved pages park as 0.9 to 2.8 MB, in 0.3 to 1.6 ms, and stand again in 0.4 to 2.0 ms (`page/examples/park.rs`). For another session: not built | open |
 | A thousand documents in one world | not built: the store is not reclaimed yet | open |
 | Two and four threads | the same work done; 1.84 to 2.02 and 3.05 to 3.90 times as much a second, in five loops and two pages (`html/examples/threads.rs`) | passed |
 | Code | no capture by hand; `unsafe` in 14 blocks of the heap; the DOM and the parser take 6,700 lines, Lexbor's 40,000, tables of data not counted on either side | passed |
