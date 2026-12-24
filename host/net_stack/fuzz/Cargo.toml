@@ -388,3 +388,10 @@ path = "fuzz_targets/color_profile.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "glyph_picture"
+path = "fuzz_targets/glyph_picture.rs"
+test = false
+doc = false
+bench = false

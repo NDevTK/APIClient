@@ -48,6 +48,7 @@
                                         an `img` */
 #include "core/html/image_input_type.h"   /* image_input_bitmap — an Image Button's image */
 #include "core/image/bitmap_image.h"      /* an image's decoded frame, and the decode a paint steps */
+#include "core/image/image_host.h"
 #include "core/image/image_resource.h"
 #include "core/svg/svg_image.h"
 #include "core/layout/box_resizer.h"
@@ -2002,6 +2003,46 @@ static void bp_scrolled_content_origin(const BpState *st, lxb_dom_element_t *el,
    context. CSS 2.1 §14.1 "Foreground color: the 'color' property" makes `color` "the foreground color of an
    element's text content" and it is an INHERITED property, so `<p>plain <b style="color:red">red</b></p>` is
    one formatting context whose characters have two colours. `LineBoxGlyph.style` is the inline box each character is in for precisely this reason. */
+/* The picture a colour font has of `g`, whose own mark would be `of`, laid as an image; false where it has none. Skia places a pen
+   at the nearest quarter of a pixel along the line and the nearest pixel across it, and enlarges what it has of a glyph past 256
+   pixels wide, which 200 of an em stand for here.
+   Named residual. Not covered: a picture drawn at the size a transform gives it, and its shadow. Next diff builds: the glyph mark
+   itself drawn as a picture by the raster, which knows the scale. Absence shows as: an emoji under `scale(3)` blurred where
+   Chrome's is sharp, and no shadow of one. */
+static bool bp_glyph_picture(BpState *st, const LineBoxGlyph *g, const DisplayMark *of)
+{
+    size_t len, n;
+    unsigned index;
+    const uint8_t *font = font_data_pictures(g->face, &len, &index);
+    const double x = of->glyph.origin_x.px + 0.125, y = floor(of->glyph.origin_y.px + 0.5), left = floor(x);
+    const double large = fmax(1.0, of->glyph.em.px / 200.0);
+    uint32_t picture, place = (uint32_t)((x - left) * 4.0) | (g->synthesis.italic ? 4 : 0);
+    ImageHostGlyph p;
+    DisplayMark m;
+    uint8_t *rgba;
+
+    if (font == NULL || !((float)of->glyph.em.px > 0)) return false;
+    picture = image_host_glyph(g->face, font, len, index, g->glyph, (float)(of->glyph.em.px / large), place, &p);
+    if (picture == 0) return false;
+    thread_work_charge(THREAD_WORK_IMAGE_MADE, p.work);
+    n = (size_t)p.width * p.height * 4;
+    rgba = lexbor_malloc(n);
+    CHECK(rgba != NULL, "out of memory drawing a glyph's picture");
+    image_host_glyph_draw(picture, (uint32_t)lround(of->color.a * 255.0), rgba, n);
+    memset(&m, 0, sizeof m);
+    m.kind = DISPLAY_MARK_IMAGE;
+    m.rect[0] = (DisplayPx){ left + p.left * large, of->glyph.origin_x.env };
+    m.rect[1] = (DisplayPx){ y + p.top * large, of->glyph.origin_y.env };
+    m.rect[2] = display_px(css_px(p.width * large));
+    m.rect[3] = display_px(css_px(p.height * large));
+    m.image.bitmap = display_list_add_bitmap(st->out, rgba, p.width, p.height, n);
+    m.image.orientation = IMAGE_ORIENTATION_TOP_LEFT;
+    m.image.filter = large > 1.0 ? DISPLAY_IMAGE_FILTER_LINEAR : DISPLAY_IMAGE_FILTER_NEAREST;
+    display_list_append(st->out, &m);
+    lexbor_free(rgba);
+    return true;
+}
+
 /* One glyph, or one shadow of it. */
 static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx origin_y, const CssShadow *shadow)
 {
@@ -2033,7 +2074,7 @@ static bool bp_glyph(BpState *st, const LineBoxGlyph *g, CssPx origin_x, CssPx o
         mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, 0x75 / 255.0, 0x75 / 255.0, 0x75 / 255.0, 1, 0, true);
     else if (st->selected) mark.color = css_color_make(CSS_COLOR_SPACE_SRGB, 1, 1, 1, 1, 0, true);
     else if (!css_used_color(g->style, "-webkit-text-fill-color", &mark.color)) return false;
-    display_list_append(st->out, &mark);
+    if (!bp_glyph_picture(st, g, &mark)) display_list_append(st->out, &mark);
     return true;
 }
 

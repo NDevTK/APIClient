@@ -3,6 +3,11 @@
 //!
 //! The engine is not trusted. A call that breaks the contract ends its process, and what a file holds is an answer.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::emoji;
+use crate::glyph::{self, Asked, Drawn};
 use crate::{Converter, Decode, End, Goal, Samples, Step};
 
 /// ImageHostState, the first word of a step's answer.
@@ -15,21 +20,38 @@ pub const CORRUPT: u32 = 4;
 /// ImageHostStep's words: the state, the image's width, height and EXIF orientation (0 before they are known, and an orientation of 0
 /// where the file states none), and the work the step did not need.
 pub type Answer = [u32; 5];
+/// ImageHostGlyph's words: the picture's place, left and top as i32, its width and height, and the work of making it.
+pub type GlyphAnswer = [u32; 5];
+
+/// The characters of a text a call of `emoji` is done at.
+const SEGMENTED: usize = 4096;
+/// The bytes of glyphs' pictures kept for the next time they are drawn. Past it all are let go, and what is drawn is made again.
+const PICTURES_KEPT: usize = 16 << 20;
 
 enum Held {
     Decode(Box<Decode>),
     Converter(Converter),
+    Glyph(Arc<Drawn>),
 }
+
+/// What a glyph's picture is a function of: the engine's number for the font, and the rest of what was asked, the size by its bits.
+type GlyphKey = (u32, u16, u32, u8, bool);
 
 /// What an engine has begun and not ended, by the numbers it was given, which are from 1 on.
 #[derive(Default)]
 pub struct Edge {
     held: Vec<Option<Held>>,
+    pictures: Option<HashMap<GlyphKey, Option<Arc<Drawn>>>>,
+    pictured: usize,
 }
 
 impl Edge {
     pub const fn new() -> Edge {
-        Edge { held: Vec::new() }
+        Edge {
+            held: Vec::new(),
+            pictures: None,
+            pictured: 0,
+        }
     }
 
     fn hold(&mut self, held: Held) -> u32 {
@@ -96,6 +118,55 @@ impl Edge {
         }
     }
 
+    /// image_host_glyph: `id` is the engine's number for the font and one font's alone. 0 for a glyph without a picture.
+    pub fn glyph(&mut self, id: u32, font: &[u8], asked: Asked) -> (u32, GlyphAnswer) {
+        assert!(asked.size > 0.0 && asked.size.is_finite() && asked.quarters < 4);
+        let size = asked.size.to_bits();
+        let key = (id, asked.glyph, size, asked.quarters, asked.slanted);
+        let pictures = self.pictures.get_or_insert_default();
+        if self.pictured > PICTURES_KEPT {
+            pictures.clear();
+            self.pictured = 0;
+        }
+        let picture = pictures.entry(key).or_insert_with(|| {
+            let drawn = glyph::draw(font, asked).map(Arc::new);
+            self.pictured += 64 + drawn.as_ref().map_or(0, |d| d.rgba.len());
+            drawn
+        });
+        let Some(d) = picture.clone() else {
+            return (0, [0; 5]);
+        };
+        let work = u32::try_from(d.work).unwrap_or(u32::MAX);
+        let place = [d.left, d.top].map(i32::cast_unsigned);
+        let answer = [place[0], place[1], d.width, d.height, work];
+        (self.hold(Held::Glyph(d)), answer)
+    }
+
+    /// image_host_glyph_draw: the picture at `alpha` of 255, not premultiplied. Ends it.
+    pub fn draw_glyph(&mut self, number: u32, alpha: u32, rgba: &mut [u8]) {
+        let Some(Held::Glyph(drawn)) = self.at(number).take() else {
+            panic!("the engine drew something that is no glyph")
+        };
+        assert!(alpha <= 255 && rgba.len() == drawn.rgba.len());
+        let pixels = rgba.as_chunks_mut::<4>().0.iter_mut();
+        for (to, from) in pixels.zip(drawn.rgba.as_chunks::<4>().0) {
+            let a = u32::from(from[3]);
+            let straight = |c: u8| ((u32::from(c) * 255 + a / 2) / a.max(1)).min(255) as u8;
+            let a = (a * alpha + 127) / 255;
+            *to = [
+                straight(from[0]),
+                straight(from[1]),
+                straight(from[2]),
+                a as u8,
+            ];
+        }
+    }
+
+    /// image_host_emoji, of the text whose `i`th character is `text(i)`.
+    pub fn emoji(text: impl Fn(usize) -> Option<u32>, from: usize) -> Vec<u8> {
+        emoji::segment(text, from, SEGMENTED)
+    }
+
     /// image_host_end.
     pub fn end(&mut self, id: u32) {
         assert!(self.at(id).take().is_some(), "ended twice");
@@ -117,7 +188,10 @@ mod tests {
                 .split('\n')
                 .map(|l| l.split("/*").next().expect("a line"))
                 .collect();
-            let code = code.join(" ").replace("uint32_t", "");
+            let code = code
+                .join(" ")
+                .replace("uint32_t", "")
+                .replace("int32_t", "");
             code.split([',', ';', '}'])
                 .map(|w| w.trim().to_owned())
                 .filter(|w| !w.is_empty())
@@ -137,6 +211,11 @@ mod tests {
         assert_eq!(states, named);
         let step = words(" ImageHostStep;");
         assert_eq!(step, ["state", "width", "height", "orientation", "left"]);
+        let glyph = words(" ImageHostGlyph;");
+        assert_eq!(glyph, ["left", "top", "width", "height", "work"]);
+        let kinds = words(" ImageHostEmoji;");
+        assert_eq!(kinds.len(), 5);
+        assert_eq!(kinds[4], format!("IMAGE_HOST_TOKEN = {:#x}", emoji::BEGINS));
         let samples = words(" ImageHostSamples;");
         assert_eq!(
             samples,

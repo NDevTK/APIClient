@@ -302,6 +302,9 @@ typedef struct {
     RunSegmenter segmenter;
     UScriptCode *scripts;
     uint8_t *levels;
+    /* An ImageHostEmoji of each code point up to `told`, NULL for a run with no character of an emoji's. */
+    uint8_t *emoji;
+    size_t told;
     uint8_t para_level;   /* UAX #9's paragraph embedding level, written by the bidi phase */
     TextRunShapeRun *shapes;
     size_t nshapes, shapes_cap, shaped;

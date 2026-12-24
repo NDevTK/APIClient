@@ -21,6 +21,7 @@
 #include "core/css/css_font_selector.h"
 #include "core/css/css_length.h"
 #include "core/fonts/font_features.h"
+#include "core/image/image_host.h"
 #include "core/layout/layout_cost.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/box_tree.h"
@@ -53,6 +54,8 @@ void text_run_measure_init(TextRunMeasure *m)
     memset(&m->faces, 0, sizeof m->faces);
     m->web_faces = NULL;
     m->finished = false;
+    m->emoji = NULL;
+    m->told = 0;
     m->scripts = NULL;
     m->levels = NULL;
     m->para_level = 0;
@@ -119,6 +122,17 @@ static TextRunItem *tr_append_item(TextRunMeasure *m, TextRunItemKind kind, lxb_
     return it;
 }
 
+/* `m->faces`, the faces of `style`. */
+static void tr_faces(TextRunMeasure *m, lxb_dom_element_t *style)
+{
+    if (m->faces_of == style) return;
+    font_fallback_list_free(&m->faces);
+    css_font_fallback_list(style, &m->faces);
+    if (m->web_faces != NULL) css_font_selector_walk_free(m->web_faces);
+    m->web_faces = css_font_selector_walk_open(style);
+    m->faces_of = style;
+}
+
 static void tr_append(TextRunMeasure *m, uint32_t cp, TextRunText *t, uint32_t off, uint32_t len,
                       TextRunSpace space)
 {
@@ -126,13 +140,7 @@ static void tr_append(TextRunMeasure *m, uint32_t cp, TextRunText *t, uint32_t o
     bool wraps = t->rules.wraps;
     TextRunItem *c = tr_append_item(m, TEXT_RUN_ITEM_CHAR, style);
 
-    if (m->faces_of != style) {
-        font_fallback_list_free(&m->faces);
-        css_font_fallback_list(style, &m->faces);
-        if (m->web_faces != NULL) css_font_selector_walk_free(m->web_faces);
-        m->web_faces = css_font_selector_walk_open(style);
-        m->faces_of = style;
-    }
+    tr_faces(m, style);
     /* css-fonts-4 §5.2's load step for a character this run renders. A collapsible space is left out: Chrome
        153 requests no font for an element whose text is white space only. */
     if (m->web_faces != NULL && space != TEXT_RUN_SPACE_COLLAPSIBLE)
@@ -1358,6 +1366,7 @@ typedef enum {
     TR_PREP_COUNT = 0,   /* the code-point-bearing items, counted */
     TR_PREP_EDGES,       /* a run of box edges only, summed as its one line */
     TR_PREP_COPY,        /* the code points and their items, copied out for [UAX14] and shaping */
+    TR_PREP_EMOJI,       /* each emoji's face, one per step (core/image/image_host.h's tokens) */
     TR_PREP_SCRIPT,      /* each code point's script (core/fonts/run_segmenter.h) */
     TR_PREP_BIDI,        /* each code point's bidi level, one UAX #9 paragraph per step */
     TR_PREP_RUNS,        /* each character's item run and shape run */
@@ -1542,6 +1551,31 @@ static void tr_shape_run(TextRunMeasure *m, const TextRunShapeRun *r)
     free(g);
 }
 
+/* The next emoji's face, which one sequence of UTS #51's has whole (Blink's SymbolsIterator and FontFallbackIterator), or the
+   tokens of some more of the run. */
+static void tr_emoji_step(TextRunMeasure *m)
+{
+    size_t lo = m->cursor, hi;
+    uint8_t kind = IMAGE_HOST_TEXT;
+    FontFallbackFace face;
+
+    if (lo == m->told) {
+        m->told = image_host_emoji(m->cps, m->ncps, lo, m->emoji);
+        thread_work_charge(THREAD_WORK_TEXT_SHAPE, m->told - lo);
+        return;
+    }
+    while (lo < m->told && (kind = m->emoji[lo] & ~IMAGE_HOST_TOKEN) != IMAGE_HOST_EMOJI && kind != IMAGE_HOST_EMOJI_SELECTED) lo++;
+    for (hi = lo; hi < m->told && (hi == lo || !(m->emoji[hi] & IMAGE_HOST_TOKEN)); hi++) {}
+    m->cursor = hi;
+    if (lo == hi) return;
+    tr_faces(m, m->items[m->item_of_cp[lo]].style);
+    if (!font_matching_font_for_emoji(&m->faces, &m->cps[lo], hi - lo, kind == IMAGE_HOST_EMOJI_SELECTED, &face)) return;
+    for (TextRunItem *c; lo < hi; lo++) {
+        c = &m->items[m->item_of_cp[lo]];
+        c->face = face.id, c->synthesis = face.synthesis;
+    }
+}
+
 /* One step before §2.1's walk. */
 static void tr_prep_step(TextRunMeasure *m)
 {
@@ -1591,6 +1625,11 @@ static void tr_prep_step(TextRunMeasure *m)
             m->cps[m->copied] = tr_code_point_at(m, i);
             m->classes[m->copied] = (uint8_t)line_break_tailored_class(&m->items[i].breaks, m->cps[m->copied]);
             m->item_of_cp[m->copied] = i;
+            /* The first emoji that is one by itself is U+231A; those before need a selector or a joiner. */
+            if (m->emoji == NULL && (m->cps[m->copied] >= 0x231A || m->cps[m->copied] == 0x200D)) {
+                m->emoji = lexbor_malloc(m->ncps);
+                CHECK(m->emoji != NULL, "out of memory telling one text run's emoji");
+            }
             m->copied++;
         }
         if (m->cursor < m->count) return;
@@ -1603,9 +1642,14 @@ static void tr_prep_step(TextRunMeasure *m)
         CHECK(m->scripts != NULL && m->levels != NULL && m->cut != NULL,
               "out of memory holding one text run's scripts and bidi levels");
         run_segmenter_begin(&m->segmenter);
-        m->prep = TR_PREP_SCRIPT;
+        m->cursor = 0;
+        m->prep = m->emoji != NULL ? TR_PREP_EMOJI : TR_PREP_SCRIPT;
         return;
     }
+    case TR_PREP_EMOJI:
+        tr_emoji_step(m);
+        if (m->cursor == m->ncps) m->prep = TR_PREP_SCRIPT;
+        return;
     case TR_PREP_SCRIPT:
         run_segmenter_step(&m->segmenter, m->cps, m->ncps, m->scripts);
         thread_work_charge(THREAD_WORK_TEXT_SHAPE, 1);
@@ -1800,12 +1844,14 @@ void text_run_measure_release(TextRunMeasure *m)
     for (size_t i = 0; i < m->nhyphens; i++)
         if (m->hyphens[i].owns) free(m->hyphens[i].text.v);
     free(m->hyphens);
+    free(m->emoji);
     free(m->scripts);
     free(m->levels);
     free(m->shapes);
     free(m->glyphs);
     if (m->cut != NULL) free(m->cut->adv);
     free(m->cut);
+    m->emoji = NULL;
     m->scripts = NULL;
     m->levels = NULL;
     m->shapes = NULL;
