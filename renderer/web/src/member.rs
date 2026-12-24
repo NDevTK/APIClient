@@ -8,11 +8,11 @@ use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
 use renderer_idl::{
-    Argument, Arguments, Given, Home, INTERFACES, Member, Reflect, Set, What, flag,
+    Argument, Arguments, Given, Home, INTERFACES, Member, Reflect, Set, TYPES, Type, What, flag,
 };
 use renderer_js::builtins::{self, Call, Constant, Exotic, Made, Native, Role, Run, Stop, Tables};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step, operands};
+use renderer_js::machine::{A, B, C, D, Machine, Next, OPERANDS, OWN, Step, operands};
 use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
@@ -64,6 +64,13 @@ pub const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Ne
 /// The interface's constructor among its `Built`.
 pub const NEW: &str = "constructor";
 
+/// What iterates over pairs, and what `forEach` takes: any two values.
+const PAIRS: [&str; 4] = ["entries", "forEach", "keys", "values"];
+static EACH: [Argument; 2] = [
+    (renderer_idl::ANY, Given::Required),
+    (renderer_idl::ANY, Given::Optional),
+];
+
 /// What a function of script does for a member.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Side {
@@ -98,6 +105,8 @@ struct Bound {
     does: Does,
     /// The arguments of each overload.
     takes: Vec<Arguments>,
+    /// Whether it gives a promise, which what it would throw then rejects.
+    promises: bool,
 }
 
 /// What this crate keeps beside js's tables.
@@ -124,6 +133,10 @@ pub struct Web {
     pub execute: Machine,
     pub loaded: Machine,
     pub idle: Machine,
+    /// Those of `fetch` and `body`.
+    pub fetched: Machine,
+    pub consumed: Machine,
+    promised: Machine,
     /// Those of `clone` and `channel`.
     pub clone: Machine,
     pub deliver: Machine,
@@ -278,8 +291,61 @@ pub fn taken(takes: Arguments, at: u32, given: u32) -> Option<Argument> {
     }
 }
 
-/// Every function of a member begins here: it checks `this`, converts what it was given, and does what the member does.
+/// Every function of a member begins here. Web IDL §3.7.7 Operations: what one throws that gives a promise is a promise rejected
+/// with it.
 fn enter(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let web = web(call.interpreter.store);
+    let promises = web.bound[usize::from(call.data())].promises;
+    match run(call) {
+        Err(Stop::Throw(error)) if promises => {
+            let promise = call.interpreter.new_promise(call.mem);
+            call.interpreter.reject(call.mem, promise, error);
+            Ok(promise)
+        }
+        Err(Stop::Run(machine, mut given)) if promises => {
+            given[OPERANDS - 1] = Value::int(machine.number());
+            Err(Stop::Run(web.promised, given))
+        }
+        came => came,
+    }
+}
+
+/// Runs the machine whose number is the last operand on the others, for a member that gives a promise.
+fn promised(s: &mut Step<'_, '_>) -> Next {
+    const GAVE: i32 = 1;
+    const THREW: i32 = 2;
+    match s.stage() {
+        0 => {
+            s.catch_at(THREW);
+            let number = s.at(A + OPERANDS - 1).as_int().expect("a machine's number");
+            let given = [0, 1, 2, 3].map(|i| s.at(A + i));
+            s.run(Machine::of(number), given, OWN, GAVE)
+        }
+        GAVE => Next::Return(s.at(OWN)),
+        _ => {
+            let (error, promise) = (s.caught(), s.interpreter.new_promise(s.mem));
+            s.interpreter.reject(s.mem, promise, error);
+            Next::Return(promise)
+        }
+    }
+}
+
+/// The TypeError of the member that runs, whose words are `why`.
+pub fn type_error(call: &mut Call<'_, '_>, why: &str) -> Stop {
+    let store = call.interpreter.store;
+    let of = web(store).context_of(store, call.mem, call.callee);
+    call.type_error(&web(store).refusal(of, why))
+}
+
+/// The same as what the machine of a member does next.
+pub fn next_type_error(s: &mut Step<'_, '_>, why: &str) -> Next {
+    let store = s.interpreter.store;
+    let of = web(store).context_of(store, s.mem, s.object(A));
+    s.type_error(&web(store).refusal(of, why))
+}
+
+/// It checks `this`, converts what the member was given, and does what it does.
+fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let store = call.interpreter.store;
     let web = web(store);
     let number = call.data();
@@ -305,7 +371,11 @@ fn enter(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             if bound.flags & flag::LENIENT_THIS != 0 {
                 return Ok(Value::UNDEFINED);
             }
-            return Err(call.type_error("Illegal invocation"));
+            return Err(if bound.promises {
+                type_error(call, "Illegal invocation")
+            } else {
+                call.type_error("Illegal invocation")
+            });
         }
     }
     if matches!(bound.does, Does::Sets(_)) {
@@ -487,6 +557,9 @@ pub fn tables() -> Tables {
     let execute = machine(&mut tables, "execute", 2, script::execute);
     let loaded = machine(&mut tables, "loaded", 1, script::loaded);
     let idle = machine(&mut tables, "idle", 1, tasks::idle);
+    let fetched = machine(&mut tables, "fetched", 0, crate::fetch::fetched);
+    let consumed = machine(&mut tables, "consumed", 1, crate::body::consumed);
+    let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let forward = machine(&mut tables, "forward", 1, forward);
@@ -565,6 +638,9 @@ pub fn tables() -> Tables {
         execute,
         loaded,
         idle,
+        fetched,
+        consumed,
+        promised,
         clone,
         deliver,
         forward,
@@ -641,6 +717,7 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
             flags: 0,
             does: does.map_or(Does::Refuses, |built| Does::Built(built.does)),
             takes: interface.constructors.to_vec(),
+            promises: false,
         },
     );
     let prototype = Some(prototype_home(home));
@@ -674,12 +751,10 @@ fn members(
     let is_built = built(home).is_some();
     let of = built(home).unwrap_or_default();
     for built in &of {
-        let has = interface
-            .members
-            .iter()
-            .any(|member| member.name == built.name);
+        let name = built.name.strip_prefix("static ").unwrap_or(built.name);
+        let has = interface.members.iter().any(|member| member.name == name);
         assert!(
-            has || built.name == NEW,
+            has || built.name == NEW || interface.special.iterable.is_some(),
             "{} has no member {}",
             interface.name,
             built.name
@@ -692,7 +767,11 @@ fn members(
     };
     let mut unforgeable: Option<(builtins::Home, Vec<&'static str>)> = None;
     for member in interface.members {
-        let built = of.iter().find(|built| built.name == member.name);
+        // A name in two words is that of a static one beside another.
+        let is_static = member.flags & flag::STATIC != 0;
+        let named = |built: &&Built| built.name.strip_prefix("static ") == Some(member.name);
+        let built = of.iter().find(named).filter(|_| is_static);
+        let built = built.or_else(|| of.iter().find(|built| built.name == member.name));
         let object = if member.flags & flag::STATIC != 0 {
             constructor_home(home)
         } else if member.flags & flag::UNFORGEABLE != 0 && home != Home::Window && built.is_some() {
@@ -731,6 +810,9 @@ fn members(
                     flags: member.flags,
                     does: Does::Built(built.does),
                     takes: signatures.iter().map(|signature| signature.takes).collect(),
+                    promises: signatures.iter().any(|signature| {
+                        matches!(TYPES[signature.gives as usize], Type::Promise(_))
+                    }),
                 };
                 let attributes = match member.flags & flag::UNFORGEABLE {
                     0 => PLAIN,
@@ -753,6 +835,7 @@ fn members(
             flags: 0,
             does: Does::Built(built.does),
             takes: vec![&[]],
+            promises: false,
         };
         let native = native(bound, object, of).role(Role::Fixed(PLAIN));
         tables.natives.push(native);
@@ -768,6 +851,27 @@ fn members(
                 let same = Constant::Same(Intrinsic::ArrayPrototype, name);
                 tables.constants.push((object, name, same, PLAIN));
             }
+        }
+    }
+    // Web IDL §3.7.9 Iterable declarations, of pairs.
+    for built in of.iter().filter(|_| !interface.special.indexed_getter) {
+        if !PAIRS.contains(&built.name) || interface.special.iterable.is_none() {
+            continue;
+        }
+        let of = Bound {
+            home,
+            name: built.name,
+            side: Side::Call,
+            flags: 0,
+            does: Does::Built(built.does),
+            takes: vec![if built.name == "forEach" { &EACH } else { &[] }],
+            promises: false,
+        };
+        let native = native(bound, object, of).role(Role::Fixed(PLAIN));
+        tables.natives.push(native);
+        if built.name == "entries" {
+            let same = Constant::SameAs(object, "entries");
+            tables.constants.push((object, "@@iterator", same, HIDDEN));
         }
     }
     let hidden = |member: &&Member| {
@@ -815,6 +919,7 @@ fn accessors(
         flags: member.flags,
         does,
         takes,
+        promises: false,
     };
     let getter = native(bound, object, of(Side::Get, reads, Vec::new()));
     tables.natives.push(getter.role(Role::Getter));

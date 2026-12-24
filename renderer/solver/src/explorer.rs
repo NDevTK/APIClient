@@ -480,8 +480,8 @@ impl<'s> Explorer<'s> {
     /// outside.
     fn answer(&mut self, asked: Asked) {
         let is_image = matches!(asked.purpose, Use::Image | Use::LazyImage);
-        let address = text::whole(self.store, &self.world.mem, asked.address);
-        let answer = if is_image && address.to_string() != NOTHING {
+        let address = self.pages.sent(&self.world, asked).address;
+        let answer = if is_image && address != NOTHING {
             Came::Image(1, 1)
         } else {
             Came::Failed

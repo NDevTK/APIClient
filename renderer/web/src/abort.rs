@@ -48,6 +48,12 @@ pub fn is_aborted(mem: &Mem, signal: Value) -> bool {
     signal.is_some_and(|signal| signal.reason != Value::HOLE)
 }
 
+/// Why the signal is aborted, if the value is one that is.
+pub fn reason_of(mem: &Mem, signal: Value) -> Option<Value> {
+    let reason = mem.get(of(mem, signal.as_object()?)).reason;
+    (reason != Value::HOLE).then_some(reason)
+}
+
 /// Has the signal, if the value is one, take the listener out of the list when it is aborted.
 pub fn removes(mem: &mut Mem, signal: Value, list: Ref<Listeners>, listener: Ref<Listener>) {
     if let Some(signal) = signal.as_object() {

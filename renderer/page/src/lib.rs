@@ -8,19 +8,20 @@ pub mod source;
 
 use renderer_base::Work;
 use renderer_dom::Node;
-use renderer_heap::{Heap, Kind, List, Ref, Value, World, record};
+use renderer_heap::{Heap, Kind, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
-use renderer_js::object::{ObjectValue, Row};
+use renderer_js::object::ObjectValue;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
 use renderer_web::member::{thread, web};
-pub use renderer_web::script::Use;
-use renderer_web::script::{self, Prepared, Request};
+use renderer_web::request::{self, Request};
+pub use renderer_web::request::{Filter, Reply, Sent, Use};
+use renderer_web::script::{self, Prepared};
 use renderer_web::tasks::{self, Ready};
-use renderer_web::{markup, window};
+use renderer_web::{body, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -131,14 +132,14 @@ pub enum Rest {
 pub struct Asked {
     pub id: u32,
     pub purpose: Use,
-    pub address: Value,
+    request: Ref<Request>,
 }
 
 /// What came of a request.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Answer {
-    /// The text of a script.
-    Script(Value),
+    /// What came over the network, whatever its status.
+    Reply(Reply),
     /// An image of so many pixels.
     Image(u32, u32),
     /// Nothing, or not what was asked for.
@@ -197,20 +198,21 @@ impl<'s> Pages<'s> {
         world.mem.edit(path).time += time;
     }
 
+    /// What the page asks for, as who sends it reads it.
+    pub fn sent(&self, world: &World, asked: Asked) -> Sent {
+        Sent::of(&self.interpreter, &world.mem, asked.request)
+    }
+
     /// Answers the request of this number. One that nobody waits for any more is left as it is.
     pub fn answer(&mut self, world: &mut World, id: u32, answer: Answer) {
         self.interpreter.stand(&world.mem, Self::path(world));
         let mem = &mut world.mem;
         let answer = match answer {
-            Answer::Script(text) => text,
+            Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
             Answer::Failed => Value::NULL,
-            Answer::Image(width, height) => {
-                let size = [width, height].map(|v| Value::number(f64::from(v)));
-                let size = List::default().extend(mem, size);
-                Row::value(Row::of(mem, size))
-            }
+            Answer::Image(width, height) => request::size(mem, width, height),
         };
-        script::answer(&self.interpreter, mem, id, answer);
+        request::answer(&self.interpreter, mem, id, answer);
         let page = world.anchor::<Page>();
         world.mem.edit(page).waited = 0;
     }
@@ -266,7 +268,7 @@ impl<'s> Pages<'s> {
                 return Rest::Ask(Asked {
                     id: of.id,
                     purpose: of.purpose(),
-                    address: of.address,
+                    request: asked,
                 });
             }
             let page = world.anchor::<Page>();
@@ -310,7 +312,7 @@ impl<'s> Pages<'s> {
         };
         let running = match running {
             Value::HOLE => Ref::NONE,
-            running => script::request(running),
+            running => request::request(running),
         };
         let of = world.mem.edit(page);
         (of.runs, of.waited, of.running) = (runs as u16, 0, running);
@@ -355,7 +357,7 @@ impl<'s> Pages<'s> {
         } else if phase == Phase::Deferred as u16 {
             match world.mem.get(all).deferred.get(&world.mem, deferred as u32) {
                 Some(next) => {
-                    let next = script::request(next);
+                    let next = request::request(next);
                     if world.mem.get(next).answer != Value::HOLE {
                         world.mem.edit(page).deferred = deferred + 1.0;
                         self.execute(world, next, Runs::Task);
@@ -406,7 +408,7 @@ impl<'s> Pages<'s> {
         let given = [
             Value::object(of.element),
             of.answer,
-            script::value(r),
+            request::value(r),
             Value::TRUE,
         ];
         self.begin(world, runs, web(self.store).execute, &operands(given));

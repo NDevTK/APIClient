@@ -8,7 +8,7 @@ use crate::event;
 use crate::given::Given;
 use crate::member::{Built, does, web};
 use crate::platform;
-use crate::script::Request;
+use crate::request::Request;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;

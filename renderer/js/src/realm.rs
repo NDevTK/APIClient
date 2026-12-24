@@ -310,6 +310,10 @@ impl Interpreter<'_> {
                 Constant::Symbol(name) => Value::name(name.0),
                 Constant::Object(of) => Value::object(made(mem, of as Home)),
                 Constant::Home(of) => Value::object(made(mem, of)),
+                Constant::SameAs(home, name) => {
+                    let (from, name) = (made(mem, home), key_of(self.store, name));
+                    self.get_now(mem, from, Key::of(self.store, name))
+                }
                 Constant::Same(home, name) => {
                     let (from, name) = (made(mem, home as Home), key_of(self.store, name));
                     self.get_now(mem, from, Key::of(self.store, name))

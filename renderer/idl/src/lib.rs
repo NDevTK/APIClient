@@ -66,6 +66,15 @@ pub type Argument = (TypeId, Given);
 /// The place of a type in [`TYPES`].
 pub type TypeId = u16;
 
+/// That of `any`.
+pub static ANY: TypeId = {
+    let mut i = 0;
+    while !matches!(TYPES[i], Type::Any) {
+        i += 1;
+    }
+    i as TypeId
+};
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Given {
     Required,
@@ -108,7 +117,8 @@ pub enum Type {
     Callback,
     /// A callback for which any object is taken, and every other value is null: [LegacyTreatNonObjectAsNull].
     Handler,
-    Enumeration(&'static [&'static str]),
+    /// Its name and its words.
+    Enumeration(&'static str, &'static [&'static str]),
     Fields(&'static Dictionary),
     Nullable(TypeId),
     Sequence(TypeId),

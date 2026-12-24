@@ -1,6 +1,6 @@
 // Loads each page of cases/ in real Chrome and writes what its scripts print until a while after the load event: what
 // `cargo test -p renderer-page` then expects of this crate. A page's scripts print by the line that stands for /*print*/, and a
-// request answers with the file of its name after as many milliseconds as its query says.
+// request answers with the file of its name after as many milliseconds as its query says, and one for `echo` with what it was asked.
 //
 //   node renderer/page/tests/chrome.mjs <chrome> [<name>...]
 import { execFileSync, spawn } from "node:child_process";
@@ -15,18 +15,26 @@ const cases = fileURLToPath(new URL("cases/", import.meta.url));
 const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
 const PRINT = `const lines = []; window.print = (...values) => { lines.push(values.map(String).join(" ")); };
   window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 1500));`;
-const TYPES = { html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
+const TYPES = { json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
 
 async function load(name) {
   let answered;
   const answer = new Promise(resolve => { answered = resolve; });
   const server = createServer((request, response) => {
-    if (request.method === "POST") {
+    if (request.method === "POST" && request.url === "/answer") {
       const parts = [];
       request.on("data", part => parts.push(part)).on("end", () => { response.end(); answered(JSON.parse(Buffer.concat(parts))); });
       return;
     }
     const { pathname, search } = new URL(request.url, "http://localhost");
+    if (pathname === "/echo") {
+      const parts = [];
+      return request.on("data", part => parts.push(part)).on("end", () => setTimeout(() => {
+        const headers = Object.fromEntries(Object.entries(request.headers).filter(([name]) => name.startsWith("x-") || name === "content-type").sort());
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ method: request.method, url: request.url, headers, body: Buffer.concat(parts).toString() }));
+      }, parseInt(search.slice(1)) || 0));
+    }
     const file = join(cases, pathname.slice(1));
     setTimeout(() => {
       if (pathname === "/favicon.ico" || !existsSync(file)) { response.statusCode = 404; return response.end(); }

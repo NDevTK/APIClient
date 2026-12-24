@@ -6,7 +6,6 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_js::text;
 use renderer_page::{Answer, Pages, Rest};
 
 fn main() {
@@ -57,7 +56,7 @@ fn main() {
             Rest::Script(rest) => panic!("a page without questions rests at {rest:?}"),
             Rest::Write { .. } | Rest::Fired(_) => None,
             Rest::Ask(asked) => {
-                let address = text::whole(&store, &world.mem, asked.address);
+                let address = pages.sent(&world, asked).address;
                 println!("Asks {:?} {address}", asked.purpose);
                 pages.answer(&mut world, asked.id, Answer::Failed);
                 None

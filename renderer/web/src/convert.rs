@@ -114,8 +114,8 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         } else {
             Value::NULL
         }),
-        Type::Enumeration(words) => match at_once(store, mem, Unary::Text, v) {
-            Ok(v) => of_word(store, mem, words, v),
+        Type::Enumeration(name, words) => match at_once(store, mem, Unary::Text, v) {
+            Ok(v) => of_word(store, mem, name, words, v),
             other => other.into(),
         },
         Type::Fields(of) if is_nothing => Now::Is(defaults(store, mem, of)),
@@ -236,7 +236,7 @@ fn of_text(store: &Store, mem: &mut Mem, kind: TextKind, v: Value) -> Now {
         TextKind::Plain | TextKind::NullIsEmpty => Now::Is(v),
         TextKind::Bytes => {
             if text::units(store, mem, v).iter().any(|unit| *unit > 0xFF) {
-                return Now::Wrong("Value is not a valid ByteString.".to_owned());
+                return Now::Wrong("String contains non ISO-8859-1 code point.".to_owned());
             }
             Now::Is(v)
         }
@@ -256,12 +256,12 @@ fn of_text(store: &Store, mem: &mut Mem, kind: TextKind, v: Value) -> Now {
     }
 }
 
-fn of_word(store: &Store, mem: &Mem, words: &[&str], v: Value) -> Now {
+fn of_word(store: &Store, mem: &Mem, name: &str, words: &[&str], v: Value) -> Now {
     let whole = text::whole(store, mem, v).to_string();
     match words.iter().find(|word| **word == whole) {
         Some(word) => Now::Is(Value::name(store.name(word).0)),
         None => Now::Wrong(format!(
-            "The provided value '{whole}' is not a valid enum value."
+            "The provided value '{whole}' is not a valid enum value of type {name}."
         )),
     }
 }
@@ -280,7 +280,7 @@ fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
         let found = of.iter().copied().find(|of| is(TYPES[*of as usize]));
         found.map(Picked::Is)
     };
-    let is_text = |of: Type| matches!(of, Type::Text(_) | Type::Enumeration(_));
+    let is_text = |of: Type| matches!(of, Type::Text(_) | Type::Enumeration(..));
     let is_number = |of: Type| matches!(of, Type::Integer(..) | Type::Double(..));
     let is_nothing = v == Value::UNDEFINED || v == Value::NULL;
     if is_nothing && find(&|of| matches!(of, Type::Nullable(_))).is_some() {
@@ -426,7 +426,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
     let of = TYPES[to as usize];
     match of {
         Type::Nullable(inner) => become_type(s, inner),
-        Type::Text(_) | Type::Enumeration(_) => match stage {
+        Type::Text(_) | Type::Enumeration(..) => match stage {
             1 => s.convert(Unary::Text, A, 0),
             _ => unreachable!("a text is converted by the first stage"),
         },
@@ -638,5 +638,5 @@ pub fn arguments(s: &mut Step<'_, '_>) -> Next {
 }
 
 pub fn is_enumeration(to: TypeId) -> bool {
-    matches!(TYPES[to as usize], Type::Enumeration(_))
+    matches!(TYPES[to as usize], Type::Enumeration(..))
 }
