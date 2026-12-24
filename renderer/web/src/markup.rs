@@ -13,6 +13,7 @@ use crate::platform;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use renderer_content::store::Name;
+use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -101,6 +102,7 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         }
         Rest::Quantum | Rest::Full => Next::More,
         Rest::Input => unreachable!("the input is closed"),
+        Rest::Custom => unreachable!("the elements of a fragment are upgraded"),
     }
 }
 
@@ -157,6 +159,7 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
         }
         Rest::Quantum | Rest::Full => Next::More,
         Rest::Input => unreachable!("the input is closed"),
+        Rest::Custom => unreachable!("nothing is defined for its document"),
     }
 }
 
@@ -330,6 +333,14 @@ fn is_void(name: QName) -> bool {
     name.is_html() && VOID.contains(&name.local())
 }
 
+/// DOM §4.9 "is value" of an element that has no attribute of that name.
+fn is_value(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+    let is = Some(custom::is(mem, r)).filter(|is| *is != Value::HOLE)?;
+    let name = QName::plain(store.name("is"));
+    let is_written = Attributes::find(mem, node::attributes(mem, r), name).is_some();
+    (!is_written).then_some(is)
+}
+
 /// Whether a text in this element is written as it is.
 fn is_raw(s: &Step<'_, '_>, parent: Ref<Node>) -> bool {
     use Name as N;
@@ -397,9 +408,6 @@ const FLAT: usize = OWN + 5;
 const UNITS: usize = 1024;
 
 /// HTML §13.3 Serializing HTML fragments, of what is in `this`, or with `outer` of `this` itself. No shadow root is written.
-///
-/// Residual: what a custom element's `is` value and its registry add. The diff that builds custom elements writes them; until
-/// then no element has either.
 pub fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
     let (this, store) = (s.object(B), s.interpreter.store);
     let root = target(s.mem, this);
@@ -444,6 +452,13 @@ pub fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
                         name(&mut out, node.name().qualified(store));
                         s.set_number(INDEX, 0.0);
                         stage = ATTRIBUTES;
+                        if let Some(is) = is_value(store, s.mem, at) {
+                            say(&mut out, " is=\"");
+                            s.set(TEXT, is);
+                            s.set_number(FROM, 0.0);
+                            s.set_number(INDEX, -1.0);
+                            stage = WRITE;
+                        }
                         continue;
                     }
                     Kind::Text | Kind::CDataSection => data = node.data(),

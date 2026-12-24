@@ -44,6 +44,9 @@ pub enum Rest {
     /// HTML §13.2.6.4.8, at a script's end tag: this element is to be prepared. The insertion point stands before the next
     /// unit until `Parser::script_ran`, and what `Parser::write` puts there is read by a call to `parse` before that.
     Script(Ref<Node>),
+    /// HTML §13.2.6.1 "create an element for a token", of an element that a script defined: its constructor is to run, and
+    /// `Html::insert_held` gives the parser what that made.
+    Custom,
     /// HTML §13.2.7 The end: the tree is whole.
     Done,
 }
@@ -91,6 +94,13 @@ impl Html {
         step.begin_fragment();
         step.save();
         r
+    }
+
+    /// The parser that rested with `Rest::Custom` gets the element, which goes in the place of `Parser::held`.
+    pub fn insert_held(&mut self, store: &Store, mem: &mut Mem, r: Ref<Parser>, new: Ref<Node>) {
+        let mut step = Step::load(store, &mut self.names, mem, r);
+        step.insert_held(new);
+        step.save();
     }
 
     /// Goes on with the parser `r` until it rests.

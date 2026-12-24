@@ -12,7 +12,7 @@ use renderer_heap::{Heap, Kind, Ref, Value, World, record};
 use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
-use renderer_js::object::ObjectValue;
+use renderer_js::object::{ObjectValue, tag};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
@@ -26,8 +26,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Browser, Changed, Entry, Happened, How, Visit};
 use renderer_web::{
-    body, document, element, exchange, history, javascript, markup, rendering, reopen, scan, visit,
-    window,
+    body, custom_elements, document, element, exchange, history, javascript, markup, rendering,
+    reopen, scan, visit, window,
 };
 use std::sync::Arc;
 
@@ -72,6 +72,8 @@ enum Runs {
     Jobs,
     /// A script that the parser met, whose jobs are its own work.
     Script,
+    /// The constructor of a custom element that the parser met.
+    Custom,
     /// A task of `javascript::evaluate`, which gives the text of the next document or undefined.
     Address,
     /// `unload::ask`, which gives whether the person is to be asked, and `unload::hide`.
@@ -387,6 +389,11 @@ impl<'s> Pages<'s> {
             match html.parse(self.store, &mut world.mem, parser, &mut Work::new(1 << 20)) {
                 renderer_html::Rest::Input | renderer_html::Rest::Done => break,
                 renderer_html::Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
+                renderer_html::Rest::Custom => {
+                    let held = Parser::held(&world.mem, parser);
+                    html.insert_held(self.store, &mut world.mem, parser, held);
+                }
+
                 renderer_html::Rest::Quantum | renderer_html::Rest::Full => {}
             }
         }
@@ -524,6 +531,11 @@ impl<'s> Pages<'s> {
             Parser::script_ran(&mut world.mem, parser);
         }
         script::abandoned(&self.interpreter, &mut world.mem, running);
+        custom_elements::abandoned(&self.interpreter, &mut world.mem);
+        if let Some(held) = Parser::held(&world.mem, parser).some() {
+            let html = markup::html(&mut self.interpreter);
+            html.insert_held(self.store, &mut world.mem, parser, held);
+        }
     }
 
     /// Takes up what comes next, with nothing on the stack.
@@ -642,6 +654,10 @@ impl<'s> Pages<'s> {
             renderer_html::Rest::Quantum => Some(Rest::Quantum),
             renderer_html::Rest::Full => Some(Rest::Full),
             renderer_html::Rest::Script(node) => self.prepare(world, node),
+            renderer_html::Rest::Custom => {
+                self.construct(world, parser);
+                None
+            }
             renderer_html::Rest::Input if world.stack.size() > 0 => {
                 // HTML §8.4.3 document.write(): all that was written is read, and the script goes on.
                 self.go_back(world);
@@ -685,6 +701,7 @@ impl<'s> Pages<'s> {
             scan::found(&mut self.interpreter, &mut world.mem, made);
             match rest {
                 renderer_html::Rest::Script(_) => Parser::script_ran(&mut world.mem, scout),
+                renderer_html::Rest::Custom => unreachable!("nothing is defined for its document"),
                 renderer_html::Rest::Quantum => return Some(Rest::Quantum),
                 renderer_html::Rest::Full => return Some(Rest::Full),
                 renderer_html::Rest::Input => return None,
@@ -794,6 +811,26 @@ impl<'s> Pages<'s> {
         None
     }
 
+    /// The parser met an element that a script defined, whose constructor runs before it goes on.
+    fn construct(&mut self, world: &mut World, parser: Ref<Parser>) {
+        let is_nested = world.stack.size() > 0;
+        if is_nested {
+            Parser::element_runs(&mut world.mem, parser);
+        }
+        let parser = Value::handle::<{ tag::STATE }, _>(parser);
+        let given = operands([parser, Value::boolean(is_nested)]);
+        let machine = web(self.store).parsed;
+        let page = world.anchor::<Page>();
+        world.mem.edit(page).parses = 0;
+        if is_nested {
+            let path = Self::path(world);
+            self.interpreter
+                .begin(&mut world.mem, &mut world.stack, path, machine, &given);
+        } else {
+            self.begin(world, Runs::Custom, machine, &given);
+        }
+    }
+
     fn waits_for_style(&self, world: &World) -> bool {
         let all = tasks::of(&self.interpreter, &world.mem);
         world.mem.get(all).blocking != 0
@@ -855,12 +892,13 @@ impl<'s> Pages<'s> {
                 value: Value::HOLE,
                 ..
             } if call == Name::WRITE || call == self.names[1] => {
-                // What the script wrote had a script, which has run.
+                // What the script wrote had a script, which has run, or a custom element, which is made.
                 let parser = Self::parser(world);
                 Parser::script_ran(&mut world.mem, parser);
                 world.mem.edit(page).parses = 1;
                 None
             }
+
             interpret::Rest::Host {
                 call: Name::WRITE,
                 value,

@@ -10,6 +10,7 @@ use crate::member::{Built, attribute, does, steps};
 use crate::tree::{self, Mode, PIECE, or_null};
 use renderer_base::Text;
 use renderer_content::store::Name;
+use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree, flag};
 use renderer_heap::{Mem, Ref, Value};
@@ -354,6 +355,14 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
             let copy = node::element(store, mem, document, name, copy, flags);
             if name != QName::html(Name::OPTION) {
                 node::copy_control(mem, r, copy);
+            }
+            let is = custom::is(mem, r);
+            if is != Value::HOLE {
+                custom::set_is(mem, copy, is);
+            }
+            if let Some(found) = custom::definition(store, mem, document, name, is) {
+                let registry = custom::of(mem, copy).expect("the definition's");
+                custom::upgrades(mem, registry, copy, found);
             }
             copy
         }

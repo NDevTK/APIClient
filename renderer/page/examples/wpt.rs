@@ -71,7 +71,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
     let given = store.name(&markup(root, path));
     Parser::feed(&mut world.mem, parser, Value::name(given.0));
     Parser::close(&mut world.mem, parser);
-    let (mut waited, mut printed) = (0.0, Vec::new());
+    let (mut waited, mut told, mut printed) = (0.0, 0, Vec::new());
     loop {
         let rest = pages.run(&mut world, &mut Work::new(1 << 20));
         printed.append(&mut pages.interpreter.printed);
@@ -125,8 +125,22 @@ fn run(root: &Path, path: &str) -> Vec<String> {
                     return printed;
                 }
             }
+            Rest::Waits {
+                requests,
+                time: None,
+            } => {
+                printed.push(format!("WAITS for the answers of {requests}"));
+                return printed;
+            }
             Rest::Done => return printed,
-            _ => {}
+            // What the page tells who runs it, or that it waits for that one forever.
+            rest => {
+                told += 1;
+                if told == 10_000 {
+                    printed.push(format!("RESTS at {rest:?}"));
+                    return printed;
+                }
+            }
         }
     }
 }

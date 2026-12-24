@@ -2,6 +2,7 @@
 
 use crate::address;
 use crate::collection::{self, Filter, of_document};
+use crate::custom_elements;
 use crate::element::{
     by_class_name, by_tag_name, by_tag_name_ns, extract, is_element_name, lowered,
 };
@@ -105,15 +106,13 @@ pub const MEMBERS: &[Built] = &[
         } else {
             QName::plain(name)
         };
-        let r = node::element(store, call.mem, this, name, Ref::NONE, 0);
-        Ok(Value::object(r))
+        custom_elements::created(call, name, 1)
     }),
     does("createElementNS", |call| {
         let (uri, prefix, local) = extract(call, 0, 1, false)?;
-        let (this, store) = (call.this_node(), call.interpreter.store);
+        let store = call.interpreter.store;
         let name = QName::written(store, uri.as_ref(), prefix.as_ref(), &local);
-        let r = node::element(store, call.mem, this, name, Ref::NONE, 0);
-        Ok(Value::object(r))
+        custom_elements::created(call, name, 2)
     }),
     does("createEvent", |call| {
         let given = call

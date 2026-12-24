@@ -265,6 +265,16 @@ fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
 }
 
 #[test]
+fn custom_elements_react_as_in_chrome() {
+    check("custom-elements");
+}
+
+#[test]
+fn a_node_moves_as_in_chrome() {
+    check("move-before");
+}
+
+#[test]
 fn streams_carry_bodies_as_in_chrome() {
     check("streams");
 }

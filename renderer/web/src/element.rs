@@ -16,6 +16,7 @@ use crate::tokens;
 use crate::tree::{self, Mode};
 use renderer_base::Text;
 use renderer_content::store::Name;
+use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -190,11 +191,20 @@ pub fn change_of(
 ) {
     let before = control::before(interpreter.store, mem, element, name);
     let was_open = details::is_open(interpreter, mem, element);
+    let reacts = custom::of(mem, element)
+        .filter(|_| custom::state(mem, element) == custom::State::Custom)
+        .map(|registry| (registry, attributes::get(mem, element, name)));
     match value {
         Some(value) => attributes::set(interpreter.store, mem, element, name, value),
         None => {
             attributes::remove(mem, element, name);
         }
+    }
+    if let Some((registry, old)) = reacts
+        && (old.is_some() || value.is_some())
+    {
+        let both = [old, value].map(|v| v.unwrap_or(Value::NULL));
+        custom::attribute_changed(interpreter.store, mem, registry, element, name, both);
     }
     if let Some(before) = before {
         control::changed(interpreter, mem, element, name, before);

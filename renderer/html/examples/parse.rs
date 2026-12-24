@@ -43,7 +43,9 @@ fn parse(html: &mut Html, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> (Wor
             Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
             Rest::Full => world.collect(),
             Rest::Quantum => {}
-            Rest::Input => unreachable!("the input is closed"),
+            Rest::Input | Rest::Custom => {
+                unreachable!("the input is closed and nothing is defined")
+            }
         }
     }
     let root = Parser::root(&world.mem, world.anchor());

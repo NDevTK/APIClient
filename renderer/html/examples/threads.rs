@@ -59,7 +59,9 @@ impl<'s> Runner<'s> {
                     Parsed::Script(_) => Parser::script_ran(&mut world.mem, parser),
                     Parsed::Full => world.collect(),
                     Parsed::Quantum => {}
-                    Parsed::Input => unreachable!("the input is closed"),
+                    Parsed::Input | Parsed::Custom => {
+                        unreachable!("closed, and nothing is defined")
+                    }
                 }
             } else {
                 let path = world.anchor();
