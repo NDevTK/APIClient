@@ -4,6 +4,7 @@ use crate::Rest;
 use crate::entities::{LONGEST, Match};
 use crate::gather::Gather;
 use crate::names::Names;
+use crate::tree::Place;
 use renderer_content::store::Name;
 use renderer_dom::{Node, QName};
 use renderer_heap::{List, Mem, Moment, Ref, Value, record};
@@ -214,8 +215,12 @@ record! {
         template_modes: List<u8>,
         open: List<Value>,
                 formatting: List<Value>,
-        /// HTML §13.2.8 "active speculative HTML parser".
+                /// HTML §13.2.8 "active speculative HTML parser".
         scout: Ref<Parser>,
+        /// The element that stands for the custom one that `Rest::Custom` asks for, and where that goes: a node and what it stands before.
+        held: Ref<Node>,
+        held_in: Ref<Node>,
+        held_before: Ref<Node>,
     }
 }
 
@@ -260,6 +265,12 @@ impl Parser {
     pub fn looks_no_more(mem: &mut Mem, r: Ref<Parser>) {
         let tree = mem.get(r).tree;
         mem.edit(tree).scout = Ref::NONE;
+    }
+
+    /// The element in whose place the custom element goes that `Rest::Custom` asks for: it has the name, the attributes and the
+    /// document.
+    pub fn held(mem: &Mem, r: Ref<Parser>) -> Ref<Node> {
+        mem.get(mem.get(r).tree).held
     }
 
     /// The one that reads ahead, or none.
@@ -318,6 +329,15 @@ impl Parser {
     pub fn script_runs(mem: &mut Mem, r: Ref<Parser>) {
         let (marks, ahead) = (mem.get(r).marks, mem.get(r).ahead.len());
         let marks = marks.push(mem, ahead);
+        mem.edit(r).marks = marks;
+    }
+
+    /// The code of a custom element runs that lies in what a script wrote: what that code writes goes behind it, as in Chrome 159.
+    /// `script_ran` ends it.
+    pub fn element_runs(mem: &mut Mem, r: Ref<Parser>) {
+        let marks = mem.get(r).marks;
+        let mark = marks.len().checked_sub(1).and_then(|i| marks.get(mem, i));
+        let marks = marks.push(mem, mark.expect("the insertion point of the script"));
         mem.edit(r).marks = marks;
     }
 
@@ -433,6 +453,9 @@ pub(crate) struct Step<'a> {
     pub root: Ref<Node>,
     /// HTML §13.2.6.4.9 "pending table character tokens".
     pub table_text: Value,
+    /// See `Tree`.
+    pub held: Ref<Node>,
+    pub held_place: Place,
 }
 
 /// Attributes a step holds itself: what a rest writes again however little was read since the last.
@@ -508,6 +531,11 @@ impl<'a> Step<'a> {
             context: tree.context,
             root: tree.root,
             table_text: tree.table_text,
+            held: tree.held,
+            held_place: Place {
+                parent: tree.held_in,
+                before: tree.held_before,
+            },
             mem,
         };
         step.find_current();
@@ -564,6 +592,8 @@ impl<'a> Step<'a> {
         tree.made = self.made;
         tree.root = self.root;
         tree.table_text = self.table_text;
+        tree.held = self.held;
+        (tree.held_in, tree.held_before) = (self.held_place.parent, self.held_place.before);
         tree.template_modes = self.template_modes;
         tree.open = self.open;
         tree.formatting = self.formatting;

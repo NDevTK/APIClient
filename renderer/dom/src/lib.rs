@@ -3,6 +3,7 @@
 
 pub mod attributes;
 pub mod control;
+pub mod custom;
 pub mod interface;
 pub mod iterators;
 pub mod name;
@@ -21,6 +22,9 @@ pub const KINDS: &[renderer_heap::Kind] = &[
     renderer_heap::Kind::of::<node::Extra>(),
     renderer_heap::Kind::of::<control::Control>(),
     renderer_heap::Kind::of::<node::State>(),
+    renderer_heap::Kind::of::<custom::Registry>(),
+    renderer_heap::Kind::of::<custom::Definition>(),
+    renderer_heap::Kind::of::<custom::Custom>(),
     renderer_heap::Kind::of::<Changes>(),
     renderer_heap::Kind::of::<observe::Watch>(),
     renderer_heap::Kind::of::<observe::Observer>(),

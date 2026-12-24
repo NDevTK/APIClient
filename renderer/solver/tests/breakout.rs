@@ -30,6 +30,7 @@ fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<
             Rest::Input | Rest::Done => return (world, parser, document),
             Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
             Rest::Quantum => {}
+            Rest::Custom => unreachable!("nothing is defined"),
             Rest::Full => panic!("a page of a few letters fills the memory"),
         }
     }

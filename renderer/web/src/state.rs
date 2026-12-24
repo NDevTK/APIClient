@@ -12,6 +12,7 @@ use renderer_content::store::Name;
 use renderer_css::matching::Elements;
 use renderer_css::pseudo::State;
 use renderer_dom::control::flag;
+use renderer_dom::custom;
 use renderer_dom::interface::is_custom_name;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -255,7 +256,9 @@ impl Elements for States<'_> {
             }
             State::Defined => {
                 let name = self.mem.get(r).name();
-                !name.is_html() || !is_custom_name(self.store, name.local())
+                let could_be = is_custom_name(self.store, name.local())
+                    || custom::is(self.mem, r) != Value::HOLE;
+                !name.is_html() || !could_be || custom::state(self.mem, r) == custom::State::Custom
             }
             State::Disabled => self.is_one(r, &CONTROLS) && self.is_disabled(r),
             State::Enabled => self.is_one(r, &CONTROLS) && !self.is_disabled(r),

@@ -985,6 +985,7 @@ fn classes_have_fields_accessors_and_a_heritage() {
               class E extends Array { sum() { return this.reduce((a, b) => a + b, 0) } } let e = E.of(1, 2, 3); print(e.sum(), e.length, e.map(x => x * 2) instanceof E, Array.isArray(e));
               let F = class Named { static n = Named.name; who() { return new.target === undefined } }; print(F.n, new F().who());
               class G { constructor() { this.t = new.target.name } } class H extends G {} print(new H().t, new G().t);
+              let P = new Proxy(class { constructor() { this.t = new.target } }, {}); print(new P().t === P);
               let o = { __proto__: { hi() { return 'hi ' + this.n } }, n: 'o', hi() { return super.hi() + '!' }, get g() { return this.n }, set g(v) { this.n = v }, async a() {}, *gen() {} };
               print(o.hi(), o.g, (o.g = 'z', o.n), o.a.name, o.gen.name, Object.getOwnPropertyDescriptor(o, 'g').get.name);
               class X extends TypeError { constructor(m) { super(m); this.name = 'X' } } try { throw new X('mine') } catch (e) { print(e, e instanceof TypeError, e instanceof X) }
@@ -999,6 +1000,7 @@ fn classes_have_fields_accessors_and_a_heritage() {
             "6 3 true true",
             "Named true",
             "H G",
+            "true",
             "hi o! o z a gen get g",
             "X: mine true true",
         ],

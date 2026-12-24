@@ -6,6 +6,7 @@ use crate::kinds::{self, FORMATTING, IMPLIED, IMPLIED_THOROUGHLY, SCOPE, TABLE_S
 use crate::state::{Mode, Step, flag};
 use crate::unit::{LF, REPLACEMENT, Unit, is_space};
 use renderer_content::store::Name;
+use renderer_dom::custom::{self, Definition, Walk};
 use renderer_dom::{
     Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node, observe,
 };
@@ -661,14 +662,34 @@ impl Step<'_> {
 
     /// HTML §13.2.6.1 "create an element for a token", for a node that goes into `parent`.
     ///
-    /// Residual: no custom element is made, since none has its record yet. The next diffs of the DOM build them; until then an
-    /// element of a registered name is a plain one.
+    /// Residual: a customized built-in element that the parser makes again, as it does a formatting element, is upgraded at the next
+    /// microtask and not constructed. The diff that has the adoption agency algorithm rest between two elements constructs it; until
+    /// then its constructor finds it in the tree.
     pub fn create(
         &mut self,
         name: QName,
         attributes: Ref<Attributes>,
         parent: Ref<Node>,
     ) -> Ref<Node> {
+        let (node, definition) = self.make(name, attributes, parent);
+        if let Some(definition) = definition {
+            self.upgrade(node, definition);
+        }
+        node
+    }
+
+    fn upgrade(&mut self, node: Ref<Node>, definition: Ref<Definition>) {
+        let registry = custom::of(self.mem, node).expect("the definition's");
+        custom::upgrades(self.mem, registry, node, definition);
+    }
+
+    /// The element, and the definition of the custom element that it is to be.
+    fn make(
+        &mut self,
+        name: QName,
+        attributes: Ref<Attributes>,
+        parent: Ref<Node>,
+    ) -> (Ref<Node>, Option<Ref<Definition>>) {
         let document = self.mem.get(parent).owner();
         let flags = match name {
             _ if kinds::has(name, FORMATTING) => node_flag::OPEN,
@@ -681,6 +702,26 @@ impl Step<'_> {
         let count = Attributes::len(self.mem, attributes);
         self.mem.lives(ATTRIBUTE_PLACES * count as usize);
         self.walked += NODE + u64::from(count) * 2;
+        let is = match count {
+            0 => None,
+            _ => Attributes::find(self.mem, attributes, self.names.is).filter(|_| name.is_html()),
+        };
+        let is = is.map_or(Value::HOLE, |is| {
+            let is = match is.as_name() {
+                Some(_) => is,
+                None => Value::name(self.store.intern(text::whole(self.store, self.mem, is)).0),
+            };
+            custom::set_is(self.mem, node, is);
+            is
+        });
+        let definition = custom::definition(self.store, self.mem, document, name, is);
+        self.is_told(node, name, count);
+        self.give_form(node, parent);
+        (node, definition)
+    }
+
+    /// Notes an element for `Parser::take_made`.
+    fn is_told(&mut self, node: Ref<Node>, name: QName, count: u32) {
         let is_told = match name {
             IMAGE | LINK | DETAILS | META => true,
             BASE | SCRIPT | SVG_SCRIPT => self.has(flag::AHEAD),
@@ -689,8 +730,63 @@ impl Step<'_> {
         if is_told && count > 0 {
             self.made = self.made.push(self.mem, Value::object(node));
         }
-        self.give_form(node, parent);
-        node
+    }
+
+    /// Puts the custom element in the place of the one that stands for it, on the lists of the parser too.
+    pub fn insert_held(&mut self, new: Ref<Node>) {
+        let (held, mut place) = (std::mem::take(&mut self.held), self.held_place);
+        self.held_place = Place {
+            parent: Ref::NONE,
+            before: Ref::NONE,
+        };
+        let name = self.mem.get(held).name();
+        for list in [self.open, self.formatting] {
+            for i in (0..list.len()).rev() {
+                if list.get(self.mem, i) == Some(Value::object(held)) {
+                    list.set(self.mem, i, Value::object(new));
+                    break;
+                }
+            }
+        }
+        self.find_current();
+        for known in [&mut self.head, &mut self.form] {
+            if *known == held {
+                *known = new;
+            }
+        }
+        for flag in [node_flag::OPEN, node_flag::STARTED, node_flag::NOT_ASYNC] {
+            let is_set = self.mem.get(held).has(flag);
+            self.mem.edit(new).set_flag(flag, is_set);
+        }
+        let origin = node::origin(self.mem, held);
+        if origin != Value::HOLE {
+            node::set_origin(self.mem, new, origin);
+        }
+        let count = Attributes::len(self.mem, node::attributes(self.mem, new));
+        self.is_told(new, name, count);
+        self.give_form(new, place.parent);
+        // The page's code ran since the place was found.
+        self.detach(new);
+        if place
+            .before
+            .some()
+            .is_some_and(|before| self.mem.get(before).parent() != place.parent)
+        {
+            place.before = Ref::NONE;
+        }
+        let above = |r: &Ref<Node>| self.mem.get(*r).parent().some();
+        if !std::iter::successors(Some(place.parent), above).any(|r| r == new) {
+            self.insert_at(new, place);
+        }
+    }
+
+    /// `node` left a document's tree, or came into one, with what is in it: HTML §4.13.7 hears of it.
+    pub fn moved(&mut self, node: Ref<Node>, walk: Walk) {
+        if let Some(registry) = custom::of(self.mem, node)
+            && node::is_connected(self.mem, node)
+        {
+            custom::Registry::walk(self.mem, registry, node, walk, [Value::HOLE; 2]);
+        }
     }
 
     /// Step 14: a control that does not lie in the form that is open now is of that form all the same. Chrome 159 gives a control
@@ -783,8 +879,20 @@ impl Step<'_> {
 
     pub fn insert_with(&mut self, name: QName, attributes: Ref<Attributes>) -> Ref<Node> {
         let place = self.place(self.current);
-        let node = self.create(name, attributes, place.parent);
-        self.insert_at(node, place);
+        let (node, definition) = self.make(name, attributes, place.parent);
+        match definition {
+            // No constructor runs while a fragment is parsed.
+            Some(_) if self.context.is_none() => {
+                (self.held, self.held_place) = (node, place);
+                self.stopped = Some(Rest::Custom);
+            }
+            _ => {
+                if let Some(definition) = definition {
+                    self.upgrade(node, definition);
+                }
+                self.insert_at(node, place);
+            }
+        }
         self.push(node, name);
         node
     }

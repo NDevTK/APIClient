@@ -6,9 +6,11 @@ use crate::select::Queries;
 use crate::style::Blocks;
 use crate::visit::Happened;
 use crate::{
-    BUILT, collection, event, handler, intersection, iterable, module, named, platform, reflect,
-    rendering, resize, script, search_params, sheets, storage, tasks, url_record,
+    BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
+    platform, reflect, rendering, resize, script, search_params, sheets, storage, tasks,
+    url_record,
 };
+use renderer_dom::custom::Registry;
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -111,6 +113,8 @@ enum Does {
     Sets(Set),
     /// An interface that a script cannot construct.
     Refuses,
+    /// HTML §3.2.3 HTML element constructors.
+    Makes,
 }
 
 /// One function: whose it is, what it takes, and what it does.
@@ -165,6 +169,15 @@ pub struct Web {
     /// That of the iterators of a ReadableStream, and the numbers of the functions `size` of the two strategies.
     pub stream_iterator: builtins::Home,
     pub sizes: [u32; 2],
+    /// Those of `custom_elements`.
+    pub react: Machine,
+    pub reacting: Machine,
+    pub walks: Machine,
+    pub upgrade: Machine,
+    pub create: Machine,
+    pub construct: Machine,
+    pub parsed: Machine,
+    pub settled: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -291,6 +304,13 @@ impl Web {
     }
 
     /// The message of a refusal by the member that a context is of.
+    /// The context of a member that did not run itself.
+    pub fn context_by_name(&self, home: Home, name: &str) -> i32 {
+        let is_it = |of: &Bound| of.home == home && of.name == name;
+        let place = self.bound.iter().position(is_it);
+        context(place.expect("a member that is built") as u16, 0)
+    }
+
     pub fn refusal(&self, context: i32, why: &str) -> String {
         let bound = &self.bound[(context >> 8) as usize];
         let (name, of) = (bound.name, bound.home.interface().name);
@@ -518,6 +538,11 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
         callee: call.callee,
         with: call.with,
     };
+    // HTML §4.13.7 [CEReactions].
+    let queue = (bound.flags & flag::REACTIONS != 0 && bound.side != Side::Get)
+        .then(|| custom_elements::active(call.interpreter, call.mem))
+        .flatten()
+        .map(|registry| (registry, Registry::push(call.mem, registry)));
     let gives = match bound.does {
         Does::Built(Act::Now(run)) => run(&mut call),
         Does::Built(Act::Steps(..)) => unreachable!("a machine has a number"),
@@ -552,7 +577,12 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
             Err(Stop::Run(web(store).forward, given))
         }
         Does::Sets(_) => unreachable!("an attribute that is written has an algorithm"),
+        Does::Makes => custom_elements::construct(&mut call, bound.home),
         Does::Refuses => unreachable!("refused before its arguments were looked at"),
+    };
+    let gives = match queue {
+        Some((registry, from)) => custom_elements::behind(&mut call, registry, from, gives),
+        None => gives,
     };
     let store = call.interpreter.store;
     gives.map(|v| convert::given_back(store, call.mem, v))
@@ -740,6 +770,14 @@ pub fn tables() -> Tables {
         3,
         crate::streams::strategy::settings,
     );
+    let react = machine(&mut tables, "react", 3, custom_elements::react);
+    let reacting = machine(&mut tables, "reacting", 2, custom_elements::reacting);
+    let walks = machine(&mut tables, "walks", 0, custom_elements::walks);
+    let upgrade = machine(&mut tables, "upgrade", 1, custom_elements::upgrade);
+    let create = machine(&mut tables, "create", 1, custom_elements::create);
+    let construct = machine(&mut tables, "construct", 1, custom_elements::construct_with);
+    let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
+    let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
         let above = interface.parent.map(prototype_home);
@@ -836,6 +874,14 @@ pub fn tables() -> Tables {
         iterators,
         stream_iterator,
         sizes,
+        react,
+        reacting,
+        walks,
+        upgrade,
+        create,
+        construct,
+        parsed,
+        settled,
         streams,
         settings,
         idle,
@@ -945,7 +991,11 @@ fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
             name: interface.name,
             side: Side::New,
             flags: 0,
-            does: does.map_or(Does::Refuses, |built| Does::Built(built.does)),
+            does: match does {
+                Some(built) => Does::Built(built.does),
+                None if home.is(Home::HTMLElement) => Does::Makes,
+                None => Does::Refuses,
+            },
             takes: interface.constructors.to_vec(),
             promises: false,
         },

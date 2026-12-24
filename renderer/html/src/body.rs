@@ -5,6 +5,7 @@ use crate::modes::is_head_tag;
 use crate::state::{Mode, State, Step, flag};
 use crate::tree::{Next, Place, Token};
 use renderer_content::store::Name;
+use renderer_dom::custom::Walk;
 use renderer_dom::{Attributes, Node, QName, Tree as _, flag as node_flag, node};
 use renderer_heap::{List, Ref, Value};
 use renderer_js::object::tag;
@@ -666,12 +667,14 @@ impl Step<'_> {
         self.detach(last);
         let place = self.place(ancestor);
         self.insert_at(last, place);
+        self.moved(last, Walk::Entered);
 
         let name = self.mem.get(formatting).name();
         let new = self.create(name, attributes, furthest);
         let mut child = self.mem.get(furthest).first();
         while let Some(node) = child.some() {
             child = self.mem.get(node).next();
+            self.moved(node, Walk::Left);
             node::remove(self.mem, node);
             node::append(self.mem, new, node);
             self.walked += 4;
@@ -681,6 +684,7 @@ impl Step<'_> {
             before: Ref::NONE,
         };
         self.insert_at(new, place);
+        self.moved(new, Walk::Entered);
 
         let at = self
             .find_formatted(formatting)
@@ -693,8 +697,9 @@ impl Step<'_> {
         self.insert_open(block - taken, new, name);
     }
 
-    fn detach(&mut self, node: Ref<Node>) {
+    pub fn detach(&mut self, node: Ref<Node>) {
         if !self.mem.get(node).parent().is_none() {
+            self.moved(node, Walk::Left);
             node::remove(self.mem, node);
         }
     }

@@ -51,6 +51,10 @@ pub const PARENT: &[Built] = &[
         let parent = s.object(B);
         insert(s, parent, Ref::NONE)
     }),
+    steps("moveBefore", 0, |s| {
+        let (new, parent, before) = (s.given_node(0), s.object(B), s.given_node(1));
+        tree::insert_last(s, new, parent, before, Value::UNDEFINED, Mode::Move)
+    }),
     steps("replaceChildren", 3, |s| {
         if s.stage() < 3 {
             return gather(s, OWN);

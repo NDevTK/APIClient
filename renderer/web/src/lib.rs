@@ -19,6 +19,7 @@ pub mod convert;
 pub mod cookie;
 pub mod crypto;
 pub mod css;
+pub mod custom_elements;
 pub mod details;
 pub mod document;
 pub mod element;
@@ -147,6 +148,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CountQueuingStrategy, &[streams::COUNT]),
     (Home::Crypto, &[crypto::MEMBERS]),
     (Home::CSSStyleDeclaration, &[style::MEMBERS]),
+        (Home::CustomElementRegistry, &[custom_elements::REGISTRY]),
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
     (Home::Document, &[
         document::MEMBERS,
@@ -278,7 +280,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         storage::WINDOW,
         fetch::WINDOW,
         tasks::TIMERS,
-                crypto::WINDOW,
+                        crypto::WINDOW,
+        custom_elements::WINDOW,
         base64::WINDOW,
         ambient::WINDOW,
         channel::WINDOW,

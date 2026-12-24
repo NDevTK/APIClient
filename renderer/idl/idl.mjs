@@ -39,7 +39,8 @@ const INTERFACES = `
   CompositionEvent
   CountQueuingStrategy
   Crypto
-  CSSStyleDeclaration
+    CSSStyleDeclaration
+  CustomElementRegistry
   CustomEvent
   Document
   DocumentFragment
