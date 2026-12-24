@@ -1,6 +1,7 @@
 //! Fonts written byte by byte, and one that is damaged at each of its bytes.
 
-use crate::{Face, Feature, Run, Shaped};
+use crate::Piece::{Close, Cubic, Line, Move, Quad};
+use crate::{Drawing, Face, Feature, Run, Shaped};
 
 fn words(words: &[u16]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_be_bytes()).collect()
@@ -172,13 +173,222 @@ fn glyphs_beside_each_other_are_kerned() {
     assert_eq!(advances(&shape(of(), "ABC", &[off])), [5.0, 6.0, 7.0]);
 }
 
+/// `loca` and `glyf` of these glyphs, the first being glyph 0.
+fn glyphs(all: &[Vec<u8>]) -> [(&'static [u8; 4], Vec<u8>); 2] {
+    let (mut loca, mut glyf) = (vec![0], Vec::new());
+    for glyph in all {
+        glyf.extend(glyph);
+        glyf.resize(glyf.len().next_multiple_of(2), 0);
+        loca.push(glyf.len() as u16 / 2);
+    }
+    [(b"loca", words(&loca)), (b"glyf", glyf)]
+}
+
+/// A glyph of one contour whose points are two bytes each, and that is `left` wide on its left as `hmtx` has it.
+fn simple(points: &[(u8, i16, i16)]) -> Vec<u8> {
+    let least = points.iter().map(|point| point.1).min().expect("a point");
+    let mut all = words(&[1, least as u16, 0, 0, 0, points.len() as u16 - 1, 0]);
+    all.extend(points.iter().map(|point| point.0));
+    for axis in 0..2 {
+        let mut last = 0;
+        for point in points {
+            let v = [point.1, point.2][axis];
+            all.extend((v - last).to_be_bytes());
+            last = v;
+        }
+    }
+    all
+}
+
+fn drawing(tables: &[(&[u8; 4], Vec<u8>)], axes: &[([u8; 4], f32)], glyph: u16) -> Drawing {
+    let face = Face::read(font(tables).into(), 0).expect("a font");
+    // A pixel is a hundredth of an em, ten units.
+    face.instance(axes).drawing(glyph, 100.0)
+}
+
+/// A triangle of which one side is bent, between two control points of which lies a point of the curve.
+fn bent() -> Vec<u8> {
+    simple(&[
+        (1, 0, 0),
+        (1, 400, 0),
+        (0, 400, 200),
+        (0, 200, 400),
+        (1, 0, 400),
+    ])
+}
+
+#[test]
+fn a_contour_has_the_curves_of_its_points() {
+    let tables = glyphs(&[vec![], bent()]);
+    let expected = [
+        Move([0.0, 0.0]),
+        Line([40.0, 0.0]),
+        Quad([[40.0, -20.0], [30.0, -30.0]]),
+        Quad([[20.0, -40.0], [0.0, -40.0]]),
+        Close,
+    ];
+    assert_eq!(drawing(&tables, &[], 1), Drawing::Outline(expected.into()));
+    assert_eq!(drawing(&tables, &[], 0), Drawing::Nothing);
+    assert_eq!(drawing(&tables, &[], 9), Drawing::Nothing);
+    // Where no point is on the curve it begins between the first and the last.
+    let round = simple(&[(0, 0, 0), (0, 200, 0), (0, 200, 200), (0, 0, 200)]);
+    let Drawing::Outline(pieces) = drawing(&glyphs(&[vec![], round]), &[], 1) else {
+        panic!("it has an outline");
+    };
+    assert_eq!(
+        pieces[..2],
+        [Move([0.0, -10.0]), Quad([[0.0, 0.0], [10.0, 0.0]])]
+    );
+    assert_eq!(pieces.len(), 6);
+}
+
+#[test]
+fn a_glyph_is_made_of_others() {
+    let line = simple(&[(1, 0, 0), (1, 100, 0), (1, 0, 100)]);
+    let half = 0x2000;
+    // Glyph 1 twice: half as large and moved, and with its second point put on the first glyph's third.
+    let two = words(&[0xFFFF, 0, 0, 0, 0, 0x2B, 1, 300, 50, half, 0, 1, 0x0201]);
+    // A glyph that is made of itself is none.
+    let own = words(&[0xFFFF, 0, 0, 0, 0, 2, 3, 0]);
+    let tables = glyphs(&[vec![], line, two, own]);
+    let expected = [
+        Move([30.0, -5.0]),
+        Line([35.0, -5.0]),
+        Line([30.0, -10.0]),
+        Close,
+        Move([20.0, -10.0]),
+        Line([30.0, -10.0]),
+        Line([20.0, -20.0]),
+        Close,
+    ];
+    assert_eq!(drawing(&tables, &[], 2), Drawing::Outline(expected.into()));
+    assert_eq!(drawing(&tables, &[], 3), Drawing::Nothing);
+}
+
+/// One axis, `wght` from 100 to 900 with 400 between.
+fn fvar() -> Vec<u8> {
+    let mut all = words(&[1, 0, 16, 2, 1, 20, 0, 8]);
+    all.extend(b"wght");
+    for value in [100, 400, 900, 0] {
+        all.extend(words(&[value, 0]));
+    }
+    all
+}
+
+/// `gvar` in which glyph 1 has one tuple at the end of the axis, with these packed points and changes.
+fn gvar(changes: &[u8]) -> Vec<u8> {
+    let mut data = words(&[1, 10, changes.len() as u16, 0xA000, 0x4000]);
+    data.extend(changes);
+    data.resize(data.len().next_multiple_of(2), 0);
+    let end = data.len() as u16 / 2;
+    let mut all = words(&[1, 0, 1, 0, 0, 0, 2, 0, 0, 26, 0, 0, end]);
+    all.extend(data);
+    all
+}
+
+#[test]
+fn a_place_of_an_axis_moves_the_points() {
+    let square = simple(&[(1, 0, 0), (1, 200, 0), (1, 200, 200), (1, 0, 200)]);
+    let [loca, glyf] = glyphs(&[vec![], square]);
+    // The points 1 and 2 go 100 units to the right, and those between and behind them stay with the first; the width grows by 60.
+    let changes = [4, 3, 0, 1, 1, 3, 0x03, 0, 100, 100, 60, 0x83];
+    let tables = [(b"fvar", fvar()), (b"gvar", gvar(&changes)), loca, glyf];
+    let square = |right: f32| {
+        let pieces = [
+            Move([0.0, 0.0]),
+            Line([right, 0.0]),
+            Line([right, -20.0]),
+            Line([0.0, -20.0]),
+            Close,
+        ];
+        Drawing::Outline(pieces.into())
+    };
+    for (weight, right, width) in [
+        (400.0, 20.0, 500.0),
+        (650.0, 25.0, 530.0),
+        (2000.0, 30.0, 560.0),
+    ] {
+        let axes = [(*b"wght", weight)];
+        assert_eq!(drawing(&tables, &axes, 1), square(right), "{weight}");
+        let face = Face::read(font(&tables).into(), 0).expect("a font");
+        assert_eq!(face.instance(&axes).advance(1), width, "{weight}");
+    }
+}
+
+/// `CFF ` whose glyph 1 has this program, with one subroutine.
+fn cff(program: &[u8], subroutine: &[u8]) -> Vec<u8> {
+    let index = |pieces: &[&[u8]]| {
+        let mut all = words(&[pieces.len() as u16]);
+        if !pieces.is_empty() {
+            all.push(1);
+            let mut at = 1;
+            all.push(at);
+            for piece in pieces {
+                at += piece.len() as u8;
+                all.push(at);
+            }
+            pieces.iter().for_each(|piece| all.extend(*piece));
+        }
+        all
+    };
+    let whole = |v: u16| [28, (v >> 8) as u8, v as u8];
+    let programs = index(&[&[14], program]);
+    let dictionary = |at: u16| [&whole(at)[..], &[17]].concat();
+    let before = |at: u16| {
+        let names = index(&[b"a"]);
+        let tops = index(&[&dictionary(at)]);
+        [
+            vec![1, 0, 4, 1],
+            names,
+            tops,
+            index(&[]),
+            index(&[subroutine]),
+        ]
+        .concat()
+    };
+    let at = before(0).len() as u16;
+    [before(at), programs].concat()
+}
+
+#[test]
+fn a_program_draws_a_glyph() {
+    let v = |v: i32| (v + 139) as u8;
+    // 100 100 rmoveto, 100 0 100 50 0 50 rrcurveto of the subroutine, -50 hlineto and a line that goes nowhere.
+    let program = [v(100), v(100), 21, v(-107), 29, v(-50), 6, v(0), 6, 14];
+    let subroutine = [v(100), v(0), v(100), v(50), v(0), v(50), 8, 11];
+    let table = (b"CFF ", cff(&program, &subroutine));
+    let expected = [
+        Move([10.0, -10.0]),
+        Cubic([[20.0, -10.0], [30.0, -15.0], [30.0, -20.0]]),
+        Line([25.0, -20.0]),
+        Close,
+    ];
+    assert_eq!(drawing(&[table], &[], 1), Drawing::Outline(expected.into()));
+    // A subroutine that calls itself draws nothing.
+    let table = (b"CFF ", cff(&[v(-107), 29, 14], &[v(-107), 29]));
+    assert_eq!(drawing(&[table], &[], 1), Drawing::Nothing);
+}
+
 /// Whatever a font's bytes are, it is read or refused, and a text of it has its glyphs.
 #[test]
 fn a_damaged_font_harms_nobody() {
     let table = gpos(&[
         2, 24, 4, 0, 30, 38, 2, 2, 0, 0, 0, 7, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 1, 1,
     ]);
-    let whole = font(&[(b"GPOS", table), (b"OS/2", vec![3; 96])]);
+    let two = words(&[0xFFFF, 0, 0, 0, 0, 0x2B, 1, 300, 50, 0x2000, 0, 1, 0x0201]);
+    let [loca, glyf] = glyphs(&[vec![], bent(), two]);
+    let changes = [4, 3, 0, 1, 1, 3, 0x03, 0, 100, 100, 60, 0x83];
+    let program = [21, 239, 8, 32, 29, 14];
+    let more = [
+        (b"GPOS", table),
+        (b"OS/2", vec![3; 96]),
+        (b"fvar", fvar()),
+        (b"gvar", gvar(&changes)),
+        loca,
+        glyf,
+    ];
+    let whole = font(&more);
+    let programs = font(&[(b"CFF ", cff(&program, &[32, 10, 16, 1, 14]))]);
     let units: Vec<u16> = "ABAC".encode_utf16().collect();
     let run = Run {
         text: &units,
@@ -192,16 +402,20 @@ fn a_damaged_font_harms_nobody() {
         if let Some(face) = Face::read(bytes.into(), 0) {
             read += 1;
             face.metrics();
+            let face = face.instance(&[(*b"wght", 700.0)]);
+            (0..4).for_each(|glyph| drop(face.drawing(glyph, 30.0)));
             assert_eq!(face.shape(&run).glyphs.len(), 4);
         }
     };
-    for at in 0..whole.len() {
-        for byte in [0, 1, 2, 0x7F, 0x80, 0xFF] {
-            let mut damaged = whole.clone();
-            damaged[at] = byte;
-            try_one(damaged);
+    for whole in [whole, programs] {
+        for at in 0..whole.len() {
+            for byte in [0, 1, 2, 0x7F, 0x80, 0xFF] {
+                let mut damaged = whole.clone();
+                damaged[at] = byte;
+                try_one(damaged);
+            }
+            try_one(whole[..at].to_vec());
         }
-        try_one(whole[..at].to_vec());
     }
-    assert!(read > whole.len(), "most of them are fonts still");
+    assert!(read > 5000, "most of them are fonts still");
 }

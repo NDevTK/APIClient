@@ -23,7 +23,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{machine, pattern, text};
 use renderer_page::source::source as source_of;
-use renderer_page::{Happened, Pages, Rest, Visit};
+use renderer_page::{Faces, Happened, Pages, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
@@ -172,7 +172,7 @@ pub enum Waits {
     Nothing,
     /// Nothing but searches for arms that ran with their answers given, after so many texts that led elsewhere.
     Again(usize),
-    /// The answers to requests that were said, and what waits beside these is no more than searches.
+    /// The answers to requests that were said, or what all paths share, and what waits beside these is no more than searches.
     Answers,
     New,
 }
@@ -192,6 +192,8 @@ pub struct Explorer<'s> {
     had_visit: bool,
     pub(crate) queue: VecDeque<Item>,
     pub(crate) again: VecDeque<Box<Seek>>,
+    /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
+    pub(crate) outside: Vec<Waiting>,
     pub ended: Vec<End>,
     pub counts: Counts,
     pub findings: Vec<Finding>,
@@ -257,6 +259,7 @@ impl<'s> Explorer<'s> {
             had_visit: false,
             queue: VecDeque::new(),
             again: VecDeque::new(),
+            outside: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
             findings: Vec::new(),
@@ -269,6 +272,22 @@ impl<'s> Explorer<'s> {
             did: Vec::new(),
             recorder: Recorder::default(),
         }
+    }
+
+    /// Gives the pages what their texts are measured with.
+    pub fn measures_with(&mut self, faces: Box<dyn Faces + Send>) {
+        self.pages.measures_with(faces);
+    }
+
+    /// Something came that every path shares, such as a font of the machine's: those that rest for it look once more. Whether there
+    /// are any.
+    pub fn hears(&mut self) -> bool {
+        let waiting = std::mem::take(&mut self.outside);
+        let is_heard = !waiting.is_empty();
+        for path in waiting {
+            self.queues(path.into());
+        }
+        is_heard
     }
 
     /// See [`Pages::threw`].
@@ -296,7 +315,7 @@ impl<'s> Explorer<'s> {
         }
         match self.again.front() {
             _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
-            _ if self.awaits() => Waits::Answers,
+            _ if self.awaits() || !self.outside.is_empty() => Waits::Answers,
             Some(seek) => Waits::Again(seek.aim.tried.len()),
             None => Waits::Nothing,
         }
@@ -567,6 +586,18 @@ impl<'s> Explorer<'s> {
     /// Puts the path where it waits after this work. One whose world had gone stays before all others until it has done as much
     /// as the way back took.
     fn rest(&mut self, root: Root, here: Here, work: &Work) {
+        let waiting = Self::rested(root, here, work);
+        self.queues(waiting);
+    }
+
+    fn queues(&mut self, waiting: Box<Waiting>) {
+        match waiting.stand.owed > 0 {
+            true => self.queue.push_front(Item::World(waiting)),
+            false => self.goes_on(waiting),
+        }
+    }
+
+    fn rested(root: Root, here: Here, work: &Work) -> Box<Waiting> {
         let Here {
             way,
             replay,
@@ -585,11 +616,7 @@ impl<'s> Explorer<'s> {
             owed,
             ..Stand::at(root, way)
         };
-        let waiting = Box::new(Waiting { stand, from, aim });
-        match owed > 0 {
-            true => self.queue.push_front(Item::World(waiting)),
-            false => self.goes_on(waiting),
-        }
+        Box::new(Waiting { stand, from, aim })
     }
 
     /// Puts a path where it waits for its next turn.
@@ -646,6 +673,12 @@ impl<'s> Explorer<'s> {
                     self.assumes(&mut here);
                     let root = self.leave();
                     return self.rest(root, here, work);
+                }
+                Rest::Script(Script::Outside) => {
+                    here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
+                    self.assumes(&mut here);
+                    let root = self.leave();
+                    return self.outside.push(*Self::rested(root, here, work));
                 }
                 Rest::Script(Script::Missing(code)) => {
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the

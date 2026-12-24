@@ -24,6 +24,8 @@ pub mod socket;
 mod unix_local_socket;
 #[cfg(unix)]
 mod unix_socket;
+#[cfg(unix)]
+mod unix_time_zone;
 
 #[cfg(target_os = "linux")]
 pub mod linux;

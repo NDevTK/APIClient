@@ -10,6 +10,7 @@ use crate::member::{Act, Built, does};
 use crate::platform;
 use crate::tasks::{self, Loop};
 use crate::url_record::{self, Address, Written};
+use crate::visit::Browser;
 use renderer_dom::node::{self, Node, prototype_home};
 use renderer_dom::observe::Watch;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -61,6 +62,8 @@ record! {
                 pub cookies: Ref<Cookies>,
         /// File API §8 "blob URL store", once a script made an address: see `blob`.
                 pub blobs: Ref<Map>,
+        /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.
+        pub browser: [Value; 3],
         /// See `refresh`: a hole, what is planned until the document is loaded, or true.
         pub refresh: Value,
     }
@@ -208,6 +211,7 @@ pub fn open(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     sources: &[(&str, &str)],
+    browser: &Browser<'_>,
 ) -> Ref<Node> {
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
     for (name, _) in sources {
@@ -234,7 +238,10 @@ pub fn open(
     held = held.cut(mem, SOURCES.len() as u32 * 2);
     let address = held.get(mem, 1).expect("a text for each source");
     let (tasks, past) = (tasks::new(interpreter, mem), history::new(mem, address));
-    make(interpreter, mem, document, held, tasks, past);
+    let window = make(interpreter, mem, document, held, tasks, past);
+    let languages = browser.languages.join(" ");
+    let texts = [browser.user_agent, browser.platform, &languages];
+    mem.edit(window).browser = texts.map(|text| Value::name(interpreter.store.name(text).0));
     document
 }
 
@@ -243,11 +250,12 @@ pub fn renew(interpreter: &mut Interpreter<'_>, mem: &mut Mem, old: Ref<Window>)
     let document = node::document(mem, Home::HTMLDocument, interpreter.realm);
     let of = mem.get(old);
     let (held, past, cookies, areas, tasks) = (of.held, of.past, of.cookies, of.areas, of.tasks);
+    let browser = of.browser;
     let tasks = tasks::renew(interpreter, mem, tasks);
     let areas = areas.map(|kept| kept.as_object().map_or(kept, |r| platform::state(mem, r)));
     let new = make(interpreter, mem, document, held, tasks, past);
     let new = mem.edit(new);
-    (new.cookies, new.areas) = (cookies, areas);
+    (new.cookies, new.areas, new.browser) = (cookies, areas, browser);
     document
 }
 
@@ -270,6 +278,7 @@ fn make(
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     (new.event, new.address) = (Value::UNDEFINED, Value::HOLE);
     (new.areas, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
+    new.browser = [Value::HOLE; 3];
     platform::unforgeable(interpreter, mem, document, Home::Document);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     platform::set(

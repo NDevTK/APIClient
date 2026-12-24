@@ -1,5 +1,7 @@
 //! The Linux arms of crate::platform.
 
+pub(crate) use crate::unix_time_zone::time_zone;
+
 pub(crate) fn monotonic_ns() -> u64 {
     let mut ts = libc::timespec {
         tv_sec: 0,

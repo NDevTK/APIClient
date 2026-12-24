@@ -1,17 +1,24 @@
 //! One font's bytes: how high its lines are, which glyphs a text has and how wide they are. It knows no machine's families and no CSS,
 //! and it runs in a sandbox alone, since the bytes are a stranger's.
 //!
-//! Residual. Not covered: the axes of a variable font, which is taken at its default place; GSUB, and of GPOS all but pairs; outlines;
-//! and WOFF files. The next diffs build: `Face::instance` with avar, HVAR and MVAR; the shaping of OpenType Layout; `drawing`; and
-//! `unpack`. Absence shows as: bold text of a variable font as wide as regular text, and Arabic letters that do not join.
+//! Residual. Not covered: GSUB, and of GPOS all but pairs; glyphs of several colours; and WOFF files. The next diffs build: the shaping of
+//! OpenType Layout; the layers and pictures of `drawing`; and `unpack`. Absence shows as: Arabic letters that do not join, and an emoji
+//! that is painted in the text's own colour or not at all.
 #![forbid(unsafe_code)]
 
+mod cff;
 mod characters;
+mod charstring;
+mod drawing;
+mod fixed;
+mod glyf;
 mod kerning;
 pub mod table;
 #[cfg(test)]
 mod tests;
+mod variations;
 
+pub use drawing::{Drawing, Piece};
 use std::ops::Range;
 use std::sync::Arc;
 use table::{Bytes, Tables};
@@ -26,6 +33,8 @@ pub struct Face {
     /// How many glyphs have a width of their own.
     widths: u16,
     kerning: kerning::Kerning,
+    /// Where on its axes it is taken, empty at the default place.
+    place: Vec<i16>,
 }
 
 /// In font units. What stands below the baseline is negative.
@@ -96,7 +105,16 @@ impl Face {
             characters,
             widths,
             kerning,
+            place: Vec::new(),
         })
+    }
+
+    /// The font at these values of its axes, of which the last of a tag counts. An axis that is not among them is at its default.
+    pub fn instance(&self, axes: &[([u8; 4], f32)]) -> Face {
+        Face {
+            place: variations::place(&self.tables, axes),
+            ..self.clone()
+        }
     }
 
     /// As FreeType chooses, and Skia after it: those of `hhea`, but the typographic ones where `OS/2` says so or `hhea` has none.
@@ -117,18 +135,21 @@ impl Face {
             }
             _ => own,
         };
+        // What `MVAR` says of a measure at the place.
+        let moved = |tag: &[u8; 4]| variations::measure(&self.tables, tag, &self.place);
         let is_new = os2.u16(0).is_some_and(|version| version >= 2);
-        let height = |at: usize| {
+        let height = |at: usize, tag: &[u8; 4]| {
             let height = is_new.then(|| os2.i16(at))??;
-            (height != 0).then(|| f32::from(height))
+            (height != 0).then(|| f32::from(height) + moved(tag))
         };
         Metrics {
             units_per_em: self.units_per_em.into(),
-            ascent,
-            descent,
-            line_gap,
-            x_height: height(86),
-            cap_height: height(88),
+            // Some fonts have a sign wrong.
+            ascent: (ascent + moved(b"hasc")).abs(),
+            descent: -(descent + moved(b"hdsc")).abs(),
+            line_gap: line_gap + moved(b"hlgp"),
+            x_height: height(86, b"xhgt"),
+            cap_height: height(88, b"cpht"),
         }
     }
 
@@ -142,7 +163,22 @@ impl Face {
     pub fn advance(&self, glyph: u16) -> f32 {
         let at = usize::from(glyph.min(self.widths.saturating_sub(1)));
         let width = self.tables.get(b"hmtx").u16(4 * at);
-        width.filter(|_| self.widths > 0).map_or(0.0, f32::from)
+        let width = width.filter(|_| self.widths > 0).map_or(0, i32::from);
+        let change = match self.place.is_empty() {
+            true => 0,
+            false => variations::width(&self.tables, glyph, &self.place)
+                .unwrap_or_else(|| glyf::width_change(&self.tables, &self.place, glyph)),
+        };
+        width.saturating_add(change).max(0) as f32
+    }
+
+    /// What is painted for a glyph at a size in pixels. Chrome paints one of more than 256 pixels from its outline at 64, made larger.
+    pub fn drawing(&self, glyph: u16, size: f32) -> Drawing {
+        let (units, place) = (self.units_per_em, &self.place);
+        if !self.tables.get(b"glyf").is_empty() {
+            return glyf::draw(&self.tables, place, units, glyph, size);
+        }
+        cff::draw(&self.tables, place, units, glyph, size).unwrap_or(Drawing::Nothing)
     }
 
     /// Pixels for a font unit in 1/65536 of a 1/64, of a size cut to 1/64 of a pixel, as FreeType has it and skrifa after it.

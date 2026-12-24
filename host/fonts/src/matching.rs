@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use apiclient_messages::fonts::Generic;
+use apiclient_messages::fonts::{Generic, Question};
 
 use crate::face::FontFace;
 use crate::pattern::{Item, Object, Pattern, Truth, Value};
@@ -448,8 +448,10 @@ impl Machine {
         self.is_acceptable(first, name, configured).then_some(first)
     }
 
-    /// gfx::GetFallbackFontForChar.
+    /// gfx::GetFallbackFontForChar, which FontCache asks for U+1F46A in place of any emoji (font_cache_linux.cc).
     pub fn character(&mut self, c: u32, locale: &str) -> Option<usize> {
+        const FAMILY: u32 = 0x1_F46A;
+        let c = if locale == Question::EMOJI { FAMILY } else { c };
         if !self.by_locale.contains_key(locale) {
             if self.by_locale.len() == LOCALES_KEPT {
                 self.by_locale.clear();

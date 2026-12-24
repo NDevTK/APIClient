@@ -211,6 +211,7 @@ dependencies = [
  "fonts",
  "renderer-base",
  "renderer-layout",
+ "unicode",
 ]
 
 [[package]]
@@ -315,6 +316,7 @@ dependencies = [
  "renderer-html",
  "renderer-idl",
  "renderer-js",
+ "renderer-layout",
  "url",
 ]
 

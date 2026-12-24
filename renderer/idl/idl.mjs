@@ -47,6 +47,9 @@ const INTERFACES = `
   DOMException
   DOMImplementation
   DOMParser
+  DOMRect
+  DOMRectList
+  DOMRectReadOnly
   DOMStringMap
   DOMTokenList
   Element
@@ -70,6 +73,8 @@ const INTERFACES = `
   HTMLOptionsCollection
   IdleDeadline
   InputEvent
+  IntersectionObserver
+  IntersectionObserverEntry
   KeyboardEvent
   Location
   MathMLElement
@@ -109,6 +114,9 @@ const INTERFACES = `
   ReadableStreamDefaultController
   ReadableStreamDefaultReader
   Request
+  ResizeObserver
+  ResizeObserverEntry
+  ResizeObserverSize
   Response
   Screen
   ShadowRoot

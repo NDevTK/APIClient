@@ -10,7 +10,7 @@ mod visit;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
-use renderer_faces::FaceTable;
+use renderer_faces::Shared;
 use renderer_solver::Came;
 use requests::Requests;
 use std::collections::{HashMap, VecDeque};
@@ -65,7 +65,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
     let mut running: VecDeque<Number> = VecDeque::new();
     let mut requests = Requests::default();
     // One for all documents: which font the machine has is the same for each path of each.
-    let mut faces = FaceTable::default();
+    let faces = Shared::default();
     loop {
         let next = if running.is_empty() {
             Some(from.recv().expect("the listener ends the process"))
@@ -91,7 +91,8 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                 last,
             }) => {
                 let of = documents.get_mut(&document);
-                of.expect("it was committed").body(&store, &bytes, last);
+                of.expect("it was committed")
+                    .body(&store, &faces, &bytes, last);
                 if last {
                     running.push_back(document);
                 }
@@ -102,8 +103,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                 running.push_back(document);
             }
             Some(message) => {
-                let Some(message) = faces::hear(&mut faces, message) else {
-                    // A document that asked has nothing else to do, or goes on by itself.
+                let Some(message) = faces::hear(&mut faces.table(), message) else {
                     for (document, of) in &mut documents {
                         if of.goes_on() {
                             running.push_back(*document);
@@ -141,7 +141,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                     }
                 }
                 did.for_each(say_did);
-                faces::asks(&mut faces).iter().for_each(say);
+                faces::asks(&mut faces.table()).iter().for_each(say);
                 // Behind the requests, whose numbers they name.
                 let (records, sightings) = of.records();
                 let records = records.iter().map(|of| {

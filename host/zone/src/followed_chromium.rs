@@ -28,6 +28,8 @@ pub const PLATFORM: &str = "macos-arm64";
 #[derive(Debug, PartialEq, Eq)]
 pub struct Identity {
     pub user_agent: String,
+    /// `navigator.platform`.
+    pub platform: String,
     /// The brand list as a structured-field list: `"<brand>";v="<major>"`, joined by `, `.
     pub sec_ch_ua: String,
     pub sec_ch_ua_mobile: &'static str,
@@ -74,6 +76,7 @@ fn identity_of(text: &str, platform: &str) -> Result<Identity, String> {
         .expect("a platform row states `mobile`");
     Ok(Identity {
         user_agent: str_of(&row["userAgent"], "userAgent"),
+        platform: str_of(&row["platform"], "platform"),
         sec_ch_ua,
         sec_ch_ua_mobile: if mobile { "?1" } else { "?0" },
         sec_ch_ua_platform: format!("\"{}\"", str_of(&row["uaPlatform"], "uaPlatform")),
@@ -108,23 +111,27 @@ mod tests {
                 "linux-x86_64",
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
                 "\"Linux\"",
+                "Linux x86_64",
             ),
             (
                 "windows-x86_64",
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
                 "\"Windows\"",
+                "Win32",
             ),
             (
                 "macos-arm64",
                 "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
                 "\"macOS\"",
+                "MacIntel",
             ),
         ];
-        for (platform, user_agent, sec_ch_ua_platform) in want {
+        for (platform, user_agent, sec_ch_ua_platform, of_navigator) in want {
             assert_eq!(
                 identity_of(FOLLOWED, platform),
                 Ok(Identity {
                     user_agent: user_agent.to_owned(),
+                    platform: of_navigator.to_owned(),
                     sec_ch_ua: ua.to_owned(),
                     sec_ch_ua_mobile: "?0",
                     sec_ch_ua_platform: sec_ch_ua_platform.to_owned(),

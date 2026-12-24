@@ -31,7 +31,8 @@ choice! {
     pub enum Question {
         /// What the machine has by a family's name, or by one that its settings have in that one's place.
         Family { name: Str<{ Question::NAME }>, look: Look, } = 1,
-        /// A font that has a character which no family of the text's has, for a text in this language, empty for one that says none.
+        /// A font that has a character which no family of the text's has, for a text in this language, empty for one that says none, or
+        /// `EMOJI`.
         Character { character: u32, language: Str<64>, } = 2,
         /// css-fonts-4 §4.3 `local()`: a face by its own full name or its PostScript name.
         Face { name: Str<{ Question::NAME }>, } = 3,
@@ -59,6 +60,8 @@ choice! {
 impl Question {
     /// Skia's `kMaxFontFamilyLength`.
     pub const NAME: usize = 2048;
+    /// Blink's kColorEmojiLocale: the character is to have the glyph of an emoji.
+    pub const EMOJI: &str = "und-Zsye";
 }
 
 record! {

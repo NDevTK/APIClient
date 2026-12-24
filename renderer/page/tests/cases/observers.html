@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset=utf-8>
+<style>
+body { margin: 8px; font: 20px/1 Ahem; }
+#a { width: 100.4px; height: 50.6px; border: 3px solid; padding: 5px 7px 2px 1.3px; }
+#s { width: 200px; height: 100px; overflow: auto; border: 2px solid; padding: 4px; }
+#u { width: 40px; height: 20px; margin-top: 150px; }
+#far { margin-top: 900px; height: 40px; }
+#none { display: none; }
+</style>
+<div id=a>xx</div>
+<div id=s><div id=u></div></div>
+<span id=i>xx</span>
+<div id=none></div>
+<div id=zero style="height:0"></div>
+<div id=far></div>
+<script>/*print*/
+const $ = id => document.getElementById(id);
+const rect = r => r && [r.x, r.y, r.width, r.height].join(",");
+const size = l => l.map(s => s.inlineSize + "x" + s.blockSize).join();
+print(innerWidth, innerHeight);
+let turn = 0;
+const sizes = new ResizeObserver(function (entries, observer) {
+  print("sizes", this === sizes, observer === sizes, entries.length, Array.isArray(entries));
+  for (const e of entries) print(" ", e.target.id, rect(e.contentRect), size(e.borderBoxSize), size(e.contentBoxSize), size(e.devicePixelContentBoxSize), Object.isFrozen(e.borderBoxSize), e.contentRect.constructor.name);
+  if (turn++ === 0) { $("s").style.width = "300px"; $("a").style.width = "20px"; }
+});
+const seen = (name, options) => {
+  const o = new IntersectionObserver((entries, observer) => {
+    print(name, observer === o, entries.length);
+    for (const e of entries) print(" ", e.target.id || e.target.localName, e.isIntersecting, e.intersectionRatio, rect(e.boundingClientRect), "|", rect(e.intersectionRect), "|", rect(e.rootBounds), e.isVisible, typeof e.time, e.boundingClientRect.constructor.name);
+  }, options);
+  return o;
+};
+for (const o of [{ rootMargin: "5" }, { rootMargin: "1em" }, { rootMargin: "1px 2px 3px 4px 5px" }, { scrollMargin: "a" }, { threshold: 1.1 }, { threshold: [-1] }, { root: 5 }, { rootMargin: "" }, { rootMargin: "0" }, { rootMargin: "1in 2pt" }, { rootMargin: "-1.9px 2.5% -33.3%" }, { trackVisibility: true }, { trackVisibility: true, delay: 100 }, { threshold: [] }, { threshold: [1, .1] }, { root: document }, {threshold: NaN}]) {
+  try { const x = new IntersectionObserver(() => {}, o); print("made", x.rootMargin, x.thresholds, x.delay, x.root && x.root.nodeName); } catch (e) { print(e.name, e.message); }
+}
+try { new IntersectionObserver(); } catch (e) { print(e.message); }
+try { new ResizeObserver(1); } catch (e) { print(e.message); }
+try { sizes.observe(1); } catch (e) { print(e.message); }
+try { sizes.observe($("a"), { box: "x" }); } catch (e) { print(e.message); }
+addEventListener("error", e => print("error", e.message, e.error));
+const watch = (o, ...ids) => { for (const id of ids) o.observe($(id)); return o; };
+let now;
+const phases = {
+  sizes() { watch(sizes, "a", "s", "u", "i", "none", "zero"); sizes.observe($("a"), { box: "border-box" }); requestAnimationFrame(() => print("frame")); },
+  shown() { $("none").style.display = "block"; $("none").style.height = "7px"; $("zero").remove(); },
+  nested() { now = new ResizeObserver(e => { print("nest", e.length, e.map(x => x.target.id)); if ($("s").offsetWidth < 330) $("s").style.width = $("s").offsetWidth + 10 + "px"; }); now.observe($("s")); },
+  deeper() { now.disconnect(); sizes.unobserve($("s")); now = new ResizeObserver(e => { for (const x of e) { print("deep", x.target.id, x.contentRect.width); if (x.target.id === "s") $("u").style.width = "33px"; } }); watch(now, "s", "u"); },
+  plain() {
+    now.disconnect(); sizes.disconnect(); now = seen("plain");
+    print(now.root, now.rootMargin, now.scrollMargin, now.thresholds, Object.isFrozen(now.thresholds), now.thresholds === now.thresholds, now.delay, now.trackVisibility);
+    watch(now, "a", "u", "i", "none", "far", "a"); print(now.takeRecords().length);
+  },
+  scrolls() { scrollTo(0, 600); },
+  taken() { $("a").style.height = "60px"; scrollTo(0, 0); requestAnimationFrame(() => requestAnimationFrame(() => print("nothing twice"))); },
+  hidden() { $("none").style.display = "none"; $("none").offsetWidth; },
+  gone() { $("i").remove(); },
+  margins() { now.disconnect(); now = seen("margins", { rootMargin: "10% 5px 500px", threshold: [1, 0.5, 0, 0.25] }); print(now.rootMargin, now.thresholds); watch(now, "far", "a"); },
+  negative() { now.disconnect(); watch(now = seen("negative", { rootMargin: "-1.9px 2.5% -33.3%", threshold: [0, 1] }), "a", "s", "far"); },
+  inner() { now.disconnect(); now = seen("inner", { root: $("s"), rootMargin: "50px", threshold: 0.3 }); print(now.root.id, now.rootMargin); watch(now, "u", "a"); },
+  innerScrolls() { $("s").scrollTop = 60; },
+  scrollMargins() { now.disconnect(); $("s").scrollTop = 0; watch(now = seen("scroll margins", { scrollMargin: "60px 0px" }), "u", "s"); },
+  dropped() { now.disconnect(); now = seen("dropped"); watch(now, "a", "s"); now.unobserve($("a")); },
+  shrinks() { $("far").style.marginTop = "0"; },
+  many() { now.disconnect(); $("far").style.marginTop = "900px"; watch(now = seen("many", { threshold: [0, 0.5, 1] }), "far"); },
+  half() { scrollTo(0, document.documentElement.scrollHeight - innerHeight - 20); },
+  whole() { scrollBy(0, 100); },
+  back() { scrollTo(0, 0); },
+  end() { now.disconnect(); },
+};
+addEventListener("load", () => {
+  let at = 100;
+  for (const [name, phase] of Object.entries(phases)) setTimeout(() => { print("-- " + name); phase(); }, at += 150);
+});
+</script>

@@ -62,6 +62,11 @@ impl LayoutUnit {
         LayoutUnit(self.0 & !63)
     }
 
+    /// The nearest whole pixel, of two the greater.
+    pub fn round(self) -> LayoutUnit {
+        LayoutUnit(self.0.saturating_add(32)).floor()
+    }
+
     pub fn or_zero(self) -> LayoutUnit {
         self.max(LayoutUnit::ZERO)
     }

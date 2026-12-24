@@ -1,10 +1,6 @@
 //! The host's one table of the machine's fonts: the renderers' questions are answered from the list of its fonts (font_list.rs) by its
 //! settings (matching.rs), and the bytes of a file are handed to a renderer, whose sandbox is the one place a font is decoded for a
 //! page. A file is taken as the list has it: one that has changed since or is gone answers no question.
-//!
-//! Named residual. Not covered: a font of colour glyphs, such as the system's emoji, which the renderer cannot draw: it is left out
-//! and counted, so that its characters show as missing and not as nothing. Next diff builds: its glyphs drawn, pictures decoded in a
-//! sandbox and COLR's layers. Absence shows as: a box, or a text font's black sign, where Chrome draws an emoji.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -33,8 +29,6 @@ pub struct Made {
     pub files: usize,
     pub read: usize,
     pub skipped: usize,
-    /// The files whose fonts draw coloured glyphs beside their outlines, which are left out (this file's residual).
-    pub colored: usize,
     /// The fonts, a variable font's named instances each one, that the settings take.
     pub fonts: usize,
     /// What the settings state that is not read of them, with how often, and what was refused of them or of the files, with why.
@@ -109,10 +103,7 @@ impl FontTable {
         let unread = std::mem::take(&mut settings.unread);
         // A file whose name is no text has no font here: a pattern names its file by one.
         let named = files.iter().filter(|f| f.path.to_str().is_some());
-        let faces = named.flat_map(|f| {
-            let drawn = f.fonts.iter().filter(|font| !(font.color && font.outline));
-            drawn.map(|font| (f.path.as_path(), font))
-        });
+        let faces = named.flat_map(|f| f.fonts.iter().map(|font| (f.path.as_path(), font)));
         let machine = Machine::new(settings, faces);
         if machine.count() == 0 {
             return Err(match refused.first() {
@@ -125,10 +116,6 @@ impl FontTable {
                 files: files.len(),
                 read,
                 skipped: files.iter().filter(|f| f.fonts.is_empty()).count(),
-                colored: files
-                    .iter()
-                    .filter(|f| f.fonts.iter().any(|font| font.color && font.outline))
-                    .count(),
                 fonts: machine.count(),
                 unread: unread.into_iter().collect(),
                 refused,

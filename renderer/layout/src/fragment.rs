@@ -1,6 +1,7 @@
 //! What layout gives: where the parts of a box are, each from the corner of the box's own border. It is written once, and boxes that are
 //! alike in one space have one (docs/renderer-design.md §15).
 
+use crate::style::Sides;
 use crate::unit::LayoutUnit;
 
 /// From the left, and from above.
@@ -46,6 +47,9 @@ pub struct Fragment {
     pub bars: Point,
     /// How far right and down from its corner what is in it goes, where that is further than its own border.
     pub reach: Point,
+    /// The same for itself, where it is a box that scrolls or cuts off what is in it: nothing of that reaches out of it.
+    pub inside: Point,
+    pub padding: Sides<LayoutUnit>,
     /// The margins that stand before it and behind it, its own with those of its children that collapse with them.
     pub before: Strut,
     pub behind: Strut,

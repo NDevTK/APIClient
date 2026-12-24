@@ -152,7 +152,8 @@ impl Explorer<'_> {
             }
         }
         let visit = self.visit.iter_mut().map(|path| &mut **path);
-        for path in self.network.paths().chain(visit) {
+        let outside = self.outside.iter_mut();
+        for path in self.network.paths().chain(outside).chain(visit) {
             path.stand.let_go();
             if has_room() {
                 return true;

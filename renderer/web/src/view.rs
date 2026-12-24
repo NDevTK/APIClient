@@ -1,0 +1,542 @@
+//! cssom-view-1 §4 to §8: what a script asks of the boxes of its document, and what scrolls them.
+//!
+//! Residual. Not covered: a smooth scroll, which is there with the next frame; `scroll-margin`, `scroll-padding` and snapping;
+//! elementFromPoint() and what else asks for the box at a point; and `zoom`. The next diffs build: the positions between, with the
+//! animations; the painting order, by which a point finds a box; and the rest at `target`. Absence shows as: a carousel that ends
+//! beside its slide, and a page that finds no `elementFromPoint`.
+
+use crate::boxes::{self, Port, Rect, View, client_size, corner, scroll_size};
+use crate::given::Given;
+use crate::member::{Built, attribute_of_steps, does, steps};
+use crate::tree::{is_connected, or_null};
+use crate::{document, geometry, node, rendering, window};
+use renderer_dom::Node;
+use renderer_dom::{Kind, QName, Tree};
+use renderer_heap::{Mem, Ref, Value};
+use renderer_js::machine::{Early, Machine, Next, Step};
+use renderer_js::need;
+use renderer_js::object::ObjectValue;
+use renderer_js::store::Name;
+use renderer_js::text;
+use renderer_layout::style::word;
+use renderer_layout::unit::LayoutUnit;
+
+/// What the boxes of the document say of an element, once they are made: none where the document has none, or the element is not in it.
+fn asked<R>(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    ask: impl FnOnce(&View<'_>) -> R,
+) -> Early<Option<R>> {
+    let document = window::document(s.interpreter, s.mem);
+    let is_of_page = r == document || s.mem.get(r).owner() == document && is_connected(s.mem, r);
+    if !is_of_page {
+        return Ok(None);
+    }
+    let styled = boxes::ready(s)?;
+    let view = |view: Option<View<'_>>| view.map(|view| ask(&view));
+    Ok(boxes::view(s.interpreter, s.mem, &styled, view))
+}
+
+/// A member whose value is a whole number, 0 for an element without a box.
+fn whole(s: &mut Step<'_, '_>, ask: impl FnOnce(&View<'_>, Ref<Node>) -> LayoutUnit) -> Next {
+    let r = s.this_node();
+    let found = need!(asked(s, r, |view| ask(view, r)));
+    Next::Return(Value::number(found.unwrap_or_default().round().pixels()))
+}
+
+/// Whose box scrolls for an element: the window for the root, and in quirks mode for the body, unless that scrolls by itself.
+enum Scrolls {
+    Window,
+    Own,
+    Nothing,
+}
+
+fn scrolls(view: &View<'_>, r: Ref<Node>) -> Scrolls {
+    let mem = view.mem();
+    let document = mem.get(r).owner();
+    let is_root = node::document_element(mem, document) == r;
+    let is_body = document::body(mem, document) == r;
+    match view.is_quirky() {
+        true if is_root => Scrolls::Nothing,
+        true if is_body && !is_potentially_scrollable(view, r) => Scrolls::Window,
+        false if is_root => Scrolls::Window,
+        _ => Scrolls::Own,
+    }
+}
+
+/// §2 "potentially scrollable", in either axis.
+fn is_potentially_scrollable(view: &View<'_>, body: Ref<Node>) -> bool {
+    let hides = |r: Ref<Node>| {
+        let style = view.style(r);
+        ["overflow-x", "overflow-y"].map(|axis| !matches!(word(&style, axis), "visible" | "clip"))
+    };
+    let (own, root) = (hides(body), hides(view.mem().get(body).parent()));
+    view.is_shown(body) && (own[0] && root[0] || own[1] && root[1])
+}
+
+/// What an element scrolls: its own box, or the window for the document.
+fn port(view: &View<'_>, r: Ref<Node>) -> Option<(Ref<Node>, Port)> {
+    match scrolls(view, r) {
+        Scrolls::Window => Some((view.mem().get(r).owner(), view.window())),
+        Scrolls::Own => Some((r, view.scroller(r)?)),
+        Scrolls::Nothing => None,
+    }
+}
+
+/// §6 `clientLeft` and `clientTop`, `clientWidth` and `clientHeight`.
+fn client_corner<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    whole(s, |view, r| {
+        view.own(r)
+            .map_or_else(LayoutUnit::default, |own| corner(own.style)[AXIS])
+    })
+}
+
+fn client<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    whole(s, |view, r| {
+        let Some(own) = view.own(r) else {
+            return LayoutUnit::ZERO;
+        };
+        let mem = view.mem();
+        let of = match view.is_quirky() {
+            true => document::body(mem, mem.get(r).owner()),
+            false => node::document_element(mem, mem.get(r).owner()),
+        };
+        if of == r {
+            return view.window().size[AXIS];
+        }
+        client_size(&own)[AXIS]
+    })
+}
+
+/// §6 `scrollWidth` and `scrollHeight`.
+fn scroll_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    whole(s, |view, r| {
+        if let Scrolls::Window = scrolls(view, r) {
+            return view.window().area[AXIS];
+        }
+        let size = view.own(r).map(|own| scroll_size(&own)[AXIS]);
+        size.unwrap_or_default()
+    })
+}
+
+/// §7 `offsetWidth` and `offsetHeight`.
+fn offset_side<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    whole(s, |view, r| {
+        if let Some(own) = view.own(r) {
+            return own.area[1][AXIS];
+        }
+        if is_break(view.mem(), r) {
+            return LayoutUnit::ZERO;
+        }
+        LayoutUnit::of(boxes::around(&view.resting_rects(r))[AXIS + 2] as f32)
+    })
+}
+
+fn is_break(mem: &Mem, r: Ref<Node>) -> bool {
+    mem.get(r).name() == QName::html(Name::BR)
+}
+
+/// §7 `offsetParent`.
+fn offset_parent(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
+    let mem = view.mem();
+    let document = mem.get(r).owner();
+    let (root, body) = (
+        node::document_element(mem, document),
+        document::body(mem, document),
+    );
+    let position = |r: Ref<Node>| word(&view.style(r), "position");
+    if !view.is_shown(r) || r == root || r == body || position(r) == "fixed" {
+        return Ref::NONE;
+    }
+    let is_static = position(r) == "static";
+    let above = |r: &Ref<Node>| {
+        let above = mem.get(*r).parent().some();
+        above.filter(|r| mem.get(*r).is_a(Kind::Element))
+    };
+    let mut around = std::iter::successors(above(&r), above);
+    let is_one = |r: &Ref<Node>| {
+        let name = mem.get(*r).name();
+        let is_cell = [Name::TD, Name::TH, Name::TABLE]
+            .map(QName::html)
+            .contains(&name);
+        *r == body || is_static && is_cell || view.contains_positioned(*r)
+    };
+    around.find(is_one).unwrap_or(Ref::NONE)
+}
+
+/// §7 `offsetLeft` and `offsetTop`.
+fn offset<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    whole(s, |view, r| {
+        let first = |r| {
+            let first = view.resting_rects(r).first().copied();
+            first.map(|rect: Rect| LayoutUnit::of(rect[AXIS] as f32))
+        };
+        let mem = view.mem();
+        let body = document::body(mem, mem.get(r).owner());
+        let Some(own) = first(r).filter(|_| r != body && !is_break(mem, r)) else {
+            return LayoutUnit::ZERO;
+        };
+        let parent = offset_parent(view, r);
+        // Chrome 159 counts from the corner of the page for a body that is not positioned, and from that of its border for one that is.
+        if parent.is_none() || parent == body && !view.contains_positioned(body) {
+            return own;
+        }
+        let from = first(parent).unwrap_or_default();
+        // Chrome 159 counts from the padding box of a parent alone that has a box of its own.
+        let border = view
+            .own(parent)
+            .filter(|_| parent != body)
+            .map_or(LayoutUnit::ZERO, |own| corner(own.style)[AXIS]);
+        own - from - border
+    })
+}
+
+/// §6 `scrollLeft` and `scrollTop`, and those of the window. One that was never scrolled is at its beginning whatever its boxes are.
+fn scrolled(s: &mut Step<'_, '_>, r: Ref<Node>, axis: usize) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    let is_moved = [r, document]
+        .into_iter()
+        .any(|r| boxes::is_scrolled(s.interpreter, s.mem, r));
+    if !is_moved {
+        return Next::Return(Value::int(0));
+    }
+    let found = need!(asked(s, r, |view| match r == document {
+        true => Some((r, view.window())),
+        false => port(view, r),
+    }));
+    let Some((of, port)) = found.flatten() else {
+        return Next::Return(Value::int(0));
+    };
+    // What ended before that place has it end there from now on.
+    if port.was != port.at {
+        boxes::keep(s.interpreter, s.mem, of, port.at);
+    }
+    Next::Return(Value::number(port.at[axis].pixels()))
+}
+
+fn finite(v: f64) -> f64 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+/// Where a scroll goes, each axis or none for one that stays.
+type Goal = [Option<f64>; 2];
+
+/// §3.1 "perform a scroll" of what an element scrolls, or of the window for the document: whether there is somewhere to go.
+fn scroll(
+    s: &mut Step<'_, '_>,
+    r: Ref<Node>,
+    goal: impl FnOnce(&Port) -> Goal,
+    behavior: &str,
+) -> Early<Option<Value>> {
+    let document = window::document(s.interpreter, s.mem);
+    let found = asked(s, r, |view| {
+        let (of, port) = match r == document {
+            true => (r, view.window()),
+            false => port(view, r)?,
+        };
+        let goal = goal(&port);
+        let to = [0, 1].map(|axis: usize| goal[axis].unwrap_or(port.at[axis].pixels()));
+        let root = node::document_element(view.mem(), document);
+        let by = if of == document { root } else { of };
+        let is_smooth = match behavior {
+            "auto" => word(&view.style(by), "scroll-behavior") == "smooth",
+            behavior => behavior == "smooth",
+        };
+        Some((of, port.at, port.within(to), is_smooth))
+    })?;
+    let Some((of, at, to, is_smooth)) = found.flatten() else {
+        return Ok(None);
+    };
+    if at == to {
+        return Ok(None);
+    }
+    let promise = s.interpreter.new_promise(s.mem);
+    if !is_smooth {
+        boxes::keep(s.interpreter, s.mem, of, to);
+    }
+    rendering::scrolled(s.interpreter, s.mem, of, to, promise);
+    Ok(Some(promise))
+}
+
+/// What a scroll gives a script: the promise of its end, or one that is kept already where nothing moves.
+fn promised(s: &mut Step<'_, '_>, promise: Option<Value>) -> Next {
+    if let Some(promise) = promise {
+        return Next::Return(promise);
+    }
+    let promise = s.interpreter.new_promise(s.mem);
+    let result = rendering::scroll_result(s.interpreter, s.mem);
+    s.run_last(
+        Machine::Settle,
+        [promise, result, Value::FALSE, Value::FALSE],
+    )
+}
+
+/// scroll(), scrollTo() and scrollBy() of an element, or of the window: with two numbers, or a ScrollToOptions.
+fn scroll_to(s: &mut Step<'_, '_>, r: Ref<Node>, is_by: bool) -> Next {
+    let (first, second) = (s.given(0), s.given(1));
+    let (goal, behavior) = match second {
+        Value::HOLE => {
+            let number = |v: Value| v.as_number().map(finite);
+            let goal = [1, 2].map(|i| number(s.given_field(0, i)));
+            (goal, text_of(s, 0, 0))
+        }
+        _ => {
+            let number = |v: Value| Some(finite(v.as_number().expect("a number")));
+            ([first, second].map(number), "auto".to_owned())
+        }
+    };
+    let document = window::document(s.interpreter, s.mem);
+    let is_there = r == document && !boxes::is_scrolled(s.interpreter, s.mem, r);
+    if is_there && goal.iter().all(|to| to.is_none_or(|to| to <= 0.0)) {
+        return promised(s, None);
+    }
+    let goal = |port: &Port| match is_by {
+        true => [0, 1].map(|axis: usize| goal[axis].map(|by| by + port.at[axis].pixels())),
+        false => goal,
+    };
+    let promise = need!(scroll(s, r, goal, &behavior));
+    promised(s, promise)
+}
+
+/// The keyword that a member of a dictionary holds.
+fn text_of(s: &Step<'_, '_>, i: usize, field: u32) -> String {
+    text::whole(s.interpreter.store, s.mem, s.given_field(i, field)).to_string()
+}
+
+fn set_scrolled<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    let to = s.given(0).as_number().map(finite);
+    let goal = move |_: &Port| match AXIS {
+        0 => [to, None],
+        _ => [None, to],
+    };
+    let r = s.this_node();
+    need!(scroll(s, r, goal, "auto"));
+    Next::Return(Value::UNDEFINED)
+}
+
+/// The element whose box scrolls next around another, or the document for the window.
+fn around(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
+    let mem = view.mem();
+    let document = mem.get(r).owner();
+    let above = |r: &Ref<Node>| view.container(*r);
+    let mut all = std::iter::successors(above(&r), above);
+    let is_one = |r: &Ref<Node>| view.scroller(*r).is_some();
+    all.find(is_one).unwrap_or(document)
+}
+
+/// §6.1 "determine the scroll-into-view position" along an axis.
+fn aligned(how: &str, own: [f64; 2], seen: [f64; 2]) -> f64 {
+    let [from, to] = [own[0] - seen[0], own[1] - seen[1]];
+    let (size, room) = (own[1] - own[0], seen[1] - seen[0]);
+    match how {
+        "start" => from,
+        "end" => to,
+        "center" => (from + to) / 2.0,
+        _ if from < 0.0 && to > 0.0 || from >= 0.0 && to <= 0.0 => 0.0,
+        _ if (from < 0.0) == (size < room) => from,
+        _ => to,
+    }
+}
+
+/// §6 scrollIntoView ( arg ).
+fn into_view(s: &mut Step<'_, '_>) -> Next {
+    /// The scroller whose turn it is, or null once the window had its, and the promise of the last scroll.
+    const NEXT: usize = renderer_js::machine::OWN;
+    const PROMISE: usize = NEXT + 1;
+    let (r, given) = (s.this_node(), s.given(0));
+    let (behavior, block, inline, is_nearest) = match given {
+        Value::TRUE | Value::FALSE => {
+            let block = if given == Value::TRUE { "start" } else { "end" };
+            (
+                "auto".to_owned(),
+                block.to_owned(),
+                "nearest".to_owned(),
+                false,
+            )
+        }
+        _ => {
+            let [behavior, block, container, inline] = [0, 1, 2, 3].map(|i| text_of(s, 0, i));
+            (behavior, block, inline, container == "nearest")
+        }
+    };
+    if s.stage() == 0 {
+        let next = need!(asked(s, r, |view| {
+            view.is_shown(r).then(|| around(view, r))
+        }));
+        let Some(next) = next.flatten() else {
+            return promised(s, None);
+        };
+        s.set(NEXT, Value::object(next));
+        s.set(PROMISE, Value::HOLE);
+        return s.to(1);
+    }
+    let Some(scroller) = s.at(NEXT).as_object() else {
+        let promise = s.at(PROMISE);
+        return promised(s, (promise != Value::HOLE).then_some(promise));
+    };
+    let document = window::document(s.interpreter, s.mem);
+    let found = need!(asked(s, r, |view| {
+        let own = view.rect(r);
+        let corner = match scroller == document {
+            true => [0.0; 2],
+            false => {
+                let of = view.own(scroller).expect("it scrolls");
+                let (at, border) = (view.rect(scroller), corner(of.style));
+                [at[0] + border[0].pixels(), at[1] + border[1].pixels()]
+            }
+        };
+        (own, corner)
+    }));
+    let (own, corner) = found.expect("it had a box");
+    let goal = |port: &Port| {
+        [0, 1].map(|axis: usize| {
+            let how = [&inline, &block][axis];
+            let own = [own[axis], own[axis] + own[axis + 2]];
+            let seen = [corner[axis], corner[axis] + port.size[axis].pixels()];
+            Some(port.at[axis].pixels() + aligned(how, own, seen))
+        })
+    };
+    if let Some(promise) = need!(scroll(s, scroller, goal, &behavior)) {
+        s.set(PROMISE, promise);
+    }
+    let next = match scroller == document || is_nearest {
+        true => Some(Value::NULL),
+        false => need!(asked(s, scroller, |view| Value::object(around(
+            view, scroller
+        )))),
+    };
+    s.set(NEXT, next.expect("it is of the document"));
+    Next::More
+}
+
+/// §6 checkVisibility ( options ), whose members lie in the order of their names.
+fn check_visibility(s: &mut Step<'_, '_>) -> Next {
+    let r = s.this_node();
+    let is = |s: &Step<'_, '_>, i| s.given_field(0, i) == Value::TRUE;
+    let asks_opacity = is(s, 0) || is(s, 3);
+    let asks_visibility = is(s, 1) || is(s, 4);
+    let asks_auto = is(s, 2);
+    let seen = need!(asked(s, r, |view| {
+        let mem = view.mem();
+        let above = |r: &Ref<Node>| {
+            let above = mem.get(*r).parent().some();
+            above.filter(|r| mem.get(*r).is_a(Kind::Element))
+        };
+        let mut around = std::iter::successors(Some(r), above);
+        let is_hidden = |of: Ref<Node>| {
+            let style = view.style(of);
+            let contents = word(&style, "content-visibility");
+            let is_none = style
+                .named("opacity")
+                .number()
+                .is_some_and(|(of, _)| of == 0.0);
+            of != r && (contents == "hidden" || asks_auto && contents == "auto")
+                || asks_opacity && is_none
+        };
+        let is_seen = !asks_visibility || word(&view.style(r), "visibility") == "visible";
+        view.is_shown(r) && is_seen && !around.any(is_hidden)
+    }));
+    Next::Return(Value::boolean(seen.unwrap_or(false)))
+}
+
+pub const ELEMENT: &[Built] = &[
+    steps("getClientRects", 0, |s| {
+        let r = s.this_node();
+        let all = need!(asked(s, r, |view| view.rects(r)));
+        let all = all.unwrap_or_default();
+        Next::Return(geometry::list(s.interpreter, s.mem, &all))
+    }),
+    steps("getBoundingClientRect", 0, |s| {
+        let r = s.this_node();
+        let rect = need!(asked(s, r, |view| view.rect(r)));
+        let (home, rect) = (renderer_idl::Home::DOMRect, rect.unwrap_or_default());
+        Next::Return(geometry::make(s.interpreter, s.mem, home, rect))
+    }),
+    steps("checkVisibility", 0, check_visibility),
+    steps("scrollIntoView", 2, into_view),
+    steps("scroll", 0, |s| scroll_to(s, s.this_node(), false)),
+    steps("scrollTo", 0, |s| scroll_to(s, s.this_node(), false)),
+    steps("scrollBy", 0, |s| scroll_to(s, s.this_node(), true)),
+    attribute_of_steps(
+        "scrollLeft",
+        |s| scrolled(s, s.this_node(), 0),
+        set_scrolled::<0>,
+    ),
+    attribute_of_steps(
+        "scrollTop",
+        |s| scrolled(s, s.this_node(), 1),
+        set_scrolled::<1>,
+    ),
+    steps("scrollWidth", 0, scroll_side::<0>),
+    steps("scrollHeight", 0, scroll_side::<1>),
+    steps("clientLeft", 0, client_corner::<0>),
+    steps("clientTop", 0, client_corner::<1>),
+    steps("clientWidth", 0, client::<0>),
+    steps("clientHeight", 0, client::<1>),
+    does("currentCSSZoom", |_| Ok(Value::int(1))),
+];
+
+pub const HTML: &[Built] = &[
+    steps("offsetParent", 0, |s| {
+        let r = s.this_node();
+        let found = need!(asked(s, r, |view| offset_parent(view, r)));
+        Next::Return(or_null(found.unwrap_or(Ref::NONE)))
+    }),
+    steps("offsetLeft", 0, offset::<0>),
+    steps("offsetTop", 0, offset::<1>),
+    steps("offsetWidth", 0, offset_side::<0>),
+    steps("offsetHeight", 0, offset_side::<1>),
+];
+
+fn of_window<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    scrolled(s, document, AXIS)
+}
+
+fn scroll_window<const IS_BY: bool>(s: &mut Step<'_, '_>) -> Next {
+    let document = window::document(s.interpreter, s.mem);
+    scroll_to(s, document, IS_BY)
+}
+
+pub const WINDOW: &[Built] = &[
+    steps("scrollX", 0, of_window::<0>),
+    steps("scrollY", 0, of_window::<1>),
+    steps("pageXOffset", 0, of_window::<0>),
+    steps("pageYOffset", 0, of_window::<1>),
+    steps("scroll", 0, scroll_window::<false>),
+    steps("scrollTo", 0, scroll_window::<false>),
+    steps("scrollBy", 0, scroll_window::<true>),
+];
+
+pub const DOCUMENT: &[Built] = &[does("scrollingElement", |call| {
+    let document = call.this_node();
+    let is_quirky = call.mem.get(document).has(renderer_dom::flag::QUIRKS);
+    Ok(or_null(match is_quirky {
+        true => document::body(call.mem, document),
+        false => node::document_element(call.mem, document),
+    }))
+})];
+
+/// §8 `x` and `y` of an image, whose part of a pixel Chrome 159 leaves out.
+pub fn image_at<const AXIS: usize>(s: &mut Step<'_, '_>) -> Next {
+    whole(s, |view, r| {
+        let first = view.resting_rects(r).first().copied();
+        LayoutUnit::of(first.unwrap_or_default()[AXIS] as f32).floor()
+    })
+}
+
+/// How wide or high what an image shows is on the page, if it has a box.
+pub fn image_side(s: &mut Step<'_, '_>, axis: usize) -> Early<Option<f64>> {
+    let r = s.this_node();
+    let found = asked(s, r, |view| {
+        view.own(r).map(|own| {
+            let [top, right, bottom, left] = own.style.border;
+            let around = match axis {
+                0 => left + right + own.fragment.padding[1] + own.fragment.padding[3],
+                _ => top + bottom + own.fragment.padding[0] + own.fragment.padding[2],
+            };
+            (own.area[1][axis] - around).round().pixels()
+        })
+    })?;
+    Ok(found.flatten())
+}

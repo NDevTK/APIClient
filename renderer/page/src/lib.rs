@@ -16,6 +16,7 @@ use renderer_js::object::ObjectValue;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+pub use renderer_web::member::Faces;
 use renderer_web::member::{thread, web};
 use renderer_web::reopen::{Ended, Opened};
 use renderer_web::request::{self, Request};
@@ -23,9 +24,10 @@ pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Us
 use renderer_web::script::{self, Prepared};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-pub use renderer_web::visit::{Changed, Entry, Happened, How, Visit};
+pub use renderer_web::visit::{Browser, Changed, Entry, Happened, How, Visit};
 use renderer_web::{
-    body, document, element, exchange, history, javascript, markup, reopen, scan, visit, window,
+    body, document, element, exchange, history, javascript, markup, rendering, reopen, scan, visit,
+    window,
 };
 use std::sync::Arc;
 
@@ -232,6 +234,11 @@ impl<'s> Pages<'s> {
             notes: false,
             names: [reopen::OPENS, reopen::CLOSES].map(|name| store.name(name)),
         }
+    }
+
+    /// Gives the pages what their texts are measured with. Without it nothing in them has a size, and each says so.
+    pub fn measures_with(&mut self, faces: Box<dyn Faces + Send>) {
+        thread(&mut self.interpreter).faces = Some(faces);
     }
 
     /// Opens a page in an empty world.
@@ -578,6 +585,7 @@ impl<'s> Pages<'s> {
     /// Begins the next task, or says that there is none now.
     fn task(&mut self, world: &mut World) -> Option<Rest> {
         let page = world.anchor::<Page>();
+        rendering::wake(&self.interpreter, &mut world.mem);
         let due = tasks::due(&self.interpreter, &mut world.mem);
         let requests = world.mem.get(tasks::of(&self.interpreter, &world.mem)).open;
         if due.is_none_or(|due| due > 0.0) {

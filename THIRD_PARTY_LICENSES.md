@@ -14,7 +14,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | Chromium | 159.0.8154.112 | `host/fonts/src/windows.rs`'s families of a character, from `third_party/blink/renderer/platform/fonts/win/{font_fallback_win,font_cache_skia_win}.cc`, and with `macos.rs` those of the generic families, from `chrome/app/resources/locale_settings_{win,mac}.grd`; `host/net_stack/src`: `base`, `cert`, `components`, `dns`, `filter`, `http`, `quic`, `services`, `socket`, `spdy`, `ssl` (net/ssl), `test`, and their test data; `host/net_stack/fuzz/dict`, from net/data/fuzzer_dictionaries; `host/net/src`'s ports of net/dns and net/socket; `host/sandbox/src`'s of sandbox/win, sandbox/policy and sandbox/mac; `host/net_process/src`'s ports of net/socket, net/spdy, net/url_request and base's message pump | BSD-3-Clause |
 | Chromium | 159.0.8154.112 | `host/images/src/color.rs`'s choice of a colour space, from `skia/ext/color_profile.cc`; `host/images/src/{jpeg,exif}.rs`'s order of a decode and density-corrected size, from `third_party/blink/renderer/platform/image-decoders/{image_decoder,jpeg/jpeg_image_decoder}.cc`; `host/window/src/x11_key_code.rs`, from `ui/events/keycodes/keyboard_code_conversion_x.cc`; `host/src/process_singleton.rs`, after `chrome/browser/{process_singleton.h,process_singleton_posix.cc}`; `engine/lexbor`'s scroll bar pseudo-classes, from `third_party/blink/renderer/core/css/selector_checker.cc`; `host/fonts/src/matching.rs`, from `ui/gfx/font_fallback_linux.cc` and `components/services/font/fontconfig_matching.cc` | BSD-3-Clause |
 | V8 | ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `renderer/js/src/date.rs`'s reading of the dates that are not in the standard's format, from `src/date/{dateparser-inl.h,dateparser.cc,dateparser.h}` | BSD-3-Clause |
-| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `glyph.rs` and `glyph/embedded.rs`, from `src/ports/SkTypeface_fontations.cpp` and `src/ports/fontations/src/bitmap.rs`, and `glyph/sample.rs`, from `src/core/{SkMipmap,SkMipmapAccessor,SkMipmapHQDownSampler,SkBitmapProcState,SkBitmapProcState_matrixProcs}.cpp`; `raster/src`: `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs`, from `src/core/SkScan_Antihair.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, and `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp` and `src/core/SkColorData.h`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
+| Skia | 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/fonts/src/matching.rs`'s family matching, from `src/ports/SkFontConfigInterface_direct.cpp`, and `style.rs`'s scales, from `src/ports/SkFontMgr_fontconfig.cpp`; `host/images/src`: `png.rs`'s frame and colours, from `src/codec/{SkPngRustCodec,SkPngCodecBase}.cpp` and `rust/png/FFI.rs`, `exif.rs`, from `rust/exif`, `jpeg.rs`'s metadata, from `src/codec/SkJpegMetadataDecoderImpl.cpp`, `color.rs`, from `src/core/SkColorSpace.cpp` and `src/codec/{SkCodecColorProfile,SkCodecColorProfileRust}.cpp`, `color/icc.rs`, from `rust/icc`, `glyph.rs` and `glyph/embedded.rs`, from `src/ports/SkTypeface_fontations.cpp` and `src/ports/fontations/src/bitmap.rs`, and `glyph/sample.rs`, from `src/core/{SkMipmap,SkMipmapAccessor,SkMipmapHQDownSampler,SkBitmapProcState,SkBitmapProcState_matrixProcs}.cpp`; `fonts/src/drawing.rs`'s pen, from `src/ports/fontations/src/verbs_points_pen.rs`; `raster/src`: `fixed.rs`, from `include/private/SkFixed.h` and `src/core/SkFDot6.h`, `matrix.rs`, from `src/core/SkMatrix.cpp`, `curve.rs`, from `src/core/SkGeometry.cpp`, `cut.rs`, from `src/core/{SkEdgeClipper,SkLineClipper}.cpp`, `root.rs`, from `src/core/{SkCubics,SkQuads,SkBezierCurves}.cpp`, `path.rs`'s convexity, from `src/core/SkPathPriv.cpp`, `edge.rs`, from `src/core/{SkAnalyticEdge,SkEdgeBuilder}.cpp`, `fill.rs` and `rows.rs`, from `src/core/{SkScan_AAAPath,SkBlitter}.cpp`, `sort.rs`, from `src/core/SkTSort.h`, `rect.rs`, from `src/core/SkScan_Antihair.cpp`, `clip.rs`, from `src/core/{SkRasterClip,SkAAClip}.cpp`, `gradient.rs`, from `src/shaders/gradients/{SkGradientBaseShader,SkLinearGradient,SkRadialGradient,SkSweepGradient}.cpp` and `src/opts/SkRasterPipeline_opts.h`, and `tile.rs`, from `src/core/{SkBlitter_ARGB32,SkRasterPipelineBlitter}.cpp` and `src/core/SkColorData.h`; `renderer/css/src/color_space.rs`'s matrices and curves of colour spaces, from `include/core/SkColorSpace.h` | BSD-3-Clause |
 | fdlibm, as V8 carries it | V8 ac27cdef9f6b34eb0df0842974001cc4fcca4dbc, at Chromium 159.0.8154.112 | `math/src/lib.rs`'s asinh, acosh and atanh, from `src/base/ieee754.cc` | Sun's, below |
 | emoji-segmenter | 0.4.0 | `host/images/src/emoji.rs`, whose grammar is `emoji_presentation_scanner.rl`'s | Apache-2.0, as BoringSSL's text below |
 | skcms, as Skia carries it | Skia 9512aca3e71f1f5b9d8148e3936b43e7213d3c91, at Chromium 159.0.8154.112 | `host/images/src/color/{convert,curve,matrix}.rs`, whose arithmetic follows `modules/skcms/{skcms.cc,src/Transform_inl.h}`, and the sample bytes of `host/images/src/color.rs`'s `TRIED` | BSD-3-Clause |
@@ -24,7 +24,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | HTML Living Standard, §15 Rendering | fetched 2026-12-24 | `renderer/css/src/browser.css`, whose rules are the section's, and `renderer/css/src/hints.rs` | BSD-3-Clause, as WHATWG licenses what goes into source code; the notice is below |
 | CSS Color Module Level 4, §19 Sample code for Color Conversions | fetched 2026-12-24 | the conversions of `renderer/css/src/color_space.rs` | the W3C Software and Document License, whose text is below |
 | Ahem (Todd Fahrner and Myles C. Maxfield), as web-platform-tests carries it | 1.50 | `renderer/layout/tests/Ahem.ttf` | public domain; CC0-1.0 where that is not recognised, as the font says itself |
-| skrifa | the version Chromium 159.0.8154.112 carries | `fonts/src/lib.rs`'s rounding of advances, which follows FreeType's `ftadvanc.c` | MIT OR Apache-2.0 |
+| Fontations | skrifa 0.49.0 and read-fonts 0.46.0, which Chromium 159.0.8154.112 carries | `fonts/src`: `lib.rs`'s rounding of advances and its measures, `fixed.rs`, `variations.rs`, from `src/tables/{fvar,avar,gvar,gvar/deltas,variations}.rs`, `glyf.rs`, from `src/outline/glyf/mod.rs` and `src/tables/glyf/outline/path.rs`, `cff.rs` and `charstring.rs`, from `src/outline/cff/mod.rs` and `src/ps` | MIT OR Apache-2.0, of which MIT is taken |
 | css-parsing-tests (Simon Sapin) | 203ce36bffd617db7f118c551e32794561fb273d | `renderer/css/tests/css-parsing-tests` | CC0-1.0, its `LICENSE` beside it |
 | quiche | ac027f3065b8dcdf268386040785a5dc759f79a9 | `host/net_stack/src/quiche` | BSD-3-Clause |
 | BoringSSL | 7968531b8f882e3ab4c38fac8d8674231f40442e | `host/net_stack/src`: `crypto`, `pki`, `ssl` (the handshake), and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |
@@ -393,6 +393,36 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### Fontations
+
+```text
+Copyright (c) 2019 Fontations Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
 ```
 
 ### skcms

@@ -5,7 +5,11 @@ use apiclient_messages::fonts::Generic;
 
 use crate::families::{Han, IsThere, System, is_of};
 
-pub static SYSTEM: System = System { generic, character };
+pub static SYSTEM: System = System {
+    generic,
+    emoji: &["Apple Color Emoji"],
+    character,
+};
 
 fn generic(kind: Generic) -> &'static [&'static str] {
     match kind {

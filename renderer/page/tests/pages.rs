@@ -1,12 +1,20 @@
 //! Pages that run to their end: the order of the parser and the scripts, and what a script writes.
 
+#[path = "../../layout/tests/common/ahem.rs"]
+mod ahem;
+
+use ahem::Ahem;
 use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::{Parser, Place};
 use renderer_js::interpret;
 use renderer_js::store::Name;
 use renderer_js::text;
-use renderer_page::{Answer, Leaves, Pages, Rest, Visit};
+use renderer_layout::lines::{Metrics, There};
+use renderer_layout::style::TextStyle;
+use renderer_page::{Answer, Faces, Leaves, Pages, Rest, Visit};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
@@ -420,4 +428,94 @@ fn bytes_say_what_of_them_is_unknown() {
     // Who writes one byte has bytes of its own.
     expected.push("nothing");
     assert_eq!(told, expected);
+}
+
+/// Faces that nobody has at first.
+struct Late {
+    is_there: Arc<AtomicBool>,
+    ahem: Ahem,
+}
+
+impl Faces for Late {
+    fn there(&mut self, _: &TextStyle, _: &[u16]) -> There {
+        match self.is_there.load(Ordering::Relaxed) {
+            true => There::Yes,
+            false => There::Comes,
+        }
+    }
+
+    fn metrics(&mut self, style: &TextStyle) -> Metrics {
+        assert!(
+            self.is_there.load(Ordering::Relaxed),
+            "measured before it came"
+        );
+        self.ahem.metrics(style)
+    }
+
+    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
+        assert!(
+            self.is_there.load(Ordering::Relaxed),
+            "measured before it came"
+        );
+        self.ahem.advances(style, units, to);
+    }
+}
+
+/// What a page prints that is given its faces once it has rested for them, and how it ends.
+fn measured(
+    markup: &str,
+    faces: Option<Box<dyn Faces + Send>>,
+    comes: &AtomicBool,
+) -> (Vec<String>, u32, Rest) {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    if let Some(faces) = faces {
+        pages.measures_with(faces);
+    }
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &Visit::of(&[]));
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut rested = 0;
+    loop {
+        match pages.run(&mut world, &mut Work::new(50)) {
+            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Outside) => {
+                rested += 1;
+                comes.store(rested == 2, Ordering::Relaxed);
+            }
+            rest => return (pages.interpreter.printed, rested, rest),
+        }
+    }
+}
+
+#[test]
+fn a_size_waits_for_the_faces_that_it_needs() {
+    let comes = Arc::new(AtomicBool::new(false));
+    let late = Late {
+        is_there: comes.clone(),
+        ahem: Ahem::read(),
+    };
+    let markup = "<body style='font-size:20px'><b id=b>xx</b><script>print(getComputedStyle(b.parentNode).height, b.offsetWidth); requestAnimationFrame(() => print(b.offsetHeight))</script>";
+    let (printed, rested, rest) = measured(markup, Some(Box::new(late)), &comes);
+    assert_eq!((rested, rest), (2, Rest::Done), "{printed:?}");
+    assert_eq!(printed, ["704px 40", "20"]);
+}
+
+/// Without any face a size would be made up, and a page that caught an error would go another way than in a browser.
+#[test]
+fn a_page_without_a_font_ends_where_it_asks_for_a_size() {
+    let markup = "<b id=b>xx</b><script>print(scrollY); try { b.offsetWidth } catch (e) { print(e) }</script>";
+    let (printed, _, rest) = measured(markup, None, &AtomicBool::new(false));
+    let is_gap = |rest: &Rest| matches!(rest, Rest::Script(interpret::Rest::Gap(what)) if what.starts_with("a font"));
+    assert!(is_gap(&rest), "{rest:?}");
+    assert_eq!(printed, ["0"]);
 }

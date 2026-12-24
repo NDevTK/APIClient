@@ -16,3 +16,7 @@ renderer-heap.workspace = true
 renderer-html.workspace = true
 renderer-js.workspace = true
 renderer-web.workspace = true
+
+[dev-dependencies]
+fonts = { path = "../../fonts" }
+renderer-layout.workspace = true

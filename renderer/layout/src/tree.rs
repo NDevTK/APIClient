@@ -7,8 +7,9 @@
 //! next diffs build: boxes by the change that reached them, and each of the others with its layout. Absence shows as: a page that adds
 //! one element at a time takes time by its boxes for each, and a list whose markers stand inside is narrower than Chrome's.
 
+use crate::lines::{Faces, There};
 use crate::store::{BoxId, Contents, One};
-use crate::style::{BoxStyle, Collapse, Inner, Outer, Overflow, Styled, TextStyle};
+use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Styled, TextStyle, word};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_content::store::Name;
@@ -17,7 +18,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Space, Tree};
+use renderer_dom::{Kind, QName, Space, Tree, flag};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -46,6 +47,14 @@ pub enum Content {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Natural {
     pub size: [Option<LayoutUnit>; 2],
+    /// Where it has one that does not follow from its size.
+    pub ratio: Option<Float>,
+}
+
+impl Natural {
+    pub fn of(size: [Option<LayoutUnit>; 2]) -> Natural {
+        Natural { size, ratio: None }
+    }
 }
 
 /// One text and what lies in it, in the order of the document.
@@ -53,6 +62,8 @@ pub struct Natural {
 pub struct Inline {
     pub units: Vec<u16>,
     pub items: Vec<Item>,
+    /// Quirks Mode §3.3 "The line height calculation quirk": a box without a text of its own does not make its line higher.
+    pub counts_texts: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -116,10 +127,61 @@ pub struct Boxes {
     /// That of the root's box.
     pub first_shown: u32,
     pub places: Derived<Node, Place>,
+    /// Those with lines of text.
+    pub lines: Vec<BoxId>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
     /// What was laid out as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
+}
+
+/// Asks for the faces of the texts of a document, before its layout begins.
+#[derive(Default)]
+pub struct Asking {
+    at: usize,
+    /// One of those before it waits for a face.
+    waits: bool,
+}
+
+impl Asking {
+    /// Goes on. What there is of the faces of all texts, asked for at once so that they come together: behind `There::Comes` it begins
+    /// again.
+    pub fn step(
+        &mut self,
+        boxes: &Boxes,
+        contents: &Contents,
+        faces: &mut dyn Faces,
+        work: &mut Work,
+    ) -> Poll<There> {
+        while let Some(id) = boxes.lines.get(self.at) {
+            if work.is_done() {
+                return Poll::Pending;
+            }
+            let node = contents.get(*id);
+            let Content::Lines(inline) = &node.content else {
+                unreachable!("they are lines");
+            };
+            let texts = inline.items.iter().filter_map(|item| match item {
+                Item::Text(start, end, style) => {
+                    Some((&**style, &inline.units[*start as usize..*end as usize]))
+                }
+                Item::Open(_, style) => Some((&**style, &[][..])),
+                _ => None,
+            });
+            for (style, units) in std::iter::once((&*node.text, &[][..])).chain(texts) {
+                work.charge(1 + units.len() as u64 / 16);
+                match faces.there(style, units) {
+                    There::Yes => {}
+                    There::Comes => self.waits = true,
+                    There::Never => return Poll::Ready(There::Never),
+                }
+            }
+            self.at += 1;
+        }
+        let waits = self.waits;
+        *self = Asking::default();
+        Poll::Ready(if waits { There::Comes } else { There::Yes })
+    }
 }
 
 /// An element whose boxes are being made.
@@ -238,6 +300,9 @@ pub struct Builder {
     stack: Vec<Open>,
     begun: bool,
     root: Ref<Node>,
+    is_quirky: bool,
+    /// `Inline::counts_texts`.
+    counts_texts: bool,
 }
 
 /// The elements of HTML that show something else than what is in them.
@@ -249,18 +314,22 @@ const CONTROLS: [&str; 5] = ["input", "meter", "progress", "select", "textarea"]
 
 impl Builder {
     pub fn new(mem: &Mem, root: Ref<Node>) -> Builder {
+        let document = mem.get(mem.get(root).owner());
         Builder {
             boxes: Boxes {
                 root: None,
                 shown: Vec::new(),
                 first_shown: 0,
                 places: Derived::new(mem.heap()),
+                lines: Vec::new(),
                 window: [Overflow::Visible; 2],
                 gaps: BTreeSet::new(),
             },
             stack: Vec::new(),
             begun: false,
             root,
+            is_quirky: document.has(flag::QUIRKS),
+            counts_texts: document.has(flag::QUIRKS) || document.has(flag::LIMITED_QUIRKS),
         }
     }
 
@@ -319,6 +388,13 @@ impl Builder {
         Poll::Ready(())
     }
 
+    fn lines(&self, lines: Inline) -> Content {
+        Content::Lines(Inline {
+            counts_texts: self.counts_texts,
+            ..lines
+        })
+    }
+
     pub fn finish(self) -> Boxes {
         self.boxes
     }
@@ -369,6 +445,16 @@ impl Builder {
         if (self.stack.is_empty() || is_body) && self.boxes.window[0] == Overflow::Visible {
             self.boxes.window = styled.own.overflow;
             contents.styles.without_overflow(&mut styled);
+        }
+        if self.is_quirky && (self.stack.is_empty() || is_body) {
+            contents.styles.filling(&mut styled);
+        }
+        let transforms = ["transform", "translate", "rotate", "scale"];
+        let is_shown = styled.own.outer != Outer::None;
+        if is_shown && transforms.iter().any(|name| word(&style, name) != "none") {
+            self.boxes
+                .gaps
+                .insert("a transform, which moves what is in a box");
         }
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
         let first = source.mem().get(r).first().some();
@@ -454,7 +540,7 @@ impl Builder {
         run.put_text(&units, &styled.text, shown);
         self.boxes.shown[shown as usize].kids = std::mem::take(&mut run.shown);
         let content = if run.is_filled {
-            Content::Lines(run.lines)
+            self.lines(run.lines)
         } else {
             Content::Blocks(Vec::new())
         };
@@ -475,7 +561,7 @@ impl Builder {
             How::Fills(mut filled) => {
                 self.flush(&mut filled, open.element, contents, true);
                 let (content, kids) = match filled.run.is_lines() {
-                    true => (Content::Lines(filled.run.lines), filled.run.shown),
+                    true => (self.lines(filled.run.lines), filled.run.shown),
                     false => (Content::Blocks(filled.kids), filled.shown),
                 };
                 let count = match &content {
@@ -504,6 +590,9 @@ impl Builder {
             text: styled.text.clone(),
             content,
         });
+        if matches!(contents.get(new).content, Content::Lines(_)) {
+            self.boxes.lines.push(new);
+        }
         if self.stack.is_empty() {
             let place = Place {
                 of: Ref::NONE,
@@ -574,11 +663,13 @@ impl Builder {
                     return;
                 }
                 let style = contents.styles.anonymous();
-                filled.kids.push(contents.put(BoxNode {
+                let new = contents.put(BoxNode {
                     style,
                     text: filled.styled.text.clone(),
-                    content: Content::Lines(run.lines),
-                }));
+                    content: self.lines(run.lines),
+                });
+                self.boxes.lines.push(new);
+                filled.kids.push(new);
                 filled.shown.push(Some(self.boxes.shown.len() as u32));
                 self.boxes.shown.push(Shown {
                     style: None,

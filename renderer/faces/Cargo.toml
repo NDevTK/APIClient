@@ -12,3 +12,4 @@ workspace = true
 fonts = { path = "../../fonts" }
 renderer-base.workspace = true
 renderer-layout.workspace = true
+unicode.workspace = true

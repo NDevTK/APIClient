@@ -47,6 +47,8 @@ fn values_come_to_those_of_chrome() {
             registered: &registry,
             is_item: false,
             has_box: false,
+            used: None,
+            in_lines: false,
         };
         let name = declared.split(':').next().expect("there is a first part");
         let ours = String::from_utf16_lossy(&resolved.text(name.trim()));

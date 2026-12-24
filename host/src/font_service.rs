@@ -75,7 +75,7 @@ fn list(kept: &std::path::Path) -> Option<FontTable> {
             let made = &table.made;
             eprintln!(
                 "[host] @FONTS {}",
-                serde_json::json!({"files": made.files, "read": made.read, "skipped": made.skipped, "colored": made.colored,
+                serde_json::json!({"files": made.files, "read": made.read, "skipped": made.skipped, 
                                    "fonts": made.fonts, "refused": made.refused})
             );
             Some(table)

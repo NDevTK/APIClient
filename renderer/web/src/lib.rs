@@ -8,6 +8,7 @@ pub mod ambient;
 pub mod base64;
 pub mod blob;
 pub mod body;
+pub mod boxes;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
@@ -29,12 +30,14 @@ pub mod fetch;
 pub mod file_reader;
 pub mod form_data;
 pub mod forms;
+pub mod geometry;
 pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
 pub mod hyperlink;
 pub mod import_map;
+pub mod intersection;
 pub mod iterable;
 pub mod javascript;
 pub mod kept;
@@ -54,8 +57,10 @@ pub mod performance;
 pub mod platform;
 pub mod reflect;
 pub mod refresh;
+pub mod rendering;
 pub mod reopen;
 pub mod request;
+pub mod resize;
 pub mod scan;
 pub mod script;
 pub mod search_params;
@@ -76,6 +81,7 @@ pub mod unload;
 pub mod url;
 pub mod url_record;
 pub mod validity;
+pub mod view;
 pub mod visit;
 pub mod window;
 
@@ -96,6 +102,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<abort::Signal>(),
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
+    Kind::of::<rendering::Frames>(),
     Kind::of::<request::Request>(),
     Kind::of::<module::Script>(),
     Kind::of::<module::Graph>(),
@@ -144,6 +151,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Document, &[
         document::MEMBERS,
         ambient::DOCUMENT,
+        view::DOCUMENT,
         traversal::DOCUMENT,
         document::LOADING,
         document::COLLECTIONS,
@@ -163,10 +171,14 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMException, &[exception::MEMBERS]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
     (Home::DOMParser, &[markup::PARSES]),
+    (Home::DOMRect, &[geometry::RECT]),
+    (Home::DOMRectList, &[geometry::LIST]),
+    (Home::DOMRectReadOnly, &[geometry::READ_ONLY]),
     (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Element, &[
         element::MEMBERS,
+        view::ELEMENT,
         markup::ELEMENT,
         select::ELEMENT,
         parent::PARENT,
@@ -189,7 +201,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, view::HTML]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
@@ -207,6 +219,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
+    (Home::IntersectionObserver, &[intersection::OBSERVER]),
+    (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
     (Home::Location, &[history::LOCATION]),
     (Home::MathMLElement, &[named::DATASET, style::INLINE]),
     (Home::MediaQueryList, &[media::LIST]),
@@ -239,6 +253,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ReadableStreamDefaultController, &[streams::DEFAULT_CONTROLLER]),
     (Home::ReadableStreamDefaultReader, &[streams::DEFAULT_READER]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
+    (Home::ResizeObserver, &[resize::OBSERVER]),
+    (Home::ResizeObserverEntry, &[resize::ENTRY]),
+    (Home::ResizeObserverSize, &[resize::SIZE]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Screen, &[ambient::SCREEN]),
         (Home::Storage, &[storage::MEMBERS]),
@@ -269,6 +286,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         computed::WINDOW,
         history::WINDOW,
         ambient::VIEWS,
+        view::WINDOW,
     ]),
         (Home::WritableStream, &[streams::WRITABLE]),
     (Home::WritableStreamDefaultController, &[streams::SINK_CONTROLLER]),

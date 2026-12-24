@@ -6,6 +6,7 @@ use apiclient_messages::visit::Opens;
 use apiclient_messages::{
     Document as Number, Finding, List, Sink, Source, Step, Str, ToHost, Waits,
 };
+use renderer_faces::Shared;
 use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
@@ -85,7 +86,7 @@ impl<'s> Document<'s> {
     ///
     /// Residual: every document is read as UTF-8. HTML §13.2.3.2 "Determining the character encoding" comes with a decoder for
     /// each encoding; until then a page in another shows U+FFFD where its letters are beyond ASCII.
-    pub fn body(&mut self, store: &'s Store, bytes: &[u8], last: bool) {
+    pub fn body(&mut self, store: &'s Store, faces: &Shared, bytes: &[u8], last: bool) {
         let State::Loading {
             opens,
             decoder,
@@ -98,7 +99,8 @@ impl<'s> Document<'s> {
             markup.push_str(&text.to_string());
         }
         if last {
-            let explorer = Explorer::new(store, markup, &Found::new(opens).visit());
+            let mut explorer = Explorer::new(store, markup, &Found::new(opens).visit());
+            explorer.measures_with(Box::new(faces.clone()));
             self.state = State::Solving(Box::new(explorer));
             self.runs = true;
         }
@@ -136,9 +138,13 @@ impl<'s> Document<'s> {
         all.into_iter().map(did).collect()
     }
 
-    /// Something came that it may wait for. Whether its next turn is due now and was not before.
+    /// A font came, or the answer that names one. Whether its next turn is due now and was not before.
     pub fn goes_on(&mut self) -> bool {
-        let was = std::mem::replace(&mut self.runs, self.work > 0);
+        let State::Solving(explorer) = &mut self.state else {
+            return false;
+        };
+        let was = self.runs;
+        self.runs |= explorer.hears() && self.work > 0;
         self.runs && !was
     }
 

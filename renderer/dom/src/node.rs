@@ -42,17 +42,17 @@ record! {
 record! {
     /// DOM §4.5 Interface Document: what a document has beside its tree.
     pub struct State = 16 {
-        gap2: u16,
+        /// Whether a base element was ever made in it or came into it.
+        has_bases: u16,
         /// The number of its interface: HTMLDocument is DOM's "HTML document", and the others are XML documents.
         interface: u32,
         /// The realm it was made in, which the nodes made in it have their prototypes from; none without scripts.
         realm: Ref<Realm>,
         /// HTML §4.12.3 "appropriate template contents owner document": its own for a document of template contents.
         inert: Ref<Node>,
-        /// See [`styled`].
+        /// See [`styled`] and [`laid`].
         styled: u32,
-        /// Whether a base element was ever made in it or came into it.
-        has_bases: u32,
+        laid: u32,
         /// Each text that an `id` or a `name` of an element in it ever was, as a name: what is not among them no element goes by,
         /// so who looks for one asks here before it walks.
         names: Ref<Map>,
@@ -704,6 +704,17 @@ pub fn styled(mem: &Mem, document: Ref<Node>) -> u32 {
 pub fn set_styled(mem: &mut Mem, document: Ref<Node>, count: u32) {
     let of = state::<State>(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).styled = count;
+}
+
+/// The number of changes the document had when a place or a size was last asked for on this path.
+pub fn laid(mem: &Mem, document: Ref<Node>) -> u32 {
+    mem.get(state::<State>(mem.get(document).own_cell(cell::STATE)))
+        .laid
+}
+
+pub fn set_laid(mem: &mut Mem, document: Ref<Node>, count: u32) {
+    let of = state::<State>(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).laid = count;
 }
 
 /// The children of a node, in order.

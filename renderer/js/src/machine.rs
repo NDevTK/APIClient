@@ -116,6 +116,8 @@ pub enum Next {
     },
     /// Rests, so that the driver can make the program of this pattern of the store.
     Pattern(u32),
+    /// Rests until what every world shares has more in it, such as the machine's fonts: the step runs again then.
+    Outside,
     /// What is not built, by its name: the path goes on no further.
     Gap(&'static str),
 }

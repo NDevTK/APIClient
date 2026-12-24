@@ -13,11 +13,11 @@ mod cluster;
 
 use fonts::{Face, Run};
 use renderer_base::hash::Seeded;
-use renderer_layout::lines::{Faces, Metrics};
+use renderer_layout::lines::{Faces, Metrics, There};
 use renderer_layout::style::{Family, Font as Asked, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How a face looks: a weight from 1 to 1000, a width by the nine steps of `font-stretch` from 1 on, and whether it is slanted.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -33,8 +33,8 @@ pub enum Question {
     Family(String, Look),
     /// css-fonts-4 §2.1.3 `<generic-family>`, by its name. The empty one is what a text has that names no family of the machine's.
     Generic(&'static str, Look),
-    /// A font that has a character which no family of the text's has.
-    Character(char),
+    /// A font that has a character which no family of the text's has, and whether it is to be an emoji.
+    Character(char, bool),
 }
 
 /// A font of the machine: a number that stands for its bytes, and which named instance of a variable font it is, from 1 on, or 0.
@@ -67,6 +67,30 @@ pub struct FaceTable {
     /// None for bytes that are no font.
     faces: HashMap<Font, Option<Arc<Face>>, Seeded>,
     asks: Vec<Ask>,
+}
+
+/// The table of a process, which each of its pages measures with.
+#[derive(Clone, Default)]
+pub struct Shared(Arc<Mutex<FaceTable>>);
+
+impl Shared {
+    pub fn table(&self) -> MutexGuard<'_, FaceTable> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Faces for Shared {
+    fn there(&mut self, style: &TextStyle, units: &[u16]) -> There {
+        self.table().there(style, units)
+    }
+
+    fn metrics(&mut self, style: &TextStyle) -> Metrics {
+        self.table().metrics(style)
+    }
+
+    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
+        self.table().advances(style, units, to);
+    }
 }
 
 /// What a text is drawn with: a face, and which units of the text.
@@ -186,18 +210,31 @@ impl FaceTable {
     }
 
     /// css-fonts-4 §5.3 Cluster Matching: the first face that has a character, and else what the machine has for it.
-    fn matching(&mut self, fonts: &[Font], c: char) -> Result<Option<Arc<Face>>, Waits> {
+    fn matching(
+        &mut self,
+        fonts: &[Font],
+        c: char,
+        wants: bool,
+    ) -> Result<Option<Arc<Face>>, Waits> {
         let has = |face: &Arc<Face>| face.glyph(c).is_some();
         for font in fonts {
             if let Some(face) = self.face(*font)?.filter(has) {
                 return Ok(Some(face));
             }
         }
-        let other = match self.ask(Question::Character(c))? {
-            Some(font) => self.face(font)?.filter(has),
-            None => None,
-        };
-        Ok(other)
+        for is_emoji in [true, false] {
+            // Any character that no emoji's font has is asked for as another is.
+            if is_emoji && !wants {
+                continue;
+            }
+            let Some(font) = self.ask(Question::Character(c, is_emoji))? else {
+                continue;
+            };
+            if let Some(face) = self.face(font)?.filter(has) {
+                return Ok(Some(face));
+            }
+        }
+        Ok(None)
     }
 
     /// The text cut where another face begins. A character that has a glyph nowhere stands in the first face, whose box it shows.
@@ -205,11 +242,14 @@ impl FaceTable {
         let fonts = self.fonts(font)?;
         let first = self.first(&fonts)?;
         let mut parts: Vec<Part> = Vec::new();
-        let mut known: HashMap<char, Option<Arc<Face>>, Seeded> = HashMap::default();
+        let mut known: HashMap<(char, bool), Option<Arc<Face>>, Seeded> = HashMap::default();
         let mut waits = false;
         let mut at = 0;
-        for c in char::decode_utf16(units.iter().copied()) {
-            let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+        let characters = char::decode_utf16(units.iter().copied());
+        let characters = characters.map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
+        let mut characters = characters.peekable();
+        while let Some(c) = characters.next() {
+            let is_emoji = cluster::is_emoji(c, characters.peek().copied());
             let end = at + c.len_utf16();
             let last = parts.last_mut();
             // What belongs to the character before it is drawn with that one's face.
@@ -219,17 +259,17 @@ impl FaceTable {
                 (last.end, at) = (end, end);
                 continue;
             }
-            let face = match known.get(&c) {
+            let face = match known.get(&(c, is_emoji)) {
                 Some(face) => face.clone(),
                 None => {
                     let found = match cluster::is_drawn(c) {
-                        true => self.matching(&fonts, c),
+                        true => self.matching(&fonts, c, is_emoji),
                         false => Ok(None),
                     };
                     // The others are asked for as well, so that all come in one round.
                     waits |= found.is_err();
                     let face = found.unwrap_or(None).or(first.clone());
-                    known.insert(c, face.clone());
+                    known.insert((c, is_emoji), face.clone());
                     face
                 }
             };
@@ -258,6 +298,17 @@ impl FaceTable {
 const THERE: &str = "a text is measured once its faces are there";
 
 impl Faces for FaceTable {
+    fn there(&mut self, style: &TextStyle, units: &[u16]) -> There {
+        if !self.has(style, units) {
+            return There::Comes;
+        }
+        let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
+        match first.unwrap_or_else(|Waits| panic!("{THERE}")) {
+            Some(_) => There::Yes,
+            None => There::Never,
+        }
+    }
+
     /// In whole pixels, as Chrome 159 has them.
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
         let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
