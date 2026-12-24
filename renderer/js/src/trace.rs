@@ -453,7 +453,13 @@ impl Interpreter<'_> {
         let number = number_of(mem, call.callee);
         let (source, _) = self.store.source_of(number);
         let at = self.store.code(number).place(op);
-        let (line, column) = source.position(at);
+        let (mut line, column) = source.position(at);
+        if let Entry::Function { .. } = source.entry
+            && self.store.name("anonymous") != source.tree.functions[1].name
+        {
+            // The text of a handler stands behind the line that the host wrote before it.
+            line = line.saturating_sub(1).max(1);
+        }
         let mut place = Place {
             line,
             column,

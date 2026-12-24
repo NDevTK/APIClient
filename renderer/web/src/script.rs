@@ -414,9 +414,7 @@ fn shown(s: &mut Step<'_, '_>) -> Value {
     if !s.mem.get(r).has(node_flag::NOT_ASYNC) {
         return Value::UNDEFINED;
     }
-    let address = window::visited(s.interpreter, s.mem, "location.href");
-    let whole = address.split('#').next().expect("one part at least");
-    text::of_str(s.mem, whole)
+    window::shown(s)
 }
 
 /// "Execute the script element" in `A`: `B` is its text, or null where it could not be had, and `C` the request of a script from

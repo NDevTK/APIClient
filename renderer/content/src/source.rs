@@ -30,13 +30,12 @@ pub struct Site {
 }
 
 impl Site {
-    /// The scope around it, in its own text or in the one whose direct `eval` evaluates that.
+    /// The scope around it, in its own text or in the one that its text stands in.
     pub fn outer(self, store: &Store) -> Option<Site> {
         let source = store.source(self.source);
-        match (source.tree.scopes[self.scope as usize].outer, &source.entry) {
-            (Some(scope), _) => Some(Site { scope, ..self }),
-            (None, Entry::Eval(around)) => around.site,
-            _ => None,
+        match source.tree.scopes[self.scope as usize].outer {
+            Some(scope) => Some(Site { scope, ..self }),
+            None => source.entry.site(),
         }
     }
 }
@@ -114,7 +113,20 @@ pub enum Entry {
     /// `parameters_end`: ECMAScript §20.2.1.1.1 CreateDynamicFunction ( ctor, newTarget, kind, paramArgs, bodyArg ).
     Function {
         parameters_end: u32,
+        /// The scope that it stands in, where it is not the global one.
+        site: Option<Site>,
     },
+}
+
+impl Entry {
+    /// The scope of another text that this one stands in.
+    pub fn site(&self) -> Option<Site> {
+        match self {
+            Entry::Eval(around) => around.site,
+            Entry::Function { site, .. } => *site,
+            Entry::Script | Entry::Valued | Entry::Module => None,
+        }
+    }
 }
 
 /// Where the bindings of a text live that a function other than their own names, which all its functions agree on.

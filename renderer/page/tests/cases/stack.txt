@@ -47,6 +47,10 @@ connected Error: here
     at outer (stack.js:4:27)
     at Own.connectedCallback (stack.js:13:128)
     at stack.js:14:50
+attribute Error: here
+    at outer (stack.js:4:27)
+    at HTMLParagraphElement.onclick (stack.html:20)
+    at stack.js:22:112
 job Error: here
     at outer (stack.js:4:27)
     at job (stack.js:15:52)

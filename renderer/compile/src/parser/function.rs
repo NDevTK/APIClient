@@ -165,7 +165,7 @@ impl<U: Unit> Parser<U> {
 
     pub(super) fn parameter(&mut self, start: u32) -> Step {
         if self.is(mark(")")) {
-            let early = matches!(self.entry, Entry::Function { parameters_end }
+            let early = matches!(self.entry, Entry::Function { parameters_end, .. }
                 if self.context.function == 1 && parameters_end != self.at());
             if early {
                 return self.error("Arg string terminates parameters early");

@@ -755,7 +755,7 @@ pub fn tables() -> Tables {
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
-    let compile = machine(&mut tables, "compile", 1, handler::compile);
+    let compile = machine(&mut tables, "compile", 2, handler::compile);
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
     let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
     let timer = machine(&mut tables, "timer", 1, tasks::timer);

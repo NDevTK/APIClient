@@ -1,7 +1,7 @@
 //! What the text of a direct `eval` declares outside of it.
 
 use crate::lexer::SyntaxError;
-use renderer_content::source::{Entry, Site};
+use renderer_content::source::{Around, Entry, Site};
 use renderer_content::store::{Name, Store};
 use renderer_content::tree::{Declared, Meaning, Node, ScopeKind, Tree};
 
@@ -9,11 +9,10 @@ use renderer_content::tree::{Declared, Meaning, Node, ScopeKind, Tree};
 /// that a lexical declaration between the call and its function is in the way of is an error, and the copy of a block's function is
 /// left out.
 pub fn declare(store: &Store, entry: &Entry, tree: &mut Tree) -> Result<(), SyntaxError> {
-    let site = match entry {
-        Entry::Eval(around) => around.site,
-        _ => None,
-    };
-    let Some(site) = site else {
+    let Entry::Eval(Around {
+        site: Some(site), ..
+    }) = *entry
+    else {
         return Ok(());
     };
     let mut left_out = Vec::new();

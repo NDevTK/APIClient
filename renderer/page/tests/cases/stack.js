@@ -18,3 +18,5 @@ requestAnimationFrame(function frame() { say("frame", outer()); });
 setTimeout(function timer() { say("timer", outer()); }, 30); setTimeout("say('text', outer())", 40);
 addEventListener("error", event => { say("error", event.error.stack, event.lineno, event.colno); event.preventDefault(); });
 setTimeout(() => { null.x; }, 60); setTimeout(() => { throw new Error("thrown"); }, 80);
+// A document's lines are its parser's to say.
+p.onclick = null; p.setAttribute("onclick", "\n  say('attribute', outer().replace(/html:[0-9]+/, 'html'))"); p.click();

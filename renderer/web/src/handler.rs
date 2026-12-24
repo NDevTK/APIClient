@@ -9,6 +9,7 @@ use crate::event;
 use crate::given::Given;
 use crate::member::{thread, web};
 use crate::platform;
+use crate::state::States;
 use crate::target::{self, Listener, Listeners, flag, listeners};
 use crate::window;
 use renderer_dom::node::{self, Node};
@@ -267,19 +268,24 @@ pub fn write(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
 
 /// HTML §8.1.8.1 "getting the current value of the event handler", of the listener in `A` whose target is in `B`: its text becomes
 /// a function. Returns that, or null for a text that is none, which is reported.
-///
-/// Residual: the element, its form and its document are to stand in the function's scope as objects, before the global object. The
-/// compiler's `with` brings such a scope; until then a name that only they have is not found.
 pub fn compile(s: &mut Step<'_, '_>) -> Next {
     const CODE: usize = OWN;
+    const SCOPES: usize = OWN + 1;
     let r = s.at(A).as_handle::<{ tag::STATE }, Listener>();
     let r = r.expect("a listener");
     match s.stage() {
         0 => {
-            let (kind, body) = (s.mem.get(r).kind, s.mem.get(r).callback);
+            let body = s.mem.get(r).callback;
             if !text::is_text(body) {
                 return Next::Return(body);
             }
+            match around(s, s.object(B)).len() {
+                0 => s.to(1),
+                count => s.read_scopes(count, SCOPES, 1),
+            }
+        }
+        1 => {
+            let (kind, body) = (s.mem.get(r).kind, s.mem.get(r).callback);
             let kind = Name(kind.as_name().expect("a type is a name"));
             let name = thread(s.interpreter).handlers.of_kind[&kind];
             let store: &Store = s.interpreter.store;
@@ -290,21 +296,43 @@ pub fn compile(s: &mut Step<'_, '_>) -> Next {
             } else {
                 "event"
             };
-            s.read_function(&name, parameters, body, CODE, 1)
+            let scopes = s.at(SCOPES).as_int().map(|code| code as u32);
+            s.read_function(&name, parameters, body, scopes, CODE, 2)
         }
-        1 => match s.read_code(CODE) {
-            Ok(function) => {
-                let function = Value::object(function);
-                s.mem.edit(r).callback = function;
-                Next::Return(function)
+        2 => {
+            let (objects, shown) = (around(s, s.object(B)), window::shown(s));
+            match s.read_code(CODE, &objects, shown) {
+                Ok(function) => {
+                    let function = Value::object(function);
+                    s.mem.edit(r).callback = function;
+                    Next::Return(function)
+                }
+                Err(error) => {
+                    s.mem.edit(r).callback = Value::NULL;
+                    s.run(web(s.interpreter.store).report, [error], CODE, 3)
+                }
             }
-            Err(error) => {
-                s.mem.edit(r).callback = Value::NULL;
-                s.run(web(s.interpreter.store).report, [error], CODE, 2)
-            }
-        },
+        }
         _ => Next::Return(Value::NULL),
     }
+}
+
+/// The objects that stand in the scope of an element's handler, the outermost first: its document, its form owner and itself.
+fn around(s: &Step<'_, '_>, target: Ref<Object>) -> Vec<Value> {
+    let of = s.mem.get(target);
+    if !of.is_node() || !of.is_a(Kind::Element) {
+        return Vec::new();
+    }
+    let states = States {
+        store: s.interpreter.store,
+        mem: s.mem,
+    };
+    let form = states.form_owner(target).map(node::value);
+    let document = node::value(of.owner());
+    [Some(document), form, Some(node::value(target))]
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 /// Whether the event is an error that the window hears: HTML §8.1.8.1 "special error event handling".

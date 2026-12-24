@@ -174,6 +174,15 @@ impl States<'_> {
         self.tree(self.root(r)).find(is_it).filter(is_form)
     }
 
+    /// The form owner of an element that has one: of those that §4.10.2 Categories lists, and of an image, which HTML associates with
+    /// a form too.
+    pub fn form_owner(self, r: Ref<Node>) -> Option<Ref<Node>> {
+        let owned = [
+            "button", "fieldset", "img", "input", "object", "output", "select", "textarea",
+        ];
+        self.form(r).filter(|_| self.is_one(r, &owned))
+    }
+
     /// §4.10.21 "default button" of its form owner.
     fn is_default_button(self, r: Ref<Node>) -> bool {
         let Some(form) = self.form(r).filter(|_| self.submits(r)) else {

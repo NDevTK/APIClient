@@ -51,8 +51,12 @@ pub fn places(store: &Store, text: &Text, entry: &Entry, [at, end]: [u32; 2]) ->
             .collect();
         let entry = match entry {
             // Its parameters end where they did: only a text behind them is another.
-            Entry::Function { parameters_end } if at < *parameters_end => Entry::Function {
+            Entry::Function {
+                parameters_end,
+                site,
+            } if at < *parameters_end => Entry::Function {
                 parameters_end: parameters_end + of.encode_utf16().count() as u32 - (end - at),
+                site: *site,
             },
             entry => entry.clone(),
         };
