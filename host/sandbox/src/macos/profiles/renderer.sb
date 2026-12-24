@@ -36,6 +36,7 @@
 (deny syscall-unix)
 (allow syscall-unix (syscall-number
   SYS_read SYS_read_nocancel SYS_write SYS_write_nocancel SYS_writev SYS_close SYS_close_nocancel
+  SYS_recvfrom SYS_recvfrom_nocancel SYS_sendto SYS_sendto_nocancel
   SYS_fcntl SYS_fcntl_nocancel SYS_fstat64
   SYS_mmap SYS_munmap SYS_mprotect SYS_madvise
   SYS_bsdthread_create SYS_bsdthread_ctl SYS_bsdthread_terminate SYS_thread_selfid SYS_sigaltstack
