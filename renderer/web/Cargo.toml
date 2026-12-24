@@ -11,6 +11,7 @@ workspace = true
 [dependencies]
 renderer-base.workspace = true
 renderer-content.workspace = true
+renderer-css.workspace = true
 renderer-dom.workspace = true
 renderer-heap.workspace = true
 renderer-html.workspace = true

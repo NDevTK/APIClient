@@ -11,7 +11,7 @@ use crate::selector::{Attribute, Combinator, Complex, ListId, Prefix, Selectors,
 use crate::unit::{is_space, lower};
 use renderer_base::{Text, Work};
 use renderer_content::store::Name;
-use renderer_dom::{Kind, Node, QName, Space, Tree, node};
+use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -59,6 +59,32 @@ impl Matching<'_> {
 
     fn element(self, r: Ref<Node>) -> Option<Ref<Node>> {
         r.some().filter(|r| self.mem.get(*r).is_a(Kind::Element))
+    }
+
+    /// Whether the units, which are an id or a class as it stands, are the name as it is compared.
+    fn is_named(self, units: &[u16], name: Name) -> bool {
+        let name = self.store.text(name);
+        let fold = |unit: u16| if self.quirks { lower(unit) } else { unit };
+        units.len() == name.len() && units.iter().map(|unit| fold(*unit)).eq(name.units())
+    }
+
+    fn has_id(self, r: Ref<Node>, id: QName, name: Name) -> bool {
+        let value = Attributes::find(self.mem, node::attributes(self.mem, r), id);
+        value.is_some_and(|v| {
+            text::len(self.store, self.mem, v) as usize == self.store.text(name).len()
+                && self.is_named(&text::units(self.store, self.mem, v), name)
+        })
+    }
+
+    fn has_class(self, r: Ref<Node>, name: Name) -> bool {
+        let class = QName::plain(Name::CLASS);
+        let value = Attributes::find(self.mem, node::attributes(self.mem, r), class);
+        value.is_some_and(|v| {
+            text::len(self.store, self.mem, v) as usize >= self.store.text(name).len()
+                && text::units(self.store, self.mem, v)
+                    .split(|unit| is_space(*unit))
+                    .any(|word| self.is_named(word, name))
+        })
     }
 
     pub(crate) fn parent(self, r: Ref<Node>) -> Option<Ref<Node>> {
@@ -164,7 +190,7 @@ impl Matching<'_> {
             is && self.is_in(name, space)
         };
         let folds = of.insensitive || of.in_html && in_html;
-        let mut all = renderer_dom::Attributes::all(self.mem, node::attributes(self.mem, r));
+        let mut all = Attributes::all(self.mem, node::attributes(self.mem, r));
         all.any(|(name, value)| is(name) && self.has_value(value, of, folds))
     }
 
@@ -488,11 +514,11 @@ impl Select {
         let holds = match part {
             Simple::Universal => true,
             Simple::Tag(tag) => {
-                let name = self.at.link(of, memo).name;
+                let name = of.mem.get(r).name();
                 name.local() == tag && name.is_html() || of.is_tag(name, tag)
             }
             Simple::CasedTag(tag) => {
-                let name = self.at.link(of, memo).name;
+                let name = of.mem.get(r).name();
                 of.is_cased(
                     name,
                     name.local_name(of.store),
@@ -500,17 +526,31 @@ impl Select {
                 )
             }
             Simple::Space(space) => {
-                let name = self.at.link(of, memo).name;
-                of.is_in(name, &of.selectors.spaces[space as usize])
+                of.is_in(of.mem.get(r).name(), &of.selectors.spaces[space as usize])
             }
-            Simple::Id(id) => self.at.link(of, memo).id == Some(id),
-            Simple::CasedId(id) => {
-                self.at.link(of, memo).id == Some(of.selectors.cased[id as usize][1])
+            Simple::Id(_) | Simple::CasedId(_) => {
+                let id = match part {
+                    Simple::CasedId(id) => of.selectors.cased[id as usize][1],
+                    Simple::Id(id) => id,
+                    _ => unreachable!("one of the two"),
+                };
+                if memo.chained {
+                    self.at.link(of, memo).id == Some(id)
+                } else {
+                    of.has_id(r, memo.id, id)
+                }
             }
-            Simple::Class(class) => self.at.link(of, memo).classes.contains(&class),
-            Simple::CasedClass(class) => {
-                let class = of.selectors.cased[class as usize][1];
-                self.at.link(of, memo).classes.contains(&class)
+            Simple::Class(_) | Simple::CasedClass(_) => {
+                let class = match part {
+                    Simple::CasedClass(class) => of.selectors.cased[class as usize][1],
+                    Simple::Class(class) => class,
+                    _ => unreachable!("one of the two"),
+                };
+                if memo.chained {
+                    self.at.link(of, memo).classes.contains(&class)
+                } else {
+                    of.has_class(r, class)
+                }
             }
             Simple::Attribute(at) => of.has_attribute(r, &of.selectors.attributes[at as usize]),
             Simple::State(State::FirstChild) => of.previous(r).is_none(),

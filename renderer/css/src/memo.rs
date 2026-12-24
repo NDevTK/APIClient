@@ -23,7 +23,6 @@ pub struct ChainId(u32);
 pub(crate) struct Chain {
     /// That of the parent.
     pub around: Option<ChainId>,
-    pub name: QName,
     /// Its local name in lower case.
     pub tag: Name,
     pub id: Option<Name>,
@@ -62,8 +61,10 @@ pub struct Memo {
     pub(crate) beyond: bool,
     /// The names, in lower case, of the attributes that a chain says.
     pub(crate) attributes: HashSet<Name, Seeded>,
+    /// Elements have chains.
+    pub(crate) chained: bool,
     heap: Arc<Heap>,
-    id: QName,
+    pub(crate) id: QName,
 }
 
 impl Memo {
@@ -77,8 +78,17 @@ impl Memo {
             has: HashMap::default(),
             beyond: false,
             attributes: rules.asked_around().clone(),
+            chained: true,
             heap: heap.clone(),
             id: QName::plain(store.name("id")),
+        }
+    }
+
+    /// That of a query, which no rules are for: elements are asked themselves, and no chain is made.
+    pub fn of_elements(heap: &Arc<Heap>, store: &Store) -> Memo {
+        Memo {
+            chained: false,
+            ..Memo::new(heap, store, &Rules::default())
         }
     }
 
@@ -93,6 +103,7 @@ impl Memo {
         if let Some(chain) = self.of.get(r) {
             return *chain;
         }
+        debug_assert!(self.chained, "a query asks its elements themselves");
         let mut links = vec![r];
         let mut chain = loop {
             let Some(parent) = of.parent(links[links.len() - 1]) else {
@@ -146,7 +157,6 @@ impl Memo {
             let above = around.map_or_else(Filter::default, |around| self.get(around).below);
             let mut link = Chain {
                 around,
-                name,
                 tag: lowered(of.store, name.local_name(of.store)),
                 id,
                 classes: classes.unwrap_or_default(),

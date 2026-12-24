@@ -99,14 +99,43 @@ fn count(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 
 fn make(call: &mut Call<'_, '_>, filter: Filter, names: [Value; 2], list: List) -> Value {
     let root = call.this_node();
-    let (r, new) = call.mem.make::<Collection>(0);
+    let (interpreter, mem) = (&mut *call.interpreter, &mut *call.mem);
+    make_of(interpreter, mem, root, filter, names, list)
+}
+
+/// A static NodeList of these nodes, found from `root`.
+pub fn of_nodes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    root: Ref<Node>,
+    list: List,
+) -> Value {
+    make_of(
+        interpreter,
+        mem,
+        root,
+        Filter::Static,
+        [Value::HOLE; 2],
+        list,
+    )
+}
+
+fn make_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    root: Ref<Node>,
+    filter: Filter,
+    names: [Value; 2],
+    list: List,
+) -> Value {
+    let (r, new) = mem.make::<Collection>(0);
     (new.filter, new.root, new.names, new.list) = (filter as u16, root, names, list);
     let state = Value::handle::<{ tag::STATE }, _>(r);
     let home = match filter {
         Filter::Static | Filter::Children | Filter::ByName => Home::NodeList,
         _ => Home::HTMLCollection,
     };
-    Value::object(platform::make(call.interpreter, call.mem, home, state))
+    Value::object(platform::make(interpreter, mem, home, state))
 }
 
 /// A new live collection over `this`.

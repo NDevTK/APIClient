@@ -104,3 +104,8 @@ fn markup_is_read_and_written_as_in_chrome() {
 fn events_go_as_in_chrome() {
     check("events");
 }
+
+#[test]
+fn selectors_find_what_they_do_in_chrome() {
+    check("select");
+}

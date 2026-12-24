@@ -428,6 +428,11 @@ impl Mem {
         self.remember(block, unit)
     }
 
+    /// The heap it is a world of, for what is derived from its records.
+    pub fn heap(&self) -> &Arc<Heap> {
+        &self.heap
+    }
+
     /// The moment the path is at: what is made later is told apart from what was there.
     #[inline(always)]
     pub fn now(&self) -> Moment {

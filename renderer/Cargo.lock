@@ -136,6 +136,7 @@ dependencies = [
  "renderer-base",
  "renderer-compile",
  "renderer-content",
+ "renderer-css",
  "renderer-dom",
  "renderer-heap",
  "renderer-html",

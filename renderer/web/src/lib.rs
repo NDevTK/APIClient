@@ -17,6 +17,8 @@ pub mod node;
 pub mod parent;
 pub mod platform;
 pub mod reflect;
+pub mod select;
+pub mod state;
 pub mod target;
 pub mod tree;
 pub mod window;
@@ -53,12 +55,12 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Window, &[window::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
-    (Home::Document, &[document::MEMBERS, window::WRITES, parent::PARENT, parent::BY_ID]),
+    (Home::Document, &[document::MEMBERS, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
     (Home::HTMLDocument, &[]),
     (Home::XMLDocument, &[]),
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
-    (Home::DocumentFragment, &[character_data::FRAGMENT, parent::PARENT, parent::BY_ID]),
-    (Home::Element, &[element::MEMBERS, markup::ELEMENT, parent::PARENT, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::DocumentFragment, &[character_data::FRAGMENT, parent::PARENT, select::PARENT, parent::BY_ID]),
+    (Home::Element, &[element::MEMBERS, markup::ELEMENT, select::ELEMENT, parent::PARENT, select::PARENT, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Text, &[character_data::TEXT]),
     (Home::CDATASection, &[]),

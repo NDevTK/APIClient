@@ -2,6 +2,7 @@
 //! modules of this crate give its algorithm (`Built`), and a member without one does not exist for a page.
 
 use crate::convert::{self, Now};
+use crate::select::Queries;
 use crate::{BUILT, collection, event, handler, platform, reflect};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -125,6 +126,7 @@ pub struct Thread {
     /// The key under which an object keeps its listeners.
     pub listeners: Name,
     pub handlers: handler::Names,
+    pub queries: Queries,
 }
 
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
@@ -442,6 +444,7 @@ pub fn tables() -> Tables {
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
             handlers: handler::Names::new(store),
+            queries: Queries::default(),
         })
     };
     tables

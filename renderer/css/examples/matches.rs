@@ -9,7 +9,6 @@ use renderer_base::Work;
 use renderer_css::matching::Matcher;
 use renderer_css::memo::Memo;
 use renderer_css::parser::Text;
-use renderer_css::rules::Rules;
 use renderer_css::selector::{ListId, Namespaces, Selectors};
 use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::token::Source;
@@ -55,7 +54,7 @@ fn main() {
         .collect();
     let plain = page.plain();
     let of = page.matching(&all, &plain);
-    let mut memo = Memo::new(&page.heap, &page.store, &Rules::default());
+    let mut memo = Memo::of_elements(&page.heap, &page.store);
     let begun = Instant::now();
     let mut found = Vec::new();
     for list in &lists {
