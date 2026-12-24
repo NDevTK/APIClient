@@ -88,8 +88,9 @@ void pending_index_audit_end(void);
    list, body and URL, in the spellings the pending line carries, and its occurrence. Two requests that differ in
    any of them are two requests: Fetch §4.1 "Main fetch" answers two modes differently, two referrers are two
    `Referer` headers, and two header lists or two bodies are two messages to the server. `headers` and `body` are
-   pending_request_digest's words: "-" for an empty header list or a null body, else the lowercase hex SHA-256
-   of the list's `name:value\n` lines in order, or of the body's bytes.
+   pending_request_digests' words: "-" for an empty header list or a null body, else the lowercase hex SHA-256
+   of the list's lines in order, or of the body's bytes. The integrity metadata is in the headers' word, since
+   Subresource Integrity §3.3.4 answers two of them differently for one response.
    `occurrence` is a decimal word (pending_index_occurrence_word_is): the lowest index no other outstanding
    request of the same seven fields on the asking flow's register holds (engine.c's pending_park_request). Each
    `fetch()` is its own request (Fetch §5.6 "Fetch methods" runs §4.1 "Fetching" per call), so two outstanding
