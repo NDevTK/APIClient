@@ -205,9 +205,7 @@ impl Place {
 
 fn place(store: &Store, mem: &Mem, of: Value, v: Value, negative: Negative) -> Option<Place> {
     let bound = |v: Value| {
-        let v = operate::numeric(v)
-            .as_number()
-            .expect("ToNumeric gives a number");
+        let v = operate::number(store, mem, v).unwrap_or(f64::NAN);
         // A text has fewer units than an `u32` counts.
         let v = if v.is_nan() { 0.0 } else { v.trunc() };
         match negative {
@@ -260,8 +258,7 @@ pub fn cut(
     let at = |mem: &Mem, v| place(store, mem, of, v, negative);
     let places_of = |mem: &Mem| Some((example(mem, of)?, at(mem, places[0])?, at(mem, places[1])?));
     let Some((text, mut from, mut to)) = places_of(mem) else {
-        let known = unknown::operate(mem, places, |_, _| Value::HOLE);
-        return unknown::operate(mem, [of, known], |_, _| Value::HOLE);
+        return unknown::derived(mem, &[of, places[0], places[1]], Value::HOLE);
     };
     let units: Vec<u16> = text::whole(store, mem, text).units().collect();
     let at_hand = |place: Place| Place::AtHand(place.before(&units));

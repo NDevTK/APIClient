@@ -6,6 +6,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
     node engine/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
+    cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
     node renderer/html/tests/chrome.mjs <chrome> <out.dat> ...    # Chrome's trees of files and random markup, for `--example trees`
@@ -20,7 +21,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
-| `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap`, `regexp` |
+| `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `regexp` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `solver` | which worlds run next, the texts that lead them where a page's questions ask, and attacks that a page itself runs | `base`, `content`, `heap`, `html`, `js`, `page`, `regexp`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
@@ -85,4 +86,21 @@ at most 256; what does not fit lives in an environment.
   unit of it is found by its index.
 - What calls the page or walks what a page can grow is a machine (`js/src/machine.rs`): a frame like a function's, with a stage and
   its operands in cells, driven by the interpreter's loop. An instruction that starts one gets its result as its own.
+- A function that rests in its middle, a generator or an asynchronous one, is taken off the stack into a `Row` of its cells
+  (`js/src/generator.rs`), and a job of a promise is a machine that the path's list of jobs names.
+- What is not built is refused by its name with `Rest::Gap`, at the function that needs it and not at the script's text.
 - An instruction that makes a record ends with it: the interpreter may rest for a trace right behind it.
+
+## Objects and built-in functions
+
+- A property key is an array index or a name of the store, and a symbol is a name with its highest bit set (`property::Key`). A
+  symbol a path makes is numbered by the path, so its order says nothing of other worlds.
+- An object has a shape, or a map of its own once it has many keys or loses some; its elements are a list, or a map once they lie
+  far apart (`js/src/property.rs`). `own`, `get`, `put`, `define` and `delete` run no code of the page: a getter, a setter or a
+  proxy that is met is told to the caller, and a machine calls it.
+- What an object is beyond that is its `Class` (`js/src/object.rs`), with a fixed number of cells of its own.
+- A built-in function is a line of a table (`js/src/builtins/`): whose property it is, what its arguments are converted to
+  before it runs, and the function, which gives its result in one step (`now`) or is a machine (`steps`). One whose result follows
+  from its converted arguments alone is run on the examples of unknown ones, and gives an unknown.
+- `Step` has what a machine calls the page with: `get`, `put`, `call`, `construct`, `convert`, `catch_at`. Each names the cell for
+  the result and the stage that follows.

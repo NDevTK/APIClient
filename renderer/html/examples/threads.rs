@@ -69,7 +69,9 @@ impl<'s> Runner<'s> {
                 match rest {
                     Rest::Quantum => {}
                     Rest::Full => world.collect(),
-                    Rest::Missing(code) => renderer_js::make(self.store, code, TURN),
+                    Rest::Missing(code) => {
+                        renderer_js::make(self.store, code, TURN).expect("built")
+                    }
                     Rest::Done(_) => return true,
                     end => panic!("the script ended by {end:?}"),
                 }

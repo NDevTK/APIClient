@@ -1,0 +1,327 @@
+//! ECMAScript §20.2 Function Objects.
+
+use crate::builtins::{Native, Role, now, steps, tail};
+use crate::call::Args;
+use crate::convert::{Unary, integer};
+use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
+use crate::machine::{Machine, Next, Step};
+use crate::need;
+use crate::object::{Class, ObjectValue, Row, function};
+use crate::operate;
+use crate::property::Key;
+use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
+use crate::store::{CONFIGURABLE, Name};
+use crate::text;
+use renderer_compile::compiler;
+use renderer_content::code::Form;
+use renderer_content::source::{Around, Entry};
+use renderer_heap::{List, Ref, Value};
+use std::sync::Arc;
+
+pub const NATIVES: &[Native] = &[
+    steps(Global, "Function", 1, 3, |s| dynamic(s, "", Form::Normal))
+        .constructor(FunctionConstructor, PROTOTYPE),
+    steps(Global, "GeneratorFunction", 1, 3, |s| {
+        dynamic(s, "", Form::Generator)
+    })
+    .role(Role::Abstract(Some(GeneratorFunctionPrototype)))
+    .is(GeneratorFunctionConstructor),
+    steps(Global, "AsyncFunction", 1, 3, |s| {
+        dynamic(s, "async ", Form::Async)
+    })
+    .role(Role::Abstract(Some(AsyncFunctionPrototype)))
+    .is(AsyncFunctionConstructor),
+    steps(Global, "AsyncGeneratorFunction", 1, 3, |s| {
+        dynamic(s, "async ", Form::AsyncGenerator)
+    })
+    .role(Role::Abstract(Some(AsyncGeneratorFunctionPrototype)))
+    .is(AsyncGeneratorFunctionConstructor),
+    // §19.2.1 eval ( x ), called as any function is.
+    steps(Global, "eval", 1, 0, |s| match s.frame[A] {
+        text if text::is_text(text) => s.run_last(Machine::Evaluate, [text]),
+        v => Next::Return(v),
+    })
+    .is(Intrinsic::Eval),
+    steps(PROTOTYPE, "apply", 2, 1, apply),
+    steps(PROTOTYPE, "bind", 1, 3, bind),
+    steps(PROTOTYPE, "call", 1, 0, call),
+    now(PROTOTYPE, "toString", 0, to_text),
+    // §20.2.3.6 Function.prototype [ %Symbol.hasInstance% ] ( V ).
+    steps(PROTOTYPE, "@@hasInstance", 1, 1, |s| match s.stage() {
+        0 => s.run(Machine::HasInstance, [s.at(THIS), s.at(A)], OWN, 1),
+        _ => Next::Return(s.at(OWN)),
+    })
+    .role(Role::Fixed(0)),
+];
+
+/// Has the store read a text; the cell gets the number of its code and the machine goes on at the stage.
+fn read(s: &mut Step<'_, '_>, text: Value, entry: Entry, into: usize, then: i32) -> Next {
+    let text = text::whole(s.interpreter.store, s.mem, text);
+    s.work.charge(compiler::cost(text.len()));
+    s.expect(into, then);
+    let text = Arc::new(text);
+    Next::Read { text, entry }
+}
+
+pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
+    use crate::machine::{A, OWN};
+    match s.stage() {
+        0 => read(s, s.frame[A], Entry::Eval(Around::default()), OWN, 1),
+        _ => {
+            let Some(code) = s.at(OWN).as_int() else {
+                let why = s.show(s.at(OWN));
+                return s.error(Intrinsic::SyntaxErrorPrototype, &why);
+            };
+            let function = s
+                .interpreter
+                .closure(s.mem, code as u32, Ref::NONE, Form::Plain);
+            let global = Value::object(s.mem.get(s.interpreter.realm).global);
+            tail(Value::object(function), global, Args::NONE)
+        }
+    }
+}
+
+/// §20.2.1.1.1 CreateDynamicFunction ( constructor, newTarget, kind, parameterArgs, bodyArg ).
+fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
+    const TEXT: usize = OWN;
+    const END: usize = OWN + 1;
+    const NOW: usize = OWN + 2;
+    let count = s.count();
+    let stage = s.stage();
+    let store = s.interpreter.store;
+    let add = |s: &mut Step<'_, '_>, text: &str| {
+        let text = text::of_str(s.mem, text);
+        let whole = text::join(store, s.mem, s.frame[TEXT], text);
+        s.set(TEXT, whole);
+    };
+    match stage {
+        0 => {
+            s.set(TEXT, Value::name(Name::EMPTY.0));
+            let star = matches!(form, Form::Generator | Form::AsyncGenerator);
+            let star = if star { "*" } else { "" };
+            add(s, &format!("({before}function{star} anonymous("));
+            if count < 2 {
+                return s.to(-2);
+            }
+            s.set(NOW, s.argument(0));
+            s.convert(Unary::Text, NOW, 1)
+        }
+        // The parameters, each behind a comma.
+        1.. => {
+            let at = stage as usize;
+            let whole = text::join(store, s.mem, s.frame[TEXT], s.frame[NOW]);
+            s.set(TEXT, whole);
+            if at + 1 == count {
+                return s.to(-2);
+            }
+            add(s, ",");
+            s.set(NOW, s.argument(at));
+            s.convert(Unary::Text, NOW, stage + 1)
+        }
+        -2 => {
+            add(s, "\n");
+            let end = text::len(store, s.mem, s.frame[TEXT]);
+            s.set(END, Value::int(end as i32));
+            add(s, ") {\n");
+            if count == 0 {
+                return s.give(NOW, Value::name(Name::EMPTY.0), -3);
+            }
+            s.set(NOW, s.argument(count - 1));
+            s.convert(Unary::Text, NOW, -3)
+        }
+        -3 => {
+            let whole = text::join(store, s.mem, s.frame[TEXT], s.frame[NOW]);
+            s.set(TEXT, whole);
+            add(s, "\n})");
+            let parameters_end = s.at(END).as_int().expect("a place in the text") as u32;
+            read(
+                s,
+                s.frame[TEXT],
+                Entry::Function { parameters_end },
+                END,
+                -4,
+            )
+        }
+        -4 => {
+            if s.at(END).as_int().is_none() {
+                let why = s.show(s.at(END));
+                return s.error(Intrinsic::SyntaxErrorPrototype, &why);
+            }
+            match s.at(NEW_TARGET) {
+                Value::UNDEFINED => s.give(NOW, Value::UNDEFINED, -5),
+                from => s.get_name(from, Name::PROTOTYPE, NOW, -5),
+            }
+        }
+        _ => {
+            // The function is the only one of the text's top level.
+            let code = s.at(END).as_int().expect("the number of its code") as u32 + 1;
+            let r = s.interpreter.closure(s.mem, code, Ref::NONE, form);
+            if let Some(above) = s.at(NOW).as_object() {
+                s.mem.edit(r).prototype = above;
+            }
+            Next::Return(Value::object(r))
+        }
+    }
+}
+
+/// §20.2.3.1 Function.prototype.apply ( thisArg, argArray ).
+fn apply(s: &mut Step<'_, '_>) -> Next {
+    match s.stage() {
+        0 => {
+            let callee = need!(s.callable(s.frame[THIS]));
+            if s.at(B) == Value::UNDEFINED || s.at(B) == Value::NULL {
+                return tail(callee, s.at(A), Args::NONE);
+            }
+            s.run(Machine::ListOf, [s.at(B)], OWN, 1)
+        }
+        _ => {
+            let arguments = Args::of_row(s.mem, s.at(OWN));
+            tail(s.at(THIS), s.at(A), arguments)
+        }
+    }
+}
+
+/// §7.3.18 CreateListFromArrayLike ( obj ): a `Row`.
+pub fn list_of(s: &mut Step<'_, '_>) -> Next {
+    use crate::machine::{A, B, C, D, OWN};
+    let from = s.at(A);
+    match s.stage() {
+        0 => {
+            let Some(r) = from.as_object() else {
+                return s.type_error("CreateListFromArrayLike called on non-object");
+            };
+            if s.mem.get(r).is(Class::Array) {
+                let of = s.mem.get(crate::property::array_elements(s.mem.get(r)));
+                let list = of.list;
+                let whole = of.length == list.len() && list.len() <= 64;
+                if whole && (0..list.len()).all(|i| list.get(s.mem, i) != Some(Value::HOLE)) {
+                    let copy: Vec<_> = (0..list.len()).filter_map(|i| list.get(s.mem, i)).collect();
+                    let list = List::default().extend(s.mem, copy);
+                    return Next::Return(Row::value(Row::of(s.mem, list)));
+                }
+            }
+            s.get_name(from, Name::LENGTH, B, 1)
+        }
+        1 => s.convert(Unary::Length, B, 2),
+        2 => {
+            if s.number(B) > f64::from(crate::call::MOST_ARGUMENTS) {
+                return s.range_error("Maximum call stack size exceeded");
+            }
+            let out = Row::of(s.mem, List::default());
+            s.set(C, Row::value(out));
+            s.set(D, Value::int(0));
+            s.to(3)
+        }
+        3 => {
+            let at = s.number(D);
+            if at == s.number(B) {
+                return Next::Return(s.at(C));
+            }
+            s.get(from, Key::Index(at as u32), OWN, 4)
+        }
+        _ => {
+            let (out, v) = (s.row(C), s.at(OWN));
+            Row::push(s.mem, out, v);
+            let next = s.number(D) + 1.0;
+            s.set_number(D, next);
+            s.to(3)
+        }
+    }
+}
+
+/// §20.2.3.2 Function.prototype.bind ( thisArg, ...args ), with §10.4.1.3 BoundFunctionCreate.
+fn bind(s: &mut Step<'_, '_>) -> Next {
+    const BOUND: usize = OWN;
+    const LENGTH: usize = OWN + 1;
+    let target = s.at(THIS);
+    match s.stage() {
+        0 => {
+            if !operate::is_callable(s.mem, target) {
+                return s.type_error("Bind must be called on a function");
+            }
+            crate::proxy::prototype_of(s, target, LENGTH, 1)
+        }
+        1 => {
+            let above = s.at(LENGTH).as_object().unwrap_or_default();
+            let given = s.arguments_from(1);
+            let row = given.row(s.mem);
+            let own = [target, s.at(A), row];
+            let bound = s.interpreter.object_of(s.mem, Class::Bound, above, &own);
+            s.set(BOUND, Value::object(bound));
+            let name = Key::Name(Name::LENGTH).kept();
+            crate::proxy::own_of(s, target, name, LENGTH, 2)
+        }
+        2 if s.at(LENGTH) == Value::UNDEFINED => s.give(LENGTH, Value::int(0), 4),
+        2 => s.get_name(target, Name::LENGTH, LENGTH, 3),
+        3 => {
+            let given = s.count().saturating_sub(1) as f64;
+            let length = match s.at(LENGTH).as_number() {
+                Some(v) if v == f64::INFINITY => v,
+                Some(v) if v == f64::NEG_INFINITY => 0.0,
+                Some(v) => (integer(v) - given).max(0.0),
+                None => 0.0,
+            };
+            s.give(LENGTH, Value::number(length), 4)
+        }
+        4 => {
+            let (bound, length) = (s.object(BOUND), s.at(LENGTH));
+            let key = Key::Name(Name::LENGTH);
+            s.interpreter
+                .define_own(s.mem, bound, key, length, CONFIGURABLE);
+            s.get_name(target, Name::NAME, LENGTH, 5)
+        }
+        _ => {
+            let name = s.at(LENGTH);
+            let name = if text::is_text(name) {
+                name
+            } else {
+                Value::name(Name::EMPTY.0)
+            };
+            let prefix = text::of_str(s.mem, "bound ");
+            let name = text::join(s.interpreter.store, s.mem, prefix, name);
+            let bound = s.object(BOUND);
+            let key = Key::Name(Name::NAME);
+            s.interpreter
+                .define_own(s.mem, bound, key, name, CONFIGURABLE);
+            Next::Return(s.at(BOUND))
+        }
+    }
+}
+
+/// §20.2.3.3 Function.prototype.call ( thisArg, ...args ).
+fn call(s: &mut Step<'_, '_>) -> Next {
+    let callee = need!(s.callable(s.frame[THIS]));
+    let arguments = s.arguments_from(1);
+    tail(callee, s.at(A), arguments)
+}
+
+/// §20.2.3.5 Function.prototype.toString ( ).
+fn to_text(call: &mut super::Call<'_, '_>) -> Result<Value, super::Stop> {
+    let this = call.known(call.this)?;
+    if !operate::is_callable(call.mem, this) {
+        return Err(
+            call.type_error("Function.prototype.toString requires that 'this' be a Function")
+        );
+    }
+    let r = this.as_object().expect("it can be called");
+    let object = call.mem.get(r);
+    let store = call.interpreter.store;
+    if object.is(Class::Function) {
+        let id = object.own_cell(function::CODE).as_int().expect("its code");
+        let (source, number) = store.source_of(id as u32);
+        let of = &source.tree.functions[number as usize];
+        let whole = Value::name(store.intern(renderer_base::Text::clone(&source.text)).0);
+        return Ok(text::cut(store, call.mem, whole, of.from, of.to - of.from));
+    }
+    let name = match object.class() {
+        Class::Native => {
+            let number = object
+                .own_cell(function::CODE)
+                .as_int()
+                .expect("its number");
+            store.text(store.natives()[number as usize]).to_string()
+        }
+        _ => String::new(),
+    };
+    Ok(call.text(&format!("function {name}() {{ [native code] }}")))
+}

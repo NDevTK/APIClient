@@ -197,13 +197,9 @@ impl Explorer<'_> {
         let [from, to] = [0, at].map(Bound::Start);
         let before = text::cut_at(self.store, &mut self.world.mem, text, from, to);
         let place = self.pages.place_behind(&mut self.world, before);
-        let (mut calls, mut seen) = (Vec::new(), HashSet::new());
-        let world = &mut self.world;
-        while world.stack.size() > 0 {
-            let call = interpret::place(&world.mem, world.stack.frame());
-            calls.extend(Some(call).filter(|call| seen.insert(*call)));
-            world.stack.pop(&world.mem);
-        }
+        let mut seen = HashSet::new();
+        let calls = interpret::calls(&self.world.mem, &self.world.stack);
+        let calls = calls.filter(|call| seen.insert(*call)).collect();
         drop(self.world.switch(mine));
         (place, calls)
     }

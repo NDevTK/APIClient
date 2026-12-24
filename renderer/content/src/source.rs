@@ -4,6 +4,7 @@
 use crate::store::Name;
 use crate::tree::Tree;
 use renderer_base::{Text, Work};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// What stands around the text of a direct `eval`: ECMAScript §19.2.1.1 PerformEval ( source, strictCaller, direct ).
@@ -38,9 +39,24 @@ pub struct Plan {
     /// Beside each node, whether evaluating it can write a binding of the function it stands in.
     pub writes: Vec<bool>,
     /// Beside each binding, its cell in its scope's environment, if it lives in one.
-    pub homes: Vec<Option<u8>>,
+    pub homes: Vec<Option<u16>>,
     /// Beside each scope, the cells of its environment, and none where it needs none.
-    pub sizes: Vec<u8>,
+    pub sizes: Vec<u16>,
+    /// The cells of a class's scope that its text does not name.
+    pub owns: HashMap<Own, u16>,
+    /// The constructors whose instances have fields or private methods.
+    pub fielded: HashSet<u32>,
+}
+
+/// What a class keeps in its scope for its initializers, with the class's number.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Own {
+    /// The private name that this one stands for: ECMAScript §6.2.12 Private Names.
+    Private(u32, Name),
+    /// A private method of the instances, by its place among the elements.
+    Method(u32, u32),
+    /// The key of a field that is computed once.
+    Key(u32, u32),
 }
 
 /// A text that was read.

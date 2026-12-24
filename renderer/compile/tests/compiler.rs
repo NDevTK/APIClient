@@ -91,9 +91,9 @@ fn an_instruction_knows_where_it_stands() {
 #[test]
 fn what_is_not_built_is_named_where_the_text_needs_it() {
     let store = Store::new();
-    let mut compiler = text("f();\nfor (var x of y) f(x);");
+    let mut compiler = text("f();\nwith (y) f(x);");
     match compiler.step(&store, &mut Work::new(u32::MAX)) {
         Step::Gap(gap) => assert_eq!(gap.at, 5),
-        step => panic!("for-of is not built: {step:?}"),
+        step => panic!("`with` is not built: {step:?}"),
     }
 }

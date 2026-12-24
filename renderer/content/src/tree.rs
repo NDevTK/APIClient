@@ -459,6 +459,17 @@ pub struct Function {
     pub this_names: Vec<Name>,
 }
 
+impl Function {
+    /// Whether it has [[Construct]]: ECMAScript §10.2.5 MakeConstructor and §10.2.6 MakeClassConstructor.
+    pub fn constructs(&self) -> bool {
+        match self.kind {
+            FunctionKind::Normal => !self.is_async && !self.generator,
+            FunctionKind::Constructor | FunctionKind::Derived => true,
+            _ => false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ElementKind {
     Method,

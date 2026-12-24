@@ -2,17 +2,21 @@
 //! goals, and rests between any two. Every binding has a cell of the frame, unless a function inside its scope uses it:
 //! then it has one of an environment, which the scope's entry makes (`plan.rs`).
 
-use crate::names::Numbered;
-use renderer_base::Work;
+use renderer_base::{Numbered, Work};
 use renderer_content::code::{Code, Compare, Handler, Literal, Math, Op, Place, Reg, Site, cell};
 use renderer_content::source::{Plan, Source};
-use renderer_content::store::Name;
+use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
-    At, Declared, FunctionKind, List, Logical, Meaning, Node, PropertyKind, Scope, ScopeKind, Tree,
+    At, Declared, Function, FunctionKind, List, Logical, Meaning, Node, Scope, ScopeKind, Tree,
     Unary,
 };
 use renderer_heap::{FRAME, Value};
 use std::ops::{Deref, DerefMut};
+
+mod class;
+mod iterate;
+mod object;
+mod pattern;
 
 /// A place in the code whose number is known once it is reached.
 type Label = u32;
@@ -71,7 +75,85 @@ enum Task {
     /// A `finally`'s block, and then what each way into it goes on with.
     Finally(At),
     EndChain,
+    /// The parts of a pattern from one on.
+    Property(pattern::Apart),
+    Item(pattern::Apart),
+    /// The properties of a literal from this one on.
+    Members {
+        list: List,
+        at: u32,
+        object: Reg,
+    },
+    /// The elements of an array from this one on, each through the cell.
+    Push {
+        list: List,
+        at: u32,
+        array: Reg,
+        value: Reg,
+    },
+    Delete {
+        a: At,
+        to: Reg,
+    },
+    /// Reads a cell that a class keeps in its scope.
+    OwnCell {
+        class: u32,
+        index: u16,
+        to: Reg,
+    },
+    /// Writes a value to the target of an assignment, whose object and key are evaluated now.
+    Assign {
+        target: At,
+        value: Reg,
+    },
+    /// What leaves the tasks that follow closes the iterator in the cells from this one on, up to `EndLoop`. The loop that
+    /// iterates goes on without closing it.
+    Iterating {
+        iterator: Reg,
+        jump: u32,
+        is_async: bool,
+    },
+    /// Closes the iterator, for what is thrown or not.
+    Close {
+        iterator: Reg,
+        is_async: bool,
+        throws: bool,
+    },
+    /// Gives each turn of a loop over an object bindings of its own.
+    Renew(u32),
+    /// The elements of a class from this one on.
+    Elements {
+        class: u32,
+        at: u32,
+        /// The cells of the constructor and the prototype.
+        made: Reg,
+    },
+    /// The property of a name that is an array index.
+    Element {
+        to: Reg,
+        object: Reg,
+        name: Name,
+    },
+    /// The fields of an instance, or of the class itself, from this element on.
+    Fields {
+        class: u32,
+        at: u32,
+        is_static: bool,
+    },
+    /// What a derived constructor does with the object that `super()` gave.
+    BindThis {
+        names: At,
+        value: Reg,
+    },
+    /// What a `yield*` does with what it got, which lies behind its iterator.
+    Delegated {
+        iterator: Reg,
+        to: Reg,
+    },
 }
+
+/// No loop: in the place of a jump's number.
+const NO_JUMP: u32 = u32::MAX;
 
 /// How a statement leaves what it stands in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +188,19 @@ enum AroundKind {
         exits: Vec<Exit>,
         known: Numbered<(u32, u32), i32>,
     },
+    /// What iterates, and closes its iterator where it is left early.
+    Iterator {
+        iterator: Reg,
+        jump: u32,
+        is_async: bool,
+    },
 }
+
+/// Parameters a function can have: each lies in a cell of its frame.
+const MOST_PARAMETERS: u32 = 200;
+
+/// Arguments that a call has in cells of its frame.
+const MOST_ARGUMENTS: u32 = 64;
 
 /// The numbers a `finally` tells its ways in by; those of its exits follow.
 const NORMAL: i32 = 0;
@@ -116,7 +210,7 @@ const FIRST_EXIT: i32 = 2;
 #[derive(Clone, Copy, PartialEq)]
 enum Home {
     Cell(Reg),
-    Environment(u8),
+    Environment(u16),
 }
 
 /// A function whose code is made.
@@ -156,6 +250,17 @@ pub struct State {
     marks: Vec<usize>,
     /// A cell that stays undefined.
     undefined: Reg,
+    /// The cells of what a call has beside its parameters, and of the generator or the promise of a function that rests in
+    /// its middle, 0 where there is none.
+    rest: Reg,
+    arguments: Reg,
+    new_target: Reg,
+    promise: Reg,
+    /// What the statements so far came to, of a text whose value is that; 0 elsewhere: ECMAScript §6.2.4 The Completion
+    /// Record Specification Type.
+    completion: Reg,
+    /// The scope of the class whose initializers the function is.
+    in_class: Option<u32>,
     failed: Option<&'static str>,
 }
 
@@ -170,8 +275,14 @@ impl State {
     }
 
     /// Goes on with the function until its code is made or the work is done. An error names what is not built.
-    pub fn step(&mut self, source: &Source, work: &mut Work) -> Result<Option<Code>, &'static str> {
+    pub fn step(
+        &mut self,
+        store: &Store,
+        source: &Source,
+        work: &mut Work,
+    ) -> Result<Option<Code>, &'static str> {
         Emitter {
+            store,
             script: &source.tree,
             plan: &source.plan,
             first_code: source.first_code,
@@ -187,6 +298,7 @@ impl State {
 }
 
 struct Emitter<'a> {
+    store: &'a Store,
     script: &'a Tree,
     plan: &'a Plan,
     first_code: u32,
@@ -208,33 +320,18 @@ impl DerefMut for Emitter<'_> {
 }
 
 // What the compiler does not have yet, where more than one place finds it.
+const USING: &str = "`using` is not compiled yet: disposal where a scope ends";
 const ASKED: &str = "a name in a `with` or beside a sloppy direct eval is not compiled yet";
-const SUPER: &str = "`super` is not compiled yet";
-const CLASSES: &str = "classes are not compiled yet";
-const PATTERNS: &str = "patterns are not compiled yet: the iteration protocol's instructions";
-const SPREAD: &str = "spread elements, properties and arguments are not compiled yet";
 
 impl Emitter<'_> {
     /// Plans the function: its parameters' cells, and then its body.
     fn begin(&mut self) -> Result<(), &'static str> {
         let script = self.script;
         let function = &script.functions[self.function as usize];
-        if function.is_async || function.generator {
+        if function.parameters.count > MOST_PARAMETERS {
             return Err(
-                "async functions and generators are not compiled yet: a call that rests in the middle",
+                "a function with more than 200 parameters: those past them in an environment",
             );
-        }
-        if matches!(
-            function.kind,
-            FunctionKind::Fields
-                | FunctionKind::Statics
-                | FunctionKind::Constructor
-                | FunctionKind::Derived
-        ) {
-            return Err(CLASSES);
-        }
-        if function.parameters.count > 255 {
-            return Err("a function with more than 255 parameters");
         }
         let mut filled = Vec::new();
         for i in 0..function.parameters.count {
@@ -242,27 +339,38 @@ impl Emitter<'_> {
             let at = self.take();
             let target = match self.node(parameter) {
                 Node::Default { target, .. } => target,
-                Node::Rest(_) => return Err("a rest parameter is not compiled yet"),
+                Node::Rest(target) => {
+                    self.rest = at;
+                    target
+                }
                 _ => parameter,
             };
-            let Some(binding) = self.binding(target) else {
-                return Err(PATTERNS);
-            };
-            let early = self.script.bindings[binding as usize].early;
-            if function.simple {
+            let binding = self.binding(target);
+            if let (Some(binding), true) = (binding, function.simple) {
                 // The last of several with one name has it.
                 self.parameters.insert(binding, at);
-            } else {
+                continue;
+            }
+            if let Some(binding) = binding {
+                let early = self.script.bindings[binding as usize].early;
                 if self.plan.homes[binding as usize].is_none() && !early {
                     self.cells.insert(binding, at);
                 }
-                filled.push((parameter, target, at));
             }
+            filled.push((parameter, target, at));
         }
         for &binding in &self.script.scopes[function.scope as usize].bindings {
             let cell = match self.script.bindings[binding as usize].declared {
                 Declared::This => cell::THIS,
-                Declared::Itself => cell::FUNCTION,
+                Declared::Itself | Declared::Callee => cell::FUNCTION,
+                Declared::Arguments => {
+                    self.arguments = self.take();
+                    self.arguments
+                }
+                Declared::NewTarget => {
+                    self.new_target = self.take();
+                    self.new_target
+                }
                 _ => match self.parameters.get(&binding) {
                     Some(at) => *at,
                     None => continue,
@@ -273,26 +381,110 @@ impl Emitter<'_> {
             }
         }
         if self.function == 0 {
+            let function_kind = function.kind;
             for global in &self.script.globals {
-                let site = self.site(global.name);
-                self.emit(Op::DeclareGlobal { site });
+                let (site, function) = (self.site(global.name), global.function);
+                self.emit(Op::DeclareGlobal {
+                    site,
+                    function,
+                    stays: function_kind != FunctionKind::Eval,
+                });
             }
         }
         self.undefined = self.take();
-        let body = match self.node(function.body) {
-            Node::Block { list, .. } => Task::Statements(list, 0),
-            _ => Task::Statement(function.body),
+        if function.kind == FunctionKind::Eval {
+            self.completion = self.take();
+        }
+        let mut tasks = Vec::new();
+        let sloppy = !function.strict
+            && !matches!(
+                function.kind,
+                FunctionKind::Script | FunctionKind::Module | FunctionKind::Arrow
+            );
+        let binds_this =
+            |binding: &u32| self.script.bindings[*binding as usize].declared == Declared::This;
+        let bindings = &script.scopes[function.scope as usize].bindings;
+        if sloppy && bindings.iter().any(binds_this) {
+            tasks.push(Task::Emit(Op::SloppyThis));
+        }
+        if self.plan.fielded.contains(&self.function) && function.kind == FunctionKind::Constructor
+        {
+            tasks.push(Task::Emit(Op::Fields {
+                this: cell::THIS,
+                function: cell::FUNCTION,
+            }));
+        }
+        let body = match (function.kind, self.node(function.body)) {
+            (FunctionKind::Fields | FunctionKind::Statics, _) => self.initializers()?,
+            (FunctionKind::Derived, _) if function.body == 0 => self.passes_on(),
+            (_, Node::Block { list, .. }) => vec![Task::Statements(list, 0)],
+            _ => vec![Task::Statement(function.body)],
         };
         self.scope = function.scope;
         self.begun = true;
-        let mut tasks = vec![Task::OpenScope(function.scope)];
+        let (from, to, at) = (self.label(), self.label(), self.label());
+        let guarded = function.is_async || function.generator;
+        let value = if guarded { self.take() } else { 0 };
+        if guarded {
+            self.promise = self.take();
+        }
+        if function.is_async && !function.generator {
+            let promise = self.promise;
+            tasks.extend([Task::Emit(Op::Begin { promise }), Task::Place(from)]);
+        }
+        match self.in_class {
+            Some(class) => self.scope = class,
+            None => tasks.push(Task::OpenScope(function.scope)),
+        }
+        if self.arguments != 0 && function.simple && !function.strict {
+            // Of several parameters with one name the last has it.
+            let parameters = self.parameters.iter();
+            let mut shared: Vec<_> = parameters.map(|(binding, at)| (*at, *binding)).collect();
+            shared.sort_unstable();
+            for (at, binding) in shared {
+                let index = self.plan.homes[binding as usize];
+                tasks.push(Task::Emit(Op::Share {
+                    arguments: self.arguments,
+                    parameter: at - cell::FIRST,
+                    index: index.expect("a parameter that `arguments` shares lives there"),
+                }));
+            }
+        }
         for (parameter, target, value) in filled {
             self.fill_parameter(parameter, target, value, &mut tasks);
         }
         if function.body_scope != function.scope {
             tasks.push(Task::OpenScope(function.body_scope));
         }
-        tasks.extend([body, Task::Emit(Op::Return { a: self.undefined })]);
+        if function.generator {
+            let to = self.promise;
+            tasks.extend([Task::Emit(Op::Generate { to }), Task::Place(from)]);
+        }
+        tasks.extend(body);
+        let result = match self.completion {
+            0 => self.undefined,
+            completion => completion,
+        };
+        tasks.push(Task::Leave(Exit::Return, result));
+        if guarded {
+            // What nothing in the function catches settles its promise, or ends the generator.
+            let finish = Op::Finish {
+                a: value,
+                promise: self.promise,
+                throws: true,
+            };
+            tasks.extend([
+                Task::Place(to),
+                Task::Handle {
+                    from,
+                    to,
+                    at,
+                    value,
+                },
+                Task::Place(at),
+                Task::Emit(finish),
+            ]);
+        }
         self.plan(&tasks);
         Ok(())
     }
@@ -345,7 +537,10 @@ impl Emitter<'_> {
                 | Op::JumpNotStrictEqual { at, .. }
                 | Op::JumpNullish { at, .. }
                 | Op::JumpIf { at, .. }
-                | Op::JumpUnless { at, .. } => label(at),
+                | Op::JumpUnless { at, .. }
+                | Op::Step { at, .. }
+                | Op::Done { at, .. }
+                | Op::NextKey { at, .. } => label(at),
                 op => unreachable!("{op:?} is no jump"),
             }
             work.charge(1);
@@ -367,6 +562,13 @@ impl Emitter<'_> {
     fn code(&mut self) -> Code {
         let function = &self.script.functions[self.function as usize];
         let made = std::mem::take(&mut *self.state);
+        let class = matches!(
+            function.kind,
+            FunctionKind::Constructor | FunctionKind::Derived
+        );
+        let simple = made.rest == 0 && made.arguments == 0 && made.new_target == 0;
+        let parameters =
+            function.parameters.count - u32::from(made.rest != 0 && function.body != 0);
         debug_assert!(
             made.places.first().is_some_and(|place| place.op == 0),
             "every instruction has a place in the source"
@@ -382,9 +584,20 @@ impl Emitter<'_> {
             literals: made.literals.into(),
             handlers: made.handlers.into(),
             frame: u16::try_from(made.most).expect("a frame of 256 cells"),
-            parameters: u8::try_from(function.parameters.count).expect("at most 255 parameters"),
+            parameters: u8::try_from(parameters).expect("at most 200 parameters"),
             this_room: u8::try_from(function.this_names.len()).expect("a room of 24 names"),
-            arrow: function.kind == FunctionKind::Arrow,
+            strict: function.strict,
+            simple,
+            plain: simple && !class,
+            constructs: function.constructs(),
+            class,
+            derived: function.kind == FunctionKind::Derived,
+            rest: made.rest,
+            arguments: made.arguments,
+            new_target: made.new_target,
+            generator: made.promise,
+            is_generator: function.generator,
+            is_async: function.is_async,
         }
     }
 
@@ -488,13 +701,29 @@ impl Emitter<'_> {
     /// The cell a node's value already lies in: a binding of the frame that has its value.
     fn cell_of(&self, at: At) -> Option<Reg> {
         let binding = self.binding(at)?;
-        if self.script.bindings[binding as usize].early {
+        if self.is_checked(binding) {
             return None;
         }
         match self.home_of(binding) {
             Some(Home::Cell(at)) => Some(at),
             _ => None,
         }
+    }
+
+    /// Whether a use of the binding asks whether it has a value yet: ECMAScript §9.1.1.1.6 GetBindingValue ( name, strict )
+    /// and §9.1.1.3.4 GetThisBinding of a derived constructor.
+    fn is_checked(&self, binding: u32) -> bool {
+        let bound = &self.script.bindings[binding as usize];
+        bound.early || bound.declared == Declared::This && self.is_derived(bound.scope)
+    }
+
+    fn is_derived(&self, scope: u32) -> bool {
+        let function = self.script.scopes[scope as usize].function;
+        self.script.functions[function as usize].kind == FunctionKind::Derived
+    }
+
+    fn function(&self) -> &Function {
+        &self.script.functions[self.function as usize]
     }
 
     /// A cell for the value of `at` while `then` is evaluated: the binding's own if that cannot be written meanwhile, or
@@ -546,24 +775,38 @@ impl Emitter<'_> {
         match self.enter_node(callee) {
             Node::Optional(callee) => tasks.extend([Task::Callee(callee, from), self.or_end(from)]),
             Node::Chain(end) => return self.chain(Task::Callee(end, from), from, this),
-            Node::Member { object, .. } | Node::Index { object, .. }
-                if matches!(self.node(object), Node::Super { .. }) =>
-            {
-                return self.fail(SUPER);
-            }
-            Node::Member { object, name } => {
-                object_into(self, object);
-                let site = self.site(name);
-                tasks.push(Task::Emit(Op::GetProperty {
+            Node::Member { object, .. } | Node::Index { object, .. } if self.is_super(object) => {
+                let (key, of) = self.super_place(callee, &[], &mut tasks);
+                let op = Op::GetSuper {
                     to: from,
-                    object: this,
-                    site,
-                }));
+                    home: key + 1,
+                    key,
+                    this: of,
+                };
+                tasks.extend([Task::Emit(op), Task::Emit(Op::Move { to: this, from: of })]);
+            }
+            Node::Member { object, .. } => {
+                object_into(self, object);
+                let load = self.load(callee, this, 0, from);
+                tasks.push(load);
             }
             Node::Index { object, key } => {
                 object_into(self, object);
                 let key = self.operand(key, &[], &mut tasks);
                 tasks.push(Task::Emit(Op::GetItem {
+                    to: from,
+                    object: this,
+                    key,
+                }));
+            }
+            Node::PrivateMember {
+                object,
+                name,
+                class,
+            } => {
+                object_into(self, object);
+                let key = self.private_name(class, name, &mut tasks);
+                tasks.push(Task::Emit(Op::GetPrivate {
                     to: from,
                     object: this,
                     key,
@@ -585,12 +828,17 @@ impl Emitter<'_> {
                 | Node::Update { .. }
                 | Node::Assign { .. }
                 | Node::Compound { .. }
+                | Node::LogicalAssign { .. }
                 | Node::Comma(_)
+                | Node::Template(_)
+                | Node::Chain(_)
+                | Node::Object(_)
+                | Node::Class(_)
         )
     }
 
     /// How many environments lie between the running code and the one of `scope`.
-    fn up(&mut self, scope: u32) -> u8 {
+    fn up(&mut self, scope: u32) -> u16 {
         let mut up = 0;
         let mut at = self.scope;
         while at != scope {
@@ -599,8 +847,10 @@ impl Emitter<'_> {
                 .outer
                 .expect("a binding is used inside its scope");
         }
-        u8::try_from(up).unwrap_or_else(|_| {
-            self.fail("a binding more than 255 environments away: the walk up needs a second step");
+        u16::try_from(up).unwrap_or_else(|_| {
+            self.fail(
+                "a binding more than 65,535 environments away: the walk up needs a second step",
+            );
             0
         })
     }
@@ -653,6 +903,54 @@ impl Emitter<'_> {
             Task::EndChain => {
                 self.chains.pop();
             }
+            Task::Assign { target, value } => self.assign_from(target, value),
+            Task::Iterating {
+                iterator,
+                jump,
+                is_async,
+            } => {
+                let environments = self.environments;
+                self.around.push(Around {
+                    environments,
+                    kind: AroundKind::Iterator {
+                        iterator,
+                        jump,
+                        is_async,
+                    },
+                });
+            }
+            Task::Close {
+                iterator,
+                is_async,
+                throws,
+            } => self.close(iterator, is_async, throws),
+            Task::Property(apart) => self.property(apart),
+            Task::Item(apart) => self.item(apart),
+            Task::Members { list, at, object } => self.members(list, at, object),
+            Task::Push {
+                list,
+                at,
+                array,
+                value,
+            } => self.push_element(list, at, array, value),
+            Task::Delete { a, to } => self.delete(a, to),
+            Task::OwnCell { class, index, to } => self.own_cell(class, index, to),
+            Task::Renew(scope) => self.renew(scope),
+            Task::Element { to, object, name } => {
+                let free = self.free;
+                let key = self.take();
+                self.emit_constant(key, Value::name(name.0));
+                self.emit(Op::GetItem { to, object, key });
+                self.free = free;
+            }
+            Task::Elements { class, at, made } => self.elements(class, at, made),
+            Task::Fields {
+                class,
+                at,
+                is_static,
+            } => self.fields(class, at, is_static),
+            Task::BindThis { names, value } => self.bind_this(names, value),
+            Task::Delegated { iterator, to } => self.delegated(iterator, to),
             Task::Handle {
                 from,
                 to,
@@ -687,28 +985,27 @@ impl Emitter<'_> {
                 Declared::Parameter => self.parameters.get(&i).copied().unwrap_or(self.undefined),
                 Declared::Var if of.kind == ScopeKind::Body => self.same_parameter(of, i),
                 Declared::This => cell::THIS,
-                Declared::Itself => cell::FUNCTION,
+                Declared::Itself | Declared::Callee => cell::FUNCTION,
+                Declared::Arguments => self.arguments,
+                // An initializer is called by nobody's `new`.
+                Declared::NewTarget if self.new_target == 0 => self.undefined,
+                Declared::NewTarget => self.new_target,
+                Declared::Home => {
+                    let (to, site) = (self.take(), self.site(Name::HOME_OBJECT));
+                    let object = cell::FUNCTION;
+                    self.emit(Op::GetProperty { to, object, site });
+                    to
+                }
+                Declared::Import => {
+                    return self.fail("imports are not compiled yet: another module's binding");
+                }
                 _ => self.undefined,
             };
-            // The parameters of a list with an expression get their values one after the other.
-            let late = binding.declared.is_late();
+            // The parameters of a list with an expression get their values one after the other, and the `this` of a derived
+            // constructor waits for `super()`.
+            let late = binding.declared.is_late()
+                || binding.declared == Declared::This && self.is_derived(scope);
             let lexical = late || (binding.declared == Declared::Parameter && !simple);
-            if !lexical
-                && !matches!(
-                    binding.declared,
-                    Declared::Parameter
-                        | Declared::Var
-                        | Declared::Function
-                        | Declared::BlockFunction
-                        | Declared::Caught
-                        | Declared::This
-                        | Declared::Itself
-                )
-            {
-                return self.fail(
-                    "`arguments`, `new.target`, `super` and imports are not compiled yet: what a call is given beside its cells",
-                );
-            }
             match self.home_of(i) {
                 Some(Home::Environment(index)) if !lexical => self.emit(Op::InitCell {
                     value,
@@ -725,6 +1022,21 @@ impl Emitter<'_> {
                         self.emit(Op::Move { to, from: value });
                     }
                 }
+            }
+        }
+        if scope == 0 && of.kind == ScopeKind::Script {
+            for &i in &of.bindings {
+                let binding = &script.bindings[i as usize];
+                let Some(Home::Environment(index)) = self.home_of(i) else {
+                    continue;
+                };
+                let site = self.site(binding.name);
+                let constant = binding.declared == Declared::Const;
+                self.emit(Op::DeclareLexical {
+                    site,
+                    index,
+                    constant,
+                });
             }
         }
         if !of.functions.is_empty() {
@@ -769,8 +1081,32 @@ impl Emitter<'_> {
     }
 
     fn statement(&mut self, at: At) {
-        match self.enter_node(at) {
+        let node = self.enter_node(at);
+        let (completion, undefined) = (self.completion, self.undefined);
+        let comes_to_undefined = matches!(
+            node,
+            Node::If { .. }
+                | Node::While { .. }
+                | Node::DoWhile { .. }
+                | Node::For { .. }
+                | Node::ForIn { .. }
+                | Node::ForOf { .. }
+                | Node::ForAwait { .. }
+                | Node::Switch { .. }
+                | Node::Try { .. }
+                | Node::With { .. }
+        );
+        if completion != 0 && comes_to_undefined {
+            self.emit(Op::Move {
+                to: completion,
+                from: undefined,
+            });
+        }
+        match node {
             Node::Nothing => {}
+            Node::Expression(at) if self.completion != 0 => {
+                self.plan(&[Task::Value(at, self.completion)]);
+            }
             Node::Expression(at) => self.plan(&[Task::Effect(at)]),
             Node::Statements(list) => self.plan(&[Task::Statements(list, 0)]),
             Node::Block { scope, list } => {
@@ -840,6 +1176,14 @@ impl Emitter<'_> {
                 let undefined = self.undefined;
                 if value == 0 {
                     self.leave(Exit::Return, undefined);
+                } else if self.function().is_async && self.function().generator {
+                    // §14.10.1 Runtime Semantics: Evaluation: an asynchronous generator waits for what it returns.
+                    let a = self.take();
+                    self.plan(&[
+                        Task::Value(value, a),
+                        Task::Emit(Op::Await { to: a, a }),
+                        Task::Leave(Exit::Return, a),
+                    ]);
                 } else if let Some(a) = self.cell_of(value) {
                     self.leave(Exit::Return, a);
                 } else {
@@ -885,17 +1229,13 @@ impl Emitter<'_> {
                     ]);
                 }
             }
-            Node::Using { .. } => {
-                self.fail("`using` is not compiled yet: disposal where a scope ends")
-            }
+            Node::Using { .. } => self.fail(USING),
             Node::With { .. } => {
                 self.fail("`with` is not compiled yet: names that are asked of an object first");
             }
-            Node::ForIn { .. } | Node::ForOf { .. } | Node::ForAwait { .. } => {
-                self.fail(
-                    "for-in and for-of are not compiled yet: the iteration protocol's instructions",
-                );
-            }
+            Node::ForIn { scope, parts, jump } => self.for_in(scope, parts, jump),
+            Node::ForOf { scope, parts, jump } => self.for_of(scope, parts, jump, false),
+            Node::ForAwait { scope, parts, jump } => self.for_of(scope, parts, jump, true),
             node => unreachable!("{node:?} is no statement"),
         }
     }
@@ -1005,6 +1345,25 @@ impl Emitter<'_> {
         };
         let number = self.take();
         let mut tasks = vec![Task::Place(enter), Task::Statement(finalizer)];
+        if self.completion != 0 {
+            // What a block came to stands, unless its `finally` leaves by itself.
+            let (kept, completion) = (self.take(), self.completion);
+            let undefined = self.undefined;
+            let to = completion;
+            tasks = vec![
+                Task::Place(enter),
+                Task::Emit(Op::Move {
+                    to: kept,
+                    from: completion,
+                }),
+                Task::Emit(Op::Move {
+                    to,
+                    from: undefined,
+                }),
+                Task::Statement(finalizer),
+                Task::Emit(Op::Move { to, from: kept }),
+            ];
+        }
         let mut way = |emitter: &mut Self, value: i32, then: Task| {
             let next = emitter.label();
             tasks.extend([
@@ -1028,11 +1387,23 @@ impl Emitter<'_> {
     /// Goes where an exit leads, or into the first `finally` on the way, which goes on with it.
     fn leave(&mut self, exit: Exit, value: Reg) {
         let mut found = None;
+        // The iterators on the way are closed from the inside out.
+        let mut closes = Vec::new();
+        let mut to = None;
         for (i, around) in self.around.iter().enumerate().rev() {
             match around.kind {
                 AroundKind::Finally { .. } => {
                     found = Some(i);
                     break;
+                }
+                AroundKind::Iterator {
+                    iterator,
+                    jump,
+                    is_async,
+                } => {
+                    if exit != Exit::Continue(jump) {
+                        closes.push((iterator, is_async));
+                    }
                 }
                 AroundKind::Jump { jump, leave, next } => {
                     let at = match exit {
@@ -1040,14 +1411,20 @@ impl Emitter<'_> {
                         Exit::Continue(to) if to == jump => next,
                         _ => continue,
                     };
-                    let environments = around.environments;
-                    return self.jump_out(environments, at);
+                    to = Some((around.environments, at));
+                    break;
                 }
             }
         }
+        for (iterator, is_async) in closes {
+            self.close(iterator, is_async, false);
+        }
+        if let Some((environments, at)) = to {
+            return self.jump_out(environments, at);
+        }
         let Some(i) = found else {
             debug_assert!(exit == Exit::Return, "a jump names what it stands in");
-            return self.emit(Op::Return { a: value });
+            return self.finish(value);
         };
         let environments = self.around[i].environments;
         let AroundKind::Finally {
@@ -1082,6 +1459,27 @@ impl Emitter<'_> {
             value: number,
         });
         self.jump_out(environments, enter);
+    }
+
+    /// Leaves the function with a value.
+    fn finish(&mut self, a: Reg) {
+        let function = self.function();
+        let promise = self.promise;
+        if function.is_async || function.generator {
+            let throws = false;
+            return self.emit(Op::Finish { a, promise, throws });
+        }
+        if function.kind == FunctionKind::Derived {
+            let mut a = a;
+            if a == self.undefined {
+                a = self.take();
+                self.emit_constant(a, Value::UNDEFINED);
+            }
+            let this = self.this_of_constructor();
+            self.emit(Op::ReturnDerived { a, this });
+            return self.emit(Op::Return { a });
+        }
+        self.emit(Op::Return { a });
     }
 
     /// Leaves the environments opened since there were so many, and goes on at the label.
@@ -1201,7 +1599,7 @@ impl Emitter<'_> {
 
     fn initialize(&mut self, target: At, value: Reg) {
         let Node::Identifier { name, meaning } = self.node(target) else {
-            return self.fail(PATTERNS);
+            return self.take_apart(target, value, true);
         };
         match self.home(target) {
             Some(Home::Cell(to)) if to == value => {}
@@ -1223,7 +1621,22 @@ impl Emitter<'_> {
 
     fn store_to(&mut self, target: At, object: Reg, key: Reg, value: Reg) {
         match self.node(target) {
+            Node::Member { object: of, .. } | Node::Index { object: of, .. }
+                if self.is_super(of) =>
+            {
+                self.emit(Op::SetSuper {
+                    home: key + 1,
+                    key,
+                    value,
+                    this: object,
+                });
+            }
             Node::Member { name, .. } => {
+                if self.store.index(name).is_some() {
+                    let key = self.take();
+                    self.emit_constant(key, Value::name(name.0));
+                    return self.emit(Op::SetItem { object, key, value });
+                }
                 let site = self.site(name);
                 self.emit(Op::SetProperty {
                     object,
@@ -1231,6 +1644,7 @@ impl Emitter<'_> {
                     site,
                 });
             }
+            Node::PrivateMember { .. } => self.emit(Op::SetPrivate { object, key, value }),
             Node::Index { .. } => self.emit(Op::SetItem { object, key, value }),
             Node::Identifier { name, .. } => {
                 if let Some(binding) = self.binding(target) {
@@ -1245,7 +1659,7 @@ impl Emitter<'_> {
                             let up = self.up(bound.scope);
                             return self.emit(Op::SetCell { value, up, index });
                         }
-                        (_, Some(Home::Cell(a))) if bound.early => {
+                        (_, Some(Home::Cell(a))) if self.is_checked(binding) => {
                             let name = self.constant(Value::name(name.0));
                             self.emit(Op::Initialized { a, name });
                         }
@@ -1254,10 +1668,30 @@ impl Emitter<'_> {
                 }
                 self.initialize(target, value);
             }
-            Node::ArrayPattern(_) | Node::ObjectPattern(_) => self.fail(PATTERNS),
-            _ => self
-                .fail("an assignment to a private member, `super` or a call is not compiled yet"),
+            Node::ArrayPattern(_) | Node::ObjectPattern(_) => {
+                self.take_apart(target, value, false);
+            }
+            Node::Call { .. } => {
+                self.fail("an assignment to a call is not compiled yet: its ReferenceError");
+            }
+            Node::Using { .. } => self.fail(USING),
+            node => unreachable!("{node:?} is no target"),
         }
+    }
+
+    /// Writes a value to a target whose object and key are evaluated only now.
+    fn assign_from(&mut self, target: At, value: Reg) {
+        let mut tasks = Vec::new();
+        let free = self.free;
+        let (object, key) = self.place(target, &[], &mut tasks);
+        tasks.push(Task::Store {
+            target,
+            object,
+            key,
+            value,
+        });
+        tasks.push(Task::Free(free));
+        self.plan(&tasks);
     }
 
     fn effect(&mut self, at: At) {
@@ -1265,11 +1699,8 @@ impl Emitter<'_> {
             Node::Assign { target, value } => self.assign(target, value, None),
             Node::Update { target, by, .. } if self.plain_cell(target).is_some() => {
                 let a = self.plain_cell(target).expect("just asked");
-                self.emit(Op::SubInt {
-                    to: a,
-                    a,
-                    value: -i32::from(by),
-                });
+                self.emit(Op::ToNumeric { to: a, a });
+                self.emit(Op::Increase { to: a, a, by });
             }
             Node::Logical { logical, a, b } if logical != Logical::Nullish => {
                 let end = self.label();
@@ -1311,6 +1742,19 @@ impl Emitter<'_> {
     fn assign(&mut self, target: At, value: At, to: Option<Reg>) {
         let free = self.free;
         let mut tasks = Vec::new();
+        if matches!(
+            self.node(target),
+            Node::ArrayPattern(_) | Node::ObjectPattern(_)
+        ) {
+            let from = self.operand(value, &[target], &mut tasks);
+            tasks.push(Task::Assign {
+                target,
+                value: from,
+            });
+            tasks.extend(to.map(|to| Task::Emit(Op::Move { to, from })));
+            tasks.push(Task::Free(free));
+            return self.plan(&tasks);
+        }
         if let (Some(home), true) = (self.plain_cell(target), self.writes_last(value)) {
             tasks.push(Task::Value(value, home));
             if let Some(to) = to.filter(|to| *to != home) {
@@ -1347,10 +1791,23 @@ impl Emitter<'_> {
     /// Evaluates the object and the key of a target into cells that stay while `then` is evaluated.
     fn place(&mut self, target: At, then: &[At], tasks: &mut Vec<Task>) -> (Reg, Reg) {
         match self.node(target) {
+            Node::Member { object, .. } | Node::Index { object, .. } if self.is_super(object) => {
+                let (key, this) = self.super_place(target, then, tasks);
+                (this, key)
+            }
             Node::Member { object, .. } => (self.operand(object, then, tasks), 0),
             Node::Index { object, key } => {
                 let object = self.operand(object, &[&[key], then].concat(), tasks);
-                (object, self.operand(key, then, tasks))
+                let key = self.operand(key, then, tasks);
+                (object, key)
+            }
+            Node::PrivateMember {
+                object,
+                name,
+                class,
+            } => {
+                let object = self.operand(object, then, tasks);
+                (object, self.private_name(class, name, tasks))
             }
             _ => (0, 0),
         }
@@ -1358,11 +1815,24 @@ impl Emitter<'_> {
 
     fn load(&mut self, target: At, object: Reg, key: Reg, to: Reg) -> Task {
         match self.node(target) {
-            Node::Member { name, .. } => {
+            Node::Member { object: of, .. } | Node::Index { object: of, .. }
+                if self.is_super(of) =>
+            {
+                Task::Emit(Op::GetSuper {
+                    to,
+                    home: key + 1,
+                    key,
+                    this: object,
+                })
+            }
+            Node::Member { name, .. } if self.store.index(name).is_none() => {
                 let site = self.site(name);
                 Task::Emit(Op::GetProperty { to, object, site })
             }
+            // A key that is an index is none of a shape's.
+            Node::Member { name, .. } => Task::Element { to, object, name },
             Node::Index { .. } => Task::Emit(Op::GetItem { to, object, key }),
+            Node::PrivateMember { .. } => Task::Emit(Op::GetPrivate { to, object, key }),
             _ => Task::Value(target, to),
         }
     }
@@ -1381,7 +1851,7 @@ impl Emitter<'_> {
         let bound = &self.script.bindings[binding as usize];
         match self.home(at) {
             Some(Home::Cell(from)) => {
-                if bound.early {
+                if self.is_checked(binding) {
                     let name = self.constant(Value::name(name.0));
                     self.emit(Op::Initialized { a: from, name });
                 }
@@ -1410,17 +1880,23 @@ impl Emitter<'_> {
             Node::Null => self.emit_constant(to, Value::NULL),
             Node::Boolean(v) => self.emit_constant(to, Value::boolean(v)),
             Node::Identifier { name, meaning } => self.identifier(at, name, meaning, to),
-            Node::Function(function) => self.emit(Op::Closure {
-                to,
-                function: self.first_code + function,
-            }),
-            Node::Member { object, .. } | Node::Index { object, .. } if self.is_super(object) => {
-                return self.fail(SUPER);
+            Node::Function(function) => self.closure(function, to),
+            Node::Member { object: of, .. } | Node::Index { object: of, .. }
+                if self.is_super(of) =>
+            {
+                let (object, key) = self.place(at, &[], &mut tasks);
+                let load = self.load(at, object, key, to);
+                tasks.push(load);
             }
-            Node::Member { object, name } => {
+            Node::PrivateMember { .. } => {
+                let (object, key) = self.place(at, &[], &mut tasks);
+                let load = self.load(at, object, key, to);
+                tasks.push(load);
+            }
+            Node::Member { object, .. } => {
                 let object = self.operand(object, &[], &mut tasks);
-                let site = self.site(name);
-                tasks.push(Task::Emit(Op::GetProperty { to, object, site }));
+                let load = self.load(at, object, 0, to);
+                tasks.push(load);
             }
             Node::Index { object, key } => {
                 let object = self.operand(object, &[key], &mut tasks);
@@ -1459,6 +1935,9 @@ impl Emitter<'_> {
                     self.emit(Op::GetGlobalOrUndefined { to, site });
                     return self.emit(Op::TypeOf { to, a: to });
                 }
+                if unary == Unary::Delete {
+                    return self.delete(a, to);
+                }
                 let a = self.operand(a, &[], &mut tasks);
                 tasks.push(match unary {
                     Unary::Not => Task::Emit(Op::Not { to, a }),
@@ -1467,9 +1946,7 @@ impl Emitter<'_> {
                     Unary::BitNot => Task::Emit(Op::BitNot { to, a }),
                     Unary::TypeOf => Task::Emit(Op::TypeOf { to, a }),
                     Unary::Void => Task::Value(0, to),
-                    Unary::Delete => {
-                        return self.fail("`delete` is not compiled yet: its instruction");
-                    }
+                    Unary::Delete => unreachable!("just asked"),
                 });
             }
             Node::Logical { logical, a, b } => {
@@ -1526,11 +2003,11 @@ impl Emitter<'_> {
                 let load = self.load(target, object, key, old);
                 tasks.extend([
                     load,
-                    Task::Emit(Op::ToNumber { to: old, a: old }),
-                    Task::Emit(Op::SubInt {
+                    Task::Emit(Op::ToNumeric { to: old, a: old }),
+                    Task::Emit(Op::Increase {
                         to: new,
                         a: old,
-                        value: -i32::from(by),
+                        by,
                     }),
                     Task::Store {
                         target,
@@ -1548,85 +2025,89 @@ impl Emitter<'_> {
                 let from = self.take();
                 self.take();
                 tasks.push(Task::Callee(callee, from));
-                let count = self.arguments(arguments, &mut tasks);
-                tasks.push(Task::Emit(Op::Call { to, from, count }));
+                let call = match self.arguments(arguments, &mut tasks) {
+                    Some(count) => Op::Call { to, from, count },
+                    None => Op::CallWith { to, from },
+                };
+                tasks.push(Task::Emit(call));
             }
             Node::New { callee, arguments } => {
                 let from = self.take();
-                self.take();
+                let new_target = self.take();
                 tasks.push(Task::Value(callee, from));
-                let count = self.arguments(arguments, &mut tasks);
-                tasks.push(Task::Emit(Op::New { to, from, count }));
-            }
-            Node::Object(list) => {
-                let mut names = Vec::new();
-                let from = self.free as Reg;
-                for i in 0..list.count {
-                    let Node::Property { key, value, kind } =
-                        self.node(self.items(list)[i as usize])
-                    else {
-                        return self.fail(SPREAD);
-                    };
-                    let accessor = matches!(kind, PropertyKind::Getter | PropertyKind::Setter);
-                    let (Node::Text(name), false) = (self.node(key), accessor) else {
-                        return self.fail(
-                            "an object literal with an accessor or a key that is no name is not compiled yet",
-                        );
-                    };
-                    if names.contains(&name) || name == Name::PROTO || i == 100 {
-                        return self.fail(
-                            "an object literal with a key twice, `__proto__` or more than 100 keys",
-                        );
-                    }
-                    names.push(name);
-                    let cell = self.take();
-                    tasks.push(Task::Value(value, cell));
+                match self.arguments(arguments, &mut tasks) {
+                    Some(count) => tasks.push(Task::Emit(Op::New { to, from, count })),
+                    None => tasks.extend([
+                        Task::Emit(Op::Move {
+                            to: new_target,
+                            from,
+                        }),
+                        Task::Emit(Op::ConstructWith { to, from }),
+                    ]),
                 }
-                let site = self.site(Name::EMPTY);
-                self.literals.push(Literal {
-                    names: names.into(),
-                    site,
-                });
-                let literal = self.literals.len() as u32 - 1;
-                tasks.push(Task::Emit(Op::Object { to, from, literal }));
             }
-            Node::Array(list) => {
-                let array = self.take();
-                let from = self.free as Reg;
-                let first = list.count.min(16);
-                for i in 0..first {
-                    let cell = self.take();
-                    let item = self.element(list, i, cell);
-                    tasks.push(item);
-                }
-                tasks.push(Task::Emit(Op::Array {
-                    to: array,
-                    from,
-                    count: first as u8,
-                }));
-                for i in first..list.count {
-                    let item = self.element(list, i, from);
-                    tasks.extend([item, Task::Emit(Op::Push { array, value: from })]);
-                }
-                tasks.push(Task::Emit(Op::Move { to, from: array }));
-            }
-            Node::Spread(_) => return self.fail(SPREAD),
-            Node::Class(_) => return self.fail(CLASSES),
-            Node::Eval(_) => {
+            Node::Object(list) => return self.object(list, to),
+            Node::Array(list) => return self.array(list, to),
+            Node::Spread(_) => unreachable!("a spread is an element's"),
+            Node::Class(class) => return self.class(class, to),
+            Node::Eval(eval) => {
+                // Residual: the call is one of whatever `eval` names. The diff that builds the direct eval compiles its text
+                // where it stands; until then the text would not see what is around it, so the function is refused.
+                let _ = eval;
                 return self.fail("a direct eval is not compiled yet: its text's names");
             }
-            Node::BigInt(_) => {
-                return self.fail("BigInt literals are not compiled yet: their values");
+            Node::BigInt(digits) => {
+                let site = self.site(digits);
+                self.emit(Op::BigInt { to, site });
             }
-            Node::Regexp(_) => return self.fail("regular expressions are not compiled yet"),
-            Node::Template(_) | Node::Tagged { .. } => {
-                return self.fail("templates are not compiled yet: ToString and the call of a tag");
+            Node::Regexp(regexp) => self.emit(Op::Regexp { to, regexp }),
+            Node::Template(list) => return self.template(list, to),
+            Node::Tagged { tag, parts } => {
+                let from = self.take();
+                self.take();
+                let object = self.take();
+                let template = self.script.bare(at);
+                tasks.extend([
+                    Task::Callee(tag, from),
+                    Task::Emit(Op::TemplateObject {
+                        to: object,
+                        template,
+                    }),
+                ]);
+                let mut count = 1;
+                for i in 0..parts.count {
+                    let part = self.items(parts)[i as usize];
+                    if !matches!(self.node(part), Node::Piece { .. }) {
+                        let cell = self.take();
+                        tasks.push(Task::Value(part, cell));
+                        count += 1;
+                    }
+                }
+                tasks.push(Task::Emit(Op::Call { to, from, count }));
             }
             Node::Chain(end) => return self.chain(Task::Value(end, to), to, to),
-            Node::Super { .. } | Node::SuperCall { .. } => return self.fail(SUPER),
-            Node::PrivateMember { .. } | Node::PrivateName { .. } => return self.fail(CLASSES),
-            Node::In { .. } | Node::InstanceOf { .. } => {
-                return self.fail("`in` and `instanceof` are not compiled yet: their instructions");
+            Node::SuperCall { names, arguments } => return self.super_call(names, arguments, to),
+            Node::In { a, b } => {
+                if let Node::PrivateName { name, class } = self.node(a) {
+                    let object = self.operand(b, &[], &mut tasks);
+                    let key = self.private_name(class, name, &mut tasks);
+                    tasks.push(Task::Emit(Op::HasPrivate { to, object, key }));
+                } else {
+                    let a = self.operand(a, &[b], &mut tasks);
+                    let b = self.operand(b, &[], &mut tasks);
+                    tasks.push(Task::Emit(Op::In { to, a, b }));
+                }
+            }
+            Node::InstanceOf { a, b } => {
+                let a = self.operand(a, &[b], &mut tasks);
+                let b = self.operand(b, &[], &mut tasks);
+                tasks.push(Task::Emit(Op::InstanceOf { to, a, b }));
+            }
+            Node::Yield(value) => return self.yields(value, to),
+            Node::YieldAll(value) => return self.yields_all(value, to),
+            Node::Await(value) => {
+                let a = self.operand(value, &[], &mut tasks);
+                tasks.push(Task::Emit(Op::Await { to, a }));
             }
             Node::LogicalAssign {
                 logical,
@@ -1661,11 +2142,6 @@ impl Emitter<'_> {
         self.plan(&tasks);
     }
 
-    /// Whether an object is `super`, whose members are read in another way.
-    fn is_super(&self, object: At) -> bool {
-        matches!(self.node(object), Node::Super { .. })
-    }
-
     fn int(&self, at: At) -> Option<i32> {
         match self.node(at) {
             Node::Number(v) => Value::number(v).as_int(),
@@ -1673,24 +2149,20 @@ impl Emitter<'_> {
         }
     }
 
-    /// Element `i` of an array literal, a hole where the text has none.
-    fn element(&mut self, list: List, i: u32, to: Reg) -> Task {
-        match self.items(list)[i as usize] {
-            0 => {
-                let index = self.constant(Value::HOLE);
-                Task::Emit(Op::Constant { to, index })
+    /// The arguments into the cells that are free next, and how many, or none where an array in the first of these holds
+    /// them.
+    fn arguments(&mut self, list: List, tasks: &mut Vec<Task>) -> Option<u8> {
+        let spreads = |at: &At| matches!(self.node(*at), Node::Spread(_));
+        if list.count <= MOST_ARGUMENTS && !self.items(list).iter().any(spreads) {
+            for i in 0..list.count {
+                let cell = self.take();
+                tasks.push(Task::Value(self.items(list)[i as usize], cell));
             }
-            item => Task::Value(item, to),
+            return Some(list.count as u8);
         }
-    }
-
-    fn arguments(&mut self, list: List, tasks: &mut Vec<Task>) -> u8 {
-        for i in 0..list.count {
-            let cell = self.take();
-            tasks.push(Task::Value(self.items(list)[i as usize], cell));
-        }
-        // More than a frame's cells failed in `take`.
-        list.count as u8
+        let array = self.take();
+        self.elements_into(list, array, tasks);
+        None
     }
 
     fn emit_constant(&mut self, to: Reg, value: Value) {

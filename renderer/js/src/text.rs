@@ -226,6 +226,41 @@ pub fn row(mem: &mut Mem, bytes: &[u8]) -> Value {
     handle(r)
 }
 
+/// A new text of these Latin-1 bytes, however many.
+pub fn of_latin1(mem: &mut Mem, bytes: &[u8]) -> Value {
+    if bytes.len() <= PIECE {
+        return row(mem, bytes);
+    }
+    let len = u32::try_from(bytes.len()).expect("a text has at most 2^32 units");
+    let list = List::with_room(mem, len).extend(mem, bytes.iter().copied());
+    let (r, flat) = mem.make::<Flat>(0);
+    (flat.len, flat.latin1) = (len, list);
+    handle(r)
+}
+
+/// A new text of what the engine itself writes.
+pub fn of_str(mem: &mut Mem, text: &str) -> Value {
+    if text.is_ascii() {
+        return of_latin1(mem, text.as_bytes());
+    }
+    of_units(mem, &text.encode_utf16().collect::<Vec<_>>())
+}
+
+/// The code point of a text at a unit inside of it, and how many units it has: ECMAScript §11.1.4 CodePointAt ( string,
+/// position ).
+pub fn character(store: &Store, mem: &Mem, v: Value, at: u32) -> (u32, u32) {
+    let mut units = [0; 2];
+    let count = (len(store, mem, v) - at).min(2);
+    read(store, mem, v, at, &mut units[..count as usize]);
+    match units {
+        [lead @ 0xD800..=0xDBFF, trail @ 0xDC00..=0xDFFF] if count == 2 => {
+            let code = ((u32::from(lead) - 0xD800) << 10) + (u32::from(trail) - 0xDC00) + 0x1_0000;
+            (code, 2)
+        }
+        [unit, _] => (u32::from(unit), 1),
+    }
+}
+
 /// A new text of these units, however many.
 pub fn of_units(mem: &mut Mem, units: &[u16]) -> Value {
     if units.len() <= PIECE {
@@ -800,11 +835,21 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
     }
 }
 
-/// The whole text, for the store and for output.
-pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
+/// All units of a text, in the thread's own memory.
+pub fn units(store: &Store, mem: &Mem, v: Value) -> Vec<u16> {
     let mut units = vec![0; len(store, mem, v) as usize];
     read(store, mem, v, 0, &mut units);
-    Text::from_units(&units)
+    units
+}
+
+/// The text of one unit that the text has.
+pub fn unit_text(store: &Store, mem: &mut Mem, v: Value, index: u32) -> Value {
+    cut(store, mem, v, index, 1)
+}
+
+/// The whole text, for the store and for output.
+pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
+    Text::from_units(&units(store, mem, v))
 }
 
 record! {

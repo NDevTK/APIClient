@@ -2,7 +2,7 @@
 
 use crate::name::QName;
 use renderer_heap::{List, Mem, Ref, Value, record};
-use renderer_js::object::{More, tag};
+use renderer_js::object::Row;
 
 /// Attributes a record holds itself: more are in the list its one cell names.
 const DIRECT: usize = 15;
@@ -59,10 +59,10 @@ impl Attributes {
             let value = more.get(mem, i).expect("inside the list");
             all = all.push(mem, value);
         }
-        let all = More::of(mem, all);
+        let all = Row::value(Row::of(mem, all));
         let (r, new) = mem.make::<Attributes>(1);
         (new.count, new.shared) = (count, u16::from(shared));
-        new.row[0] = Value::handle::<{ tag::MORE }, _>(all);
+        new.row[0] = all;
         r
     }
 
@@ -80,8 +80,7 @@ impl Attributes {
         let (name, value) = if attributes.count as usize <= DIRECT {
             (attributes.row[at as usize], attributes.row[at as usize + 1])
         } else {
-            let more = attributes.row[0].as_handle::<{ tag::MORE }, More>();
-            let all = mem.get(more.expect("many attributes are a list")).cells();
+            let all = mem.get(Row::at(attributes.row[0])).cells;
             (all.get(mem, at)?, all.get(mem, at + 1)?)
         };
         let name = QName::of_value(name).expect("an attribute's name stands before its value");

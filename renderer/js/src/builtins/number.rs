@@ -1,0 +1,831 @@
+//! ECMAScript §21.1 Number Objects, §21.2 BigInt Objects, §21.3 The Math Object, and §19.2 Function Properties of the
+//! Global Object.
+
+use crate::bigint;
+use crate::builtins::symbol::this_primitive;
+use crate::builtins::text::push_character;
+use crate::builtins::{Call, Constant, ConstantOf, Native, Now, Stop, now, quick, steps, tag};
+use crate::convert::{To, Unary};
+use crate::machine::native::{A, NEW_TARGET, OWN};
+use crate::machine::{Machine, Next, Step};
+use crate::number;
+use crate::object::{Class, ObjectValue};
+use crate::operate::{self, Kind};
+use crate::realm::Intrinsic::*;
+use crate::store::{HIDDEN, Name};
+use crate::text;
+use renderer_base::{decode, math};
+use renderer_heap::Value;
+
+const fn of_number(name: &'static str, run: Now) -> Native {
+    now(Math, name, 1, run).takes(To::Any, &[To::Number])
+}
+
+macro_rules! approximate {
+    ($name:literal, $of:path) => {
+        of_number($name, |call| Ok(Value::number($of(call.number(0)))))
+    };
+}
+
+pub const NATIVES: &[Native] = &[
+    steps(Global, "Number", 1, 1, construct).constructor(NumberConstructor, NumberPrototype),
+    now(NumberConstructor, "isFinite", 1, |call| {
+        is(call, f64::is_finite)
+    }),
+    now(NumberConstructor, "isInteger", 1, |call| {
+        is(call, is_integer)
+    }),
+    now(NumberConstructor, "isNaN", 1, |call| is(call, f64::is_nan)),
+    now(NumberConstructor, "isSafeInteger", 1, |call| {
+        is(call, |v| is_integer(v) && v.abs() <= SAFE)
+    }),
+    now(Global, "parseFloat", 1, |call| {
+        let units = text::units(call.interpreter.store, call.mem, call.argument(0));
+        let units = number::trimmed(&units);
+        Ok(Value::number(
+            number::decimal(units).map_or(f64::NAN, |found| found.0),
+        ))
+    })
+    .takes(To::Any, &[To::Text]),
+    now(Global, "parseInt", 2, parse_int).takes(To::Any, &[To::Text, To::Number]),
+    now(Global, "isFinite", 1, |call| {
+        Ok(Value::boolean(call.number(0).is_finite()))
+    })
+    .takes(To::Any, &[To::Number]),
+    now(Global, "isNaN", 1, |call| {
+        Ok(Value::boolean(call.number(0).is_nan()))
+    })
+    .takes(To::Any, &[To::Number]),
+    now(Global, "decodeURI", 1, |call| decode(call, b";/?:@&=+$,#")).takes(To::Any, &[To::Text]),
+    quick(
+        Global,
+        "decodeURIComponent",
+        1,
+        |call| {
+            let v = call.argument(0);
+            text::is_text(v).then(|| decode(call, b"").ok())?
+        },
+        0,
+        decode_component,
+    ),
+    now(Global, "encodeURI", 1, |call| {
+        encode(call, b";/?:@&=+$,#-_.!~*'()")
+    })
+    .takes(To::Any, &[To::Text]),
+    now(Global, "encodeURIComponent", 1, |call| {
+        encode(call, b"-_.!~*'()")
+    })
+    .takes(To::Any, &[To::Text]),
+    // §B.2.1.1 escape ( string ).
+    now(Global, "escape", 1, |call| {
+        let units = text::units(call.interpreter.store, call.mem, call.argument(0));
+        let mut out = String::new();
+        for unit in units {
+            match u8::try_from(unit) {
+                Ok(c) if c.is_ascii_alphanumeric() || b"@*_+-./".contains(&c) => out.push(c.into()),
+                Ok(c) => out.push_str(&format!("%{c:02X}")),
+                Err(_) => out.push_str(&format!("%u{unit:04X}")),
+            }
+        }
+        Ok(call.text(&out))
+    })
+    .takes(To::Any, &[To::Text]),
+    // §B.2.1.2 unescape ( string ).
+    now(Global, "unescape", 1, |call| {
+        let units = text::units(call.interpreter.store, call.mem, call.argument(0));
+        let hex = |from: usize, count: usize| -> Option<u16> {
+            let digits = units.get(from..from + count)?;
+            let digit = |unit: &u16| char::from_u32(u32::from(*unit))?.to_digit(16);
+            digits
+                .iter()
+                .try_fold(0, |v, unit| Some(v * 16 + digit(unit)? as u16))
+        };
+        let (mut out, mut at) = (Vec::new(), 0);
+        while let Some(&unit) = units.get(at) {
+            let long = units.get(at + 1) == Some(&u16::from(b'u'));
+            let found = match unit == u16::from(b'%') {
+                true if long => hex(at + 2, 4).map(|v| (v, 6)),
+                true => hex(at + 1, 2).map(|v| (v, 3)),
+                false => None,
+            };
+            let (v, count) = found.unwrap_or((unit, 1));
+            out.push(v);
+            at += count;
+        }
+        Ok(text::of_units(call.mem, &out))
+    })
+    .takes(To::Any, &[To::Text]),
+    now(NumberPrototype, "toExponential", 1, |call| {
+        let (v, digits) = this_and_digits(call, "toExponential")?;
+        if !v.is_finite() {
+            return Ok(call.text(&number::text(v)));
+        }
+        check_digits(call, digits, 0.0, "toExponential() argument")?;
+        let given = call.argument(0) != Value::UNDEFINED;
+        let text = match given {
+            true => exponential(v, digits as usize),
+            false => shortest_exponential(v),
+        };
+        Ok(call.text(&text))
+    })
+    .takes(To::Any, &[To::MaybeInteger]),
+    now(NumberPrototype, "toFixed", 1, |call| {
+        let (v, digits) = this_and_digits(call, "toFixed")?;
+        check_digits(call, digits, 0.0, "toFixed() digits argument")?;
+        if v.abs() >= 1e21 || !v.is_finite() {
+            return Ok(call.text(&number::text(v)));
+        }
+        Ok(call.text(&fixed(v, digits as usize)))
+    })
+    .takes(To::Any, &[To::MaybeInteger]),
+    now(NumberPrototype, "toLocaleString", 0, |call| {
+        let (v, _) = this_and_digits(call, "toLocaleString")?;
+        Ok(call.text(&grouped(v)))
+    }),
+    now(NumberPrototype, "toPrecision", 1, |call| {
+        let (v, digits) = this_and_digits(call, "toPrecision")?;
+        if call.argument(0) == Value::UNDEFINED || !v.is_finite() {
+            return Ok(call.text(&number::text(v)));
+        }
+        check_digits(call, digits, 1.0, "toPrecision() argument")?;
+        let p = digits as usize;
+        let text = exponential(v, p - 1);
+        let e = text
+            .split_once('e')
+            .map_or(0, |(_, e)| e.parse::<i32>().unwrap_or(0));
+        if (-6..p as i32).contains(&e) {
+            let digits = (p as i32 - 1 - e) as usize;
+            return Ok(call.text(&fixed(v, digits)));
+        }
+        Ok(call.text(&text))
+    })
+    .takes(To::Any, &[To::MaybeInteger]),
+    now(NumberPrototype, "toString", 1, |call| {
+        let (v, radix) = this_and_digits(call, "toString")?;
+        let radix = if call.argument(0) == Value::UNDEFINED {
+            10.0
+        } else {
+            radix
+        };
+        if !(2.0..=36.0).contains(&radix) {
+            return Err(call.range_error("toString() radix must be between 2 and 36"));
+        }
+        let text = if radix == 10.0 {
+            number::text(v)
+        } else {
+            in_radix(v, radix as u32)
+        };
+        Ok(call.text(&text))
+    })
+    .takes(To::Any, &[To::MaybeInteger]),
+    now(NumberPrototype, "valueOf", 0, |call| {
+        Ok(Value::number(this_and_digits(call, "valueOf")?.0))
+    }),
+    // §21.2.1.1 BigInt ( value ).
+    now(Global, "BigInt", 1, |call| {
+        if call.constructs() {
+            return Err(call.type_error("BigInt is not a constructor"));
+        }
+        let v = call.argument(0);
+        let v = match v.as_number() {
+            Some(v) => bigint::of_number(call.mem, v),
+            None => bigint::of_value(call.interpreter.store, call.mem, v),
+        };
+        v.map_err(|fault| call.fault(fault))
+    })
+    .takes(To::Any, &[To::Primitive])
+    .constructor(BigIntConstructor, BigIntPrototype),
+    now(BigIntConstructor, "asIntN", 2, |call| wrapped(call, true))
+        .takes(To::Any, &[To::Index, To::BigInt]),
+    now(BigIntConstructor, "asUintN", 2, |call| wrapped(call, false))
+        .takes(To::Any, &[To::Index, To::BigInt]),
+    now(BigIntPrototype, "toLocaleString", 0, |call| {
+        let r = this_bigint(call, "toLocaleString")?;
+        let text = bigint::text(call.mem, r, 10);
+        Ok(call.text(&separated(&text)))
+    }),
+    now(BigIntPrototype, "toString", 0, |call| {
+        let r = this_bigint(call, "toString")?;
+        let radix = call.argument(0).as_number().unwrap_or(10.0);
+        if !(2.0..=36.0).contains(&radix) {
+            return Err(call.range_error("toString() radix must be between 2 and 36"));
+        }
+        let text = bigint::text(call.mem, r, radix as u32);
+        Ok(call.text(&text))
+    })
+    .takes(To::Any, &[To::MaybeInteger]),
+    now(BigIntPrototype, "valueOf", 0, |call| {
+        this_bigint(call, "valueOf")?;
+        this_primitive(call)
+    }),
+    of_number("abs", |call| Ok(Value::number(call.number(0).abs()))),
+    approximate!("acos", math::acos),
+    approximate!("acosh", math::acosh),
+    approximate!("asin", math::asin),
+    approximate!("asinh", math::asinh),
+    approximate!("atan", math::atan),
+    approximate!("atanh", math::atanh),
+    now(Math, "atan2", 2, |call| {
+        Ok(Value::number(math::atan2(call.number(0), call.number(1))))
+    })
+    .takes(To::Any, &[To::Number, To::Number]),
+    of_number("ceil", |call| Ok(Value::number(call.number(0).ceil()))),
+    approximate!("cbrt", math::cbrt),
+    approximate!("expm1", math::expm1),
+    now(Math, "clz32", 1, |call| {
+        let v = operate::int32(call.number(0)) as u32;
+        Ok(Value::int(v.leading_zeros() as i32))
+    })
+    .takes(To::Any, &[To::Number]),
+    approximate!("cos", math::cos),
+    approximate!("cosh", math::cosh),
+    approximate!("exp", math::exp),
+    of_number("floor", |call| Ok(Value::number(call.number(0).floor()))),
+    of_number("fround", |call| {
+        Ok(Value::number(f64::from(call.number(0) as f32)))
+    }),
+    of_number("f16round", |call| Ok(Value::number(half(call.number(0))))),
+    // §21.3.2.18 Math.hypot ( ...args ).
+    now(Math, "hypot", 2, |call| {
+        let all: Vec<f64> = call
+            .arguments
+            .iter()
+            .filter_map(|v| v.as_number())
+            .collect();
+        if all.iter().any(|v| v.is_infinite()) {
+            return Ok(Value::number(f64::INFINITY));
+        }
+        // As V8: each by the greatest, summed with Kahan's compensation.
+        let most = all.iter().fold(0.0, |m: f64, v| {
+            if v.is_nan() || m.is_nan() {
+                f64::NAN
+            } else {
+                m.max(v.abs())
+            }
+        });
+        if most == 0.0 || most.is_nan() {
+            return Ok(Value::number(most));
+        }
+        let (mut sum, mut lost) = (0.0, 0.0);
+        for v in all {
+            let n = v.abs() / most;
+            let summand = n * n - lost;
+            let next = sum + summand;
+            lost = (next - sum) - summand;
+            sum = next;
+        }
+        Ok(Value::number(sum.sqrt() * most))
+    })
+    .rest(To::Number),
+    now(Math, "imul", 2, |call| {
+        let (a, b) = (
+            operate::int32(call.number(0)),
+            operate::int32(call.number(1)),
+        );
+        Ok(Value::int(a.wrapping_mul(b)))
+    })
+    .takes(To::Any, &[To::Number, To::Number]),
+    approximate!("log", math::log),
+    approximate!("log1p", math::log1p),
+    approximate!("log2", math::log2),
+    approximate!("log10", math::log10),
+    now(Math, "max", 2, |call| {
+        Ok(greatest(call, f64::NEG_INFINITY, |a, b| {
+            a > b || b == 0.0 && a == 0.0 && b.is_sign_negative()
+        }))
+    })
+    .rest(To::Number),
+    now(Math, "min", 2, |call| {
+        Ok(greatest(call, f64::INFINITY, |a, b| {
+            a < b || b == 0.0 && a == 0.0 && a.is_sign_negative()
+        }))
+    })
+    .rest(To::Number),
+    now(Math, "pow", 2, |call| {
+        Ok(Value::number(math::pow(call.number(0), call.number(1))))
+    })
+    .takes(To::Any, &[To::Number, To::Number]),
+    // §21.3.2.27 Math.random ( ): what comes from outside is a source like any other.
+    now(Math, "random", 0, |_| {
+        Err(Stop::Gap(
+            "Math.random: a draw that the path's journal names",
+        ))
+    }),
+    of_number("round", |call| {
+        let v = call.number(0);
+        // Halfway goes up, and what lies between -0.5 and 0 is -0.
+        let down = v.floor();
+        let v = if v - down >= 0.5 { down + 1.0 } else { down };
+        Ok(Value::number(if v == 0.0 {
+            v.copysign(call.number(0))
+        } else {
+            v
+        }))
+    }),
+    of_number("sign", |call| {
+        let v = call.number(0);
+        Ok(Value::number(if v == 0.0 || v.is_nan() {
+            v
+        } else {
+            v.signum()
+        }))
+    }),
+    approximate!("sin", math::sin),
+    approximate!("sinh", math::sinh),
+    of_number("sqrt", |call| Ok(Value::number(call.number(0).sqrt()))),
+    approximate!("tan", math::tan),
+    approximate!("tanh", math::tanh),
+    of_number("trunc", |call| Ok(Value::number(call.number(0).trunc()))),
+];
+
+const SAFE: f64 = 9007199254740991.0;
+
+pub const CONSTANTS: &[ConstantOf] = &[
+    (
+        NumberConstructor,
+        "EPSILON",
+        Constant::Number(f64::EPSILON),
+        0,
+    ),
+    (
+        NumberConstructor,
+        "MAX_SAFE_INTEGER",
+        Constant::Number(SAFE),
+        0,
+    ),
+    (
+        NumberConstructor,
+        "MAX_VALUE",
+        Constant::Number(f64::MAX),
+        0,
+    ),
+    (
+        NumberConstructor,
+        "MIN_SAFE_INTEGER",
+        Constant::Number(-SAFE),
+        0,
+    ),
+    (NumberConstructor, "MIN_VALUE", Constant::Number(5e-324), 0),
+    (NumberConstructor, "NaN", Constant::Number(f64::NAN), 0),
+    (
+        NumberConstructor,
+        "NEGATIVE_INFINITY",
+        Constant::Number(f64::NEG_INFINITY),
+        0,
+    ),
+    (
+        NumberConstructor,
+        "POSITIVE_INFINITY",
+        Constant::Number(f64::INFINITY),
+        0,
+    ),
+    (
+        NumberConstructor,
+        "parseFloat",
+        Constant::Same(Global, "parseFloat"),
+        HIDDEN,
+    ),
+    (
+        NumberConstructor,
+        "parseInt",
+        Constant::Same(Global, "parseInt"),
+        HIDDEN,
+    ),
+    (Math, "E", Constant::Number(std::f64::consts::E), 0),
+    (Math, "LN10", Constant::Number(std::f64::consts::LN_10), 0),
+    (Math, "LN2", Constant::Number(std::f64::consts::LN_2), 0),
+    (
+        Math,
+        "LOG10E",
+        Constant::Number(std::f64::consts::LOG10_E),
+        0,
+    ),
+    (Math, "LOG2E", Constant::Number(std::f64::consts::LOG2_E), 0),
+    (Math, "PI", Constant::Number(std::f64::consts::PI), 0),
+    (
+        Math,
+        "SQRT1_2",
+        Constant::Number(std::f64::consts::FRAC_1_SQRT_2),
+        0,
+    ),
+    (Math, "SQRT2", Constant::Number(std::f64::consts::SQRT_2), 0),
+    tag(Math, "Math"),
+    tag(BigIntPrototype, "BigInt"),
+];
+
+fn is_integer(v: f64) -> bool {
+    v.is_finite() && v.trunc() == v
+}
+
+fn is(call: &mut Call<'_, '_>, test: fn(f64) -> bool) -> Result<Value, Stop> {
+    let v = call.known(call.argument(0))?;
+    Ok(Value::boolean(v.as_number().is_some_and(test)))
+}
+
+fn greatest(call: &Call<'_, '_>, least: f64, beats: fn(f64, f64) -> bool) -> Value {
+    let mut most = least;
+    for v in call.arguments {
+        let v = v.as_number().expect("converted");
+        if v.is_nan() {
+            return Value::double(v);
+        }
+        if beats(v, most) {
+            most = v;
+        }
+    }
+    Value::number(most)
+}
+
+/// §21.1.1.1 Number ( value ).
+fn construct(s: &mut Step<'_, '_>) -> Next {
+    match s.stage() {
+        0 if s.count() == 0 => s.give(A, Value::int(0), 1),
+        0 => {
+            if crate::unknown::as_unknown(s.at(A)).is_some() && s.at(NEW_TARGET) == Value::UNDEFINED
+            {
+                return match s.interpreter.unary(s.mem, Unary::Number, s.frame[A]) {
+                    Ok(v) => Next::Return(v),
+                    Err(fault) => s.fault(fault),
+                };
+            }
+            s.convert(Unary::Numeric, A, 1)
+        }
+        1 => {
+            if let Kind::BigInt(r) = operate::kind(s.at(A)) {
+                let v = bigint::number(s.mem, r);
+                s.set_number(A, v);
+            }
+            if s.at(NEW_TARGET) == Value::UNDEFINED {
+                return Next::Return(s.at(A));
+            }
+            s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, OWN, 2)
+        }
+        _ => {
+            let above = s.at(OWN).as_object();
+            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, NumberPrototype));
+            let own = [s.at(A)];
+            let made = s
+                .interpreter
+                .object_of(s.mem, Class::Primitive, above, &own);
+            Next::Return(Value::object(made))
+        }
+    }
+}
+
+/// §21.1.3.7.1 ThisNumberValue ( value ), and the argument as a number, which is 0 where there is none.
+fn this_and_digits(call: &mut Call<'_, '_>, method: &str) -> Result<(f64, f64), Stop> {
+    let v = this_primitive(call)?;
+    let digits = call.argument(0).as_number().unwrap_or(0.0);
+    if let Some(v) = v.as_number() {
+        return Ok((v, digits));
+    }
+    let text = format!("Number.prototype.{method} requires that 'this' be a Number");
+    Err(call.type_error(&text))
+}
+
+fn check_digits(call: &mut Call<'_, '_>, digits: f64, least: f64, what: &str) -> Result<(), Stop> {
+    if (least..=100.0).contains(&digits) {
+        return Ok(());
+    }
+    Err(call.range_error(&format!("{what} must be between {least} and 100")))
+}
+
+fn this_bigint(
+    call: &mut Call<'_, '_>,
+    method: &str,
+) -> Result<renderer_heap::Ref<bigint::BigInt>, Stop> {
+    match operate::kind(this_primitive(call)?) {
+        Kind::BigInt(r) => Ok(r),
+        _ => {
+            let text = format!("BigInt.prototype.{method} requires that 'this' be a BigInt");
+            Err(call.type_error(&text))
+        }
+    }
+}
+
+fn wrapped(call: &mut Call<'_, '_>, signed: bool) -> Result<Value, Stop> {
+    let bits = call.number(0);
+    let Kind::BigInt(r) = operate::kind(call.argument(1)) else {
+        unreachable!("it was converted to a BigInt")
+    };
+    bigint::wrapped(call.mem, r, bits, signed).map_err(|fault| call.fault(fault))
+}
+
+/// §19.2.5 parseInt ( string, radix ).
+fn parse_int(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let units = text::units(call.interpreter.store, call.mem, call.argument(0));
+    let mut units = number::trimmed(&units);
+    let negative = units.first() == Some(&u16::from(b'-'));
+    if negative || units.first() == Some(&u16::from(b'+')) {
+        units = &units[1..];
+    }
+    let mut radix = operate::int32(call.number(1));
+    if radix != 0 && !(2..=36).contains(&radix) {
+        return Ok(Value::double(f64::NAN));
+    }
+    let hex =
+        matches!(units, [zero, x, ..] if *zero == u16::from(b'0') && *x | 0x20 == u16::from(b'x'));
+    if hex && matches!(radix, 0 | 16) {
+        units = &units[2..];
+        radix = 16;
+    }
+    let radix = if radix == 0 { 10 } else { radix as u32 };
+    let digit = |unit: &u16| char::from_u32(u32::from(*unit)).and_then(|c| c.to_digit(radix));
+    let digits: Vec<u32> = units.iter().map_while(digit).collect();
+    if digits.is_empty() {
+        return Ok(Value::double(f64::NAN));
+    }
+    let v = if radix == 10 {
+        let mut v = renderer_base::number::Decimal::default();
+        digits.iter().for_each(|d| v.digit(*d));
+        v.value(0)
+    } else if radix.is_power_of_two() {
+        let mut v = renderer_base::number::Binary::new(radix);
+        digits.iter().for_each(|d| v.digit(*d));
+        v.value()
+    } else {
+        // The standard allows any approximation past 20 digits; this is V8's, which adds parts that fit a word.
+        let mut v = 0.0;
+        let mut left = digits.as_slice();
+        while !left.is_empty() {
+            let (mut part, mut scale, mut taken) = (0u32, 1u32, 0);
+            while let Some(d) = left.get(taken) {
+                match scale.checked_mul(radix).filter(|m| *m <= u32::MAX / 36) {
+                    Some(m) => scale = m,
+                    None => break,
+                }
+                part = part * radix + d;
+                taken += 1;
+            }
+            v = v * f64::from(scale) + f64::from(part);
+            left = &left[taken..];
+        }
+        v
+    };
+    Ok(Value::number(if negative { -v } else { v }))
+}
+
+/// The exact decimal digits of a finite number, and how many of them stand before the point.
+fn exact(v: f64) -> (Vec<u8>, usize) {
+    // A double has at most 1074 digits behind the point.
+    let text = format!("{:.1074}", v.abs());
+    let (whole, rest) = text.split_once('.').expect("a point");
+    let digits = whole
+        .bytes()
+        .chain(rest.bytes())
+        .map(|c| c - b'0')
+        .collect();
+    (digits, whole.len())
+}
+
+/// The first `count` digits, rounded, a half upwards: the digits and whether one more came before them.
+fn rounded(digits: &[u8], count: usize) -> (Vec<u8>, bool) {
+    let mut kept = digits[..count.min(digits.len())].to_vec();
+    kept.resize(count, 0);
+    if digits.get(count).is_none_or(|d| *d < 5) {
+        return (kept, false);
+    }
+    for digit in kept.iter_mut().rev() {
+        if *digit < 9 {
+            *digit += 1;
+            return (kept, false);
+        }
+        *digit = 0;
+    }
+    kept.insert(0, 1);
+    (kept, true)
+}
+
+fn written(digits: &[u8]) -> String {
+    digits.iter().map(|d| char::from(b'0' + d)).collect()
+}
+
+/// §21.1.3.3 Number.prototype.toFixed ( fractionDigits ), steps 9 to 12.
+fn fixed(v: f64, count: usize) -> String {
+    let (digits, point) = exact(v);
+    let (kept, more) = rounded(&digits, point + count);
+    let point = point + usize::from(more);
+    let sign = if v < 0.0 { "-" } else { "" };
+    let (whole, rest) = kept.split_at(point);
+    let dot = if rest.is_empty() { "" } else { "." };
+    format!("{sign}{}{dot}{}", written(whole), written(rest))
+}
+
+/// §21.1.3.2 Number.prototype.toExponential ( fractionDigits ) with so many digits behind the point.
+fn exponential(v: f64, count: usize) -> String {
+    let (digits, point) = exact(v);
+    let sign = if v < 0.0 { "-" } else { "" };
+    let (kept, e) = match digits.iter().position(|d| *d != 0) {
+        None => (vec![0; count + 1], 0),
+        Some(first) => {
+            let (mut kept, more) = rounded(&digits[first..], count + 1);
+            kept.truncate(count + 1);
+            (kept, point as i32 - first as i32 - 1 + i32::from(more))
+        }
+    };
+    let dot = if count == 0 { "" } else { "." };
+    let mark = if e < 0 { "-" } else { "+" };
+    format!(
+        "{sign}{}{dot}{}e{mark}{}",
+        written(&kept[..1]),
+        written(&kept[1..]),
+        e.abs()
+    )
+}
+
+/// The same with as many digits as tell the number from every other.
+fn shortest_exponential(v: f64) -> String {
+    let text = format!("{v:e}");
+    if text.contains("e-") {
+        text
+    } else {
+        text.replace('e', "e+")
+    }
+}
+
+/// §6.1.6.1.20 Number::toString ( x, radix ) for another radix than 10, as V8's DoubleToRadixCString approximates it: digits
+/// behind the point until the rest is less than half the way to the next double.
+fn in_radix(v: f64, radix: u32) -> String {
+    if !v.is_finite() || v == 0.0 {
+        return number::text(v);
+    }
+    let digit = |d: u32| char::from_digit(d, radix).expect("a digit of the radix");
+    let (size, by) = (v.abs(), f64::from(radix));
+    let mut whole = size.floor();
+    let mut rest = size - whole;
+    let next = f64::from_bits(size.to_bits() + 1);
+    let mut delta = (0.5 * (next - size)).max(f64::from_bits(1));
+    let mut behind: Vec<u32> = Vec::new();
+    if rest >= delta {
+        loop {
+            rest *= by;
+            delta *= by;
+            let d = rest as u32;
+            behind.push(d);
+            rest -= f64::from(d);
+            if (rest > 0.5 || rest == 0.5 && d & 1 == 1) && rest + delta > 1.0 {
+                // Rounds up, and carries as far as it goes.
+                loop {
+                    match behind.pop() {
+                        None => {
+                            whole += 1.0;
+                            break;
+                        }
+                        Some(d) if d + 1 < radix => {
+                            behind.push(d + 1);
+                            break;
+                        }
+                        Some(_) => {}
+                    }
+                }
+                break;
+            }
+            if rest < delta {
+                break;
+            }
+        }
+    }
+    let mut before = Vec::new();
+    // Past 2^53 the lower digits are unknown and written as zeros.
+    while (whole.to_bits() >> 52) as i64 - 1075 > 0 {
+        whole /= by;
+        before.push('0');
+    }
+    loop {
+        let d = whole % by;
+        before.push(digit(d as u32));
+        whole = (whole - d) / by;
+        if whole <= 0.0 {
+            break;
+        }
+    }
+    if v < 0.0 {
+        before.push('-');
+    }
+    let mut out: String = before.into_iter().rev().collect();
+    if !behind.is_empty() {
+        out.push('.');
+        out.extend(behind.into_iter().map(digit));
+    }
+    out
+}
+
+fn separated(digits: &str) -> String {
+    let (sign, digits) = digits.strip_prefix('-').map_or(("", digits), |d| ("-", d));
+    let mut out = sign.to_owned();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// §21.1.3.4 Number.prototype.toLocaleString ( ) in the locale en-US, which Chrome has by default: groups of three digits,
+/// and at most three behind the point.
+fn grouped(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".to_owned();
+    }
+    if v.is_infinite() {
+        return if v > 0.0 { "∞" } else { "-∞" }.to_owned();
+    }
+    let text = to_three(v, 3);
+    let (whole, rest) = text.split_once('.').unwrap_or((&text, ""));
+    let rest = rest.trim_end_matches('0');
+    let dot = if rest.is_empty() { "" } else { "." };
+    format!("{}{dot}{rest}", separated(whole))
+}
+
+/// Rounded as ICU rounds by default, a half away from zero, from the shortest digits of the number.
+fn to_three(v: f64, count: usize) -> String {
+    let text = number::text(v.abs());
+    if text.contains('e') {
+        return format!("{v:.0}");
+    }
+    let (whole, rest) = text.split_once('.').unwrap_or((&text, ""));
+    let digits: Vec<u8> = whole
+        .bytes()
+        .chain(rest.bytes())
+        .map(|c| c - b'0')
+        .collect();
+    let (kept, more) = rounded(&digits, whole.len() + count);
+    let (whole, rest) = kept.split_at(whole.len() + usize::from(more));
+    let sign = if v.is_sign_negative() { "-" } else { "" };
+    format!("{sign}{}.{}", written(whole), written(rest))
+}
+
+/// The nearest number of 16 bits: §21.3.2.17 Math.f16round ( x ).
+pub fn half(v: f64) -> f64 {
+    if !v.is_finite() || v == 0.0 {
+        return v;
+    }
+    let size = v.abs();
+    if size >= 65520.0 {
+        return f64::INFINITY.copysign(v);
+    }
+    // One in the last place, of the 11 bits a number has or of the least ones.
+    let exponent = ((size.to_bits() >> 52) as i32 - 1023).max(-14);
+    let one = 2f64.powi(exponent - 10);
+    let whole = (size / one).floor();
+    let rest = size / one - whole;
+    let up = rest > 0.5 || rest == 0.5 && whole % 2.0 == 1.0;
+    ((whole + f64::from(u8::from(up))) * one).copysign(v)
+}
+
+/// §19.2.6.5 Encode ( string, extraUnescaped ).
+fn encode(call: &mut Call<'_, '_>, stays: &[u8]) -> Result<Value, Stop> {
+    let units = text::units(call.interpreter.store, call.mem, call.argument(0));
+    let mut out = String::new();
+    for c in char::decode_utf16(units) {
+        let Ok(c) = c else {
+            return Err(call.error(UriErrorPrototype, "URI malformed"));
+        };
+        if c.is_ascii_alphanumeric() || u8::try_from(c).is_ok_and(|c| stays.contains(&c)) {
+            out.push(c);
+            continue;
+        }
+        for byte in c.encode_utf8(&mut [0; 4]).bytes() {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    Ok(call.text(&out))
+}
+
+/// §19.2.6.6 Decode ( string, preserveEscapeSet ).
+fn decode(call: &mut Call<'_, '_>, keeps: &[u8]) -> Result<Value, Stop> {
+    let units = text::units(call.interpreter.store, call.mem, call.argument(0));
+    match decoded(&units, keeps) {
+        Some(out) => Ok(text::of_units(call.mem, &out)),
+        None => Err(call.error(UriErrorPrototype, "URI malformed")),
+    }
+}
+
+/// The units that these spell with escapes, where an escape of one of `keeps` stays as it is written.
+fn decoded(units: &[u16], keeps: &[u8]) -> Option<Vec<u16>> {
+    let (mut out, mut state, mut begins) = (Vec::with_capacity(units.len()), 0, 0);
+    for (i, unit) in units.iter().enumerate() {
+        if state == 0 {
+            begins = i;
+        }
+        let (next, character) = decode::step(state, *unit, false)?;
+        state = next;
+        let Some(c) = character else { continue };
+        let is_kept = u8::try_from(c).is_ok_and(|c| keeps.contains(&c));
+        if begins < i && is_kept {
+            out.extend_from_slice(&units[begins..=i]);
+        } else {
+            push_character(&mut out, c);
+        }
+    }
+    decode::ends(state).then_some(out)
+}
+
+/// §19.2.6.2 decodeURIComponent ( encodedURIComponent ): of an unknown the path is asked whether it spells a text.
+fn decode_component(s: &mut Step<'_, '_>) -> Next {
+    match s.stage() {
+        0 => s.text_of(A, 1),
+        _ => s.run_last(Machine::Decode, [s.frame[A]]),
+    }
+}

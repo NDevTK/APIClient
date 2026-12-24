@@ -45,7 +45,9 @@ fn page(store: &Store, source: &str, held: &[(String, String)]) -> Vec<String> {
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
             Rest::Quantum | Rest::Script(Script::Quantum) => {}
             Rest::Full | Rest::Script(Script::Full) => world.collect(),
-            Rest::Script(Script::Missing(code)) => renderer_js::make(store, code, 1 << 20),
+            Rest::Script(Script::Missing(code)) => {
+                renderer_js::make(store, code, 1 << 20).expect("built")
+            }
             Rest::Script(Script::Source { source, .. }) => {
                 let source = store.text(source).to_string();
                 let (_, text) = held
@@ -166,7 +168,7 @@ fn two_sources_are_solved_each_from_its_own_read() {
             ("1 2", ""),
             ("1 y", "by unknown(a) 1"),
             ("x 2", "ax"),
-            ("x y", "ax / by unknown(a) x"),
+            ("x y", "ax / by x"),
         ],
         3,
     );

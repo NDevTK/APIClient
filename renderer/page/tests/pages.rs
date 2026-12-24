@@ -19,7 +19,9 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
         match pages.run(&mut world, &mut Work::new(quantum)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
-            Rest::Script(interpret::Rest::Missing(code)) => renderer_js::make(&store, code, 1000),
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, 1000).expect("built")
+            }
             Rest::Input => {
                 let parser = Pages::parser(&world);
                 match texts.next() {

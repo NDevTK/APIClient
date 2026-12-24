@@ -1,16 +1,21 @@
 //! What all functions of a tree agree on before the code of one is made: which bindings live in an environment.
 
 use renderer_base::Work;
-use renderer_content::source::Plan;
-use renderer_content::tree::{At, Declared, List, Node, Tree};
+use renderer_content::source::{Own, Plan};
+use renderer_content::tree::{At, Declared, ElementKind, List, Node, Tree};
 
-/// Cells an environment can have beside its head and its outer one.
-const ENVIRONMENT: u8 = 30;
+/// Bindings of a function that get cells of its frame: those past them live in environments, whoever uses them, so that room
+/// is left for what is being computed.
+const IN_FRAME: u8 = 96;
 
 /// A plan that is made.
 #[derive(Default)]
 pub struct Planner {
     plan: Plan,
+    /// Beside each function, its bindings that have cells of the frame so far.
+    framed: Vec<u8>,
+    /// Classes whose own cells are given out.
+    classed: usize,
 }
 
 impl Planner {
@@ -31,6 +36,7 @@ impl Planner {
             plan.writes.push(writes);
         }
         plan.sizes.resize(tree.scopes.len(), 0);
+        self.framed.resize(tree.functions.len(), 0);
         while let Some(binding) = tree.bindings.get(plan.homes.len()) {
             if work.is_done() {
                 return Ok(None);
@@ -39,22 +45,75 @@ impl Planner {
             // A script's own declarations are seen by every function of it and by other scripts, so they live in its
             // environment whoever uses them.
             let own = binding.scope == 0 && binding.declared != Declared::This;
-            if !binding.captured && !own {
+            let framed = &mut self.framed[tree.scopes[binding.scope as usize].function as usize];
+            // `arguments` of sloppy code has the parameters themselves for its elements.
+            let shared = binding.declared == Declared::Parameter && {
+                let scope = &tree.scopes[binding.scope as usize];
+                let function = &tree.functions[scope.function as usize];
+                let is_arguments =
+                    |i: &u32| tree.bindings[*i as usize].declared == Declared::Arguments;
+                work.charge(1);
+                function.simple && !function.strict && scope.bindings.iter().any(is_arguments)
+            };
+            if !binding.captured && !own && !shared && *framed < IN_FRAME {
+                *framed += 1;
                 plan.homes.push(None);
                 continue;
             }
-            let size = &mut plan.sizes[binding.scope as usize];
-            if *size == ENVIRONMENT {
-                return Err((
-                    binding.ready,
-                    "a scope with more bindings used by inner functions than one environment holds: split it",
-                ));
+            let home = take(&mut plan.sizes, binding.scope).ok_or((
+                binding.ready,
+                "a scope with more than 65,535 bindings that inner functions use",
+            ))?;
+            plan.homes.push(Some(home));
+        }
+        while let Some(class) = tree.classes.get(self.classed) {
+            if work.is_done() {
+                return Ok(None);
             }
-            plan.homes.push(Some(*size));
-            *size += 1;
+            work.charge(1 + class.elements.len() as u64);
+            let number = self.classed as u32;
+            self.classed += 1;
+            for (i, element) in class.elements.iter().enumerate() {
+                // What a class computes once and its initializers read each time.
+                let mut wants = Vec::new();
+                let method = !matches!(element.kind, ElementKind::Field | ElementKind::StaticBlock);
+                match tree.node(element.key) {
+                    Node::PrivateName { name, .. } => {
+                        wants.push(Own::Private(number, name));
+                        if method && !element.is_static {
+                            wants.push(Own::Method(number, i as u32));
+                        }
+                    }
+                    Node::Computed(_) if element.kind == ElementKind::Field => {
+                        wants.push(Own::Key(number, i as u32));
+                    }
+                    _ => {}
+                }
+                for own in wants {
+                    if plan.owns.contains_key(&own) {
+                        continue;
+                    }
+                    let home = take(&mut plan.sizes, class.scope)
+                        .ok_or((class.from, "a class with more than 65,535 private names"))?;
+                    plan.owns.insert(own, home);
+                }
+            }
+            if let (Node::Function(function), Some(_)) =
+                (tree.node(class.constructor), class.fields)
+            {
+                plan.fielded.insert(function);
+            }
         }
         Ok(Some(std::mem::take(plan)))
     }
+}
+
+/// The next cell of a scope's environment.
+fn take(sizes: &mut [u16], scope: u32) -> Option<u16> {
+    let size = &mut sizes[scope as usize];
+    let home = *size;
+    *size = home.checked_add(1)?;
+    Some(home)
 }
 
 /// Whether evaluating a node writes a binding, from `known` of the nodes before it.

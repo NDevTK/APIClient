@@ -1,0 +1,904 @@
+//! ECMAScript §22.1 String Objects.
+//!
+//! Residual: a method of one step reads its text whole. The diff that gives the searching ones a reader of pieces makes machines
+//! of them; until then a search through a million units takes one step.
+
+use crate::builtins::symbol::this_primitive;
+use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, now, steps};
+use crate::convert::{To, Unary};
+use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
+use crate::machine::{Next, Step};
+use crate::need;
+use crate::number;
+use crate::object::{Class, ObjectValue};
+use crate::operate;
+use crate::property::Key;
+use crate::realm::Intrinsic::{
+    Global, TextConstructor as OF, TextIterate, TextIteratorPrototype, TextPrototype as PROTOTYPE,
+};
+use crate::store::{HIDDEN, Name};
+use crate::text;
+use renderer_heap::Value;
+
+const THIS_TEXT: To = To::ThisText;
+
+const fn method(name: &'static str, length: u8, takes: &'static [To], run: super::Now) -> Native {
+    now(PROTOTYPE, name, length, run)
+        .takes(THIS_TEXT, takes)
+        .reads_units()
+}
+
+pub const NATIVES: &[Native] = &[
+    steps(Global, "String", 1, 2, construct).constructor(OF, PROTOTYPE),
+    // §22.1.2.1 String.fromCharCode ( ...codeUnits ).
+    now(OF, "fromCharCode", 1, |call| {
+        let unit = |v: &Value| operate::int32(v.as_number().expect("converted")) as u16;
+        let units: Vec<u16> = call.arguments.iter().map(unit).collect();
+        Ok(text::of_units(call.mem, &units))
+    })
+    .rest(To::Number),
+    // §22.1.2.2 String.fromCodePoint ( ...codePoints ).
+    now(OF, "fromCodePoint", 1, |call| {
+        let mut units = Vec::new();
+        for v in call.arguments {
+            let v = v.as_number().expect("converted");
+            if v.trunc() != v || !(0.0..=1114111.0).contains(&v) {
+                let text = format!("Invalid code point {}", number::text(v));
+                return Err(call.range_error(&text));
+            }
+            push_character(&mut units, v as u32);
+        }
+        Ok(text::of_units(call.mem, &units))
+    })
+    .rest(To::Number),
+    steps(OF, "raw", 1, 5, raw),
+    method("at", 1, &[To::Integer], |call| {
+        let (length, at) = (call.length(), call.number(0));
+        let at = if at < 0.0 { length + at } else { at };
+        if at < 0.0 || at >= length {
+            return Ok(Value::UNDEFINED);
+        }
+        Ok(call.cut(at, at + 1.0))
+    }),
+    method("charAt", 1, &[To::Integer], |call| {
+        let at = call.number(0);
+        if at < 0.0 || at >= call.length() {
+            return Ok(Value::name(Name::EMPTY.0));
+        }
+        Ok(call.cut(at, at + 1.0))
+    }),
+    method("charCodeAt", 1, &[To::Integer], |call| {
+        let at = call.number(0);
+        if at < 0.0 || at >= call.length() {
+            return Ok(Value::double(f64::NAN));
+        }
+        let mut unit = [0];
+        text::read(
+            call.interpreter.store,
+            call.mem,
+            call.this,
+            at as u32,
+            &mut unit,
+        );
+        Ok(Value::int(i32::from(unit[0])))
+    }),
+    method("codePointAt", 1, &[To::Integer], |call| {
+        let at = call.number(0);
+        if at < 0.0 || at >= call.length() {
+            return Ok(Value::UNDEFINED);
+        }
+        let of = text::character(call.interpreter.store, call.mem, call.this, at as u32);
+        Ok(Value::int(of.0 as i32))
+    }),
+    now(PROTOTYPE, "concat", 1, |call| {
+        let mut v = call.this;
+        for next in call.arguments {
+            v = text::join(call.interpreter.store, call.mem, v, *next);
+        }
+        Ok(v)
+    })
+    .takes(THIS_TEXT, &[])
+    .rest(To::Text),
+    steps(PROTOTYPE, "endsWith", 1, 1, |s| search(s, "endsWith")),
+    steps(PROTOTYPE, "includes", 1, 1, |s| search(s, "includes")),
+    method("indexOf", 1, &[To::Text, To::Integer], |call| {
+        let (this, what) = (call.units(call.this), call.units(call.argument(0)));
+        let from = call.number(1).clamp(0.0, this.len() as f64) as usize;
+        Ok(index(find(&this, &what, from)))
+    }),
+    method("isWellFormed", 0, &[], |call| {
+        let units = call.units(call.this);
+        let whole = char::decode_utf16(units).all(|c| c.is_ok());
+        Ok(Value::boolean(whole))
+    }),
+    method("lastIndexOf", 1, &[To::Text, To::MaybeNumber], |call| {
+        let (this, what) = (call.units(call.this), call.units(call.argument(0)));
+        let from = match call.argument(1).as_number() {
+            Some(v) if !v.is_nan() => v.trunc().clamp(0.0, this.len() as f64) as usize,
+            _ => this.len(),
+        };
+        let Some(last) = this.len().checked_sub(what.len()) else {
+            return Ok(Value::int(-1));
+        };
+        let found = (0..=last.min(from))
+            .rev()
+            .find(|at| this[*at..].starts_with(&what));
+        Ok(index(found))
+    }),
+    method("localeCompare", 1, &[To::Text], |call| {
+        let (a, b) = (call.units(call.this), call.units(call.argument(0)));
+        let order = collate(&a, &b).ok_or(Stop::Gap(
+            "localeCompare of texts beyond ASCII: the root collation's table",
+        ))?;
+        Ok(Value::int(order as i32))
+    }),
+    steps(PROTOTYPE, "match", 1, 2, |s| {
+        by_symbol(s, Name::MATCH, "match")
+    }),
+    steps(PROTOTYPE, "matchAll", 1, 2, |s| {
+        by_symbol(s, Name::MATCH_ALL, "matchAll")
+    }),
+    method("normalize", 0, &[To::MaybeText], |call| {
+        let units = call.units(call.this);
+        let form = match call.argument(0) {
+            Value::UNDEFINED => "NFC".to_owned(),
+            form => String::from_utf16_lossy(&call.units(form)),
+        };
+        if !["NFC", "NFD", "NFKC", "NFKD"].contains(&form.as_str()) {
+            return Err(
+                call.range_error("The normalization form should be one of NFC, NFD, NFKC, NFKD.")
+            );
+        }
+        // Nothing below U+0300 is composed of others, and nothing below U+0080 is taken apart.
+        let end = if form == "NFC" { 0x300 } else { 0x80 };
+        if units.iter().any(|unit| *unit >= end) {
+            return Err(Stop::Gap(
+                "String.prototype.normalize beyond ASCII: the decompositions' table",
+            ));
+        }
+        Ok(call.this)
+    }),
+    method("padEnd", 1, &[To::Length, To::MaybeText], |call| {
+        pad(call, false)
+    }),
+    method("padStart", 1, &[To::Length, To::MaybeText], |call| {
+        pad(call, true)
+    }),
+    method("repeat", 1, &[To::Integer], |call| {
+        let count = call.number(0);
+        if count < 0.0 || count == f64::INFINITY {
+            let text = format!("Invalid count value: {}", number::text(count));
+            return Err(call.range_error(&text));
+        }
+        if call.length() * count > LONGEST {
+            return Err(call.range_error("Invalid string length"));
+        }
+        Ok(repeated(call, call.this, count as u32))
+    }),
+    steps(PROTOTYPE, "replace", 2, 4, |s| replace(s, false)),
+    steps(PROTOTYPE, "replaceAll", 2, 4, |s| replace(s, true)),
+    steps(PROTOTYPE, "search", 1, 2, |s| {
+        by_symbol(s, Name::SEARCH_SYMBOL, "search")
+    }),
+    method("slice", 2, &[To::Integer, To::MaybeInteger], |call| {
+        let length = call.length();
+        let relative = |v: f64| {
+            if v < 0.0 {
+                (length + v).max(0.0)
+            } else {
+                v.min(length)
+            }
+        };
+        let from = relative(call.number(0));
+        let to = call.argument(1).as_number().map_or(length, relative);
+        Ok(call.cut(from, to.max(from)))
+    }),
+    steps(PROTOTYPE, "split", 2, 2, split),
+    steps(PROTOTYPE, "startsWith", 1, 1, |s| search(s, "startsWith")),
+    // §B.2.2.1 String.prototype.substr ( start, length ).
+    method("substr", 2, &[To::Integer, To::MaybeInteger], |call| {
+        let (length, from) = (call.length(), call.number(0));
+        let from = if from < 0.0 {
+            (length + from).max(0.0)
+        } else {
+            from.min(length)
+        };
+        let count = call.argument(1).as_number().unwrap_or(length);
+        Ok(call.cut(from, (from + count.max(0.0)).min(length)))
+    }),
+    method("substring", 2, &[To::Integer, To::MaybeInteger], |call| {
+        let length = call.length();
+        let from = call.number(0).clamp(0.0, length);
+        let to = call
+            .argument(1)
+            .as_number()
+            .map_or(length, |v| v.clamp(0.0, length));
+        Ok(call.cut(from.min(to), from.max(to)))
+    }),
+    method("toLocaleLowerCase", 0, &[], |call| Ok(cased(call, false))),
+    method("toLocaleUpperCase", 0, &[], |call| Ok(cased(call, true))),
+    method("toLowerCase", 0, &[], |call| Ok(cased(call, false))),
+    now(PROTOTYPE, "toString", 0, |call| {
+        this_text(call, "String.prototype.toString")
+    }),
+    method("toUpperCase", 0, &[], |call| Ok(cased(call, true))),
+    method("toWellFormed", 0, &[], |call| {
+        let units = call.units(call.this);
+        let decoded = char::decode_utf16(units).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER));
+        let units: Vec<u16> = decoded.collect::<String>().encode_utf16().collect();
+        Ok(text::of_units(call.mem, &units))
+    }),
+    method("trim", 0, &[], |call| Ok(trimmed(call, true, true))),
+    method("trimEnd", 0, &[], |call| Ok(trimmed(call, false, true))),
+    method("trimStart", 0, &[], |call| Ok(trimmed(call, true, false))),
+    now(PROTOTYPE, "valueOf", 0, |call| {
+        this_text(call, "String.prototype.valueOf")
+    }),
+    method("@@iterator", 0, &[], |call| {
+        let above = call.interpreter.intrinsic(call.mem, TextIteratorPrototype);
+        Ok(call.make(Class::TextIterator, above, &[call.this, Value::int(0)]))
+    })
+    .is(TextIterate),
+    // §B.2.2.2 to §B.2.2.14, by §B.2.2.2.1 CreateHTML ( string, tag, attribute, value ).
+    method("anchor", 1, &[To::Text], |call| html(call, "a", "name")),
+    method("big", 0, &[], |call| html(call, "big", "")),
+    method("blink", 0, &[], |call| html(call, "blink", "")),
+    method("bold", 0, &[], |call| html(call, "b", "")),
+    method("fixed", 0, &[], |call| html(call, "tt", "")),
+    method("fontcolor", 1, &[To::Text], |call| {
+        html(call, "font", "color")
+    }),
+    method("fontsize", 1, &[To::Text], |call| {
+        html(call, "font", "size")
+    }),
+    method("italics", 0, &[], |call| html(call, "i", "")),
+    method("link", 1, &[To::Text], |call| html(call, "a", "href")),
+    method("small", 0, &[], |call| html(call, "small", "")),
+    method("strike", 0, &[], |call| html(call, "strike", "")),
+    method("sub", 0, &[], |call| html(call, "sub", "")),
+    method("sup", 0, &[], |call| html(call, "sup", "")),
+];
+
+pub const CONSTANTS: &[ConstantOf] = &[
+    (
+        PROTOTYPE,
+        "trimLeft",
+        Constant::Same(PROTOTYPE, "trimStart"),
+        HIDDEN,
+    ),
+    (
+        PROTOTYPE,
+        "trimRight",
+        Constant::Same(PROTOTYPE, "trimEnd"),
+        HIDDEN,
+    ),
+];
+
+/// The length past which Chromium throws "Invalid string length": V8's String::kMaxLength on a machine of 64 bits.
+pub const LONGEST: f64 = 536870888.0;
+
+impl Call<'_, '_> {
+    /// The length of `this`, which was converted to a text.
+    fn length(&self) -> f64 {
+        f64::from(text::len(self.interpreter.store, self.mem, self.this))
+    }
+
+    fn units(&self, v: Value) -> Vec<u16> {
+        text::units(self.interpreter.store, self.mem, v)
+    }
+
+    /// The units of `this` from one place to another.
+    fn cut(&mut self, from: f64, to: f64) -> Value {
+        let (from, count) = (from as u32, (to - from) as u32);
+        text::cut(self.interpreter.store, self.mem, self.this, from, count)
+    }
+}
+
+pub fn push_character(units: &mut Vec<u16>, c: u32) {
+    match c.checked_sub(0x1_0000) {
+        None => units.push(c as u16),
+        Some(c) => units.extend([0xD800 + (c >> 10) as u16, 0xDC00 + (c & 0x3FF) as u16]),
+    }
+}
+
+fn index(found: Option<usize>) -> Value {
+    found.map_or(Value::int(-1), |at| Value::number(at as f64))
+}
+
+/// ECMAScript §6.1.4.1 StringIndexOf ( string, searchValue, fromIndex ).
+pub fn find(units: &[u16], what: &[u16], from: usize) -> Option<usize> {
+    let Some(&first) = what.first() else {
+        return (from <= units.len()).then_some(from);
+    };
+    let last = units.len().checked_sub(what.len())?;
+    let mut at = from;
+    while at <= last {
+        at += units[at..=last].iter().position(|unit| *unit == first)?;
+        if units[at..].starts_with(what) {
+            return Some(at);
+        }
+        at += 1;
+    }
+    None
+}
+
+fn this_text(call: &mut Call<'_, '_>, method: &str) -> Result<Value, Stop> {
+    let v = this_primitive(call)?;
+    if text::is_text(v) {
+        return Ok(v);
+    }
+    Err(call.type_error(&format!("{method} requires that 'this' be a String")))
+}
+
+/// §22.1.1.1 String ( value ).
+fn construct(s: &mut Step<'_, '_>) -> Next {
+    match s.stage() {
+        0 => {
+            if s.count() == 0 {
+                return s.give(A, Value::name(Name::EMPTY.0), 1);
+            }
+            let called = s.at(NEW_TARGET) == Value::UNDEFINED;
+            if called && let operate::Kind::Symbol(_) = operate::kind(s.at(A)) {
+                let v = s.show(s.at(A));
+                return Next::Return(text::of_str(s.mem, &v));
+            }
+            if called && crate::unknown::as_unknown(s.at(A)).is_some() {
+                return match s.interpreter.unary(s.mem, Unary::Text, s.frame[A]) {
+                    Ok(v) => Next::Return(v),
+                    Err(fault) => s.fault(fault),
+                };
+            }
+            s.convert(Unary::Text, A, 1)
+        }
+        1 if s.at(NEW_TARGET) == Value::UNDEFINED => Next::Return(s.at(A)),
+        1 => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, OWN, 2),
+        _ => {
+            debug_assert!(s.at(CALLEE).as_object().is_some(), "a constructor runs");
+            let above = s.at(OWN).as_object();
+            let above = above.unwrap_or(s.mem.get(s.interpreter.realm).text_prototype);
+            let own = [s.at(A)];
+            Next::Return(Value::object(s.interpreter.object_of(
+                s.mem,
+                Class::Text,
+                above,
+                &own,
+            )))
+        }
+    }
+}
+
+/// §22.1.2.4 String.raw ( template, ...substitutions ).
+fn raw(s: &mut Step<'_, '_>) -> Next {
+    const LITERALS: usize = OWN;
+    const LENGTH: usize = OWN + 1;
+    const AT: usize = OWN + 2;
+    const NOW: usize = OWN + 3;
+    const TEXT: usize = OWN + 4;
+    let join = |s: &mut Step<'_, '_>| {
+        let (text, v) = (s.at(TEXT), s.at(NOW));
+        let text = text::join(s.interpreter.store, s.mem, text, v);
+        s.set(TEXT, text);
+    };
+    match s.stage() {
+        0 => {
+            let r = need!(s.to_object(s.frame[A], "String.raw"));
+            s.set(AT, Value::int(0));
+            s.set(TEXT, Value::name(Name::EMPTY.0));
+            s.get_name(Value::object(r), Name::RAW, LITERALS, 1)
+        }
+        1 => {
+            let r = need!(s.to_object(s.frame[LITERALS], "String.raw"));
+            s.set(LITERALS, Value::object(r));
+            s.get_name(Value::object(r), Name::LENGTH, LENGTH, 2)
+        }
+        2 => s.convert(Unary::Length, LENGTH, 3),
+        3 => {
+            let at = s.number(AT);
+            if at >= s.number(LENGTH) {
+                return Next::Return(s.at(TEXT));
+            }
+            let key = s.key_at(at);
+            s.get(s.at(LITERALS), key, NOW, 4)
+        }
+        4 => s.convert(Unary::Text, NOW, 5),
+        5 => {
+            join(s);
+            let at = s.number(AT) as usize + 1;
+            s.set_number(AT, at as f64);
+            if at as f64 >= s.number(LENGTH) || at >= s.count() {
+                return s.to(3);
+            }
+            let v = s.argument(at);
+            s.set(NOW, v);
+            s.convert(Unary::Text, NOW, 6)
+        }
+        _ => {
+            join(s);
+            s.to(3)
+        }
+    }
+}
+
+/// §22.1.3.7 String.prototype.endsWith ( searchString [ , endPosition ] ), §22.1.3.8 includes and §22.1.3.24 startsWith.
+fn search(s: &mut Step<'_, '_>, name: &'static str) -> Next {
+    match s.stage() {
+        0 => {
+            if s.at(THIS) == Value::UNDEFINED || s.at(THIS) == Value::NULL {
+                return s.type_error(&format!(
+                    "String.prototype.{name} called on null or undefined"
+                ));
+            }
+            s.convert(Unary::Text, THIS, 1)
+        }
+        // §22.2.7.6 IsRegExp ( argument ).
+        1 if s.at(A).as_object().is_some() => s.get_name(s.at(A), Name::MATCH, OWN, 2),
+        1 => s.convert(Unary::Text, A, 3),
+        2 => {
+            let v = s.at(OWN);
+            let class = s.mem.get(s.object(A)).class();
+            let is = if v == Value::UNDEFINED {
+                class == Class::Regexp
+            } else {
+                operate::truthy(s.interpreter.store, s.mem, v)
+            };
+            if is {
+                return s.type_error(&format!(
+                    "First argument to String.prototype.{name} must not be a regular expression"
+                ));
+            }
+            s.convert(Unary::Text, A, 3)
+        }
+        3 if s.at(B) == Value::UNDEFINED => s.to(4),
+        3 => s.convert(Unary::Integer, B, 4),
+        _ => {
+            let store = s.interpreter.store;
+            let (this, what) = (
+                text::units(store, s.mem, s.at(THIS)),
+                text::units(store, s.mem, s.at(A)),
+            );
+            let length = this.len() as f64;
+            let at = s.at(B).as_number().map(|v| v.clamp(0.0, length) as usize);
+            s.work.charge(1 + (this.len() / 16) as u64);
+            let yes = match name {
+                "startsWith" => this[at.unwrap_or(0)..].starts_with(&what),
+                "endsWith" => this[..at.unwrap_or(this.len())].ends_with(&what),
+                _ => find(&this, &what, at.unwrap_or(0)).is_some(),
+            };
+            s.return_boolean(yes)
+        }
+    }
+}
+
+/// §22.1.3.13 String.prototype.match ( regexp ), §22.1.3.14 matchAll and §22.1.3.21 search: the method of the argument's
+/// symbol, or that of a new RegExp.
+fn by_symbol(s: &mut Step<'_, '_>, symbol: Name, name: &'static str) -> Next {
+    match s.stage() {
+        0 => {
+            if s.at(THIS) == Value::UNDEFINED || s.at(THIS) == Value::NULL {
+                return s.type_error(&format!(
+                    "String.prototype.{name} called on null or undefined"
+                ));
+            }
+            if s.at(A).as_object().is_none() {
+                return s.to(4);
+            }
+            if symbol == Name::MATCH_ALL && s.mem.get(s.object(A)).is(Class::Regexp) {
+                return s.get_name(s.at(A), Name::FLAGS, OWN, 1);
+            }
+            s.to(3)
+        }
+        1 => {
+            if s.at(OWN) == Value::UNDEFINED || s.at(OWN) == Value::NULL {
+                return s.type_error(
+                    "String.prototype.matchAll called with a non-global RegExp argument",
+                );
+            }
+            s.convert(Unary::Text, OWN, 2)
+        }
+        2 => {
+            let flags = text::units(s.interpreter.store, s.mem, s.at(OWN));
+            if !flags.contains(&u16::from(b'g')) {
+                return s.type_error(
+                    "String.prototype.matchAll called with a non-global RegExp argument",
+                );
+            }
+            s.to(3)
+        }
+        3 => s.get(s.at(A), Key::Name(symbol), OWN, 5),
+        5 => match need!(s.method(OWN)) {
+            Some(method) => {
+                let this = s.at(THIS);
+                let given = crate::call::Args::of_slice(s.mem, &[this]);
+                super::tail(method, s.at(A), given)
+            }
+            None => s.to(4),
+        },
+        4 => s.convert(Unary::Text, THIS, 6),
+        6 => {
+            let regexp = s
+                .interpreter
+                .intrinsic(s.mem, crate::realm::Intrinsic::RegexpConstructor);
+            let flags = text::of_str(s.mem, "g");
+            let given = [s.at(A), flags];
+            let count = if symbol == Name::MATCH_ALL { 2 } else { 1 };
+            s.construct(Value::object(regexp), &given[..count], OWN, 7)
+        }
+        7 => s.get(s.at(OWN), Key::Name(symbol), OWN + 1, 8),
+        _ => {
+            let method = need!(s.callable(s.frame[OWN + 1]));
+            let this = s.at(THIS);
+            let given = crate::call::Args::of_slice(s.mem, &[this]);
+            super::tail(method, s.at(OWN), given)
+        }
+    }
+}
+
+/// §22.1.3.23 String.prototype.split ( separator, limit ).
+fn split(s: &mut Step<'_, '_>) -> Next {
+    let (separator, limit) = (s.at(A), s.at(B));
+    match s.stage() {
+        0 => {
+            if s.at(THIS) == Value::UNDEFINED || s.at(THIS) == Value::NULL {
+                return s.type_error("String.prototype.split called on null or undefined");
+            }
+            if separator.as_object().is_none() {
+                return s.to(2);
+            }
+            s.get(separator, Key::Name(Name::SPLIT_SYMBOL), OWN, 1)
+        }
+        1 => match need!(s.method(OWN)) {
+            Some(method) => {
+                let given = crate::call::Args::of_slice(s.mem, &[s.frame[THIS], limit]);
+                super::tail(method, separator, given)
+            }
+            None => s.to(2),
+        },
+        2 => s.convert(Unary::Text, THIS, 3),
+        3 if limit == Value::UNDEFINED => s.give(OWN, Value::double(4294967295.0), 4),
+        3 => {
+            s.set(OWN, limit);
+            s.convert(Unary::Number, OWN, 4)
+        }
+        4 => {
+            let limit = operate::int32(s.number(OWN)) as u32;
+            s.set_number(OWN, f64::from(limit));
+            s.set(OWN + 1, Value::boolean(separator == Value::UNDEFINED));
+            s.convert(Unary::Text, A, 5)
+        }
+        _ => {
+            let limit = s.number(OWN) as usize;
+            let store = s.interpreter.store;
+            let this = s.at(THIS);
+            let mut list = renderer_heap::List::default();
+            if limit == 0 {
+                return Next::Return(s.array(list));
+            }
+            if s.at(OWN + 1) == Value::TRUE {
+                list = list.push(s.mem, this);
+                return Next::Return(s.array(list));
+            }
+            let (units, what) = (
+                text::units(store, s.mem, this),
+                text::units(store, s.mem, separator),
+            );
+            s.work.charge(1 + (units.len() / 8) as u64);
+            // Residual: the pieces are made in one step. The diff that keeps the place in a cell lets this rest.
+            let mut at = 0;
+            let mut ends = Vec::new();
+            if what.is_empty() {
+                ends.extend((0..units.len()).map(|i| (i, i + 1)));
+            } else {
+                while let Some(found) = find(&units, &what, at) {
+                    ends.push((at, found));
+                    at = found + what.len();
+                }
+                ends.push((at, units.len()));
+            }
+            for (from, to) in ends.into_iter().take(limit) {
+                let piece = text::cut(store, s.mem, this, from as u32, (to - from) as u32);
+                list = list.push(s.mem, piece);
+            }
+            Next::Return(s.array(list))
+        }
+    }
+}
+
+/// §22.1.3.19 String.prototype.replace ( searchValue, replaceValue ) and §22.1.3.20 replaceAll.
+fn replace(s: &mut Step<'_, '_>, all: bool) -> Next {
+    const AT: usize = OWN + 1;
+    const DONE: usize = OWN + 2;
+    const NOW: usize = OWN + 3;
+    let (what, with) = (s.at(A), s.at(B));
+    match s.stage() {
+        0 => {
+            if s.at(THIS) == Value::UNDEFINED || s.at(THIS) == Value::NULL {
+                return s.type_error("String.prototype.replace called on null or undefined");
+            }
+            if what.as_object().is_none() {
+                return s.to(4);
+            }
+            if all && s.mem.get(s.object(A)).is(Class::Regexp) {
+                return s.get_name(what, Name::FLAGS, OWN, 1);
+            }
+            s.to(3)
+        }
+        1 => {
+            if s.at(OWN) == Value::UNDEFINED || s.at(OWN) == Value::NULL {
+                return s.type_error("replaceAll must be called with a global RegExp");
+            }
+            s.convert(Unary::Text, OWN, 2)
+        }
+        2 => {
+            let flags = text::units(s.interpreter.store, s.mem, s.at(OWN));
+            if !flags.contains(&u16::from(b'g')) {
+                return s.type_error("replaceAll must be called with a global RegExp");
+            }
+            s.to(3)
+        }
+        3 => s.get(what, Key::Name(Name::REPLACE), OWN, 11),
+        11 => match need!(s.method(OWN)) {
+            Some(method) => {
+                let given = crate::call::Args::of_slice(s.mem, &[s.frame[THIS], with]);
+                super::tail(method, what, given)
+            }
+            None => s.to(4),
+        },
+        4 => s.convert(Unary::Text, THIS, 5),
+        5 => s.convert(Unary::Text, A, 6),
+        6 if operate::is_callable(s.mem, with) => s.to(7),
+        6 => s.convert(Unary::Text, B, 7),
+        7 => {
+            s.set(OWN, Value::name(Name::EMPTY.0));
+            s.set(AT, Value::int(0));
+            s.set(DONE, Value::int(0));
+            s.to(8)
+        }
+        // The next place, and the text up to it.
+        8 => {
+            let store = s.interpreter.store;
+            let (this, sought) = (
+                text::units(store, s.mem, s.at(THIS)),
+                text::units(store, s.mem, what),
+            );
+            let found = find(&this, &sought, s.number(AT) as usize);
+            s.work.charge(1 + (this.len() / 16) as u64);
+            let done = s.number(DONE) as usize;
+            let Some(found) = found.filter(|_| all || s.at(AT) == Value::int(0) && done == 0)
+            else {
+                return s.to(10);
+            };
+            let before = text::cut(
+                store,
+                s.mem,
+                s.frame[THIS],
+                done as u32,
+                (found - done) as u32,
+            );
+            let text = text::join(store, s.mem, s.frame[OWN], before);
+            s.set(OWN, text);
+            s.set_number(DONE, (found + sought.len()) as f64);
+            s.set_number(AT, (found + sought.len().max(1)) as f64);
+            let place = Value::number(found as f64);
+            if operate::is_callable(s.mem, with) {
+                return s.call(with, Value::UNDEFINED, &[what, place, s.at(THIS)], NOW, 9);
+            }
+            let units = text::units(store, s.mem, with);
+            let v = substitution(&units, &sought, &this, found, &[]);
+            let v = text::of_units(s.mem, &v);
+            s.give(NOW, v, 12)
+        }
+        9 => s.convert(Unary::Text, NOW, 12),
+        12 => {
+            let (text, v) = (s.at(OWN), s.at(NOW));
+            let text = text::join(s.interpreter.store, s.mem, text, v);
+            s.set(OWN, text);
+            s.to(if all { 8 } else { 10 })
+        }
+        _ => {
+            let store = s.interpreter.store;
+            let (this, done) = (s.at(THIS), s.number(DONE) as u32);
+            let rest = text::len(store, s.mem, this) - done;
+            let rest = text::cut(store, s.mem, this, done, rest);
+            let text = s.at(OWN);
+            Next::Return(text::join(store, s.mem, text, rest))
+        }
+    }
+}
+
+/// ECMAScript §22.1.3.19.1 GetSubstitution ( matched, str, position, captures, namedCaptures, replacementTemplate ) without
+/// named captures: those are the pattern's to look up.
+pub fn substitution(
+    with: &[u16],
+    matched: &[u16],
+    this: &[u16],
+    at: usize,
+    captures: &[Option<Vec<u16>>],
+) -> Vec<u16> {
+    const DOLLAR: u16 = b'$' as u16;
+    let digit = |i: usize| {
+        let unit = with.get(i)?;
+        unit.checked_sub(u16::from(b'0'))
+            .filter(|d| *d < 10)
+            .map(usize::from)
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < with.len() {
+        if with[i] != DOLLAR || i + 1 == with.len() {
+            out.push(with[i]);
+            i += 1;
+            continue;
+        }
+        match u8::try_from(with[i + 1]).unwrap_or(0) {
+            b'$' => out.push(DOLLAR),
+            b'&' => out.extend_from_slice(matched),
+            b'`' => out.extend_from_slice(&this[..at]),
+            b'\'' => out.extend_from_slice(&this[(at + matched.len()).min(this.len())..]),
+            _ => {
+                let one = digit(i + 1);
+                let two = one.zip(digit(i + 2)).map(|(a, b)| a * 10 + b);
+                let two = two
+                    .filter(|n| (1..=captures.len()).contains(n))
+                    .map(|n| (n, 3));
+                let one = one
+                    .filter(|n| (1..=captures.len()).contains(n))
+                    .map(|n| (n, 2));
+                match two.or(one) {
+                    Some((n, count)) => {
+                        out.extend(captures[n - 1].iter().flatten());
+                        i += count;
+                    }
+                    None => {
+                        out.push(DOLLAR);
+                        i += 1;
+                    }
+                }
+                continue;
+            }
+        }
+        i += 2;
+    }
+    out
+}
+
+/// §22.1.3.17.1 StringPaddingBuiltinsImpl ( O, maxLength, fillString, placement ).
+fn pad(call: &mut Call<'_, '_>, before: bool) -> Result<Value, Stop> {
+    let (length, end) = (call.length(), call.number(0));
+    let with = match call.argument(1) {
+        Value::UNDEFINED => call.text(" "),
+        with => with,
+    };
+    let store = call.interpreter.store;
+    let each = f64::from(text::len(store, call.mem, with));
+    if end <= length || each == 0.0 {
+        return Ok(call.this);
+    }
+    if end > LONGEST {
+        return Err(call.range_error("Invalid string length"));
+    }
+    let missing = end - length;
+    let filled = repeated(call, with, (missing / each).ceil() as u32);
+    let filled = text::cut(store, call.mem, filled, 0, missing as u32);
+    let (left, right) = if before {
+        (filled, call.this)
+    } else {
+        (call.this, filled)
+    };
+    Ok(text::join(store, call.mem, left, right))
+}
+
+/// The text so many times in a row, joined of halves.
+fn repeated(call: &mut Call<'_, '_>, v: Value, count: u32) -> Value {
+    let store = call.interpreter.store;
+    let mut out = Value::name(Name::EMPTY.0);
+    for bit in (0..u32::BITS - count.leading_zeros()).rev() {
+        out = text::join(store, call.mem, out, out);
+        if count >> bit & 1 == 1 {
+            out = text::join(store, call.mem, out, v);
+        }
+    }
+    out
+}
+
+/// §22.1.3.28 String.prototype.toLowerCase ( ) and §22.1.3.30 toUpperCase, by the Unicode Default Case Conversion with
+/// SpecialCasing.txt, of which only the sigma at the end of a word looks around itself.
+fn cased(call: &mut Call<'_, '_>, upper: bool) -> Value {
+    let units = call.units(call.this);
+    if units.iter().all(|unit| *unit < 0x80) {
+        let map = |unit: &u16| {
+            let byte = *unit as u8;
+            u16::from(if upper {
+                byte.to_ascii_uppercase()
+            } else {
+                byte.to_ascii_lowercase()
+            })
+        };
+        let mapped: Vec<u16> = units.iter().map(map).collect();
+        return if mapped == units {
+            call.this
+        } else {
+            text::of_units(call.mem, &mapped)
+        };
+    }
+    let mut out = Vec::new();
+    // A lone surrogate is no character and stays.
+    let mut words = String::new();
+    let flush = |words: &mut String, out: &mut Vec<u16>| {
+        let mapped = if upper {
+            words.to_uppercase()
+        } else {
+            words.to_lowercase()
+        };
+        out.extend(mapped.encode_utf16());
+        words.clear();
+    };
+    for c in char::decode_utf16(units) {
+        match c {
+            Ok(c) => words.push(c),
+            Err(lone) => {
+                flush(&mut words, &mut out);
+                out.push(lone.unpaired_surrogate());
+            }
+        }
+    }
+    flush(&mut words, &mut out);
+    text::of_units(call.mem, &out)
+}
+
+/// §22.1.3.32.1 TrimString ( string, where ).
+fn trimmed(call: &mut Call<'_, '_>, start: bool, end: bool) -> Value {
+    let units = call.units(call.this);
+    let is_text = |unit: &u16| !number::is_space(*unit);
+    let from = if start {
+        units.iter().position(is_text).unwrap_or(units.len())
+    } else {
+        0
+    };
+    let to = if end {
+        units.iter().rposition(is_text).map_or(from, |i| i + 1)
+    } else {
+        units.len()
+    };
+    call.cut(from as f64, to.max(from) as f64)
+}
+
+fn html(call: &mut Call<'_, '_>, tag: &str, attribute: &str) -> Result<Value, Stop> {
+    let mut open = format!("<{tag}");
+    if !attribute.is_empty() {
+        let v = String::from_utf16_lossy(&call.units(call.argument(0))).replace('"', "&quot;");
+        open.push_str(&format!(" {attribute}=\"{v}\""));
+    }
+    open.push('>');
+    let (open, close) = (call.text(&open), call.text(&format!("</{tag}>")));
+    let store = call.interpreter.store;
+    let v = text::join(store, call.mem, open, call.this);
+    Ok(text::join(store, call.mem, v, close))
+}
+
+/// The order of two texts by the root collation of the Unicode Collation Algorithm, as ICU has it: the characters that are
+/// no letters in this order, then digits, then letters whatever their case, and a small one first where nothing else
+/// differs. None where a character is not of ASCII.
+fn collate(a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
+    const ORDER: &[u8] = b"\t\n\x0B\x0C\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789";
+    let weigh = |unit: &u16| -> Option<Option<(u8, bool)>> {
+        let byte = u8::try_from(*unit).ok().filter(u8::is_ascii)?;
+        if byte.is_ascii_alphabetic() {
+            let letter = byte.to_ascii_lowercase() - b'a' + ORDER.len() as u8;
+            return Some(Some((letter, byte.is_ascii_uppercase())));
+        }
+        // The other control characters weigh nothing.
+        Some(
+            ORDER
+                .iter()
+                .position(|c| *c == byte)
+                .map(|at| (at as u8, false)),
+        )
+    };
+    let weights = |units: &[u16]| -> Option<Vec<(u8, bool)>> {
+        let all: Option<Vec<_>> = units.iter().map(weigh).collect();
+        Some(all?.into_iter().flatten().collect())
+    };
+    let (a, b) = (weights(a)?, weights(b)?);
+    let first = a.iter().map(|w| w.0).cmp(b.iter().map(|w| w.0));
+    Some(first.then_with(|| a.iter().map(|w| w.1).cmp(b.iter().map(|w| w.1))))
+}

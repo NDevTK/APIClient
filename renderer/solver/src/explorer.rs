@@ -107,6 +107,8 @@ pub struct End {
     pub given: u32,
     /// How many of its scripts threw what nothing caught.
     pub thrown: u32,
+    /// What it needed that is not built, where it went on no further.
+    pub gap: Option<&'static str>,
 }
 
 /// What came of the other answers.
@@ -363,7 +365,16 @@ impl<'s> Explorer<'s> {
             match self.pages.run(&mut self.world, &mut work) {
                 Rest::Full | Rest::Script(Script::Full) => self.world.collect(),
                 Rest::Script(Script::Missing(code)) => {
-                    renderer_js::make(self.store, code, u32::MAX >> 1);
+                    if renderer_js::make(self.store, code, u32::MAX >> 1).is_err() {
+                        break false;
+                    }
+                }
+                Rest::Script(Script::Read { text, entry }) => {
+                    let quantum = u32::MAX >> 1;
+                    let world = &mut self.world;
+                    if renderer_js::read(self.store, world, text, entry, quantum).is_err() {
+                        break false;
+                    }
                 }
                 Rest::Script(Script::Source { source, example }) => {
                     self.read(&mut here, source, example);
@@ -407,6 +418,7 @@ impl<'s> Explorer<'s> {
         let mut here = Here { way, from, aim };
         self.enter(root);
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
+        let mut gap = None;
         let thrown = loop {
             match self.pages.run(&mut self.world, work) {
                 Rest::Full | Rest::Script(Script::Full) => self.world.collect(),
@@ -425,7 +437,22 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Missing(code)) => {
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
-                    renderer_js::make(self.store, code, u32::MAX >> 1);
+                    if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
+                        gap = Some(what);
+                        break Pages::thrown(&self.world);
+                    }
+                }
+                Rest::Script(Script::Read { text, entry }) => {
+                    let quantum = u32::MAX >> 1;
+                    let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
+                    if let Err(what) = read {
+                        gap = Some(what);
+                        break Pages::thrown(&self.world);
+                    }
+                }
+                Rest::Script(Script::Gap(what)) => {
+                    gap = Some(what);
+                    break Pages::thrown(&self.world);
                 }
                 Rest::Script(Script::Fork {
                     question, likely, ..
@@ -461,6 +488,7 @@ impl<'s> Explorer<'s> {
                 .collect(),
             given: here.way.given(),
             thrown,
+            gap,
         });
         if let Some(mut aim) = here.aim {
             if aim.attack.is_some() {

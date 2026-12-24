@@ -1,22 +1,22 @@
 //! What a page asks of a text from outside with the native functions of a text: each is a cut of it, a place in it, or a
 //! question about one of the two, so that every text answers it by what it holds.
 
-use crate::interpret::push;
-use crate::machine::{Machine, Next, Step};
+use crate::machine::{A, B, C, D, Machine, Next, Operands, Step, operands};
 use crate::measure::{self, Negative};
 use crate::object::ObjectValue;
 use crate::pattern;
+use crate::realm::Intrinsic;
 use crate::store::{Name, Store};
 use crate::text;
 use crate::unknown::{self, Made, Question, example, known};
 use renderer_content::code::Compare;
-use renderer_heap::{Mem, Value};
+use renderer_heap::{List, Mem, Value};
 
 /// What a native function of this name comes to where its text is an unknown whose example is a text. `None` where nothing
 /// here says it, and its result says no more than that it was made of these values.
 pub enum Read {
     Now(Value),
-    Run(Machine, [Value; 3]),
+    Run(Machine, Operands),
 }
 
 pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option<Read> {
@@ -35,7 +35,7 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
                 argument(1).unwrap_or(Value::int(0)),
                 argument(2).unwrap_or(whole),
             );
-            Some(Read::Run(Machine::Slice, [this, from, to]))
+            Some(Read::Run(Machine::Slice, operands([this, from, to])))
         }
         // ECMAScript §22.1.3.9 String.prototype.indexOf ( searchString, position ).
         Name::INDEX_OF if argument(2).is_none() => {
@@ -71,7 +71,7 @@ pub fn read(store: &Store, mem: &mut Mem, name: Name, given: &[Value]) -> Option
         // §22.1.3.24 String.prototype.split ( separator, limit ), at a text of one unit.
         Name::SPLIT if argument(2).is_none() => {
             let separator = sought(mem).filter(|v| text::len(store, mem, *v) == 1)?;
-            Some(Read::Run(Machine::Split, [this, separator, Value::HOLE]))
+            Some(Read::Run(Machine::Split, operands([this, separator])))
         }
         _ => None,
     }
@@ -103,7 +103,7 @@ fn is_cut(store: &Store, mem: &mut Mem, of: Value, places: [Value; 2], sought: V
 /// `slice` of an unknown's text: the path is asked on which side of the start each place is, then it is cut.
 pub(crate) fn slice(step: &mut Step<'_, '_>) -> Next {
     let store = step.interpreter.store;
-    let [of, from, to] = step.operands();
+    let [of, from, to] = [step.at(A), step.at(B), step.at(C)];
     let asks = [from, to]
         .into_iter()
         .find_map(|v| measure::before_cut(store, step.mem, of, v));
@@ -120,22 +120,22 @@ pub(crate) fn slice(step: &mut Step<'_, '_>) -> Next {
 }
 
 /// `split` of an unknown's text at one unit: whether another one stands in what is left is asked of the path before each
-/// piece. The operands are what is left, the unit, and its place there once that is known; the cell behind them is the array.
+/// piece. The operands are what is left, the unit, and its place there once that is known, and the array.
 ///
 /// A text may hold any number of pieces, so the paths have no end: the scheduler ranks them.
 pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
     let store = step.interpreter.store;
-    let [left, separator, mut place] = step.operands();
+    let [left, separator, mut place] = [step.at(A), step.at(B), step.at(C)];
     if place == Value::HOLE {
-        if *step.own() == Value::HOLE {
-            let array = step.interpreter.array(step.mem, step.path);
-            *step.own() = Value::object(array);
+        if step.at(D) == Value::HOLE {
+            let array = step.array(List::default());
+            step.set(D, array);
         }
         place = first(store, step.mem, left, separator);
-        step.set_operand(2, place);
+        step.set(C, place);
         step.work.charge(1);
     }
-    let array = step.own().as_object().expect("made before the first piece");
+    let array = step.object(D);
     if let Some(question) = measure::before_cut(store, step.mem, left, place) {
         return Next::Ask(question);
     }
@@ -143,7 +143,7 @@ pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
     if unknown::fixed(store, step.mem, there) == Some(true) {
         let places = [Value::int(0), place];
         let piece = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-        push(step.mem, array, piece);
+        step.interpreter.push(step.mem, array, piece);
         let at = example(step.mem, place)
             .and_then(Value::as_number)
             .expect("a place has its number");
@@ -154,11 +154,11 @@ pub(crate) fn split(step: &mut Step<'_, '_>) -> Next {
         }
         let places = [behind, Value::double(f64::INFINITY)];
         let left = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-        step.set_operand(0, left);
-        step.set_operand(2, Value::HOLE);
+        step.set(A, left);
+        step.set(C, Value::HOLE);
         return Next::More;
     }
-    push(step.mem, array, left);
+    step.interpreter.push(step.mem, array, left);
     Next::Return(Value::object(array))
 }
 
@@ -182,10 +182,9 @@ pub fn spells(store: &Store) -> u32 {
 /// not.
 pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
     let store = step.interpreter.store;
-    let [of, ..] = step.operands();
+    let of = step.at(A);
     let Some(text) = example(step.mem, of).filter(|v| text::is_text(*v)) else {
-        // Residual: a value that is no text is decoded once ToString is a machine; until then it comes back as it is.
-        return Next::Return(of);
+        return Next::Gap("decodeURIComponent of an unknown that is no text");
     };
     if known(step.mem, of).is_none() {
         let spells = Question::Match(spells(store), of, 0);
@@ -193,18 +192,24 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
             return Next::Ask(spells);
         }
         if unknown::fixed(store, step.mem, spells) == Some(false) {
-            return Next::Throw(Value::name(Name::EMPTY.0));
+            return malformed(step);
         }
     }
     let decoded = text::decode(store, step.mem, text, false);
     if known(step.mem, of).is_some() {
-        // Residual: §19.2.6.5 throws a URIError, which the realm does not have yet. A page that looks at what it caught sees an
-        // empty text until the realm has all errors.
-        return decoded.map_or(Next::Throw(Value::name(Name::EMPTY.0)), Next::Return);
+        return match decoded {
+            Some(v) => Next::Return(v),
+            None => malformed(step),
+        };
     }
     // The path was given that it spells one, where the text at hand does not.
     let decoded = decoded.unwrap_or(Value::HOLE);
     let v = unknown::derived(step.mem, &[of], decoded);
     unknown::made(store, step.mem, v, Made::Decoded(of));
     Next::Return(v)
+}
+
+/// ECMAScript §19.2.6.5 Decode ( string, preserveEscapeSet ), of a text that spells none.
+fn malformed(step: &mut Step<'_, '_>) -> Next {
+    step.error(Intrinsic::UriErrorPrototype, "URI malformed")
 }
