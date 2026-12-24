@@ -121,6 +121,8 @@ pub struct FetchRequest {
     pub asker: Asker,
     /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is requested.
     pub asks_redirects: bool,
+    /// Fetch §2.2.5's initiator is "prefetch": a link asks for what another page may use, and this one reads nothing of it.
+    pub is_prefetch: bool,
     /// Fetch §2.2.5's keepalive: the person's world's request goes on after its fetch group ended.
     pub keepalive: bool,
 }
@@ -820,6 +822,7 @@ impl Fetch {
         compose(&Composition {
             url: h.current.as_str(),
             destination: &self.r.destination,
+            is_prefetch: self.r.is_prefetch,
             navigation: self.navigation,
             page_headers: &h.pairs,
             body_length: h.body_length,
@@ -1793,6 +1796,7 @@ impl ZoneFetch {
                 mode_word(r.mode),
                 current.as_str(),
                 f.policy,
+                r.destination.is_empty() && !r.is_prefetch,
             )
         };
         let referer = match &r.client {
@@ -2190,6 +2194,7 @@ fn passive_send(f: &Fetch, cookies: Vec<String>, outcome: ObservedOutcome) -> Pa
         method: f.method.clone(),
         url: h.wire.to_string(),
         destination: f.r.destination.clone(),
+        is_prefetch: f.r.is_prefetch,
         redirected: h.index > 0,
         requester: f
             .r

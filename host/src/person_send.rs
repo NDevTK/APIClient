@@ -101,6 +101,7 @@ pub fn request(f: &Filled, s: &Speaker, cookies: bool) -> Result<FetchRequest, S
         asker: Asker::PersonSend,
         // A redirect's target is another request, which the person has not been shown.
         asks_redirects: true,
+        is_prefetch: false,
         keepalive: false,
     })
 }

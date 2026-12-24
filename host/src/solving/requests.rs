@@ -109,6 +109,7 @@ pub fn request(
         user_activation: false,
         asker: role.into(),
         asks_redirects: asked.redirect != Redirect::Follow,
+        is_prefetch: asked.is_prefetch,
         keepalive: false,
     })
 }
@@ -229,6 +230,7 @@ mod tests {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
+            is_prefetch: false,
             integrity: String::new(),
             headers: vec![("X-A".to_owned(), b"1".to_vec())],
             body: Some(b"{}".to_vec()),

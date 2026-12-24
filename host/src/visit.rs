@@ -88,6 +88,7 @@ pub fn request(to: To<'_>) -> FetchRequest {
         user_activation: to.is_person,
         asker: Role::Person.into(),
         asks_redirects: false,
+        is_prefetch: false,
         keepalive: false,
     }
 }

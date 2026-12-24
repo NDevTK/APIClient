@@ -326,6 +326,7 @@ mod tests {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
+            is_prefetch: false,
             integrity: Str::new("").unwrap(),
             headers,
             bytes,

@@ -143,6 +143,8 @@ choice! {
             cache: Cache,
             redirect: Redirect,
             destination: Destination,
+            /// Fetch §2.2.5 "initiator" is "prefetch".
+            is_prefetch: bool,
             integrity: Str<{ 8 * 1024 }>,
             headers: u32,
             /// None for a request without a body.
