@@ -1,0 +1,12 @@
+# The hash functions of FIPS 180-4: SHA-1, SHA-256, SHA-384 and SHA-512. The renderer takes it by path for the digests a page asks
+# for; the network stack takes the constants and the portable compressions, and adds those of each CPU. It has no dependency.
+[package]
+name = "sha"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[workspace]

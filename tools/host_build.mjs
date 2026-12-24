@@ -19,8 +19,8 @@ const exe = (name) => (process.platform === "win32" ? name + ".exe" : name);
 export const OUT = join(ROOT, "out");
 
 /* The directories a compile of the host's programs reads, and those one of the renderer process reads. */
-const HOST_SCOPE = ["host", "messages", "cookies", "url", "unicode", "tools/followed_chromium.json"];
-const RENDERER_SCOPE = ["renderer_process", "renderer", "messages", "cookies", "url", "unicode", "math", "raster", "fonts", "host/images",
+const HOST_SCOPE = ["host", "messages", "cookies", "url", "unicode", "sha", "tools/followed_chromium.json"];
+const RENDERER_SCOPE = ["renderer_process", "renderer", "messages", "cookies", "url", "unicode", "sha", "math", "raster", "fonts", "host/images",
                         "host/sandbox", "host/check", "testing/findings"];
 
 /* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at `scope` and

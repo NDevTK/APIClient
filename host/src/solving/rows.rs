@@ -20,7 +20,7 @@ use apiclient_view::surface::{
 };
 use apiclient_zone::egress_policy::method_is_safe;
 use apiclient_zone::{operation, sent_body};
-use sha2::{Digest, Sha256};
+use sha::Hash;
 use std::collections::BTreeSet;
 
 /// The page that is solved, by the zone's record of it.
@@ -32,12 +32,12 @@ pub struct Solved<'a> {
 
 /// An identity over fields of which none is mistaken for two: each stands behind its length.
 fn identity(kind: Kind, fields: &[&[u8]]) -> Identity {
-    let mut hash = Sha256::new();
+    let mut all = Vec::new();
     for field in fields {
-        hash.update((field.len() as u64).to_le_bytes());
-        hash.update(field);
+        all.extend((field.len() as u64).to_le_bytes());
+        all.extend_from_slice(field);
     }
-    let digest: [u8; 32] = hash.finalize().into();
+    let digest = Hash::Sha256.digest(&all);
     let digest = u128::from_be_bytes(digest[..16].try_into().expect("half of it"));
     Identity { kind, digest }
 }
