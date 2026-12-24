@@ -52,5 +52,7 @@ bool kept_paint_order_stands(const KeptPaint *k, uint64_t writes);
    again after a write. */
 bool kept_paint_stands(KeptPaint *k, lxb_dom_element_t *el);
 void kept_paint_index(KeptPaint *k);
+/* Whether an element written is in a box on a plane of its own: that box is laid again, with marks in it that stand. */
+bool kept_paint_written_on_plane(const KeptPaint *k);
 
 #endif
