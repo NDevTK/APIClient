@@ -326,6 +326,7 @@ typedef struct UrPaint {
     DocumentPaintFrame *frame;
     DocumentPaintFrame *patched;   /* in a dev build, the frame `frame` is painted to be compared with, NULL where there is none */
     bool                painted;
+    bool                whole;     /* the document is to be painted whole: marks a patched frame took do not stand */
     int                 sized;
 } UrPaint;
 
@@ -708,20 +709,28 @@ static bool ur_paints_anyway(JSContext *docctx)
    painted though nothing was written is whole, to be compared with the last. */
 static DocumentPaintFrame *ur_paint_begin(JSContext *docctx, UrPaint *u)
 {
-    DocumentPaintFrame *f = u->patched == NULL && visual_update_repaints(docctx) ? document_paint_begin_patch(docctx) : NULL;
+    DocumentPaintFrame *f = u->patched == NULL && !u->whole && visual_update_repaints(docctx) ? document_paint_begin_patch(docctx)
+                                                                                            : NULL;
 
     return f != NULL ? f : document_paint_begin(docctx, document_associated(docctx));
 }
 
-/* The frame `u` painted is what doc looks like: publishes it. False where doc is to be painted once more first, whole, which a
-   dev build does of the first, second, fourth and so on of a path's patched frames, to compare the two. */
+/* The frame `u` painted is what doc looks like: publishes it. False where doc is to be painted once more first, whole: where the
+   marks a patched frame took do not stand after the layout it asked for, and in a dev build after the first, second, fourth and so
+   on of a path's patched frames, to compare the two. */
 static bool ur_publish(JSContext *docctx, UrPaint *u)
 {
     DocumentPaintFrame *f = u->frame;
+    KeptPaint *kept = layout_job_kept_paint(u->job);
     double (*scroll)[2] = NULL;
     size_t n = 0;
 
     u->frame = NULL;
+    if (document_paint_is_patched(f) && !document_paint_patch_stands(f, kept)) {
+        document_paint_frame_free(docctx, f);
+        u->whole = true;
+        return false;
+    }
     if (document_paint_is_patched(f)) {
         METRIC_ADD(frames_patched, 1);
         if (ur_paints_anyway(docctx)) {
@@ -731,6 +740,7 @@ static bool ur_publish(JSContext *docctx, UrPaint *u)
         scroll = document_paint_scroll_ask(f, docctx, &n);
         CHECK(scroll != NULL, "a frame that takes marks from the last whole one does not draw the scroll positions it was made at");
     } else {
+        kept->bars = flow_running_bar_moves();
         DCHECK_INK_RAISED(docctx, f);
         DCHECK_SCROLLED(docctx, f);
         if (u->patched != NULL) {
