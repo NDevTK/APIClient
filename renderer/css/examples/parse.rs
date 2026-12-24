@@ -1,10 +1,11 @@
 //! The time that the syntax of some sheets takes: `cargo run --release -p renderer-css --example parse -- <file>...`.
 
 use renderer_base::Work;
-use renderer_css::parser::{Contents, Declared, Grammar, Parser, Span, Text};
+use renderer_css::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
 use renderer_css::unit::Unit;
+use std::task::Poll;
 use std::time::Instant;
 
 /// Counts what it is given, all of it valid.
@@ -17,14 +18,21 @@ struct Count {
 impl<U: Unit> Grammar<U> for Count {
     type Context = ();
 
-    fn declaration(&mut self, _: Text<'_, U>, (): (), _: Declared, _: bool) -> bool {
+    fn declaration(
+        &mut self,
+        _: Text<'_, U>,
+        (): (),
+        _: Declared,
+        _: bool,
+        _: &mut Work,
+    ) -> Poll<bool> {
         self.declarations += 1;
-        true
+        Poll::Ready(true)
     }
 
-    fn rule(&mut self, _: Text<'_, U>, (): (), _: Span) -> Option<((), Contents)> {
+    fn rule(&mut self, _: Text<'_, U>, (): (), _: Span, _: &mut Work) -> Poll<Begun<()>> {
         self.rules += 1;
-        Some(((), Contents::Mixed))
+        Poll::Ready(Some(((), Contents::Mixed)))
     }
 
     fn at_rule(
@@ -34,9 +42,10 @@ impl<U: Unit> Grammar<U> for Count {
         _: u32,
         _: Span,
         block: bool,
-    ) -> Option<((), Contents)> {
+        _: &mut Work,
+    ) -> Poll<Begun<()>> {
         self.rules += 1;
-        block.then_some(((), Contents::Mixed))
+        Poll::Ready(block.then_some(((), Contents::Mixed)))
     }
 
     fn end(&mut self, (): ()) {}

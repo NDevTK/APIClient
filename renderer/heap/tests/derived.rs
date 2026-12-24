@@ -43,7 +43,7 @@ fn a_side_pays_for_what_it_changes() {
     *map.entry(records[2500], || unreachable!()) = Counted(copies.clone());
     map.remove(records[2501]);
     map.keep(|r, _| r != records[2502]);
-    /* A record of three places: 64 places hold no more than 22. */
+    // A record of three places: 64 places hold no more than 22.
     assert!(
         copies.load(Relaxed) <= 2 * 22,
         "{} copies",
@@ -87,7 +87,7 @@ fn as_a_plain_map() {
         let r = records[next(&mut random) % records.len()];
         match next(&mut random) % 64 {
             0..=20 => {
-                /* The list that the anchor names keeps every other record alive. */
+                // The list that the anchor names keeps every other record alive.
                 let first = world.anchor::<Node>();
                 let (made, node) = world.mem.make::<Node>(next(&mut random) % 9);
                 node.next = first;

@@ -1,14 +1,16 @@
 //! The syntax, by the cases of css-parsing-tests (github.com/CourtBouillon/css-parsing-tests, CC0) and by cases of its own, each read in
 //! one step and in many, out of both forms of a text where it has both.
 
+#[path = "../common/json.rs"]
 mod json;
 
 use json::Json;
 use renderer_base::Work;
-use renderer_css::parser::{Contents, Declared, Grammar, Parser, Span, Text};
+use renderer_css::parser::{Begun, Contents, Declared, Grammar, Parser, Span, Text};
 use renderer_css::token::{Kind, Source, Token, flag};
 use renderer_css::tokenizer::{Tokens, unicode_range};
 use renderer_css::unit::Unit;
+use std::task::Poll;
 
 fn tokens<U: Unit>(units: &[U], work: u32) -> Vec<Token> {
     let mut tokens = Tokens::default();
@@ -190,9 +192,16 @@ struct Plain {
     /// Style rules are nested: their contents are read in turn.
     nested: bool,
     open: Vec<Vec<Json>>,
+    asked: bool,
 }
 
 impl Plain {
+    /// Each question is asked twice.
+    fn rests(&mut self) -> bool {
+        self.asked = !self.asked;
+        self.asked
+    }
+
     fn put(&mut self, item: Json) {
         match self.open.last_mut() {
             Some(open) => open.push(item),
@@ -205,12 +214,12 @@ impl Plain {
         text: Text<'_, U>,
         tag: Vec<Json>,
         prelude: &Span,
-    ) -> Option<((), Contents)> {
+    ) -> Poll<Begun<()>> {
         let open =
             (prelude.end..text.end()).find(|at| text.tokens[*at as usize].kind == Kind::OpenCurly);
         if self.nested {
             self.open.push(tag);
-            return Some(((), Contents::Mixed));
+            return Poll::Ready(Some(((), Contents::Mixed)));
         }
         let block = open.map(|at| {
             Json::List(values(
@@ -221,14 +230,24 @@ impl Plain {
         self.put(Json::List(
             [tag, vec![block.unwrap_or(Json::Null)]].concat(),
         ));
-        None
+        Poll::Ready(None)
     }
 }
 
 impl<U: Unit> Grammar<U> for Plain {
     type Context = ();
 
-    fn declaration(&mut self, text: Text<'_, U>, _: (), d: Declared, behind_rule: bool) -> bool {
+    fn declaration(
+        &mut self,
+        text: Text<'_, U>,
+        _: (),
+        d: Declared,
+        behind_rule: bool,
+        _: &mut Work,
+    ) -> Poll<bool> {
+        if self.rests() {
+            return Poll::Pending;
+        }
         if behind_rule && self.nested {
             self.put(Json::text("&"));
         }
@@ -240,10 +259,13 @@ impl<U: Unit> Grammar<U> for Plain {
             value,
             Json::Bool(d.important),
         ]));
-        true
+        Poll::Ready(true)
     }
 
-    fn rule(&mut self, text: Text<'_, U>, _: (), prelude: Span) -> Option<((), Contents)> {
+    fn rule(&mut self, text: Text<'_, U>, _: (), prelude: Span, _: &mut Work) -> Poll<Begun<()>> {
+        if self.rests() {
+            return Poll::Pending;
+        }
         let tag = vec![
             Json::text("qualified rule"),
             Json::List(values(text, prelude.clone())),
@@ -258,7 +280,11 @@ impl<U: Unit> Grammar<U> for Plain {
         name: u32,
         prelude: Span,
         block: bool,
-    ) -> Option<((), Contents)> {
+        _: &mut Work,
+    ) -> Poll<Begun<()>> {
+        if self.rests() {
+            return Poll::Pending;
+        }
         let name = Json::Text(text.source.name(text.tokens[name as usize]));
         let tag = vec![
             Json::text("at-rule"),
@@ -267,7 +293,7 @@ impl<U: Unit> Grammar<U> for Plain {
         ];
         if !block {
             self.put(Json::List([tag, vec![Json::Null]].concat()));
-            return None;
+            return Poll::Ready(None);
         }
         self.block(text, tag, &prelude)
     }

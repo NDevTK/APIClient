@@ -2,7 +2,12 @@
 //! places, so that who loaded it can tell where a value came from.
 #![forbid(unsafe_code)]
 
+pub mod an_plus_b;
 pub mod parser;
+pub mod pseudo;
+pub mod selector;
+pub mod selector_parser;
+pub mod serialize;
 pub mod token;
 pub mod tokenizer;
 pub mod unit;

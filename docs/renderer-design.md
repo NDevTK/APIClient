@@ -422,12 +422,10 @@ keyframes, its start on the world's clock. The derived map holds only what the c
 has a second style, that one with the effects at the clock laid over it, which stands until the clock moves, and what inherits
 from it is found by that second style as by any parent's. The style before a change is asked after the change, and may be asked
 of any element, since the change itself may bring the transition along (css-transitions-1 §3). It is "the computed values of all
-properties on the element as of the previous style change event", and what computes them is the tree at that event. So a
-rendered document's world keeps the root it had at its last style change event, a fork nobody runs. While the derived map
-stands, the old style is read from it; once it was thrown away, it is made again out of that root. A park writes that root with
-the world, as what differs.
-*Open:* what keeping it costs, in copied blocks and in dead records it keeps, on the recordings of helix, react.dev and linear.
-If that is too much, a document's changes since the event are kept as a list of what each fact was before.
+properties on the element as of the previous style change event". The world's map as of that event has them, and keeping it is
+one count more. It is the one derived answer that the tree of now cannot make again, so it is never thrown away under a world
+that runs. Of a world that stands aside, or is parked, the old styles of those elements stay whose style is another by now; the
+rest equals what the tree gives, and is made again before the world runs on.
 
 **The order of the cascade** (css-cascade-6 §3.1) has all its places from the start. A block of declarations is sorted by one
 key: origin, the depth of its tree context, whether it is the element's own, layer, specificity, scope proximity, place in the
@@ -455,7 +453,8 @@ The list holds every name whose answer could change what was read, alone or toge
 fork. One left out lets the solver claim that no text changes the read, so what is unsure is listed. How the list is asked, all
 at once or name by name, is the solver's.
 
-A world's derived maps go with its last root, and under memory pressure those that were not asked for longest go first.
+A map's memory counts against the heap's ceiling. A world's maps go with its last root, and when memory is short they go before
+anything else does, those that were not asked for longest first.
 
 | Question | Passes when |
 |---|---|

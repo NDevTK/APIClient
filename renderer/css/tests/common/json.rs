@@ -9,6 +9,7 @@ pub enum Json {
     List(Vec<Json>),
 }
 
+#[allow(dead_code, reason = "each test reads other kinds of cases")]
 impl Json {
     pub fn text(text: &str) -> Json {
         Json::Text(text.encode_utf16().collect())

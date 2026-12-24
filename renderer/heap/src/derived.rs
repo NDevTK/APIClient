@@ -167,7 +167,7 @@ impl<K: Record + ?Sized, T: Clone> Derived<K, T> {
             return;
         }
         let place = r.place();
-        /* The lowest node that holds more than the way to this answer. */
+        // The lowest node that holds more than the way to this answer.
         let mut last = None;
         let mut node = self.top.as_deref();
         for level in (0..=self.height).rev() {
