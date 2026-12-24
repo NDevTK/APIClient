@@ -19,7 +19,7 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, Machine, Next, Step};
+use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -176,7 +176,7 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
         ));
     }
     if let Some(given) = given {
-        let (bytes, kind) = extracted(store, call.mem, given)?;
+        let (bytes, kind) = extracted(call.interpreter, call.mem, given)?;
         call.mem.edit(r).body = bytes;
         if let Some(kind) = kind {
             body::typed(store, call.mem, headers, kind);
@@ -257,8 +257,14 @@ pub const REQUEST: &[Built] = &[
     }),
 ];
 
-pub const WINDOW: &[Built] = &[steps("fetch", 0, |s| {
+pub const WINDOW: &[Built] = &[steps("fetch", 1, |s| {
     let given = [s.given(0), s.given(1)];
+    let fields = s.mem.get(Row::at(given[1])).cells;
+    if s.stage() == 0 {
+        let given = fields.get(s.mem, Init::Body as u32).unwrap_or(Value::HOLE);
+        return body::prepare(s, given, OWN, 1);
+    }
+    fields.set(s.mem, Init::Body as u32, s.at(OWN));
     let (this, callee) = (s.at(B), s.object(A));
     let mut call = Call {
         interpreter: s.interpreter,

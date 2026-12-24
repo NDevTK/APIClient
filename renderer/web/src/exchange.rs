@@ -1,0 +1,895 @@
+//! XMLHttpRequest §3 Interface XMLHttpRequest, on the one way that requests go out (`request`).
+//!
+//! What came is there as a whole, so there is one turn for all that it brings: each event with its jobs behind it, as Chrome 159
+//! fires them for a body in one piece. A synchronous one rests where it is until its answer is there (`paused`), and no task runs.
+//!
+//! Residual: `responseXML` and a response type of `document` for an XML document, and one of `blob`. The diffs that build the
+//! XML parser and the Blob class bring them; until then a path that reads one ends by that name.
+
+use crate::address::{self, Resolved};
+use crate::body::{self, Response, extracted};
+use crate::encoding;
+use crate::event;
+use crate::exception;
+use crate::given::{Given, GivenText};
+use crate::headers::{Guard, Headers, is_token};
+use crate::markup;
+use crate::member::{Built, NEW, attribute, does, steps, web};
+use crate::mime::Mime;
+use crate::platform;
+use crate::request::{self, How, Request, Use};
+use crate::target;
+use crate::tasks;
+use crate::window;
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
+use renderer_js::object::{Object, ObjectValue, tag};
+use renderer_js::store::{Name, Store};
+use renderer_js::text;
+use url::Url;
+
+record! {
+    pub struct Exchange = 73 {
+        /// "State", by its number.
+        state: u16,
+        /// The bits of `flag`.
+        flags: u32,
+        timeout: f64,
+        /// When its request was sent, by the path's clock.
+        begun: f64,
+        /// "Upload object".
+        upload: Value,
+        method: Value,
+        address: Value,
+        headers: Ref<Headers>,
+        /// "Response": null for a network error, or a `Response`.
+        reply: Value,
+        /// "Response type", a name.
+        kind: Value,
+        /// "Response object", if one is kept.
+        kept: Value,
+        /// "Override MIME type" as it was given, or a hole.
+        mime: Value,
+        /// The request that it waits for or has the answer of, or none.
+        request: Ref<Request>,
+    }
+}
+
+mod flag {
+    /// "send() invoked".
+    pub const SENT: u32 = 1;
+    pub const SYNCHRONOUS: u32 = 1 << 1;
+    /// "Cross-origin credentials".
+    pub const CREDENTIALS: u32 = 1 << 2;
+    /// "Upload complete" and "upload listener".
+    pub const UPLOADED: u32 = 1 << 3;
+    pub const HEARD: u32 = 1 << 4;
+}
+
+const OPENED: u16 = 1;
+const HEADERS: u16 = 2;
+const LOADING: u16 = 3;
+const DONE: u16 = 4;
+
+impl Exchange {
+    fn has(&self, flag: u32) -> bool {
+        self.flags & flag != 0
+    }
+
+    fn set(&mut self, flag: u32, to: bool) {
+        self.flags = self.flags & !flag | if to { flag } else { 0 };
+    }
+
+    fn reply(&self) -> Option<Ref<Response>> {
+        (self.reply != Value::NULL).then(|| body::of(self.reply))
+    }
+
+    fn is_waiting(&self) -> bool {
+        self.state == OPENED && self.has(flag::SENT) || matches!(self.state, HEADERS | LOADING)
+    }
+}
+
+fn of(mem: &Mem, r: Ref<Object>) -> Ref<Exchange> {
+    let state = platform::state(mem, r).as_handle::<{ tag::STATE }, _>();
+    state.expect("an XMLHttpRequest has its state")
+}
+
+fn this(call: &Call<'_, '_>) -> Ref<Exchange> {
+    let this = call.this.as_object();
+    let this = this.expect("`this` is checked before an algorithm runs");
+    of(call.mem, this)
+}
+
+fn kind_of(store: &Store, mem: &Mem, r: Ref<Exchange>) -> String {
+    text::whole(store, mem, mem.get(r).kind).to_string()
+}
+
+fn empty() -> Value {
+    Value::name(Name::EMPTY.0)
+}
+
+pub const MEMBERS: &[Built] = &[
+    does(NEW, |call| {
+        let home = Home::XMLHttpRequestUpload;
+        let upload = platform::make(call.interpreter, call.mem, home, Value::HOLE);
+        let headers = Headers::new(call.mem, Guard::Request, List::default());
+        let (r, new) = call.mem.make::<Exchange>(0);
+        (new.upload, new.headers) = (Value::object(upload), headers);
+        (new.method, new.address) = (Value::HOLE, Value::HOLE);
+        (new.reply, new.kind) = (Value::NULL, empty());
+        (new.kept, new.mime) = (Value::HOLE, Value::HOLE);
+        let state = Value::handle::<{ tag::STATE }, _>(r);
+        let r = platform::make(call.interpreter, call.mem, Home::XMLHttpRequest, state);
+        platform::made(call, r)
+    }),
+    does("readyState", |call| {
+        Ok(Value::int(call.mem.get(this(call)).state.into()))
+    }),
+    steps("open", 1, open),
+    does("setRequestHeader", |call| {
+        let r = this(call);
+        let of = call.mem.get(r);
+        if of.state != OPENED || of.has(flag::SENT) {
+            return Err(not_opened(call));
+        }
+        let (store, headers) = (call.interpreter.store, of.headers);
+        let (name, value) = (call.given(0), call.given(1));
+        // Fetch §2.2.2 "combine".
+        let known = text::whole(store, call.mem, name).to_string();
+        let old = Headers::get(store, call.mem, headers, &known.to_ascii_lowercase());
+        let whole = match old {
+            Some(old) => {
+                let comma = Value::name(store.name(", ").0);
+                let whole = call.join(old, comma)?;
+                call.join(whole, value)?
+            }
+            None => value,
+        };
+        if Headers::add(store, call.mem, headers, name, whole, true).is_ok() {
+            return Ok(Value::UNDEFINED);
+        }
+        let [name, value] = [name, value].map(|v| text::whole(store, call.mem, v).to_string());
+        let (said, part) = if is_token(&name) {
+            (value, "value")
+        } else {
+            (name, "name")
+        };
+        let why = format!("'{said}' is not a valid HTTP header field {part}.");
+        Err(exception::throw(call, "SyntaxError", &why))
+    }),
+    attribute(
+        "timeout",
+        |call| Ok(Value::number(call.mem.get(this(call)).timeout)),
+        |call| {
+            let r = this(call);
+            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+                let why = "Timeouts cannot be set for synchronous requests made from a document.";
+                return Err(exception::throw(call, "InvalidAccessError", why));
+            }
+            let timeout = call.given(0).as_number().expect("a number was made of it");
+            call.mem.edit(r).timeout = timeout;
+            if call.mem.get(r).is_waiting() {
+                let me = call.this;
+                time(call.interpreter, call.mem, me, r);
+            }
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    attribute(
+        "withCredentials",
+        |call| {
+            let has = call.mem.get(this(call)).has(flag::CREDENTIALS);
+            Ok(Value::boolean(has))
+        },
+        |call| {
+            let r = this(call);
+            let of = call.mem.get(r);
+            if of.state > OPENED || of.has(flag::SENT) {
+                let why = "The value may only be set if the object's state is UNSENT or OPENED.";
+                return Err(exception::throw(call, "InvalidStateError", why));
+            }
+            let is_set = call.given(0) == Value::TRUE;
+            call.mem.edit(r).set(flag::CREDENTIALS, is_set);
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    does("upload", |call| Ok(call.mem.get(this(call)).upload)),
+    steps("send", 3, send),
+    steps("abort", 1, abort),
+    does("responseURL", |call| {
+        let Some(reply) = call.mem.get(this(call)).reply() else {
+            return Ok(empty());
+        };
+        Ok(body::address(call.interpreter.store, call.mem, reply))
+    }),
+    does("status", |call| {
+        let reply = call.mem.get(this(call)).reply();
+        Ok(Value::int(
+            reply.map_or(0, |reply| call.mem.get(reply).status as i32),
+        ))
+    }),
+    does("statusText", |call| {
+        let reply = call.mem.get(this(call)).reply();
+        Ok(reply.map_or(empty(), |reply| call.mem.get(reply).status_text))
+    }),
+    does("getResponseHeader", |call| {
+        let Some(reply) = call.mem.get(this(call)).reply() else {
+            return Ok(Value::NULL);
+        };
+        let name = call.text_of(0).expect("a ByteString").to_string();
+        let (store, headers) = (call.interpreter.store, body::headers(call.mem, reply));
+        let found = Headers::get(store, call.mem, headers, &name.to_ascii_lowercase());
+        Ok(found.unwrap_or(Value::NULL))
+    }),
+    does("getAllResponseHeaders", |call| {
+        let Some(reply) = call.mem.get(this(call)).reply() else {
+            return Ok(empty());
+        };
+        let (store, headers) = (call.interpreter.store, body::headers(call.mem, reply));
+        let mut all = Headers::all(store, call.mem, headers);
+        all.sort_by_key(|header| header.0.to_ascii_uppercase());
+        let line = |(name, value): (String, String)| format!("{name}: {value}\r\n");
+        let all: String = all.into_iter().map(line).collect();
+        Ok(text::of_str(call.mem, &all))
+    }),
+    does("overrideMimeType", |call| {
+        let (r, given) = (this(call), call.given(0));
+        if call.mem.get(r).state >= LOADING {
+            let why = "MimeType cannot be overridden when the state is LOADING or DONE.";
+            return Err(exception::throw(call, "InvalidStateError", why));
+        }
+        call.mem.edit(r).mime = given;
+        Ok(Value::UNDEFINED)
+    }),
+    attribute(
+        "responseType",
+        |call| Ok(call.mem.get(this(call)).kind),
+        |call| {
+            let (r, given) = (this(call), call.given(0));
+            if call.mem.get(r).state >= LOADING {
+                let why =
+                    "The response type cannot be set if the object's state is LOADING or DONE.";
+                return Err(exception::throw(call, "InvalidStateError", why));
+            }
+            if call.mem.get(r).has(flag::SYNCHRONOUS) {
+                let why = "The response type cannot be changed for synchronous requests made from a document.";
+                return Err(exception::throw(call, "InvalidAccessError", why));
+            }
+            call.mem.edit(r).kind = given;
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    steps("response", 1, response),
+    does("responseText", |call| {
+        let r = this(call);
+        refuse(call, r, "text")?;
+        text_response(call.interpreter.store, call.mem, r).map_err(Stop::Gap)
+    }),
+    steps("responseXML", 1, |s| {
+        let r = of(s.mem, s.object(B));
+        if let Some(why) = refusal(s.interpreter.store, s.mem, r, "document") {
+            return exception::next(s, "InvalidStateError", &why);
+        }
+        if s.mem.get(r).state != DONE {
+            return Next::Return(Value::NULL);
+        }
+        document(s, r)
+    }),
+];
+
+fn not_opened(call: &mut Call<'_, '_>) -> Stop {
+    let why = "The object's state must be OPENED.";
+    exception::throw(call, "InvalidStateError", why)
+}
+
+/// Why the response is not read in this way: its type is neither that nor the empty text.
+fn refusal(store: &Store, mem: &Mem, r: Ref<Exchange>, way: &str) -> Option<String> {
+    let kind = kind_of(store, mem, r);
+    (!kind.is_empty() && kind != way).then(|| {
+        format!(
+            "The value is only accessible if the object's 'responseType' is '' or '{way}' (was '{kind}')."
+        )
+    })
+}
+
+fn refuse(call: &mut Call<'_, '_>, r: Ref<Exchange>, way: &str) -> Result<(), Stop> {
+    match refusal(call.interpreter.store, call.mem, r, way) {
+        Some(why) => Err(exception::throw(call, "InvalidStateError", &why)),
+        None => Ok(()),
+    }
+}
+
+/// §3.5.1 The open() method.
+fn open(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() != 0 {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let (store, r) = (s.interpreter.store, of(s.mem, s.object(B)));
+    let said = text::whole(store, s.mem, s.given(0)).to_string();
+    if !is_token(&said) {
+        let why = format!("'{said}' is not a valid HTTP method.");
+        return exception::next(s, "SyntaxError", &why);
+    }
+    // Fetch §2.2.1 Methods: "normalize", and "forbidden method".
+    let large = said.to_ascii_uppercase();
+    if matches!(&large[..], "CONNECT" | "TRACE" | "TRACK") {
+        let why = format!("'{said}' HTTP method is unsupported.");
+        return exception::next(s, "SecurityError", &why);
+    }
+    let is_known = matches!(
+        &large[..],
+        "DELETE" | "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT"
+    );
+    let method = Value::name(store.name(if is_known { &large } else { &said }).0);
+    let (document, given) = (window::document(s.interpreter, s.mem), s.given(1));
+    let Resolved::Is(mut address) = address::resolve(s.interpreter, s.mem, document, given) else {
+        return exception::next(s, "SyntaxError", "Invalid URL");
+    };
+    let [user, password] = [3, 4].map(|i| match s.given(i) {
+        Value::HOLE | Value::NULL => None,
+        v => Some(text::whole(store, s.mem, v).to_string()),
+    });
+    if user.is_some() || password.is_some() {
+        let url = Url::parse(&text::whole(store, s.mem, address).to_string(), None);
+        let mut url = url.expect("an address that was resolved");
+        user.iter().for_each(|user| url.set_username(user));
+        password.iter().for_each(|word| url.set_password(word));
+        address = Value::name(store.name(url.as_str()).0);
+    }
+    let is_synchronous = !matches!(s.given(2), Value::HOLE | Value::TRUE);
+    let of = s.mem.get(r);
+    if is_synchronous && of.timeout != 0.0 {
+        let why = "Synchronous requests from a document must not set a timeout.";
+        return exception::next(s, "InvalidAccessError", why);
+    }
+    if is_synchronous && of.kind != empty() {
+        let why = "Synchronous requests from a document must not set a response type.";
+        return exception::next(s, "InvalidAccessError", why);
+    }
+    cancel(s.interpreter, s.mem, r);
+    let headers = Headers::new(s.mem, Guard::Request, List::default());
+    let of = s.mem.edit(r);
+    (of.method, of.address, of.headers) = (method, address, headers);
+    (of.reply, of.kept) = (Value::NULL, Value::HOLE);
+    of.set(flag::SENT | flag::HEARD, false);
+    of.set(flag::SYNCHRONOUS, is_synchronous);
+    if of.state == OPENED {
+        return Next::Return(Value::UNDEFINED);
+    }
+    of.state = OPENED;
+    let me = s.at(B);
+    changed(s, me, 0, OWN, 1)
+}
+
+/// "Terminate this's fetch controller".
+fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Exchange>) {
+    if let Some(old) = std::mem::take(&mut mem.edit(r).request).some() {
+        request::cancel(interpreter, mem, old);
+    }
+}
+
+/// Fires `readystatechange`. `outside`: that of `target`, for a task.
+fn changed(s: &mut Step<'_, '_>, me: Value, outside: i32, into: usize, then: i32) -> Next {
+    let kind = "readystatechange";
+    let new = event::create(s.interpreter, s.mem, Home::Event, kind, 0, &[]);
+    let dispatch = web(s.interpreter.store).dispatch;
+    s.run(
+        dispatch,
+        [Value::object(new), me, Value::int(outside)],
+        into,
+        then,
+    )
+}
+
+/// §5.1 "fire a progress event".
+fn progress(
+    s: &mut Step<'_, '_>,
+    target: Value,
+    kind: &str,
+    [loaded, total]: [f64; 2],
+    outside: i32,
+    into: usize,
+    then: i32,
+) -> Next {
+    let given = [
+        ("lengthComputable", Value::boolean(total != 0.0)),
+        ("loaded", Value::number(loaded)),
+        ("total", Value::number(total)),
+    ];
+    let new = event::create(s.interpreter, s.mem, Home::ProgressEvent, kind, 0, &given);
+    let dispatch = web(s.interpreter.store).dispatch;
+    let given = [Value::object(new), target, Value::int(outside)];
+    s.run(dispatch, given, into, then)
+}
+
+/// How many bytes came and how many the reply says there are.
+fn came(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [f64; 2] {
+    let of = mem.get(r);
+    let Some(reply) = of.reply().filter(|_| of.state >= LOADING) else {
+        return [0.0; 2];
+    };
+    let (body, headers) = (mem.get(reply).body, body::headers(mem, reply));
+    let loaded = if body == Value::NULL {
+        0
+    } else {
+        text::len(store, mem, body)
+    };
+    // Fetch §2.2.2 "extract a length".
+    let total = Headers::get(store, mem, headers, "content-length");
+    let total = total.map(|total| text::whole(store, mem, total).to_string());
+    let total = total.and_then(|total| total.parse::<u64>().ok());
+    [f64::from(loaded), total.unwrap_or(0) as f64]
+}
+
+fn sent(store: &Store, mem: &Mem, r: Ref<Exchange>) -> f64 {
+    let body = mem.get(r).request.some().map(|of| mem.get(of).body);
+    match body {
+        None | Some(Value::NULL) => 0.0,
+        Some(body) => f64::from(text::len(store, mem, body)),
+    }
+}
+
+/// Has the timeout end the request that waits: a task, that looks whether it is still the one.
+fn time(interpreter: &Interpreter<'_>, mem: &mut Mem, me: Value, r: Ref<Exchange>) {
+    let of = mem.get(r);
+    let (timeout, begun, request) = (of.timeout, of.begun, of.request);
+    if timeout != 0.0 && !request.is_none() {
+        let passed = mem.get(interpreter.path).time - begun;
+        let machine = web(interpreter.store).exchange;
+        let given = [me, request::value(request), Value::int(TIMED_OUT)];
+        let delay = (timeout - passed).max(0.0);
+        tasks::queue_later(interpreter, mem, machine, given, delay);
+    }
+}
+
+/// §3.5.6 The send() method.
+fn send(s: &mut Step<'_, '_>) -> Next {
+    /// The body as `extracted` takes it, and then where the machines put what nobody reads.
+    const BODY: usize = OWN;
+    const REQUEST: usize = OWN + 1;
+    const GOT: usize = OWN + 2;
+    const READ: i32 = 1;
+    const HEARD: i32 = 2;
+    const GOES: i32 = 3;
+    const CAME: i32 = 4;
+    const ENDED: i32 = 5;
+    let (store, me) = (s.interpreter.store, s.at(B));
+    let r = of(s.mem, s.object(B));
+    let is_mine = |s: &Step<'_, '_>| {
+        let of = s.mem.get(r);
+        let is_one = request::value(of.request) == s.at(REQUEST);
+        is_one && of.state == OPENED && of.has(flag::SENT)
+    };
+    match s.stage() {
+        0 => {
+            let of = s.mem.get(r);
+            if of.state != OPENED || of.has(flag::SENT) {
+                let why = "The object's state must be OPENED.";
+                return exception::next(s, "InvalidStateError", why);
+            }
+            let method = text::whole(store, s.mem, of.method).to_string();
+            let given = match s.given(0) {
+                Value::HOLE => Value::NULL,
+                _ if matches!(&method[..], "GET" | "HEAD") => Value::NULL,
+                given => given,
+            };
+            body::prepare(s, given, BODY, READ)
+        }
+        READ => {
+            let given = s.at(BODY);
+            let bytes = match need(s, given, r) {
+                Ok(bytes) => bytes,
+                Err(stop) => return crate::member::next(stop),
+            };
+            let of = s.mem.get(r);
+            let how = How {
+                credentials: if of.has(flag::CREDENTIALS) { 2 } else { 1 },
+                ..How::FETCH
+            };
+            let is_synchronous = of.has(flag::SYNCHRONOUS);
+            let (method, address, headers, upload) = (of.method, of.address, of.headers, of.upload);
+            let new = Request::new(s.interpreter, s.mem, address, how);
+            let purpose = if is_synchronous {
+                Use::Pauses
+            } else {
+                Use::Exchange
+            };
+            let of = s.mem.edit(new);
+            of.set_purpose(purpose);
+            (of.method, of.headers, of.body, of.promise) = (method, headers, bytes, me);
+            let upload = upload.as_object().expect("the upload object");
+            let hears = !is_synchronous && target::hears(s.interpreter, s.mem, upload);
+            let begun = s.mem.get(s.interpreter.path).time;
+            let of = s.mem.edit(r);
+            (of.request, of.begun) = (new, begun);
+            of.set(flag::SENT, true);
+            of.set(flag::HEARD, hears && bytes != Value::NULL);
+            of.set(flag::UPLOADED, bytes == Value::NULL);
+            s.set(REQUEST, request::value(new));
+            if is_synchronous {
+                request::ask(s.interpreter, s.mem, new);
+                let given = [Value::name(store.name(PAUSES).0), request::value(new)];
+                return s.run(Machine::Host, given, GOT, CAME);
+            }
+            progress(s, me, "loadstart", [0.0; 2], 0, GOT, HEARD)
+        }
+        HEARD => {
+            if is_mine(s) && s.mem.get(r).has(flag::HEARD) {
+                let (upload, total) = (s.mem.get(r).upload, sent(store, s.mem, r));
+                return progress(s, upload, "loadstart", [0.0, total], 0, GOT, GOES);
+            }
+            s.to(GOES)
+        }
+        GOES => {
+            if is_mine(s) {
+                let new = s.mem.get(r).request;
+                request::ask(s.interpreter, s.mem, new);
+                time(s.interpreter, s.mem, me, r);
+            }
+            Next::Return(Value::UNDEFINED)
+        }
+        CAME => {
+            let answer = s.mem.get(s.mem.get(r).request).answer;
+            let address = s.mem.get(r).address;
+            let of = s.mem.edit(r);
+            of.reply = answer;
+            if answer == Value::NULL {
+                of.state = DONE;
+                of.set(flag::SENT, false);
+                let said = body::without_fragment(store, s.mem, address);
+                let said = text::whole(store, s.mem, said);
+                return exception::next(s, "NetworkError", &format!("Failed to load '{said}'."));
+            }
+            let given = [me, s.at(REQUEST), Value::int(PAUSED)];
+            s.run(web(store).exchange, given, GOT, ENDED)
+        }
+        _ => Next::Return(Value::UNDEFINED),
+    }
+}
+
+/// The name under which the host is told of a request that a script stands still for.
+const PAUSES: &str = "XMLHttpRequest";
+
+/// The request that a `Rest::Host` of this name and value waits for, if it is of one.
+pub fn paused(store: &Store, call: Name, value: Value) -> Option<Ref<Request>> {
+    (call == store.name(PAUSES)).then(|| request::request(value))
+}
+
+/// The body as bytes, after the author's Content-Type is what the body makes of it.
+fn need(s: &mut Step<'_, '_>, given: Value, r: Ref<Exchange>) -> Result<Value, Stop> {
+    let store: &Store = s.interpreter.store;
+    if given == Value::NULL {
+        return Ok(Value::NULL);
+    }
+    let (bytes, kind) = extracted(s.interpreter, s.mem, given)?;
+    let headers = s.mem.get(r).headers;
+    match (Headers::get(store, s.mem, headers, "content-type"), kind) {
+        (Some(own), Some(_)) => {
+            let own = text::whole(store, s.mem, own).to_string();
+            let new = in_utf8(&own);
+            if new != own {
+                let name = Value::name(store.name("content-type").0);
+                let new = text::of_str(s.mem, &new);
+                let set = Headers::add(store, s.mem, headers, name, new, true);
+                debug_assert!(set.is_ok(), "a type of ours is a header's value");
+            }
+        }
+        (None, Some(kind)) => {
+            // Chrome 159 writes the parameter of a text's type as `fetch()` does.
+            body::typed(store, s.mem, headers, kind);
+        }
+        (_, None) => {}
+    }
+    Ok(bytes)
+}
+
+/// A Content-Type of a body that is a text. The standard parses it, changes another `charset` than UTF-8 and writes it again; Chrome
+/// 159 leaves all as it is but the value behind each `charset=`, up to a space, a quote or a `;`, and changes any.
+fn in_utf8(kind: &str) -> String {
+    let (mut out, mut rest) = (String::new(), kind);
+    let is_space = |c: char| c <= ' ';
+    while let Some(at) = rest.to_ascii_lowercase().find("charset") {
+        let begins = |c: char| is_space(c) || c == ';';
+        let is_first = out.is_empty() && at == 0;
+        let is_name = !is_first && rest[..at].ends_with(begins);
+        let (before, behind) = rest.split_at(at + "charset".len());
+        out.push_str(before);
+        rest = behind;
+        let value = rest.trim_start_matches(is_space).strip_prefix('=');
+        let Some(value) = value.filter(|_| is_name) else {
+            continue;
+        };
+        let value = value.trim_start_matches(|c| is_space(c) || c == '"' || c == '\'');
+        out.push_str(&rest[..rest.len() - value.len()]);
+        out.push_str("UTF-8");
+        let end = value.find(|c| is_space(c) || matches!(c, '"' | '\'' | ';'));
+        rest = &value[end.unwrap_or(value.len())..];
+    }
+    out + rest
+}
+
+/// §3.5.7 The abort() method.
+fn abort(s: &mut Step<'_, '_>) -> Next {
+    let r = of(s.mem, s.object(B));
+    if s.stage() == 0 && s.mem.get(r).is_waiting() {
+        let given = [
+            s.at(B),
+            request::value(s.mem.get(r).request),
+            Value::int(ABORTED),
+        ];
+        return s.run(web(s.interpreter.store).exchange, given, OWN, 1);
+    }
+    let of = s.mem.edit(r);
+    if of.state == DONE {
+        (of.state, of.reply) = (0, Value::NULL);
+    }
+    Next::Return(Value::UNDEFINED)
+}
+
+/// What the machine `proceed` tells of.
+const ANSWERED: i32 = 0;
+const TIMED_OUT: i32 = 1;
+const ABORTED: i32 = 2;
+/// A synchronous one goes on.
+const PAUSED: i32 = 3;
+
+/// The request of this object was answered: the task that tells its listeners.
+pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let given = [mem.get(r).promise, request::value(r), Value::int(ANSWERED)];
+    tasks::queue(interpreter, mem, web(interpreter.store).exchange, given);
+}
+
+/// §3.5.6 "processResponse", "handle response end-of-body" and "request error steps", for the object in `A` and what became of its
+/// request in `B`, by the number in `C`.
+pub fn proceed(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const UPLOADS: i32 = 1;
+    const UPLOADED: i32 = 2;
+    const UPLOAD_ENDS: i32 = 3;
+    const BEGINS: i32 = 4;
+    const LOADS: i32 = 5;
+    const PROGRESSES: i32 = 6;
+    const ENDS: i32 = 7;
+    const LOADED: i32 = 8;
+    const LAST: i32 = 9;
+    const FAILED: i32 = 10;
+    const UPLOAD_LAST: i32 = 11;
+    const FAILS: i32 = 12;
+    const OVER: i32 = 13;
+    let (store, me, what) = (s.interpreter.store, s.at(A), s.at(C));
+    let r = of(s.mem, s.object(A));
+    let what = what.as_int().expect("what became of it");
+    let outside = match what {
+        ANSWERED | TIMED_OUT => target::OUTSIDE,
+        _ => 0,
+    };
+    let is_mine = |s: &Step<'_, '_>, state: u16| {
+        let of = s.mem.get(r);
+        request::value(of.request) == s.at(B) && of.state == state
+    };
+    let failure = match what {
+        TIMED_OUT => "timeout",
+        ABORTED => "abort",
+        _ => "error",
+    };
+    match s.stage() {
+        0 => {
+            let of = s.mem.get(r);
+            if request::value(of.request) != s.at(B) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let request = of.request;
+            if what == TIMED_OUT {
+                let passed = s.mem.get(s.interpreter.path).time - of.begun;
+                if !of.is_waiting() || of.timeout == 0.0 || passed < of.timeout {
+                    return Next::Return(Value::UNDEFINED);
+                }
+            }
+            if what != TIMED_OUT && what != ABORTED {
+                let answer = s.mem.get(request).answer;
+                s.mem.edit(r).reply = answer;
+                if answer != Value::NULL {
+                    return s.to(if what == PAUSED { ENDS } else { UPLOADS });
+                }
+            }
+            request::cancel(s.interpreter, s.mem, request);
+            let of = s.mem.edit(r);
+            (of.state, of.reply) = (DONE, Value::NULL);
+            of.set(flag::SENT, false);
+            changed(s, me, outside, GOT, FAILED)
+        }
+        UPLOADS | UPLOADED | UPLOAD_ENDS => {
+            let of = s.mem.get(r);
+            let hears = !of.has(flag::UPLOADED) && of.has(flag::HEARD) && is_mine(s, OPENED);
+            let kind = ["progress", "load", "loadend"][(s.stage() - UPLOADS) as usize];
+            if !hears {
+                return s.to(BEGINS);
+            }
+            let (upload, count, then) = (of.upload, sent(store, s.mem, r), s.stage() + 1);
+            progress(s, upload, kind, [count; 2], outside, GOT, then)
+        }
+        BEGINS => {
+            if !is_mine(s, OPENED) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let of = s.mem.edit(r);
+            of.set(flag::UPLOADED, true);
+            of.state = HEADERS;
+            changed(s, me, outside, GOT, LOADS)
+        }
+        LOADS => {
+            if !is_mine(s, HEADERS) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            s.mem.edit(r).state = LOADING;
+            if came(store, s.mem, r)[0] == 0.0 {
+                return s.to(ENDS);
+            }
+            changed(s, me, outside, GOT, PROGRESSES)
+        }
+        PROGRESSES => {
+            if !is_mine(s, LOADING) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let came = came(store, s.mem, r);
+            progress(s, me, "progress", came, outside, GOT, ENDS)
+        }
+        ENDS => {
+            if !is_mine(s, if what == PAUSED { OPENED } else { LOADING }) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let of = s.mem.edit(r);
+            of.state = DONE;
+            of.set(flag::SENT, false);
+            changed(s, me, outside, GOT, LOADED)
+        }
+        LOADED => {
+            if !is_mine(s, DONE) {
+                return Next::Return(Value::UNDEFINED);
+            }
+            let came = came(store, s.mem, r);
+            progress(s, me, "load", came, outside, GOT, LAST)
+        }
+        // What a listener of `load` did to the object does not take this one away: Chrome 159 says what is so now.
+        LAST => {
+            let came = came(store, s.mem, r);
+            progress(s, me, "loadend", came, outside, GOT, OVER)
+        }
+        FAILED | UPLOAD_LAST => {
+            let of = s.mem.get(r);
+            let hears = !of.has(flag::UPLOADED) && of.has(flag::HEARD);
+            let upload = of.upload;
+            if !hears {
+                return s.to(FAILS);
+            }
+            if s.stage() == FAILED {
+                return progress(s, upload, failure, [0.0; 2], outside, GOT, UPLOAD_LAST);
+            }
+            s.mem.edit(r).set(flag::UPLOADED, true);
+            progress(s, upload, "loadend", [0.0; 2], outside, GOT, FAILS)
+        }
+        FAILS => progress(s, me, failure, [0.0; 2], outside, GOT, LAST),
+        _ => Next::Return(Value::UNDEFINED),
+    }
+}
+
+/// §3.6.6 "get a response MIME type" and "get a final MIME type", whose override is given first.
+fn mimes(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> [Option<Mime>; 2] {
+    let of = mem.get(r);
+    let (given, reply) = (of.mime, of.reply());
+    let read = |mem: &Mem, v: Value| Mime::parse(&text::whole(store, mem, v).to_string());
+    let given = (given != Value::HOLE).then(|| {
+        let otherwise = || Mime::parse("application/octet-stream").expect("a type");
+        read(mem, given).unwrap_or_else(otherwise)
+    });
+    let headers = reply.map(|reply| body::headers(mem, reply));
+    let own = headers.and_then(|headers| Headers::get(store, mem, headers, "content-type"));
+    [given, own.and_then(|own| read(mem, own))]
+}
+
+/// "Get a text response", or what of it is not built.
+fn text_response(store: &Store, mem: &mut Mem, r: Ref<Exchange>) -> Result<Value, &'static str> {
+    let of = mem.get(r);
+    let Some(reply) = of.reply().filter(|_| of.state >= LOADING) else {
+        return Ok(empty());
+    };
+    let body = mem.get(reply).body;
+    if body == Value::NULL {
+        return Ok(empty());
+    }
+    let mimes = mimes(store, mem, r);
+    let said = |mime: &Option<Mime>| Some(mime.as_ref()?.parameter("charset")?.to_owned());
+    let label = mimes.iter().find_map(said);
+    match label.and_then(|label| encoding::named(&label)) {
+        None | Some("utf-8") => Ok(body::decoded(store, mem, body)),
+        Some(name) => {
+            let bytes = body::bytes(store, mem, body);
+            let units =
+                encoding::units(name, &bytes).ok_or("a reply in an encoding that is not built")?;
+            Ok(text::of_units(mem, &units))
+        }
+    }
+}
+
+/// "Set a document response", and what is there then.
+fn document(s: &mut Step<'_, '_>, r: Ref<Exchange>) -> Next {
+    if s.stage() != 0 {
+        let made = s.at(OWN);
+        s.mem.edit(r).kept = made;
+    }
+    if s.mem.get(r).kept != Value::HOLE {
+        return Next::Return(s.mem.get(r).kept);
+    }
+    let store: &Store = s.interpreter.store;
+    let Some(reply) = s.mem.get(r).reply() else {
+        return Next::Return(Value::NULL);
+    };
+    let [given, own] = mimes(store, s.mem, r);
+    let is_plain = s.mem.get(r).kind == empty();
+    let mime = given.or(own);
+    if s.mem.get(reply).body == Value::NULL {
+        return Next::Return(Value::NULL);
+    }
+    match mime {
+        Some(mime) if mime.is_html() && !is_plain => {
+            let text = match text_response(store, s.mem, r) {
+                Ok(text) => text,
+                Err(gap) => return Next::Gap(gap),
+            };
+            let address = body::address(store, s.mem, reply);
+            s.run(web(store).parse_document, [text, address], OWN, 1)
+        }
+        Some(mime) if !mime.is_xml() => Next::Return(Value::NULL),
+        _ if came(store, s.mem, r)[0] == 0.0 => Next::Return(Value::NULL),
+        _ => Next::Gap(markup::XML),
+    }
+}
+
+/// §3.6.9 The response getter.
+fn response(s: &mut Step<'_, '_>) -> Next {
+    const READ: i32 = 1;
+    const THREW: i32 = 2;
+    let (store, r) = (s.interpreter.store, of(s.mem, s.object(B)));
+    let kind = kind_of(store, s.mem, r);
+    if kind.is_empty() || kind == "text" {
+        return match text_response(store, s.mem, r) {
+            Ok(text) => Next::Return(text),
+            Err(gap) => Next::Gap(gap),
+        };
+    }
+    let of = s.mem.get(r);
+    let Some(reply) = of.reply().filter(|_| of.state == DONE) else {
+        return Next::Return(Value::NULL);
+    };
+    let body = s.mem.get(reply).body;
+    match (&kind[..], s.stage()) {
+        ("document", _) => document(s, r),
+        // The standard keeps the value; Chrome 159 reads the text again for each who asks.
+        ("json", 0) if body == Value::NULL => Next::Return(Value::NULL),
+        ("json", 0) => {
+            let text = body::decoded(store, s.mem, body);
+            s.catch_at(THREW);
+            s.run(Machine::ReadJson, [text], OWN, READ)
+        }
+        ("json", READ) => Next::Return(s.at(OWN)),
+        ("json", _) => {
+            s.caught();
+            Next::Return(Value::NULL)
+        }
+        ("arraybuffer", _) => {
+            if s.mem.get(r).kept == Value::HOLE {
+                let bytes = match body {
+                    Value::NULL => Vec::new(),
+                    body => body::bytes(store, s.mem, body),
+                };
+                let made = encoding::buffer(s.interpreter, s.mem, &bytes);
+                s.mem.edit(r).kept = Value::object(made);
+            }
+            Next::Return(s.mem.get(r).kept)
+        }
+        _ => Next::Gap("a Blob"),
+    }
+}

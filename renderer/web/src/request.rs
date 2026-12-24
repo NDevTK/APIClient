@@ -3,6 +3,7 @@
 
 use crate::address::{self, Resolved};
 use crate::body;
+use crate::exchange;
 use crate::headers::{Guard, Headers};
 use crate::member::web;
 use crate::module;
@@ -23,7 +24,7 @@ record! {
         pub id: u32,
         /// The element that asked, or none.
         pub element: Ref<Node>,
-        /// The promise of `fetch()`, or a hole.
+        /// The promise of `fetch()`, the XMLHttpRequest that sent it, or a hole.
         pub promise: Value,
         /// The module script that waits for it, or a hole.
         pub module: Value,
@@ -71,9 +72,12 @@ pub enum Use {
     Navigation,
     /// Fetch §5.6 fetch(), which nothing waits for but its promise.
     Fetch,
+    /// XMLHttpRequest §3.5.6 send(), and one for which its script stands still.
+    Exchange,
+    Pauses,
 }
 
-const USES: [Use; 11] = [
+const USES: [Use; 13] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -85,6 +89,8 @@ const USES: [Use; 11] = [
     Use::TextModule,
     Use::Navigation,
     Use::Fetch,
+    Use::Exchange,
+    Use::Pauses,
 ];
 
 /// What a request says beside its address, headers and body, each as the place of its word in a list.
@@ -251,6 +257,20 @@ pub fn value(r: Ref<Request>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
 }
 
+/// Nobody waits for the answer of the request any more.
+///
+/// Residual: who sends it is not told, so its answer still comes and is let go. It comes with `Cancel` of the messages.
+pub fn cancel(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let of = mem.edit(r);
+    if of.answer == Value::HOLE {
+        of.answer = Value::FALSE;
+        if of.id != 0 {
+            let all = tasks::of(interpreter, mem);
+            mem.edit(all).open -= 1;
+        }
+    }
+}
+
 /// The request of this number was answered: with a `Row` of an image's width and height, with a reply (`body::reply`), or with
 /// null.
 pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
@@ -268,7 +288,11 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation => mem.edit(r).answer = answer,
+        Use::Navigation | Use::Pauses => mem.edit(r).answer = answer,
+        Use::Exchange => {
+            mem.edit(r).answer = answer;
+            exchange::answered(interpreter, mem, r);
+        }
         Use::Module | Use::JsonModule | Use::TextModule => {
             mem.edit(r).answer = answer;
             module::answered(interpreter, mem, r, answer);
@@ -319,7 +343,7 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             destination: match of.purpose() {
-                Use::Fetch => "",
+                Use::Fetch | Use::Exchange | Use::Pauses => "",
                 Use::Image | Use::LazyImage => "image",
                 Use::JsonModule => "json",
                 Use::TextModule => "text",

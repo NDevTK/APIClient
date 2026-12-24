@@ -21,7 +21,7 @@ use renderer_web::request::{self, Request};
 pub use renderer_web::request::{Filter, Parts, Reply, Sent, Use};
 use renderer_web::script::{self, Prepared};
 use renderer_web::tasks::{self, Ready};
-use renderer_web::{body, history, javascript, markup, window};
+use renderer_web::{body, exchange, history, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
@@ -40,6 +40,8 @@ record! {
         parser: Ref<Parser>,
         /// HTML §4.12.1.1 "pending parsing-blocking script", a `Request`.
         blocks: Ref<Request>,
+                /// The request that the script on top of the stack stands still for.
+        pauses: Ref<Request>,
         /// The request that the machine at the bottom of the stack ends.
         running: Ref<Request>,
         /// How many of the scripts for the end of the document had their turn.
@@ -318,6 +320,17 @@ impl<'s> Pages<'s> {
                 });
             }
             let page = world.anchor::<Page>();
+            if let Some(pauses) = world.mem.get(page).pauses.some() {
+                if world.mem.get(pauses).answer == Value::HOLE {
+                    let requests = world.mem.get(tasks::of(&self.interpreter, &world.mem)).open;
+                    return Rest::Waits {
+                        requests,
+                        time: None,
+                    };
+                }
+                world.mem.edit(page).pauses = Ref::NONE;
+                machine::answer(&mut world.stack, Value::UNDEFINED);
+            }
             if world.mem.get(page).written != Value::HOLE {
                 let page = world.mem.edit(page);
                 let (parser, text) = (page.parser, std::mem::take(&mut page.written));
@@ -376,7 +389,7 @@ impl<'s> Pages<'s> {
         let page = world.anchor::<Page>();
         let of = world.mem.edit(page);
         let (parser, running) = (of.parser, of.running);
-        (of.parses, of.running) = (0, Ref::NONE);
+        (of.parses, of.running, of.pauses) = (0, Ref::NONE, Ref::NONE);
         while Parser::has_insertion_point(&world.mem, parser) {
             Parser::script_ran(&mut world.mem, parser);
         }
@@ -601,6 +614,10 @@ impl<'s> Pages<'s> {
                 })
             }
             interpret::Rest::Host { call, value, .. } => {
+                if let Some(request) = exchange::paused(self.store, call, value) {
+                    world.mem.edit(page).pauses = request;
+                    return None;
+                }
                 machine::answer(&mut world.stack, Value::UNDEFINED);
                 if let Some(text) = history::asked(&world.mem, value) {
                     let member = call;

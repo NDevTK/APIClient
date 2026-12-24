@@ -330,9 +330,8 @@ pub fn update_image(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Nod
         let old = request(old.value);
         if mem.get(old).answer == Value::HOLE {
             let (all, purpose) = (tasks::of(interpreter, mem), mem.get(old).purpose());
-            mem.edit(old).answer = Value::FALSE;
+            request::cancel(interpreter, mem, old);
             let of = mem.edit(all);
-            of.open -= 1;
             of.images -= u32::from(purpose == Use::Image);
         }
     }

@@ -50,11 +50,20 @@ fn echo(sent: Sent) -> Reply {
         headers.join(","),
         text(&body)
     );
+    good(sent.address, "application/json", body.into_bytes())
+}
+
+/// What the server of `chrome.mjs` says of a body.
+fn good(url: String, kind: &str, body: Vec<u8>) -> Reply {
     Reply {
-        url: sent.address,
+        url,
         status: 200,
-        headers: vec![("content-type".to_owned(), "application/json".to_owned())],
-        body: body.into_bytes(),
+        status_text: "OK".to_owned(),
+        headers: vec![
+            ("content-type".to_owned(), kind.to_owned()),
+            ("content-length".to_owned(), body.len().to_string()),
+        ],
+        body,
         ..Reply::default()
     }
 }
@@ -122,7 +131,11 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 if first == Some(passes) {
                     let (_, asked, sent) = open.remove(0);
                     // No other server answers: its addresses are the names of no file.
-                    let address = sent.address.strip_prefix(origin);
+                    // The server asks nobody for a name and a password.
+                    let asks = sent.address.replace("//user:word@", "//");
+                    let address = asks.strip_prefix(origin);
+                    let address = address.filter(|address| address.starts_with('/'));
+                    let is_own = address.is_some();
                     let address = address.unwrap_or("/of another server")[1..]
                         .split('#')
                         .next()
@@ -133,21 +146,24 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                         // Who runs the page compares, and no case names the right one.
                         _ if !sent.integrity.is_empty() => Answer::Failed,
                         _ if address.starts_with("echo") => Answer::Reply(echo(sent)),
-                        Err(_) if asked.purpose == Use::Fetch => Answer::Reply(Reply {
-                            url: sent.address,
-                            status: 404,
-                            status_text: "Not Found".to_owned(),
-                            ..Reply::default()
-                        }),
+                        Err(_)
+                            if asked.purpose == Use::Fetch
+                                || is_own
+                                    && matches!(asked.purpose, Use::Exchange | Use::Pauses) =>
+                        {
+                            Answer::Reply(Reply {
+                                url: sent.address,
+                                status: 404,
+                                status_text: "Not Found".to_owned(),
+                                ..Reply::default()
+                            })
+                        }
                         Err(_) => Answer::Failed,
                         Ok(_) if is_image => Answer::Image(3, 4),
-                        Ok(source) => Answer::Reply(Reply {
-                            url: format!("{origin}/{address}"),
-                            status: 200,
-                            headers: vec![("content-type".to_owned(), kind_of(&address))],
-                            body: source,
-                            ..Reply::default()
-                        }),
+                        Ok(source) => {
+                            let url = format!("{origin}/{address}");
+                            Answer::Reply(good(url, &kind_of(&address), source))
+                        }
                     };
                     pages.pass(&mut world, passes);
                     pages.answer(&mut world, asked.id, answer);
@@ -178,15 +194,15 @@ fn check(name: &str) {
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
         let found = run(name, quantum, parks);
-        for (i, line) in expected.iter().enumerate() {
+        let wrong = expected.iter().enumerate().filter_map(|(i, line)| {
             let found = found.get(i).map_or("nothing", |line| line);
-            assert_eq!(
-                found,
-                *line,
-                "line {} of {name}, {quantum} units a turn, parked: {parks}",
-                i + 1
-            );
-        }
+            (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))
+        });
+        let wrong: String = wrong.take(12).collect();
+        assert!(
+            wrong.is_empty(),
+            "lines of {name}, {quantum} units a turn, parked: {parks}\n{wrong}"
+        );
         assert_eq!(found.len(), expected.len(), "lines of {name}");
     }
 }
@@ -229,6 +245,11 @@ fn a_javascript_address_runs_as_in_chrome() {
 #[test]
 fn a_click_follows_a_link_as_in_chrome() {
     check("click");
+}
+
+#[test]
+fn an_exchange_goes_as_in_chrome() {
+    check("xhr");
 }
 
 #[test]

@@ -2,17 +2,19 @@
 //!
 //! The bytes of a body are a text whose units are the bytes, so that what an unknown had a part in still says so.
 //!
-//! Residual: a body is there as a whole. `body`, a ReadableStream, `arrayBuffer()`, `bytes()`, `blob()` and `formData()` are absent
+//! Residual: a body is there as a whole. `body`, a ReadableStream, `blob()` and `formData()` are absent
 //! until those classes are built, and a page that reads a reply in pieces finds no `body`.
 //! Residual: a reply is what came on the visit and not a source of its own: no path asks what the page does with another one.
 
 use crate::address::{self, Resolved};
+use crate::encoding;
 use crate::fetch;
 use crate::given::{Given, GivenText};
 use crate::headers::{self, Guard, Headers};
 use crate::member::{Built, NEW, does, steps, type_error, web};
 use crate::platform;
 use crate::request::{Filter, Reply, Request};
+use crate::search_params;
 use crate::tasks;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -30,10 +32,10 @@ use renderer_js::text;
 record! {
     pub struct Response = 56 {
         /// The number of a `Filter`.
-        kind: u16,
-        status: u32,
+                kind: u16,
+        pub status: u32,
         url: Value,
-        status_text: Value,
+                pub status_text: Value,
         headers: Ref<Headers>,
         /// The object that stands for the headers, once a script asked for it.
         headers_object: Value,
@@ -70,7 +72,7 @@ pub fn bytes(store: &Store, mem: &Mem, body: Value) -> Vec<u8> {
 }
 
 /// "UTF-8 decode" of a body.
-fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
+pub fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
     let bytes = bytes(store, mem, body);
     if bytes.is_ascii() {
         return body;
@@ -106,6 +108,18 @@ pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Val
 
 pub fn of(v: Value) -> Ref<Response> {
     v.as_handle::<{ tag::STATE }, _>().expect("a response")
+}
+
+/// Its URL without the fragment.
+pub fn address(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Value {
+    let url = mem.get(r).url;
+    without_fragment(store, mem, url)
+}
+
+pub fn without_fragment(store: &Store, mem: &mut Mem, url: Value) -> Value {
+    let units = text::units(store, mem, url);
+    let end = units.iter().position(|unit| *unit == u16::from(b'#'));
+    end.map_or(url, |end| text::cut(store, mem, url, 0, end as u32))
 }
 
 pub fn headers(mem: &Mem, r: Ref<Response>) -> Ref<Headers> {
@@ -144,16 +158,85 @@ pub fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Response>
     platform::make(interpreter, mem, Home::Response, value(r))
 }
 
-/// §5.2 "extract" a body from what a BodyInit was converted to: its bytes, and its type if it has one.
+/// The types of bodies that no text of the page names, by the numbers that `extract` gives.
+const TYPES: [&str; 2] = [
+    "application/x-www-form-urlencoded;charset=UTF-8",
+    "text/html;charset=UTF-8",
+];
+
+/// §5.2 "extract" a body from what a BodyInit was converted to, or from what `prepare` made of it: its bytes, and its type if it
+/// has one.
+///
+/// Residual: a Blob, a FormData and a ReadableStream, which are built with their classes.
 pub fn extracted(
-    store: &Store,
+    interpreter: &Interpreter<'_>,
     mem: &mut Mem,
     v: Value,
 ) -> Result<(Value, Option<&'static str>), Stop> {
+    let store: &Store = interpreter.store;
     if text::is_text(v) {
         return Ok((encoded(store, mem, v), Some("text/plain;charset=UTF-8")));
     }
-    Err(Stop::Gap("a body that is no text"))
+    if let Some(row) = v.as_handle::<{ tag::STATE }, Row>() {
+        let cells = mem.get(row).cells;
+        let [text, kind] = [0, 1].map(|i| cells.get(mem, i).expect("a text and its type"));
+        let kind = TYPES[kind.as_int().expect("a number of a type") as usize];
+        return Ok((encoded(store, mem, text), Some(kind)));
+    }
+    let r = v.as_object().expect("a BodyInit is a text or an object");
+    if platform::interface_of(store, mem, r).is_none() {
+        let bytes = encoding::bytes_of(mem, v);
+        return Ok((text::of_latin1(mem, &bytes), None));
+    }
+    match search_params::known(store, mem, r) {
+        Some(text) => Ok((encoded(store, mem, text), Some(TYPES[0]))),
+        None => Err(Stop::Gap(
+            "a body of a class that is not built, or that asks",
+        )),
+    }
+}
+
+/// Puts what `extracted` takes into the cell: a body that takes work is written by a machine first.
+pub fn prepare(s: &mut Step<'_, '_>, v: Value, into: usize, then: i32) -> Next {
+    let store: &Store = s.interpreter.store;
+    let home = v
+        .as_object()
+        .and_then(|r| platform::interface_of(store, s.mem, r));
+    let writes = |home: Home| home.is(Home::Document) || home == Home::URLSearchParams;
+    if home.is_some_and(writes) {
+        return s.run(web(store).extract, [v], into, then);
+    }
+    s.give(into, v, then)
+}
+
+/// The text of a URLSearchParams or a Document in `A`, in a `Row` with the number of its type.
+pub fn extract(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const LISTED: i32 = 1;
+    const WRITTEN: i32 = 2;
+    const DOCUMENT: i32 = 3;
+    let (store, given) = (s.interpreter.store, s.object(A));
+    let number = match s.stage() {
+        0 => {
+            let home = platform::interface_of(store, s.mem, given);
+            if home != Some(Home::URLSearchParams) {
+                let given = [Value::HOLE, Value::object(given)];
+                return s.run(web(store).serialize, given, GOT, DOCUMENT);
+            }
+            return match search_params::ready(store, s.mem, given) {
+                Some((machine, given)) => s.run(machine, [given], GOT, LISTED),
+                None => s.to(LISTED),
+            };
+        }
+        LISTED => {
+            let row = search_params::row(s.mem, given);
+            return s.run(web(store).write_form, [row], GOT, WRITTEN);
+        }
+        WRITTEN => 0,
+        _ => 1,
+    };
+    let made = List::default().extend(s.mem, [s.at(GOT), Value::int(number)]);
+    Next::Return(Row::value(Row::of(s.mem, made)))
 }
 
 /// Whose body it is.
@@ -196,6 +279,8 @@ impl Whose {
 
 const TEXT: i32 = 0;
 const JSON: i32 = 1;
+const BUFFER: i32 = 2;
+const BYTES: i32 = 3;
 
 /// §5.3 "consume body": a promise, and the task that settles it.
 fn consume(call: &mut Call<'_, '_>, how: i32) -> Result<Value, Stop> {
@@ -219,6 +304,19 @@ pub fn consumed(s: &mut Step<'_, '_>) -> Next {
     const READ: i32 = 1;
     const THREW: i32 = 2;
     let (promise, what) = match s.stage() {
+        0 if matches!(s.at(C).as_int(), Some(BUFFER | BYTES)) => {
+            let bytes = match s.at(B) {
+                Value::NULL => Vec::new(),
+                body => bytes(s.interpreter.store, s.mem, body),
+            };
+            s.work.charge(bytes.len() as u64);
+            let made = if s.at(C) == Value::int(BUFFER) {
+                encoding::buffer(s.interpreter, s.mem, &bytes)
+            } else {
+                encoding::array(s.interpreter, s.mem, &bytes)
+            };
+            (s.at(A), Value::object(made))
+        }
         0 => {
             let body = s.at(B);
             let text = match body {
@@ -258,6 +356,8 @@ pub const BODY: &[Built] = &[
         let is_used = whose.body(call.mem) != Value::NULL && whose.is_used(call.mem);
         Ok(Value::boolean(is_used))
     }),
+    does("arrayBuffer", |call| consume(call, BUFFER)),
+    does("bytes", |call| consume(call, BYTES)),
     does("text", |call| consume(call, TEXT)),
     does("json", |call| consume(call, JSON)),
 ];
@@ -332,7 +432,7 @@ pub const RESPONSE: &[Built] = &[
     does(NEW, |call| {
         let body = match call.given(0) {
             Value::NULL => None,
-            v => Some(extracted(call.interpreter.store, call.mem, v)?),
+            v => Some(extracted(call.interpreter, call.mem, v)?),
         };
         let r = initialized(call, call.given(1), body)?;
         let r = object(call.interpreter, call.mem, r);
@@ -378,12 +478,9 @@ pub const RESPONSE: &[Built] = &[
         let kind = KINDS[usize::from(call.mem.get(this(call)).kind)];
         Ok(Value::name(call.interpreter.store.name(kind).0))
     }),
-    // Without the fragment.
     does("url", |call| {
-        let (store, url) = (call.interpreter.store, call.mem.get(this(call)).url);
-        let units = text::units(store, call.mem, url);
-        let end = units.iter().position(|unit| *unit == u16::from(b'#'));
-        Ok(end.map_or(url, |end| text::cut(store, call.mem, url, 0, end as u32)))
+        let r = this(call);
+        Ok(address(call.interpreter.store, call.mem, r))
     }),
     does("redirected", |call| {
         Ok(Value::boolean(call.mem.get(this(call)).redirected != 0))

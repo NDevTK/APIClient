@@ -153,6 +153,12 @@ pub fn own(
     kept.value.as_handle::<{ tag::STATE }, _>()
 }
 
+/// Whether the object has a listener of any event.
+pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>) -> bool {
+    let list = own(interpreter, mem, r);
+    list.is_some_and(|list| all(mem, list).next().is_some())
+}
+
 /// The list of an object that hears events of the type, as far as one that has none would not hear them.
 pub fn heard(
     interpreter: &mut Interpreter<'_>,

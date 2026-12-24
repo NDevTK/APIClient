@@ -159,6 +159,10 @@ pub struct Web {
     pub javascript: Machine,
     pub activate: Machine,
     pub restore: Machine,
+    pub exchange: Machine,
+    pub extract: Machine,
+    pub parse_document: Machine,
+    pub serialize: Machine,
     pub rejects: u32,
     /// `history::traverse`.
     pub traverse: Machine,
@@ -622,6 +626,17 @@ pub fn tables() -> Tables {
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
     let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
     let activate = machine(&mut tables, "activate", 1, crate::activation::activate);
+    let exchange = machine(&mut tables, "exchange", 1, crate::exchange::proceed);
+    let extract = machine(&mut tables, "extract", 1, crate::body::extract);
+    let parse_document = machine(
+        &mut tables,
+        "parse_document",
+        2,
+        crate::markup::parse_document,
+    );
+    let serialize = machine(&mut tables, "serialize", 6, |s| {
+        crate::markup::serialize(s, false)
+    });
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
@@ -743,6 +758,10 @@ pub fn tables() -> Tables {
         javascript,
         activate,
         restore,
+        exchange,
+        extract,
+        parse_document,
+        serialize,
         rejects,
         traverse,
         forward,

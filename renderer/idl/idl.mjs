@@ -114,6 +114,9 @@ const INTERFACES = `
   WheelEvent
   Window
   XMLDocument
+  XMLHttpRequest
+  XMLHttpRequestEventTarget
+  XMLHttpRequestUpload
   XMLSerializer
   XPathEvaluator
   XPathExpression
@@ -487,7 +490,7 @@ if (asked >= 0) {
     if (more.length && home.name !== "Window") console.log(`${home.name} has beside the files: ${[...new Set(more)].join(" ")}`);
   });
   const version = execFileSync(process.argv[asked + 1], ["--version"], { encoding: "utf8" }).trim();
-  writeFileSync(here("lacks.txt"), `# What ${version} lacks of the Web IDL files: written by idl.mjs --ask.\n${missing.join("\n")}\n`);
+  writeFileSync(here("lacks.txt"), `# What ${version} lacks of the Web IDL files: written by idl.mjs --ask.\n${missing.sort().join("\n")}\n`);
   console.log(`Chrome lacks ${missing.length} interfaces and members`);
   process.exit(0);
 }

@@ -7,7 +7,8 @@
 use crate::convert::given_back;
 use crate::exception;
 use crate::given::Given;
-use crate::member::{Act, Built, steps, thread, web};
+use crate::member::{Act, Built, NEW, does, steps, thread, web};
+use crate::platform;
 use crate::script;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
@@ -16,6 +17,7 @@ use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::{Html, Parser, Rest, Start};
+use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::need;
@@ -23,7 +25,7 @@ use renderer_js::object::{ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text::{self, Flat};
 
-const XML: &str = "the markup of an XML document";
+pub const XML: &str = "the markup of an XML document";
 
 pub const ELEMENT: &[Built] = &[
     Built {
@@ -93,6 +95,62 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
     match rest {
         Rest::Done => Next::Return(Value::object(Parser::root(s.mem, parser))),
         // A script of a fragment is "already started", so to prepare it does nothing.
+        Rest::Script(_) => {
+            Parser::script_ran(s.mem, parser);
+            Next::More
+        }
+        Rest::Quantum | Rest::Full => Next::More,
+        Rest::Input => unreachable!("the input is closed"),
+    }
+}
+
+/// HTML §8.5.1 The DOMParser interface.
+pub const PARSES: &[Built] = &[
+    does(NEW, |call| {
+        let r = platform::make(call.interpreter, call.mem, Home::DOMParser, Value::HOLE);
+        platform::made(call, r)
+    }),
+    steps("parseFromString", 0, |s| {
+        let store: &Store = s.interpreter.store;
+        let html = Value::name(store.name("text/html").0);
+        if s.given(1) != html {
+            return Next::Gap(XML);
+        }
+        let document = window::document(s.interpreter, s.mem);
+        let given = [s.given(0), node::address(s.mem, document)];
+        s.run_last(web(store).parse_document, given)
+    }),
+];
+
+/// The document that the text in `A` makes, whose address is in `B`: HTML §8.5.1 "parse HTML from a string", of which no script runs.
+pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
+    const PARSER: usize = OWN;
+    const DOCUMENT: usize = OWN + 1;
+    let store: &Store = s.interpreter.store;
+    if s.stage() == 0 {
+        let document = node::document(s.mem, Home::HTMLDocument, s.interpreter.realm);
+        node::set_address(s.mem, document, s.at(B));
+        let start = Start {
+            document,
+            scripting: false,
+            keeps_mode: false,
+            shadow_roots: false,
+        };
+        let parser = Parser::new(s.mem, start);
+        let text = s.at(A);
+        Parser::feed(s.mem, parser, text);
+        Parser::close(s.mem, parser);
+        s.set(PARSER, Value::handle::<{ tag::STATE }, _>(parser));
+        s.set(DOCUMENT, Value::object(document));
+        s.enter(1);
+    }
+    let parser = s.at(PARSER).as_handle::<{ tag::STATE }, Parser>();
+    let parser = parser.expect("made in the first stage");
+    let rest = html(s.interpreter).parse(store, s.mem, parser, s.work);
+    // Its images are asked for by nobody: the document is not shown.
+    drop(Parser::take_images(s.mem, parser));
+    match rest {
+        Rest::Done => Next::Return(s.at(DOCUMENT)),
         Rest::Script(_) => {
             Parser::script_ran(s.mem, parser);
             Next::More
@@ -342,7 +400,7 @@ const UNITS: usize = 1024;
 ///
 /// Residual: what a custom element's `is` value and its registry add. The diff that builds custom elements writes them; until
 /// then no element has either.
-fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
+pub fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
     let (this, store) = (s.object(B), s.interpreter.store);
     let root = target(s.mem, this);
     if s.stage() == 0 {

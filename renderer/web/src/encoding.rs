@@ -13,6 +13,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::buffer::buffer_of;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::bytes::{Bytes, Element, Window};
+use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
@@ -31,16 +32,7 @@ pub const ENCODER: &[Built] = &[
         let given = call
             .text_of(0)
             .map_or(String::new(), |given| given.to_string());
-        let given = given.as_bytes();
-        let buffer = call.interpreter.new_buffer(call.mem, given.len() as u32);
-        let window = Window {
-            buffer,
-            offset: 0,
-            length: Some(given.len() as u32),
-            element: Element::Uint8,
-        };
-        write(call.mem, window, given);
-        let r = call.interpreter.typed_array(call.mem, window);
+        let r = array(call.interpreter, call.mem, given.as_bytes());
         Ok(Value::object(r))
     }),
     does("encodeInto", |call| {
@@ -138,6 +130,71 @@ const LABELS: [(&str, &str); 40] = [
     ("x-user-defined", "x-user-defined"),
 ];
 
+/// §4.2 "get an encoding from a label": its name in lower case.
+pub fn named(label: &str) -> Option<&'static str> {
+    let is_space = |c| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');
+    let label = label.trim_matches(is_space).to_ascii_lowercase();
+    let found = LABELS
+        .iter()
+        .find(|of| of.1.split(' ').any(|of| of == label));
+    found.map(|of| of.0)
+}
+
+/// The units of the bytes in the encoding of this name, how many of them stand for bytes that are none, and the bytes at the end
+/// that more could make a character; or none for an encoding that is not built.
+fn read<'a>(name: &str, given: &'a [u8]) -> Option<(Vec<u16>, usize, &'a [u8])> {
+    Some(match name {
+        "utf-8" => of_utf8(given),
+        "utf-16le" => of_utf16(given, u16::from_le_bytes),
+        "utf-16be" => of_utf16(given, u16::from_be_bytes),
+        "windows-1252" => {
+            let unit = |byte: &u8| match byte {
+                0x80..=0x9F => LATIN[usize::from(*byte) - 0x80],
+                _ => u16::from(*byte),
+            };
+            (given.iter().map(unit).collect(), 0, &[][..])
+        }
+        _ => return None,
+    })
+}
+
+/// §6 "decode" with this encoding where no mark names another, or none for one that is not built.
+pub fn units(name: &str, given: &[u8]) -> Option<Vec<u16>> {
+    let (name, given) = match given {
+        [0xEF, 0xBB, 0xBF, rest @ ..] => ("utf-8", rest),
+        [0xFE, 0xFF, rest @ ..] => ("utf-16be", rest),
+        [0xFF, 0xFE, rest @ ..] => ("utf-16le", rest),
+        rest => (name, rest),
+    };
+    let (mut units, _, left) = read(name, given)?;
+    units.extend((!left.is_empty()).then_some(BAD));
+    Some(units)
+}
+
+/// A new ArrayBuffer of the bytes.
+pub fn buffer(interpreter: &Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Ref<Object> {
+    let buffer = interpreter.new_buffer(mem, given.len() as u32);
+    let window = Window {
+        buffer,
+        offset: 0,
+        length: Some(given.len() as u32),
+        element: Element::Uint8,
+    };
+    write(mem, window, given);
+    buffer
+}
+
+/// A new Uint8Array of the bytes.
+pub fn array(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Ref<Object> {
+    let window = Window {
+        buffer: buffer(interpreter, mem, given),
+        offset: 0,
+        length: Some(given.len() as u32),
+        element: Element::Uint8,
+    };
+    interpreter.typed_array(mem, window)
+}
+
 /// The cells of a decoder's `Row`: the place of its encoding in `LABELS`, "error mode" is fatal, "ignore BOM", "do not flush", "BOM
 /// seen", and the bytes of a character that has not ended.
 const ENCODING: u32 = 0;
@@ -163,11 +220,8 @@ fn encoding(call: &Call<'_, '_>) -> &'static str {
 pub const DECODER: &[Built] = &[
     does(NEW, |call| {
         let given = call.text_of(0).expect("a text").to_string();
-        let is_space = |c| matches!(c, '\t' | '\n' | '\x0C' | '\r' | ' ');
-        let label = given.trim_matches(is_space).to_ascii_lowercase();
-        let found = LABELS
-            .iter()
-            .position(|of| of.1.split(' ').any(|of| of == label));
+        let found = named(&given);
+        let found = found.and_then(|name| LABELS.iter().position(|of| of.0 == name));
         let Some(place) = found.filter(|place| LABELS[*place].0 != "replacement") else {
             let why = format!("The encoding label provided ('{given}') is invalid.");
             let web = crate::member::web(call.interpreter.store);
@@ -281,19 +335,8 @@ fn decode(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if call.given(0) != Value::HOLE {
         given.extend(bytes_of(call.mem, call.given(0)));
     }
-    let (units, wrong, left) = match encoding(call) {
-        "utf-8" => of_utf8(&given),
-        "utf-16le" => of_utf16(&given, u16::from_le_bytes),
-        "utf-16be" => of_utf16(&given, u16::from_be_bytes),
-        _ => {
-            let unit = |byte: &u8| match byte {
-                0x80..=0x9F => LATIN[usize::from(*byte) - 0x80],
-                _ => u16::from(*byte),
-            };
-            (given.iter().map(unit).collect(), 0, &[][..])
-        }
-    };
-    let (mut units, mut wrong) = (units, wrong);
+    let read = read(encoding(call), &given).expect("the constructor refuses what is not built");
+    let (mut units, mut wrong, left) = read;
     let has_end = more != Value::TRUE;
     let left = if has_end {
         if !left.is_empty() {
