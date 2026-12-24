@@ -1810,9 +1810,15 @@ impl<'s> Interpreter<'s> {
     }
 }
 
-/// The calls of the page that the path stands in, the innermost first: the number of each one's code and how far it is. The
-/// machines that run for them are none.
+/// The calls of the page that the path stands in, the innermost first: the number of each one's code and the instruction that it runs.
+/// The machines that run for them are none.
 pub fn calls<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u32)> + 'a {
+    // A machine may stand on a call that ran none yet.
+    going_on(mem, stack).map(|(code, next)| (code, next.saturating_sub(1)))
+}
+
+/// The same, with the instruction that each goes on with.
+fn going_on<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u32)> + 'a {
     let first = (stack.size() > 0).then(|| stack.running());
     let frames = std::iter::successors(first, |frame| stack.caller(mem, *frame));
     frames.filter_map(|frame| {
@@ -1822,17 +1828,17 @@ pub fn calls<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u
         }
         let resting = cell(cell::PC).as_int();
         let resting = resting.expect("a frame says where it goes on") as u32;
-        Some((code_of(mem, cell(cell::FUNCTION)), resting - 1))
+        Some((code_of(mem, cell(cell::FUNCTION)), resting))
     })
 }
 
 /// The place in the code that a path rests at with a question, or none outside of all scripts.
 pub fn asks_at(mem: &Mem, stack: &Stack) -> Option<(u32, u32)> {
-    let (code, before) = calls(mem, stack).next()?;
+    let (code, next) = going_on(mem, stack).next()?;
     // An instruction that asks is run again, and one that a machine works for is behind it.
     let cell = stack.cell(mem, stack.running(), machine::cell::MACHINE as usize);
     let is_machine = cell.as_int().is_some();
-    Some((code, if is_machine { before } else { before + 1 }))
+    Some((code, next.saturating_sub(is_machine.into())))
 }
 
 /// Where a function's frame goes on.

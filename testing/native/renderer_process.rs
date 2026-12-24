@@ -698,7 +698,11 @@ fn stand_in(mode: &str) -> ! {
         let document = Document(1);
         let mut channel = CHANNEL.get().expect("it was set");
         // Where the zone closed it, the exit code is what is left.
-        let _ = channel.write_all(&frame(&ToHost::Gap { document, what }));
+        let _ = channel.write_all(&frame(&ToHost::Gap {
+            document,
+            what,
+            on: On::Page,
+        }));
     }));
     let _sealed = locked.seal();
     let mut reader = Reader::default();

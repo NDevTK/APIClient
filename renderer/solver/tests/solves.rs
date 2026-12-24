@@ -954,6 +954,17 @@ fn an_address_made_of_an_unknown_is_solved() {
     );
 }
 
+/// JSON that was computed has no text of a source behind its values: what is asked of them is given, and nothing is sought.
+#[test]
+fn a_value_of_computed_json_is_asked() {
+    let source = "var v = JSON.parse('[' + unknown('h', 'ab').length + ']')[0];
+        print(v === 5 ? 'five' : 'some', typeof v === 'string');";
+    let mut ends: Vec<_> = explore(source, 1000).0;
+    ends.sort_by_key(|end| end.printed.clone());
+    let printed: Vec<_> = ends.iter().map(|end| end.printed.join(" ")).collect();
+    assert_eq!(printed, ["", "five false", "some unknown() false"]);
+}
+
 /// One whose scheme and host are from outside too: what is asked of its host is sought in the text.
 #[test]
 fn an_address_whose_host_is_unknown_is_solved() {

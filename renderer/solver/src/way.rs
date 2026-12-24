@@ -127,8 +127,15 @@ impl Way {
             return;
         }
         let of = held.sources().next().and_then(|name| self.source(name));
-        let of = of.expect("JSON from outside has a source");
-        let (class, read) = (of.class, of.read.clone());
+        // JSON that was computed, as of a number, says no source that another text could be put into: its values are what they are.
+        let (class, read) = of.map_or_else(
+            || {
+                let root = RefCell::new(None);
+                let way = Way::default();
+                (Class::Other, Rc::new(Read { root, way }))
+            },
+            |of| (of.class, of.read.clone()),
+        );
         let json = self.made(&held.steps);
         let text = json.and_then(|json| json::text(&json, &held.pointer));
         let text = Text::from_units(&text.unwrap_or_default());

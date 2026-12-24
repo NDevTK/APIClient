@@ -96,6 +96,10 @@ impl Named<'_> {
         let (mut of, mut path) = (of.clone(), None);
         let (mut is_built, mut is_absent) = (false, false);
         while let Some(within) = self.way.source(of.source).and_then(|of| of.within.clone()) {
+            // A value of JSON that was computed is all that is known of where it is from.
+            let Some(source) = within.sources().next() else {
+                break;
+            };
             is_built |= !self.is_given(&within);
             let json = self.way.made(&within.steps).unwrap_or_default();
             let value = json::at(&json, &within.pointer);
@@ -115,8 +119,7 @@ impl Named<'_> {
             if within.steps.len() > 1 {
                 of.kept = of.kept.max(Kept::Decoded);
             }
-            let source = within.sources().next();
-            of.source = source.expect("JSON from outside has a source");
+            of.source = source;
             path = path.or(Some(within.pointer.clone()));
         }
         Read {
