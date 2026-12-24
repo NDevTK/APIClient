@@ -1,6 +1,7 @@
 //! How a text was put together from an unknown's: what stands beside its units, and between which places they were cut out. It
 //! says where units stand, whatever text the unknown has, and nothing of what was done to them.
 
+use crate::spot::Spot;
 use crate::store::{Name, Store};
 use crate::text;
 use renderer_base::Text;
@@ -196,6 +197,8 @@ pub enum Step {
     Known(Text),
     /// The text of a source.
     Of(Name),
+    /// The text that stands at a place of a JSON text.
+    At(Ref<Spot>),
     /// Units that were made of an unknown on the path as it stands, and that say no more of it.
     Made(Text),
     /// The last text behind the one before.
@@ -230,6 +233,9 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
             text::Made::Known => steps.push(Step::Known(text::whole(store, mem, v))),
             text::Made::Of(unknown) if let Some(source) = mem.get(unknown).source() => {
                 steps.push(Step::Of(source));
+            }
+            text::Made::Of(unknown) if let Some(spot) = mem.get(unknown).spot.some() => {
+                steps.push(Step::At(spot));
             }
             text::Made::Of(_) | text::Made::Other(_) => {
                 steps.push(Step::Made(text::whole(store, mem, v)));

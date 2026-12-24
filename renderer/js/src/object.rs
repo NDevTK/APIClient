@@ -145,6 +145,8 @@ classes! {
     MapIterator = 4,
     /// ECMAScript §22.2.8 Properties of RegExp Instances: the source, the flags, and the program's place in the store.
     Regexp = 1,
+    /// An ordinary object that was read from a JSON text which an unknown holds: its `Spot`.
+    Json = 1,
     /// What JSON.rawJSON gives.
     RawJson = 0,
     /// ECMAScript §22.2.9 RegExp String Iterator Objects: the matcher, the text, and whether it is global, unicode or done.

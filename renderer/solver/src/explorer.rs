@@ -6,7 +6,7 @@
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
 use crate::attack::{Attack, Finding, Sites};
-use crate::fact::{Fact, Said, Step, said};
+use crate::fact::{Fact, Held, Learned, Said, Step, said};
 use crate::network::{Given, Left, Marks, Network, Then};
 use crate::plan::Plan;
 use crate::record::{Record, Sighting};
@@ -14,14 +14,14 @@ use crate::recorder::Recorder;
 use crate::stand::{Replay, Stand};
 use crate::trail::Trail;
 use crate::way::{Mark, Read, Source, Way};
-use renderer_base::{Text, Work};
+use renderer_base::{Text, Work, json};
 use renderer_heap::{Heap, Root, Value, World};
 use renderer_html::Parser;
 use renderer_js::assumed::words;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
-use renderer_js::{machine, pattern, text};
+use renderer_js::{interpret, machine, pattern, text};
 use renderer_page::source::source as source_of;
 use renderer_page::{Faces, Happened, Pages, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
@@ -36,6 +36,9 @@ pub(crate) struct Waiting {
     pub stand: Stand,
     /// The first question whose other answer is this path's to seek: those before are another's.
     from: u32,
+    /// Where in the code the other was asked those, for a path that goes back behind some. From the first on that is asked at another
+    /// place all are this path's: a text that makes other structures may lead the page past some.
+    others: Vec<(u32, u32)>,
     pub aim: Option<Aim>,
 }
 
@@ -47,11 +50,13 @@ pub(crate) struct Aim {
     answer: bool,
     /// Whether the path that was asked there was given no answer.
     free: bool,
-    /// The texts that were tried for it.
+    /// The texts that were tried for it, those of values in JSON beside what they made.
     tried: Vec<(Name, Text)>,
+    /// How many paths they led.
+    led: usize,
     pub arm: Option<Box<Waiting>>,
     /// Where it was asked first: the path, its other side, and the fact that tells them apart.
-    first: Option<Rc<(Way, Way, Fact)>>,
+    first: Option<Rc<(Way, Way, Learned)>>,
     mark: Mark,
     /// The path is to run this program instead of coming to a question.
     attack: Option<Attack>,
@@ -75,6 +80,7 @@ impl Aim {
             answer: true,
             free: true,
             tried: Vec::new(),
+            led: 0,
             arm: None,
             first: None,
             mark: Mark::default(),
@@ -246,6 +252,7 @@ impl<'s> Explorer<'s> {
         let first = Waiting {
             stand: Stand::at(root, Way::default()),
             from: 0,
+            others: Vec::new(),
             aim: None,
         };
         Explorer {
@@ -316,7 +323,7 @@ impl<'s> Explorer<'s> {
         match self.again.front() {
             _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
             _ if self.awaits() || !self.outside.is_empty() => Waits::Answers,
-            Some(seek) => Waits::Again(seek.aim.tried.len()),
+            Some(seek) => Waits::Again(seek.aim.led),
             None => Waits::Nothing,
         }
     }
@@ -328,7 +335,7 @@ impl<'s> Explorer<'s> {
 
     /// Puts a search where it waits.
     fn wait(&mut self, mut seek: Box<Seek>) {
-        if seek.aim.tried.len() < 2 {
+        if seek.aim.led < 2 {
             self.queue.push_back(Item::Seek(seek));
         } else {
             self.give_arm(&mut seek.aim);
@@ -337,6 +344,9 @@ impl<'s> Explorer<'s> {
     }
 
     fn search(&mut self, mut seek: Box<Seek>, work: &mut Work) {
+        if seek.plan.is_at_end() {
+            return self.lead(*seek);
+        }
         let Seek {
             search,
             plan,
@@ -377,7 +387,7 @@ impl<'s> Explorer<'s> {
         }
         match seek.otherwise.pop() {
             // Behind a text that led astray there may be none, and another beside it.
-            None if !seek.aim.tried.len().is_multiple_of(2) && seek.aim.first.is_some() => {
+            None if !seek.aim.led.is_multiple_of(2) && seek.aim.first.is_some() => {
                 let first = seek.aim.first.take().expect("just seen");
                 self.seek(&first.0, &first.1, Some(&first.2), seek.aim);
             }
@@ -408,22 +418,58 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    /// Goes back to where the source was read and on with the text that was found.
+    /// Seeks what makes the path's sources hold this, for a text that another has in it.
+    fn put(&mut self, put: Option<Put>, of: Way, arm: Way, mut aim: Aim) {
+        let Some((plan, held)) = put.and_then(|put| put.plan(&of)) else {
+            return self.give(&mut aim);
+        };
+        self.wait(Box::new(Seek {
+            search: None,
+            plan,
+            held,
+            otherwise: Vec::new(),
+            of,
+            arm,
+            aim,
+        }));
+    }
+
+    /// Goes back to where the source was read and on with the text that was found. That of a value in JSON goes into the JSON first.
     fn lead(&mut self, seek: Seek) {
         let Seek {
             plan: Plan { source, .. },
             held,
             of,
+            arm,
             mut aim,
             ..
         } = seek;
+        if aim.has_tried(source, &held) {
+            return self.give(&mut aim);
+        }
         aim.tried.push((source, held.clone()));
+        if let Some(value) = of.source(source).and_then(|of| of.within.clone()) {
+            let units: Vec<u16> = held.units().collect();
+            let literal = Text::from_units(&json::quoted(&units));
+            let put = within(&of, &value, Some(&literal));
+            return self.put(put, of, arm, aim);
+        }
+        aim.led += 1;
         let stand = self.back(&of, source, held);
         let from = aim.question.saturating_add(1);
+        let others = of.places(from);
+        // The question is asked of a value that is none of its kind. Of one that is, the page does what it does.
+        let asks = aim.first.as_ref().map(|first| &first.2);
+        let is_there = matches!(asks, Some(Learned::Value(of)) if of.makes_container());
+        if is_there {
+            self.counts.solved += 1;
+            aim.mark.set(true);
+        }
         self.queue.push_back(Item::World(Box::new(Waiting {
             stand,
             from,
-            aim: Some(aim),
+            others,
+            aim: (!is_there).then_some(aim),
         })));
     }
 
@@ -441,7 +487,7 @@ impl<'s> Explorer<'s> {
         *read.root.borrow_mut() = Some(other);
         let mut way = read.way.clone();
         // The sources it read later hold what the path found there, not what they held on the visit.
-        let later = of.sources.iter().map(|of| (of.name, of.held.clone()));
+        let later = of.read().map(|of| (of.name, of.held.clone()));
         let later = later.filter(|(other, _)| *other != source && way.source(*other).is_none());
         way.later = later.collect();
         let known = of.source(source).expect("a plan is for a source");
@@ -487,7 +533,7 @@ impl<'s> Explorer<'s> {
     fn comes(&mut self, seek: &Seek, held: Text) -> bool {
         let printed = std::mem::take(&mut self.pages.interpreter.printed);
         let stand = self.back(&seek.of, seek.plan.source, held);
-        let mut here = self.stand(stand, u32::MAX, None);
+        let mut here = self.stand(stand, u32::MAX, Vec::new(), None);
         let mut work = Work::new(1 << 16);
         let comes = loop {
             match self.pages.run(&mut self.world, &mut work) {
@@ -556,7 +602,13 @@ impl<'s> Explorer<'s> {
     }
 
     /// Goes on where a path stands, from the page's start where its world went.
-    fn stand(&mut self, stand: Stand, from: u32, aim: Option<Aim>) -> Here {
+    fn stand(
+        &mut self,
+        stand: Stand,
+        from: u32,
+        others: Vec<(u32, u32)>,
+        aim: Option<Aim>,
+    ) -> Here {
         let root = stand.root.unwrap_or_else(|| {
             let first = self.first.take().expect("the first world is never let go");
             let empty = self.world.switch(first);
@@ -570,6 +622,7 @@ impl<'s> Explorer<'s> {
             replay: stand.replay,
             owed: stand.owed,
             from,
+            others,
             aim,
         }
     }
@@ -603,6 +656,7 @@ impl<'s> Explorer<'s> {
             replay,
             owed,
             from,
+            others,
             aim,
         } = here;
         let done = work.charged();
@@ -616,7 +670,12 @@ impl<'s> Explorer<'s> {
             owed,
             ..Stand::at(root, way)
         };
-        Box::new(Waiting { stand, from, aim })
+        Box::new(Waiting {
+            stand,
+            from,
+            others,
+            aim,
+        })
     }
 
     /// Puts a path where it waits for its next turn.
@@ -643,8 +702,13 @@ impl<'s> Explorer<'s> {
     }
 
     fn run(&mut self, waiting: Box<Waiting>, work: &mut Work) {
-        let Waiting { stand, from, aim } = *waiting;
-        let mut here = self.stand(stand, from, aim);
+        let Waiting {
+            stand,
+            from,
+            others,
+            aim,
+        } = *waiting;
+        let mut here = self.stand(stand, from, others, aim);
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
         let mut gap = None;
         let mut counted = 0;
@@ -772,6 +836,7 @@ impl<'s> Explorer<'s> {
         let path = Waiting {
             stand,
             from: here.from,
+            others: here.others,
             aim: here.aim,
         };
         self.rest_for(entry, path);
@@ -782,8 +847,7 @@ impl<'s> Explorer<'s> {
         self.ended.push(End {
             printed: way.printed.clone(),
             held: way
-                .sources
-                .iter()
+                .read()
                 .map(|source| (name(&source.name), source.held.to_string()))
                 .collect(),
             given: way.given(),
@@ -830,6 +894,7 @@ impl<'s> Explorer<'s> {
             facts: self.texts(source),
             asked: 0,
             read,
+            within: None,
         });
     }
 
@@ -865,6 +930,7 @@ impl<'s> Explorer<'s> {
             steps: vec![Step::Of(source)],
             number: None,
             pattern: None,
+            held: Vec::new(),
         }))
     }
 
@@ -892,8 +958,20 @@ impl<'s> Explorer<'s> {
     fn fork(&mut self, here: &mut Here, question: Question, likely: Option<bool>) -> bool {
         self.assumes(here);
         let number = here.way.questions();
+        // The browser's own code asks some, outside of any script.
+        let place = interpret::asks_at(&self.world.mem, &self.world.stack);
+        let place = place.unwrap_or((u32::MAX, 0));
+        here.way.asked_at(place);
+        if here
+            .others
+            .get(number as usize)
+            .is_some_and(|other| *other != place)
+        {
+            here.from = here.from.min(number);
+        }
         let fact = |yes| match said(self.store, &self.world.mem, question, yes) {
-            Said::Fact(fact) => Some(fact),
+            Said::Fact(fact) => Some(Learned::Text(fact)),
+            Said::Value(wanted) => Some(Learned::Value(wanted)),
             Said::Nothing | Said::Untold => None,
         };
         if let Some(replay) = &here.replay {
@@ -907,6 +985,10 @@ impl<'s> Explorer<'s> {
         }
         let answer = likely.unwrap_or(true);
         let (mine, other) = (fact(answer), fact(!answer));
+        // Both are about the same values.
+        for held in other.iter().flat_map(Learned::held) {
+            here.way.know(held);
+        }
         let mut again = None;
         if here.aim.as_ref().is_some_and(|aim| aim.question == number) {
             let mut aim = here.aim.take().expect("just seen");
@@ -926,7 +1008,7 @@ impl<'s> Explorer<'s> {
         }
         let arm = here.way.with(!answer, likely, other.clone());
         if let Some(aim) = again {
-            let known = aim.free || aim.tried.len() > 1;
+            let known = aim.free || aim.led > 1;
             self.seek_again((&here.way, &arm, other.as_ref()), aim);
             if known {
                 return false;
@@ -956,6 +1038,7 @@ impl<'s> Explorer<'s> {
         way.printed = self.pages.interpreter.printed.clone();
         let arm = Waiting {
             from: way.questions(),
+            others: Vec::new(),
             stand: Stand::at(root, way),
             aim: None,
         };
@@ -965,6 +1048,7 @@ impl<'s> Explorer<'s> {
             answer,
             free: from.given() == 0,
             tried: Vec::new(),
+            led: 0,
             arm: Some(arm.into()),
             first: None,
             mark,
@@ -974,13 +1058,9 @@ impl<'s> Explorer<'s> {
 
     /// Seeks the next text for an aim whose last one led a path astray, by turns from there and from where it was asked first: the
     /// text found may have moved what the question is about, as `?b=&` has no value left that could be an `&`.
-    fn seek_again(&mut self, here: (&Way, &Way, Option<&Fact>), aim: Aim) {
+    fn seek_again(&mut self, here: (&Way, &Way, Option<&Learned>), aim: Aim) {
         let (from, way, last) = here;
-        match aim
-            .first
-            .clone()
-            .filter(|_| aim.tried.len().is_multiple_of(2))
-        {
+        match aim.first.clone().filter(|_| aim.led.is_multiple_of(2)) {
             Some(first) => self.seek(&first.0, &first.1, Some(&first.2), aim),
             None => self.seek(from, way, last, aim),
         }
@@ -988,7 +1068,16 @@ impl<'s> Explorer<'s> {
 
     /// Seeks a text that leads the path `from` to the arm `way`, whose last fact this is, or lets the arm run with its answer
     /// given.
-    pub(crate) fn seek(&mut self, from: &Way, way: &Way, last: Option<&Fact>, mut aim: Aim) {
+    pub(crate) fn seek(&mut self, from: &Way, way: &Way, last: Option<&Learned>, mut aim: Aim) {
+        let last = match last {
+            Some(Learned::Value(wanted)) => {
+                let literal = wanted.literal();
+                let put = literal.and_then(|is| within(from, &wanted.held, is.as_ref()));
+                return self.put(put, from.clone(), way.clone(), aim);
+            }
+            Some(Learned::Text(last)) => Some(last),
+            None => None,
+        };
         let plans = last.map(|last| Plan::all(last, &way.sources));
         let mut otherwise = plans.unwrap_or_default();
         if aim.attack.is_some() {
@@ -1013,6 +1102,46 @@ impl<'s> Explorer<'s> {
     }
 }
 
+/// What a source, or what others make, is to hold.
+enum Put {
+    Source(Name, Text),
+    Made(Fact),
+}
+
+impl Put {
+    /// How that is sought from the path on, and what the source holds until it is found.
+    fn plan(self, from: &Way) -> Option<(Plan, Text)> {
+        match self {
+            Put::Source(source, text) => Some((Plan::ready(source), text)),
+            Put::Made(fact) => {
+                let plan = Plan::only(fact, &from.sources)?;
+                let held = from.source(plan.source)?.held.clone();
+                Some((plan, held))
+            }
+        }
+    }
+}
+
+/// The JSON that the value stands in with another one there, or with none, as a text of what it is made of.
+fn within(way: &Way, value: &Held, literal: Option<&Text>) -> Option<Put> {
+    let literal: Option<Vec<u16>> = literal.map(|text| text.units().collect());
+    let json = json::with(&way.made(&value.steps)?, &value.pointer, literal.as_deref())?;
+    let json = Text::from_units(&json);
+    if let [Step::Of(source)] = value.steps[..] {
+        return Some(Put::Source(source, json));
+    }
+    Some(Put::Made(Fact {
+        test: Test::Equal(json),
+        yes: true,
+        given: true,
+        holds: Holds::AtHand,
+        steps: value.steps.clone(),
+        number: None,
+        pattern: None,
+        held: Vec::new(),
+    }))
+}
+
 fn search(plan: &Plan, held: &Text, arm: &Way, aim: &Aim) -> Search {
     let search = Search::new(
         Alphabet::any(),
@@ -1031,6 +1160,7 @@ pub(crate) struct Here {
     replay: Option<Rc<Replay>>,
     owed: u64,
     from: u32,
+    others: Vec<(u32, u32)>,
     aim: Option<Aim>,
 }
 

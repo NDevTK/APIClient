@@ -6,12 +6,13 @@
 
 use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
-use crate::fact::{Fact, Step, steps};
+use crate::fact::{self, Fact, Learned, Step, steps};
 use crate::trail::Trail;
 use crate::way::{Source, Unforced, Way};
 use renderer_base::{Text, decode};
 use renderer_heap::{Ref, Value};
 use renderer_html::Parser;
+use renderer_js::object::tag;
 use renderer_js::origin::Bound;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{self, Holds};
@@ -161,21 +162,32 @@ impl Explorer<'_> {
         if here.attack().is_some() || here.way.others().next().is_some() {
             return;
         }
-        let steps = steps(self.store, &self.world.mem, text);
+        let (steps, held) = steps(self.store, &self.world.mem, text);
+        let mut way = here.way.clone();
+        held.iter().for_each(|held| way.know(held));
         let sources = steps.iter().filter_map(|step| match step {
-            Step::Of(name) => here.way.source(*name),
+            Step::Of(name) => way.source(*name),
             _ => None,
         });
         let set: Vec<&Source> = sources.filter(|of| of.class.is_attackers()).collect();
         if set.is_empty() {
             return;
         }
+        // Those that the page reads: of a value in JSON, what holds that.
+        let read = set.iter().flat_map(|of| {
+            let within = of.within.iter().flat_map(|held| held.sources());
+            within.filter_map(|name| way.source(name)).chain([*of])
+        });
+        let read: Vec<(Name, u64)> = read.map(|of| (of.name, of.asked)).collect();
         // The first unit that is an attacker's.
         let length = text::len(self.store, &self.world.mem, text);
         let runs = text::runs(self.store, &self.world.mem, text, 0, length);
         let first = runs.iter().find(|run| {
-            let name = self.world.mem.get(run.of).source();
-            set.iter().any(|of| Some(of.name) == name)
+            let of = Value::handle::<{ tag::UNKNOWN }, _>(run.of);
+            let of = unknown::example(&self.world.mem, of);
+            let of = of.map(|of| fact::steps(self.store, &self.world.mem, of).0);
+            let of = of.unwrap_or_default();
+            set.iter().any(|source| of.contains(&Step::Of(source.name)))
         });
         let Some(at) = first.map(|run| run.at) else {
             return;
@@ -193,7 +205,7 @@ impl Explorer<'_> {
         let tried = Tried {
             site: site.clone(),
             steps: steps.iter().map(without_text).collect(),
-            asked: set.iter().map(|of| (of.name, of.asked)).collect(),
+            asked: read,
             given: here.way.given() > 0,
         };
         let asked = set.iter().map(|of| of.facts.clone()).collect();
@@ -211,7 +223,7 @@ impl Explorer<'_> {
                     .expect("a member that parses markup")
                     .1,
                 site,
-                way: here.way.clone(),
+                way,
                 steps,
             }),
             turn: 0,
@@ -273,11 +285,12 @@ impl Explorer<'_> {
             steps: of.steps.clone(),
             number: None,
             pattern: None,
+            held: Vec::new(),
         };
         let payload = spelled(&payload, &of.steps);
         let aim = Aim::attack(Attack { payload, ..attack });
         let sought = of.way.seeking(fact.clone());
-        self.seek(&of.way, &sought, Some(&fact), aim);
+        self.seek(&of.way, &sought, Some(&Learned::Text(fact)), aim);
     }
 
     /// The program of an attack ran. Whether the path ends with that: it goes on, and the next text is tried behind it, where

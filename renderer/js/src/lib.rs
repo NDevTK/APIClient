@@ -30,6 +30,7 @@ pub mod questions;
 pub mod reads;
 pub mod realm;
 pub mod show;
+pub mod spot;
 pub mod store;
 pub mod text;
 pub mod unknown;
@@ -61,6 +62,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<origin::Window>(),
     Kind::of::<matching::Matching>(),
     Kind::of::<measure::Measure>(),
+    Kind::of::<spot::Spot>(),
     Kind::of::<object::Row>(),
     Kind::of::<object::Elements>(),
     Kind::of::<object::Accessor>(),

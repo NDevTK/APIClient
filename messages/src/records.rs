@@ -68,7 +68,16 @@ record! {
     pub struct SourceOf {
         pub name: Text,
         pub class: Class,
-        /// What it held on the visit, and on this path.
+        /// Whether it holds on this path what it held on the visit.
+        pub is_visits: bool,
+        /// None where the record names only values in it by their places in JSON: the parts have those.
+        pub texts: Option<TextsOf>,
+    }
+}
+
+record! {
+    /// What a source held on the visit, and on this path.
+    pub struct TextsOf {
         pub visit: Text,
         pub held: Text,
     }
@@ -264,8 +273,11 @@ mod tests {
             sources: List::new(vec![SourceOf {
                 name: text("reply GET https://a.test/api/me"),
                 class: Class::Other,
-                visit: text("{}"),
-                held: text("{\"user\":{\"id\":7}}"),
+                is_visits: false,
+                texts: Some(TextsOf {
+                    visit: text("{}"),
+                    held: text("{\"user\":{\"id\":7}}"),
+                }),
             }])
             .unwrap(),
             method: runs(vec![run(Some("PUT"), Vec::new())]),

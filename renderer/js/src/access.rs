@@ -12,6 +12,7 @@ use crate::object::{Accessor, Class, Environment, Object, ObjectValue, flag, fun
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Property, Put};
 use crate::realm::Intrinsic;
+use crate::spot::{self, Sort, Spot};
 use crate::store::{
     ACCESSOR, CONFIGURABLE, DICTIONARY, ENUMERABLE, HIDDEN, Name, PLAIN, Store, WRITABLE,
 };
@@ -202,14 +203,18 @@ impl Interpreter<'_> {
             let error = self.nothing_read(mem, from, Key::Name(name));
             return Err(Leave::Throw(error));
         };
-        self.reached(got, from, Key::Name(name))
+        self.reached(mem, got, from, Key::Name(name))
     }
 
     /// The value that reading came to, or the getter's or the proxy's turn.
-    fn reached(&self, got: Got, receiver: Value, key: Key) -> Slow<Value> {
+    fn reached(&self, mem: &mut Mem, got: Got, receiver: Value, key: Key) -> Slow<Value> {
         match got {
             Got::Value(v) => Ok(v),
-            Got::Absent => Ok(Value::UNDEFINED),
+            Got::Absent => {
+                let of = receiver.as_object();
+                let lacks = of.and_then(|r| Spot::lacks(mem, r, key));
+                Ok(lacks.unwrap_or(Value::UNDEFINED))
+            }
             Got::Getter(getter) => Err(call(getter, receiver, Args::NONE)),
             Got::Proxy(proxy) => {
                 let given = [Value::object(proxy), key.kept(), receiver];
@@ -230,9 +235,12 @@ impl Interpreter<'_> {
                 return Err(Leave::Throw(error));
             }
             let got = self.get_of(mem, known, key);
-            return self.reached(got, known, key);
+            return self.reached(mem, got, known, key);
         }
         let known = unknown::example(mem, from);
+        if self.may_be_another(mem, from, known, key) {
+            return Err(Leave::Call(Machine::OfSpot, operands([from, key.kept()])));
+        }
         let known = known.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
         let example = match known.map(|v| self.get_of(mem, v, key)) {
             Some(Got::Value(v)) => v,
@@ -309,7 +317,7 @@ impl Interpreter<'_> {
             return self.unit_at(mem, from, index);
         }
         let got = self.get_of(mem, from, key);
-        self.reached(got, from, key)
+        self.reached(mem, got, from, key)
     }
 
     fn unit_at(&mut self, mem: &mut Mem, v: Value, index: u32) -> Slow<Value> {
@@ -336,12 +344,52 @@ impl Interpreter<'_> {
                 operands([from, Value::int(at)]),
             ));
         }
+        if let Some(key) =
+            unknown::known(mem, key).filter(|key| !matches!(operate::kind(*key), Kind::Object(_)))
+        {
+            let of = self.key(mem, key);
+            if self.may_be_another(mem, from, known.map(|known| known.0), of) {
+                return Err(Leave::Call(Machine::OfSpot, operands([from, of.kept()])));
+            }
+        }
         if let (Some(_), Some((_, example))) = (from.as_object(), known)
             && text::is_text(example)
         {
             return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
         }
         Ok(self.item_by_example(mem, from, key))
+    }
+
+    /// Whether `from` stands in a JSON text whose value there has no such property, so that another may be what the page expects.
+    /// Of a text it does not say that: pages look for members of theirs in any value that they are given.
+    fn may_be_another(
+        &mut self,
+        mem: &mut Mem,
+        from: Value,
+        example: Option<Value>,
+        key: Key,
+    ) -> bool {
+        if spot::of(mem, from).is_none() {
+            return false;
+        }
+        let example = example.filter(|v| *v != Value::UNDEFINED && *v != Value::NULL);
+        example.is_none_or(|v| !text::is_text(v) && matches!(self.get_of(mem, v, key), Got::Absent))
+    }
+
+    /// What a page that reads this property of a value takes it for: an array where arrays have it and texts do not, or both do.
+    pub fn expected(&mut self, mem: &mut Mem, key: Key) -> Sort {
+        let realm = mem.get(self.realm);
+        let (texts, lists) = (
+            realm.text_prototype,
+            self.intrinsic(mem, Intrinsic::ArrayPrototype),
+        );
+        let mut has = |r| self.own(mem, r, key).is_some();
+        match key {
+            Key::Index(_) => Sort::List,
+            key if has(lists) && key != Key::Name(Name::CONSTRUCTOR) => Sort::List,
+            key if has(texts) && key != Key::Name(Name::CONSTRUCTOR) => Sort::Text,
+            _ => Sort::Members,
+        }
     }
 
     /// `from[key]` of the examples, as an unknown made of the two.
@@ -446,7 +494,7 @@ impl Interpreter<'_> {
                 &text,
             )));
         }
-        self.reached(got, Value::object(global), Key::Name(name))
+        self.reached(mem, got, Value::object(global), Key::Name(name))
     }
 
     fn lexical(&self, mem: &Mem, name: Name) -> Option<Ref<Lexical>> {

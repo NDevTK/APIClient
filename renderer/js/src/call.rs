@@ -10,6 +10,7 @@ use crate::operate::Fault;
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
 use crate::realm::Intrinsic;
+use crate::spot;
 use crate::store::{HIDDEN, Name, ShapeId};
 use crate::text;
 use crate::unknown::{self, as_unknown};
@@ -603,6 +604,13 @@ impl<'s> Interpreter<'s> {
         callee: Value,
         given: &[Value],
     ) -> Result<Value, Stop> {
+        if spot::of(mem, callee).is_some() {
+            // Nothing in JSON is a function.
+            let shown = unknown::example(mem, callee).unwrap_or(Value::UNDEFINED);
+            let shown = self.show(mem, shown);
+            let error = self.type_error(mem, &format!("{shown} is not a function"));
+            return Err(Stop::Throw(error));
+        }
         let function = unknown::example(mem, callee).and_then(|v| v.as_object());
         let native = function.filter(|r| mem.get(*r).is(Class::Native));
         if native.is_none() && unknown::example(mem, callee).is_some() {

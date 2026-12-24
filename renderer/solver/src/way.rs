@@ -1,9 +1,9 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
-use crate::fact::Fact;
+use crate::fact::{Fact, Held, Learned, Step, Wanted};
 use crate::network::Requests;
 use crate::trail::Trail;
-use renderer_base::Text;
+use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
 use renderer_js::store::Name;
 use renderer_page::source::Class;
@@ -33,6 +33,8 @@ pub(crate) struct Source {
     /// A digest of what it was asked and answered, in order.
     pub asked: u64,
     pub read: Rc<Read>,
+    /// The value in JSON that it is, for one that no page reads: what it holds is a part of what others do.
+    pub within: Option<Rc<Held>>,
 }
 
 /// Whether a text has led a path to an arm that runs, or waits, with its answer given: one that then goes everywhere the arm
@@ -48,10 +50,14 @@ pub(crate) struct Way {
     /// The questions it was asked that nothing on it had settled: how many, and what it answered.
     questions: u32,
     answers: Trail<bool>,
+    /// Where in the page's code each was asked, as its number.
+    asked_at: Trail<(u32, u32)>,
     /// How many of the answers are not those of its texts: see [`Way::with`].
     given: u32,
     /// The arms it comes from.
     pub marks: Trail<Mark>,
+    /// What it was asked of values in JSON that are no texts.
+    pub values: Trail<Rc<Wanted>>,
     pub printed: Vec<String>,
     /// What the page did on it.
     pub work: u64,
@@ -66,15 +72,28 @@ impl Way {
     /// The path behind its next question, which it answered so. `likely` is the answer that its own operations give for its
     /// texts: any other was given to it, and here is the only place where an answer is added, so that none is without that.
     #[must_use]
-    pub fn with(&self, yes: bool, likely: Option<bool>, fact: Option<Fact>) -> Way {
+    pub fn with(&self, yes: bool, likely: Option<bool>, learned: Option<Learned>) -> Way {
         let given = likely != Some(yes);
         let mut way = self.clone();
         way.questions += 1;
         way.answers = self.answers.with(yes);
         way.given += u32::from(given);
-        if let Some(mut fact) = fact {
-            (fact.given, fact.number) = (given, Some(self.questions));
-            way.learn(fact);
+        match learned {
+            None => {}
+            Some(Learned::Text(mut fact)) => {
+                (fact.given, fact.number) = (given, Some(self.questions));
+                way.learn(fact);
+            }
+            Some(Learned::Value(mut wanted)) => {
+                (wanted.given, wanted.number) = (given, Some(self.questions));
+                wanted.all.iter().for_each(|held| way.know(held));
+                for source in wanted.held.sources() {
+                    if let Some(of) = way.sources.iter_mut().find(|of| of.name == source) {
+                        of.asked = wanted.digest(of.asked);
+                    }
+                }
+                way.values = self.values.with(Rc::new(wanted));
+            }
         }
         way
     }
@@ -89,6 +108,7 @@ impl Way {
     }
 
     fn learn(&mut self, fact: Fact) {
+        fact.held.iter().for_each(|held| self.know(held));
         let fact = Rc::new(fact);
         for source in &mut self.sources {
             if fact.is_about(source.name) {
@@ -98,10 +118,70 @@ impl Way {
         }
     }
 
+    /// Has a source for the value in JSON, from now on.
+    pub fn know(&mut self, held: &Rc<Held>) {
+        if self.source(held.name).is_some() {
+            return;
+        }
+        let of = held.sources().next().and_then(|name| self.source(name));
+        let of = of.expect("JSON from outside has a source");
+        let (class, read) = (of.class, of.read.clone());
+        let json = self.made(&held.steps);
+        let text = json.and_then(|json| json::text(&json, &held.pointer));
+        let text = Text::from_units(&text.unwrap_or_default());
+        self.sources.push(Source {
+            name: held.name,
+            held: text.clone(),
+            visit: text,
+            class,
+            facts: Trail::default(),
+            asked: 0,
+            read,
+            within: Some(held.clone()),
+        });
+    }
+
+    /// The text that the steps make of what the sources hold on this path. `None` where one of them does not decode.
+    pub fn made(&self, steps: &[Step]) -> Option<Vec<u16>> {
+        self.made_of(steps, |of| &of.held)
+    }
+
+    /// The same of what they held on the visit.
+    pub fn made_on_visit(&self, steps: &[Step]) -> Option<Vec<u16>> {
+        self.made_of(steps, |of| &of.visit)
+    }
+
+    fn made_of(&self, steps: &[Step], of: impl Fn(&Source) -> &Text) -> Option<Vec<u16>> {
+        let mut texts: Vec<Vec<u16>> = Vec::new();
+        for step in steps {
+            let next = match step {
+                Step::Known(text) | Step::Made(text) => text.units().collect(),
+                Step::Of(name) => of(self.source(*name)?).units().collect(),
+                Step::Join => {
+                    let right = texts.pop()?;
+                    [texts.pop()?, right].concat()
+                }
+                Step::Cut(cutting) => {
+                    let of = texts.pop()?;
+                    let (from, count) = cutting.of(&of);
+                    of[from as usize..(from + count) as usize].to_vec()
+                }
+                Step::Decode { plus } => decode::decoded(texts.pop()?, *plus)?,
+            };
+            texts.push(next);
+        }
+        texts.pop()
+    }
+
+    /// The sources that the page reads.
+    pub fn read(&self) -> impl Iterator<Item = &Source> {
+        self.sources.iter().filter(|of| of.within.is_none())
+    }
+
     /// The sources that are no attacker's and hold another text than on the visit.
     pub fn others(&self) -> impl Iterator<Item = &Source> {
         let changed = |of: &&Source| !of.class.is_attackers() && of.held != of.visit;
-        self.sources.iter().filter(changed)
+        self.read().filter(changed)
     }
 
     /// The path as a visit of the page, if it is one.
@@ -138,6 +218,20 @@ impl Way {
         self.given
     }
 
+    /// The path at its next question, which is asked at this place of the page's code.
+    pub fn asked_at(&mut self, place: (u32, u32)) {
+        self.asked_at = self.asked_at.with(place);
+    }
+
+    /// The places of its first questions, so many.
+    pub fn places(&self, count: u32) -> Vec<(u32, u32)> {
+        let all = self.asked_at.iter().copied();
+        let mut all: Vec<_> = all.collect();
+        all.reverse();
+        all.truncate(count as usize);
+        all
+    }
+
     /// Whether the path has these answers and no more.
     pub fn answered(&self, answers: &Trail<bool>) -> bool {
         self.answers.iter().eq(answers.iter())
@@ -160,7 +254,7 @@ impl Unforced<'_> {
     /// The sources whose texts an attacker has to set for it, or `None` where one that is not theirs to set differs from the
     /// visit's.
     pub fn attack(&self) -> Option<Vec<&Source>> {
-        let others = self.0.sources.iter().filter(|of| of.held != of.visit);
+        let others = self.0.read().filter(|of| of.held != of.visit);
         others
             .map(|of| of.class.is_attackers().then_some(of))
             .collect()

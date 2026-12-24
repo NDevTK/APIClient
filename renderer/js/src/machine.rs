@@ -19,6 +19,7 @@ use crate::property::{Descriptor, Got, Key, Put};
 use crate::proxy;
 use crate::reads;
 use crate::realm::Intrinsic;
+use crate::spot;
 use crate::store::{Name, PLAIN, Store};
 use crate::text::{self, Laying, PIECE};
 use crate::unknown::{self, Question, as_unknown};
@@ -283,6 +284,7 @@ machines! {
     CallOnFlat = call_on_flat, 0;
     /// `reads::member` of the object in the first cell under the unknown text in the second.
     MemberOf = reads::member, 0;
+    OfSpot = reads::of_spot, 0;
     /// `reads::decode` of the text in the first cell.
     Decode = reads::decode, 0;
     /// Reads a JSON text: ECMAScript §25.5.1.
@@ -792,6 +794,9 @@ impl Step<'_, '_> {
         }
         if as_unknown(v).is_none() {
             return self.convert(convert::Unary::Text, cell, then);
+        }
+        if let Some(asks) = spot::as_text(self.interpreter.store, self.mem, v) {
+            return Next::Ask(asks);
         }
         match self.text_of_unknown(v) {
             Ok(v) => self.give(cell, v, then),

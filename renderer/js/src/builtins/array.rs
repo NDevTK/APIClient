@@ -16,6 +16,7 @@ use crate::property::{self, Got, Key, array_elements};
 use crate::realm::Intrinsic::{
     ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
 };
+use crate::spot::{self, Sort};
 use crate::store::{HIDDEN, Name};
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
@@ -218,6 +219,11 @@ pub fn get_if_has(s: &mut Step<'_, '_>) -> Next {
 /// ECMAScript §7.2.2 IsArray ( argument ): one proxy a step.
 pub fn is_array(s: &mut Step<'_, '_>) -> Next {
     use machine::A;
+    if spot::of(s.mem, s.at(A)).is_some() {
+        let is_list = Question::Is(s.at(A), Sort::List);
+        let is_list = unknown::fixed(s.interpreter.store, s.mem, is_list).ok_or(Next::Ask(is_list));
+        return s.return_boolean(need!(is_list));
+    }
     need!(s.take_examples(&[A], Assumed::IsArray));
     let Some(r) = s.at(A).as_object() else {
         return Next::Return(Value::FALSE);

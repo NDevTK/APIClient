@@ -6,7 +6,7 @@
 use crate::document::gap;
 use apiclient_messages::records::{
     At, Class, CodePlace, Content, HeaderOf, Held, Kept, Long, Need, PartOf, Place, Record, Run,
-    Runs, Sighting, SourceOf, Text, What,
+    Runs, Sighting, SourceOf, Text, TextsOf, What,
 };
 use apiclient_messages::{
     Bytes, Document as Number, Field, List, Request, Str, ToHost, ToRenderer,
@@ -156,8 +156,14 @@ pub fn record(of: &solver::Record, asked: Option<Request>) -> Option<Long> {
                     SourceClass::Address => Class::Address,
                     SourceClass::Other => Class::Other,
                 },
-                visit: text(&of.visit)?,
-                held: text(&of.held)?,
+                is_visits: of.is_visits,
+                texts: match &of.texts {
+                    None => None,
+                    Some((visit, held)) => Some(TextsOf {
+                        visit: text(visit)?,
+                        held: text(held)?,
+                    }),
+                },
             })
         }))?,
         method: runs(&of.method)?,

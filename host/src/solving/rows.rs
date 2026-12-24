@@ -306,7 +306,7 @@ pub struct AskedFor {
 
 pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> ApiRow {
     let is_forced = record.unexplained > 0 || record.needs.iter().any(|need| need.given);
-    let is_own = record.sources.iter().all(|of| of.held == of.visit);
+    let is_own = record.sources.iter().all(|of| of.is_visits);
     let provenance = match (is_forced, is_own) {
         (true, _) => Provenance::Forced,
         (false, false) => Provenance::Derived,
@@ -358,11 +358,11 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
     };
     let is_shaped = roots.address.is_some() || !roots.headers.is_empty() || !roots.body.is_empty();
     // It is sent only where an attacker's source holds another text than on the visit, and nothing else had to be given.
-    let of_attacker = |of: &SourceOf| is_attackers(of) && of.held != of.visit;
+    let of_attacker = |of: &SourceOf| is_attackers(of) && !of.is_visits;
     let is_attackers_alone = record
         .sources
         .iter()
-        .all(|of| of.held == of.visit || is_attackers(of));
+        .all(|of| of.is_visits || is_attackers(of));
     let is_triggered = !is_shaped
         && !is_forced
         && is_attackers_alone

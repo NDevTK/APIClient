@@ -281,7 +281,7 @@ impl Interpreter<'_> {
     pub fn own(&mut self, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<Property> {
         let object = mem.get(r);
         match object.class() {
-            Class::Ordinary => {}
+            Class::Ordinary | Class::Json => {}
             Class::Array if key == Key::Name(Name::LENGTH) => {
                 let elements = mem.get(array_elements(object));
                 return Some(Property {

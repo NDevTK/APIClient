@@ -1,6 +1,6 @@
 //! Which unit of a source each unit of a text came from, on a path as it stands.
 
-use crate::fact;
+use crate::fact::{self, Named};
 use crate::record::Kept;
 use renderer_base::{Text, decode};
 use renderer_heap::{Mem, Ref, Value};
@@ -265,7 +265,7 @@ fn joined<'a>(of: impl Iterator<Item = &'a Stretch>) -> Vec<Stretch> {
     all
 }
 
-/// The parts of a text of the page, whose sources hold what `held` says.
+/// The parts of a text of the page, whose sources hold what `held` says. The values in JSON among those go into `named`.
 ///
 /// Residual: every unit is looked at in one step. The diff that gives the solver's own work a machine does it at the quantum;
 /// until then a request with a body of megabytes that an unknown had a part in holds the driver up.
@@ -274,6 +274,7 @@ pub(crate) fn parts(
     mem: &Mem,
     v: Value,
     held: &impl Fn(Name) -> Option<Text>,
+    named: &mut Named,
 ) -> Vec<Part> {
     enum Next {
         Text(Value),
@@ -339,7 +340,12 @@ pub(crate) fn parts(
             texts.made(&text::whole(store, mem, v), of.clone());
             continue;
         }
-        let (of, from) = above(store, mem, unknown, is_whole, held);
+        if let Some(spot) = mem.get(unknown).spot.some().filter(|_| is_whole) {
+            named.name(store, mem, spot);
+            texts.source(named.of[&spot].name, &text::whole(store, mem, v));
+            continue;
+        }
+        let (of, from) = above(store, mem, unknown, is_whole, held, named);
         match &from[..] {
             [whole] if is_whole && mem.get(unknown).source() == Some(whole.source) => {
                 let held = held(whole.source).expect("it was read");
@@ -362,6 +368,7 @@ fn above(
     unknown: Ref<Unknown>,
     is_whole: bool,
     held: &impl Fn(Name) -> Option<Text>,
+    named: &mut Named,
 ) -> (Vec<Value>, Vec<Stretch>) {
     let (mut left, mut seen) = (vec![unknown], HashSet::new());
     let (mut texts, mut sources) = (Vec::new(), Vec::new());
@@ -381,6 +388,15 @@ fn above(
                     kept,
                 });
             }
+            continue;
+        }
+        if let Some(spot) = of.spot.some() {
+            named.name(store, mem, spot);
+            sources.push(Stretch {
+                source: named.of[&spot].name,
+                units: 0..0,
+                kept: Kept::Made,
+            });
             continue;
         }
         match of

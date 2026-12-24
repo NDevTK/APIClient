@@ -82,7 +82,8 @@ impl Stand {
 
     /// The path as it was when it read the source first, where it finds this text, and in others what `of` holds.
     pub fn behind(way: &Way, of: &[Source], source: Name, held: Text) -> Stand {
-        let others = of.iter().map(|of| (of.name, of.held.clone()));
+        let read = of.iter().filter(|of| of.within.is_none());
+        let others = read.map(|of| (of.name, of.held.clone()));
         let others = others.filter(|other| other.0 != source);
         let later = others.chain([(source, held)]).collect();
         Stand {

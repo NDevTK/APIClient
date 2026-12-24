@@ -16,6 +16,7 @@ use crate::object::{Class, Environment, Object, ObjectValue, Row, function, tag}
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Got, Key, Place, Put, array_elements, got, shape_of, share};
 use crate::realm::{Intrinsic, Realm};
+use crate::spot;
 use crate::store::{CONFIGURABLE, DICTIONARY, HIDDEN, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
@@ -794,7 +795,19 @@ impl<'s> Interpreter<'s> {
                         Some(v) => Value::int(v),
                         None => match (a.as_number(), b.as_number()) {
                             (Some(a), Some(b)) => Value::number(a + b),
-                            _ => math!(Math::Add, a, b),
+                            _ => {
+                                let other = |v| if v == a { b } else { a };
+                                let texts = [a, b].into_iter().filter(|v| {
+                                    let other = unknown::example(mem, other(*v));
+                                    as_unknown(*v).is_some() && other.is_some_and(text::is_text)
+                                });
+                                let mut asks = texts.filter_map(|v| spot::as_text(store, mem, v));
+                                if let Some(asks) = asks.next() {
+                                    // The answer changes the example, and the sum is that of the examples.
+                                    answer!(asks);
+                                }
+                                math!(Math::Add, a, b)
+                            }
                         },
                     };
                 }
@@ -887,6 +900,9 @@ impl<'s> Interpreter<'s> {
                 }
                 Op::BitNot { to, a } => at!(to) = unary!(Unary::BitNot, at!(a)),
                 Op::ToText { to, a } => {
+                    if let Some(asks) = spot::as_text(store, mem, at!(a)) {
+                        answer!(asks);
+                    }
                     let a = at!(a);
                     at!(to) = if text::is_text(a) {
                         a
@@ -900,9 +916,7 @@ impl<'s> Interpreter<'s> {
                     at!(to) = if is_key { a } else { unary!(Unary::Key, a) };
                 }
                 Op::TypeOf { to, a } => {
-                    let v =
-                        unknown::operate(mem, [at!(a)], |mem, [a]| Ok(operate::type_of(mem, a)));
-                    at!(to) = v.expect("every value has a type");
+                    at!(to) = unknown::type_of(mem, at!(a));
                 }
                 Op::In { to, a, b } => {
                     let (key, of) = (at!(a), at!(b));
@@ -1804,6 +1818,15 @@ pub fn calls<'a>(mem: &'a Mem, stack: &'a Stack) -> impl Iterator<Item = (u32, u
         let resting = resting.expect("a frame says where it goes on") as u32;
         Some((code_of(mem, cell(cell::FUNCTION)), resting - 1))
     })
+}
+
+/// The place in the code that a path rests at with a question, or none outside of all scripts.
+pub fn asks_at(mem: &Mem, stack: &Stack) -> Option<(u32, u32)> {
+    let (code, before) = calls(mem, stack).next()?;
+    // An instruction that asks is run again, and one that a machine works for is behind it.
+    let cell = stack.cell(mem, stack.running(), machine::cell::MACHINE as usize);
+    let is_machine = cell.as_int().is_some();
+    Some((code, if is_machine { before } else { before + 1 }))
 }
 
 /// Where a function's frame goes on.
