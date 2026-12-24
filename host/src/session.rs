@@ -2676,6 +2676,7 @@ impl Session {
                 serde_json::json!({"instance": at.0, "why": "canceled-by-beforeunload"})
             );
             self.quit = Quit::Idle;
+            apiclient_sandbox::platform::withdraw_close_requests();
         } else {
             self.quit_next();
         }

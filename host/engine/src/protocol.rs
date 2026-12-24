@@ -11,16 +11,52 @@
 //! request on this channel. The process asserts on the zone's frames, which this codebase computed; the zone
 //! refuses the process's frames as input, since the process runs page code.
 
-use apiclient_sandbox::frame::FrameBuffer;
+use apiclient_sandbox::frame::{BadFrame, FrameBuffer};
 
 const MAGIC: &[u8; 4] = b"ACEP";
 pub const VERSION: u16 = 27;
 
-/// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY). An answer is a copy of bytes in the
-/// instance's memory, so its payload cannot exceed it; a larger length is malformed.
+/// engine/build.mjs's WASM_ADDRESS_BYTES (the link's -sMAXIMUM_MEMORY).
 pub const ENGINE_HEAP_MAX: u64 = 262_144 * 65_536;
-/// The largest payload the zone reads: an answer or an output record, with its framing fields.
-pub const MAX_FROM_ENGINE: u64 = ENGINE_HEAP_MAX + 64;
+/// The most of an engine's own bytes the zone holds at once: an answer, a picture, or one blob for the disk tier, which
+/// refuses a larger one.
+/// Named residual. Not covered: an answer that is truly larger, as the body of an upload the page made in memory, which
+/// ends its instance where Chrome sends it. Next diff builds: the messages of docs/renderer-design.md section 12, whose
+/// large bytes travel as shared memory. Its absence shows as an instance that goes with `over the ... its reader takes`.
+pub const BYTES_MOST: u64 = 256 << 20;
+/// The most of what an instance writes to its stdout or stderr that one record carries.
+pub const OUTPUT_MOST: usize = 1 << 20;
+/// The most of a question to the machine's fonts.
+const FONT_MOST: u64 = 1 << 20;
+/// The magic, the version and the kind every payload starts with.
+const HEAD: u64 = 7;
+/// The head, and the length before a kind's bytes.
+const BYTES_HEAD: u64 = HEAD + 8;
+/// What a picture states beside its first layer's pixels, and a message of any other kind.
+const FACTS_MOST: u64 = 1 << 20;
+/// The largest payload the zone reads of any kind.
+pub const MAX_FROM_ENGINE: u64 = BYTES_MOST + FACTS_MOST;
+
+/// The most bytes the payload that starts with `head` may have while the zone waits for the answer `owed`. A kind it does
+/// not know, and an answer it does not wait for, is refused for what it is where it is short.
+fn most_from_engine(head: &[u8], owed: AnswerType) -> u64 {
+    match (head.get(HEAD as usize - 1), owed) {
+        (Some(&ANSWER_BYTES), AnswerType::Bytes) => BYTES_HEAD + BYTES_MOST,
+        (Some(&PICTURE), AnswerType::Picture) => MAX_FROM_ENGINE,
+        (Some(&SPILL_WRITE), _) => BYTES_HEAD + BYTES_MOST,
+        (Some(&OUTPUT), _) => BYTES_HEAD + 1 + OUTPUT_MOST as u64,
+        (Some(&(FONT_ASK | FONT_READ)), _) => BYTES_HEAD + FONT_MOST,
+        _ => HEAD + 64,
+    }
+}
+
+/// The next payload of `frames`, the zone's from an engine it waits on for the answer `owed`.
+pub fn take_from_engine(
+    frames: &mut FrameBuffer,
+    owed: AnswerType,
+) -> Option<Result<Vec<u8>, BadFrame>> {
+    frames.take_within(HEAD, |head| most_from_engine(head, owed))
+}
 
 /// The operands of qjs_init after the document, in the header's order (abi.rs's InitFacts).
 pub const INIT_FACTS: usize = 20;
@@ -2074,12 +2110,32 @@ mod tests {
         ] {
             assert!(Event::decode(p).is_err(), "{p:?} decoded");
         }
-        // A length over what the sender can hold is refused before its payload arrives.
-        let mut huge = frames_from_engine();
-        huge.push(&(MAX_FROM_ENGINE + 1).to_le_bytes());
-        assert!(matches!(huge.take(), Some(Err(_))));
-        let mut largest = frames_from_engine();
-        largest.push(&MAX_FROM_ENGINE.to_le_bytes());
-        assert_eq!(largest.take(), None);
+    }
+
+    /// Each kind is refused past its own length at its head, and a large answer only the zone's own call lets in.
+    #[test]
+    fn a_kind_is_held_to_its_length() {
+        let takes = |kind: u8, n: u64, owed| {
+            let mut frames = frames_from_engine();
+            let mut head = Writer::new(kind).frame();
+            head[..8].copy_from_slice(&n.to_le_bytes());
+            frames.push(&head);
+            // Its payload is waited for, or it is refused.
+            take_from_engine(&mut frames, owed).is_none()
+        };
+        let (bytes, number) = (AnswerType::Bytes, AnswerType::I32);
+        assert!(takes(ANSWER_BYTES, BYTES_HEAD + BYTES_MOST, bytes));
+        assert!(!takes(ANSWER_BYTES, BYTES_HEAD + BYTES_MOST + 1, bytes));
+        assert!(!takes(ANSWER_BYTES, BYTES_MOST, number));
+        assert!(!takes(PICTURE, BYTES_MOST, bytes));
+        assert!(takes(PICTURE, MAX_FROM_ENGINE, AnswerType::Picture));
+        assert!(!takes(PICTURE, MAX_FROM_ENGINE + 1, AnswerType::Picture));
+        assert!(takes(SPILL_WRITE, BYTES_HEAD + BYTES_MOST, number));
+        assert!(!takes(SPILL_WRITE, BYTES_HEAD + BYTES_MOST + 1, number));
+        assert!(takes(OUTPUT, OUTPUT_MOST as u64, number));
+        assert!(!takes(OUTPUT, 2 * OUTPUT_MOST as u64, number));
+        for kind in [READY, ANSWER_I32, SPILL_READ, SPILL_DROP, ROOM_WANT, 0x7f] {
+            assert!(!takes(kind, 1000, number), "{kind:#x}");
+        }
     }
 }

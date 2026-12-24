@@ -388,9 +388,9 @@ fn named_section(_: &Targets) -> Outcome {
 
 /// The window system's calls the acts make themselves, whose numbers each build of Windows gives anew.
 const CALLS: [&[u8]; 5] = [
-    b"NtUserGetForegroundWindow\0",
+    b"NtUserWindowFromPoint\0",
     b"NtUserOpenClipboard\0",
-    b"NtUserGetAsyncKeyState\0",
+    b"NtUserGetKeyboardState\0",
     b"NtUserSendInput\0",
     b"NtUserGetDC\0",
 ];
@@ -423,7 +423,8 @@ fn numbers(t: &Targets) -> Vec<u32> {
         .collect()
 }
 
-/// Call `which` of CALLS with `args`. Refused where the kernel has no window system for this process.
+/// Call `which` of CALLS with `args`, each of which answers other than 0 where it did what it was asked. A process whose
+/// kernel has no window system for it is answered 0 or an NTSTATUS.
 fn window_call(t: &Targets, which: usize, args: [usize; 4]) -> Outcome {
     // The first call of a thread finds its process connected to a desktop, which this library does as it loads.
     // SAFETY: a NUL-terminated name.
@@ -445,30 +446,36 @@ fn window_call(t: &Targets, which: usize, args: [usize; 4]) -> Outcome {
             out("r11") _,
         );
     }
-    // STATUS_INVALID_SYSTEM_SERVICE.
-    if r as u32 == 0xC000_001C {
+    if r as u32 == 0 || r as u32 >= 0xC000_0000 {
         return Err(format!("refused {:#x}", r as u32));
     }
     Ok(())
 }
 
+/// The window under the screen's first pixel.
 fn windows(t: &Targets) -> Outcome {
     window_call(t, 0, [0; 4])
 }
 
 fn clipboard(t: &Targets) -> Outcome {
-    window_call(t, 1, [0; 4])
+    let mut emptied = 0i32;
+    window_call(t, 1, [0, &raw mut emptied as usize, 0, 0])
 }
 
 fn keys(t: &Targets) -> Outcome {
-    window_call(t, 2, [1, 0, 0, 0])
+    let mut state = [0u8; 256];
+    window_call(t, 2, [state.as_mut_ptr() as usize, 0, 0, 0])
 }
 
-/// No input at all, so the control changes nothing of the person's.
+/// A move of the pointer by nothing, so the control changes nothing of the person's.
 fn input(t: &Targets) -> Outcome {
-    window_call(t, 3, [0; 4])
+    // winuser.h's INPUT: a type of 0 is the mouse, and MOUSEEVENTF_MOVE its one flag.
+    let mut event = [0u32; 10];
+    event[5] = 1;
+    window_call(t, 3, [1, event.as_ptr() as usize, size_of_val(&event), 0])
 }
 
+/// The whole screen, to draw on or to read.
 fn screen(t: &Targets) -> Outcome {
     window_call(t, 4, [0; 4])
 }
