@@ -8,6 +8,7 @@ use crate::keywords::{Keyword, kw};
 use crate::numeric::Unit;
 use crate::value::{Item, Values};
 use crate::value_text::behind;
+use renderer_base::math;
 
 /// A function that names a space, or `color()` with the space's name.
 type Space = Keyword;
@@ -84,6 +85,19 @@ fn turned(m: &Matrix) -> Matrix {
     .map(|row| row.map(|value| value / whole))
 }
 
+/// A function of doubles in single floats, rounded once.
+fn power(base: f32, exponent: f32) -> f32 {
+    math::pow(base.into(), exponent.into()) as f32
+}
+
+fn root(v: f32) -> f32 {
+    math::cbrt(v.into()) as f32
+}
+
+fn cube(v: f32) -> f32 {
+    v * v * v
+}
+
 fn signed(value: f32, curve: impl Fn(f32) -> f32) -> f32 {
     curve(value.abs()).copysign(value)
 }
@@ -92,11 +106,11 @@ fn signed(value: f32, curve: impl Fn(f32) -> f32) -> f32 {
 fn linear(space: &str, value: f32) -> f32 {
     signed(value, |v| match space {
         "srgb" | "display-p3" if v <= 0.04045 => v / 12.92,
-        "srgb" | "display-p3" => ((v + 0.055) / 1.055).powf(2.4),
-        "a98-rgb" => v.powf(2.2),
-        "prophoto-rgb" => v.powf(1.8),
+        "srgb" | "display-p3" => power((v + 0.055) / 1.055, 2.4),
+        "a98-rgb" => power(v, 2.2),
+        "prophoto-rgb" => power(v, 1.8),
         "rec2020" if v < 0.081_242_86 => v / 4.5,
-        "rec2020" => ((v + 0.099_296_82) / 1.099_296_8).powf(1.0 / 0.45),
+        "rec2020" => power((v + 0.099_296_82) / 1.099_296_8, 1.0 / 0.45),
         _ => v,
     })
 }
@@ -104,11 +118,11 @@ fn linear(space: &str, value: f32) -> f32 {
 fn curved(space: &str, value: f32) -> f32 {
     signed(value, |v| match space {
         "srgb" | "display-p3" if v <= 0.003_130_8 => v * 12.92,
-        "srgb" | "display-p3" => 1.055 * v.powf(1.0 / 2.4) - 0.055,
-        "a98-rgb" => v.powf(1.0 / 2.2),
-        "prophoto-rgb" => v.powf(1.0 / 1.8),
+        "srgb" | "display-p3" => 1.055 * power(v, 1.0 / 2.4) - 0.055,
+        "a98-rgb" => power(v, 1.0 / 2.2),
+        "prophoto-rgb" => power(v, 1.0 / 1.8),
         "rec2020" if v < 0.018_053_97 => v * 4.5,
-        "rec2020" => 1.099_296_8 * v.powf(0.45) - 0.099_296_82,
+        "rec2020" => 1.099_296_8 * power(v, 0.45) - 0.099_296_82,
         _ => v,
     })
 }
@@ -141,14 +155,15 @@ fn hue(space: Space) -> Option<usize> {
 const GRAY: f32 = 0.02;
 
 fn polar([l, a, b]: Row) -> [Option<f32>; 3] {
-    let chroma = a.hypot(b);
-    let hue = b.atan2(a).to_degrees().rem_euclid(360.0);
+    let [a, b] = [a, b].map(f64::from);
+    let chroma = (a * a + b * b).sqrt() as f32;
+    let hue = (math::atan2(b, a) as f32).to_degrees().rem_euclid(360.0);
     [Some(l), Some(chroma), (chroma > GRAY).then_some(hue)]
 }
 
 fn unpolar([l, c, h]: Row) -> Row {
-    let h = h.to_radians();
-    [l, c * h.cos(), c * h.sin()]
+    let h = f64::from(h.to_radians());
+    [l, c * math::cos(h) as f32, c * math::sin(h) as f32]
 }
 
 /// One of the old spaces in red, green and blue.
@@ -315,13 +330,13 @@ fn lab_to_xyz([l, a, b]: Row) -> Row {
     let y = (l + 16.0) / 116.0;
     let of = [y + a / 500.0, y, y - b / 200.0];
     let back = |f: f32| {
-        if f.powi(3) > E {
-            f.powi(3)
+        if cube(f) > E {
+            cube(f)
         } else {
             (116.0 * f - 16.0) / K
         }
     };
-    let light = if l > K * E { y.powi(3) } else { l / K };
+    let light = if l > K * E { cube(y) } else { l / K };
     [back(of[0]) * D50[0], light * D50[1], back(of[2]) * D50[2]]
 }
 
@@ -329,7 +344,7 @@ fn xyz_to_lab(xyz: Row) -> Row {
     let f = [0, 1, 2].map(|i| {
         let share = xyz[i] / D50[i];
         if share > E {
-            share.cbrt()
+            root(share)
         } else {
             (K * share + 16.0) / 116.0
         }
@@ -342,14 +357,11 @@ fn xyz_to_lab(xyz: Row) -> Row {
 }
 
 fn xyz_to_oklab(xyz: Row) -> Row {
-    times(
-        &TO_OKLAB,
-        times(&TO_LMS, times(&TO_D65, xyz)).map(f32::cbrt),
-    )
+    times(&TO_OKLAB, times(&TO_LMS, times(&TO_D65, xyz)).map(root))
 }
 
 fn oklab_to_xyz(lab: Row) -> Row {
-    let lms = times(&turned(&TO_OKLAB), lab).map(|v| v.powi(3));
+    let lms = times(&turned(&TO_OKLAB), lab).map(cube);
     times(&turned(&TO_D65), times(&turned(&TO_LMS), lms))
 }
 

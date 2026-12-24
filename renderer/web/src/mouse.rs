@@ -9,6 +9,7 @@ use crate::event::{self, field, fill, member};
 use crate::given::GivenText;
 use crate::member::{Built, does};
 use crate::platform;
+use renderer_base::math;
 use renderer_heap::{Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -131,7 +132,7 @@ fn angles_of([x, y]: [f64; 2]) -> [f64; 2] {
     } else if x.abs() == 90.0 || y.abs() == 90.0 {
         0.0
     } else {
-        let azimuth = y.to_radians().tan().atan2(x.to_radians().tan());
+        let azimuth = math::atan2(math::tan(y.to_radians()), math::tan(x.to_radians()));
         if azimuth < 0.0 {
             azimuth + TAU
         } else {
@@ -145,8 +146,8 @@ fn angles_of([x, y]: [f64; 2]) -> [f64; 2] {
     } else if y == 0.0 {
         FRAC_PI_2 - x.to_radians().abs()
     } else {
-        let (x, y) = (x.to_radians().tan(), y.to_radians().tan());
-        (1.0 / (x * x + y * y).sqrt()).atan()
+        let (x, y) = (math::tan(x.to_radians()), math::tan(y.to_radians()));
+        math::atan(1.0 / (x * x + y * y).sqrt())
     };
     [altitude, azimuth]
 }
@@ -162,11 +163,11 @@ fn tilt_of(altitude: f64, azimuth: f64) -> [f64; 2] {
                 right.copysign(cosine)
             }
         };
-        return [side(azimuth.cos()), side(azimuth.sin())];
+        return [side(math::cos(azimuth)), side(math::sin(azimuth))];
     }
-    let tangent = altitude.tan();
-    let tilt = |part: f64| (part / tangent).atan().to_degrees().round() + 0.0;
-    [tilt(azimuth.cos()), tilt(azimuth.sin())]
+    let tangent = math::tan(altitude);
+    let tilt = |part: f64| math::atan(part / tangent).to_degrees().round() + 0.0;
+    [tilt(math::cos(azimuth)), tilt(math::sin(azimuth))]
 }
 
 /// A list of events that the dictionary has, as an array of its own at each call.

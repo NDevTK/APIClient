@@ -3,6 +3,7 @@
 
 use crate::member::{self, web};
 use crate::platform;
+use renderer_base::math::power_of_two;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
 use renderer_js::builtins::buffer::buffer_of;
@@ -238,10 +239,10 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
         (64, true) => (-9007199254740991.0, 9007199254740991.0),
         (64, false) => (0.0, 9007199254740991.0),
         (_, true) => (
-            -(2f64.powi(i32::from(bits) - 1)),
-            2f64.powi(i32::from(bits) - 1) - 1.0,
+            -(power_of_two(i32::from(bits) - 1)),
+            power_of_two(i32::from(bits) - 1) - 1.0,
         ),
-        (_, false) => (0.0, 2f64.powi(i32::from(bits)) - 1.0),
+        (_, false) => (0.0, power_of_two(i32::from(bits)) - 1.0),
     };
     let v = match how {
         Integers::Enforced => {
@@ -258,7 +259,7 @@ fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
         Integers::Clamped => v.clamp(least, most).round_ties_even(),
         Integers::Wrapped if !v.is_finite() => 0.0,
         Integers::Wrapped => {
-            let size = 2f64.powi(i32::from(bits));
+            let size = power_of_two(i32::from(bits));
             let v = v.trunc() % size;
             let v = if v < 0.0 { v + size } else { v };
             if signed && v >= size / 2.0 {

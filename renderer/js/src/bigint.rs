@@ -8,6 +8,7 @@ use crate::object::tag;
 use crate::operate::{self, Fault, Kind};
 use crate::store::Store;
 use crate::text;
+use renderer_base::math::power_of_two;
 use renderer_content::code::Math;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use std::cmp::Ordering;
@@ -344,7 +345,7 @@ impl Big {
         if shift > 0 && shift_left(&head, shift) != self.digits {
             value |= 1;
         }
-        let v = value as f64 * 2f64.powi(shift.min(2000) as i32);
+        let v = value as f64 * power_of_two(shift.min(2000) as i32);
         if self.negative { -v } else { v }
     }
 

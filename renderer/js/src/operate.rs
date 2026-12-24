@@ -8,6 +8,7 @@ use crate::object::{Object, tag};
 use crate::store::{Name, Store};
 use crate::text::{self, PIECE};
 use crate::unknown::Unknown;
+use renderer_base::math::power_of_two;
 use renderer_content::code::{Compare, Math};
 use renderer_heap::{Mem, Ref, Value};
 use std::cmp::Ordering;
@@ -80,11 +81,11 @@ pub fn is_callable(mem: &Mem, v: Value) -> bool {
 
 /// ECMAScript §7.1.6 ToInt32: modulo 2^32.
 pub fn int32(v: f64) -> i32 {
-    if v.abs() < 2f64.powi(63) {
+    if v.abs() < power_of_two(63) {
         v as i64 as i32
     } else if v.is_finite() {
         // A double this large is a multiple of 2^11, so its remainder is exact.
-        (v % 2f64.powi(32)) as i64 as i32
+        (v % power_of_two(32)) as i64 as i32
     } else {
         0
     }
@@ -369,6 +370,7 @@ pub fn type_of(mem: &Mem, v: Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::int32;
+    use renderer_base::math::power_of_two;
 
     #[test]
     fn to_int32_is_modulo_two_to_the_32() {
@@ -382,8 +384,8 @@ mod tests {
         ] {
             assert_eq!(int32(v), expected, "{v}");
         }
-        assert_eq!(int32(2f64.powi(64) + 2f64.powi(12)), 4096);
-        assert_eq!(int32(-(2f64.powi(64) + 2f64.powi(12))), -4096);
-        assert_eq!(int32(2f64.powi(84) + 2f64.powi(32) * 3.0), 0);
+        assert_eq!(int32(power_of_two(64) + power_of_two(12)), 4096);
+        assert_eq!(int32(-(power_of_two(64) + power_of_two(12))), -4096);
+        assert_eq!(int32(power_of_two(84) + power_of_two(32) * 3.0), 0);
     }
 }
