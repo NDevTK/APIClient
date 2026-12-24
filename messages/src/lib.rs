@@ -7,6 +7,7 @@ mod field;
 pub mod fonts;
 mod frame;
 mod kinds;
+pub mod picture;
 pub mod records;
 mod requests;
 pub mod visit;

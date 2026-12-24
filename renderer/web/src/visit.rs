@@ -28,6 +28,7 @@ pub struct Visit<'a> {
     /// The value of the header `Refresh`, or nothing.
     pub refresh: &'a str,
     pub browser: Browser<'a>,
+    pub window: Window,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
     pub time: Option<f64>,
     /// What its random numbers are drawn from, or none for the interpreter's own seed: Math.random's, and by a key that nothing of
@@ -97,6 +98,24 @@ impl Default for Browser<'_> {
             languages: &["en-US", "en"],
             time_zone: "UTC",
             hints: Hints::default(),
+        }
+    }
+}
+
+/// How large the page's window, the browser's around it and the screen are, in CSS pixels.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Window {
+    pub view: [u32; 2],
+    pub outer: [u32; 2],
+    pub screen: [u32; 2],
+}
+
+impl Default for Window {
+    fn default() -> Window {
+        Window {
+            view: [1280, 720],
+            outer: [1280, 807],
+            screen: [1920, 1080],
         }
     }
 }
@@ -204,6 +223,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     of.time = visit.time.unwrap_or(of.time);
     of.draws = visit.seed.unwrap_or(of.draws);
     of.secret = visit.secret.unwrap_or(of.secret);
+    thread(interpreter).window = visit.window;
     let language = visit.browser.languages.first().unwrap_or(&"en-US");
     interpreter.person = Person::of(language, visit.browser.time_zone);
     let document = window::open(interpreter, mem, visit.sources, &visit.browser);

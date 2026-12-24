@@ -1,13 +1,14 @@
 //! cssom-view-1 §4.2 The MediaQueryList Interface.
 //!
-//! Residual: what the queries are asked of is one machine, the window of Chrome 159 on Linux without a person's settings, as its
-//! navigator is. The message that begins a document brings the real one; with it come the event `change`, and the features as
-//! sources whose answers another visit may turn. Absence shows as: a page for narrow or dark windows is met in the wide light one.
+//! Residual: but for its sizes, what the queries are asked of is one machine, Chrome 159 on Linux without a person's settings. The next
+//! diffs build: the person's settings with the message that begins a document, the event `change`, and the features as sources whose
+//! answers another visit may turn. Absence shows as: a page for narrow or dark windows is met in the wide light one.
 
 use crate::given::{Given, GivenText};
-use crate::member::{Built, does};
+use crate::member::{Built, does, window_of};
 use crate::style::tokenized;
-use crate::{ambient, platform, target};
+use crate::visit::Window;
+use crate::{platform, target};
 use renderer_css::media::{Machine, Media};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
@@ -15,10 +16,10 @@ use renderer_js::builtins::Call;
 use renderer_js::object::{ObjectValue, Row};
 use renderer_js::text;
 
-pub fn machine() -> Machine {
+pub fn machine(window: Window) -> Machine {
     Machine {
-        viewport: ambient::VIEW.map(f64::from),
-        screen: ambient::SCREEN_SIZE.map(f64::from),
+        viewport: window.view.map(f64::from),
+        screen: window.screen.map(f64::from),
         scale: 1.0,
         color: 8.0,
         words: Vec::new(),
@@ -28,7 +29,10 @@ pub fn machine() -> Machine {
 pub const WINDOW: &[Built] = &[does("matchMedia", |call| {
     let (store, text) = (call.interpreter.store, call.text_of(0).expect("a text"));
     let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
-    let (text, matches) = (media.text(), media.matches(&machine()));
+    let (text, matches) = (
+        media.text(),
+        media.matches(&machine(window_of(call.interpreter))),
+    );
     let text = text::of_str(call.mem, &text);
     let state = List::default().extend(call.mem, [text, Value::boolean(matches)]);
     let state = Row::value(Row::of(call.mem, state));

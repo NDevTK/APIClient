@@ -10,6 +10,7 @@ use crate::rows::Sink;
 use crate::text::Toned;
 use crate::tile::{Ink, Painter, Tile, premultiplied};
 use std::collections::HashMap;
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// A place in a tree. A node names its parent, which stands before it.
@@ -78,18 +79,29 @@ const SQUARE: i32 = 1 << 14;
 
 /// A list with the area that it is drawn on. Any number of threads may draw tiles of it. What a pixel becomes depends on the area
 /// of the picture, and not on that of a tile.
-pub struct Picture<'l> {
-    list: &'l List,
+pub struct Picture<L> {
+    list: L,
     area: Area,
     /// What each clip leaves of a square, by the square's origin.
     regions: Mutex<Regions>,
+    /// The rectangle around each item, or none where all of the picture may be in it.
+    bounds: Vec<Option<Rect>>,
 }
 
 type Regions = HashMap<([i32; 2], u32), Arc<Region>>;
 
-impl<'l> Picture<'l> {
-    pub fn new(list: &'l List, area: Area) -> Picture<'l> {
+impl<L: Deref<Target = List>> Picture<L> {
+    pub fn new(list: L, area: Area) -> Picture<L> {
+        let bounds = |item: &Item| {
+            let bounds = match &item.shape {
+                Shape::Rect(of) => Some(*of),
+                Shape::Path(path, _) => path.bounds(),
+            };
+            let matrix = list.matrix(item.transform);
+            Path::rect(bounds?).mapped(&matrix).bounds()
+        };
         Picture {
+            bounds: list.items.iter().map(bounds).collect(),
             list,
             area,
             regions: Mutex::default(),
@@ -124,17 +136,21 @@ impl<'l> Picture<'l> {
         let [x, y] = origin;
         let seen = tile.area.shifted(-x, -y);
         let shift = Matrix::shift(-x as f32, -y as f32);
+        let tile_area = tile.area;
         let mut layers = Layers {
             groups: &self.list.groups,
             open: Vec::new(),
             tile,
         };
-        for item in &self.list.items {
+        for (item, bounds) in self.list.items.iter().zip(&self.bounds) {
+            if bounds.is_some_and(|bounds| !is_near(bounds, tile_area)) {
+                continue;
+            }
             let region = self.region(item.clip, area.shifted(-x, -y), origin);
             if region.area.meet(seen).is_empty() {
                 continue;
             }
-            let matrix = shift.after(&self.matrix(item.transform));
+            let matrix = shift.after(&self.list.matrix(item.transform));
             let made;
             let ink = match &item.paint {
                 Paint::Color(color) => Ink::Flat(premultiplied(*color)),
@@ -174,18 +190,6 @@ impl<'l> Picture<'l> {
         layers.close(0);
     }
 
-    fn matrix(&self, mut node: Node) -> Matrix {
-        let mut chain = Vec::new();
-        while let Some(at) = node {
-            let of = &self.list.transforms[at as usize];
-            debug_assert!(of.parent.is_none_or(|parent| parent < at), "a parent first");
-            chain.push(&of.matrix);
-            node = of.parent;
-        }
-        let all = chain.iter().rev();
-        all.fold(Matrix::IDENTITY, |all, matrix| all.after(matrix))
-    }
-
     /// What a clip and those above it leave of an area.
     fn region(&self, node: Node, area: Area, origin: [i32; 2]) -> Arc<Region> {
         let regions = || self.regions.lock().unwrap_or_else(PoisonError::into_inner);
@@ -205,12 +209,37 @@ impl<'l> Picture<'l> {
         for number in chain.into_iter().rev() {
             let clip = &self.list.clips[number as usize];
             let mut cut = Region::clone(&region);
-            cut.cut(&clip.shape, &shift.after(&self.matrix(clip.transform)));
+            cut.cut(&clip.shape, &shift.after(&self.list.matrix(clip.transform)));
             region = Arc::new(cut);
             regions().insert((origin, number), region.clone());
         }
         region
     }
+}
+
+impl List {
+    /// What a transform and those above it make of the coordinates in it.
+    fn matrix(&self, mut node: Node) -> Matrix {
+        let mut chain = Vec::new();
+        while let Some(at) = node {
+            let of = &self.transforms[at as usize];
+            debug_assert!(of.parent.is_none_or(|parent| parent < at), "a parent first");
+            chain.push(&of.matrix);
+            node = of.parent;
+        }
+        let all = chain.iter().rev();
+        all.fold(Matrix::IDENTITY, |all, matrix| all.after(matrix))
+    }
+}
+
+/// Whether anything within a rectangle may show in an area, for which its edges are rounded.
+fn is_near(bounds: Rect, area: Area) -> bool {
+    /// More than Skia moves an edge, and than the numbers of a page of a million pixels lose.
+    const ROUND: f32 = 2.0;
+    bounds.right >= area.left as f32 - ROUND
+        && bounds.bottom >= area.top as f32 - ROUND
+        && bounds.left <= area.right as f32 + ROUND
+        && bounds.top <= area.bottom as f32 + ROUND
 }
 
 /// The groups that are being drawn, each on a tile of its own.

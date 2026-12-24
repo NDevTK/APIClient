@@ -6,14 +6,16 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Area, Brand, Browser, Did, Hints, How, Opens, Target};
+use apiclient_messages::visit::{
+    Area, Brand, Browser, Did, Hints, How, Opens, Size, Target, Window,
+};
 use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
-use apiclient_window::Key;
+use apiclient_window::{Display, Key, Rect};
 use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::followed_chromium;
@@ -27,6 +29,7 @@ use crate::fetch::{
 };
 use crate::font_service::FontService;
 use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within};
+use crate::page_view;
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_state::Solver;
 use crate::panel_width::PanelWidth;
@@ -69,6 +72,9 @@ struct View {
     refused: Option<String>,
     is_panel_open: bool,
     panel_width: PanelWidth,
+    /// The size of the page's area, in the window's pixels.
+    area: [u32; 2],
+    display: Option<Display>,
     /// The address that loads.
     loads: String,
     /// `document.title` of the page.
@@ -96,6 +102,28 @@ pub struct Session {
     view: Option<View>,
     /// The hold on the profile, let go of as the session ends.
     singleton: Option<ProcessSingleton>,
+}
+
+impl View {
+    /// The window as a page is told of it, which is the common one before it has a size.
+    ///
+    /// Residual. Not covered: a window that gets another size, and more than one pixel of the screen to a CSS pixel. The next diffs
+    /// build: the size as an input of the open page, with its event `resize`, and the scale with it. Absence shows as: a page that keeps its width as the person drags the window's edge.
+    fn window(&self) -> Window {
+        let [width, height] = self.area;
+        let Some(display) = self.display.filter(|_| width > 0 && height > 0) else {
+            return Window::COMMON;
+        };
+        let size = |of: Rect| Size {
+            width: of.width.round() as u32,
+            height: of.height.round() as u32,
+        };
+        Window {
+            page: Size { width, height },
+            whole: size(display.outer),
+            screen: size(display.monitor),
+        }
+    }
 }
 
 impl Session {
@@ -143,6 +171,8 @@ impl Session {
             // Until pages are drawn the panel is what there is to see.
             is_panel_open: true,
             panel_width,
+            area: [0; 2],
+            display: None,
             loads: String::new(),
             title: String::new(),
             changed: true,
@@ -257,6 +287,7 @@ impl Session {
         if let Some(view) = &mut self.view {
             view.title.clear();
             view.page = Page::None;
+            (view.link.show_page)(None);
         }
         let Some(page) = self.solved.take() else {
             return;
@@ -287,7 +318,8 @@ impl Session {
                 opens,
                 body: document.body,
             };
-            match self.solving.open(&self.pump, page) {
+            let area = self.view.as_ref().map_or([0; 2], |view| view.area);
+            match self.solving.open(&self.pump, page, page_view::first(area)) {
                 Ok(page) => self.solved = Some(page),
                 Err(why) => crate::refused(&why),
             }
@@ -313,6 +345,7 @@ impl Session {
             before: count(before),
             behind: count(behind),
             browser: browser()?,
+            window: self.view.as_ref().map_or(Window::COMMON, View::window),
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
             seed: solving::random(),
@@ -326,6 +359,25 @@ impl Session {
         loop {
             match self.solving.next_act(Instant::now()) {
                 Ok(act) => self.did(act),
+                Err(next) => return next,
+            }
+        }
+    }
+
+    /// Hands the window the pictures that are due. When the next one is.
+    fn take_pictures(&mut self) -> Option<Instant> {
+        loop {
+            match self.solving.next_picture(Instant::now()) {
+                Ok(picture) => match &self.view {
+                    Some(view) => (view.link.show_page)(Some(picture)),
+                    // Nobody looks, and the next one may be drawn.
+                    None => {
+                        let mut unseen = page_view::PageView::default();
+                        unseen.show(Some(picture));
+                        let sees = unseen.sees().expect("it has a picture now");
+                        self.solving.sees(&sees);
+                    }
+                },
                 Err(next) => return next,
             }
         }
@@ -556,7 +608,9 @@ impl Session {
             // Before the requests, which leave with the cookies that were set before them.
             let next_act = self.take_acts();
             let next_send = self.zone.start_due(&mut self.net, Instant::now());
-            let due = next_act.into_iter().chain(next_send).min();
+            let next_picture = self.take_pictures();
+            let due = [next_act, next_send, next_picture];
+            let due = due.into_iter().flatten().min();
             self.settle();
             for (page, answer) in self.fonts.answers() {
                 if let Some(why) = self.solving.give_font(page, answer) {
@@ -694,6 +748,9 @@ impl Session {
             PersonAct::Room(room) => view.panel.room = room,
             PersonAct::PanelWidth(width) => view.panel_width.write(width),
             PersonAct::Wheel(lines) => view.panel.turned_wheel(lines),
+            PersonAct::Display(display) => view.display = Some(display),
+            PersonAct::Area(size) => view.area = size,
+            PersonAct::Sees(sees) => self.solving.sees(&sees),
             // Chromium binds F12 to the developer tools' toggle before the page or the omnibox gets the key
             // (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 159.0.8154.112); the panel stands where
             // they dock.

@@ -5,7 +5,8 @@
 //! commits, and withholds the desktop, clipboard, global atoms and other processes' USER handles, on an alternate
 //! window station and desktop (desktop.rs). Its lockdown gives up the token it started with, closes the handles system DLLs opened under it
 //! (handle_closer.rs) and takes the remaining mitigations; its seal prohibits dynamic code. Its channel is one end
-//! of an overlapped named pipe, which it holds as its standard input; nothing else.
+//! of an overlapped named pipe, which it holds as its standard input; the
+//! memory that it shares with the zone (region.rs) comes as its standard output; nothing else.
 
 mod appcontainer;
 mod desktop;
@@ -15,6 +16,7 @@ mod mitigations;
 pub(crate) mod platform;
 mod policy;
 mod pump;
+mod region;
 pub(crate) mod socket;
 mod spawn;
 mod token;
@@ -45,6 +47,7 @@ use crate::{Exit, Role};
 #[cfg(feature = "probe")]
 pub(crate) use handle_closer::open_objects;
 pub(crate) use pump::{Pump, Waker};
+pub(crate) use region::{Shared, take as take_region};
 #[cfg(feature = "probe")]
 pub(crate) use spawn::spawn_without_win32k_lockdown;
 pub(crate) use spawn::{Process, spawn, spawn_within};

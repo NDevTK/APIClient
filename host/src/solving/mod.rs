@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use apiclient_messages::picture::{Area, Frame};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Opens};
 use apiclient_messages::{Credentials, Document, Field, On, ToHost, ToRenderer, Waits};
@@ -20,6 +21,7 @@ use url::Url;
 
 use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch, serialized_origin};
 use crate::font_service;
+use crate::page_view::{Picture, Sees};
 
 use rows::{AskedFor, Solved};
 
@@ -136,6 +138,8 @@ struct Solver {
     acts: VecDeque<(u32, Did, DocumentRecord)>,
     /// How many bytes these are.
     acts_size: usize,
+    /// The pictures of the visit that the window did not get yet, no more than its renderer may have unseen.
+    frames: VecDeque<Frame>,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -155,6 +159,13 @@ impl Owed {
 /// The number of a page, which is its renderer's among all processes that the zone hears.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct PageId(u64);
+
+#[cfg(test)]
+impl PageId {
+    pub fn for_test(number: u64) -> PageId {
+        PageId(number)
+    }
+}
 
 /// The zone's own parts that a page's words reach.
 pub struct Zone<'a> {
@@ -235,9 +246,15 @@ fn is_near(a: &Url, b: &Url) -> bool {
 
 impl Solving {
     /// Gives the page that the person has before them from now on to a new renderer, which begins with it.
-    pub fn open(&mut self, pump: &Pump, page: Page) -> Result<PageId, Refused> {
+    /// `wants` is what of it the window shows first.
+    pub fn open(&mut self, pump: &Pump, page: Page, wants: Area) -> Result<PageId, Refused> {
         let mut renderer = Renderer::start(pump, &program(), &[], Priority::BestEffort)?;
         renderer.open(DOCUMENT, SLICE, &page.opens, &page.body);
+        renderer.say(&ToRenderer::Shown {
+            document: DOCUMENT,
+            frame: 0,
+            wants,
+        });
         let id = PageId(renderer.id());
         let new = Solver {
             renderer,
@@ -253,6 +270,7 @@ impl Solving {
             is_visited: true,
             acts: VecDeque::new(),
             acts_size: 0,
+            frames: VecDeque::new(),
         };
         self.pages.insert(id, new);
         Ok(id)
@@ -264,6 +282,7 @@ impl Solving {
             page.is_visited = false;
             page.acts.clear();
             page.acts_size = 0;
+            page.frames.clear();
         }
     }
 
@@ -283,6 +302,44 @@ impl Solving {
         let (_, did, document) = page.acts.pop_front().expect("it has a first");
         page.acts_size -= size(&did);
         Ok(Act { did, document })
+    }
+
+    /// The picture that a visit has now, where the window did not get it yet, or else when the next one is due.
+    pub fn next_picture(&mut self, now: Instant) -> Result<Picture, Option<Instant>> {
+        let mut next: Option<Instant> = None;
+        for (id, page) in &mut self.pages {
+            let due = page
+                .frames
+                .iter()
+                .take_while(|of| page.moment(of.at) <= now);
+            match due.count() {
+                0 => {
+                    let at = page.frames.front().map(|of| page.moment(of.at));
+                    next = next.into_iter().chain(at).min();
+                }
+                // Those before the last are not seen any more.
+                count => {
+                    let frame = page.frames.drain(..count).next_back();
+                    return Ok(Picture {
+                        page: *id,
+                        memory: page.renderer.memory().clone(),
+                        frame: frame.expect("it has so many").into(),
+                    });
+                }
+            }
+        }
+        Err(next)
+    }
+
+    /// The window shows this of a page, whose renderer may be gone by now.
+    pub fn sees(&mut self, sees: &Sees) {
+        if let Some(page) = self.pages.get_mut(&sees.page) {
+            page.renderer.say(&ToRenderer::Shown {
+                document: DOCUMENT,
+                frame: sees.frame,
+                wants: sees.area(),
+            });
+        }
     }
 
     /// The page whose renderer is this peer of the pump.
@@ -316,6 +373,11 @@ impl Solving {
                     said.push(Said::Threw(what.to_string(), on))
                 }
                 Event::Said(ToHost::Resting { waits, .. }) => page.state = State::Rests(waits),
+                Event::Said(ToHost::Drawn { frame, .. }) => {
+                    if page.is_visited {
+                        page.frames.push_back(frame);
+                    }
+                }
                 Event::Said(ToHost::Crashed { what }) => page.crashed = Some(what.to_string()),
                 Event::Said(ToHost::AskFace { ask, question }) => {
                     page.open += 1;

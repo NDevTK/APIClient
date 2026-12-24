@@ -8,13 +8,13 @@
 //! page that imports its fonts' sheet measures text without them, a component is unstyled, and sheets arrive in another order.
 
 use crate::boxes::{Layouts, Making};
-use crate::member::thread;
+use crate::member::{thread, window_of};
 use crate::request::{self, How, Request, Use, request};
 use crate::select::Answers;
 use crate::state::States;
 use crate::style::tokenized;
 use crate::tree::is_connected;
-use crate::{address, ambient, body, media, platform, script, stylesheet, tasks, window};
+use crate::{address, body, media, platform, script, stylesheet, tasks, window};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
@@ -112,19 +112,20 @@ fn word(store: &Store, mem: &Mem, r: Ref<Node>, name: &str) -> Option<String> {
 }
 
 /// Whether the `media` of a link or a style element holds.
-pub fn applies(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+pub fn applies(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> bool {
+    let store = interpreter.store;
     let Some(media) = attributes::get(mem, r, QName::plain(store.name("media"))) else {
         return true;
     };
     let text = text::whole(store, mem, media);
     let media = tokenized(&text, |text| Media::read(store, text, 0..text.end()));
-    media.matches(&media::machine())
+    media.matches(&media::machine(window_of(interpreter)))
 }
 
 /// What a link asks for that is read ahead, and how: one whose `media` does not hold is asked for behind it, as in Chrome 159.
 pub fn ahead(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Option<(Value, How)> {
     let store = interpreter.store;
-    let is_one = is_sheet(interpreter, mem, r) && applies(store, mem, r);
+    let is_one = is_sheet(interpreter, mem, r) && applies(interpreter, mem, r);
     let href = attributes::get(mem, r, QName::plain(store.name("href"))).filter(|_| is_one)?;
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
     Some((href, how))
@@ -171,7 +172,7 @@ pub fn load(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, by_p
     let store: &Store = interpreter.store;
     let href = attributes::get(mem, r, QName::plain(store.name("href")));
     let how = How::of_element(word(store, mem, r, "crossorigin").as_deref());
-    let purpose = if by_parser && applies(store, mem, r) {
+    let purpose = if by_parser && applies(interpreter, mem, r) {
         Use::BlockingStyle
     } else {
         Use::Style
@@ -313,7 +314,8 @@ fn sheets(
     // The texts of each, and what they are relative to.
     let mut all: Vec<(Vec<Text>, Value, bool)> = Vec::new();
     for r in &owners {
-        let Some([text, address]) = own(interpreter, mem, *r).filter(|_| applies(store, mem, *r))
+        let Some([text, address]) =
+            own(interpreter, mem, *r).filter(|_| applies(interpreter, mem, *r))
         else {
             continue;
         };
@@ -443,8 +445,9 @@ fn set(
     used: Vec<Used>,
     (base, quirks): (Option<Arc<Url>>, bool),
 ) -> (Arc<Rules>, Arc<Mutex<Maker>>) {
+    let window = window_of(interpreter);
     let environment = Environment {
-        viewport: ambient::VIEW.map(f64::from),
+        viewport: window.view.map(f64::from),
         quirks,
         base,
         ..Environment::default()
@@ -461,7 +464,7 @@ fn set(
         Some(at) => sets.remove(at),
         None => {
             sets.truncate(SETS - 1);
-            let rules = Arc::new(Rules::new(used, &media::machine()));
+            let rules = Arc::new(Rules::new(used, &media::machine(window)));
             let maker = Maker::new(store, &rules, environment.clone());
             Set {
                 sheets,

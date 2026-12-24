@@ -11,10 +11,11 @@ use apiclient_sandbox::pump::Waker;
 use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Shell};
 
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
+use crate::page_view::{PageView, Picture, Place, Sees};
 use crate::panel::ConfirmLink;
 use crate::panel_state::Room;
 use crate::quit_watch::QuitWatch;
-use crate::screen::{Act, Grid, Screen, Shown, panel_width};
+use crate::screen::{Act, Grid, Page, Screen, Shown, panel_width};
 
 /// What the person did in the window.
 pub enum PersonAct {
@@ -28,12 +29,20 @@ pub enum PersonAct {
     Room(Room),
     /// The person gave the panel this width, in logical pixels.
     PanelWidth(u32),
+    /// The window is so large now, and on this screen.
+    Display(Display),
+    /// The page's area has this size now, in the window's pixels.
+    Area([u32; 2]),
+    /// The window shows this of the page.
+    Sees(Sees),
 }
 
 /// The zone's end of the window.
 pub struct Link {
     /// Shows a state of it.
     pub show: Box<dyn Fn(Arc<Shown>) + Send>,
+    /// Shows a picture of the page, or none.
+    pub show_page: Box<dyn Fn(Option<Picture>) + Send>,
     /// Says why nothing else is shown yet.
     pub say: Box<dyn Fn(&'static str) + Send>,
     /// Brings the window to the person's front.
@@ -48,6 +57,7 @@ pub struct Link {
 /// What the zone hands the window's thread.
 enum Told {
     Shows(Arc<Shown>),
+    Page(Option<Picture>),
     Says(&'static str),
     Confirm(Option<Confirmation>),
 }
@@ -60,6 +70,8 @@ pub struct Ui {
     zone: Option<Waker>,
     quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
+    page: PageView,
+    place: Place,
     said: &'static str,
     grid: Grid,
     /// The window's size in its pixels.
@@ -96,6 +108,8 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         wakers,
         zone: None,
         shown: None,
+        page: PageView::default(),
+        place: Place::default(),
         said: "",
         grid: Grid::of(0, 0, 1.0, None),
         width: 0,
@@ -116,9 +130,11 @@ pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, L
         }
     };
     let (shows, says, confirms) = (teller(), teller(), teller());
+    let pictures = teller();
     let raises = window.clone();
     let link = Link {
         show: Box::new(move |shown| shows(Told::Shows(shown))),
+        show_page: Box::new(move |picture| pictures(Told::Page(picture))),
         say: Box::new(move |text| says(Told::Says(text))),
         raise: Box::new(move || {
             raises.raise();
@@ -187,6 +203,7 @@ impl Ui {
     /// The window is this large now.
     fn sized(&mut self, display: &Display) {
         self.scale = display.scale_factor;
+        self.act(PersonAct::Display(*display));
         let px = |of: f64| (of * self.scale).round() as u32;
         self.lay_out(px(display.inner.width), px(display.inner.height));
         if let Some(asked) = &mut self.confirming {
@@ -196,16 +213,42 @@ impl Ui {
 
     fn lay_out(&mut self, width: u32, height: u32) {
         let grid = Grid::of(width, height, self.scale, self.panel_width);
-        self.width = width;
-        self.height = height;
+        (self.width, self.height) = (width, height);
         if grid == self.grid {
-            return;
+            return self.place_page();
         }
         self.grid = grid;
         if let Some((shown, screen)) = &mut self.shown {
             *screen = Screen::of(shown, grid);
         }
         self.act(PersonAct::Room(grid.room()));
+        self.place_page();
+    }
+
+    /// Gives the page the area that the panel and the toolbar leave.
+    fn place_page(&mut self) {
+        let shown = self.shown.as_ref();
+        let is_open = shown.is_none_or(|(shown, _)| shown.is_panel_open);
+        let place = self.grid.page(self.width, self.height, is_open);
+        if place != self.place {
+            self.place = place;
+            self.page.place(place);
+            self.act(PersonAct::Area([place.width, place.height]));
+        }
+        self.sees();
+    }
+
+    /// Tells the zone what of the page is seen, where that is another part or another picture.
+    fn sees(&mut self) {
+        if let Some(sees) = self.page.sees() {
+            self.act(PersonAct::Sees(sees));
+        }
+    }
+
+    /// Whether the page's area shows the page and no words.
+    fn shows_page(&self) -> bool {
+        let shown = self.shown.as_ref();
+        shown.is_some_and(|(shown, _)| shown.page == Page::Runs) && !self.page.is_empty()
     }
 }
 
@@ -265,6 +308,11 @@ impl Shell for Ui {
                     self.act(act);
                 }
             }
+            Input::Wheel { delta, .. } if self.page.holds(self.pointer) => {
+                let moved = self.page.turn((delta.0 * self.scale, delta.1 * self.scale));
+                self.sees();
+                return moved;
+            }
             Input::Wheel { delta, .. } => {
                 let line = f64::from(self.grid.cell().1) / self.scale;
                 self.act(PersonAct::Wheel(delta.1 / line));
@@ -284,6 +332,11 @@ impl Shell for Ui {
                 Told::Shows(shown) => {
                     let screen = Screen::of(&shown, self.grid);
                     self.shown = Some((shown, screen));
+                    self.place_page();
+                }
+                Told::Page(picture) => {
+                    self.page.show(picture);
+                    self.sees();
                 }
                 Told::Says(text) => self.said = text,
                 Told::Confirm(asked) => {
@@ -307,7 +360,12 @@ impl Shell for Ui {
     fn paint(&mut self, target: &mut [u32], width: u32, height: u32) {
         self.lay_out(width, height);
         match &self.shown {
-            Some((_, screen)) => screen.paint(target, width),
+            Some((_, screen)) => {
+                screen.paint(target, width);
+                if self.shows_page() {
+                    self.page.paint(target, width);
+                }
+            }
             None => {
                 target.fill(0x00ff_ffff);
                 let (cell, line) = self.grid.cell();

@@ -2,7 +2,8 @@
 //! namespace.
 
 use crate::given::Given;
-use crate::member::{Built, does};
+use crate::member::{Built, does, window_of};
+use crate::visit::Window;
 use crate::{platform, window};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
@@ -93,23 +94,32 @@ pub const NAVIGATOR: &[Built] = &[
     does("javaEnabled", |_| Ok(Value::FALSE)),
 ];
 
-/// CSSOM View §4 and §5: the sizes of the page's window and of the screen, in CSS pixels.
+/// CSSOM View §4 and §5: the sizes of the page's window and of the screen, in CSS pixels, as `visit::Window` has them.
 ///
-/// Residual: a window of one size, which nothing resizes. The message that begins a document brings the person's; until
-/// then every page is laid out for this one, and a path never takes the arm of another width.
-pub const VIEW: [u32; 2] = [1280, 720];
-const OUTER: [u32; 2] = [1280, 807];
-pub const SCREEN_SIZE: [u32; 2] = [1920, 1080];
+/// Residual: a window that nothing resizes, and whose size is no unknown. The next diffs build: the person's resize as an input of the
+/// page, with its event; and the width as a source, so that a path takes the arm of another one. Absence shows as: a page that stays as
+/// wide as it was when it opened, and a request that only a narrow window makes and that has no record.
+fn sizes(call: &Call<'_, '_>) -> Window {
+    window_of(call.interpreter)
+}
 
 const fn pixels<const N: u32>(name: &'static str) -> Built {
     does(name, |_| Ok(Value::int(N as i32)))
 }
 
 pub const VIEWS: &[Built] = &[
-    pixels::<{ VIEW[0] }>("innerWidth"),
-    pixels::<{ VIEW[1] }>("innerHeight"),
-    pixels::<{ OUTER[0] }>("outerWidth"),
-    pixels::<{ OUTER[1] }>("outerHeight"),
+    does("innerWidth", |call| {
+        Ok(Value::int(sizes(call).view[0] as i32))
+    }),
+    does("innerHeight", |call| {
+        Ok(Value::int(sizes(call).view[1] as i32))
+    }),
+    does("outerWidth", |call| {
+        Ok(Value::int(sizes(call).outer[0] as i32))
+    }),
+    does("outerHeight", |call| {
+        Ok(Value::int(sizes(call).outer[1] as i32))
+    }),
     pixels::<1>("devicePixelRatio"),
     pixels::<0>("screenX"),
     pixels::<0>("screenY"),
@@ -121,10 +131,16 @@ pub const VIEWS: &[Built] = &[
 ];
 
 pub const SCREEN: &[Built] = &[
-    pixels::<{ SCREEN_SIZE[0] }>("width"),
-    pixels::<{ SCREEN_SIZE[1] }>("height"),
-    pixels::<{ SCREEN_SIZE[0] }>("availWidth"),
-    pixels::<{ SCREEN_SIZE[1] }>("availHeight"),
+    does("width", |call| Ok(Value::int(sizes(call).screen[0] as i32))),
+    does("height", |call| {
+        Ok(Value::int(sizes(call).screen[1] as i32))
+    }),
+    does("availWidth", |call| {
+        Ok(Value::int(sizes(call).screen[0] as i32))
+    }),
+    does("availHeight", |call| {
+        Ok(Value::int(sizes(call).screen[1] as i32))
+    }),
     pixels::<24>("colorDepth"),
     pixels::<24>("pixelDepth"),
 ];

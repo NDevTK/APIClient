@@ -29,6 +29,7 @@ record! {
         pub before: u32,
         pub behind: u32,
         pub browser: Browser,
+        pub window: Window,
         /// When the page begins, in milliseconds since 1970, which its clock counts from.
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
@@ -78,6 +79,42 @@ record! {
         pub version: Str<64>,
         pub full_version: Str<64>,
     }
+}
+
+record! {
+    /// What the person has the page in, in CSS pixels, as it opens.
+    pub struct Window {
+        /// `innerWidth` and `innerHeight`.
+        pub page: Size,
+        /// `outerWidth` and `outerHeight`.
+        pub whole: Size,
+        pub screen: Size,
+    }
+}
+
+record! {
+    pub struct Size {
+        pub width: u32,
+        pub height: u32,
+    }
+}
+
+impl Window {
+    /// Chrome's window of 1280 by 720 on a common screen: for a page that no window shows.
+    pub const COMMON: Window = Window {
+        page: Size {
+            width: 1280,
+            height: 720,
+        },
+        whole: Size {
+            width: 1280,
+            height: 807,
+        },
+        screen: Size {
+            width: 1920,
+            height: 1080,
+        },
+    };
 }
 
 record! {
@@ -204,6 +241,7 @@ impl Opens {
                     wow64: false,
                 },
             },
+            window: Window::COMMON,
             refresh: none(),
             seed: 0,
             secret: [0; 4],

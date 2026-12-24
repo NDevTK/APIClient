@@ -3,6 +3,7 @@
 
 mod document;
 mod faces;
+mod raster;
 mod records;
 mod requests;
 mod visit;
@@ -10,26 +11,30 @@ mod visit;
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
 use document::{Document, gap};
+use raster::Told;
 use renderer_faces::Shared;
 use renderer_solver::Came;
 use requests::Requests;
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::process::exit;
-use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 /// Work of one turn, behind which the messages that came are taken. It is as small as the solver's own tests use, since a turn
 /// costs little and a message waits for no more than one.
 const QUANTUM: u32 = 1000;
 
 static CHANNEL: OnceLock<Channel> = OnceLock::new();
+/// Held while a message is sent, since two threads do.
+static SAYS: Mutex<()> = Mutex::new(());
 
-/// Sends a message. The zone is gone where that fails, and so is this process's work.
+/// Sends a message. Where that fails the zone has closed the channel, and this process ends as where it reads that.
 fn say(message: &ToHost) {
     let mut channel = CHANNEL.get().expect("it is set before anything runs");
+    let _says = SAYS.lock().unwrap_or_else(PoisonError::into_inner);
     if channel.write_all(&frame(message)).is_err() {
-        exit(1);
+        exit(0);
     }
 }
 
@@ -41,7 +46,7 @@ fn crashed(panic: &std::panic::PanicHookInfo<'_>) {
     std::process::abort();
 }
 
-fn listen(to: &Sender<ToRenderer>) {
+fn listen(to: &Sender<ToRenderer>, draw: &Sender<Told>) {
     let mut channel = CHANNEL.get().expect("it is set before anything runs");
     let mut reader = Reader::default();
     let mut bytes = vec![0; 64 * 1024];
@@ -52,13 +57,20 @@ fn listen(to: &Sender<ToRenderer>) {
         }
         reader.push(&bytes[..count]);
         while let Some(message) = reader.take().expect("the zone sends messages") {
-            to.send(message)
-                .expect("the documents' thread never ends first");
+            let is_taken = match message {
+                ToRenderer::Shown {
+                    document,
+                    frame,
+                    wants,
+                } => draw.send(Told::Shown(document, frame, wants)).is_ok(),
+                message => to.send(message).is_ok(),
+            };
+            assert!(is_taken, "no thread of this process ends first");
         }
     }
 }
 
-fn run(from: &Receiver<ToRenderer>) -> ! {
+fn run(from: &Receiver<ToRenderer>, draw: &Sender<Told>) -> ! {
     let store = renderer_page::store();
     let mut documents: HashMap<Number, Document<'_>> = HashMap::new();
     // Those that do not rest, the next first.
@@ -67,7 +79,8 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
     // One for all documents: which font the machine has is the same for each path of each.
     let faces = Shared::default();
     loop {
-        let next = if running.is_empty() {
+        let is_painting = documents.values().any(Document::is_painting);
+        let next = if running.is_empty() && !is_painting {
             Some(from.recv().expect("the listener ends the process"))
         } else {
             from.try_recv().ok()
@@ -121,7 +134,18 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                 }
             }
             None => {
-                let document = running.pop_front().expect("one runs");
+                for (number, of) in &mut documents {
+                    let picture = of.paint(QUANTUM, &mut |said| say(&said.of(*number)));
+                    if let Some((at, picture)) = picture {
+                        let told = Told::Page(*number, at, picture);
+                        draw.send(told)
+                            .expect("the drawing thread never ends first");
+                    }
+                }
+                let Some(document) = running.pop_front() else {
+                    faces::asks(&mut faces.table()).iter().for_each(say);
+                    continue;
+                };
                 let of = documents.get_mut(&document).expect("it was committed");
                 let waits = of.turn(QUANTUM, &mut |said| say(&said.of(document)));
                 // Each request behind what the page did before it: a cookie that it set, or an address that it took.
@@ -175,14 +199,24 @@ fn main() {
     let mut locked = lockdown(Role::Renderer, &[]);
     assert!(CHANNEL.set(locked.channel()).is_ok(), "it is set once");
     std::panic::set_hook(Box::new(crashed));
+    let memory = locked.region().expect("the zone shares memory with it");
     let (to, from) = channel();
+    let (draw, drawn) = channel();
     let (up, is_up) = channel();
-    std::thread::spawn(move || {
-        up.send(()).expect("the main thread waits for it");
-        listen(&to);
-    });
+    let listens = draw.clone();
+    let threads: [Box<dyn FnOnce() + Send>; 2] = [
+        Box::new(move || listen(&to, &listens)),
+        Box::new(move || raster::run(&drawn, &memory, &say)),
+    ];
     // A sealed process makes no thread, and a thread that starts calls what a sealed one may not.
-    is_up.recv().expect("the listener starts");
+    for thread in threads {
+        let up = up.clone();
+        std::thread::spawn(move || {
+            up.send(()).expect("the main thread waits for it");
+            thread();
+        });
+        is_up.recv().expect("the thread starts");
+    }
     locked.seal();
-    run(&from)
+    run(&from, &draw)
 }

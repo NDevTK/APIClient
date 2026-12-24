@@ -9,15 +9,17 @@ mod pump;
 mod seatbelt;
 mod spawn;
 pub(crate) use crate::unix_local_socket as local_socket;
+pub(crate) use crate::unix_region::{Shared, take as take_region};
 pub(crate) use crate::unix_socket as socket;
 
-use std::os::fd::{AsRawFd, FromRawFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 
 pub(crate) use pump::{Pump, Waker};
 pub(crate) use spawn::Process;
 
+use crate::unix_region::REGION_FD;
 use crate::{Exit, Role};
 
 pub(crate) type Stream = UnixStream;
@@ -61,6 +63,36 @@ pub(crate) fn stream_pair() -> (UnixStream, UnixStream) {
     (a, b)
 }
 
+/// A shared memory object whose name is gone at once, for a region. XNU sets the size of one once (kern/posix_shm.c's pshm_truncate), so
+/// the program that shares it cannot cut it.
+pub(crate) fn nameless_memory(len: usize) -> OwnedFd {
+    let mut nonce = [0; 8];
+    platform::fill_random(&mut nonce);
+    // PSHMNAMLEN has 31 characters.
+    let name = format!("/apiclient.{:016x}", u64::from_le_bytes(nonce));
+    let name = std::ffi::CString::new(name).expect("no NUL");
+    let checked = |r: libc::c_int, what: &str| {
+        let error = std::io::Error::last_os_error();
+        assert!(r >= 0, "{what} for a region failed: {error}");
+        r
+    };
+    let how = libc::O_RDWR | libc::O_CREAT | libc::O_EXCL;
+    // SAFETY: a NUL-terminated name; the mode is the variadic argument that O_CREAT takes.
+    let fd = checked(
+        unsafe { libc::shm_open(name.as_ptr(), how, 0o600) },
+        "shm_open",
+    );
+    // SAFETY: a new descriptor, whose one owner this is. shm_open sets FD_CLOEXEC.
+    let object = unsafe { OwnedFd::from_raw_fd(fd) };
+    let size = libc::off_t::try_from(len).expect("a region's size");
+    // SAFETY: the name from above, and integer arguments on a live descriptor.
+    unsafe {
+        checked(libc::shm_unlink(name.as_ptr()), "shm_unlink");
+        checked(libc::ftruncate(fd, size), "ftruncate");
+    }
+    object
+}
+
 /// The descriptors `role`'s program holds: its channel, and the spawner's stderr for the network process,
 /// whose records the zone does not relay.
 fn kept(role: Role) -> &'static [RawFd] {
@@ -82,6 +114,9 @@ pub(crate) fn spawn(spec: crate::Spec<'_>) -> Result<Process, crate::Refused> {
     let mut fds = vec![(chan.as_raw_fd(), CHANNEL_FD)];
     if kept(spec.role).contains(&STDERR_FD) {
         fds.push((STDERR_FD, STDERR_FD));
+    }
+    if let Some(region) = spec.region {
+        fds.push((region.memory.fd(), REGION_FD));
     }
     Ok(Process::spawn(&spawn::Launch {
         program: spec.program,

@@ -4,7 +4,7 @@
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
-use crate::visit::Happened;
+use crate::visit::{Happened, Window};
 use crate::{
     BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
     platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
@@ -285,6 +285,8 @@ pub struct Thread {
     pub request: Name,
     /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
     pub scrolled: Name,
+    /// How large the page's window is.
+    pub window: Window,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
     /// The faces of a document's texts were there once.
@@ -298,6 +300,14 @@ pub struct Thread {
 pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
     let thread = interpreter.thread.downcast_mut();
     thread.expect("an interpreter of a store with this crate's tables")
+}
+
+/// How large the page's window is, for who does not change anything of the thread.
+pub fn window_of(interpreter: &Interpreter<'_>) -> Window {
+    let thread = interpreter.thread.downcast_ref::<Thread>();
+    thread
+        .expect("an interpreter of a store with this crate's tables")
+        .window
 }
 
 pub fn web(store: &Store) -> &Web {
@@ -1044,6 +1054,7 @@ pub fn tables() -> Tables {
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
             has_measured: false,
+            window: Window::default(),
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             styles: Blocks::default(),

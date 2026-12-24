@@ -1,11 +1,11 @@
 //! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
 
 use apiclient_messages::records::Long;
-use apiclient_messages::visit::{Area, Delta, Did, Header, How, Item, Opens, Target};
+use apiclient_messages::visit::{Area, Delta, Did, Header, How, Item, Opens, Size, Target};
 use apiclient_messages::{Bytes, List, Str};
 use renderer_solver::{
     Aim, Area as Kind, Browser, Did as Done, Entry, Happened, Hints, How as Entered, Left, Sent,
-    Visit,
+    Visit, Window,
 };
 
 /// What the page finds, with what of it the solver borrows.
@@ -73,6 +73,11 @@ impl<'a> Found<'a> {
                     wow64: self.of.browser.hints.wow64,
                 },
             },
+            window: Window {
+                view: size(&self.of.window.page),
+                outer: size(&self.of.window.whole),
+                screen: size(&self.of.window.screen),
+            },
             time: Some(self.of.time as f64),
             refresh: &self.of.refresh,
             seed: Some(self.of.seed),
@@ -80,6 +85,10 @@ impl<'a> Found<'a> {
             is_plain: false,
         }
     }
+}
+
+fn size(of: &Size) -> [u32; 2] {
+    [of.width, of.height]
 }
 
 /// What the page did at this moment, or none where it is longer than there may be.

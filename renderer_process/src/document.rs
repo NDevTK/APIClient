@@ -9,7 +9,7 @@ use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::Finding;
 use renderer_solver::record::{Record, Sighting};
-use renderer_solver::{Ask, Came, Explorer};
+use renderer_solver::{Ask, Came, Explorer, Picture};
 use std::collections::HashMap;
 
 enum State<'s> {
@@ -116,6 +116,7 @@ impl<'s> Document<'s> {
         if last {
             let mut explorer = Explorer::new(store, markup, &Found::new(opens).visit());
             explorer.measures_with(Box::new(faces.clone()));
+            explorer.paints_with(faces.clone());
             self.state = State::Solving(Box::new(explorer));
             self.runs = true;
         }
@@ -126,6 +127,28 @@ impl<'s> Document<'s> {
             panic!("a document runs before all of its bytes came");
         };
         explorer
+    }
+
+    pub fn is_painting(&self) -> bool {
+        matches!(&self.state, State::Solving(explorer) if explorer.is_painting())
+    }
+
+    /// Goes on with the picture of the visit. The next one once it is whole, with what was left out of it said, and when the page was so.
+    pub fn paint(
+        &mut self,
+        quantum: u32,
+        say: &mut dyn FnMut(Said),
+    ) -> Option<(u32, Box<Picture>)> {
+        let State::Solving(explorer) = &mut self.state else {
+            return None;
+        };
+        let (at, picture) = explorer.paint(quantum)?;
+        for what in &picture.painted.gaps {
+            if let Some((what, on)) = self.gaps.of(what, true) {
+                say(Said::Gap(what, on));
+            }
+        }
+        Some((at as u32, Box::new(picture)))
     }
 
     /// The document at rest goes on for as much work.

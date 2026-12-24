@@ -16,6 +16,7 @@ path = "src/main.rs"
 apiclient-images = { path = "../host/images" }
 apiclient-messages = { path = "../messages" }
 apiclient-sandbox = { path = "../host/sandbox" }
+raster = { path = "../raster" }
 renderer-faces = { path = "../renderer/faces" }
 renderer-html = { path = "../renderer/html" }
 renderer-js = { path = "../renderer/js" }

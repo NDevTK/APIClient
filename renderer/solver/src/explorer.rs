@@ -9,6 +9,7 @@ use crate::act::Next;
 use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
+use crate::pictures::Pictures;
 use crate::plan::Plan;
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
@@ -307,6 +308,7 @@ pub struct Explorer<'s> {
     /// Each with the milliseconds since the page began, by its own clock. Who shows the page takes them out.
     pub did: Vec<(f64, Did)>,
     pub(crate) recorder: Recorder,
+    pub(crate) pictures: Option<Pictures>,
 }
 
 impl<'s> Explorer<'s> {
@@ -378,6 +380,7 @@ impl<'s> Explorer<'s> {
             sightings: Vec::new(),
             did: Vec::new(),
             recorder: Recorder::default(),
+            pictures: None,
         }
     }
 
@@ -389,6 +392,7 @@ impl<'s> Explorer<'s> {
     /// Something came that every path shares, such as a font of the machine's: those that rest for it look once more. Whether there
     /// are any.
     pub fn hears(&mut self) -> bool {
+        self.picture_hears();
         let waiting = std::mem::take(&mut self.outside);
         let is_heard = !waiting.is_empty();
         for path in waiting {
@@ -768,11 +772,11 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    fn enter(&mut self, root: Root) {
+    pub(crate) fn enter(&mut self, root: Root) {
         self.empty = Some(self.world.switch(root));
     }
 
-    fn leave(&mut self) -> Root {
+    pub(crate) fn leave(&mut self) -> Root {
         let empty = self.empty.take().expect("a world is left that was entered");
         self.world.switch(empty)
     }
@@ -936,6 +940,9 @@ impl<'s> Explorer<'s> {
                 }
                 Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
                 Rest::Waits { time, .. } => {
+                    if is_visit {
+                        self.visit_rests();
+                    }
                     if let Then::Rests(entry) = self.waits(&mut here, time) {
                         // One that rests for good stands as one that has nothing left.
                         let next = match self.is_unsent(entry) {
@@ -950,14 +957,19 @@ impl<'s> Explorer<'s> {
                     }
                 }
                 Rest::Missed(what) => here.way.missed = Some(what),
-                Rest::Done => match self.acts(&mut here) {
-                    Next::Done => {}
-                    Next::Lost => return self.loses(here),
-                    Next::Nothing => {
-                        self.invites(&here);
-                        break Pages::thrown(&self.world);
+                Rest::Done => {
+                    if is_visit {
+                        self.visit_rests();
                     }
-                },
+                    match self.acts(&mut here) {
+                        Next::Done => {}
+                        Next::Lost => return self.loses(here),
+                        Next::Nothing => {
+                            self.invites(&here);
+                            break Pages::thrown(&self.world);
+                        }
+                    }
+                }
                 rest => unreachable!("a page whose document was given whole rests for {rest:?}"),
             }
         };

@@ -56,6 +56,7 @@ mod common {
             env: &[],
             read: &[],
             channel: child,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -251,6 +252,7 @@ mod common {
             env: &[],
             read: &[],
             channel: channel().1,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0))
@@ -343,6 +345,7 @@ mod common {
             env: &[],
             read: &[],
             channel: child,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -417,6 +420,7 @@ mod common {
                     env: &[],
                     read: &[],
                     channel: channel().1,
+                    region: None,
                     priority: Priority::UserBlocking,
                 })
                 .unwrap_or_else(|r| panic!("{}", r.0))
@@ -722,6 +726,7 @@ mod probe {
             env: &[],
             read: hostname,
             channel: child,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -805,6 +810,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: channel().1,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0))
@@ -1621,6 +1627,7 @@ mod probe {
             env: &[],
             read,
             channel: child,
+            region: None,
             priority: Priority::UserBlocking,
         };
         let s = match layers {
@@ -1686,6 +1693,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: child,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -1973,6 +1981,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: child,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -2099,6 +2108,7 @@ mod probe {
             env: &[],
             read,
             channel: child,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0));
@@ -2246,6 +2256,7 @@ mod probe {
             env: &[],
             read: &[],
             channel: channel().1,
+            region: None,
             priority: Priority::UserBlocking,
         })
         .unwrap_or_else(|r| panic!("{}", r.0))

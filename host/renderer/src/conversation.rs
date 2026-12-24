@@ -2,6 +2,7 @@
 
 use crate::requests::{Asked, Asking};
 use apiclient_messages::fonts::File;
+use apiclient_messages::picture::{Frame, TILES, Tile, UNSHOWN};
 use apiclient_messages::records::Long;
 use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong, frame};
 use std::collections::{HashMap, HashSet};
@@ -22,6 +23,8 @@ pub enum Broken {
     /// It gave a question about fonts a number that is not greater than those before it, or asked for a file that it was not given or
     /// has asked for.
     Font(u32),
+    /// It gave a frame another number than the next, or drew one more than may wait to be shown, or a tile where the shared memory has none.
+    Frame(u32),
     /// It said more than the zone keeps of one renderer.
     Much,
     /// It ended its stream inside of a message.
@@ -75,6 +78,8 @@ pub struct Conversation {
     last_ask: u32,
     asks: HashSet<u32>,
     files: HashMap<File, Asks>,
+    /// The number of the last frame of each document, and of the last that was shown.
+    frames: HashMap<Document, [u32; 2]>,
 }
 
 /// What a renderer did with a font file that it knows.
@@ -110,6 +115,17 @@ impl Conversation {
                 let to = if *last { Asks::Has } else { Asks::Asked };
                 let was = self.files.insert(*file, to);
                 assert_eq!(was, Some(Asks::Asked), "{file:?} was not asked for");
+                return;
+            }
+            ToRenderer::Shown {
+                document, frame, ..
+            } => {
+                let [last, shown] = self.frames.entry(*document).or_default();
+                assert!(
+                    (*shown..=*last).contains(frame),
+                    "frame {frame} was not drawn, or one behind it was shown"
+                );
+                *shown = *frame;
                 return;
             }
             ToRenderer::Commit { document, .. } => (document, None, State::Opening),
@@ -163,7 +179,7 @@ impl Conversation {
     /// goes once it is done.
     fn judge_size(&mut self, message: &ToHost) -> Result<(), Broken> {
         let size = match message {
-            ToHost::AskBytes { .. } | ToHost::Resting { .. } => 0,
+            ToHost::AskBytes { .. } | ToHost::Resting { .. } | ToHost::Drawn { .. } => 0,
             ToHost::Part { bytes, .. } => bytes.len(),
             message => ENTRY + frame(message).len(),
         };
@@ -172,6 +188,10 @@ impl Conversation {
     }
 
     fn take(&mut self, message: ToHost) -> Result<Option<Heard>, Broken> {
+        if let ToHost::Drawn { document, frame } = &message {
+            self.judge_frame(*document, frame)?;
+            return Ok(Some(Heard::Said(message)));
+        }
         let half = match (self.half.take(), message) {
             (Some(Half::Asking(mut asking)), message) => {
                 asking.hear(&message)?;
@@ -216,6 +236,7 @@ impl Conversation {
                     self.judge(document, &message)?;
                     return self.part(document, Vec::new(), &message);
                 }
+                ToHost::Drawn { .. } => unreachable!("a frame was taken before"),
                 ToHost::Gap { document, .. }
                 | ToHost::Threw { document, .. }
                 | ToHost::Resting { document, .. } => {
@@ -262,12 +283,32 @@ impl Conversation {
         Ok(Some(Heard::Long(document, Box::new(long))))
     }
 
+    /// A frame comes at any time from the document's last bytes on, at rest as well: a person who scrolls sees more of it.
+    fn judge_frame(&mut self, document: Document, frame: &Frame) -> Result<(), Broken> {
+        match self.documents.get(&document) {
+            None => return Err(Broken::Unknown(document)),
+            Some(State::Opening | State::Loading) => return Err(Broken::Order(document)),
+            Some(State::Solving | State::Resting) => {}
+        }
+        let [last, shown] = self.frames.entry(document).or_default();
+        let is_next = last.checked_add(1) == Some(frame.number);
+        let is_in_time = frame.number.wrapping_sub(*shown) <= UNSHOWN;
+        let is_there = |tile: &Tile| (tile.place as usize) < TILES;
+        if !is_next || !is_in_time || !frame.tiles.iter().all(is_there) {
+            return Err(Broken::Frame(frame.number));
+        }
+        *last = frame.number;
+        Ok(())
+    }
+
     fn judge(&mut self, document: Document, message: &ToHost) -> Result<(), Broken> {
         let state = self
             .documents
             .get_mut(&document)
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
+            // A page is painted at rest as well, and its picture may lack something.
+            (State::Resting, ToHost::Gap { .. }) => Ok(()),
             (State::Resting, _) | (State::Opening | State::Loading, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
@@ -283,8 +324,9 @@ impl Conversation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use apiclient_messages::picture::Area;
     use apiclient_messages::{
-        Bytes, Cache, Credentials, Destination, End, Mode, On, Redirect, Str, Waits, Way,
+        Bytes, Cache, Credentials, Destination, End, List, Mode, On, Redirect, Str, Waits, Way,
     };
 
     /// Document 1 has its bytes and document 2 waits for more.
@@ -355,6 +397,36 @@ mod tests {
         }
     }
 
+    fn threw(document: u32) -> ToHost {
+        ToHost::Threw {
+            document: Document(document),
+            what: Str::new("a").unwrap(),
+            on: On::Page,
+        }
+    }
+
+    fn drawn(document: u32, number: u32, place: u32) -> ToHost {
+        let tile = Tile {
+            place,
+            column: 0,
+            row: 0,
+        };
+        let frame = Frame {
+            number,
+            at: 0,
+            width: 1,
+            height: 1,
+            left: 0,
+            top: 0,
+            ground: 0,
+            tiles: List::new(vec![tile]).unwrap(),
+        };
+        ToHost::Drawn {
+            document: Document(document),
+            frame,
+        }
+    }
+
     fn resting(document: u32) -> ToHost {
         ToHost::Resting {
             document: Document(document),
@@ -415,6 +487,36 @@ mod tests {
         assert_eq!(third.body, Some(Vec::new()));
     }
 
+    /// A page is painted at rest, and while it says something in parts.
+    #[test]
+    fn a_frame_comes_at_any_time() {
+        let messages = [
+            ask(1, 1, 1, None),
+            drawn(1, 1, 0),
+            header(1, 1),
+            resting(1),
+            drawn(1, 2, TILES as u32 - 1),
+            gap(1),
+        ];
+        let (heard, result) = hear(&messages);
+        assert_eq!((heard.len(), result), (5, Ok(())));
+        let mut conversation = conversation();
+        let said = |number| frame(&drawn(1, number, 0));
+        assert_eq!(conversation.hear(&[said(1), said(2)].concat()).1, Ok(()));
+        conversation.say(&ToRenderer::Shown {
+            document: Document(1),
+            frame: 1,
+            wants: Area {
+                left: 0,
+                top: 0,
+                right: 1,
+                bottom: 1,
+            },
+        });
+        assert_eq!(conversation.hear(&said(3)).1, Ok(()));
+        assert_eq!(conversation.hear(&said(4)).1, Err(Broken::Frame(4)));
+    }
+
     #[test]
     fn what_a_renderer_may_not_say_breaks_the_conversation() {
         let request = |number| Broken::Request(Request(number));
@@ -426,7 +528,17 @@ mod tests {
             (vec![gap(3)], Broken::Unknown(Document(3))),
             (vec![ask(3, 1, 0, None)], Broken::Unknown(Document(3))),
             (vec![resting(2)], Broken::Order(Document(2))),
-            (vec![resting(1), gap(1)], Broken::Order(Document(1))),
+            (vec![resting(1), threw(1)], Broken::Order(Document(1))),
+            // A frame has the next number and a place that there is, and two wait at most.
+            (vec![drawn(3, 1, 0)], Broken::Unknown(Document(3))),
+            (vec![drawn(2, 1, 0)], Broken::Order(Document(2))),
+            (vec![drawn(1, 0, 0)], Broken::Frame(0)),
+            (vec![drawn(1, 2, 0)], Broken::Frame(2)),
+            (vec![drawn(1, 1, TILES as u32)], Broken::Frame(1)),
+            (
+                vec![drawn(1, 1, 0), drawn(1, 2, 0), drawn(1, 3, 0)],
+                Broken::Frame(3),
+            ),
             (
                 vec![resting(1), ask(1, 1, 0, None)],
                 Broken::Order(Document(1)),

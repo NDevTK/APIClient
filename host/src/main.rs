@@ -15,6 +15,7 @@ mod font_service;
 mod gap_list;
 mod grant_store;
 mod navigation_controller;
+mod page_view;
 mod panel;
 mod panel_state;
 mod panel_width;
@@ -270,6 +271,7 @@ fn network_selftest(net: &Path) -> bool {
         env: &[],
         read: &[net],
         channel: child,
+        region: None,
         priority: apiclient_sandbox::Priority::UserBlocking,
     })
     .unwrap_or_else(|r| refused(&r));

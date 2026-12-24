@@ -1,12 +1,13 @@
 // What a person does in the window, with no screen: apiclient-host --scripted-window types an address, goes back and reloads, opens a
-// request that the solver found and sends it, takes the panel's edge, closes the panel and opens it, resizes the window and closes
-// it; then a second session stands on the same profile. The rows compare what the server was asked with what the acts lead to.
+// request that the solver found and sends it, takes the panel's edge, closes the panel and opens it, resizes the window, scrolls a
+// page and closes it; then a second session stands on the same profile. The rows compare what the server was asked with what the acts
+// lead to, and what the window shows of the page with the page's colours.
 // `--pictures <dir>` keeps what the window showed, as PPM files.
 //
 //   node testing/window_native.mjs --host <apiclient-host> [--pictures <dir>] [--log <file>]
 "use strict";
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -17,10 +18,14 @@ const FIRST = `<!doctype html><title>first</title><script>
 if (new URLSearchParams(location.search).get('admin') === 'yes') fetch('/hidden?by=1');
 document.write('<p>' + decodeURIComponent(location.hash.slice(1)) + '</p>');
 </script>`;
+// Bands of 400 pixels, each of one colour, on a page whose solver has paths to go on with.
+const BANDS = ['c80000', '00c800', '0000c8', 'c8c800'];
+const TALL = `<!doctype html><title>tall</title><body style="margin:0">${BANDS.map((c) => `<div style="height:400px;background:#${c}"></div>`).join('')}
+<script>let n = 0; for (const k of 'abcdefghijklmnop') if (new URLSearchParams(location.search).get(k)) n++; document.title += n;</script>`;
 const asked = [];
 const server = createServer((req, res) => {
   asked.push({ what: `${req.method} ${req.url}`, cache: req.headers['cache-control'] ?? '' });
-  const page = { '/': FIRST, '/second': '<!doctype html><title>second</title><p>second' }[req.url];
+  const page = { '/': FIRST, '/second': '<!doctype html><title>second</title><p>second', '/tall': TALL }[req.url];
   res.writeHead(200, { 'Content-Type': page ? 'text/html' : 'application/json' });
   res.end(page ?? '{"hidden":true}');
 });
@@ -32,6 +37,15 @@ const dir = mkdtempSync(join(tmpdir(), 'window-'));
 const click = (column, line) => [`move ${column * 12 + 6} ${line * 22 + 11}`, 'press', 'release'];
 const type = (text) => [...text].map((c) => `key ${c} Unidentified 0 ${c}`);
 const picture = (name) => (args.pictures ? [`picture ${join(resolve(args.pictures), name + '.ppm')}`] : []);
+const seen = (name) => [`picture ${join(dir, name + '.ppm')}`, ...picture(name)];
+// The colour of a picture's pixel, as BANDS has them.
+function pixel(name, x, y) {
+  const file = join(dir, name + '.ppm');
+  if (!existsSync(file)) return 'no picture';
+  const bytes = readFileSync(file), [head, width] = /^P6\s(\d+)\s\d+\s255\s/.exec(bytes.subarray(0, 40).toString('latin1'));
+  const at = head.length + 3 * (y * Number(width) + x);
+  return bytes.subarray(at, at + 3).toString('hex');
+}
 // The window opens this wide, and the panel in it 840 pixels. The toolbar is the second line, and the panel's first the one below.
 const WIDTH = 1400;
 const PANEL = Math.floor((WIDTH - 840) / 12) + 1, API = [PANEL + 15, 2], ADDRESS = [40, 1], BACK = [2, 1], RELOAD = [10, 1], SEND = [PANEL + 3, 4];
@@ -46,7 +60,9 @@ const ACTS = [
   ...click(...SEND), 'wait 500', ...picture('form'), ...click(...SEND), 'wait 1500', ...picture('sent'),
   // The panel's edge is taken to the left, F12 closes the panel and opens it again.
   `move ${PANEL * 12 - 2} 400`, 'press', 'move 400 400', 'release', 'wait 500', ...picture('wide'),
-  'key F12 F12 123', 'wait 500', ...picture('closed'), 'key F12 F12 123', 'resize 700 500', 'wait 500', ...picture('small'), 'close',
+  'key F12 F12 123', 'wait 500', ...picture('closed'), 'key F12 F12 123', 'resize 700 500', 'wait 500', ...picture('small'),
+  'resize 1400 900', ...click(...ADDRESS), ...type(`127.0.0.1:${port}/tall`), 'key Enter Enter 13', 'wait 4000', ...seen('top'),
+  'move 100 300', 'wheel 0 500', 'wait 1000', ...seen('down'), 'wheel 0 9000', 'wait 1000', ...seen('end'), 'close',
 ];
 
 async function session(acts) {
@@ -70,13 +86,15 @@ async function session(acts) {
 const first = await session(ACTS), second = await session([...FIND, 'close']);
 server.close();
 if (args.log) writeFileSync(args.log, `== session 1\n${first.text}\n== session 2\n${second.text}`);
+const bands = ['top', 'down', 'end'].map((name) => pixel(name, 100, 300)).join(', ');
 const kept = readFileSync(join(dir, 'profile', 'Default', 'Panel Width'), 'utf8').trim().split('\n').pop();
 rmSync(dir, { recursive: true, force: true });
 const visits = first.asked.filter((r) => r !== 'GET /favicon.ico');
 report([
   ['the first session ends with status 0', first.code === 0, `status ${first.code}`],
-  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /', 'GET /hidden?by=1']), visits.join(', ')],
+  ['the server was asked what the acts lead to', JSON.stringify(visits) === JSON.stringify(['GET /', 'GET /second', 'GET /', 'GET /', 'GET /hidden?by=1', 'GET /tall']), visits.join(', ')],
   ['the reload alone asks past the cache', JSON.stringify(first.caches.slice(0, 4)) === JSON.stringify(['', '', '', 'max-age=0']), JSON.stringify(first.caches)],
+  ['the window shows the page, and the wheel scrolls it to its end', bands === [BANDS[0], BANDS[1], BANDS[2]].join(', '), bands],
   ['the profile keeps the width that the person gave the panel', kept === String(WIDTH - 400), kept],
   ['the solver found the attack on the page', /@FOUND /.test(first.text), ''],
   ['the second session on the profile ends with status 0', second.code === 0 && second.asked.length === 1, `status ${second.code}; ${second.asked.join(', ')}`],
