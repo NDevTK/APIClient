@@ -751,6 +751,8 @@ impl<'s> Explorer<'s> {
             given: false,
             holds: Holds::ForEvery,
             steps: vec![Step::Of(source)],
+            number: None,
+            pattern: None,
         }))
     }
 

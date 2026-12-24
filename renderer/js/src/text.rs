@@ -486,6 +486,14 @@ pub fn unknown_of(mem: &Mem, v: Value) -> Option<Ref<Unknown>> {
     }
 }
 
+/// A text of the page that stands in the place of the unknown `of`: the path holds them to be one.
+pub fn in_place_of(store: &Store, mem: &mut Mem, of: Ref<Unknown>, text: Value) -> Value {
+    let len = len(store, mem, text);
+    let (r, new) = mem.make::<Part>(0);
+    (new.made, new.len, new.of, new.units) = (1, len, of, text);
+    handle(r)
+}
+
 /// The pieces that the units from `start` on, `len` of them, lie in, the first last: one piece taken apart by a step.
 #[derive(Clone, Copy)]
 struct Piece {
@@ -850,7 +858,7 @@ pub enum Made {
     /// The whole text of an unknown.
     Of(Ref<Unknown>),
     /// Units made of an unknown's, or some of its whole text's.
-    Other,
+    Other(Ref<Unknown>),
     Join(Value, Value),
     Cut(Value, Cutting),
     /// What the text spells, and whether a `+` there is a space.
@@ -870,7 +878,7 @@ pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
         Form::Part(r) => {
             let part = mem.get(r);
             if part.made != 0 || part.start != 0 {
-                Made::Other
+                Made::Other(part.of)
             } else {
                 Made::Of(part.of)
             }

@@ -202,7 +202,8 @@ impl Sought {
         let mut made: Vec<Made> = Vec::new();
         for step in &fact.steps {
             let next = match step {
-                Step::Known(text) => Made::Known(text.units().collect()),
+                // Of units that were made the fact holds for the text at hand alone, and so do they.
+                Step::Known(text) | Step::Made(text) => Made::Known(text.units().collect()),
                 Step::Of(other) if *other != name => {
                     Made::Known(source(of, *other).held.units().collect())
                 }
@@ -230,7 +231,6 @@ impl Sought {
                     sought.stage_around(units(0, part.from), units(part.to, length));
                     Made::Sought(sought)
                 }
-                Step::Made => return None,
                 Step::Join => match (made.pop()?, made.pop()?) {
                     (Made::Known(right), Made::Known(mut left)) => {
                         left.extend(right);

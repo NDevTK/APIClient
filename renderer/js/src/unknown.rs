@@ -180,6 +180,17 @@ pub fn as_unknown(v: Value) -> Option<Ref<Unknown>> {
     v.as_handle::<{ tag::UNKNOWN }, Unknown>()
 }
 
+/// The text that the path settled the unknown to be, which goes on saying where it came from.
+fn text_from(store: &Store, mem: &mut Mem, unknown: Ref<Unknown>, is: Value) -> Value {
+    let example = mem.get(unknown).example;
+    let same =
+        |example| operate::compare(store, mem, Compare::StrictEqual, example, is) == Ok(true);
+    match text::is_text(example) && same(example) {
+        true => example,
+        false => text::in_place_of(store, mem, unknown, is),
+    }
+}
+
 /// The value itself where it is known or the path has settled it.
 pub fn known(mem: &Mem, v: Value) -> Option<Value> {
     let Some(r) = as_unknown(v) else {
@@ -323,7 +334,8 @@ pub fn whole(store: &Store, mem: &mut Mem, v: Value) -> Value {
     let mut of: Vec<Value> = Vec::new();
     for run in text::runs(store, mem, v, 0, text::len(store, mem, v)) {
         let unknown = Value::handle::<{ tag::UNKNOWN }, _>(run.of);
-        if !of.contains(&unknown) {
+        // One that the path has settled to be a text has a part in known units.
+        if known(mem, unknown).is_none() && !of.contains(&unknown) {
             of.push(unknown);
         }
     }
@@ -338,7 +350,10 @@ pub fn whole(store: &Store, mem: &mut Mem, v: Value) -> Value {
                 let part = Value::handle::<{ tag::UNKNOWN }, _>(part);
                 every &= holds(mem, part) == Holds::ForEvery;
             }
-            text::Made::Other => every = false,
+            text::Made::Other(part) => {
+                let part = Value::handle::<{ tag::UNKNOWN }, _>(part);
+                every &= known(mem, part).is_some();
+            }
             text::Made::Join(one, two) => left.extend([two, one]),
             text::Made::Cut(from, _) => {
                 every &= text::says_places(store, mem, v);
@@ -466,7 +481,7 @@ pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) ->
         return None;
     }
     let yes = answer == 2;
-    settle(mem, question, yes != negated);
+    settle(store, mem, question, yes != negated);
     Some(yes)
 }
 
@@ -619,7 +634,7 @@ fn whole_number(mem: &mut Mem, r: Ref<Unknown>, domain: Ref<Domain>) {
     }
 }
 
-fn settle(mem: &mut Mem, question: Question, yes: bool) {
+fn settle(store: &Store, mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Truth(v) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         mem.edit(r).truth = if yes { 2 } else { 1 };
@@ -638,6 +653,10 @@ fn settle(mem: &mut Mem, question: Question, yes: bool) {
     let (unknown, compare, other, negated) = normal(mem, question);
     let yes = yes != negated;
     if let (Compare::StrictEqual, true, Some(value)) = (compare, yes, known(mem, other)) {
+        let value = match text::is_text(value) {
+            true => text_from(store, mem, unknown, value),
+            false => value,
+        };
         mem.edit(unknown).settled = value;
         return;
     }
@@ -681,6 +700,19 @@ impl Path {
 }
 
 impl Unknown {
+    /// The value that its own operations gave it, whatever the path has settled it to be since.
+    pub fn computed(&self) -> Option<Value> {
+        Some(self.example).filter(|v| *v != Value::HOLE)
+    }
+
+    /// The unknowns it was made of, the last first, where it has no source.
+    ///
+    /// Residual: two of them. An operation on more values that a page has a third of outside in names those once `derived` keeps
+    /// a list; until then such a value says of the first two alone that they had a part in it.
+    pub fn made_of(&self) -> impl Iterator<Item = Ref<Unknown>> {
+        [self.second, self.first].into_iter().filter_map(Ref::some)
+    }
+
     pub fn source(&self) -> Option<Name> {
         self.source.as_name().map(Name)
     }
