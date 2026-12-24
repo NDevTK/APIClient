@@ -1,5 +1,6 @@
 //! Pages that an attacker's page opens, and what of them is a finding. Each finding is run once more as a plain page: with its
-//! texts from the start, nobody to ask, and nothing but the program itself to say that it ran.
+//! texts from the start, nobody to ask, and nothing but the program itself to say that it ran. The pages are those of
+//! testing/findings, whose check performs the same attacks in Chrome.
 
 use renderer_base::Work;
 use renderer_heap::{Value, World};
@@ -84,7 +85,7 @@ fn check(markup: &str, expected: &[(&str, &str)]) {
 #[test]
 fn a_name_that_is_written_runs() {
     check(
-        "<p>Hello <script>document.write(name)</script>",
+        include_str!("../../../testing/findings/pages/name-write.html"),
         &[("window.name", "<script>fired(0)</script>")],
     );
 }
@@ -93,7 +94,7 @@ fn a_name_that_is_written_runs() {
 #[test]
 fn a_part_leaves_the_place_it_is_written_to() {
     check(
-        "<script>if (name.startsWith('go:')) document.write('<a title=\"' + name.slice(3) + '\">go</a>')</script>",
+        include_str!("../../../testing/findings/pages/name-attribute.html"),
         &[("window.name", "go:\"><script>fired(0)</script>")],
     );
 }
@@ -102,7 +103,7 @@ fn a_part_leaves_the_place_it_is_written_to() {
 #[test]
 fn a_fragment_is_no_markup() {
     check(
-        "<script>document.write('<b>' + location.hash.slice(1) + '</b>')</script>",
+        include_str!("../../../testing/findings/pages/hash-write.html"),
         &[],
     );
 }
@@ -124,7 +125,7 @@ fn a_text_that_nobody_sets_is_no_finding() {
 #[test]
 fn a_page_that_refuses_markup_is_no_finding() {
     check(
-        "<script>if (!name.includes('<')) document.write(name)</script>",
+        include_str!("../../../testing/findings/pages/name-refused.html"),
         &[],
     );
 }
