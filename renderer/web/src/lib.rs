@@ -23,6 +23,7 @@ pub mod reflect;
 pub mod script;
 pub mod select;
 pub mod state;
+pub mod storage;
 pub mod target;
 pub mod tasks;
 pub mod tokens;
@@ -48,6 +49,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Loop>(),
     Kind::of::<script::Request>(),
     Kind::of::<channel::Port>(),
+    Kind::of::<storage::Area>(),
 ];
 
 /// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
@@ -62,13 +64,14 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
+    (Home::Window, &[window::MEMBERS, storage::WINDOW, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessagePort, &[channel::PORT]),
     (Home::IdleDeadline, &[tasks::IDLE]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Performance, &[tasks::PERFORMANCE]),
+    (Home::Storage, &[storage::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
     (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),

@@ -776,6 +776,8 @@ pub fn needs_machine(mem: &Mem, on: Ref<Object>, key: Key, to: &Descriptor) -> b
         Class::Proxy => true,
         Class::Array => key == Key::Name(Name::LENGTH) && to.value.is_some(),
         Class::TypedArray => to.value.is_some(),
+        // A setter of its named properties may run.
+        Class::Platform => true,
         _ => false,
     }
 }
@@ -830,6 +832,10 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
                 s.set(OWN, to.value.expect("an element is given"));
                 s.convert(how, OWN, 5)
             }
+            Put::Setter(setter) => {
+                let value = to.value.unwrap_or(Value::UNDEFINED);
+                s.call(setter, s.frame[A], &[value], OWN, 6)
+            }
             Put::Refused(_) if !throws => Next::Return(Value::FALSE),
             Put::Refused(why) => {
                 let error = s.interpreter.refused(s.mem, why, key, s.frame[A]);
@@ -837,6 +843,7 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
             }
             put => unreachable!("a definition came to {put:?}"),
         },
+        6 => Next::Return(Value::TRUE),
         _ => {
             crate::builtins::typed_array::set_element(
                 s.interpreter.store,
@@ -1027,6 +1034,9 @@ impl Interpreter<'_> {
             Refusal::Fixed => format!("Cannot add property {key}, object is not extensible"),
             Refusal::Redefined => format!("Cannot redefine property: {key}"),
             Refusal::NoIndex => "Invalid typed array index".to_owned(),
+            Refusal::Named => format!(
+                "Failed to set a named property '{key}': Accessor properties are not allowed."
+            ),
             Refusal::ByProxy => {
                 format!("'set' on proxy: trap returned falsish for property '{key}'")
             }
@@ -1086,7 +1096,7 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
     let (frozen, tests) = (s.at(B) == Value::int(2), s.at(C) == Value::TRUE);
     let proxy = s.mem.get(r).is(Class::Proxy);
     if !proxy && !tests {
-        if !Window::may_be_fixed(s.mem, r) {
+        if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
             return Next::Return(Value::FALSE);
         }
         s.interpreter.restrict(s.mem, r, frozen);

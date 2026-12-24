@@ -5,6 +5,7 @@ use crate::call::{Args, Invoke};
 use crate::convert::To;
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{Machine, Next, Operands, Step};
+use crate::map::Map;
 use crate::object::{Class, Object, ObjectValue, function};
 use crate::operate::{self, Fault};
 use crate::property::{Got, Key, Property};
@@ -218,6 +219,14 @@ pub struct Exotic {
     pub own: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Property>,
     /// How many array indices it has.
     pub indices: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>) -> u32,
+    /// Its named properties, as the names that are the keys of a map, if script may write them.
+    pub names: fn(&Interpreter<'_>, &Mem, Ref<Object>) -> Option<Ref<Map>>,
+    /// The function that reads the property of this name, or the one that writes it, given the value: none where the property is
+    /// an ordinary one.
+    pub reads: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,
+    pub writes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> Option<Value>,
+    /// Takes away a property that `own` answers.
+    pub deletes: fn(&mut Interpreter<'_>, &mut Mem, Ref<Object>, Key) -> bool,
 }
 
 /// What a realm is made of. ECMAScript's part is there by itself, and each crate with interfaces of its own adds to it.
@@ -294,6 +303,10 @@ impl Tables {
             exotic: Exotic {
                 own: |_, _, _, _| None,
                 indices: |_, _, _| 0,
+                names: |_, _, _| None,
+                reads: |_, _, _, _| None,
+                writes: |_, _, _, _| None,
+                deletes: |_, _, _, _| false,
             },
             more: Box::new(()),
             thread: |_| Box::new(()),
