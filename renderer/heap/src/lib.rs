@@ -8,6 +8,8 @@ mod collect;
 mod list;
 mod mem;
 mod record;
+#[cfg(doctest)]
+mod refused;
 mod stack;
 mod table;
 mod value;

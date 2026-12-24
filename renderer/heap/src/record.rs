@@ -211,37 +211,11 @@ impl Kind {
     }
 }
 
-/// Declares a record type:
-///
-/// ```
-/// renderer_heap::record! {
-///     /// A pair.
-///     pub struct Pair = 200 {
-///         pub flags: u16,
-///         pub count: u32,
-///         pub left: renderer_heap::Value,
-///         pub right: renderer_heap::Value,
-///     }
-/// }
-/// renderer_heap::record! {
-///     /// A row of values.
-///     pub struct Row = 201 {
-///         pub used: u16,
-///         pub shape: u32,
-///         pub cells: [renderer_heap::Value],
-///     }
-/// }
-/// ```
+/// Declares a record type: `record! { struct Pair = 7 { flags: u16, count: u32, left: Value, right: Value, } }`.
 ///
 /// The number is the type's kind, 1 to 252, one for each type of the renderer. The fields follow a head of two bytes and
-/// leave no padding: the declaration does not compile otherwise, and says so. The last field may be a row, whose length is
-/// given where the record is made. A field that is no `Field` does not compile:
-///
-/// ```compile_fail
-/// renderer_heap::record! {
-///     pub struct Leak = 202 { pub flags: u16, pub count: u32, pub text: Box<u64>, }
-/// }
-/// ```
+/// leave no padding: the declaration does not compile otherwise, and says so. The last field may be a row such as
+/// `cells: [Value]`, whose length is given where the record is made. `refused.rs` holds what does not compile.
 #[macro_export]
 macro_rules! record {
     ($(#[$doc:meta])* $vis:vis struct $name:ident = $kind:literal { $($body:tt)* }) => {
