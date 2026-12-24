@@ -183,6 +183,8 @@ pub struct End {
     pub thrown: u32,
     /// What it needed that is not built, where it went on no further.
     pub gap: Option<&'static str>,
+    /// Whether it is the path that a visit takes: see [`Here::is_visits`].
+    pub is_visits: bool,
     /// What it did with an unknown as if it were the text at hand, unasked: see [`Explorer::assumed`].
     pub assumed: Vec<&'static str>,
     /// Whether it waits for the answer to a request that did not leave.
@@ -248,7 +250,11 @@ pub struct Explorer<'s> {
     pub(crate) address: String,
     /// The types of the events that the page listens for.
     listens: HashSet<Name>,
-    assumed: u64,
+    /// What all paths assumed, and what the visit's did.
+    assumed: [u64; 2],
+    /// What scripts threw that nothing caught and no listener canceled, and whether each did on the visit's path. Who tells of it takes
+    /// it out.
+    pub threw: Vec<(String, bool)>,
     pub(crate) network: Network,
     /// The requests that the paths made, whether they left or not, each once. Who reads them takes them out.
     pub records: Vec<Record>,
@@ -318,7 +324,8 @@ impl<'s> Explorer<'s> {
             sites: Sites::default(),
             address,
             listens: HashSet::new(),
-            assumed: 0,
+            assumed: [0; 2],
+            threw: Vec::new(),
             network: Network::default(),
             records: Vec::new(),
             sightings: Vec::new(),
@@ -363,11 +370,6 @@ impl<'s> Explorer<'s> {
         let mut events: Vec<String> = events.collect();
         events.sort_unstable();
         sinks.chain(events).collect()
-    }
-
-    /// See [`Pages::threw`].
-    pub fn threw(&mut self) -> Vec<String> {
-        self.pages.threw()
     }
 
     /// Takes the next in turn on by as much work. What still waits.
@@ -672,6 +674,8 @@ impl<'s> Explorer<'s> {
         };
         drop(self.leave());
         self.pages.interpreter.printed = printed;
+        // The page of no path threw it.
+        drop(self.pages.threw());
         comes
     }
 
@@ -787,9 +791,11 @@ impl<'s> Explorer<'s> {
         let mut gap = None;
         let mut counted = 0;
         let thrown = loop {
-            let is_visit = Marks::of(&here.way) == Marks::default() && !here.is_made_again();
+            let is_visit = here.is_visits();
             self.pages.notes = is_visit;
             let rest = self.pages.run(&mut self.world, work);
+            let threw = self.pages.threw().into_iter();
+            self.threw.extend(threw.map(|what| (what, is_visit)));
             if is_visit {
                 let at = self.since();
                 let all = self.pages.happened(&mut self.world);
@@ -880,7 +886,7 @@ impl<'s> Explorer<'s> {
         drop(self.leave());
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         here.way.missed = gap.or(here.way.missed);
-        self.end(&here.way, thrown, false);
+        self.end(&here, thrown, false);
         self.miss(here.aim.take());
     }
 
@@ -899,7 +905,7 @@ impl<'s> Explorer<'s> {
         self.pages.waits_again(&mut self.world);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         if self.is_unsent(entry) {
-            self.end(&here.way, thrown, true);
+            self.end(&here, thrown, true);
             self.miss(here.aim.take());
         }
         let stand = Stand {
@@ -915,7 +921,8 @@ impl<'s> Explorer<'s> {
         self.rest_for(entry, path);
     }
 
-    fn end(&mut self, way: &Way, thrown: u32, waits: bool) {
+    fn end(&mut self, here: &Here, thrown: u32, waits: bool) {
+        let way = &here.way;
         let name = |name: &Name| self.store.text(*name).to_string();
         self.ended.push(End {
             printed: way.printed.clone(),
@@ -926,6 +933,7 @@ impl<'s> Explorer<'s> {
             given: way.given(),
             thrown,
             gap: way.missed,
+            is_visits: here.is_visits(),
             assumed: words(way.assumed).collect(),
             waits,
         });
@@ -1014,16 +1022,21 @@ impl<'s> Explorer<'s> {
     }
 
     /// What the paths so far did with an unknown as if it were the text at hand, in words. Where that is anything, the analysis is
-    /// not whole: another text may do something else there, and no path shows it.
-    pub fn assumed(&self) -> impl Iterator<Item = &'static str> {
-        words(self.assumed)
+    /// not whole: another text may do something else there, and no path shows it. Whether the visit's path did it too.
+    pub fn assumed(&self) -> impl Iterator<Item = (&'static str, bool)> {
+        let [all, visits] = self.assumed;
+        let on_visit = words(visits).map(|what| (what, true));
+        on_visit.chain(words(all & !visits).map(|what| (what, false)))
     }
 
     /// Takes over what the path assumed since it was last asked.
     pub(crate) fn assumes(&mut self, here: &mut Here) {
         let path = Pages::path(&self.world);
         here.way.assumed = self.world.mem.get(path).assumed;
-        self.assumed |= here.way.assumed;
+        self.assumed[0] |= here.way.assumed;
+        if here.is_visits() {
+            self.assumed[1] |= here.way.assumed;
+        }
     }
 
     /// Nothing on the path has settled the question. It goes on with the answer of its examples, and what leads to the other
@@ -1241,6 +1254,11 @@ impl Here {
     /// The next answer to a request that the path had when it stood where it is to stand again.
     pub fn given_next(&self) -> Option<Given> {
         self.replay.as_ref()?.given(&self.way)
+    }
+
+    /// Whether it is the path that a visit takes, as it goes the first time: the one of neither of [`Marks`].
+    pub fn is_visits(&self) -> bool {
+        Marks::of(&self.way) == Marks::default() && !self.is_made_again()
     }
 
     /// Whether the path does not stand yet where it stood.

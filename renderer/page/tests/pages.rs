@@ -478,7 +478,7 @@ fn measured(
     loop {
         match pages.run(&mut world, &mut Work::new(50)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             Rest::Script(interpret::Rest::Missing(code)) => {

@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use apiclient_messages::visit::{Area, Browser, Did, How, Opens, Target};
-use apiclient_messages::{Bytes, List, Str};
+use apiclient_messages::{Bytes, List, On, Str};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -487,19 +487,21 @@ impl Session {
                 let speaker = numbered(&mut self.speakers, speaker);
                 self.store.solved(*row, speaker);
             }
-            solving::Said::Gap(construct) => {
+            solving::Said::Gap(construct, on) => {
                 let partition = serialized_origin(&document.origin);
                 let what = construct.message.clone();
-                if self.store.lacks(&partition, construct) == 1 {
+                let on_visit = matches!(on, On::Visit | On::VisitToo);
+                let is_again = on == On::VisitToo;
+                if self.store.lacks(&partition, construct, on_visit, is_again) {
                     eprintln!(
                         "[host] @GAP {}",
-                        serde_json::json!({"url": document.url, "what": what})
+                        serde_json::json!({"url": document.url, "what": what, "on": format!("{on:?}")})
                     );
                 }
             }
-            solving::Said::Threw(what) => eprintln!(
+            solving::Said::Threw(what, on) => eprintln!(
                 "[host] @THREW {}",
-                serde_json::json!({"url": document.url, "what": what})
+                serde_json::json!({"url": document.url, "what": what, "on": format!("{on:?}")})
             ),
         }
     }

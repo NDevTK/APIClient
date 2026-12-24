@@ -3,14 +3,14 @@
 use crate::visit::{Found, did};
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::Opens;
-use apiclient_messages::{Document as Number, Str, ToHost, Waits};
+use apiclient_messages::{Document as Number, On, Str, ToHost, Waits};
 use renderer_faces::Shared;
 use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::Finding;
 use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer};
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 enum State<'s> {
     /// What it finds comes, as so many bytes of an `Opens` so far.
@@ -28,24 +28,44 @@ pub struct Document<'s> {
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
-    gaps: HashSet<&'static str>,
-    threw: HashSet<Str<256>>,
-    unsought: HashSet<Str<256>>,
+    gaps: Told,
+    threw: Told,
     /// Whether its next turn is due: it has its bytes, work left, and more to do than to wait for the zone.
     pub runs: bool,
 }
 
 /// What is said of a document, before its number.
 pub enum Said {
-    Gap(Str<256>),
-    Threw(Str<256>),
+    Gap(Str<256>, On),
+    Threw(Str<256>, On),
+}
+
+/// What was said already, and whether of the visit.
+#[derive(Default)]
+struct Told(HashMap<Str<256>, bool>);
+
+impl Told {
+    /// What is to be said of it now, if anything.
+    fn of(&mut self, what: &str, is_visits: bool) -> Option<(Str<256>, On)> {
+        let what = Str::cut(what);
+        let on = match self.0.insert(what.clone(), is_visits) {
+            None if is_visits => On::Visit,
+            None => On::Other,
+            Some(false) if is_visits => On::VisitToo,
+            Some(was) => {
+                self.0.insert(what, was);
+                return None;
+            }
+        };
+        Some((what, on))
+    }
 }
 
 impl Said {
     pub fn of(self, document: Number) -> ToHost {
         match self {
-            Said::Gap(what) => ToHost::Gap { document, what },
-            Said::Threw(what) => ToHost::Threw { document, what },
+            Said::Gap(what, on) => ToHost::Gap { document, what, on },
+            Said::Threw(what, on) => ToHost::Threw { document, what, on },
         }
     }
 }
@@ -55,9 +75,8 @@ impl<'s> Document<'s> {
         Document {
             work,
             state: State::Opening(Vec::new()),
-            gaps: HashSet::new(),
-            threw: HashSet::new(),
-            unsought: HashSet::new(),
+            gaps: Told::default(),
+            threw: Told::default(),
             runs: false,
         }
     }
@@ -162,31 +181,33 @@ impl<'s> Document<'s> {
             panic!("a document runs before all of its bytes came");
         };
         let waits = explorer.turn(quantum);
-        for end in explorer.ended.drain(..) {
-            if let Some(what) = end.gap.filter(|what| self.gaps.insert(what)) {
-                say(gap(what));
+        let ended = explorer.ended.drain(..);
+        let gaps = ended.filter_map(|end| Some((end.gap?.to_owned(), end.is_visits)));
+        let mut gaps: Vec<_> = gaps.collect();
+        // The analysis is not whole there, as at what is not built.
+        gaps.extend(explorer.assumed().map(|(what, is_visits)| {
+            let what = format!("an unknown was taken for the text it held: {what}");
+            (what, is_visits)
+        }));
+        // The visit's first.
+        gaps.sort_by_key(|(_, is_visits)| !is_visits);
+        for (what, is_visits) in gaps {
+            if let Some((what, on)) = self.gaps.of(&what, is_visits) {
+                say(Said::Gap(what, on));
             }
         }
-        for what in explorer.assumed() {
-            // The analysis is not whole there, as at what is not built.
-            if self.gaps.insert(what) {
-                say(gap(&format!(
-                    "an unknown was taken for the text it held: {what}"
-                )));
-            }
-        }
-        for what in explorer.threw() {
-            let what = Str::cut(&what);
-            if self.threw.insert(what.clone()) {
-                say(Said::Threw(what));
+        let mut threw = std::mem::take(&mut explorer.threw);
+        threw.sort_by_key(|(_, is_visits)| !is_visits);
+        for (what, is_visits) in threw {
+            if let Some((what, on)) = self.threw.of(&what, is_visits) {
+                say(Said::Threw(what, on));
             }
         }
         if !matches!(waits, renderer_solver::Waits::New) {
             // Nothing is on its way that could still seek it.
             for what in explorer.unsought() {
-                let what = Str::cut(&what);
-                if self.unsought.insert(what.clone()) {
-                    say(Said::Gap(what));
+                if let Some((what, _)) = self.gaps.of(&what, false) {
+                    say(Said::Gap(what, On::Page));
                 }
             }
         }
@@ -213,6 +234,8 @@ impl<'s> Document<'s> {
     }
 }
 
+/// One of the page that no path is known of.
 pub fn gap(what: &str) -> Said {
-    Said::Gap(Str::new(what).expect("a gap is named in a few words"))
+    let what = Str::new(what).expect("a gap is named in a few words");
+    Said::Gap(what, On::Page)
 }

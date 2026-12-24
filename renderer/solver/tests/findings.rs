@@ -263,7 +263,7 @@ fn what_is_only_assumed_is_said() {
     while explorer.turn(1000) == Waits::New {}
     let words = "an unknown as a key of a map or a set";
     assert!(explorer.findings.is_empty());
-    assert_eq!(explorer.assumed().collect::<Vec<_>>(), [words]);
+    assert_eq!(explorer.assumed().collect::<Vec<_>>(), [(words, true)]);
     assert_eq!(explorer.ended[0].assumed, [words]);
     let page = "<script>if (['<img'].includes(name.slice(0, 4))) document.write(name)</script>";
     let mut explorer = Explorer::new(&store, page, &Visit::of(VISIT));

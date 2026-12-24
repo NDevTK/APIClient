@@ -10,7 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::records::Long;
 use apiclient_messages::visit::{Did, Opens};
-use apiclient_messages::{Credentials, Document, Field, ToHost, ToRenderer, Waits};
+use apiclient_messages::{Credentials, Document, Field, On, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_renderer::{Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -89,9 +89,9 @@ pub enum Standing {
 pub enum Said {
     Found(Box<FindingRow>),
     Record(Box<ApiRow>),
-    Gap(Construct),
+    Gap(Construct, On),
     /// A script threw this and nothing caught it.
-    Threw(String),
+    Threw(String, On),
 }
 
 /// What came of a page's renderer at once.
@@ -304,8 +304,12 @@ impl Solving {
         let page = self.pages.get_mut(&id).expect("a page that is solved");
         for event in page.renderer.hear(event) {
             match event {
-                Event::Said(ToHost::Gap { what, .. }) => said.push(Said::Gap(rows::gap(&what))),
-                Event::Said(ToHost::Threw { what, .. }) => said.push(Said::Threw(what.to_string())),
+                Event::Said(ToHost::Gap { what, on, .. }) => {
+                    said.push(Said::Gap(rows::gap(&what), on))
+                }
+                Event::Said(ToHost::Threw { what, on, .. }) => {
+                    said.push(Said::Threw(what.to_string(), on))
+                }
                 Event::Said(ToHost::Resting { waits, .. }) => page.state = State::Rests(waits),
                 Event::Said(ToHost::Crashed { what }) => page.crashed = Some(what.to_string()),
                 Event::Said(ToHost::AskFace { ask, question }) => {

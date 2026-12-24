@@ -33,7 +33,7 @@ fn main() {
     for what in explorer.unsought() {
         println!("not sought: {what}");
     }
-    for what in explorer.threw() {
-        println!("threw {what}");
+    for (what, is_visits) in explorer.threw {
+        println!("threw {what}, on the visit: {is_visits}");
     }
 }

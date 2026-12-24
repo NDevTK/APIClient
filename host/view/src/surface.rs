@@ -388,6 +388,8 @@ pub struct GapRow {
     pub construct: Construct,
     /// How many pages of it did.
     pub reached: u64,
+    /// Whether one of them did on the path that a visit takes: it is what a person would meet, and no arm that may have no input.
+    pub on_visit: bool,
 }
 
 /// What a row is, which keys it in the feed.
@@ -531,6 +533,7 @@ mod tests {
                 message: message.to_owned(),
             },
             reached,
+            on_visit: false,
         })
     }
 

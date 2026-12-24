@@ -10,7 +10,7 @@ use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_messages::records::{Content, Finding, Long, Record, Runs, Step};
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Target};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, Reader, Redirect,
+    Bytes, Cache, Credentials, Destination, Document, Filter, List, Mode, On, Reader, Redirect,
     Request, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
@@ -160,10 +160,10 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
     let mut said = Said::default();
     loop {
         match heard.next() {
-            Event::Said(ToHost::Gap { document, what }) if document.0 == number => {
+            Event::Said(ToHost::Gap { document, what, .. }) if document.0 == number => {
                 said.gaps.push(what.to_string());
             }
-            Event::Said(ToHost::Threw { document, what }) if document.0 == number => {
+            Event::Said(ToHost::Threw { document, what, .. }) if document.0 == number => {
                 said.threw.push(what.to_string());
             }
             Event::Asked(asked) if asked.document.0 == number => {
@@ -717,6 +717,7 @@ fn stand_in(mode: &str) -> ! {
         frame(&ToHost::Gap {
             document: Document(document),
             what: Str::new(what).expect("a short text"),
+            on: On::Page,
         })
     };
     let resting = |document| {

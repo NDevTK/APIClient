@@ -102,16 +102,19 @@ impl ToRenderer {
 choice! {
     /// What a renderer says to the host.
     pub enum ToHost {
-        /// The document came to what is not built: what else is said of it may lack what lies behind. Said once of each.
+        /// The document came to what is not built: what else is said of it may lack what lies behind. Said once of each, and again
+        /// where the visit comes to it behind another path.
         Gap {
             document: Document,
             what: Str<256>,
+            on: On,
         } = 1,
         /// On a path of the document a script threw this and nothing caught it, so what lies behind was not run there. Said once
-        /// of each, of which the text is cut to what fits.
+        /// of each, as a gap is, of which the text is cut to what fits.
         Threw {
             document: Document,
             what: Str<256>,
+            on: On,
         } = 2,
         /// The document did its work, or has none left. What waits is what `Solve` would go on with.
         Resting {
@@ -170,6 +173,21 @@ choice! {
             bytes: Bytes<{ ToRenderer::BODY }>,
             last: bool,
         } = 8,
+    }
+}
+
+choice! {
+    /// Where a page came to something. What a visit comes to is a defect of the browser or the page's own; on another path it may be
+    /// that no visit goes there.
+    pub enum On {
+        /// The path that is the visit.
+        Visit = 1,
+        /// The same, behind another path of which it was said.
+        VisitToo = 2,
+        /// A path that other answers or other texts lead to.
+        Other = 3,
+        /// No path: it is so of the page.
+        Page = 4,
     }
 }
 
