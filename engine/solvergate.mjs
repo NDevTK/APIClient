@@ -616,9 +616,8 @@ async function child(docPath, schedName) {
          `git cat-file -e origin/main:testing/corpus/serve-faithful.mjs` answers that the path does not exist. So the refusal was telling its reader to type
          a command that file-not-founds, which is the one thing a remedy clause must never do — the sentence
          above says a crash's claim about ANOTHER FILE is checked before it is trusted, and this one had gone
-         stale under exactly that rule. What the string says instead is the property that never needed the
-         mirror: pagecensus answers every park from the origin the document came from, so ANY origin serving
-         the document will do. The measurement in (2) above is kept and its subject is marked gone: it was
+         stale under exactly that rule. What the string says instead is the shipped host, which
+         fetches every park from the origin the document names. The measurement in (2) above is kept and its subject is marked gone: it was
          taken on a mirrored bundle this tree no longer carries, so it is sound about the ENGINE and cannot be
          re-taken, and a later disagreement with it is not a regression and cannot be bisected. */
       if (SCRIPT_LIKE.has(destination))
@@ -628,10 +627,7 @@ async function child(docPath, schedName) {
                  "document to the program compiler, which aborts naming the PAGE's URL and reads as a parser " +
                  "defect in the engine. This gate's subject is that one document's finding set is invariant " +
                  "across schedules, and a census is not that. A document whose scripts must be INGESTED is " +
-                 "driven by `node engine/pagecensus.mjs <document-url>`, which answers every park by fetching " +
-                 "that park's own URL from the origin the document came from — point it at ANY origin that " +
-                 "serves the document, or drive the same bytes through the shipped host, " +
-                 "engine/host/out/apiclient-host --seed <url>");
+                 "driven through the shipped host, engine/host/out/apiclient-host --seed <url>");
       /* THIS GATE ANSWERS EVERY PARK WHATEVER IT SAYS ABOUT ITSELF, and that is what it MUST do: its subject
          is that one document's finding set is the same under several schedules, so a reply policy that varied
          with a request's provenance would be a fourth schedule the comparison cannot see. The fields are
@@ -691,7 +687,7 @@ async function child(docPath, schedName) {
          AND THE ELEVEN THAT ARE NOT THIS GATE'S OWN COME FROM `engine/top_level_facts.mjs`, WHICH IS THE ONE
          STATEMENT OF THEM. What this gate still states itself is the four per-run facts — the bytes, the
          address, the fixture's name and the (empty) header block; HTML §7.5.1's other eleven are the same
-         answers for every document nothing embeds, and they were spelled out here, in `pagecensus.mjs`, in
+         answers for every document nothing embeds, and they were spelled out here, in
          `one_document.mjs` and as `route.mjs`'s parameter defaults.
          THE ARGUMENT FOR EACH OF THEM IS KEPT WHOLE IN THAT MODULE AND NOT DUPLICATED HERE, which is the
          point of moving it: it was §7.1.7's inherited container empty in BOTH halves (CSP §2.2.2 states the

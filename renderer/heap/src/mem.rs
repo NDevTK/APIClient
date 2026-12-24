@@ -39,8 +39,8 @@ fn content(kind: u8) -> u32 {
     if kind == RUN_VALUES { VALUES } else { PLAIN }
 }
 
-/// Blocks a world makes between two traces of its young records.
-const YOUNG: usize = 2048;
+/// Blocks a world makes between two traces of its young records, unless most of what it makes lives.
+pub(crate) const YOUNG: usize = 2048;
 
 /// A remembered block and its words. Of a packed one the address is not remembered, only, in its place, how often the
 /// block was read: two words an entry are found by a shift.
@@ -85,8 +85,11 @@ pub struct Mem {
     /// the last one.
     pub(crate) unpacked: u64,
     pub(crate) loose: Vec<u64>,
-    /// Blocks begun since the last trace.
+    /// Blocks begun since the last trace, and how many call for the next.
     pub(crate) fresh: usize,
+    pub(crate) room: usize,
+    /// Places said to be alive that make no whole block yet.
+    alive: usize,
 }
 
 #[cold]
@@ -102,6 +105,18 @@ fn not_a(kind: &'static str, place: u64, found: u8) -> ! {
 fn sound<T: Record + ?Sized>(head: Head, offset: usize) -> bool {
     let places = head.places as usize;
     head.kind == T::KIND && places >= T::FIELDS && offset + places <= WORDS
+}
+
+/// A moment of a path, by the records made before it.
+#[derive(Clone, Copy)]
+pub struct Moment(u64);
+
+impl Moment {
+    /// Whether `r` names a record of this path made since.
+    #[inline(always)]
+    pub fn is_before<T: ?Sized>(self, r: Ref<T>) -> bool {
+        r.place() >= self.0
+    }
 }
 
 impl Mem {
@@ -122,6 +137,8 @@ impl Mem {
             unpacked: 1,
             loose: Vec::new(),
             fresh: 0,
+            room: YOUNG,
+            alive: 0,
         }
     }
 
@@ -397,10 +414,27 @@ impl Mem {
         self.remember(block, unit)
     }
 
+    /// The moment the path is at: what is made later is told apart from what was there.
+    #[inline(always)]
+    pub fn now(&self) -> Moment {
+        Moment(self.next)
+    }
+
     /// Whether enough was made since the last trace for the driver to trace the young records before the next step.
     #[inline(always)]
     pub fn full(&self) -> bool {
-        self.fresh >= YOUNG
+        self.fresh >= self.room
+    }
+
+    /// Says that `places` places made since the last trace are alive for certain, so that the next one waits for as many
+    /// others: who builds a tree knows that a trace of it would find next to nothing dead.
+    #[inline(always)]
+    pub fn lives(&mut self, places: usize) {
+        self.alive += places;
+        if self.alive >= WORDS {
+            self.room += self.alive / WORDS;
+            self.alive %= WORDS;
+        }
     }
 
     /// A new run of zeros, of values or of plain numbers, with room for `places` places behind its head, and the place of the first of them. Only its

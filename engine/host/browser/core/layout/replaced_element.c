@@ -23,6 +23,7 @@
 #include "core/dom/pseudo_element.h"
 #include "core/layout/intrinsic_size.h"
 #include "core/layout/list_marker.h"
+#include "core/layout/image_fallback.h"
 #include "core/layout/replaced_element.h"
 
 /* Not a replaced element: every field zeroed, per replaced_element.h's contract. */
@@ -88,57 +89,9 @@ static ReplacedElement rep_natural(const ImageNaturalSize *n, double zoom)
     return r;
 }
 
-/* ---- HTML §4.8.3 "The img element": what an img element represents ---------------------------------------
-   §15.4.2's rule list is written in these terms. "What an img element represents depends on the src attribute
-   and the alt attribute"; the cases below follow §4.8.3's order. */
-typedef enum {
-    IMG_REPRESENTS_IMAGE = 0,   /* "the element represents the element's image data" */
-    IMG_REPRESENTS_TEXT,        /* "the element represents the text given by the alt attribute" */
-    IMG_REPRESENTS_NOTHING      /* "the element represents nothing" */
-} ImgRepresents;
-
-/* Attribute presence and emptiness are two questions §4.8.3 asks separately ("set to the empty string" versus
-   "not set"), so each has its own helper; presence goes through `has_attribute`, as core/html/html_image.c's
-   `complete` does for `src`. */
 static bool rep_attr_present(lxb_dom_element_t *el, const char *name)
 {
     return lxb_dom_element_has_attribute(el, (const lxb_char_t *)name, strlen(name));
-}
-
-static bool rep_attr_nonempty(lxb_dom_element_t *el, const char *name)
-{
-    size_t n = 0;
-
-    return lxb_dom_element_get_attribute(el, (const lxb_char_t *)name, strlen(name), &n) != NULL && n > 0;
-}
-
-static ImgRepresents rep_img_represents(lxb_dom_element_t *el, HtmlImageState state)
-{
-    bool has_src = rep_attr_present(el, "src");
-    bool has_alt = rep_attr_present(el, "alt");
-    bool alt_text = rep_attr_nonempty(el, "alt");
-    /* "If the image is available and the user agent is configured to display that image, then the element
-       represents the element's image data." This agent is configured to display images (it runs html_image.h's
-       state machine), so availability decides: §4.8.4.3's partially or completely available. */
-    bool available = state == HTML_IMAGE_PARTIALLY_AVAILABLE || state == HTML_IMAGE_COMPLETELY_AVAILABLE;
-
-    if (has_src) {
-        if (available) return IMG_REPRESENTS_IMAGE;
-        /* "If the src attribute is set and the alt attribute is set to the empty string … Otherwise, the
-           element represents nothing." */
-        if (has_alt && !alt_text) return IMG_REPRESENTS_NOTHING;
-        /* "If the src attribute is set and the alt attribute is set to a value that isn't empty … Otherwise,
-           the element represents the text given by the alt attribute." */
-        if (alt_text) return IMG_REPRESENTS_TEXT;
-        /* "If the src attribute is set and the alt attribute is not …": that case gives the element no
-           "represents" except for an empty `src` ("represents nothing"). §15.4.2's second rule catches such an
-           element by "the element has no alt attribute" before asking, so this answer is not load-bearing. */
-        return IMG_REPRESENTS_NOTHING;
-    }
-    /* "If the src attribute is not set and either the alt attribute is set to the empty string or the alt
-       attribute is not set at all: The element represents nothing. Otherwise: The element represents the text
-       given by the alt attribute." */
-    return alt_text ? IMG_REPRESENTS_TEXT : IMG_REPRESENTS_NOTHING;
 }
 
 /* ---- HTML §15.4.2 "Images", the `img` half ---------------------------------------------------------------
@@ -151,18 +104,18 @@ static ReplacedElement rep_img(JSContext *ctx, lxb_dom_element_t *el)
 {
     bool complete = false;
     HtmlImageState state = html_image_current_request_state(ctx, el, &complete);
-    ImgRepresents represents = rep_img_represents(el, state);
+    ReplacedElement icon;
 
     /* Rule 1: "If the element represents an image — the user agent is expected to treat the element as a
        replaced element and render the image according to the rules for doing so defined in CSS."
        The natural dimensions are read from the image header, not its pixels: §4.8.4.3.5's supported-format arm
        needs only to "determine image request's image's width and height" (core/image/image_decoder.h). They are
        asked of core/html/html_image.h, which applies §4.8.4.3's pixel-density correction; not re-derived here. */
-    if (represents == IMG_REPRESENTS_IMAGE) {
+    if ((state == HTML_IMAGE_PARTIALLY_AVAILABLE || state == HTML_IMAGE_COMPLETELY_AVAILABLE) && rep_attr_present(el, "src")) {
         ImageNaturalSize natural;
         bool have = html_image_natural_size(ctx, el, &natural);
 
-        /* Rule 1 is reached when rep_img_represents saw an available state, and the dimensions exist when
+        /* Rule 1 is reached in an available state, and the dimensions exist when
            html_image.c saw one: two reads of one record, asserted to agree. */
         DCHECK(have,
                "HTML §15.4.2's first rule reached an `img` that REPRESENTS AN IMAGE and whose current request "
@@ -172,52 +125,21 @@ static ReplacedElement rep_img(JSContext *ctx, lxb_dom_element_t *el)
         return rep_natural(&natural, css_effective_zoom(el));
     }
 
-    /* Rule 2: "If the element does not represent an image and either: the user agent has reason to believe the
-       image will become available and be rendered in due course, or the element has no alt attribute, or the
-       Document is in quirks mode and the element already has natural dimensions … the user agent is expected
-       to treat the element as a replaced element whose content is the text that the element represents, if
-       any." With no natural dimensions, CSS 2.1 §10.3.2's last arm sizes it 300 x 150.
-       The first disjunct is answered from the request at this moment, as a real browser does while a fetch is
-       outstanding; it turns false when the reply lands broken. It is §4.8.3's `complete` getter (computed by
-       core/html/html_image.c), not "the current URL is non-empty": §4.8.4.3.5 sets that URL after a microtask,
-       so a layout in the same task as `img.src = u` (the `sizes="auto"` case) would misread a loading image.
-       The third disjunct needs a decision: HTML's parenthetical counts dimension attributes and CSS rules as
-       natural dimensions, but css-images-3 §4.1 says natural dimensions "are not a function of the context in
-       which the object is used". Under §4.1 the disjunct is vacuous here (rule 1's assert makes representing an
-       image and having natural dimensions one fact); under HTML it is live for quirks-mode images. */
-    if (!complete) return rep_bare();
-    if (!rep_attr_present(el, "alt")) return rep_bare();
-
-    /* Rule 2's third disjunct belongs here and is not asked, so the quirks-mode case is asserted unreachable.
-       Building it needs HTML §4.8.3 "The img element"'s dimension attribute source shared (it is `static` in
-       core/css/css_presentational_hints.c, the only walk of §4.8.4.3.9 step 5.9) and the reading above settled.
-       Reading a computed `width` from here does not cycle: core/css/css_property_applies.c calls
-       `replaced_element_of` from `css_resolved_value`, not from `css_computed_value`. */
-    DCHECK(lxb_dom_interface_node(el)->owner_document->compat_mode != LXB_DOM_DOCUMENT_CMODE_QUIRKS,
-           "HTML §15.4.2 \"Images\"' second rule reached a QUIRKS-MODE `img` and this engine cannot ask that "
-           "rule's THIRD DISJUNCT — \"the Document is in quirks mode, and the element already has natural "
-           "dimensions (e.g., from the dimension attributes or CSS rules)\" — so the rule this element is "
-           "about to be given below was not derived. The disjunct OUTRANKS rules 3 and 4, and the answers "
-           "differ wherever it holds: rule 2 makes the element REPLACED, which is what lets HTML §15.4.3's "
-           "`width` hint reach it at all — CSS 2.1 §10.2 \"Content width: the 'width' property\" applies to "
-           "\"all elements but non-replaced inline elements\" — where rule 3 makes it a NON-REPLACED phrasing "
-           "element whose `width` does not apply and rule 4 gives it natural dimensions of 0. BUILD it here");
-
-    /* Rule 3: "If the element is an img element that represents some text and the user agent does not expect
-       this to change — the user agent is expected to treat the element as a non-replaced phrasing element
-       whose content is the text." A broken image with an `alt` is the common case. `width` then does not
-       apply (CSS 2.1 §10.2), so CSSOM §9 resolves it to the computed `auto` (core/css/css_property_applies.c). */
-    if (represents == IMG_REPRESENTS_TEXT) return rep_not();
-
-    /* Rule 4: "If the element is an img element that represents nothing and the user agent does not expect
-       this to change — the user agent is expected to treat the element as a replaced element whose natural
-       dimensions are 0. (In the absence of further styles, this will cause the element to essentially not be
-       rendered.)" */
-    DCHECK(represents == IMG_REPRESENTS_NOTHING,
-           "HTML §15.4.2's fourth rule was reached for an `img` that represents something other than nothing "
-           "— the three preceding rules cover an image and text, and §4.8.3 gives an img exactly those three "
-           "answers, so this is the two lists having come apart");
-    return rep_sized(0.0, 0.0);
+    /* The rules for an image that did not come, as Chrome follows them (core/layout/image_fallback.h). One that may come yet has
+       "no natural dimensions" by rule 2 and is 0 by 0 in Chrome 159.0.8154.112. */
+    switch (image_fallback_of(el)) {
+    case IMAGE_FALLBACK_NONE:
+    case IMAGE_FALLBACK_EMPTY: return rep_sized(0.0, 0.0);
+    case IMAGE_FALLBACK_SIZED:
+    case IMAGE_FALLBACK_ICON:
+        icon = rep_sized(IMAGE_FALLBACK_ICON_PX, IMAGE_FALLBACK_ICON_PX);
+        icon.has_ratio = false;
+        icon.ratio = 0.0;
+        return icon;
+    case IMAGE_FALLBACK_TEXT:  return rep_not();
+    }
+    DFAIL("an `img` without its image is shown in none of the ways image_fallback.h lists");
+    return rep_not();
 }
 
 /* ---- HTML §15.4.2 "Images", the Image Button half ---------------------------------------------------------

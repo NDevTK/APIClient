@@ -25,6 +25,7 @@
 #include "core/layout/sizing_context.h"
 #include "core/layout/used_value.h"
 #include "core/paint/scrollbar_theme.h"
+#include "solver/flow.h"
 #include "solver/static_guard.h"   /* STATIC_ACTIVATION */
 
 /* The question's parameters: sb_code's four, the bar on one side of the element, or of the window over its document, whose root
@@ -209,6 +210,7 @@ void scroll_bars_keep(LayoutQuestion q, bool has)
     if (((bars & bit) != 0) == has && (sb_kept(of) >= 0 || of->type != LXB_DOM_NODE_TYPE_DOCUMENT || document_body_of(of) == NULL))
         return;
     bars = has ? bars | bit : bars & ~bit;
+    flow_running_bars_moved();
     CHECK(JS_DefinePropertyValue(document_realm_of(of), node_internal_slots(of), g_atom_bars, JS_NewInt32(document_realm_of(of), bars),
                                  JS_PROP_C_W_E) >= 0, "a container's scroll bars could not be kept");
 }

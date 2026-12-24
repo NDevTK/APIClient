@@ -413,6 +413,7 @@ void display_list_init(DisplayList *dl)
     dl->open_group = 0;
     dl->state = (DisplayState){ 0, 0 };
     dl->scroller_n = 0;
+    dl->draws_in_two_places = false;
 }
 
 /* RELEASES BOTH ARRAYS — the marks and the PIXELS THE LIST OWNS. display_list.h's ownership paragraph says
@@ -470,6 +471,7 @@ void display_list_free(DisplayList *dl)
     dl->open_group = 0;
     dl->state = (DisplayState){ 0, 0 };
     dl->scroller_n = 0;
+    dl->draws_in_two_places = false;
 }
 
 uint32_t display_list_add_bitmap(DisplayList *dl, const uint8_t *rgba, uint32_t w, uint32_t h, size_t n)

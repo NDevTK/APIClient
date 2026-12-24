@@ -14,10 +14,13 @@
  * 600 or more (FallbackOnStandardFontStyle, font_cache_linux.cc PlatformFallbackFontForCharacter). A family without a slanted face
  * is slanted for the slope of `italic` alone, and so is an upright face either fallback step answers. */
 /* Named residual. Not covered: Chrome's per-script standard font, which makes the default family (and a family list that matches
- * nothing) the region face for a CJK script; and an emoji's own font, asked for by a character of its presentation. Next diff
- * builds: the initial `font-family` as the standard-font generic rather than the name "Times New Roman", resolved per script here.
+ * nothing) the region face for a CJK script. Next diff builds: the initial `font-family` as the standard-font generic rather than
+ * the name "Times New Roman", resolved per script here.
  * Absence shows as: Latin text of a `lang="ja"` element with no `font-family` in Liberation Serif where Chrome draws it in Noto
  * Sans CJK JP. */
+/* Named residual. Not covered: a character a variation selector asks to be shown as text, which Chrome passes a font of pictures
+ * over for. Next diff builds: core/layout/text_run.c's tr_emoji_step asking here for that kind too. Absence shows as: U+231A U+FE0E in
+ * colour under a `font-family` that names Noto Color Emoji. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_FONT_MATCHING_H
 
@@ -89,5 +92,9 @@ FontId font_matching_first_available(const FontFallbackList *l);
 /* The face §5.2 renders `cp`, a Unicode scalar value (asserted), with, as the head of this file states. `*synthesis` receives how
    Chrome draws it; NULL for a caller that reads only advances. */
 FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, FontSynthesis *synthesis);
+/* The face Chrome draws `cps[0, n)` with, one emoji of UTS #51's: the first of the list that has all its characters, with pictures
+   of them where a variation selector asks for the emoji (`selected`), then the platform's emoji font. False where neither has
+   them, and each character is drawn for itself. */
+bool font_matching_font_for_emoji(const FontFallbackList *l, const uint32_t *cps, size_t n, bool selected, FontFallbackFace *out);
 
 #endif

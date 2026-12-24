@@ -4,7 +4,7 @@
 use crate::arena::Arena;
 use crate::collect::collect;
 use crate::list::{Plain, Row};
-use crate::mem::{Mem, PLACES, RUN_PLAIN};
+use crate::mem::{Mem, PLACES, RUN_PLAIN, YOUNG};
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
@@ -230,9 +230,16 @@ impl World {
         if self.kept as usize + self.mem.fresh > self.whole as usize {
             return self.collect_from(from, held);
         }
-        let young = self.mem.young;
+        let (young, fresh) = (self.mem.young, self.mem.fresh);
         let roots = self.roots(held(false));
-        self.kept += collect(&mut self.mem, &mut self.stack, &roots, young, false);
+        let kept = collect(&mut self.mem, &mut self.stack, &roots, young, false);
+        self.kept += kept;
+        // A world that builds something, such as a document, would pay for traces that find nothing dead.
+        self.mem.room = if kept as usize * 2 > fresh {
+            fresh.max(YOUNG) * 2
+        } else {
+            YOUNG
+        };
     }
 
     fn collect_from(&mut self, from: u64, held: &dyn Fn(bool) -> Vec<Value>) {
@@ -347,6 +354,7 @@ impl World {
         self.mem.next = rest.next;
         self.mem.young = turn.young;
         self.mem.fresh = turn.fresh;
+        self.mem.room = YOUNG;
         self.mem.unpacked = turn.unpacked;
         self.mem.written = turn.written;
         self.mem.loose = turn.loose;

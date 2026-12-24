@@ -7,6 +7,7 @@
 use crate::code::Code;
 use crate::source::{Entry, Plan, Source};
 use crate::tree::Tree;
+use renderer_base::hash::Seeded;
 use renderer_base::{Shelf, Text};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,6 +23,10 @@ macro_rules! known {
         enum Known { $($id,)* }
         impl Name { $(pub const $id: Name = Name(Known::$id as u32);)* }
         const KNOWN: &[&str] = &[$($text,)*];
+        impl Name {
+            /// Names from this number on are not the engine's own.
+            pub const KNOWN: usize = KNOWN.len();
+        }
     };
 }
 known! {
@@ -96,6 +101,11 @@ known! {
     UNKNOWN = "unknown",
     CHAR_CODE_AT = "charCodeAt",
     SLICE = "slice",
+    INDEX_OF = "indexOf",
+    INCLUDES = "includes",
+    STARTS_WITH = "startsWith",
+    ENDS_WITH = "endsWith",
+    SPLIT = "split",
     UNDEFINED = "undefined",
     OBJECT = "object",
     NUMBER = "number",
@@ -110,11 +120,139 @@ known! {
     TYPE_ERROR = "TypeError",
     REFERENCE_ERROR = "ReferenceError",
     ERROR = "Error",
+    // HTML §13.2.6 Tree construction asks for these: elements, then attributes.
+    SPAN = "span",
+    A = "a",
+    ADDRESS = "address",
+    ANNOTATION_XML = "annotation-xml",
+    APPLET = "applet",
+    AREA = "area",
+    ARTICLE = "article",
+    ASIDE = "aside",
+    B = "b",
+    BASE = "base",
+    BASEFONT = "basefont",
+    BGSOUND = "bgsound",
+    BIG = "big",
+    BLOCKQUOTE = "blockquote",
+    BODY = "body",
+    BR = "br",
+    BUTTON = "button",
+    CAPTION = "caption",
+    CENTER = "center",
+    CODE = "code",
+    COL = "col",
+    COLGROUP = "colgroup",
+    DD = "dd",
+    DESC = "desc",
+    DETAILS = "details",
+    DIALOG = "dialog",
+    DIR = "dir",
+    DIV = "div",
+    DL = "dl",
+    DT = "dt",
+    EM = "em",
+    EMBED = "embed",
+    FIELDSET = "fieldset",
+    FIGCAPTION = "figcaption",
+    FIGURE = "figure",
+    FONT = "font",
+    FOOTER = "footer",
+    FOREIGN_OBJECT = "foreignObject",
+    FORM = "form",
+    FRAME = "frame",
+    FRAMESET = "frameset",
+    H1 = "h1",
+    H2 = "h2",
+    H3 = "h3",
+    H4 = "h4",
+    H5 = "h5",
+    H6 = "h6",
+    HEAD = "head",
+    HEADER = "header",
+    HGROUP = "hgroup",
+    HR = "hr",
+    HTML = "html",
+    I = "i",
+    IFRAME = "iframe",
+    IMAGE = "image",
+    IMG = "img",
+    INPUT = "input",
+    KEYGEN = "keygen",
+    LI = "li",
+    LINK = "link",
+    LISTING = "listing",
+    MAIN = "main",
+    MALIGNMARK = "malignmark",
+    MARQUEE = "marquee",
+    MATH = "math",
+    MENU = "menu",
+    MGLYPH = "mglyph",
+    MI = "mi",
+    MN = "mn",
+    MO = "mo",
+    MS = "ms",
+    MTEXT = "mtext",
+    NAV = "nav",
+    NOBR = "nobr",
+    NOEMBED = "noembed",
+    NOFRAMES = "noframes",
+    NOSCRIPT = "noscript",
+    OL = "ol",
+    OPTGROUP = "optgroup",
+    OPTION = "option",
+    P = "p",
+    PARAM = "param",
+    PLAINTEXT = "plaintext",
+    PRE = "pre",
+    RB = "rb",
+    RP = "rp",
+    RT = "rt",
+    RTC = "rtc",
+    RUBY = "ruby",
+    S = "s",
+    SCRIPT = "script",
+    SEARCH = "search",
+    SECTION = "section",
+    SELECT = "select",
+    SMALL = "small",
+    SOURCE = "source",
+    STRIKE = "strike",
+    STRONG = "strong",
+    STYLE = "style",
+    SUB = "sub",
+    SUMMARY = "summary",
+    SUP = "sup",
+    SVG = "svg",
+    TABLE = "table",
+    TBODY = "tbody",
+    TD = "td",
+    TEMPLATE = "template",
+    TEXTAREA = "textarea",
+    TFOOT = "tfoot",
+    TH = "th",
+    THEAD = "thead",
+    TITLE = "title",
+    TR = "tr",
+    TRACK = "track",
+    TT = "tt",
+    U = "u",
+    UL = "ul",
+    WBR = "wbr",
+    XMP = "xmp",
+    TYPE = "type",
+    ENCODING = "encoding",
+    COLOR = "color",
+    FACE = "face",
+    SIZE = "size",
+    XMLNS = "xmlns",
+    SHADOWROOTMODE = "shadowrootmode",
 }
 
 #[derive(Default)]
 struct Indexes {
-    names: HashMap<Text, Name>,
+    /// Each text is the shelf's own.
+    names: HashMap<Arc<Text>, Name, Seeded>,
     /// The sources of each digest.
     digests: HashMap<u64, Vec<u32>>,
     /// The number of each source's first code, which grows with its own.
@@ -124,7 +262,7 @@ struct Indexes {
 }
 
 pub struct Store {
-    names: Shelf<Text>,
+    names: Shelf<Arc<Text>>,
     sources: Shelf<Source>,
     codes: Shelf<Code>,
     indexes: Mutex<Indexes>,
@@ -169,6 +307,7 @@ impl Store {
             return name;
         }
         let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
+        let text = Arc::new(text);
         self.names.put(name.0, text.clone());
         indexes.names.insert(text, name);
         name

@@ -15,6 +15,7 @@
 #include "core/layout/box_subject.h"
 #include "core/layout/containment.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/image_fallback.h"
 #include "core/layout/box_tree.h"
 #include "core/layout/flex_intrinsic_size.h"
 #include "core/layout/grid_track.h"
@@ -1191,7 +1192,7 @@ static bool is_run_steps(lxb_dom_element_t *el, BlockFlowRun run, IsHeld *h)
 
         if (layout_job_allowance_spent()) return false;
         if (k->walk.done && !k->in_text) {
-            const CssTextIndent indent = css_computed_text_indent(el);
+            const CssTextIndent indent = image_fallback_text_indent(el);
             const bool first = block_flow_run_is_first(el, run);
 
             IS_COMMIT(h, {

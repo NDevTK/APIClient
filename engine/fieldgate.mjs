@@ -240,9 +240,7 @@ function corpus() {
      ITS ABSENCE CLAUSE WAS EXACT AND ITS POPULATION WAS THE WHOLE CATEGORY. It said an exported entry such a
      driver ccalls is reported below as one nothing calls, and a reader who greps the tree for that name finds
      the caller the gate said was not there. Measured before the widening: ALL FIFTEEN rows of the disagree
-     category named an entry a `testing/` module driver reaches, and two of them carried the harsher sentence
-     that no caller exists in this process either — one of those, `qjs_dumps`, reads as a delete candidate and
-     is what the engine dump driver takes its records out of.
+     category named an entry a `testing/` module driver reaches.
      THE PRICE, WHICH IS THE THING THE RESIDUAL REFUSED TO GUESS AT, taken as a before/after with this
      instrument IN PLACE in a frozen snapshot: entries reached directly by a driver 13 -> 23, entries reached
      ONLY by this process's own C 13 -> 7, disagree rows 15 -> 8. AGAINST THAT, 16 fresh DEFAULTED reads, and

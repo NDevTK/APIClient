@@ -467,7 +467,14 @@ fn lists_equal_vectors<T: Field>(seed: u64) {
                 plain.truncate(len);
             }
             35 => world.collect_all(),
-            36 => other = Some((world.fork(), plain.clone())),
+            36 => {
+                let more: Vec<T> = (0..random.below(100))
+                    .map(|_| T::of(random.next()))
+                    .collect();
+                list = list.extend(mem, more.iter().copied());
+                plain.extend(more);
+            }
+            37 => other = Some((world.fork(), plain.clone())),
             _ => {
                 if let Some((root, theirs)) = other.take() {
                     other = Some((world.switch(root), std::mem::replace(&mut plain, theirs)));

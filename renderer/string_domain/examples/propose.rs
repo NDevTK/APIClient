@@ -43,7 +43,7 @@ fn main() -> std::io::Result<()> {
             };
             count[kind] += 1;
             if let (0, Answer::Text(text)) = (kind, &answer) {
-                let found = Match::new(Vec::new(), 0).step(&program, text, &mut Work::new(1 << 30));
+                let found = Match::new(0).step(&program, text, &mut Work::new(1 << 30));
                 assert_eq!(found == Outcome::Found, yes, "/{pattern}/{flags} on {text}");
             }
             let text = if let Answer::Text(text) = &answer {

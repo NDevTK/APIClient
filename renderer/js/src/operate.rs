@@ -185,13 +185,12 @@ pub fn numeric(v: Value) -> Value {
 }
 
 /// ECMAScript §7.1.2 ToBoolean ( argument ).
-pub fn truthy(v: Value) -> bool {
+pub fn truthy(store: &Store, mem: &Mem, v: Value) -> bool {
     match kind(v) {
         Kind::Undefined | Kind::Null => false,
         Kind::Boolean(v) => v,
         Kind::Number(v) => v != 0.0 && !v.is_nan(),
-        // No text made at run time is empty.
-        Kind::Text(v) => v != Value::name(Name::EMPTY.0),
+        Kind::Text(v) => v != Value::name(Name::EMPTY.0) && text::len(store, mem, v) != 0,
         Kind::Object(_) => true,
         Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
     }

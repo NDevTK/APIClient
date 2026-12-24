@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod check;
+pub mod hash;
 pub mod number;
 pub mod shelf;
 pub mod text;

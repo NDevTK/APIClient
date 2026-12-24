@@ -8,6 +8,8 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
+    node renderer/html/tests/chrome.mjs <chrome> <out.dat> ...    # Chrome's trees of files and random markup, for `--example trees`
+    node renderer/html/bench/compare.mjs --objects <directory> <page.html>...    # the parser's mark, against Lexbor
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
 
@@ -18,11 +20,14 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
-| `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap` |
+| `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap`, `regexp` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
+| `solver` | which worlds run next, and the texts that lead them where a page's questions ask | `base`, `heap`, `content`, `js`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
+| `dom` | nodes and attributes as records, changes to trees, and what a document remembers of them | `content`, `heap`, `js` |
+| `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
 
-To come: `html`, `dom`. A crate of its own for each part that can be tested alone.
+A crate of its own for each part that can be tested alone.
 
 ## The shared pieces
 
@@ -33,11 +38,21 @@ To come: `html`, `dom`. A crate of its own for each part that can be tested alon
 - **Where a text came from.** For any range of its units a text of the page's gives runs: a place here and a length, the unknown,
   the place and the length in that unknown's text, and whether the units were made anew from those (decoded, case-mapped). Never
   which operation did it. Joining and cutting move runs and look at no unit; a text no unknown has a part in carries nothing.
+  A run may have no units: another text of the unknown would have some there. How a text was put together says the same of any
+  text of the unknown (`js/src/origin.rs`): what stands beside its units, and between which places it was cut,
+  counted from an end or by the units that part it. A number that is such a place says so too (`js/src/measure.rs`), and what a
+  page asks with the native functions of a text is said in these terms (`js/src/reads.rs`).
 - **The store.** What a content names is written once and found by what it is. Its numbers depend on what other worlds stored
   first, so a number decides no order and no result that a path can see, and a park for another session writes what it names.
 - **State of a path** is records and nothing else. Declare one with `record!`, make it with `mem.make`, read it with `mem.get`,
   write it with `mem.edit`. Handles are only good inside a step: whoever holds one over a rest puts it into a record that the
   world's anchor or a frame leads to, because a trace may run at any rest.
+
+- **Names of elements and attributes** are one number, the store's with the namespace in its top three bits (`dom::QName`), so a
+  name of the store stays below 2^29. The names HTML's rules ask for are known ones, and `html/src/kinds.rs` has what they have in
+  common in a table by number.
+- **A parser** (`html::Parser`) is a record. `Html::parse` goes on with it and says why it rests: its work is done, it wants more input,
+  a script is whole, or the tree is. `Parser::write` puts text at the insertion point while a script runs.
 
 ## The bytecode, not fixed yet
 

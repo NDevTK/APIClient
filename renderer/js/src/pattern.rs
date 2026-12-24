@@ -1,0 +1,112 @@
+//! The patterns of regular expressions as contents: found by source and flags, and the program of each is made once.
+
+use crate::store::{Name, Store};
+use renderer_base::{Shelf, Work};
+use renderer_regexp::{Compiler, Program, Step, SyntaxError};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+/// ECMAScript §22.2.3.2 RegExpInitialize ( obj, pattern, flags ), of a pattern and flags that are texts.
+pub struct Pattern {
+    pub source: Name,
+    pub flags: Name,
+    made: OnceLock<Made>,
+}
+
+/// What a compiler came to.
+pub struct Made {
+    /// The program, or why there is a SyntaxError.
+    pub program: Result<Arc<Program>, SyntaxError>,
+    /// What making it took. Each path that asks for the pattern is charged that, whoever made it, so that its work does not
+    /// tell which path came first.
+    pub work: u64,
+}
+
+impl Pattern {
+    /// `None` until [`make`] was called for it.
+    pub fn made(&self) -> Option<&Made> {
+        self.made.get()
+    }
+}
+
+/// The patterns of a store.
+#[derive(Default)]
+pub struct Patterns {
+    all: Shelf<Pattern>,
+    index: Mutex<HashMap<(Name, Name), u32>>,
+}
+
+impl Store {
+    /// The number of the pattern with this source and these flags.
+    pub fn pattern_of(&self, source: Name, flags: Name) -> u32 {
+        let index = &self.patterns.index;
+        let mut index = index.lock().unwrap_or_else(PoisonError::into_inner);
+        let next = u32::try_from(index.len()).expect("2^32 patterns");
+        *index.entry((source, flags)).or_insert_with(|| {
+            let pattern = Pattern {
+                source,
+                flags,
+                made: OnceLock::new(),
+            };
+            self.patterns.all.put(next, pattern);
+            next
+        })
+    }
+
+    pub fn pattern(&self, id: u32) -> &Pattern {
+        self.patterns.all.get(id)
+    }
+}
+
+/// Makes the program of a pattern, `quantum` units of work at a time.
+pub fn make(store: &Store, id: u32, quantum: u32) {
+    let pattern = store.pattern(id);
+    let text = |name| store.text(name).clone();
+    let mut compiler = Compiler::new(text(pattern.source), text(pattern.flags));
+    let mut charged = 0;
+    let program = loop {
+        let mut work = Work::new(quantum);
+        let step = compiler.step(&mut work);
+        charged += work.charged();
+        match step {
+            Step::More => {}
+            Step::Done(program) => break Ok(Arc::new(program)),
+            Step::Wrong(error) => break Err(error),
+        }
+    };
+    // Another thread may have made the same one meanwhile.
+    let _ = pattern.made.set(Made {
+        program,
+        work: charged,
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::make;
+    use crate::store::Store;
+
+    #[test]
+    fn a_pattern_is_found_and_made_once_with_one_charge() {
+        let store = Store::new();
+        let id = |source, flags| store.pattern_of(store.name(source), store.name(flags));
+        let (one, other, wrong) = (id("a+(b)", ""), id("a+(b)", "i"), id("a(", ""));
+        assert_eq!([id("a+(b)", ""), id("a+(b)", "i")], [one, other]);
+        assert_ne!(one, other);
+        assert!(store.pattern(one).made().is_none());
+        for (id, quantum) in [(one, 1 << 20), (one, 1), (wrong, 1)] {
+            make(&store, id, quantum);
+        }
+        let made = store.pattern(one).made().expect("just made");
+        assert_eq!(made.program.as_ref().map(|program| program.groups), Ok(1));
+        let again = Store::new();
+        let same = again.pattern_of(again.name("a+(b)"), again.name(""));
+        make(&again, same, 1);
+        assert_eq!(
+            again.pattern(same).made().map(|made| made.work),
+            Some(made.work)
+        );
+        let wrong = store.pattern(wrong).made().expect("just made");
+        assert!(wrong.program.is_err() && wrong.work > 0);
+    }
+}

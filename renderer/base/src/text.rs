@@ -9,8 +9,10 @@ pub enum Text {
 
 impl Text {
     pub fn from_units(units: &[u16]) -> Text {
-        let bytes: Option<Box<[u8]>> = units.iter().map(|u| u8::try_from(*u).ok()).collect();
-        bytes.map_or_else(|| Text::Units(units.into()), Text::Latin1)
+        if units.iter().fold(0, |all, unit| all | unit) > 0xFF {
+            return Text::Units(units.into());
+        }
+        Text::Latin1(units.iter().map(|unit| *unit as u8).collect())
     }
 
     pub fn len(&self) -> usize {

@@ -39,13 +39,9 @@ struct Flow;
      lists; the pending parsing-blocking script is the parse's, engine_park_parser_script); the flow waits at it, and the reply replaces the
      address with source text and the kind with DYN_PAGE_SCRIPT (flow_deliver_one_reply).
    - DYN_SCRIPT_FAILED: an element whose §4.12.1.1 result is "null (representing an error)": it runs nothing, and
-     "execute the script element" step 4 fires `error` at its position. Its body is the address whose load failed.
-   - DYN_VALUE_DUMP: a host instrument's program (testing/render_diff.js's collector); a compile failure is the
-     instrument's bug and the completion is dumped as JSON with unknowns on their examples (solver/value_dump.h). A
-     row, not a C evaluation between steps (preempt_hook asserts no slice-less evaluation consults the policy),
-     attached to every live timeline, since each flow's DOM answers differently and each record carries its world. */
+     "execute the script element" step 4 fires `error` at its position. Its body is the address whose load failed. */
 typedef enum { DYN_PAGE_SCRIPT = 0, DYN_JAVASCRIPT_URL, DYN_CROSS_AGENT_OP,
-               DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_VALUE_DUMP, DYN_CROSS_AGENT_REPLAY, DYN_JAVASCRIPT_URL_INSERTED,
+               DYN_SCRIPT_SRC, DYN_SCRIPT_FAILED, DYN_CROSS_AGENT_REPLAY, DYN_JAVASCRIPT_URL_INSERTED,
                /* A `javascript:` URL whose task has not begun, held as the URL. The task's checks
                   (core/frame/javascript_url.h) run as the row's first frame, and what they admit replaces the URL
                   with the script source and the kind with the page program's. */
@@ -117,24 +113,6 @@ void engine_orphan_message_sources(const struct Flow *f, int k, char *data, char
    Reply deliveries are stamped on the same clock (solver/pending.h's PEND_WORK_SEQ) but still precede every
    row of the sequence; that residual is stated at the delivery arm in solver/engine.c. */
 void engine_queue_javascript_url(uint32_t doc, const char *url, size_t url_n, bool initial_insertion);
-/* Run a host instrument's program in every live timeline of the session's document and record its completion
- * value. A driver outside the engine (testing/render_diff.js's collector) needs a JS value computed in a
- * document's realm with unknowns on their concrete examples; the console printer cannot carry one, and the
- * fetch/@H surface is the product's finding surface.
- *   It is a queued row (TASK_SOURCE_NOT_A_TASK), not an evaluation, because the host calls it between steps
- * where preempt_hook asserts the policy may not be consulted; the scheduler runs it and engine_take_dumps
- * returns the answers. Every live timeline gets it because the DOM is per-flow, and each answer names its
- * world. Requires a live session. `program` is copied.
- *   The value is dumped (solver/value_dump.h); a throw reports as the document's page error and aborts the dev
- * build. The program runs in the analysed realm and can write there, so it is trusted-zone text only, and a
- * production host does not call this. */
-void engine_request_dump(const char *program);
-/* Drain the dumps recorded since the last call, newline-joined, or "" when there are none. The engine owns the
- * returned buffer until the next call. Each record is `<world><TAB><json>`: the world in `world_name`'s
- * spelling (`doc:session:serial`, the head of solver/world.h's grammar with no ancestry) and the JSON on one
- * line (value_dump.h), one record per timeline in completion order. It is not `world_serialize`'s spelling
- * because serializing marks a world as having crossed (see flow_emit_dump). */
-const char *engine_take_dumps(void);
 /* Photograph every world this run mints from now on (@PERWORLD). The solver holds no painter: this marks the
  * members standing now (paint_mark_standing_members, which reaches the boot flow) and makes flow_new mark every
  * later member (flow_paint_every_world). The scheduler discharges a mark by returning the thread with that

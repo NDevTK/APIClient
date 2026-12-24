@@ -30,7 +30,7 @@ fn main() {
         times += 1;
         let mut at = 0;
         while at as usize <= text.len() {
-            let mut search = Match::new(Vec::new(), at);
+            let mut search = Match::new(at);
             let outcome = loop {
                 let mut work = Work::new(1 << 16);
                 let outcome = search.step(&program, &text, &mut work);

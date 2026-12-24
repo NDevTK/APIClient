@@ -50,6 +50,18 @@ Four things are not records of a world, and each has its one place:
 - **The solver's own work on a path**, such as probing an example or printing a value. It runs in a fork that is thrown away,
   so it takes no handle and leaves no trace.
 
+A node of the DOM is one record: its type and its name in one number, its parent, its neighbours and its document, then what its
+type has. It is the object script holds, and its handle is its identity. What follows from its type is not stored, its prototype
+among it; what few nodes have lies in a second record, one word for each feature, and only the DOM's crate declares a word. A node
+that moves into a document of another realm keeps its prototype (measured in Chrome 159), so that move writes it there. Attributes
+are one record of names and values. A long text of a node or an attribute is a cut of the page's decoded text. From a text of script
+it is one only if it is at least a quarter of it, so a node keeps no more than four times its own length alive. An element, a text
+or a value made of an unknown says which of its units made it.
+
+Each document remembers which nodes changed last, about thirty, and the number of the last change, in one block. What is derived
+from the tree remembers the number it was derived at, and one that fell behind the row takes the whole document as changed. So the
+first change behind a fork costs a world one block more, however deep the node lies.
+
 A handle means nothing outside its world and its build. The panel, the ABI and any memo key on the world and the handle; a
 journal entry, a recipe and a finding name things as `docs/spec/time-travel-resume.md` says, never by handle.
 
@@ -104,6 +116,15 @@ traces what it alone holds and takes what it shares as alive.
   asks for a trim, which gives back every piece of 512 KiB that holds nothing. Units do not move, so a piece with one unit in use stays.
 - Blocks are small, 256 bytes: most worlds write few records, and what a world copies grows with the block.
 
+- A world that builds something large, such as a document, says how much of what it made is alive for certain, and is not traced for
+  it. Without this a trace that finds nothing dead took a quarter of the time of a large page's parse.
+- The store is reclaimed too, or a day of browsing in one process would keep every document's text, every script and every name.
+  When what it holds has doubled since the last time, and while no step runs, every block of the arena is read once, whatever
+  number of worlds share it, and the contents that a record names are marked, then those that marked contents name. What no record,
+  no derived answer and no answer of the solver names goes, and its number is given out again, since a number decides nothing. A
+  field that names a content has a type of its own, so no declaration can forget it. *Not built yet:* the names stand under a tag
+  already, the shapes and the code numbers are plain numbers still.
+
 *Open:* how much two long-lived worlds keep alive between them on a real site.
 
 ## 5. What stays
@@ -136,6 +157,7 @@ Both are measured against the C engine on the same machine in the same session, 
 | A loop that forks once a turn, one arm ending, 100,000 turns | flat memory |
 | The same recordings at their end | at most 1.3 bytes held for each byte alive; up to 1.4 where thousands of worlds hold almost nothing of their own, since what is over is then their nodes and roots, 0.6 KB a world |
 | Parked at every step of a small page and resumed | the same bytes |
+| A thousand different documents loaded one after the other in one world | no more held at the end than after the tenth |
 | Two and four threads on independent worlds | the same results as one thread, and at least 1.6 and 2.8 times the work a second |
 | Code | no capture written by hand; `unsafe` only in the heap; lines beside the C they replace |
 
@@ -159,6 +181,24 @@ same events and the sizes of its structures):
 | linear | 296 to 1,194 | 88 to 33 | 222 to 82 | 1.19 to 1.23 |
 | react.dev | 4,490 to 26,990 | 11.4 to 4.3 | 24.5 to 10.1 | 1.18 to 1.31 |
 
+The parser (`renderer/html`, 2026-12-24). Of the 3,549 runs of html5lib's cases 18 give another tree than the files say, each named
+with its reason in `html/tests/parser/trees.rs`: ten where Chrome 159 differs from the files as well, and eight where the select
+element fills a selectedcontent element, which is no parser's work. Of the newer files in WPT's parsing folder that need no script
+ten runs differ, for two of the same reasons. Each case of html5lib is also parsed with a rest after every state, a unit at a time,
+out of a text of script, and through forks in the middle of tokens whose other side reads something else. Of 60,000 random documents
+and fragments Chrome 159 builds the same trees. Where Chrome and the standard differ, the parser follows Chrome, and each place says
+so. Against Lexbor, processor time with the decoding of the bytes in it, the ratio of the least of three runs, load 7 to 10:
+
+| page | Lexbor, ms | here, ms | | Lexbor holds, KB | here, KB |
+|---|---|---|---|---|---|
+| 377 KB, 17,287 nodes | 4.43 | 3.54 | 0.81 | 6,321 | 1,820 |
+| 295 KB, 6,451 nodes | 1.53 | 1.92 | 1.20 | 3,469 | 827 |
+| 128 KB, 2,590 nodes | 0.84 | 0.72 | 0.87 | 1,682 | 316 |
+| 139 KB, 2,738 nodes | 1.03 | 0.85 | 0.92 | 1,794 | 341 |
+| 129 KB, 3,177 nodes | 0.97 | 0.88 | 0.86 | 1,778 | 401 |
+
+The second page, one of MDN's with a link or a code element in most of its nodes, misses the mark.
+
 ## 7. Order after the slice
 
 1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and the fixtures. 3. The
@@ -178,3 +218,20 @@ What holds no path state needs no heap: its result is written once and found by 
 each part a crate of its own: the JavaScript lexer, parser and compiler; the regular expression compiler and its matcher; the
 automata of the string domain; number and text conversion; the CSS tokenizer and the parser of a sheet. A part that walks
 page-sized input still yields at the quantum.
+
+## 10. What leaves with the C engine
+
+`engine/` goes whole in the diff that ships the new renderer, and nothing is kept in it for later. Until then it only shrinks: what
+no workflow, landing check or build calls goes at once.
+
+| In `engine/` today | At the switch |
+|---|---|
+| `host/`, `qjs/`, `lexbor/`, the C libraries and their build (`build.mjs`, `obj_store.mjs`, `provision.sh`) | deleted; `cargo` builds the renderer and the host |
+| The gate suite (`stages.mjs`) and the gates of C code (layout of records, step machines, capture audits) | deleted; the compiler refuses what they looked for, or a crate's own test does |
+| What publishes and tests a revision (`publish`, `pubgate`, `githooks/`, `ghtest`, `getbuild`, `commentgate`, `mdgate`, `prosediff`, `residuals`, `citegen`) and `recgate --renderer` | moved to `tools/` before the switch, in a diff of their own |
+| The corpora's runners (`wpt`, `test262`, `test262_browser`), `chrome_roll`, the generators of tables the Rust reads (`pslgen`, `idnagen`) and `idlgen` | moved to `tools/`, and pointed at the new engine |
+| `package.json`, the packages those tools parse JavaScript and Web IDL with | moved to `tools/` with them, less what no tool there uses |
+| The fixture documents (`host/fixture/`) | their pages and expected rows moved to `testing/fixtures/`, judged from the new engine's output |
+
+A script in `testing/` stays if a landing, a workflow or another script runs it, and `testing/README.md` names it with its command.
+Any other is deleted.

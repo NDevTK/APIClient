@@ -35,9 +35,7 @@
  * Two separate traps sit on the path route and the second one bites:
  *   1. Re-deriving the saved name from a URL would be a SECOND COPY of a rule this tree deliberately keeps in
  *      one place. testing/corpus/serve-faithful.mjs stated it and recomputed it per request "rather than
- *      keeping a second index that could disagree with the tree", and engine/pagecensus.mjs refuses to copy
- *      it in as many words: "A path mapping here would be a second copy of that rule, and the copy anyone
- *      writes first is the one that drops the query." That refusal is a DECISION and this file is consistent
+ *      keeping a second index that could disagree with the tree". That is a DECISION and this file is consistent
  *      with it: nothing here knows what `__q` means. THE FILE THAT SENTENCE CITED IS DELETED and the trap is
  *      NOT — testing/corpus/fetch.mjs is the surviving producer, its `saneName` computes the written name
  *      from a URL, and `__q` occurs nowhere in it (`grep -c '__q' testing/corpus/fetch.mjs` answers 0 against

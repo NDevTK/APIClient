@@ -193,7 +193,7 @@ fn explore(source: &str, quantum: u32) -> Vec<Vec<String>> {
                 interpreter.printed = printed;
                 world.switch(root);
             }
-            Rest::Thrown(_) => panic!("the script threw"),
+            rest => panic!("the script ended in {rest:?}"),
         }
     }
 }
@@ -286,6 +286,38 @@ fn a_text_says_which_units_came_from_an_unknown() {
     assert_eq!(runs(whole, 72, 3), [(0, 3, 3, 3, false)]);
     assert_eq!(runs(whole, 0, 60), []);
     assert_eq!(runs(plain, 0, 70), []);
+}
+
+/// An unknown's empty text, or a cut that takes nothing, still says where units of another text would be.
+#[test]
+fn a_run_without_units_says_where_some_would_be() {
+    let store = Store::new();
+    let (mut world, _) = begin(
+        &store,
+        "var none = unknown('a', ''), some = unknown('b', 'xy'), before = '#' + none, behind = none + '#';
+        var both = '<' + none + '>' + some, end = some.slice(2), inside = '#' + some.slice(1, 1) + '!';
+        print(none, before, behind, both, end, inside);",
+    );
+    let mut interpreter = Interpreter::new(&store);
+    let end = finish(&mut interpreter, &mut world, 1);
+    assert!(matches!(end, Rest::Done(_)), "{end:?}");
+    let path = world.anchor::<Path>();
+    let runs = ["none", "before", "behind", "both", "end", "inside"].map(|name| {
+        let v = interpreter.global(&mut world.mem, path, store.name(name));
+        let v = renderer_js::unknown::example(&world.mem, v).expect("an example");
+        let len = text::len(&store, &world.mem, v);
+        let runs = text::runs(&store, &world.mem, v, 0, len).into_iter();
+        runs.map(|r| (r.at, r.len, r.from)).collect::<Vec<_>>()
+    });
+    let expected: [&[_]; 6] = [
+        &[(0, 0, 0)],
+        &[(1, 0, 0)],
+        &[(0, 0, 0)],
+        &[(1, 0, 0), (2, 2, 0)],
+        &[(0, 0, 2)],
+        &[(1, 0, 1)],
+    ];
+    assert_eq!(runs, expected);
 }
 
 #[test]
