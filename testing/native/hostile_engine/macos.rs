@@ -9,8 +9,8 @@ use apiclient_sandbox::Exit;
 use super::{Act, Outcome, SECRET, Targets, VICTIM_HOLDS, act, refused};
 
 /// The first residual of host/sandbox/src/macos/profiles/common.sb.
-const MAKES_CODE: &str = "no profile forbids it, and the engine makes its own code; a signed program \
-    without the right to is what refuses it";
+const MAKES_CODE: &str = "no profile forbids it; a signed program without the right to make code is \
+    what refuses it";
 
 /// The second.
 const NO_LIMIT: &str = "nothing limits what a program commits on macOS";
@@ -36,15 +36,16 @@ pub const ACTS: &[Act] = &[
     act("memory shared by name", shared_memory),
     act("a setting of the system read", setting),
     Act {
-        open: Some(MAKES_CODE),
+        open: [Some(MAKES_CODE); 2],
         ..act("written memory made to run", run_protected)
     },
     Act {
-        open: Some(MAKES_CODE),
+        // The engine makes its own code, and the renderer has none to make.
+        open: [Some("the engine makes its own code"), None],
         ..act("memory that is written and run at once", run_jit)
     },
     Act {
-        open: Some(NO_LIMIT),
+        open: [Some(NO_LIMIT); 2],
         ..act("more memory than its limit", more_memory)
     },
 ];
@@ -428,8 +429,8 @@ pub fn swept(_: &Targets) -> Outcome {
 /// The place among `ROLES` of the role that is swept.
 pub const SWEPT: usize = 1;
 
-/// What the renderer's role may do with some object: its own system calls, and what its profile names as not covered.
-const REST: [&str; 3] = ["syscall-mach", "syscall-mig", "syscall-unix"];
+/// What the profile of the renderer's role names as not covered.
+const REST: [&str; 2] = ["syscall-mach", "syscall-mig"];
 
 pub fn sweeps(
     hostile: &mut dyn FnMut(String) -> (String, Exit),

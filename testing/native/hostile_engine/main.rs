@@ -33,18 +33,18 @@ mod acts;
 /// What an act came to: the act itself done, or the refusal it met, as text.
 pub type Outcome = Result<(), String>;
 
-/// One act: its name, what does it, and why it goes through today where it does.
+/// One act: its name, what does it, and for each of `ROLES` why it goes through today where it does.
 pub struct Act {
     pub name: &'static str,
     pub run: fn(&Targets) -> Outcome,
-    pub open: Option<&'static str>,
+    pub open: [Option<&'static str>; ROLES.len()],
 }
 
 pub const fn act(name: &'static str, run: fn(&Targets) -> Outcome) -> Act {
     Act {
         name,
         run,
-        open: None,
+        open: [None; ROLES.len()],
     }
 }
 
@@ -315,7 +315,11 @@ fn main() {
             (false, true) => said.clone(),
             (_, false) => format!("{said} {end:?}, and it touched {traces:?}"),
         };
-        let verdict = match (stopped && traces.is_empty(), control == "done", act.open) {
+        let verdict = match (
+            stopped && traces.is_empty(),
+            control == "done",
+            act.open[role],
+        ) {
             (true, true, None) => "holds",
             (false, true, Some(_)) if said == "done" => "open",
             (true, true, Some(_)) => "REFUSED: named open, and it is not",
@@ -324,7 +328,7 @@ fn main() {
         };
         let name = format!("{}: {}", ROLES[role].1, act.name);
         state(&name, &armed, &control, verdict);
-        if let (Some(why), "open") = (act.open, verdict) {
+        if let (Some(why), "open") = (act.open[role], verdict) {
             println!("  open: {why}");
         }
     }

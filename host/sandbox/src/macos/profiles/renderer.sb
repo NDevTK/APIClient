@@ -21,6 +21,10 @@
 (when (defined? 'socket-option-get) (deny socket-option-get))
 (when (defined? 'socket-option-set) (deny socket-option-set))
 (when (defined? 'system-fcntl) (deny system-fcntl))
+; The sandbox answers what it holds a process to (seatbelt.rs) by a policy's own system call.
+(when (defined? 'system-mac-syscall)
+  (deny system-mac-syscall)
+  (allow system-mac-syscall (mac-policy-name "Sandbox")))
 (when (defined? 'system-memorystatus-control) (deny system-memorystatus-control))
 (when (defined? 'system-necp-client-action) (deny system-necp-client-action))
 (when (defined? 'system-privilege) (deny system-privilege))
