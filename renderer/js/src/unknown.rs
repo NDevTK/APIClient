@@ -237,6 +237,8 @@ pub enum Made {
     Joined(Value, Value),
     /// A cut, and whether `measure::cut` found both places counted the same way in every text.
     Cut(Value, bool),
+    /// What the text spells, of which the path knows that it spells one.
+    Decoded(Value),
 }
 
 /// Finds whether the unknown `v`, whose example was just made so, holds for every text. Nothing else says that it does: what
@@ -254,6 +256,8 @@ pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made) {
         Made::Joined(a, b) => holds(a) && holds(b),
         // The same places of a text that is itself so, if the cut says them: the units between them depend on nothing else.
         Made::Cut(of, every) => holds(of) && every && text::says_places(store, mem, example),
+        // Every text that spells one has one, and it depends on nothing else.
+        Made::Decoded(of) => holds(of),
     };
     mem.edit(r).for_every = u16::from(every);
 }

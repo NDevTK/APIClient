@@ -63,6 +63,12 @@
       "why": "the page writes only a text without <" },
     { "id": "hash-write", "verdict": "none",
       "steps": [{ "open": "http://page.test/hash-write.html#<script>W</script>" }],
-      "why": "the browser spells < of a fragment as %3C, and the page does not decode it" }
+      "why": "the browser spells < of a fragment as %3C, and the page does not decode it" },
+    { "id": "hash-decoded", "verdict": "finding", "sink": "document.write",
+      "steps": [{ "open": "http://page.test/hash-decoded.html#<script>W</script>" }],
+      "why": "the same page decodes it" },
+    { "id": "query-decoded", "verdict": "finding", "sink": "document.write",
+      "steps": [{ "open": "http://page.test/query-decoded.html?a=1&q=<script>W</script>" }],
+      "why": "a parameter is taken by its name and decoded; the server answers the same document for another query here" }
   ]
 }

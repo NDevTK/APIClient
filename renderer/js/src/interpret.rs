@@ -47,6 +47,9 @@ pub enum Rest {
         call: Name,
         value: Value,
         threw: bool,
+        /// Where the call stands.
+        code: u32,
+        at: u32,
     },
 }
 
@@ -144,6 +147,17 @@ const NATIVES: &[(Home, Name, Native)] = &[
         let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
         Answer::Run(Machine::ReadSource, [arguments[1], example, Value::HOLE])
     }),
+    // ECMAScript §19.2.6.2 decodeURIComponent ( encodedURIComponent ).
+    (
+        Home::Global,
+        Name::DECODE_URI_COMPONENT,
+        |_, _, arguments| {
+            Answer::Run(
+                Machine::Decode,
+                [first(arguments), Value::HOLE, Value::HOLE],
+            )
+        },
+    ),
     // HTML §8.4.3 document.write(), and what the program of an attack calls to say that it runs.
     (Home::Global, Name::WRITE, |_, _, arguments| {
         Answer::Run(
@@ -596,9 +610,13 @@ impl<'s> Interpreter<'s> {
                 Leave::Rest(rest) => return rest,
                 Leave::Frames => {}
                 Leave::Call(machine, operands) => {
+                    let (code, at) = place(mem, stack.frame());
                     stack.push(mem, Machine::CELLS, Value::HOLE, 0, 0, 1);
                     let frame = &mut stack.frame()[1..Machine::CELLS];
                     frame.copy_from_slice(&machine::frame(machine, &operands)[1..Machine::CELLS]);
+                    let frame = stack.frame();
+                    frame[machine::cell::CODE as usize] = Value::int(code as i32);
+                    frame[machine::cell::AT as usize] = Value::int(at as i32);
                 }
                 Leave::Throw(value) => {
                     if !self.unwind(mem, stack, value) {
@@ -670,18 +688,26 @@ impl<'s> Interpreter<'s> {
                     Decided::No | Decided::Yes => work.charge(1),
                     Decided::Not => {
                         let likely = question.likely(self.store, mem);
-                        // A machine's frame lies on the frame of the instruction that ran it, which says where the path is.
+                        let (code, at) = place(mem, stack.frame());
                         return Leave::Rest(Rest::Fork {
-                            code: u32::MAX,
-                            at: 0,
+                            code,
+                            at,
                             question,
                             likely,
                         });
                     }
                 },
+                Next::Throw(value) => return Leave::Throw(value),
                 Next::Host { call, value } => {
                     let threw = stack.frame()[machine::cell::RESULT as usize] == Value::HOLE;
-                    return Leave::Rest(Rest::Host { call, value, threw });
+                    let (code, at) = place(mem, stack.frame());
+                    return Leave::Rest(Rest::Host {
+                        call,
+                        value,
+                        threw,
+                        code,
+                        at,
+                    });
                 }
                 Next::Source { source, example } => {
                     return Leave::Rest(Rest::Source { source, example });
@@ -1547,7 +1573,7 @@ impl<'s> Interpreter<'s> {
             };
             match machine.step(&mut step) {
                 Next::More => {}
-                Next::Source { .. } | Next::Ask(_) | Next::Host { .. } => {
+                Next::Source { .. } | Next::Ask(_) | Next::Host { .. } | Next::Throw(_) => {
                     unreachable!("an example's function reads nothing from outside")
                 }
                 Next::Call(machine, operands) => {
@@ -1712,6 +1738,19 @@ fn plain(v: Value) -> bool {
         "the two tags are asked for as one range"
     );
     v.tag().wrapping_sub(tag::UNKNOWN) > 1
+}
+
+/// The number of the code that a frame runs and how far it is, or those of the call that ran the machine whose frame it is.
+fn place(mem: &Mem, frame: &[Value; FRAME]) -> (u32, u32) {
+    let number = |cell: Reg| {
+        frame[cell as usize]
+            .as_int()
+            .expect("a machine's frame says it") as u32
+    };
+    if frame[machine::cell::MACHINE as usize].as_int().is_some() {
+        return (number(machine::cell::CODE), number(machine::cell::AT));
+    }
+    (running(mem, frame), resting(frame) as u32 - 1)
 }
 
 /// Where a function's frame goes on.

@@ -2,7 +2,7 @@
 
 use crate::fact::{Fact, Step};
 use crate::way::Source;
-use renderer_base::Text;
+use renderer_base::{Text, decode};
 use renderer_js::origin::{ALL, Bound, Cutting, Places};
 use renderer_js::store::Name;
 use renderer_js::unknown::Holds;
@@ -185,6 +185,8 @@ struct Sought {
     /// Residual: it is copied whole at each search. The diff that gives the solver's own work a machine does so at the quantum;
     /// until then a question about a text of megabytes holds the driver up for as long.
     units: Vec<u16>,
+    /// Whether they spell the text, so that places in the one are none in the other.
+    is_decoded: bool,
     at: u32,
     run: Part,
 }
@@ -218,6 +220,7 @@ impl Sought {
                             Holds::AtHand
                         },
                         units: held.units().collect(),
+                        is_decoded: false,
                         at: 0,
                         run: Part {
                             from: 0,
@@ -242,6 +245,10 @@ impl Sought {
                         Made::Sought(sought)
                     }
                     (Made::Sought(_), Made::Sought(_)) => return None,
+                },
+                Step::Decode { plus } => match made.pop()? {
+                    Made::Known(units) => Made::Known(decode::decoded(units, *plus)?),
+                    Made::Sought(sought) => Made::Sought(sought.decoded(*plus)?),
                 },
                 Step::Cut(cutting) => match made.pop()? {
                     Made::Known(units) => {
@@ -275,6 +282,15 @@ impl Sought {
         self.stage_around(Text::from_units(before), Text::from_units(after));
     }
 
+    /// `None` where a search cannot count the stages.
+    fn decoded(mut self, plus: bool) -> Option<Sought> {
+        self.stages.push(Stage::Decode { plus });
+        // Where the text at hand spells none, nothing of it says where units would be.
+        self.units = decode::decoded(self.units, plus).unwrap_or_default();
+        self.is_decoded = true;
+        is_counted(&self.stages).then_some(self)
+    }
+
     fn cut(&mut self, cutting: Cutting) {
         let (start, count) = cutting.of(&self.units);
         self.stages.push(stage(cutting));
@@ -284,6 +300,12 @@ impl Sought {
             self.stages.pop();
             self.stages.push(stage(Cutting::Places(at_hand)));
             self.holds = Holds::AtHand;
+        }
+        if self.is_decoded {
+            // Which units spell those inside only the decoding knows, so all of them are sought.
+            let from = start as usize;
+            self.units = self.units[from..from + count as usize].to_vec();
+            return;
         }
         // The units of the source that are inside, or the place between two where they would be.
         let (begin, end) = (self.at, self.at + self.run.to - self.run.from);

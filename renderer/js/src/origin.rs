@@ -203,6 +203,8 @@ pub enum Step {
     Join,
     /// The units between these places.
     Cut(Cutting),
+    /// The text that it spells with escapes, where a `+` is a space if so.
+    Decode { plus: bool },
 }
 
 /// The steps that make a text.
@@ -231,6 +233,9 @@ pub fn steps(store: &Store, mem: &Mem, v: Value) -> Vec<Step> {
             text::Made::Other => steps.push(Step::Made(text::len(store, mem, v))),
             text::Made::Join(left, right) => {
                 next.extend([Next::Step(Step::Join), Next::Text(right), Next::Text(left)]);
+            }
+            text::Made::Decoded(from, plus) => {
+                next.extend([Next::Step(Step::Decode { plus }), Next::Text(from)]);
             }
             text::Made::Cut(of, cutting) => {
                 next.extend([Next::Step(Step::Cut(cutting)), Next::Text(of)]);

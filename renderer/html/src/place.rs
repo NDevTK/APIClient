@@ -5,7 +5,7 @@ use renderer_content::store::Name;
 use renderer_heap::{Mem, Ref};
 
 /// Where the next unit goes.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Place {
     /// Between the tags of an ordinary element.
     Markup,

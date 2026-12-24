@@ -5,8 +5,16 @@
 pub enum Class {
     /// It holds what the attacker's page chose, with nothing but the browser's own spelling between.
     Attacker,
+    /// The same, by an address that the server was not asked for: it may answer another document there.
+    Address,
     /// Anything else, of which no attack may rest on a text that the visit did not have.
     Other,
+}
+
+impl Class {
+    pub fn is_attackers(self) -> bool {
+        self != Class::Other
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -24,6 +32,8 @@ pub fn source(name: &str) -> Source {
         // URL §1.3 "fragment percent-encode set", §4.4 "fragment state": what a person or a link writes there comes back with
         // these units and all beyond ASCII as `%XX`, and an empty fragment is no text at all. Asked of Chrome 159.
         "location.hash" => (Class::Attacker, Some("^(?:#[!#-;=?-_a-~]+)?$")),
+        // URL §1.3 "special-query percent-encode set": the same for a query, but for `'` and the backtick.
+        "location.search" => (Class::Address, Some("^(?:\\?[!$-&(-;=?-~]+)?$")),
         _ => (Class::Other, None),
     };
     Source { class, texts }

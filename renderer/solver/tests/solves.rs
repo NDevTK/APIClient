@@ -367,11 +367,26 @@ impl Chance {
     }
 }
 
-/// Every text of up to `most` of the letters a, b and c.
+/// Every text of up to `most` of the letters.
+fn texts_of(letters: &[&str], most: u32) -> Vec<String> {
+    let mut all = vec![String::new()];
+    let mut from = 0;
+    for _ in 0..most {
+        let to = all.len();
+        let longer = |i: usize| letters.iter().map(move |letter| (i, *letter));
+        let more: Vec<_> = (from..to).flat_map(longer).collect();
+        all.extend(
+            more.into_iter()
+                .map(|(i, letter)| all[i].clone() + letter)
+                .collect::<Vec<_>>(),
+        );
+        from = to;
+    }
+    all
+}
+
 fn texts(most: u32) -> Vec<String> {
-    let letters = |(len, n)| (0..len).map(move |i| char::from(b'a' + (n / 3u32.pow(i) % 3) as u8));
-    let numbers = (0..=most).flat_map(|len| (0..3u32.pow(len)).map(move |n| (len, n)));
-    numbers.map(|of| letters(of).collect()).collect()
+    texts_of(&["a", "b", "c"], most)
 }
 
 /// Runs the script as a page on each of these texts, and checks that some path of the solver prints what the page does, and
@@ -474,6 +489,33 @@ fn no_path_through_a_split_is_missing() {
         given += only_given(&source, &texts).0;
     }
     println!("{given} of {} pages", 20 * texts.len());
+    assert!(given == 0, "{given}");
+}
+
+/// Texts that are decoded, or that spell none, at which the script throws.
+#[test]
+fn no_path_through_a_decoding_is_missing() {
+    let mut chance = Chance(0x2545_F491_4F6C_DD1D);
+    let texts = texts_of(&["a", "b", "%61", "%C3%A9", "%"], 3).into_iter();
+    let texts: Vec<_> = texts.map(|text| vec![("h".to_string(), text)]).collect();
+    let mut given = 0;
+    for _ in 0..40 {
+        let example = chance.pick(&["", "a", "%62", "b%61", "%"]);
+        let source = chance.script(
+            &format!("h = unknown('h', '{example}')"),
+            &[
+                "h",
+                "decodeURIComponent(h)",
+                "decodeURIComponent(h.slice(1))",
+                "('a' + decodeURIComponent(h))",
+                "decodeURIComponent(h).slice(1)",
+                "decodeURIComponent(h).slice(0, 1)",
+            ],
+            &["h.length", "decodeURIComponent(h).length", "h.indexOf('%')"],
+        );
+        given += only_given(&source, &texts).0;
+    }
+    println!("{given} of {} pages with escapes", 40 * texts.len());
     assert!(given == 0, "{given}");
 }
 

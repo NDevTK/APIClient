@@ -1,0 +1,7 @@
+<!doctype html><script>
+var pairs = location.search.slice(1).split('&'), i = 0;
+while (i < pairs.length) {
+  var pair = pairs[i++].split('=');
+  if (pair[0] === 'q') document.write('<p>Results for ' + decodeURIComponent(pair[1]) + '</p>');
+}
+</script>

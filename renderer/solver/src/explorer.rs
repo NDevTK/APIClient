@@ -5,7 +5,7 @@
 //! each time, and no fact says that none leads there.
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
-use crate::attack::{Attack, Finding};
+use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Said, Step, said};
 use crate::plan::Plan;
 use crate::trail::Trail;
@@ -17,7 +17,7 @@ use renderer_js::interpret::Rest as Script;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{machine, pattern, text};
-use renderer_page::source::{Class, source as source_of};
+use renderer_page::source::source as source_of;
 use renderer_page::{Pages, Rest};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
@@ -52,8 +52,8 @@ pub(crate) struct Aim {
 }
 
 impl Aim {
-    /// To run a program; the mark is set once one of the attacks that share it did.
-    pub fn attack(attack: Attack, mark: Mark) -> Aim {
+    /// To run a program.
+    pub fn attack(attack: Attack) -> Aim {
         Aim {
             question: u32::MAX,
             before: Trail::default(),
@@ -61,7 +61,7 @@ impl Aim {
             free: true,
             tried: Vec::new(),
             arm: None,
-            mark,
+            mark: Mark::default(),
             attack: Some(attack),
         }
     }
@@ -91,6 +91,8 @@ struct Seek {
 enum Item {
     World(Box<Waiting>),
     Seek(Box<Seek>),
+    /// Its next text is to be sought.
+    Attack(Box<Attack>),
 }
 
 /// How a path ended.
@@ -141,7 +143,8 @@ pub struct Explorer<'s> {
     pub counts: Counts,
     pub findings: Vec<Finding>,
     /// How many attacks were made, whose programs call `fired` with their numbers.
-    pub(crate) attacks: i32,
+    pub attacks: i32,
+    pub(crate) sites: Sites,
 }
 
 impl<'s> Explorer<'s> {
@@ -175,6 +178,7 @@ impl<'s> Explorer<'s> {
             counts: Counts::default(),
             findings: Vec::new(),
             attacks: 0,
+            sites: Sites::default(),
         }
     }
 
@@ -184,10 +188,12 @@ impl<'s> Explorer<'s> {
         let again = || Some(Item::Seek(self.again.pop_front()?));
         match self.queue.pop_front().or_else(again) {
             None => {}
-            Some(Item::World(waiting)) if waiting.way.is_replaced() => {}
-            Some(Item::Seek(seek)) if seek.of.is_replaced() => {}
+            Some(Item::World(waiting))
+                if waiting.way.is_replaced() || self.is_done(waiting.aim.as_ref()) => {}
+            Some(Item::Seek(seek)) if seek.of.is_replaced() || self.is_done(Some(&seek.aim)) => {}
             Some(Item::World(waiting)) => self.run(waiting, &mut work),
             Some(Item::Seek(seek)) => self.search(seek, &mut work),
+            Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
         match self.again.front() {
             _ if !self.queue.is_empty() => Waits::New,
@@ -196,12 +202,17 @@ impl<'s> Explorer<'s> {
         }
     }
 
+    fn is_done(&self, aim: Option<&Aim>) -> bool {
+        let attack = aim.and_then(|aim| aim.attack.as_ref());
+        attack.is_some_and(|attack| self.is_moot(attack))
+    }
+
     /// Puts a search where it waits.
     fn wait(&mut self, mut seek: Box<Seek>) {
         if seek.aim.tried.len() < 2 {
             self.queue.push_back(Item::Seek(seek));
         } else {
-            self.give(&mut seek.aim);
+            self.give_arm(&mut seek.aim);
             self.again.push_back(seek);
         }
     }
@@ -210,7 +221,7 @@ impl<'s> Explorer<'s> {
         match seek.search.step(work) {
             // The arm does not wait for its text: it goes on without an example, and once more if one is found.
             Answer::More => {
-                self.give(&mut seek.aim);
+                self.give_arm(&mut seek.aim);
                 return self.wait(seek);
             }
             Answer::Text(text) => {
@@ -225,7 +236,7 @@ impl<'s> Explorer<'s> {
             }
             Answer::None if seek.plan.proves => {
                 if seek.aim.attack.is_some() {
-                    return;
+                    return self.give(&mut seek.aim);
                 }
                 if cfg!(debug_assertions) {
                     self.refute(&seek);
@@ -247,8 +258,16 @@ impl<'s> Explorer<'s> {
         }
     }
 
-    /// Lets the arm run with its answer given.
+    /// Gives up what the aim is: the arm runs with its answer given, and of an attack the next text is tried.
     fn give(&mut self, aim: &mut Aim) {
+        match aim.attack.take() {
+            Some(attack) => self.queue.push_back(Item::Attack(attack.next().into())),
+            None => self.give_arm(aim),
+        }
+    }
+
+    /// Lets the arm run with its answer given, while its text is still sought or for good.
+    fn give_arm(&mut self, aim: &mut Aim) {
         if let Some(arm) = aim.arm.take() {
             self.counts.given += 1;
             self.queue.push_back(Item::World(arm));
@@ -294,6 +313,7 @@ impl<'s> Explorer<'s> {
         way.sources.push(Source {
             held,
             facts: self.texts(source),
+            asked: 0,
             read,
             ..known.clone()
         });
@@ -418,7 +438,7 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Source { source, example }) => {
                     self.read(&mut here, source, example);
                 }
-                Rest::Write { text, .. } => self.write(&here, text),
+                Rest::Write { text, site, .. } => self.write(&here, text, site),
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
                         drop(self.leave());
@@ -442,7 +462,10 @@ impl<'s> Explorer<'s> {
             given: here.way.given(),
             thrown,
         });
-        if let Some(mut aim) = here.aim.filter(|aim| aim.attack.is_none()) {
+        if let Some(mut aim) = here.aim {
+            if aim.attack.is_some() {
+                return self.give(&mut aim);
+            }
             // It ended before the question it was led to.
             self.counts.strayed += 1;
             self.give(&mut aim);
@@ -483,6 +506,7 @@ impl<'s> Explorer<'s> {
             visit,
             class,
             facts: self.texts(source),
+            asked: 0,
             read,
         });
     }
@@ -608,7 +632,7 @@ impl<'s> Explorer<'s> {
         let plans = last.map(|last| Plan::all(last, &way.sources));
         let mut otherwise = plans.unwrap_or_default();
         if aim.attack.is_some() {
-            let is_set = |of: &Source| of.class == Class::Attacker;
+            let is_set = |of: &Source| of.class.is_attackers();
             otherwise.retain(|plan| from.source(plan.source).is_some_and(is_set));
         }
         otherwise.reverse();
@@ -648,10 +672,5 @@ impl Here {
     /// The attack whose text leads the path.
     pub fn attack(&self) -> Option<&Attack> {
         self.aim.as_ref()?.attack.as_ref()
-    }
-
-    /// Says that what the path was led to was reached.
-    pub fn set_mark(&self) {
-        self.aim.iter().for_each(|aim| aim.mark.set(true));
     }
 }

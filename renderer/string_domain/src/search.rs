@@ -48,6 +48,8 @@ struct Runner {
     stages: Vec<Stage>,
     /// Whether a text was left out that the test does not hold.
     left_out: bool,
+    /// Whether the unit at hand is a `%` by itself. A decoding does not take it: escapes come whole.
+    is_alone: bool,
 }
 
 enum Kind {
@@ -76,6 +78,7 @@ impl Runner {
             yes,
             stages,
             left_out: false,
+            is_alone: false,
         }
     }
 
@@ -161,6 +164,7 @@ impl Runner {
                         return Passed::Out;
                     }
                 }
+                Stage::Decode { .. } if self.is_alone => return Passed::Error,
                 Stage::Decode { plus } => {
                     let Some((next, character)) = decode::step(*at, unit, *plus) else {
                         return Passed::Error;
@@ -657,7 +661,12 @@ impl Search {
             rest = others;
             let on = match text {
                 Some(text) => runner.read(own, 0, text, behind),
-                None => runner.step(own, 0, character, left),
+                None => {
+                    runner.is_alone = character == u32::from(b'%');
+                    let on = runner.step(own, 0, character, left);
+                    runner.is_alone = false;
+                    on
+                }
             };
             if !on {
                 return;

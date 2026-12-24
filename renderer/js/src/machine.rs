@@ -24,6 +24,9 @@ pub mod cell {
     /// Which machine it is, where a function's frame names the function.
     pub const MACHINE: Reg = 3;
     pub const FIRST: Reg = 4;
+    /// The code and the place in it of the page's call that ran it, or that ran the machine that called it.
+    pub const CODE: Reg = 9;
+    pub const AT: Reg = 10;
 }
 
 /// What a step came to.
@@ -33,6 +36,8 @@ pub enum Next {
     Return(Value),
     /// Runs a machine on these operands, whose result this one finds in `RESULT`.
     Call(Machine, [Value; 3]),
+    /// Throws.
+    Throw(Value),
     /// Asks what the path has not settled. The step runs again once it has, and finds it settled.
     Ask(Question),
     /// Rests, so that the host does what the native function of this name does with the value. `answer` says what it returns.
@@ -88,6 +93,8 @@ pub enum Machine {
     Split,
     /// The host's function that the first cell names, on the value in the second. The third is what the host answered.
     Host,
+    /// `reads::decode` of the text in the first cell.
+    Decode,
 }
 
 /// The form in which a unit is asked for.
@@ -101,7 +108,7 @@ pub enum Unit {
 }
 
 type Run = fn(&mut Step<'_, '_>) -> Next;
-const MACHINES: [(Machine, Run); 7] = [
+const MACHINES: [(Machine, Run); 8] = [
     (Machine::LayFlat, lay_flat),
     (Machine::CompareTexts, compare_texts),
     (Machine::UnitAt, unit_at),
@@ -109,11 +116,12 @@ const MACHINES: [(Machine, Run); 7] = [
     (Machine::Slice, reads::slice),
     (Machine::Split, reads::split),
     (Machine::Host, host),
+    (Machine::Decode, reads::decode),
 ];
 
 impl Machine {
-    /// Cells of the frame: the common ones, three operands and two of its own.
-    pub const CELLS: usize = 9;
+    /// Cells of the frame: the common ones, three operands, two of its own, and the place of the call.
+    pub const CELLS: usize = 11;
 
     pub fn of(number: i32) -> Machine {
         MACHINES[number as usize].0
