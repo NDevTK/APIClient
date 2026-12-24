@@ -2,9 +2,9 @@
 //! and §4.2.6 The style element. A link's request is a record; which sheets hold is found in the tree at each change, and with it all
 //! that follows is derived, and goes on from what stood before the change (docs/renderer-design.md §13).
 //!
-//! Residual. Not covered: what `@import` names, sheets in shadow trees, `adoptedStyleSheets`, alternative sheets by their title, and a
-//! request that goes out before the parser comes to its link. The next diffs build: a request for each import, which its sheet waits
-//! for; a cascade with the depth of its tree; the objects of the CSSOM; and HTML §13.2.8 Speculative HTML parsing. Absence shows as: a
+//! Residual. Not covered: what `@import` names, sheets in shadow trees, alternative sheets by their title, and a request that goes out
+//! before the parser comes to its link. The next diffs build: a request for each import, which its sheet waits for; a cascade with the
+//! depth of its tree; the sets of sheets by their titles; and HTML §13.2.8 Speculative HTML parsing. Absence shows as: a
 //! page that imports its fonts' sheet measures text without them, a component is unstyled, and sheets arrive in another order.
 
 use crate::boxes::{Layouts, Making};
@@ -14,7 +14,7 @@ use crate::select::Answers;
 use crate::state::States;
 use crate::style::tokenized;
 use crate::tree::is_connected;
-use crate::{address, ambient, body, media, platform, script, tasks, window};
+use crate::{address, ambient, body, media, platform, script, stylesheet, tasks, window};
 use renderer_base::hash::Seeded;
 use renderer_base::{Text, Work};
 use renderer_css::cascade::Origin;
@@ -31,7 +31,7 @@ use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, attributes, flag};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::interpret::Interpreter;
-use renderer_js::object::{Row, tag};
+use renderer_js::object::{Object, Row, tag};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use std::collections::HashMap;
@@ -59,7 +59,7 @@ pub struct Read {
 }
 
 /// Texts and rows kept. A page that makes more has them read again.
-const SHEETS: usize = 256;
+const SHEETS: usize = 1 << 14;
 const SETS: usize = 8;
 
 /// The styles of a world's document, as of one change of it.
@@ -75,6 +75,8 @@ pub struct Styled {
     is_quirky: bool,
     /// The elements that have or may have a sheet.
     owners: Arc<[Ref<Node>]>,
+    /// The sheets that the document has adopted, whose array a script writes without a change of the document.
+    adopted: Vec<Ref<Object>>,
 }
 
 /// What no panic of another thread left half done: a step that panicked ends its instance.
@@ -82,7 +84,7 @@ fn held<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn is_link(mem: &Mem, r: Ref<Node>) -> bool {
+pub fn is_link(mem: &Mem, r: Ref<Node>) -> bool {
     mem.get(r).name() == QName::html(Name::LINK)
 }
 
@@ -240,7 +242,7 @@ fn is_text_css(
 }
 
 /// Whether the element may have a sheet.
-fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
+pub fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
     let node = mem.get(r);
     let names = [
         QName::html(Name::STYLE),
@@ -250,68 +252,108 @@ fn is_owner(mem: &Mem, r: Ref<Node>) -> bool {
     node.is_a(Kind::Element) && names.contains(&node.name())
 }
 
-/// The sheets of the document in the order of the tree, and all elements that may have one.
+/// The elements of a document or a shadow root that have or may have a sheet, in the order of the tree.
+pub fn owners(mem: &Mem, scope: Ref<Node>) -> Vec<Ref<Node>> {
+    let next = |at: &Ref<Node>| node::after(mem, scope, *at).map(|(next, _)| next);
+    let all = std::iter::successors(Some(scope), next);
+    all.filter(|r| is_owner(mem, *r)).collect()
+}
+
+/// The text of the sheet that the element has, and what its addresses are relative to, a hole for the document's own base. None where it
+/// has none, or none yet.
+pub fn own(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) -> Option<[Value; 2]> {
+    let store: &Store = interpreter.store;
+    if !is_link(mem, r) {
+        let is_one = is_css(word(store, mem, r, "type"));
+        let text = is_one.then(|| script::child_text(store, mem, r).ok());
+        return Some([text.flatten()?, Value::HOLE]);
+    }
+    let key = thread(interpreter).request;
+    let kept = interpreter.own_name(mem, r, key)?;
+    let answer = mem.get(request(kept.value)).answer;
+    let sheet = answer.as_handle::<{ tag::STATE }, Row>()?;
+    let cells = mem.get(sheet).cells;
+    Some([0, 1].map(|i| cells.get(mem, i).expect("a text and an address")))
+}
+
+/// What a text says as a sheet, read once by a thread.
+pub fn parsed(interpreter: &mut Interpreter<'_>, text: &Text, quirks: bool) -> Arc<Sheet> {
+    let store: &Store = interpreter.store;
+    let read = &mut thread(interpreter).sheets.sheets;
+    if read.len() >= SHEETS {
+        read.clear();
+    }
+    read.entry((text.clone(), quirks))
+        .or_insert_with_key(|(text, quirks)| Arc::new(whole(store, text, *quirks)))
+        .clone()
+}
+
+/// cssom-1 §6.2 "final CSS style sheets" of a document or a shadow root, but for those that are disabled and those whose media do not
+/// hold, behind the browser's own, and all elements that may have one.
+///
+/// Residual: the media of a sheet that a script made are not asked.
 fn sheets(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
-    document: Ref<Node>,
+    scope: Ref<Node>,
     base: Option<&Arc<Url>>,
 ) -> (Vec<Used>, Vec<Ref<Node>>) {
     let store: &Store = interpreter.store;
+    let document = match mem.get(scope).is_a(Kind::Document) {
+        true => scope,
+        false => mem.get(scope).owner(),
+    };
     let quirks = mem.get(document).has(flag::QUIRKS);
-    let key = thread(interpreter).request;
     let mut used = vec![Used {
         origin: Origin::Browser,
         sheet: renderer_css::browser_sheet::read(store),
         base: None,
     }];
-    let (mut at, mut owners) = (document, Vec::new());
-    while let Some((next, _)) = node::after(mem, document, at) {
-        at = next;
-        if !is_owner(mem, at) {
+    let owners = owners(mem, scope);
+    // The texts of each, and what they are relative to.
+    let mut all: Vec<(Vec<Text>, Value, bool)> = Vec::new();
+    for r in &owners {
+        let Some([text, address]) = own(interpreter, mem, *r).filter(|_| applies(store, mem, *r))
+        else {
             continue;
-        }
-        owners.push(at);
-        let (text, base) = if !is_link(mem, at) {
-            if !is_css(word(store, mem, at, "type")) {
-                continue;
-            }
-            match script::child_text(store, mem, at) {
-                Ok(text) => (text, base.cloned()),
-                Err(_) => continue,
-            }
-        } else {
-            let kept = interpreter.own_name(mem, at, key);
-            let answer = kept.map(|kept| mem.get(request(kept.value)).answer);
-            let sheet = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
-            let Some(sheet) = sheet else { continue };
-            let cells = mem.get(sheet).cells;
-            let of = |i| cells.get(mem, i).expect("a text and an address");
-            let address = text::whole(store, mem, of(1)).to_string();
-            (of(0), Url::parse(&address, None).map(Arc::new))
         };
-        if !applies(store, mem, at) {
+        let object = stylesheet::kept(store, mem, *r, text);
+        if object.is_some_and(|object| stylesheet::is_disabled(mem, object)) {
             continue;
         }
-        let text = text::whole(store, mem, text);
-        let read = &mut thread(interpreter).sheets.sheets;
-        if read.len() >= SHEETS {
-            read.clear();
+        let pieces = object.and_then(|object| stylesheet::pieces(store, mem, object));
+        let texts = pieces.unwrap_or_else(|| vec![text::whole(store, mem, text)]);
+        all.push((texts, address, quirks));
+    }
+    for r in stylesheet::adopted(store, mem, scope) {
+        if stylesheet::is_disabled(mem, r) {
+            continue;
         }
-        let sheet = read
-            .entry((text, quirks))
-            .or_insert_with_key(|(text, quirks)| Arc::new(parsed(store, text, *quirks)))
-            .clone();
-        used.push(Used {
-            origin: Origin::Author,
-            sheet,
-            base,
-        });
+        let [text, address] = stylesheet::source(mem, r);
+        let pieces = stylesheet::pieces(store, mem, r);
+        let texts = pieces.unwrap_or_else(|| vec![text::whole(store, mem, text)]);
+        all.push((texts, address, false));
+    }
+    for (texts, address, quirks) in all {
+        let base = match address {
+            Value::HOLE => base.cloned(),
+            address => {
+                let address = text::whole(store, mem, address).to_string();
+                Url::parse(&address, None).map(Arc::new)
+            }
+        };
+        for text in texts {
+            used.push(Used {
+                origin: Origin::Author,
+                sheet: parsed(interpreter, &text, quirks),
+                base: base.clone(),
+            });
+        }
     }
     (used, owners)
 }
 
-fn parsed(store: &Store, text: &Text, quirks: bool) -> Sheet {
+fn whole(store: &Store, text: &Text, quirks: bool) -> Sheet {
     let (mut reader, work) = (Reader::new(quirks), &mut Work::new(u32::MAX));
     let sheet = match text {
         Text::Latin1(units) => reader.step(&units[..], store, work),
@@ -327,9 +369,11 @@ fn parsed(store: &Store, text: &Text, quirks: bool) -> Sheet {
 pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let document = window::document(interpreter, mem);
     let seen = Changes::count(mem, document);
+    let adopted = stylesheet::adopted(interpreter.store, mem, document);
     let old = mem.derived::<Styled>();
     let old = old.filter(|old| old.document == document);
-    if let Some(old) = old.as_ref().filter(|old| old.seen == seen) {
+    let is_now = |old: &&Arc<Styled>| old.seen == seen && old.adopted == adopted;
+    if let Some(old) = old.as_ref().filter(is_now) {
         return old.clone();
     }
     // It is let go of here, so what only this world has is taken over and not copied.
@@ -342,6 +386,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
     let stand = old.as_ref().filter(|(changed, old)| {
         old.base.as_deref() == base.as_ref()
             && old.is_quirky == is_quirky
+            && old.adopted == adopted
             && !old.has_other_owners(mem, changed)
     });
     let (rules, maker, base, owners) = match stand {
@@ -386,6 +431,7 @@ pub fn styled(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Arc<Styled> {
         base,
         is_quirky,
         owners,
+        adopted,
     });
     mem.keep_derived(new.clone());
     new

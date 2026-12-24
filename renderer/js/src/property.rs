@@ -197,6 +197,9 @@ pub enum Refusal {
 
 /// Keys past which an object that gets them by computed names keeps them in a map.
 const KEYS_BY_SHAPE: u32 = 512;
+/// The same of an object of the web: the global has a name for each interface, and then those of the page's scripts, which are read by
+/// their sites as any other's.
+const KEYS_OF_WEB: u32 = 4096;
 /// How far past its end an array's list is filled with holes for a new element.
 const GAP: u32 = 1024;
 
@@ -678,7 +681,11 @@ impl Interpreter<'_> {
         attributes: u8,
     ) {
         let shape = mem.get(r).shape();
-        if shape != DICTIONARY && self.store.shape(shape).keys < KEYS_BY_SHAPE {
+        let most = match mem.get(r).is(Class::Platform) {
+            true => KEYS_OF_WEB,
+            false => KEYS_BY_SHAPE,
+        };
+        if shape != DICTIONARY && self.store.shape(shape).keys < most {
             let grown = self.store.grown(shape, name, attributes);
             Object::set_shape(self.store, mem, r, grown);
             let cell = self.store.shape(grown).cells - 1;

@@ -342,6 +342,11 @@ fn a_page_loads_in_the_order_of_chrome() {
 }
 
 #[test]
+fn sheets_and_rules_are_changed_as_in_chrome() {
+    check("sheets");
+}
+
+#[test]
 fn style_sheets_hold_and_block_as_in_chrome() {
     check("styles");
 }

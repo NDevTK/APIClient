@@ -48,7 +48,7 @@ impl<U: Unit> Grammar<U> for Count {
         Poll::Ready(block.then_some(((), Contents::Mixed)))
     }
 
-    fn end(&mut self, (): ()) {}
+    fn end(&mut self, _: Text<'_, U>, (): (), _: Span) {}
 }
 
 fn main() {

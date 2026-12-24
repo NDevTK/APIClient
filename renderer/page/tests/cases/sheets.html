@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<script>/*print*/
+var t = function (name, f) { var r; try { r = f(); r = r instanceof Promise ? "promise" : typeof r === "object" && r && !Array.isArray(r) ? Object.prototype.toString.call(r) : JSON.stringify(r); } catch (e) { r = e.name + ": " + e.message; } print(name, r); };
+var texts = function (of) { return Array.from(of.cssRules, function (rule) { return rule.cssText; }).join(" | "); };
+</script>
+<style id="st">a{color:red} @media print{b{top:0}} @namespace x url(y);</style><style id="st2" media="print" title="T">i{}</style>
+<link id="ln" rel="stylesheet" href="one.css"><style type="text/none">u{}</style>
+<p id="p">x</p>
+<script>
+var s = st.sheet, c = new CSSStyleSheet();
+t("no rule", function () { return s.insertRule("foo"); });
+t("no text", function () { return s.insertRule(""); });
+t("far", function () { return s.insertRule("a{}", 9); });
+t("two", function () { return s.insertRule("a{} b{}"); });
+t("spaces", function () { return s.insertRule("  q{} "); });
+t("open", function () { return s.insertRule("z{color:red"); });
+t("first", function () { return s.cssRules[0].cssText; });
+t("import behind", function () { return s.insertRule('@import "x";', 1); });
+t("namespace behind", function () { return s.insertRule('@namespace y "z";', 1); });
+t("layer", function () { return s.insertRule("@layer a;", 0); });
+t("charset", function () { return s.insertRule('@charset "x";', 0); });
+t("unknown", function () { return s.insertRule("@foo{}", 0); });
+t("all", function () { return texts(s); });
+t("none there", function () { return s.deleteRule(99); });
+t("gone", function () { return s.deleteRule(0); });
+t("same", function () { return [s.cssRules === s.cssRules, s.cssRules[0] === s.cssRules[0], s.rules === s.cssRules]; });
+t("says", function () { return [s.type, s.href, s.ownerNode === st, s.parentStyleSheet, s.title, s.ownerRule, s.disabled, st2.sheet.title, ln.sheet.href === ln.href, ln.sheet.title]; });
+t("list", function () { var l = document.styleSheets; return [l.length, l[0] === s, l[9], l.item(9), l === document.styleSheets, Object.keys(l).length, Object.prototype.toString.call(l)]; });
+t("rules", function () { var l = s.cssRules; return [l.length, l.item(99), l[99], Object.keys(l).length, Object.prototype.toString.call(l), l[0] instanceof CSSStyleRule, l[0] instanceof CSSGroupingRule]; });
+t("addRule", function () { return [s.addRule("kk", "top:1px"), Array.from(s.cssRules).at(-1).cssText]; });
+t("addRule of nothing", function () { return s.addRule(); });
+t("removeRule", function () { return s.removeRule(); });
+var r = s.cssRules[0];
+t("a rule", function () { return [r.parentStyleSheet === s, r.parentRule, r.type]; });
+s.deleteRule(0);
+t("taken out", function () { return [r.parentStyleSheet, r.cssText, r.selectorText]; });
+t("no setter", function () { r.cssText = "x"; return r.cssText; });
+t("still written", function () { r.style.color = "blue"; r.selectorText = "zz"; return r.cssText; });
+var m = Array.from(s.cssRules).find(function (rule) { return rule instanceof CSSMediaRule; });
+t("group", function () { return [m.cssRules.length, m.cssRules[0].cssText, m.cssRules[0].parentRule === m, m.cssRules[0].parentStyleSheet === s, m.type]; });
+t("into a group", function () { return m.insertRule("u{}", 1); });
+t("no rule in a group", function () { return m.insertRule("foo", 0); });
+t("far in a group", function () { return m.insertRule("u{}", 7); });
+t("declarations in a group", function () { return m.insertRule("top:0", 0); });
+t("import in a group", function () { return m.insertRule('@import "x"', 0); });
+t("none in a group", function () { return m.deleteRule(9); });
+t("the group", function () { return m.cssText; });
+t("out of a group", function () { var first = m.cssRules[0]; m.deleteRule(0); return [m.cssText, first.parentRule, first.cssText, m.cssRules[0].cssText]; });
+s.insertRule(".k{color:red;.l{top:0}}", s.cssRules.length);
+var k = Array.from(s.cssRules).at(-1), l = k.cssRules[0];
+t("selector", function () { k.selectorText = ".m , .n"; return k.cssText; });
+t("no selector", function () { k.selectorText = ".."; return k.selectorText; });
+t("style", function () { k.style.color = "blue"; k.style.setProperty("top", "3px", "important"); return k.cssText; });
+t("style as a text", function () { k.style = "left:1px"; return [k.cssText, k.style.length, k.style[0], k.style.left]; });
+t("into a style rule", function () { return k.insertRule(".o{}", 0); });
+t("deeper", function () { l.style.top = "9px"; return [k.cssText, k.cssRules[1] === l, l.selectorText, l.parentRule === k, k.style.parentRule === k]; });
+t("no import", function () { return c.insertRule('@import "x";'); });
+t("made", function () { return [c.insertRule("a{}"), c.href, c.ownerNode, c.title, c.disabled, c.cssRules.length]; });
+t("replaceSync", function () { var old = c.cssRules[0]; c.replaceSync('b{} @import "x"; c{top:1px}'); return [texts(c), old.parentStyleSheet, old.cssText]; });
+t("replaceSync of another", function () { return s.replaceSync("a{}"); });
+t("replace of another", function () { var p = s.replace("a{}"); p.catch(function (e) { print("refused", e.name, e.message); }); return p; });
+t("a function", function () { return CSSStyleSheet(); });
+t("the interface above", function () { return new StyleSheet(); });
+t("adopted", function () { var a = document.adoptedStyleSheets; return [a.length, Array.isArray(a), a === document.adoptedStyleSheets]; });
+var top_of = function () { return getComputedStyle(p).top; };
+var d = new CSSStyleSheet(); d.replaceSync("p { top: 1px } p { top: 2px }");
+t("adopts", function () { var before = top_of(); document.adoptedStyleSheets = [d]; return [before, top_of(), document.adoptedStyleSheets[0] === d, document.styleSheets.length]; });
+t("changed", function () { d.deleteRule(1); var one = top_of(); d.insertRule("p { top: 5px }", 1); var two = top_of(); d.cssRules[1].style.top = "6px"; return [one, two, top_of()]; });
+t("disabled", function () { d.disabled = true; var one = top_of(); d.disabled = false; return [one, top_of()]; });
+t("adopts none made", function () { document.adoptedStyleSheets = [s]; });
+t("adopts no sheet", function () { document.adoptedStyleSheets = [1]; });
+t("adopts no list", function () { document.adoptedStyleSheets = 1; });
+t("pushed", function () { var e = new CSSStyleSheet(); e.replaceSync("p { top: 7px }"); document.adoptedStyleSheets.push(e); return [document.adoptedStyleSheets.length, top_of()]; });
+t("popped", function () { document.adoptedStyleSheets = []; return top_of(); });
+t("a style element", function () { var e = document.createElement("style"), a = e.sheet; document.head.append(e); var b = e.sheet; b.insertRule("p { top: 8px }"); var one = top_of(); e.append("p { top: 9px }"); var n = e.sheet; var two = top_of(); e.remove(); return [a, b.cssRules.length, one, n === b, two, e.sheet, top_of(), b.ownerNode, n.ownerNode]; });
+t("moved", function () { var e = document.createElement("style"); e.textContent = "a{}"; document.head.append(e); var a = e.sheet; document.body.append(e); return a === e.sheet; });
+t("a sheet that is disabled", function () { var e = document.createElement("style"); e.textContent = "p { top: 4px }"; document.head.append(e); var a = top_of(); e.sheet.disabled = true; var b = top_of(); return [a, b, document.styleSheets.length]; });
+t("many", function () { var e = document.createElement("style"); document.head.append(e); for (var i = 0; i < 50; i++) e.sheet.insertRule("p { top: " + i + "px }", e.sheet.cssRules.length); var a = top_of(); for (i = 0; i < 10; i++) e.sheet.deleteRule(e.sheet.cssRules.length - 1); return [a, top_of(), e.sheet.cssRules[7].cssText]; });
+Promise.resolve(c.replace("d{} e{}")).then(function (v) { print("replaced", v === c, c.cssRules.length); });
+</script>
