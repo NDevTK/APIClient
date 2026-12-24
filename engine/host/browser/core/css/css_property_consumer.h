@@ -40,7 +40,7 @@ typedef enum {
 /* The reach of the longhand `name`. A name with no row reaches layout: a custom property, whose readers are any. */
 CssPropertyReach css_property_reach(const char *name);
 /* The same of a value of `el`: a field with any `box-shadow` has no theme, which its size reads (core/layout/layout_theme.h), and
-   an element in an SVG one may be drawn in other places than its own. */
+   an SVG element may be drawn in other places than its own. */
 CssPropertyReach css_property_effect_reach(const char *name, const lxb_dom_element_t *el);
 
 /* The consumer of the supported longhand `name`; 0 for a name with no row. */

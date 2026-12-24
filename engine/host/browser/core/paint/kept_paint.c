@@ -38,6 +38,14 @@ void kept_paint_written(KeptPaint *k, lxb_dom_element_t *el, uint64_t writes)
     if (!k->all) (void)element_table_put(&k->written, el);
 }
 
+/* An SVG element in another is in no order but its `svg`'s, whose box paints it. */
+static bool kp_is_in_svg(lxb_dom_element_t *el)
+{
+    const lxb_dom_element_t *parent = css_parent_element(el);
+
+    return el->node.ns == LXB_NS_SVG && parent != NULL && parent->node.ns == LXB_NS_SVG;
+}
+
 /* Whether the elements written that root a stacking context are those that did as the paint was made. */
 static bool kp_contexts_stand(const KeptPaint *k)
 {
@@ -52,7 +60,7 @@ static bool kp_contexts_stand(const KeptPaint *k)
     for (size_t i = 0; i < k->written.cap && stands; i++) {
         lxb_dom_element_t *el = k->written.v[i];
 
-        stands = el == NULL || element_table_has(&did, el) || !element_view_has_box(lxb_dom_interface_node(el)) ||
+        stands = el == NULL || kp_is_in_svg(el) || element_table_has(&did, el) || !element_view_has_box(lxb_dom_interface_node(el)) ||
                  !stacking_context_forms(el);
     }
     element_table_release(&did);
@@ -83,8 +91,15 @@ bool kept_paint_written_on_plane(const KeptPaint *k)
     for (size_t i = 0; i < k->written.cap; i++) {
         if (k->written.v[i] == NULL) continue;
         for (lxb_dom_element_t *el = css_parent_element(k->written.v[i]); el != NULL; el = css_parent_element(el))
-            if (css_transform_paints_apart(el) && !element_table_has(&k->written, el)) return true;
+            if (!element_table_has(&k->written, el) && !kp_is_in_svg(el) && css_transform_paints_apart(el)) return true;
     }
+    return false;
+}
+
+bool kept_paint_written_in_svg(const KeptPaint *k)
+{
+    for (size_t i = 0; i < k->written.cap; i++)
+        if (k->written.v[i] != NULL && k->written.v[i]->node.ns == LXB_NS_SVG) return true;
     return false;
 }
 
