@@ -3018,6 +3018,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/btnact.h"
 #include "fixture/hitorder.h"
 #include "fixture/hitevery.h"
+#include "fixture/rootcontainer.h"
 #include "fixture/scrollroot.h"
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
@@ -4023,6 +4024,7 @@ TF_DOCS[] = {
     { "btnact", HTML_BTNACT },
     { "hitorder", HTML_HITORDER },
     { "hitevery", HTML_HITEVERY },
+    { "rootcontainer", HTML_ROOTCONTAINER },
     { "scrollroot", HTML_SCROLLROOT },
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
