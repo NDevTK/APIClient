@@ -1,0 +1,593 @@
+//! Texts made at run time: ECMAScript §6.1.4 The String Type, whose values are sequences of 16-bit units. A text is a
+//! name of the store, a short row of units, or built of others: joining and cutting make one record and look at no unit.
+//! Where an unknown's text goes into another, a part says so, so that every unit of a text tells which unit of which
+//! unknown it came from. A text without such a part pays nothing for that.
+
+use crate::object::tag;
+use crate::store::{Name, Store};
+use crate::unknown::Unknown;
+use renderer_base::Text;
+use renderer_heap::{List, Mem, Ref, Value, record};
+
+record! {
+    /// A short text: its units packed into words, eight bytes or four units a word.
+    pub struct Leaf = 8 {
+        wide: u16,
+        len: u32,
+        words: [u64],
+    }
+}
+
+record! {
+    /// A long text in one piece: the list of its form has it.
+    pub struct Flat = 9 {
+        wide: u16,
+        len: u32,
+        latin1: List<u8>,
+        units: List<u16>,
+    }
+}
+
+record! {
+    /// Two texts, one behind the other. Once it was laid flat, `left` is the whole, and `right` is a hole, or the `Pieces`
+    /// it had if a part lies in it.
+    pub struct Join = 10 {
+        marks: u16,
+        len: u32,
+        left: Value,
+        right: Value,
+    }
+}
+
+record! {
+    /// The two texts of a join that was laid flat, which still say where its units came from.
+    pub struct Pieces = 14 {
+        gap: u16,
+        gap2: u32,
+        left: Value,
+        right: Value,
+    }
+}
+
+record! {
+    /// `len` units of `of` from `start` on. It is never a cut of a cut.
+    pub struct Cut = 11 {
+        marks: u16,
+        len: u32,
+        gap: u32,
+        start: u32,
+        of: Value,
+    }
+}
+
+record! {
+    /// Units that an unknown gave: `from_len` units of its text from `start` on. They are these units themselves, or
+    /// with `made`, as from a decoder or a change of case, others made of them, which `units` holds.
+    pub struct Part = 12 {
+        made: u16,
+        len: u32,
+        start: u32,
+        from_len: u32,
+        of: Ref<Unknown>,
+        units: Value,
+    }
+}
+
+/// In `marks`: a part lies somewhere in the text; some of its units do not fit a byte.
+const PARTS: u16 = 1;
+const WIDE: u16 = 2;
+
+/// Units up to which two texts are joined into a new row, which then takes no more than the join would.
+const SHORT: u32 = 24;
+/// Units up to which a step reads a text whole, whatever it is built of.
+pub const PIECE: usize = 64;
+
+/// What a text is made of.
+#[derive(Clone, Copy, Debug)]
+enum Form {
+    Name(Name),
+    Leaf(Ref<Leaf>),
+    Flat(Ref<Flat>),
+    Join(Value, Value),
+    /// A join laid flat: the whole, and the `Pieces` or a hole.
+    Laid(Value, Value),
+    Cut {
+        of: Value,
+        start: u32,
+    },
+    Part(Ref<Part>),
+}
+
+/// A run of units of a text: `len` of them at `at`, which are `from_len` units of `of`'s text at `from`, or were made
+/// of those.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub at: u32,
+    pub len: u32,
+    pub of: Ref<Unknown>,
+    pub from: u32,
+    pub from_len: u32,
+    pub made: bool,
+}
+
+pub fn is_text(v: Value) -> bool {
+    v.as_name().is_some() || v.tag() == tag::TEXT
+}
+
+fn handle<T: ?Sized>(r: Ref<T>) -> Value {
+    Value::handle::<{ tag::TEXT }, T>(r)
+}
+
+fn form(mem: &Mem, v: Value) -> Form {
+    if let Some(name) = v.as_name() {
+        return Form::Name(Name(name));
+    }
+    let r: Ref<Leaf> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+    match mem.kind_of(r) {
+        8 => Form::Leaf(r),
+        9 => Form::Flat(r.cast()),
+        10 => {
+            let join = mem.get::<Join>(r.cast());
+            if join.right == Value::HOLE || join.right.tag() == tag::STATE {
+                Form::Laid(join.left, join.right)
+            } else {
+                Form::Join(join.left, join.right)
+            }
+        }
+        11 => {
+            let cut = mem.get::<Cut>(r.cast());
+            Form::Cut {
+                of: cut.of,
+                start: cut.start,
+            }
+        }
+        12 => Form::Part(r.cast()),
+        kind => panic!("a text's handle names a record of kind {kind}"),
+    }
+}
+
+/// Its length in units, and its marks.
+fn head(store: &Store, mem: &Mem, v: Value) -> (u32, u16) {
+    let wide = |wide| if wide { WIDE } else { 0 };
+    match form(mem, v) {
+        Form::Name(name) => {
+            let text = store.text(name);
+            (text.len() as u32, wide(matches!(text, Text::Units(_))))
+        }
+        Form::Leaf(r) => (mem.get(r).len, wide(mem.get(r).wide != 0)),
+        Form::Flat(r) => (mem.get(r).len, wide(mem.get(r).wide != 0)),
+        Form::Join(..) | Form::Laid(..) | Form::Cut { .. } => {
+            let r: Ref<Join> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+            match mem.kind_of(r) {
+                10 => (mem.get(r).len, mem.get(r).marks),
+                _ => (mem.get::<Cut>(r.cast()).len, mem.get::<Cut>(r.cast()).marks),
+            }
+        }
+        // What a part's units are is asked where they are read.
+        Form::Part(r) => (mem.get(r).len, PARTS | WIDE),
+    }
+}
+
+pub fn len(store: &Store, mem: &Mem, v: Value) -> u32 {
+    head(store, mem, v).0
+}
+
+/// A new short text of these units.
+pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
+    if units.is_empty() {
+        return Value::name(Name::EMPTY.0);
+    }
+    debug_assert!(units.len() <= PIECE, "a long text is a flat one");
+    let wide = units.iter().any(|u| *u > 0xFF);
+    let (bits, each) = if wide { (16, 4) } else { (8, 8) };
+    let (r, leaf) = mem.make::<Leaf>(units.len().div_ceil(each));
+    leaf.wide = u16::from(wide);
+    leaf.len = units.len() as u32;
+    for (i, unit) in units.iter().enumerate() {
+        leaf.words[i / each] |= u64::from(*unit) << (i % each * bits);
+    }
+    handle(r)
+}
+
+/// `left` and `right` as one text: ECMAScript §6.1.4 "string-concatenation".
+pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
+    let ((a, some), (b, other)) = (head(store, mem, left), head(store, mem, right));
+    if a == 0 || b == 0 {
+        return if a == 0 { right } else { left };
+    }
+    let marks = some | other;
+    let len = a
+        .checked_add(b)
+        .expect("ECMAScript §13.15.3 asks for a RangeError past the longest text: 2^32 units here");
+    if len <= SHORT && marks & PARTS == 0 {
+        let mut units = [0; SHORT as usize];
+        read(store, mem, left, 0, &mut units[..a as usize]);
+        read(store, mem, right, 0, &mut units[a as usize..len as usize]);
+        return short(mem, &units[..len as usize]);
+    }
+    let (r, new) = mem.make::<Join>(0);
+    (new.marks, new.len, new.left, new.right) = (marks, len, left, right);
+    handle(r)
+}
+
+/// `len` units of `v` from `start` on, which lie inside it.
+pub fn cut(store: &Store, mem: &mut Mem, v: Value, start: u32, len: u32) -> Value {
+    let (all, marks) = head(store, mem, v);
+    assert!(
+        start.checked_add(len).is_some_and(|end| end <= all),
+        "a cut past a text's end"
+    );
+    if len == all {
+        return v;
+    }
+    if len == 0 {
+        return Value::name(Name::EMPTY.0);
+    }
+    if len <= SHORT && marks & PARTS == 0 {
+        let mut units = [0; SHORT as usize];
+        read(store, mem, v, start, &mut units[..len as usize]);
+        return short(mem, &units[..len as usize]);
+    }
+    let (of, start) = match form(mem, v) {
+        Form::Cut { of, start: first } => (of, first + start),
+        // A join that may still be laid flat is cut itself, so that the cut finds the flat text then.
+        _ => (v, start),
+    };
+    let (r, new) = mem.make::<Cut>(0);
+    (new.marks, new.len, new.start, new.of) = (marks, len, start, of);
+    handle(r)
+}
+
+/// The text of the unknown `of`, whose units are those of `units`.
+pub fn part(store: &Store, mem: &mut Mem, of: Ref<Unknown>, units: Value) -> Value {
+    let len = len(store, mem, units);
+    let (r, new) = mem.make::<Part>(0);
+    (new.len, new.from_len, new.of, new.units) = (len, len, of, units);
+    handle(r)
+}
+
+/// The pieces that the units from `start` on, `len` of them, lie in, the first last: one piece taken apart by a step.
+#[derive(Clone, Copy)]
+struct Piece {
+    of: Value,
+    start: u32,
+    len: u32,
+}
+
+impl Piece {
+    /// Two pieces where this one is a join, or the one it is a cut of; none if it has its own units.
+    fn apart(self, store: &Store, mem: &Mem) -> Option<(Piece, Option<Piece>)> {
+        let Piece { of, start, len } = self;
+        match form(mem, of) {
+            Form::Laid(whole, _) => Some((
+                Piece {
+                    of: whole,
+                    start,
+                    len,
+                },
+                None,
+            )),
+            Form::Join(left, right) => {
+                let (one, two) = halves(store, mem, self, left, right);
+                Some((one, two))
+            }
+            Form::Cut { of, start: first } => Some((
+                Piece {
+                    of,
+                    start: first + start,
+                    len,
+                },
+                None,
+            )),
+            Form::Part(r) => Some((
+                Piece {
+                    of: mem.get(r).units,
+                    start,
+                    len,
+                },
+                None,
+            )),
+            Form::Name(_) | Form::Leaf(_) | Form::Flat(_) => None,
+        }
+    }
+}
+
+/// The parts of `piece`, a piece of `left` with `right` behind it, that lie in each: the first is none only if the second is
+/// all of it.
+fn halves(
+    store: &Store,
+    mem: &Mem,
+    piece: Piece,
+    left: Value,
+    right: Value,
+) -> (Piece, Option<Piece>) {
+    let Piece { start, len, .. } = piece;
+    let first = self::len(store, mem, left);
+    let before = first.saturating_sub(start).min(len);
+    let one = Piece {
+        of: left,
+        start,
+        len: before,
+    };
+    let two = Piece {
+        of: right,
+        start: start.saturating_sub(first),
+        len: len - before,
+    };
+    match (one.len, two.len) {
+        (_, 0) => (one, None),
+        (0, _) => (two, None),
+        _ => (one, Some(two)),
+    }
+}
+
+/// The units of a piece of a text that has its own, from its start on, as many as `into` has room for.
+fn own_units(store: &Store, mem: &Mem, piece: Piece, into: &mut [u16]) {
+    let start = piece.start as usize;
+    let from = start..start + into.len();
+    match form(mem, piece.of) {
+        Form::Name(name) => match store.text(name) {
+            Text::Latin1(bytes) => {
+                for (into, byte) in into.iter_mut().zip(&bytes[from]) {
+                    *into = u16::from(*byte);
+                }
+            }
+            Text::Units(units) => into.copy_from_slice(&units[from]),
+        },
+        Form::Leaf(r) => {
+            let leaf = mem.get(r);
+            assert!(from.end <= leaf.len as usize, "a unit past a text's end");
+            let (bits, each) = if leaf.wide != 0 { (16, 4) } else { (8, 8) };
+            for (into, i) in into.iter_mut().zip(from) {
+                *into =
+                    (leaf.words[i / each] >> (i % each * bits)) as u16 & (0xFFFF >> (16 - bits));
+            }
+        }
+        Form::Flat(r) => {
+            let flat = mem.get(r);
+            let (wide, latin1, units) = (flat.wide != 0, flat.latin1, flat.units);
+            for (into, i) in into.iter_mut().zip(from) {
+                let unit = if wide {
+                    units.get(mem, i as u32)
+                } else {
+                    latin1.get(mem, i as u32).map(u16::from)
+                };
+                *into = unit.expect("a unit inside the text");
+            }
+        }
+        form => unreachable!("{form:?} has no units of its own"),
+    }
+}
+
+/// Whether two texts are equal, where both are rows or one is a name: a word at a time, without reading units.
+pub fn same_rows(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<bool> {
+    let row = |v: Value| {
+        let r = v.as_handle::<{ tag::TEXT }, Leaf>()?;
+        (mem.kind_of(r) == 8).then(|| mem.get(r))
+    };
+    // A text is wide only if one of its units is, so equal ones have one form.
+    let (row, name) = match (row(a), row(b)) {
+        (Some(a), Some(b)) => {
+            return Some(a.wide == b.wide && a.len == b.len && a.words == b.words);
+        }
+        (Some(a), None) => (a, b.as_name()?),
+        (None, Some(b)) => (b, a.as_name()?),
+        (None, None) => return None,
+    };
+    let text = store.text(Name(name));
+    let Text::Latin1(bytes) = text else {
+        return if row.wide == 0 { Some(false) } else { None };
+    };
+    if row.wide != 0 || bytes.len() != row.len as usize {
+        return Some(false);
+    }
+    let mut chunks = bytes.chunks(8).zip(&row.words);
+    Some(chunks.all(|(bytes, word)| {
+        let mut eight = [0; 8];
+        eight[..bytes.len()].copy_from_slice(bytes);
+        u64::from_le_bytes(eight) == *word
+    }))
+}
+
+/// Reads the units from `start` on into `into`, at most `PIECE` of them. A short text is built of few pieces, since a
+/// join of short ones is a row, and one of a long text's pieces is found from its flat form: `lay_flat` comes first.
+pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
+    let mut whole = Piece {
+        of: v,
+        start,
+        len: into.len() as u32,
+    };
+    // Most texts are one row, or a cut or a part of one.
+    while let Some((one, two)) = whole.apart(store, mem) {
+        if two.is_some() {
+            return read_pieces(store, mem, whole, into);
+        }
+        whole = one;
+    }
+    own_units(store, mem, whole, into);
+}
+
+fn read_pieces(store: &Store, mem: &Mem, whole: Piece, into: &mut [u16]) {
+    let mut left = vec![whole];
+    let mut at = 0;
+    while let Some(piece) = left.pop() {
+        if let Some((one, two)) = piece.apart(store, mem) {
+            left.extend(two);
+            left.push(one);
+            continue;
+        }
+        let end = at + piece.len as usize;
+        own_units(store, mem, piece, &mut into[at..end]);
+        at = end;
+    }
+}
+
+/// Where the units from `start` on, `len` of them, came from an unknown, in order; every other unit is known.
+///
+/// Residual: the walk is one step, however many pieces the text has. The solver's own work on a path rests like any
+/// other once it has a driver; until then a text of a million joins with a part in it is walked in one go.
+pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run> {
+    let mut left = vec![(Piece { of: v, start, len }, 0)];
+    let mut runs = Vec::new();
+    while let Some((piece, at)) = left.pop() {
+        if head(store, mem, piece.of).1 & PARTS == 0 {
+            continue;
+        }
+        if let Form::Laid(_, pieces) = form(mem, piece.of) {
+            // The flat text says nothing of parts; the pieces it was laid from do, as a join of the same length.
+            let pieces = pieces
+                .as_handle::<{ tag::STATE }, Pieces>()
+                .expect("a join with a part keeps its pieces");
+            let (one, two) = halves(
+                store,
+                mem,
+                piece,
+                mem.get(pieces).left,
+                mem.get(pieces).right,
+            );
+            left.extend(two.map(|two| (two, at + one.len)));
+            left.push((one, at));
+        } else if let Form::Part(r) = form(mem, piece.of) {
+            let part = mem.get(r);
+            let made = part.made != 0;
+            // Of units that were made, which one came from which is not known, so a run of some names all.
+            let (from, from_len) = if made {
+                (part.start, part.from_len)
+            } else {
+                (part.start + piece.start, piece.len)
+            };
+            runs.push(Run {
+                at,
+                len: piece.len,
+                of: part.of,
+                from,
+                from_len,
+                made,
+            });
+        } else if let Some((one, two)) = piece.apart(store, mem) {
+            left.extend(two.map(|two| (two, at + one.len)));
+            left.push((one, at));
+        }
+    }
+    runs
+}
+
+/// The whole text, for the store and for output.
+pub fn whole(store: &Store, mem: &Mem, v: Value) -> Text {
+    let mut units = vec![0; len(store, mem, v) as usize];
+    read(store, mem, v, 0, &mut units);
+    Text::from_units(&units)
+}
+
+record! {
+    /// The state of a machine that lays a text flat: what was written so far and the pieces still to be written, three
+    /// values each, the first last.
+    pub struct Laying = 13 {
+        gap: u16,
+        gap2: u32,
+        left: List,
+        to: Ref<Flat>,
+    }
+}
+
+/// The join that has to be laid flat before a unit of `v` is found by its index: `v` or what it is cut from, if that is
+/// long and in pieces.
+pub fn in_pieces(store: &Store, mem: &Mem, v: Value) -> Option<Value> {
+    let v = match form(mem, v) {
+        Form::Cut { of, .. } => of,
+        Form::Part(r) => mem.get(r).units,
+        _ => v,
+    };
+    let long = len(store, mem, v) as usize > PIECE;
+    (long && matches!(form(mem, v), Form::Join(..))).then_some(v)
+}
+
+/// Begins to lay the join `v` flat.
+pub fn lay(store: &Store, mem: &mut Mem, v: Value) -> Ref<Laying> {
+    let (len, marks) = head(store, mem, v);
+    let (to, flat) = mem.make::<Flat>(0);
+    (flat.wide, flat.len) = (u16::from(marks & WIDE != 0), len);
+    if marks & WIDE != 0 {
+        let units = List::with_room(mem, len);
+        mem.edit(to).units = units;
+    } else {
+        let latin1 = List::with_room(mem, len);
+        mem.edit(to).latin1 = latin1;
+    }
+    let mut left = List::default();
+    for value in [Value::int(len as i32), Value::int(0), v] {
+        left = left.push(mem, value);
+    }
+    let (r, laying) = mem.make::<Laying>(0);
+    (laying.left, laying.to) = (left, to);
+    r
+}
+
+/// Writes the next piece, at most `PIECE` units. Returns how many, or none once the whole is written, which then stands
+/// in the join.
+pub fn lay_next(store: &Store, mem: &mut Mem, join: Value, r: Ref<Laying>) -> Option<u32> {
+    let mut left = mem.get(r).left;
+    let to = mem.get(r).to;
+    let Some(last) = left.len().checked_sub(3) else {
+        let join: Ref<Join> = join
+            .as_handle::<{ tag::TEXT }, _>()
+            .expect("a join is laid flat");
+        let (left, right) = (mem.get(join).left, mem.get(join).right);
+        let mut kept = Value::HOLE;
+        if mem.get(join).marks & PARTS != 0 {
+            let (r, pieces) = mem.make::<Pieces>(0);
+            (pieces.left, pieces.right) = (left, right);
+            kept = Value::handle::<{ tag::STATE }, _>(r);
+        }
+        let join = mem.edit(join);
+        (join.left, join.right) = (handle(to), kept);
+        return None;
+    };
+    let number = |mem: &Mem, i| {
+        left.get(mem, last + i)
+            .and_then(Value::as_int)
+            .expect("a piece is three values") as u32
+    };
+    let piece = Piece {
+        len: number(mem, 0),
+        start: number(mem, 1),
+        of: left.get(mem, last + 2).expect("a piece is three values"),
+    };
+    left = left.cut(mem, last);
+    let (next, done) = match piece.apart(store, mem) {
+        Some((one, two)) => ([two, Some(one)], 0),
+        None => {
+            let done = piece.len.min(PIECE as u32);
+            let rest = Piece {
+                start: piece.start + done,
+                len: piece.len - done,
+                ..piece
+            };
+            let mut units = [0; PIECE];
+            own_units(store, mem, piece, &mut units[..done as usize]);
+            for unit in units.into_iter().take(done as usize) {
+                let (wide, latin1, units) =
+                    (mem.get(to).wide, mem.get(to).latin1, mem.get(to).units);
+                if wide != 0 {
+                    let units = units.push(mem, unit);
+                    mem.edit(to).units = units;
+                } else {
+                    let latin1 = latin1.push(mem, unit as u8);
+                    mem.edit(to).latin1 = latin1;
+                }
+            }
+            ([(rest.len > 0).then_some(rest), None], done)
+        }
+    };
+    for piece in next.into_iter().flatten() {
+        for value in [
+            Value::int(piece.len as i32),
+            Value::int(piece.start as i32),
+            piece.of,
+        ] {
+            left = left.push(mem, value);
+        }
+    }
+    mem.edit(r).left = left;
+    Some(done.max(1))
+}

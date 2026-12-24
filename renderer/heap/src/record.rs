@@ -68,6 +68,13 @@ impl<T: ?Sized> Ref<T> {
         self.place == 0
     }
 
+    /// The same place as that of a record of another type, for a handle that may name one of several: `Mem::kind_of` says
+    /// which, and a use as the wrong one is caught like any other.
+    #[inline(always)]
+    pub const fn cast<U: ?Sized>(self) -> Ref<U> {
+        Ref::at(self.place)
+    }
+
     #[inline(always)]
     pub fn some(self) -> Option<Ref<T>> {
         (!self.is_none()).then_some(self)

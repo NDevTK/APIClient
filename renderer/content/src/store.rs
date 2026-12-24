@@ -92,6 +92,8 @@ known! {
     MESSAGE = "message",
     PRINT = "print",
     UNKNOWN = "unknown",
+    CHAR_CODE_AT = "charCodeAt",
+    SLICE = "slice",
     UNDEFINED = "undefined",
     OBJECT = "object",
     NUMBER = "number",

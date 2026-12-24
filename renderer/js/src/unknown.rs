@@ -5,7 +5,8 @@
 
 use crate::object::{Realm, tag};
 use crate::operate;
-use crate::store::Name;
+use crate::store::{Name, Store};
+use crate::text;
 use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Ref, Value, record};
 
@@ -66,11 +67,11 @@ pub enum Question {
 }
 
 impl Question {
-    fn of_known(self) -> bool {
+    fn of_known(self, store: &Store, mem: &Mem) -> bool {
         match self {
             Question::Truth(v) => operate::truthy(v),
             Question::Nullish(v) => v == Value::UNDEFINED || v == Value::NULL,
-            Question::Compare(compare, a, b) => operate::compare(compare, a, b),
+            Question::Compare(compare, a, b) => operate::compare(store, mem, compare, a, b),
         }
     }
 
@@ -83,8 +84,9 @@ impl Question {
     }
 
     /// The answer the examples give, if every value has one.
-    pub fn likely(self, mem: &Mem) -> Option<bool> {
-        self.map(|v| example(mem, v)).map(Question::of_known)
+    pub fn likely(self, store: &Store, mem: &Mem) -> Option<bool> {
+        self.map(|v| example(mem, v))
+            .map(|question| question.of_known(store, mem))
     }
 }
 
@@ -107,10 +109,15 @@ pub fn example(mem: &Mem, v: Value) -> Option<Value> {
 }
 
 /// An unknown out of `source`, with an example or a hole.
-pub fn from_outside(mem: &mut Mem, source: Name, example: Value) -> Value {
+pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) -> Value {
     let (r, unknown) = mem.make::<Unknown>(0);
     unknown.source = Value::name(source.0);
     unknown.example = example;
+    if text::is_text(example) {
+        // Whatever is made of this text says so of each unit.
+        let part = text::part(store, mem, r, example);
+        mem.edit(r).example = part;
+    }
     Value::handle::<{ tag::UNKNOWN }, _>(r)
 }
 
@@ -119,7 +126,7 @@ pub fn from_outside(mem: &mut Mem, source: Name, example: Value) -> Value {
 pub fn operate<const N: usize>(
     mem: &mut Mem,
     of: [Value; N],
-    operation: impl Fn(&Mem, [Value; N]) -> Value,
+    operation: impl Fn(&mut Mem, [Value; N]) -> Value,
 ) -> Value {
     let all = |values: [Option<Value>; N]| {
         values
@@ -130,8 +137,8 @@ pub fn operate<const N: usize>(
     if let Some(values) = all(of.map(|v| known(mem, v))) {
         return operation(mem, values);
     }
-    let example =
-        all(of.map(|v| example(mem, v))).map_or(Value::HOLE, |values| operation(mem, values));
+    let examples = all(of.map(|v| example(mem, v)));
+    let example = examples.map_or(Value::HOLE, |values| operation(mem, values));
     let mut from = of
         .into_iter()
         .filter_map(|v| as_unknown(v).filter(|_| known(mem, v).is_none()));
@@ -149,9 +156,9 @@ pub fn operate<const N: usize>(
 /// The answer to `question` on this path, if its values or an earlier answer fix it, or the driver just gave one, which
 /// the path then holds to.
 #[inline(never)]
-pub fn ask(mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
+pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
     if let Some(question) = question.map(|v| known(mem, v)) {
-        return Some(question.of_known());
+        return Some(question.of_known(store, mem));
     }
     if let Some(answer) = settled(mem, question) {
         return Some(answer);

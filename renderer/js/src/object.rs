@@ -45,6 +45,7 @@ record! {
         pub object_prototype: Ref<Object>,
         pub function_prototype: Ref<Object>,
         pub array_prototype: Ref<Object>,
+        pub string_prototype: Ref<Object>,
         pub error_prototype: Ref<Object>,
         pub type_error_prototype: Ref<Object>,
         pub reference_error_prototype: Ref<Object>,
@@ -57,6 +58,10 @@ pub mod tag {
     pub const MORE: u64 = 2;
     pub const ENVIRONMENT: u64 = 3;
     pub const UNKNOWN: u64 = 4;
+    /// A text made at run time, one of the records of `text.rs`.
+    pub const TEXT: u64 = 5;
+    /// A record that a machine or another record keeps its state in.
+    pub const STATE: u64 = 6;
 }
 
 /// What an object is beyond its properties.

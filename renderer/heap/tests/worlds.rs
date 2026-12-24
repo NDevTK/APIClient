@@ -522,6 +522,39 @@ fn a_fork_shares_no_empty_node() {
     assert!(world.mem.stands(r));
 }
 
+/// Two threads write records in blocks their worlds share, one that fills its block and one in a packed block, and read
+/// them back: whoever wrote in place would be seen by the other, and by Miri.
+#[test]
+fn two_threads_write_the_blocks_they_share() {
+    let heap = heap();
+    let mut world = World::new(&heap);
+    let (full, _) = world.mem.make::<Wide>(31);
+    let (small, _) = world.mem.make::<Wide>(3);
+    let kept = Value::handle::<WIDE, _>(small);
+    world.mem.edit(full).cells[30] = kept;
+    world.set_anchor(full);
+    let roots = [world.fork(), world.fork()];
+    std::thread::scope(|scope| {
+        for (side, root) in roots.into_iter().enumerate() {
+            let heap = &heap;
+            scope.spawn(move || {
+                let mut world = World::new(heap);
+                world.switch(root);
+                for i in 0..20 {
+                    let value = Value::int((side * 100 + i) as i32);
+                    world.mem.edit(full).cells[i] = value;
+                    world.mem.edit(small).cells[i % 3] = value;
+                    assert_eq!(world.mem.get(full).cells[i], value);
+                    assert_eq!(world.mem.get(small).cells[i % 3], value);
+                }
+                let first = Value::int((side * 100) as i32);
+                assert_eq!(world.mem.get(full).cells[0], first);
+            });
+        }
+    });
+    assert_eq!(world.mem.get(full).cells[..30], [Value::HOLE; 30]);
+}
+
 /// Threads take worlds that share blocks from one list, run each a while, fork it and put both sides back, so every world
 /// is run by many threads in turn while its sisters run on others.
 #[test]

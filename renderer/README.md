@@ -64,4 +64,9 @@ at most 256; what does not fit lives in an environment.
   finds it where it asks for the kind of a value that is no number, and the match over `operate::Kind` does not compile without
   it. An instruction that asks what the path has not settled rests with `Rest::Fork`, and runs again once the driver, who
   forked the world, gave each side its answer.
+- A text made at run time is a row of units, or a join, a cut or a part that names others (`js/src/text.rs`). A part says which
+  units of which unknown it is, so `text::runs` finds where any unit came from. A long text is laid flat by a machine before a
+  unit of it is found by its index.
+- What calls the page or walks what a page can grow is a machine (`js/src/machine.rs`): a frame like a function's, with a stage and
+  its operands in cells, driven by the interpreter's loop. An instruction that starts one gets its result as its own.
 - An instruction that makes a record ends with it: the interpreter may rest for a trace right behind it.

@@ -308,6 +308,12 @@ impl Mem {
         )
     }
 
+    /// The kind of the record `r` names, whatever `T` says; 0 for one that was reclaimed.
+    #[inline(always)]
+    pub fn kind_of<T: ?Sized>(&self, r: Ref<T>) -> u8 {
+        self.word(r.place()) as u8
+    }
+
     /// A new record, every field and the `tail` elements of its row zero.
     #[inline(always)]
     pub fn make<T: Record + ?Sized>(&mut self, tail: usize) -> (Ref<T>, &mut T) {

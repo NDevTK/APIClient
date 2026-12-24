@@ -142,7 +142,9 @@ Both are measured against the C engine on the same machine in the same session, 
 If the interpreter mark fails, the table is changed (a flat table of the running world's blocks, brought up to date at a
 switch) before the plan is. First reading, 2026-12-24: 0.10 to 0.45 times the C interpreter's processor time over twelve loops
 (`renderer/js/bench`), without accessors, texts made at run time and unknowns. It is read again as each of those is built.
-Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. The table read without the remembered addresses
+Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. Texts made at run time and the driver of machines
+changed them by 2 to 10%; the loops over texts read 0.79 (appending), 0.44 (a unit at an index) and 0.44 (cuts compared), and
+exceptions thrown and caught 0.44. The table read without the remembered addresses
 took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 0.5 to 1 µs, refilling them
 included. Half of the recorded turns do more than 500 (helix), 1,100 (react.dev) and 6,300 (linear) reads. At 15 ns a read with
 what stands around it, all switches together are 0.1% (linear), 0.6% (helix) and 1.4% (react.dev) of the turns. The shortest tenth
