@@ -395,9 +395,6 @@ fn window(view: &View<'_>) -> Rect {
 
 /// §3.2.10 "run the update intersection observations steps", of a frame.
 pub fn crossed(s: &mut Step<'_, '_>) -> Next {
-    if !boxes::has_faces(s.interpreter) {
-        return Next::Return(Value::UNDEFINED);
-    }
     let styled = need!(boxes::ready(s));
     let all_of = rendering::of(s.interpreter, s.mem);
     let now = tasks::now(s.interpreter, s.mem);

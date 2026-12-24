@@ -1,7 +1,7 @@
 //! The face of the tests, for every family.
 
 use fonts::{Face, Run};
-use renderer_layout::lines::{Faces, Metrics};
+use renderer_layout::lines::{Faces, Metrics, There};
 use renderer_layout::style::TextStyle;
 use renderer_layout::unit::LayoutUnit;
 
@@ -16,6 +16,10 @@ impl Ahem {
 }
 
 impl Faces for Ahem {
+    fn there(&mut self, _: &TextStyle, _: &[u16]) -> There {
+        There::Yes
+    }
+
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
         let own = self.0.metrics();
         let scale = style.font.size.get() / own.units_per_em;

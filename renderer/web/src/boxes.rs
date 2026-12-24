@@ -10,7 +10,7 @@ use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::tree::is_connected;
-use crate::{ambient, exception, platform, script, window};
+use crate::{ambient, platform, script, window};
 use renderer_base::Work;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
@@ -27,14 +27,15 @@ use renderer_js::text;
 use renderer_js::unknown::Question;
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
-use renderer_layout::lines::Faces;
+use renderer_layout::lines::{Faces, There};
 use renderer_layout::place::{Area, Laid, Own};
 use renderer_layout::store::Contents;
 use renderer_layout::style::{
     BOTTOM, BoxStyle, Float, LEFT, Outer, Position, RIGHT, TOP, word, words,
 };
-use renderer_layout::tree::{self, Boxes, Builder, Natural, Source};
+use renderer_layout::tree::{self, Asking, Boxes, Builder, Natural, Source};
 use renderer_layout::unit::LayoutUnit;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::Poll;
 
@@ -52,6 +53,8 @@ const LEAST: usize = 1 << 14;
 /// How far the boxes of a document are.
 enum Stage {
     Boxes(Builder),
+    /// Until the faces of all texts are there.
+    Faces(Asking, Boxes),
     Lines(Run, Boxes),
     Done(Run, Boxes),
     /// There is no root, or it has no box.
@@ -62,6 +65,8 @@ enum Stage {
 pub struct Making {
     layouts: Arc<Mutex<Layouts>>,
     stage: Mutex<Option<Stage>>,
+    /// It went by examples that the path has not settled: it serves for the faces that it asks for and for nothing else.
+    by_examples: AtomicBool,
 }
 
 /// The work of one step, which the question paid for: see `Work::rest`.
@@ -82,11 +87,13 @@ impl Making {
         Making {
             layouts: kept.get_or_insert_default().clone(),
             stage: Mutex::default(),
+            by_examples: AtomicBool::new(false),
         }
     }
 
-    /// Goes on with the boxes of a document.
-    fn step(&self, source: &mut Sized<'_>, faces: &mut dyn Faces, work: &mut Work) -> Poll<()> {
+    /// Goes on with the boxes of a document. They are made once it is ready with `There::Yes`, and behind `There::Comes` it goes on
+    /// where the faces are there.
+    fn step(&self, source: &mut Sized<'_>, faces: &mut dyn Faces, work: &mut Work) -> Poll<There> {
         let mut stage = held(&self.stage);
         let (mem, document) = (source.answers.states.mem, source.document);
         let new = || match tree::root(mem, document) {
@@ -97,13 +104,12 @@ impl Making {
         let layouts = &mut *held(&self.layouts);
         let done = loop {
             now = match now {
-                Stage::Boxes(mut builder) => {
-                    let step = builder.step(source, &mut layouts.contents, work);
-                    if step.is_pending() {
-                        now = Stage::Boxes(builder);
-                        break Poll::Pending;
-                    }
-                    let boxes = builder.finish();
+                Stage::Faces(mut asking, boxes) => {
+                    let step = asking.step(&boxes, &layouts.contents, faces, work);
+                    let Poll::Ready(There::Yes) = step else {
+                        now = Stage::Faces(asking, boxes);
+                        break step;
+                    };
                     let window = Window {
                         size: ambient::VIEW.map(|side| LayoutUnit::whole(side as i32)),
                         overflow: boxes.window,
@@ -115,6 +121,14 @@ impl Making {
                         None => Stage::Nothing,
                     }
                 }
+                Stage::Boxes(mut builder) => {
+                    let step = builder.step(source, &mut layouts.contents, work);
+                    if step.is_pending() {
+                        now = Stage::Boxes(builder);
+                        break Poll::Pending;
+                    }
+                    Stage::Faces(Asking::default(), builder.finish())
+                }
                 Stage::Lines(mut run, boxes) => {
                     let Layouts { contents, layouter } = &mut *layouts;
                     if layouter.step(&mut run, contents, faces, work).is_pending() {
@@ -125,12 +139,20 @@ impl Making {
                 }
                 done => {
                     now = done;
-                    break Poll::Ready(());
+                    break Poll::Ready(There::Yes);
                 }
             };
         };
         *stage = Some(now);
         done
+    }
+
+    fn take_examples(&self) {
+        self.by_examples.store(true, Ordering::Relaxed);
+    }
+
+    fn took_examples(&self) -> bool {
+        self.by_examples.load(Ordering::Relaxed)
     }
 
     fn is_done(&self) -> bool {
@@ -216,8 +238,9 @@ impl Source for Sized<'_> {
     }
 }
 
-/// Has the document's boxes made, or what the machine is to do before it asks again. A page without a font of the machine's is told
-/// that this is not built, since any number would be made up.
+/// Has the document's boxes made, or what the machine is to do before it asks again: to wait where a face is asked for. Without any
+/// face the path goes on no further, since any number would be made up, and a page that caught an error would go a way that no browser
+/// takes.
 pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     let document = window::document(s.interpreter, s.mem);
     let count = Changes::count(s.mem, document);
@@ -229,10 +252,6 @@ pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
     if styled.boxes.is_done() {
         return Ok(styled);
     }
-    if !has_faces(s.interpreter) {
-        let why = "The page has no font to measure its texts with, so no size is known.";
-        return Err(exception::next(s, "NotSupportedError", why));
-    }
     match go_on(s.interpreter, s.mem, &styled, &mut Work::new(PIECE)) {
         Err(question) => {
             s.mem.forget_derived();
@@ -242,8 +261,38 @@ pub fn ready(s: &mut Step<'_, '_>) -> Result<Arc<Styled>, Next> {
             s.work.rest();
             Err(Next::More)
         }
-        Ok(Poll::Ready(())) => Ok(styled),
+        Ok(Poll::Ready(There::Comes)) => Err(Next::Outside),
+        Ok(Poll::Ready(There::Never)) => Err(Next::Gap(NO_FONT)),
+        Ok(Poll::Ready(There::Yes)) => Ok(styled),
     }
+}
+
+/// Has the faces come that the document's texts need, for who cannot wait for one: the members of a computed style are read in one step.
+/// Only the first time on a thread, since later texts seldom need others. No path can tell whether it was done, so nothing is charged
+/// and no unknown is asked about.
+pub fn faces_come(s: &mut Step<'_, '_>) -> Result<(), Next> {
+    let of = thread(s.interpreter);
+    if of.has_measured || of.faces.is_none() {
+        return Ok(());
+    }
+    let styled = sheets::styled(s.interpreter, s.mem);
+    let step = go_on(s.interpreter, s.mem, &styled, &mut Work::new(PIECE));
+    if step.is_err() {
+        styled.boxes.take_examples();
+    }
+    match step {
+        Ok(Poll::Ready(There::Comes)) => return Err(Next::Outside),
+        Ok(Poll::Ready(_)) => {}
+        Ok(Poll::Pending) | Err(_) => {
+            s.work.rest();
+            return Err(Next::More);
+        }
+    }
+    thread(s.interpreter).has_measured = true;
+    if styled.boxes.took_examples() {
+        s.mem.forget_derived();
+    }
+    Ok(())
 }
 
 /// One step of the boxes of a document, or the question that the path has no answer to and that they went by.
@@ -252,11 +301,13 @@ fn go_on(
     mem: &Mem,
     styled: &Styled,
     work: &mut Work,
-) -> Result<Poll<()>, Question> {
+) -> Result<Poll<There>, Question> {
     let document = window::document(interpreter, mem);
     let of = thread(interpreter);
     let request = of.request;
-    let mut faces = of.faces.take().expect("it was asked for");
+    let Some(mut faces) = of.faces.take() else {
+        return Ok(Poll::Ready(There::Never));
+    };
     let answers = Answers::new(interpreter.store, mem);
     let mut source = Sized {
         styled,
@@ -283,13 +334,16 @@ pub fn used(
     r: Ref<Node>,
 ) -> Option<Option<Used>> {
     let document = window::document(interpreter, mem);
-    if mem.get(r).owner() != document || !is_connected(mem, r) || !has_faces(interpreter) {
+    if mem.get(r).owner() != document || !is_connected(mem, r) {
         return None;
     }
     let styled = sheets::styled(interpreter, mem);
     while !styled.boxes.is_done() {
         // Where the path has no answer the example's holds, since nothing can be asked here.
-        let _ = go_on(interpreter, mem, &styled, &mut Work::new(u32::MAX));
+        let step = go_on(interpreter, mem, &styled, &mut Work::new(u32::MAX));
+        if let Ok(Poll::Ready(There::Comes | There::Never)) = step {
+            return None;
+        }
     }
     let used = |view: Option<View<'_>>| view.and_then(|view| view.own(r)).map(|own| used_of(&own));
     Some(view(interpreter, mem, &styled, used))
@@ -335,15 +389,6 @@ fn used_of(own: &Own<'_>) -> Used {
         padding: padding.map(LayoutUnit::pixels),
         inset,
     }
-}
-
-/// Whether anything can be measured: a frame leaves the observers out where it cannot, and says so.
-pub fn has_faces(interpreter: &mut Interpreter<'_>) -> bool {
-    let is_there = thread(interpreter).faces.is_some();
-    if !is_there {
-        missed(interpreter, NO_FONT);
-    }
-    is_there
 }
 
 /// Tells who runs the page of something that is not built, once until it is taken.

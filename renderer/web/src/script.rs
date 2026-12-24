@@ -2,7 +2,6 @@
 //! waits for the answer, and what it was for goes on then.
 
 use crate::address::{self, Resolved};
-use crate::boxes;
 use crate::element;
 use crate::given::{Given, GivenText};
 use crate::links;
@@ -425,9 +424,7 @@ fn natural(call: &mut Call<'_, '_>, i: usize) -> f64 {
 /// script waits for before it shows it is never shown.
 fn side(s: &mut Step<'_, '_>, name: &str, axis: usize) -> Next {
     let r = s.this_node();
-    if boxes::has_faces(s.interpreter)
-        && let Some(side) = need!(view::image_side(s, axis))
-    {
+    if let Some(side) = need!(view::image_side(s, axis)) {
         return Next::Return(Value::number(side));
     }
     let given = attribute_of(s.interpreter, s.mem, r, name);

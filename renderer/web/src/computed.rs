@@ -23,6 +23,7 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{Next, Step};
+use renderer_js::need;
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -83,12 +84,16 @@ fn get(s: &mut Step<'_, '_>) -> Next {
             return Next::Ask(question);
         }
         return match style {
-            Poll::Ready(_) => s.to(2),
+            Poll::Ready(_) => s.to(3),
             Poll::Pending => {
                 s.work.rest();
                 Next::More
             }
         };
+    }
+    if s.stage() == 3 {
+        need!(boxes::faces_come(s));
+        return s.to(2);
     }
     let given = s.given(1);
     let given = if text::is_text(given) {

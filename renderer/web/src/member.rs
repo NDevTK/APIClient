@@ -243,6 +243,8 @@ pub struct Thread {
     pub scrolled: Name,
     /// What texts are measured with: none where who runs the page gave none.
     pub faces: Option<Box<dyn Faces + Send>>,
+    /// The faces of a document's texts were there once.
+    pub has_measured: bool,
     pub handlers: handler::Names,
     pub queries: Queries,
     pub styles: Blocks,
@@ -888,6 +890,7 @@ pub fn tables() -> Tables {
             request: platform::own_name(store, "request"),
             scrolled: platform::own_name(store, "scrolled"),
             faces: None,
+            has_measured: false,
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             styles: Blocks::default(),

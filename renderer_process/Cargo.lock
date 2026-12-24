@@ -315,6 +315,7 @@ dependencies = [
  "renderer-html",
  "renderer-idl",
  "renderer-js",
+ "renderer-layout",
  "url",
 ]
 

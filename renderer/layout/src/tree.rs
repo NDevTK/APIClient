@@ -7,6 +7,7 @@
 //! next diffs build: boxes by the change that reached them, and each of the others with its layout. Absence shows as: a page that adds
 //! one element at a time takes time by its boxes for each, and a list whose markers stand inside is narrower than Chrome's.
 
+use crate::lines::{Faces, There};
 use crate::store::{BoxId, Contents, One};
 use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Styled, TextStyle, word};
 use crate::unit::LayoutUnit;
@@ -126,10 +127,61 @@ pub struct Boxes {
     /// That of the root's box.
     pub first_shown: u32,
     pub places: Derived<Node, Place>,
+    /// Those with lines of text.
+    pub lines: Vec<BoxId>,
     /// css-overflow-3 §3.3 Overflow Viewport Propagation: that of the window, which the root or its body said.
     pub window: [Overflow; 2],
     /// What was laid out as something else, since it is not built.
     pub gaps: BTreeSet<&'static str>,
+}
+
+/// Asks for the faces of the texts of a document, before its layout begins.
+#[derive(Default)]
+pub struct Asking {
+    at: usize,
+    /// One of those before it waits for a face.
+    waits: bool,
+}
+
+impl Asking {
+    /// Goes on. What there is of the faces of all texts, asked for at once so that they come together: behind `There::Comes` it begins
+    /// again.
+    pub fn step(
+        &mut self,
+        boxes: &Boxes,
+        contents: &Contents,
+        faces: &mut dyn Faces,
+        work: &mut Work,
+    ) -> Poll<There> {
+        while let Some(id) = boxes.lines.get(self.at) {
+            if work.is_done() {
+                return Poll::Pending;
+            }
+            let node = contents.get(*id);
+            let Content::Lines(inline) = &node.content else {
+                unreachable!("they are lines");
+            };
+            let texts = inline.items.iter().filter_map(|item| match item {
+                Item::Text(start, end, style) => {
+                    Some((&**style, &inline.units[*start as usize..*end as usize]))
+                }
+                Item::Open(_, style) => Some((&**style, &[][..])),
+                _ => None,
+            });
+            for (style, units) in std::iter::once((&*node.text, &[][..])).chain(texts) {
+                work.charge(1 + units.len() as u64 / 16);
+                match faces.there(style, units) {
+                    There::Yes => {}
+                    There::Comes => self.waits = true,
+                    There::Never => return Poll::Ready(There::Never),
+                }
+            }
+            self.at += 1;
+        }
+        let waits = self.waits;
+        *self = Asking::default();
+        Poll::Ready(if waits { There::Comes } else { There::Yes })
+    }
 }
 
 /// An element whose boxes are being made.
@@ -269,6 +321,7 @@ impl Builder {
                 shown: Vec::new(),
                 first_shown: 0,
                 places: Derived::new(mem.heap()),
+                lines: Vec::new(),
                 window: [Overflow::Visible; 2],
                 gaps: BTreeSet::new(),
             },
@@ -537,6 +590,9 @@ impl Builder {
             text: styled.text.clone(),
             content,
         });
+        if matches!(contents.get(new).content, Content::Lines(_)) {
+            self.boxes.lines.push(new);
+        }
         if self.stack.is_empty() {
             let place = Place {
                 of: Ref::NONE,
@@ -607,11 +663,13 @@ impl Builder {
                     return;
                 }
                 let style = contents.styles.anonymous();
-                filled.kids.push(contents.put(BoxNode {
+                let new = contents.put(BoxNode {
                     style,
                     text: filled.styled.text.clone(),
                     content: self.lines(run.lines),
-                }));
+                });
+                self.boxes.lines.push(new);
+                filled.kids.push(new);
                 filled.shown.push(Some(self.boxes.shown.len() as u32));
                 self.boxes.shown.push(Shown {
                     style: None,

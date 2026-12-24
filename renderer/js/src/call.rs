@@ -586,6 +586,7 @@ impl<'s> Interpreter<'s> {
                 | Next::Tail(_)
                 | Next::Resume { .. }
                 | Next::Read { .. }
+                | Next::Outside
                 | Next::Gap(_) => return Value::HOLE,
             }
         }

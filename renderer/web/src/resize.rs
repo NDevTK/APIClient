@@ -163,9 +163,6 @@ pub fn resized(s: &mut Step<'_, '_>) -> Next {
             s.to(GATHERS)
         }
         GATHERS => {
-            if !boxes::has_faces(s.interpreter) {
-                return Next::Return(Value::UNDEFINED);
-            }
             let styled = need!(boxes::ready(s));
             let observers = all(s.mem, s.mem.get(rendering::of(s.interpreter, s.mem)).sizes);
             let observations: Vec<Value> = observers

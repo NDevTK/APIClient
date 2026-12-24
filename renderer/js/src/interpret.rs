@@ -62,6 +62,8 @@ pub enum Rest {
     Read { text: Arc<Text>, entry: Entry },
     /// The path needs the program of this pattern of the store: the driver makes it with [`crate::pattern::make`].
     Pattern(u32),
+    /// The path needs what is asked for outside of it, and what every world shares then. It goes on once that may have come.
+    Outside,
     /// The path needs what this names and what is not built: it goes on no further.
     Gap(&'static str),
 }
@@ -623,6 +625,7 @@ impl<'s> Interpreter<'s> {
                         return Leave::Rest(Rest::Pattern(id));
                     }
                 }
+                Next::Outside => return Leave::Rest(Rest::Outside),
                 Next::Gap(gap) => return Leave::Rest(Rest::Gap(gap)),
             }
         };

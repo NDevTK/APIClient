@@ -6,6 +6,7 @@
 //!
 //!   cd renderer_process && cargo test
 
+use apiclient_messages::fonts::{File, Font, Question};
 use apiclient_messages::records::{Content, Long, Record, Runs};
 use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Target};
 use apiclient_messages::{
@@ -175,6 +176,21 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 Long::Did { at, did } => said.did.push((at, did)),
                 Long::Sighting { .. } => {}
             },
+            // This machine has one font.
+            Event::Said(ToHost::AskFace { ask, question }) => {
+                let look = match question {
+                    Question::Family { look, .. } | Question::Generic { look, .. } => look,
+                    _ => panic!("of a text that the font has, a renderer asked for {question:?}"),
+                };
+                let (file, instance) = (File(1), 0);
+                let font = Some(Font {
+                    file,
+                    instance,
+                    look,
+                });
+                heard.renderer.say(&ToRenderer::Face { ask, font });
+            }
+            Event::Said(ToHost::AskFont { file }) => heard.renderer.font(file, AHEM),
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
             event => panic!("document {number} is solved, and there came {event:?}"),
         }
@@ -459,6 +475,21 @@ fn requests_are_asked_and_answered() {
     assert_eq!(said.findings.len(), 3, "{:?}", said.findings);
 }
 
+/// A size waits for the font that its text needs, which is asked for once, and is then the size that the font makes.
+fn a_size_waits_for_its_font() {
+    let page = b"<body style='font: 20px Ahem'><b id=b>xxx</b><script>
+        try { if (b.offsetWidth == 60 && getComputedStyle(b.parentNode).width == '1264px') document.write(name); }
+        catch (e) { document.write(e + name); }</script>";
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    for number in [1, 2] {
+        heard.commit(number, "http://a.test/", "", page);
+        let said = solve(&mut heard, number);
+        assert!(said.gaps.is_empty(), "{:?}", said.gaps);
+        assert_eq!(said.findings.len(), 1, "{:?}", said.findings);
+    }
+    heard.end();
+}
+
 /// Each element and import asks with the destination of its own, and what comes back is used as that.
 fn each_destination_crosses() {
     let page = b"<link rel=stylesheet href=/s.css><img src=/a.png><p id=p></p><script src=/s.js></script>
@@ -512,6 +543,8 @@ fn each_destination_crosses() {
     assert_eq!(said.findings.len(), 1, "{:?}", said.findings);
 }
 
+/// Each letter is as wide as the text is high.
+const AHEM: &[u8] = include_bytes!("../../renderer/layout/tests/Ahem.ttf");
 /// An image of 3 by 2.
 const PNG: &[u8] = b"\x89PNG\x0D\x0A\x1A\x0A\x00\x00\x00\x0DIHDR\x00\x00\x00\x03\x00\x00\x00\x02\x08\x00\x00\x00\x00\xB8\x1F9\xC6\x00\x00\x00\x0BIDATx\xDAc`\x80\x00\x00\x00\x08\x00\x01\x24\xFC\x04r\x00\x00\x00\x00IEND\xAEB`\x82";
 
@@ -875,6 +908,7 @@ fn main() {
     a_long_document_is_whole();
     requests_are_asked_and_answered();
     each_destination_crosses();
+    a_size_waits_for_its_font();
     a_visit_finds_what_another_left();
     a_renderer_that_breaks_the_conversation_is_ended();
     a_crash_is_stated();

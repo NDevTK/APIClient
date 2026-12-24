@@ -13,11 +13,11 @@ mod cluster;
 
 use fonts::{Face, Run};
 use renderer_base::hash::Seeded;
-use renderer_layout::lines::{Faces, Metrics};
+use renderer_layout::lines::{Faces, Metrics, There};
 use renderer_layout::style::{Family, Font as Asked, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How a face looks: a weight from 1 to 1000, a width by the nine steps of `font-stretch` from 1 on, and whether it is slanted.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -67,6 +67,30 @@ pub struct FaceTable {
     /// None for bytes that are no font.
     faces: HashMap<Font, Option<Arc<Face>>, Seeded>,
     asks: Vec<Ask>,
+}
+
+/// The table of a process, which each of its pages measures with.
+#[derive(Clone, Default)]
+pub struct Shared(Arc<Mutex<FaceTable>>);
+
+impl Shared {
+    pub fn table(&self) -> MutexGuard<'_, FaceTable> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Faces for Shared {
+    fn there(&mut self, style: &TextStyle, units: &[u16]) -> There {
+        self.table().there(style, units)
+    }
+
+    fn metrics(&mut self, style: &TextStyle) -> Metrics {
+        self.table().metrics(style)
+    }
+
+    fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
+        self.table().advances(style, units, to);
+    }
 }
 
 /// What a text is drawn with: a face, and which units of the text.
@@ -258,6 +282,17 @@ impl FaceTable {
 const THERE: &str = "a text is measured once its faces are there";
 
 impl Faces for FaceTable {
+    fn there(&mut self, style: &TextStyle, units: &[u16]) -> There {
+        if !self.has(style, units) {
+            return There::Comes;
+        }
+        let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
+        match first.unwrap_or_else(|Waits| panic!("{THERE}")) {
+            Some(_) => There::Yes,
+            None => There::Never,
+        }
+    }
+
     /// In whole pixels, as Chrome 159 has them.
     fn metrics(&mut self, style: &TextStyle) -> Metrics {
         let first = self.fonts(&style.font).and_then(|fonts| self.first(&fonts));
