@@ -276,19 +276,43 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
         _ => {
             let list = s.mem.get(s.row(ADDED)).cells;
             let root = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
-            let document = s.mem.get(parent).owner();
-            let mut at = s.object(AT);
-            for _ in 0..PIECE {
-                node::set_owner(s.mem, at, document);
-                match node::after(s.mem, root, at) {
-                    Some((next, _)) => at = next,
-                    None => return s.to(5),
-                }
-            }
-            s.work.charge(PIECE as u64);
+            let (document, at) = (s.mem.get(parent).owner(), s.object(AT));
+            let Some(at) = adopt(s, root, at, document) else {
+                return s.to(5);
+            };
             s.give(AT, Value::object(at), 7)
         }
     }
+}
+
+/// A piece of DOM §4.5 "adopt", behind the removal: `root` and all that belongs to it get the document, from `at` on. Where the
+/// next piece begins, or none at the end.
+pub fn adopt(
+    s: &mut Step<'_, '_>,
+    root: Ref<Node>,
+    mut at: Ref<Node>,
+    document: Ref<Node>,
+) -> Option<Ref<Node>> {
+    for _ in 0..PIECE {
+        let node = s.mem.get(at);
+        let owner = match node.parent().some() {
+            _ if at == root => document,
+            Some(above) => s.mem.get(above).owner(),
+            None => {
+                let owner = s.mem.get(node.host()).owner();
+                if node.is(Class::ShadowRoot) {
+                    owner
+                } else {
+                    // HTML §4.12.3 The template element, its adopting steps.
+                    node::inert_document(s.mem, owner)
+                }
+            }
+        };
+        node::set_owner(s.mem, at, owner);
+        at = node::inclusive_after(s.mem, root, at)?;
+    }
+    s.work.charge(PIECE as u64);
+    Some(at)
 }
 
 /// "Remove" a node that has a parent.
@@ -320,6 +344,27 @@ pub fn insert_last(
     ];
     let insert = web(s.interpreter.store).insert;
     s.run_last(insert, given)
+}
+
+/// Runs `insert` and goes on at the stage `then`.
+pub fn insert_then(
+    s: &mut Step<'_, '_>,
+    new: Ref<Node>,
+    parent: Ref<Node>,
+    child: Ref<Node>,
+    mode: Mode,
+    into: usize,
+    then: i32,
+) -> Next {
+    let given = [
+        Value::object(new),
+        Value::object(parent),
+        node::value(child),
+        Value::UNDEFINED,
+        does(s, mode),
+    ];
+    let insert = web(s.interpreter.store).insert;
+    s.run(insert, given, into, then)
 }
 
 /// "Replace all" with a node, or with none, as the last thing a machine does.

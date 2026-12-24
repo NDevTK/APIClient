@@ -35,7 +35,7 @@ fn times() -> [f64; 2] {
 struct Runner<'s> {
     store: &'s Store,
     interpreter: Interpreter<'s>,
-    html: Html<'s>,
+    html: Html,
     is_page: bool,
 }
 
@@ -54,7 +54,7 @@ impl<'s> Runner<'s> {
         while !work.is_done() {
             if self.is_page {
                 let parser = world.anchor();
-                match self.html.parse(&mut world.mem, parser, work) {
+                match self.html.parse(self.store, &mut world.mem, parser, work) {
                     Parsed::Done => return true,
                     Parsed::Script(_) => Parser::script_ran(&mut world.mem, parser),
                     Parsed::Full => world.collect(),

@@ -19,6 +19,7 @@ use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
 use renderer_content::source::Entry;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
+use std::any::Any;
 use std::sync::Arc;
 
 /// Why the interpreter came back.
@@ -128,6 +129,8 @@ pub struct Interpreter<'s> {
     pub realm: Ref<Realm>,
     /// What `print` was given.
     pub printed: Vec<String>,
+    /// What the tables' `thread` made.
+    pub thread: Box<dyn Any + Send>,
     /// Whether a run rests at each read of a source.
     pub asks_sources: bool,
     /// The zone of the person's clock: UTC until the host says another.
@@ -157,6 +160,7 @@ impl<'s> Interpreter<'s> {
             path: Ref::NONE,
             realm: Ref::NONE,
             printed: Vec::new(),
+            thread: (store.tables.thread)(store),
             asks_sources: false,
             zone: Zone::default(),
             start: 0.0,

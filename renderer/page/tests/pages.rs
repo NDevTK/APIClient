@@ -2,8 +2,9 @@
 
 use renderer_base::Work;
 use renderer_heap::{Value, World};
-use renderer_html::Parser;
+use renderer_html::{Parser, Place};
 use renderer_js::interpret;
+use renderer_js::store::Name;
 use renderer_page::{Pages, Rest};
 
 /// What the scripts of a page print, `quantum` units of work at a time, how many threw, and what `fired` was called with.
@@ -88,5 +89,63 @@ fn a_write_ends_anywhere() {
         &["first", "unknown() b unknown(window.name) w 2"],
         0,
         1,
+    );
+}
+
+/// HTML §13.4 Parsing HTML fragments: its scripts do not run, and a driver that asks sees each text and where it goes, before the
+/// parser reads it.
+#[test]
+fn a_member_that_parses_says_where_its_text_goes() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.asks_writes = true;
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    pages.open(&mut world, &[]);
+    let markup = r#"<p id=p></p><script>var p = document.getElementById("p");
+        p.innerHTML = "<script>fired(1)<\/script><a title='x"; p.outerHTML = "<textarea>";
+        document.body.insertAdjacentHTML("beforeend", "<!--"); print(document.body.outerHTML);</script>"#;
+    let parser = Pages::parser(&world);
+    Parser::feed(&mut world.mem, parser, Value::name(store.name(markup).0));
+    Parser::close(&mut world.mem, parser);
+    let mut places = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(100)) {
+            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, 1000).expect("built")
+            }
+            Rest::Write { sink, parser, text } => {
+                let other = world.fork();
+                let mine = world.switch(other);
+                let place = pages.place_behind(&mut world, parser, text);
+                drop(world.switch(mine));
+                places.push((store.text(sink).to_string(), place));
+            }
+            Rest::Done => break,
+            rest => panic!("{rest:?}"),
+        }
+    }
+    let value = Place::Value {
+        tag: Name::A,
+        attribute: Name::TITLE,
+        quote: Some(b'\''),
+    };
+    let expected = [
+        ("innerHTML", value),
+        ("outerHTML", Place::Text(Name::TEXTAREA)),
+        ("insertAdjacentHTML", Place::Comment),
+    ];
+    assert_eq!(
+        places,
+        expected.map(|(sink, place)| (sink.to_owned(), place))
+    );
+    let printed = &pages.interpreter.printed;
+    assert!(
+        printed[0].starts_with("<body><textarea></textarea><script>"),
+        "{printed:?}"
+    );
+    assert!(
+        printed[0].ends_with("</script><!----></body>"),
+        "{printed:?}"
     );
 }

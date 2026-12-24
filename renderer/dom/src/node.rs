@@ -338,6 +338,11 @@ pub fn element(
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
         new.set_own_cell(cell::ATTRIBUTES, attributes);
     }
+    if name == QName::html(Name::TEMPLATE) {
+        let inert = inert_document(mem, document);
+        let contents = fragment(mem, inert, QName::plain(Name::EMPTY));
+        set_contents(mem, r, contents);
+    }
     r
 }
 
@@ -652,6 +657,38 @@ pub fn after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i3
             return Some((next, up));
         }
         (at, up) = (node.parent(), up - 1);
+    }
+    None
+}
+
+/// The node behind `at` in a walk over `root` and all that belongs to it: of an element first the fragment of a template's
+/// contents, then its shadow root, then its children.
+pub fn inclusive_after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<Ref<Node>> {
+    let parts = |r: Ref<Node>| {
+        let parts = extra(mem, r).map_or([Ref::NONE; 2], |extra| [extra.contents, extra.shadow]);
+        [parts[0], parts[1], mem.get(r).first()]
+    };
+    let first = |of: &[Ref<Node>]| of.iter().find_map(|r| r.some());
+    if let Some(inside) = first(&parts(at)) {
+        return Some(inside);
+    }
+    let mut at = at;
+    while at != root {
+        let node = mem.get(at);
+        let (parent, next) = (node.parent(), node.next());
+        let (above, next) = if parent.is_none() {
+            let host = node.host();
+            let parts = parts(host);
+            let place = parts.iter().position(|part| *part == at);
+            let place = place.expect("a node without a parent is its host's");
+            (host, first(&parts[place + 1..]))
+        } else {
+            (parent, next.some())
+        };
+        if next.is_some() {
+            return next;
+        }
+        at = above;
     }
     None
 }

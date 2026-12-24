@@ -143,7 +143,7 @@ impl Step<'_> {
                 self.set(flag::FRAMESET_NOT_OK, true);
             }
             Name::TABLE => {
-                if !self.mem.get(self.document).has(node_flag::QUIRKS) {
+                if !self.mem.get(self.mode_document()).has(node_flag::QUIRKS) {
                     self.close_paragraph();
                 }
                 self.insert_html(tag);

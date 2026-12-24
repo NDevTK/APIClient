@@ -11,7 +11,7 @@ use renderer_js::{text, unknown};
 
 struct Page<'s> {
     store: &'s Store,
-    html: Html<'s>,
+    html: Html,
     world: World,
     charged: u64,
 }
@@ -47,7 +47,9 @@ impl<'s> Page<'s> {
         loop {
             let mut work = Work::new(quantum);
             let parser = self.world.anchor();
-            let rest = self.html.parse(&mut self.world.mem, parser, &mut work);
+            let rest = self
+                .html
+                .parse(self.store, &mut self.world.mem, parser, &mut work);
             self.charged += work.charged();
             match rest {
                 Rest::Quantum => {}

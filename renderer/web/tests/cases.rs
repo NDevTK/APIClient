@@ -2,15 +2,22 @@
 
 use renderer_base::Work;
 use renderer_compile::compiler;
-use renderer_heap::{Heap, World};
+use renderer_heap::{Heap, Value, World};
 use renderer_js::interpret::{Interpreter, Rest};
+use renderer_js::machine;
 use renderer_js::store::Store;
 use std::path::Path;
 
 /// What the script prints, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
 fn run(source: &str, quantum: u32) -> Vec<String> {
     let store = Store::with(renderer_web::tables());
-    let kinds = [renderer_js::KINDS, renderer_dom::KINDS, renderer_web::KINDS].concat();
+    let kinds = [
+        renderer_js::KINDS,
+        renderer_dom::KINDS,
+        renderer_html::KINDS,
+        renderer_web::KINDS,
+    ]
+    .concat();
     let mut world = World::new(&Heap::new(&kinds, 1 << 32));
     let mut interpreter = Interpreter::new(&store);
     let path = interpreter.path(&mut world.mem);
@@ -29,6 +36,7 @@ fn run(source: &str, quantum: u32) -> Vec<String> {
             Rest::Missing(code) => {
                 renderer_js::make(&store, code, u32::MAX).expect("a function that is read");
             }
+            Rest::Host { .. } => machine::answer(&mut world.stack, Value::UNDEFINED),
             Rest::Done(_) => return std::mem::take(&mut interpreter.printed),
             Rest::Thrown(error) => {
                 interpreter
@@ -49,7 +57,8 @@ fn check(name: &str) {
     let expected = of("txt");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for quantum in [1 << 20, 100] {
-        let found = run(&of("js"), quantum);
+        let found = run(&of("js"), quantum).join("\n");
+        let found: Vec<&str> = found.split('\n').collect();
         for (i, line) in expected.iter().enumerate() {
             let found = found.get(i).map_or("nothing", |line| line);
             assert_eq!(
@@ -81,4 +90,9 @@ fn members_convert_and_refuse_as_in_chrome() {
 #[test]
 fn every_attribute_that_reflects_does_as_in_chrome() {
     check("reflect");
+}
+
+#[test]
+fn markup_is_read_and_written_as_in_chrome() {
+    check("markup");
 }

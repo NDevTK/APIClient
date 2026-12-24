@@ -14,6 +14,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/idl/idl.mjs --ask <chrome>                      # which members Chrome lacks, asked anew for a new version
     node renderer/web/tests/chrome.mjs <chrome> [<case>]...       # what Chrome prints for the cases `cargo test -p renderer-web` runs
     node renderer/html/bench/compare.mjs --objects <directory> <page.html>...    # the parser's mark, against Lexbor
+    cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
 
@@ -32,7 +33,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `dom` | nodes, which are objects of script, their attributes, changes to trees, and what a document remembers of them | `base`, `content`, `heap`, `idl`, `js` |
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
 | `css` | style sheets: the tokenizer, the parser, the selectors and matching, each a machine that rests | `base`, `content`, `dom`, `heap`, `js` |
-| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `dom`, `heap`, `idl`, `js` |
+| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `dom`, `heap`, `html`, `idl`, `js` |
 | `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js`, `web` |
 
 A crate of its own for each part that can be tested alone.

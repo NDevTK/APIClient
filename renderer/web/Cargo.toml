@@ -13,6 +13,7 @@ renderer-base.workspace = true
 renderer-content.workspace = true
 renderer-dom.workspace = true
 renderer-heap.workspace = true
+renderer-html.workspace = true
 renderer-idl.workspace = true
 renderer-js.workspace = true
 

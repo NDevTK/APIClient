@@ -8,6 +8,7 @@ pub mod document;
 pub mod element;
 pub mod exception;
 pub mod given;
+pub mod markup;
 pub mod member;
 pub mod node;
 pub mod parent;
@@ -43,7 +44,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::XMLDocument, &[]),
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
     (Home::DocumentFragment, &[character_data::FRAGMENT, parent::PARENT, parent::BY_ID]),
-    (Home::Element, &[element::MEMBERS, parent::PARENT, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::Element, &[element::MEMBERS, markup::ELEMENT, parent::PARENT, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Text, &[character_data::TEXT]),
     (Home::CDATASection, &[]),
@@ -52,6 +53,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NodeList, &[collection::NODE_LIST]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::HTMLTemplateElement, &[element::TEMPLATE]),
     (Home::HTMLElement, &[]),
     (Home::HTMLUnknownElement, &[]),
     (Home::SVGElement, &[]),

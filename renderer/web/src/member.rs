@@ -5,6 +5,7 @@ use crate::convert::{self, Now};
 use crate::{BUILT, collection, platform, reflect};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
+use renderer_html::Html;
 use renderer_idl::{
     Argument, Arguments, Given, Home, INTERFACES, Member, Reflect, Set, What, flag,
 };
@@ -99,6 +100,8 @@ pub struct Web {
     /// The machines of `convert` and of `tree`.
     pub convert: Machine,
     pub insert: Machine,
+    /// `markup::parse`.
+    pub parse: Machine,
     arguments: Machine,
 }
 
@@ -342,6 +345,7 @@ pub fn tables() -> Tables {
     let convert = machine(&mut tables, "convert", 5, convert::convert);
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 3, crate::tree::insert);
+    let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
     for interface in &INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -382,8 +386,10 @@ pub fn tables() -> Tables {
         bound,
         convert,
         insert,
+        parse,
         arguments,
     });
+    tables.thread = |store| Box::new(Html::new(store));
     tables
 }
 

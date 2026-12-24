@@ -11,12 +11,13 @@ use renderer_base::{Text, Work};
 use renderer_compile::compiler;
 use renderer_dom::{Kind as NodeKind, Node, Tree as _};
 use renderer_heap::{Heap, Kind, Ref, Value, World, record};
-use renderer_html::{Html, Parser, Place, Start};
+use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+use renderer_web::markup;
 use std::sync::Arc;
 
 record! {
@@ -63,9 +64,11 @@ pub enum Rest {
     /// The parser's work is done, or the world is to be traced before its next step.
     Quantum,
     Full,
-    /// A script writes this text into the document, for a driver that asked with [`Pages::asks_writes`]. The parser stands where
-    /// the text goes, and gets it when the page goes on.
+    /// A script gives a parser this text, for a driver that asked with [`Pages::asks_writes`]: `document.write()` that of the
+    /// page, and the member of this name one of a fragment, whose scripts do not run. The parser stands where the text goes, and
+    /// gets it when the page goes on.
     Write {
+        sink: Name,
         parser: Ref<Parser>,
         text: Value,
     },
@@ -80,7 +83,6 @@ pub enum Rest {
 pub struct Pages<'s> {
     pub store: &'s Store,
     pub interpreter: Interpreter<'s>,
-    html: Html<'s>,
     /// Whether a page rests at each write.
     pub asks_writes: bool,
 }
@@ -90,7 +92,6 @@ impl<'s> Pages<'s> {
         Pages {
             store,
             interpreter: Interpreter::new(store),
-            html: Html::new(store),
             asks_writes: false,
         }
     }
@@ -113,18 +114,19 @@ impl<'s> Pages<'s> {
         world.set_anchor(page);
     }
 
-    /// Where the parser would stand behind this text, if the script on top of the stack wrote it. Only for a fork that nothing
-    /// goes on with: scripts in the text do not run.
-    pub fn place_behind(&mut self, world: &mut World, text: Value) -> Place {
-        let parser = Self::parser(world);
-        Parser::write(&mut world.mem, parser, text);
+    /// Where the parser of a [`Rest::Write`] would stand behind this text. Only for a fork that nothing goes on with: scripts in
+    /// the text do not run.
+    pub fn place_behind(&mut self, world: &mut World, parser: Ref<Parser>, text: Value) -> Place {
+        if parser == Self::parser(world) {
+            Parser::write(&mut world.mem, parser, text);
+        } else {
+            Parser::feed(&mut world.mem, parser, text);
+        }
+        let html = markup::html(&mut self.interpreter);
         loop {
-            match self
-                .html
-                .parse(&mut world.mem, parser, &mut Work::new(1 << 20))
-            {
+            match html.parse(self.store, &mut world.mem, parser, &mut Work::new(1 << 20)) {
                 renderer_html::Rest::Input | renderer_html::Rest::Done => break,
-                renderer_html::Rest::Script(_) => Self::script_ran(world),
+                renderer_html::Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
                 renderer_html::Rest::Quantum | renderer_html::Rest::Full => {}
             }
         }
@@ -178,7 +180,8 @@ impl<'s> Pages<'s> {
     /// The parser goes on, with the script that wrote on the stack if one did.
     fn parse(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let parser = Self::parser(world);
-        match self.html.parse(&mut world.mem, parser, work) {
+        let html = markup::html(&mut self.interpreter);
+        match html.parse(self.store, &mut world.mem, parser, work) {
             renderer_html::Rest::Quantum => Some(Rest::Quantum),
             renderer_html::Rest::Full => Some(Rest::Full),
             renderer_html::Rest::Script(node) => {
@@ -264,10 +267,20 @@ impl<'s> Pages<'s> {
                 let page = world.anchor::<Page>();
                 world.mem.edit(page).written = text;
                 let parser = Self::parser(world);
-                self.asks_writes.then_some(Rest::Write { parser, text })
+                self.asks_writes.then_some(Rest::Write {
+                    sink: Name::WRITE,
+                    parser,
+                    text,
+                })
             }
-            interpret::Rest::Host { value, .. } => {
+            interpret::Rest::Host { call, value, .. } => {
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if let Some((parser, text)) = markup::asked(&world.mem, value) {
+                    let sink = call;
+                    return self
+                        .asks_writes
+                        .then_some(Rest::Write { sink, parser, text });
+                }
                 Some(Rest::Fired(value))
             }
             rest => Some(Rest::Script(rest)),

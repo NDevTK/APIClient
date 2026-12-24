@@ -667,12 +667,6 @@ impl Step<'_> {
         let count = Attributes::len(self.mem, attributes);
         self.mem.lives(ATTRIBUTE_PLACES * count as usize);
         self.walked += NODE + u64::from(count) * 2;
-        if name == TEMPLATE {
-            // HTML §4.12.3 "appropriate template contents owner document": one document for all of a document's templates.
-            let inert = node::inert_document(self.mem, document);
-            let contents = node::fragment(self.mem, inert, QName::plain(Name::EMPTY));
-            node::set_contents(self.mem, node, contents);
-        }
         node
     }
 

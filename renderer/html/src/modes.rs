@@ -991,6 +991,12 @@ impl Step<'_> {
         self.mode = Mode::InBody;
     }
 
+    /// The document whose mode the parser goes by: in a fragment that of its context, though it go into a template's contents.
+    pub fn mode_document(&self) -> Ref<Node> {
+        let context = self.context.some();
+        context.map_or(self.document, |context| self.mem.get(context).owner())
+    }
+
     /// HTML §13.4 Parsing HTML fragments, from the step that sets the tokenizer's state on. The node that stands for the html
     /// element is a fragment that goes by its name, so what the parser makes need not be moved into one.
     pub fn begin_fragment(&mut self) {

@@ -395,3 +395,9 @@ fn insert_adjacent(
     let new = make(s.mem);
     tree::insert_last(s, new, parent, before, result, Mode::Insert)
 }
+
+/// HTML §4.12.3 The template element.
+pub const TEMPLATE: &[Built] = &[does("content", |call| {
+    let contents = node::contents(call.mem, call.this_node());
+    Ok(Value::object(contents))
+})];

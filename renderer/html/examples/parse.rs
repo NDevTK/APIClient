@@ -17,7 +17,7 @@ fn processor() -> f64 {
 }
 
 /// Parses `bytes` once. Returns the world that holds the document as its anchor, and what the parse was charged.
-fn parse(html: &mut Html<'_>, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> (World, u64) {
+fn parse(html: &mut Html, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> (World, u64) {
     let mut world = World::new(heap);
     let document = node::document(&mut world.mem, renderer_dom::Home::HTMLDocument, Ref::NONE);
     let start = Start {
@@ -37,7 +37,7 @@ fn parse(html: &mut Html<'_>, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> 
     loop {
         let mut work = Work::new(100_000);
         let parser = world.anchor();
-        let rest = html.parse(&mut world.mem, parser, &mut work);
+        let rest = html.parse(store, &mut world.mem, parser, &mut work);
         charged += work.charged();
         match rest {
             Rest::Done => break,

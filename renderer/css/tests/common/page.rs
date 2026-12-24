@@ -39,7 +39,7 @@ impl Page {
         world.set_anchor(parser);
         let mut html = Html::new(&store);
         loop {
-            match html.parse(&mut world.mem, parser, &mut Work::new(100_000)) {
+            match html.parse(&store, &mut world.mem, parser, &mut Work::new(100_000)) {
                 Rest::Done => break,
                 Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
                 Rest::Full | Rest::Quantum => {}

@@ -9,7 +9,7 @@ use crate::object::{Class, Object, ObjectValue, function};
 use crate::operate::{self, Fault};
 use crate::property::{Got, Key, Property};
 use crate::realm::{INTRINSICS, Intrinsic};
-use crate::store::{CONFIGURABLE, Name, ShapeId};
+use crate::store::{CONFIGURABLE, Name, ShapeId, Store};
 use crate::unknown::as_unknown;
 use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
@@ -225,6 +225,8 @@ pub struct Tables {
     pub exotic: Exotic,
     /// What the crate that added to the tables keeps beside them.
     pub more: Box<dyn Any + Send + Sync>,
+    /// What each interpreter keeps for that crate: the scratch of its machines, and nothing of any world.
+    pub thread: fn(&Store) -> Box<dyn Any + Send>,
 }
 
 impl Tables {
@@ -278,6 +280,7 @@ impl Tables {
                 indices: |_, _, _| 0,
             },
             more: Box::new(()),
+            thread: |_| Box::new(()),
         }
     }
 

@@ -481,7 +481,7 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Source { source, example }) => {
                     self.read(&mut here, source, example);
                 }
-                Rest::Write { text, .. } => self.write(&here, text),
+                Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
                         drop(self.leave());

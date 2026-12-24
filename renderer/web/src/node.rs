@@ -111,7 +111,7 @@ pub const MEMBERS: &[Built] = &[
         sets: Some(crate::member::Act::Steps(0, set_text_content)),
     },
     steps("normalize", 2, normalize),
-    steps("cloneNode", 3, |s| clone(s, false)),
+    steps("cloneNode", 2, |s| clone(s, false)),
     steps("isEqualNode", 2, is_equal),
     does("isSameNode", |call| {
         Ok(Value::boolean(call.argument(0) == call.this))
@@ -361,11 +361,14 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
 /// "Clone a node" with what is in it, which cloneNode() and importNode() say in different ways: `B` is what is cloned.
 ///
 /// Residual: a clonable shadow root is not cloned with its host, since no root says yet that it is; attachShadow brings that. The
-/// contents of a template are cloned as HTML §4.12.3 says.
+/// contents of a template are, as HTML §4.12.3 The template element has it.
 pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
-    const COPY: usize = OWN;
-    const AT: usize = OWN + 1;
-    const COPY_AT: usize = OWN + 2;
+    const AT: usize = OWN;
+    const COPY_AT: usize = OWN + 1;
+    /// How the walk goes on: with the contents of a template, with the children, or behind the node.
+    const WITH_CONTENTS: i32 = 1;
+    const WITH_CHILDREN: i32 = 2;
+    const BEHIND: i32 = 3;
     let store = s.interpreter.store;
     let this = if imports {
         s.given_node(0)
@@ -403,31 +406,56 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
         if !deep {
             return Next::Return(copy);
         }
-        s.set(COPY, copy);
         s.set(COPY_AT, copy);
-        return s.give(AT, Value::object(this), 1);
+        return s.give(AT, Value::object(this), WITH_CONTENTS);
     }
+    // The node that was copied last, or whose contents are; and its copy.
     let (mut at, mut copy) = (s.object(AT), s.object(COPY_AT));
-    let root = s.object(COPY);
-    let document = if s.mem.get(root).is_a(Kind::Document) {
-        root
-    } else {
-        document
-    };
+    let mut stage = s.stage();
     for _ in 0..PIECE {
-        let Some((next, up)) = node::after(s.mem, this, at) else {
-            return Next::Return(Value::object(root));
+        let into = match stage {
+            WITH_CONTENTS => {
+                stage = WITH_CHILDREN;
+                [node::contents(s.mem, at), node::contents(s.mem, copy)]
+            }
+            WITH_CHILDREN => {
+                stage = BEHIND;
+                [at, copy]
+            }
+            _ if at == this => return Next::Return(Value::object(copy)),
+            _ => {
+                let node = s.mem.get(at);
+                let (above, next) = (node.parent(), node.next());
+                let copy_above = s.mem.get(copy).parent();
+                if let Some(next) = next.some() {
+                    (at, copy) = (next, copy_one(s, next, copy_above));
+                    stage = WITH_CONTENTS;
+                } else if above != this && s.mem.get(above).is_a(Kind::Fragment) {
+                    let hosts = [above, copy_above].map(|r| s.mem.get(r).host());
+                    ([at, copy], stage) = (hosts, WITH_CHILDREN);
+                } else {
+                    (at, copy) = (above, copy_above);
+                }
+                continue;
+            }
         };
-        for _ in up..1 {
-            copy = s.mem.get(copy).parent();
+        let first = into[0].some().and_then(|r| s.mem.get(r).first().some());
+        if let Some(first) = first {
+            (at, copy) = (first, copy_one(s, first, into[1]));
+            stage = WITH_CONTENTS;
         }
-        let new = clone_one(store, s.mem, next, document);
-        node::link(s.mem, copy, new, Ref::NONE);
-        (at, copy) = (next, new);
     }
     s.work.charge(PIECE as u64);
     s.set(COPY_AT, Value::object(copy));
-    s.give(AT, Value::object(at), 1)
+    s.give(AT, Value::object(at), stage)
+}
+
+/// Puts the copy of one node at the end of `into`.
+fn copy_one(s: &mut Step<'_, '_>, of: Ref<Node>, into: Ref<Node>) -> Ref<Node> {
+    let document = s.mem.get(into).owner();
+    let new = clone_one(s.interpreter.store, s.mem, of, document);
+    node::link(s.mem, into, new, Ref::NONE);
+    new
 }
 
 /// "A node A equals a node B" but for what is in them.

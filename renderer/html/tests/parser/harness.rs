@@ -69,7 +69,7 @@ pub const WHOLE: Way = Way {
 
 pub struct Trees<'s> {
     pub store: &'s Store,
-    pub html: Html<'s>,
+    pub html: Html,
 }
 
 impl<'s> Trees<'s> {
@@ -104,7 +104,8 @@ impl<'s> Trees<'s> {
                 let name = QName::new(space, self.store.name(name));
                 let context =
                     node::element(self.store, &mut world.mem, document, name, Ref::NONE, 0);
-                self.html.fragment(&mut world.mem, context, start)
+                self.html
+                    .fragment(self.store, &mut world.mem, context, start)
             }
         };
         world.set_anchor(parser);
@@ -115,7 +116,10 @@ impl<'s> Trees<'s> {
             let mut work = Work::new(way.quantum);
             let parser = world.anchor();
             turn += 1;
-            match self.html.parse(&mut world.mem, parser, &mut work) {
+            match self
+                .html
+                .parse(self.store, &mut world.mem, parser, &mut work)
+            {
                 Rest::Quantum => {}
                 Rest::Full => world.collect(),
                 Rest::Input => match chunks.next() {
@@ -156,7 +160,7 @@ impl<'s> Trees<'s> {
             let parser = world.anchor();
             match self
                 .html
-                .parse(&mut world.mem, parser, &mut Work::new(1000))
+                .parse(self.store, &mut world.mem, parser, &mut Work::new(1000))
             {
                 Rest::Done => break,
                 Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),

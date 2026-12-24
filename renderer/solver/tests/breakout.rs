@@ -26,7 +26,7 @@ fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<
     }
     let mut html = Html::new(store);
     loop {
-        match html.parse(&mut world.mem, parser, &mut Work::new(1 << 20)) {
+        match html.parse(store, &mut world.mem, parser, &mut Work::new(1 << 20)) {
             Rest::Input | Rest::Done => return (world, parser, document),
             Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
             Rest::Quantum => {}

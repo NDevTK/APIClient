@@ -9,7 +9,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, NEW, does, steps};
 use crate::node::{clone, document_element, name_of};
 use crate::platform;
-use crate::tree::{self, Mode, PIECE, or_null};
+use crate::tree::{self, Mode, or_null};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, QName, Tree, flag};
@@ -319,17 +319,12 @@ fn adopt(s: &mut Step<'_, '_>) -> Next {
         }
         return s.give(OWN, Value::object(root), 1);
     }
-    let mut at = s.object(OWN);
-    for _ in 0..PIECE {
-        node::set_owner(s.mem, at, document);
-        match node::after(s.mem, root, at) {
-            Some((next, _)) => at = next,
-            None => {
-                Changes::note(s.mem, document);
-                return Next::Return(Value::object(root));
-            }
+    let at = s.object(OWN);
+    match tree::adopt(s, root, at, document) {
+        Some(at) => s.give(OWN, Value::object(at), 1),
+        None => {
+            Changes::note(s.mem, document);
+            Next::Return(Value::object(root))
         }
     }
-    s.work.charge(PIECE as u64);
-    s.give(OWN, Value::object(at), 1)
 }
