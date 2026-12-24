@@ -339,7 +339,10 @@ impl<'s> Interpreter<'s> {
     /// otherwise as `text`.
     fn show(&self, mem: &Mem, v: Value) -> String {
         if let Some(r) = as_unknown(v) {
-            let source = mem.get(r).source().map_or("", |name| self.store.text(name));
+            let source = mem
+                .get(r)
+                .source()
+                .map_or(String::new(), |name| self.store.text(name).to_string());
             let example = unknown::example(mem, v).map_or(String::new(), |v| self.text(v));
             return format!("unknown({source}) {example}").trim_end().to_owned();
         }
@@ -367,7 +370,7 @@ impl<'s> Interpreter<'s> {
             Kind::Null => "null".to_owned(),
             Kind::Boolean(v) => v.to_string(),
             Kind::Number(v) => number_text(v),
-            Kind::Text(name) => self.store.text(name).to_owned(),
+            Kind::Text(name) => self.store.text(name).to_string(),
             Kind::Object(_) => "[object Object]".to_owned(),
             Kind::Unknown(_) => "[unknown]".to_owned(),
         }

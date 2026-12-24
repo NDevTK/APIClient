@@ -5,7 +5,7 @@
 //! result that a path can see: equality of numbers is equality of contents, and nothing else about a number is asked.
 
 use crate::code::Code;
-use renderer_base::Shelf;
+use renderer_base::{Shelf, Text};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -50,13 +50,13 @@ known! {
 
 #[derive(Default)]
 struct Indexes {
-    names: HashMap<Box<str>, Name>,
+    names: HashMap<Text, Name>,
     codes: u32,
     sites: u32,
 }
 
 pub struct Store {
-    names: Shelf<Box<str>>,
+    names: Shelf<Text>,
     codes: Shelf<Code>,
     indexes: Mutex<Indexes>,
 }
@@ -88,18 +88,23 @@ impl Store {
         self.indexes.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// The name of a text the engine itself writes.
     pub fn name(&self, text: &str) -> Name {
+        self.intern(Text::from(text))
+    }
+
+    pub fn intern(&self, text: Text) -> Name {
         let mut indexes = self.indexes();
-        if let Some(&name) = indexes.names.get(text) {
+        if let Some(&name) = indexes.names.get(&text) {
             return name;
         }
         let name = Name(u32::try_from(indexes.names.len()).expect("2^32 names"));
-        self.names.put(name.0, text.into());
-        indexes.names.insert(text.into(), name);
+        self.names.put(name.0, text.clone());
+        indexes.names.insert(text, name);
         name
     }
 
-    pub fn text(&self, name: Name) -> &str {
+    pub fn text(&self, name: Name) -> &Text {
         self.names.get(name.0)
     }
 

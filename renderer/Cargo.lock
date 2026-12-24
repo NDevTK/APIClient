@@ -13,6 +13,8 @@ dependencies = [
  "renderer-base",
  "renderer-content",
  "renderer-heap",
+ "renderer-regexp",
+ "renderer-unicode",
 ]
 
 [[package]]
