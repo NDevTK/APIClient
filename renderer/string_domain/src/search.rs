@@ -27,7 +27,7 @@ pub enum Answer {
 pub struct Question {
     pub test: Test,
     pub yes: bool,
-    /// What lies between the text sought and the string the question was about, from the text on.
+    /// What lies between the text sought and the string the question was about, from the text on. [`crate::is_counted`] holds of them.
     pub stages: Vec<Stage>,
 }
 
@@ -68,7 +68,8 @@ impl Runner {
         }
     }
 
-    /// The numbers of its state: the test's, then for each stage the units that came to it, as far as it counts them.
+    /// The numbers of its state: the test's, then for each stage the units that came to it, or those a split counts, as far as
+    /// it counts them.
     fn size(&self) -> usize {
         self.test_size() + self.stages.len()
     }
@@ -101,6 +102,14 @@ impl Runner {
                         }
                         left = cut.left(*at, left);
                         *at = (*at + 1).min(cut.most());
+                    }
+                    Stage::Split(split) => {
+                        let at = &mut state[size + i];
+                        inside = split.has(*at, unit);
+                        *at = (*at + u32::from(unit == split.unit)).min(split.most());
+                        if !inside {
+                            break;
+                        }
                     }
                 }
             }
@@ -167,6 +176,8 @@ impl Runner {
                     length.map(|length| length + (before.len() + after.len()) as u32)
                 }
                 Stage::Cut(cut) => cut.length(length),
+                // No stage behind it asks: see `is_counted`.
+                Stage::Split(_) => None,
             });
         }
         // The text around the outermost comes first.
@@ -342,6 +353,17 @@ impl Search {
 
     fn list(&mut self, runner: usize, at: usize, work: &mut Work) {
         let classes = &mut self.classes;
+        for stage in self
+            .runners
+            .get(runner)
+            .map_or(&[][..], |runner| &runner.stages)
+        {
+            if let Stage::Split(split) = stage
+                && at == 0
+            {
+                classes.units([(split.unit.into(), split.unit.into())]);
+            }
+        }
         let more = match self.runners.get(runner).map(|runner| &runner.kind) {
             None => {
                 self.characters = classes.representatives(&self.alphabet);

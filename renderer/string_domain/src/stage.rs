@@ -8,6 +8,30 @@ pub enum Stage {
     /// The text with these before and behind it.
     Around(Text, Text),
     Cut(Cut),
+    Split(Split),
+}
+
+/// The units of a text between two places counted by the units in it that are this one. The places are numbered: 0 is the start,
+/// 2n - 1 stands before the n-th such unit and 2n behind it. A text with fewer such units ends before the place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Split {
+    pub unit: u16,
+    pub from: u32,
+    /// `None` for the text's end.
+    pub to: Option<u32>,
+}
+
+impl Split {
+    /// Whether a unit is inside that has `count` of the units before it.
+    pub(crate) fn has(&self, count: u32, unit: u16) -> bool {
+        let place = 2 * u64::from(count) + u64::from(unit == self.unit);
+        place >= self.from.into() && self.to.is_none_or(|to| place < to.into())
+    }
+
+    /// From this count on, one more changes nothing.
+    pub(crate) fn most(&self) -> u32 {
+        self.from.max(self.to.unwrap_or(0)).div_ceil(2)
+    }
 }
 
 /// The units of a text that lie inside each of these places. Every text has such a part, if an empty one.
@@ -80,7 +104,7 @@ impl Cut {
 pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
     let cuts = stages.iter().filter_map(|stage| match stage {
         Stage::Cut(cut) => Some(cut),
-        Stage::Around(..) => None,
+        Stage::Around(..) | Stage::Split(_) => None,
     });
     let cuts: Vec<&Cut> = cuts.collect();
     let last = cuts.iter().rposition(|cut| cut.asks_end())?;
@@ -92,4 +116,20 @@ pub(crate) fn reach(stages: &[Stage]) -> Option<u32> {
         before = before.saturating_add(cut.skip).saturating_add(cut.drop);
     }
     Some(reach)
+}
+
+/// Whether a search can count these stages. None counts from the end of a text that a split ends, or counts so in units that
+/// were put before what a split left: how long that is, no count says.
+pub fn is_counted(stages: &[Stage]) -> bool {
+    let mut left = false;
+    let mut unknown = false;
+    for stage in stages {
+        match stage {
+            Stage::Split(split) => (left, unknown) = (true, unknown || split.to.is_some()),
+            Stage::Around(before, _) => unknown |= left && !before.is_empty(),
+            Stage::Cut(cut) if unknown && cut.asks_end() => return false,
+            Stage::Cut(_) => {}
+        }
+    }
+    true
 }

@@ -7,7 +7,8 @@
 //! automaton can hold, one of a back reference, counts as any text in both its answers, so "no text" stays a proof.
 //!
 //! Where the text sought is a part of the string a question was about, or that string is a part of it, the stages between the
-//! two say which ([`Question::stages`]): what stands around it, and between which places counted from an end a cut lies.
+//! two say which ([`Question::stages`]): what stands around it, and between which places a cut lies, counted
+//! from an end or by the units that part the text.
 #![forbid(unsafe_code)]
 
 mod alphabet;
@@ -21,5 +22,5 @@ mod test;
 pub use alphabet::Alphabet;
 pub use number::Interval;
 pub use search::{Answer, Question, Search};
-pub use stage::{Cut, Stage};
+pub use stage::{Cut, Split, Stage, is_counted};
 pub use test::{Place, Test};

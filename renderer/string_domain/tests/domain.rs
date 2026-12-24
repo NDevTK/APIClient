@@ -4,7 +4,7 @@
 use renderer_base::{Text, Work};
 use renderer_regexp::{Compiler, Match, Outcome, Program, Step};
 use renderer_string_domain::{
-    Alphabet, Answer, Cut, Interval, Place, Question, Search, Stage, Test,
+    Alphabet, Answer, Cut, Interval, Place, Question, Search, Split, Stage, Test, is_counted,
 };
 use std::sync::Arc;
 
@@ -734,6 +734,18 @@ fn staged(text: &str, stages: &[Stage]) -> Vec<u16> {
                 let units = text.into_iter().enumerate().filter(inside);
                 units.map(|(_, unit)| unit).collect()
             }
+            Stage::Split(split) => {
+                // The places in their order: the start, and before and behind each such unit.
+                let mut places = vec![0];
+                let units = text
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, unit)| **unit == split.unit);
+                places.extend(units.flat_map(|(i, _)| [i, i + 1]));
+                let place = |n: u32| places.get(n as usize).copied().unwrap_or(text.len());
+                let (from, to) = (place(split.from), split.to.map_or(text.len(), place));
+                text[from..to.max(from)].to_vec()
+            }
         };
     }
     text
@@ -765,6 +777,11 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
                 let stages: Vec<Stage> = (0..pick(4))
                     .map(|_| match pick(3) {
                         0 => Stage::Around(texts[pick(5) as usize].as_str().into(), "b".into()),
+                        1 if pick(2) == 0 => Stage::Split(Split {
+                            unit: 0x61 + pick(2) as u16,
+                            from: pick(5),
+                            to: (pick(2) == 0).then(|| pick(6)),
+                        }),
                         _ => Stage::Cut(Cut {
                             skip: pick(3),
                             last: (pick(3) == 0).then(|| pick(4)),
@@ -797,6 +814,7 @@ fn a_question_about_a_cut_is_answered_as_every_text_answers_it() {
                     stages,
                 }
             })
+            .filter(|question| is_counted(&question.stages))
             .collect();
         let has = |text: &str| {
             questions.iter().all(|question| {
