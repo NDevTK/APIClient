@@ -1,0 +1,15 @@
+# Google Chrome for Testing 159.0.8154.112
+loaded 0
+content
+load
+ready true complete true
+a timer true
+true true 0
+SyntaxError Failed to execute 'check' on 'FontFaceSet': Could not resolve 'zz' as a font.
+SyntaxError Could not resolve 'zz' as a font.
+false true
+loading false
+NetworkError A network error occurred.
+loading error
+done
+loaded false

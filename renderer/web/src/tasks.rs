@@ -5,6 +5,7 @@
 //! Time is the path's own: it stands still while nothing asks for it, and goes on to the next task when no other is left.
 
 use crate::event;
+use crate::fonts;
 use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
@@ -714,6 +715,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
         _ => {
             if is_complete {
                 refresh::loaded(s.interpreter, s.mem);
+                fonts::document_loaded(s.interpreter, s.mem);
             }
             Next::Return(Value::UNDEFINED)
         }

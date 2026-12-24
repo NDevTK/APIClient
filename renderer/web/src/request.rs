@@ -6,6 +6,7 @@ use crate::base64;
 use crate::blob;
 use crate::body;
 use crate::exchange;
+use crate::fonts;
 use crate::headers::{Guard, Headers};
 use crate::image;
 use crate::links;
@@ -600,6 +601,11 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             tasks::queue(interpreter, mem, fetched, [me]);
         }
         Use::Navigation | Use::Beacon => unreachable!("nothing waits for its answer"),
+        Use::Font if mem.get(r).promise != Value::HOLE => {
+            mem.edit(r).answer = answer;
+            let is_good = is_good(mem, r, answer) && fonts::is_one(interpreter.store, mem, answer);
+            fonts::answered(interpreter, mem, r, is_good);
+        }
         Use::Prefetch | Use::Font | Use::Track => mem.edit(r).answer = answer,
         Use::Pauses => mem.edit(r).answer = answer,
         Use::Exchange => {

@@ -6,6 +6,7 @@ use crate::browser;
 use crate::convert::given_back;
 use crate::cookie::{self, Cookies};
 use crate::custom_elements;
+use crate::fonts::FaceSet;
 use crate::given::Given;
 use crate::history::{self, Past};
 use crate::indexed_db::Factory;
@@ -65,6 +66,8 @@ record! {
                 pub cookies: Ref<Cookies>,
         /// File API §8 "blob URL store", once a script made an address: see `blob`.
                 pub blobs: Ref<Map>,
+        /// `document.fonts`, once a script asked for it.
+        pub fonts: Ref<FaceSet>,
         /// See `indexed_db`, once a script asked for it.
         pub databases: Ref<Factory>,
         /// Of `visit::Browser`: the user agent, the platform, and the languages with a space between two.

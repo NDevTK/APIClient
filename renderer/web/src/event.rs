@@ -1,6 +1,7 @@
 //! DOM §2.2 Interface Event and the interfaces that inherit from it. One whose attributes are all members of the dictionary that
 //! its constructor takes has no code of its own: a member's value is the attribute's.
 
+use crate::browser;
 use crate::convert;
 use crate::given::Given;
 use crate::member::{Built, NEW, attribute, does, web};
@@ -170,13 +171,26 @@ pub fn list(call: &Call<'_, '_>, place: u32) -> List<Value> {
 /// The attribute at this place of the dictionary. A list becomes a frozen array when it is first asked for.
 pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
     let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
-    match fields.get(call.mem, place) {
+    // A list that nobody gave is one without items.
+    let is_list = || {
+        let home = platform::interface_of(call.interpreter.store, call.mem, call.this_node());
+        let of = convert::fields(made_of(home.expect("an event"))).nth(place as usize);
+        of.is_some_and(|(_, to, _)| matches!(TYPES[*to as usize], Type::Sequence(_)))
+    };
+    let given = match fields.get(call.mem, place) {
+        Some(Value::HOLE) if is_list() => Some(Row::value(Row::of(call.mem, List::default()))),
+        given => given,
+    };
+    match given {
         Some(Value::HOLE) | None => Value::UNDEFINED,
         Some(v) => {
             let Some(list) = v.as_handle::<{ tag::STATE }, Row>() else {
                 return v;
             };
             let list = call.mem.get(list).cells;
+            let all: Vec<Value> = list.iter(call.mem).collect();
+            let all: Vec<Value> = all.into_iter().map(|v| shown(call, place, v)).collect();
+            let list = List::default().extend(call.mem, all);
             let array = call.interpreter.array(call.mem, list);
             let r = array.as_object().expect("an array");
             call.interpreter.restrict(call.mem, r, true);
@@ -184,6 +198,27 @@ pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
             array
         }
     }
+}
+
+/// Web IDL §3.2.17 Dictionary types: an item of the list at this place of the dictionary as a script gets it.
+fn shown(call: &mut Call<'_, '_>, place: u32, item: Value) -> Value {
+    let Some(given) = item.as_handle::<{ tag::STATE }, Row>() else {
+        return item;
+    };
+    let home = platform::interface_of(call.interpreter.store, call.mem, call.this_node());
+    let of = convert::fields(made_of(home.expect("an event"))).nth(place as usize);
+    let list = of.map(|(_, to, _)| TYPES[*to as usize]);
+    let of = match list {
+        Some(Type::Sequence(of) | Type::Frozen(of)) => TYPES[of as usize],
+        _ => unreachable!("only a list has items"),
+    };
+    let Type::Fields(of) = of else {
+        unreachable!("a script gives no other item that is a row");
+    };
+    let cells: Vec<Value> = call.mem.get(given).cells.iter(call.mem).collect();
+    let all = convert::fields(of).zip(cells).map(|(of, v)| (of.0, v));
+    let all = all.filter(|(_, v)| *v != Value::HOLE);
+    browser::object(call.interpreter, call.mem, all)
 }
 
 /// Puts what an `init` method was given behind its third argument into the members of these names, but for one of no name.

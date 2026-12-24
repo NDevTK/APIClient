@@ -132,3 +132,15 @@ partial interface IDBVersionChangeEvent {
   readonly attribute DOMString dataLoss;
   readonly attribute DOMString dataLossMessage;
 };
+
+partial interface FontFace {
+  attribute DOMString width;
+  attribute DOMString variant;
+  attribute DOMString sizeAdjust;
+};
+
+partial dictionary FontFaceDescriptors {
+  DOMString width;
+  DOMString variant = "normal";
+  DOMString sizeAdjust = "100%";
+};

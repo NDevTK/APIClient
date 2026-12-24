@@ -35,7 +35,7 @@ fn kept(call: &mut Call<'_, '_>, value: Value) -> Result<Value, Stop> {
 }
 
 /// A new object of script with these properties.
-fn object(
+pub fn object(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     all: impl IntoIterator<Item = (&'static str, Value)>,

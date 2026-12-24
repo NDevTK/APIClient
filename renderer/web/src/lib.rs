@@ -32,6 +32,7 @@ pub mod exchange;
 pub mod fetch;
 pub mod file_reader;
 pub mod focus;
+pub mod fonts;
 pub mod form_data;
 pub mod forms;
 pub mod gauges;
@@ -149,6 +150,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<streams::pipe::Pipe>(),
     Kind::of::<streams::iterate::Iter>(),
     Kind::of::<cookie::Cookies>(),
+    Kind::of::<fonts::Face>(),
+    Kind::of::<fonts::FaceSet>(),
     Kind::of::<indexed_db::records::Records>(),
     Kind::of::<indexed_db::Factory>(),
     Kind::of::<indexed_db::Database>(),
@@ -234,6 +237,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
                 browser::DOCUMENT,
                 html_element::DOCUMENT,
                 range::DOCUMENT,
+                fonts::DOCUMENT,
         selection::DOCUMENT,
         focus::SCOPE,
         view::DOCUMENT,
@@ -282,6 +286,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::File, &[blob::FILE]),
     (Home::FileList, &[blob::LIST]),
     (Home::FileReader, &[file_reader::MEMBERS]),
+    (Home::FontFace, &[fonts::FACE, fonts::DESCRIPTORS]),
+    (Home::FontFaceSet, &[fonts::SET]),
+    (Home::FontFaceSetLoadEvent, &[event::NEW_ONE]),
     (Home::FormData, &[form_data::FORM_DATA]),
     (Home::Headers, &[headers::MEMBERS]),
     (Home::History, &[history::HISTORY]),

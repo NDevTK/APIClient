@@ -342,6 +342,16 @@ fn transactions_go_as_in_chrome() {
 }
 
 #[test]
+fn faces_are_those_of_chrome() {
+    check("fonts");
+}
+
+#[test]
+fn fonts_are_ready_when_they_are_in_chrome() {
+    check("fonts-ready");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }

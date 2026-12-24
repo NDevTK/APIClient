@@ -192,6 +192,9 @@ pub struct Web {
     pub range_contents: Machine,
     pub range_insert: Machine,
     pub clone_node: Machine,
+    /// Those of `fonts`.
+    pub font_ended: Machine,
+    pub fonts_loaded: Machine,
     /// Those of `indexed_db`.
     pub to_key: Machine,
     pub operate: Machine,
@@ -829,6 +832,8 @@ pub fn tables() -> Tables {
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let font_ended = machine(&mut tables, "font_ended", 0, crate::fonts::ended);
+    let fonts_loaded = machine(&mut tables, "fonts_loaded", 1, crate::fonts::loaded);
     let to_key = machine(&mut tables, "to_key", 2, crate::indexed_db::key::convert);
     let operate = machine(
         &mut tables,
@@ -987,6 +992,8 @@ pub fn tables() -> Tables {
         range_insert,
         clone_node,
         decode,
+        font_ended,
+        fonts_loaded,
         to_key,
         operate,
         perform,

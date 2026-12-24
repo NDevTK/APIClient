@@ -1,0 +1,9 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+const set = document.fonts; let first = set.ready; print(set.status, set.size);
+first.then(got => print("ready", got === set, document.readyState, performance.timing.loadEventEnd > 0)); set.addEventListener("loadingdone", () => print("done"));
+document.addEventListener("DOMContentLoaded", () => print("content")); addEventListener("load", () => { print("load"); setTimeout(() => { print("a timer", first === set.ready); later(); }, 50); });
+const later = async () => { print(set.check("12px serif"), set.check("12px none"), (await set.load("12px none")).length); try { set.check("zz"); } catch (error) { print(error.name, error.message); } try { await set.load("zz"); } catch (error) { print(error.name, error.message); }
+  const face = new FontFace("none", "url(/none.woff2)"); set.add(face); print(set.check("12px none"), set.check("12px none", "")); const again = set.load("12px 'None'"); print(set.status, set.ready === first); await again.catch(error => print(error.name, error.message)); print(set.status, face.status); await set.ready; print(set.status, set.check("12px none")); };
+</script>

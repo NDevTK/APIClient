@@ -97,6 +97,9 @@ const INTERFACES = `
   FileList
   FileReader
   FocusEvent
+  FontFace
+  FontFaceSet
+  FontFaceSetLoadEvent
   FormData
   FormDataEvent
   HashChangeEvent
@@ -556,7 +559,17 @@ for (const home of homes) {
         case "iterable":
           indexed.push(`iterable: Some(${list("u16", member.idlType.map(type => typeNumber(type)))})`);
           break;
-                // Web IDL §3.7.11: the operation `values`, which `@@asyncIterator` is too.
+        // Web IDL §3.7.12: what it iterates over is each of its values, twice.
+        case "setlike": {
+          const of = typeNumber(member.idlType[0]);
+          indexed.push(`iterable: Some(${list("u16", [of, of])})`, "is_set: true");
+          const size = parse("interface X { readonly attribute unsigned long size; };")[0].members[0].idlType;
+          const gives = parse("interface X { attribute boolean x; };")[0].members[0].idlType;
+          put("size", `Member { name: "size", flags: 0, what: Attribute(&[(${typeNumber(size)}, Required)], Never, None) }`);
+          put("has", { bits, signatures: [`Signature { takes: &[(${of}, Required)], gives: ${typeNumber(gives)} }`], isStatic: false });
+          break;
+        }
+        // Web IDL §3.7.11: the operation `values`, which `@@asyncIterator` is too.
         case "async_iterable": {
           const gives = parse("interface X { attribute object x; };")[0].members[0].idlType;
           const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(gives)} }`;
