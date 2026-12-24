@@ -160,6 +160,28 @@ fn a_parameter_is_written_decoded() {
     assert!(findings(page)[0].not_asked);
 }
 
+/// One function writes for all of a page. Its callers are told apart, and so are the sources that they take.
+#[test]
+fn callers_of_one_function_are_told_apart() {
+    let program = |n| format!("<script>fired({n})</script>");
+    let (name, hash) = (program(1), "#%3Cscript%3Efired(2)%3C/script%3E");
+    check(
+        include_str!("../../../testing/findings/pages/helper-sources.html"),
+        &[("window.name", &name), ("location.hash", hash)],
+    );
+    // The caller that checks is attacked too, and nothing comes of it.
+    let page = include_str!("../../../testing/findings/pages/helper-checked.html");
+    let (found, attacks) = explore(page);
+    assert_eq!((found.len(), attacks), (1, 2), "{found:?}");
+    check(page, &[("window.name", &name)]);
+    // One call with another cut each time is one use.
+    let page = "<script>var i = 0; while (i < 3) document.write(name.slice(i++))</script>";
+    assert_eq!(explore(page).0.len(), 1);
+    // Of two calls in one function whose cuts differ, each is found by itself.
+    let page = "<script>function html(text) { document.write(text) } html(name.slice(1)); html(name.slice(2))</script>";
+    assert_eq!(explore(page).0.len(), 2);
+}
+
 /// Sixty-four paths come to one write. Where they differ in what no attacker sets, one attack is enough, whether it runs or not;
 /// where they differ in what the attacker's text was asked, none is made once one ran.
 #[test]

@@ -1741,7 +1741,7 @@ fn plain(v: Value) -> bool {
 }
 
 /// The number of the code that a frame runs and how far it is, or those of the call that ran the machine whose frame it is.
-fn place(mem: &Mem, frame: &[Value; FRAME]) -> (u32, u32) {
+pub fn place(mem: &Mem, frame: &[Value; FRAME]) -> (u32, u32) {
     let number = |cell: Reg| {
         frame[cell as usize]
             .as_int()

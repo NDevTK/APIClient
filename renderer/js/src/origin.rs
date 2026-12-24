@@ -38,7 +38,7 @@ pub enum Bound {
 }
 
 /// The numbers of a `Window`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Places {
     pub skip: u32,
     pub last: u32,
@@ -92,7 +92,7 @@ impl Places {
 
 /// Two places in a text counted by the units in it that are this one: 0 is the start, 2n - 1 stands before the n-th such unit
 /// and 2n behind it. A text with fewer such units ends before the place, as it does before `ALL`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Split {
     pub unit: u16,
     pub from: u32,
@@ -130,7 +130,7 @@ impl Split {
 }
 
 /// Between which places a text was cut.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Cutting {
     Places(Places),
     Split(Split),

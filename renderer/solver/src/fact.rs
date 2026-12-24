@@ -13,7 +13,7 @@ use renderer_string_domain::{Interval, Place, Test};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// What makes the text a question was about, in the order in which it is put together: see [`origin::Step`].
-#[derive(Clone, Debug)]
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum Step {
     Known(Text),
     /// What the source holds.
@@ -46,6 +46,11 @@ impl Fact {
             Step::Of(source) => Some(*source),
             _ => None,
         })
+    }
+
+    /// Whether both ask the same and have the same answer.
+    pub fn is_same(&self, other: &Fact) -> bool {
+        self.yes == other.yes && self.test == other.test && self.steps == other.steps
     }
 
     /// The digest of a path's facts, which it had before this one.

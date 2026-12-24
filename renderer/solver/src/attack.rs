@@ -7,15 +7,17 @@
 use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Step, steps};
+use crate::trail::Trail;
 use crate::way::{Source, Unforced, Way};
 use renderer_base::{Text, decode};
 use renderer_heap::Value;
+use renderer_js::origin::Bound;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{self, Holds};
-use renderer_js::{origin, text};
+use renderer_js::{interpret, text};
 use renderer_page::source::Class;
 use renderer_string_domain::{Place, Test};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a path is to do that an attack's text leads.
@@ -41,30 +43,65 @@ impl Attack {
 /// A text with an attacker's units where the page uses it.
 struct Use {
     sink: &'static str,
-    /// Where in the page's code, and where in what it is written into.
-    site: Site,
+    site: Rc<Site>,
     /// The path that came there, and what makes the text.
     way: Way,
     steps: Vec<Step>,
 }
 
-type Site = ((u32, u32), renderer_html::Place);
+/// Which use of a text it is. One that differs in any of this is another, and may be found beside it.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(crate) struct Site {
+    /// The places in the page's code of the call and of its callers, the innermost first and each once: a function that calls
+    /// itself is one caller however deep it is.
+    calls: Vec<(u32, u32)>,
+    /// Where the parser stands when it comes to the attacker's units.
+    place: renderer_html::Place,
+    /// How the text is made of its sources, without its known texts, which only say where the parser stands, and without its
+    /// cuts: a loop over the parts of an address uses each in one way, whether another part stands behind it or not.
+    steps: Vec<Step>,
+}
 
 /// The uses that were attacked. Of a site where a program ran no other is tried, and paths that differ in nothing an attack
 /// could meet come to it once.
 #[derive(Default)]
 pub(crate) struct Sites {
-    fired: HashSet<Site>,
-    tried: HashSet<Tried>,
+    fired: HashSet<Rc<Site>>,
+    /// The questions that the sources were asked on each path that came with these digests of them.
+    tried: HashMap<Tried, Vec<Vec<Asked>>>,
 }
 
-/// What an attack can meet on a path: the questions asked of its sources, by their digests, and whether one was given
-/// an answer.
+type Asked = Trail<Rc<Fact>>;
+
+/// What an attack can meet on a path: the digests of what its sources were asked, and whether one was given an answer.
 #[derive(PartialEq, Eq, Hash)]
 struct Tried {
-    site: Site,
+    site: Rc<Site>,
+    /// Those of the text, with their numbers.
+    steps: Vec<Step>,
     asked: Vec<(Name, u64)>,
     given: bool,
+}
+
+impl Sites {
+    /// Whether no path came to the site with the same questions and answers. Two sets of questions with one digest are told
+    /// apart by the questions.
+    fn is_new(&mut self, tried: Tried, asked: Vec<Asked>) -> bool {
+        let same = |a: &Asked, b: &Asked| {
+            a.iter().count() == b.iter().count()
+                && a.iter()
+                    .zip(b.iter())
+                    .all(|(a, b)| Rc::ptr_eq(a, b) || a.is_same(b))
+        };
+        let known = self.tried.entry(tried).or_default();
+        let is_new = !known
+            .iter()
+            .any(|known| known.iter().zip(&asked).all(|(a, b)| same(a, b)));
+        if is_new {
+            known.push(asked);
+        }
+        is_new
+    }
 }
 
 /// An attack that ran its program on a page whose every step was its own.
@@ -91,9 +128,9 @@ impl Finding {
 }
 
 impl Explorer<'_> {
-    /// A script writes `text` into the document at this place of its code. An attack on it is sought by itself; the page goes on
+    /// A script writes `text` into the document. An attack on it is sought by itself; the page goes on
     /// as it would.
-    pub(crate) fn write(&mut self, here: &Here, text: Value, site: (u32, u32)) {
+    pub(crate) fn write(&mut self, here: &Here, text: Value) {
         // Where another text is not the visit's, no attack is a finding.
         //
         // Residual: what such a path would run is not said. The diff that states what a sink's attack rested on seeks it too.
@@ -119,13 +156,24 @@ impl Explorer<'_> {
         let Some(at) = first.map(|run| run.at) else {
             return;
         };
-        let site = (site, self.place_at(text, at));
+        let (place, calls) = self.stands(text, at);
+        let site = Rc::new(Site {
+            calls,
+            place,
+            steps: steps
+                .iter()
+                .filter(|step| !is_cut(step))
+                .map(without_text)
+                .collect(),
+        });
         let tried = Tried {
-            site,
+            site: site.clone(),
+            steps: steps.iter().map(without_text).collect(),
             asked: set.iter().map(|of| (of.name, of.asked)).collect(),
             given: here.way.given() > 0,
         };
-        if self.sites.fired.contains(&site) || !self.sites.tried.insert(tried) {
+        let asked = set.iter().map(|of| of.facts.clone()).collect();
+        if self.sites.fired.contains(&site) || !self.sites.is_new(tried, asked) {
             return;
         }
         self.attacks += 1;
@@ -142,15 +190,22 @@ impl Explorer<'_> {
         });
     }
 
-    /// Where the parser stands once it has read the text that a script writes up to this unit.
-    fn place_at(&mut self, text: Value, at: u32) -> renderer_html::Place {
+    /// Where the parser stands once it has read the text that a script writes up to this unit, and the calls that write it.
+    fn stands(&mut self, text: Value, at: u32) -> (renderer_html::Place, Vec<(u32, u32)>) {
         let other = self.world.fork();
         let mine = self.world.switch(other);
-        let [from, to] = [0, at].map(origin::Bound::Start);
+        let [from, to] = [0, at].map(Bound::Start);
         let before = text::cut_at(self.store, &mut self.world.mem, text, from, to);
         let place = self.pages.place_behind(&mut self.world, before);
+        let (mut calls, mut seen) = (Vec::new(), HashSet::new());
+        let world = &mut self.world;
+        while world.stack.size() > 0 {
+            let call = interpret::place(&world.mem, world.stack.frame());
+            calls.extend(Some(call).filter(|call| seen.insert(*call)));
+            world.stack.pop(&world.mem);
+        }
         drop(self.world.switch(mine));
-        place
+        (place, calls)
     }
 
     /// Whether another attack on the same use ran its program by now.
@@ -165,7 +220,7 @@ impl Explorer<'_> {
             return;
         }
         let program = format!("fired({})", attack.number);
-        let texts = breakouts(self.store, of.site.1, &program, true);
+        let texts = breakouts(self.store, of.site.place, &program, true);
         let Some(payload) = texts.into_iter().nth(attack.turn) else {
             return;
         };
@@ -202,7 +257,7 @@ impl Explorer<'_> {
             return true;
         }
         if let Some(finding) = finding {
-            self.sites.fired.insert(attack.of.site);
+            self.sites.fired.insert(attack.of.site.clone());
             self.findings.push(finding);
             return true;
         }
@@ -222,4 +277,15 @@ fn spelled(payload: &Text, steps: &[Step]) -> Text {
         c => decode::escapes(c).to_string(),
     });
     Text::from(&spelled.collect::<String>()[..])
+}
+
+fn without_text(step: &Step) -> Step {
+    match step {
+        Step::Known(_) => Step::Known(Text::from("")),
+        step => step.clone(),
+    }
+}
+
+fn is_cut(step: &Step) -> bool {
+    matches!(step, Step::Cut(_))
 }

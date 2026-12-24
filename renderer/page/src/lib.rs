@@ -62,8 +62,6 @@ pub enum Rest {
     Write {
         parser: Ref<Parser>,
         text: Value,
-        /// The code and the place in it of the call.
-        site: (u32, u32),
     },
     /// The program that an attack brings called `fired` with this.
     Fired(Value),
@@ -262,8 +260,6 @@ impl<'s> Pages<'s> {
             interpret::Rest::Host {
                 call: Name::WRITE,
                 value,
-                code,
-                at,
                 ..
             } => {
                 let written = example(&world.mem, value).filter(|v| text::is_text(*v));
@@ -275,11 +271,7 @@ impl<'s> Pages<'s> {
                 let page = world.anchor::<Page>();
                 world.mem.edit(page).written = text;
                 let parser = Self::parser(world);
-                self.asks_writes.then_some(Rest::Write {
-                    parser,
-                    text,
-                    site: (code, at),
-                })
+                self.asks_writes.then_some(Rest::Write { parser, text })
             }
             interpret::Rest::Host { value, .. } => {
                 machine::answer(&mut world.stack, Value::UNDEFINED);
