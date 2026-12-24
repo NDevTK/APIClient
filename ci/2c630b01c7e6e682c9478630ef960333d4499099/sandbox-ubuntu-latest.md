@@ -1,7 +1,7 @@
 # host matrix
 runner: Linux X64 (ubuntu26 20261214.36.1)
 revision: 2c630b01c7e6e682c9478630ef960333d4499099
-run: https://github.com/NDevTK/APIClient/actions/runs/51538993140 attempt 1
+run: https://github.com/NDevTK/APIClient/actions/runs/51541586819 attempt 1
 
 ## toolchain
 command: rustc -vV
@@ -20,7 +20,7 @@ LLVM version: 22.1.6
 ## clippy (probe)
 command: cargo clippy --locked --profile host-dev -p apiclient-sandbox --features probe --all-targets -- -D warnings
 exit: 0
-seconds: 2
+seconds: 3
 ```
     Updating crates.io index
  Downloading crates ...
@@ -28,7 +28,7 @@ seconds: 2
    Compiling libc v0.2.191
    Compiling apiclient-check v0.0.0 (/home/runner/work/APIClient/APIClient/host/check)
    Compiling apiclient-sandbox v0.0.0 (/home/runner/work/APIClient/APIClient/host/sandbox)
-    Finished `host-dev` profile [optimized + debuginfo] target(s) in 2.15s
+    Finished `host-dev` profile [optimized + debuginfo] target(s) in 2.56s
 ```
 
 ## apparmor profile
@@ -46,7 +46,7 @@ seconds: 12
    Compiling apiclient-sandbox v0.0.0 (/home/runner/work/APIClient/APIClient/host/sandbox)
    Compiling apiclient-check v0.0.0 (/home/runner/work/APIClient/APIClient/host/check)
    Compiling libc v0.2.191
-    Finished `host-dev` profile [optimized + debuginfo] target(s) in 3.18s
+    Finished `host-dev` profile [optimized + debuginfo] target(s) in 3.15s
      Running `target/host-dev/examples/sandbox_probe`
 landlock ABI	Some(8)
 no_new_privs	Exit(1)	Exit(0)	holds
@@ -77,10 +77,10 @@ ran:
 ## hostile engine
 command: cargo run --locked --profile host-dev -p apiclient-sandbox --example hostile_engine
 exit: 0
-seconds: 7
+seconds: 8
 ```
    Compiling apiclient-sandbox v0.0.0 (/home/runner/work/APIClient/APIClient/host/sandbox)
-    Finished `host-dev` profile [optimized + debuginfo] target(s) in 2.60s
+    Finished `host-dev` profile [optimized + debuginfo] target(s) in 2.57s
      Running `target/host-dev/examples/hostile_engine`
 engine: a file read	refused 1	done	holds
 engine: a file written	refused 1	done	holds
@@ -162,14 +162,14 @@ exit: 0
 seconds: 31
 ```
  Downloading crates ...
-  Downloaded serde_json v1.0.157
   Downloaded itoa v1.0.19
-  Downloaded zmij v1.0.23
-  Downloaded serde_core v1.0.230
+  Downloaded serde_json v1.0.157
   Downloaded memchr v2.8.4
+  Downloaded serde_core v1.0.230
+  Downloaded zmij v1.0.23
   Downloaded libc v0.2.192
-   Compiling renderer-unicode v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/unicode)
    Compiling renderer-base v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/base)
+   Compiling renderer-unicode v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/unicode)
    Compiling renderer-heap v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/heap)
    Compiling renderer-idl v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/idl)
    Compiling renderer-regexp v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/regexp)
@@ -183,19 +183,19 @@ seconds: 31
    Compiling zmij v1.0.23
    Compiling renderer-string-domain v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/string_domain)
    Compiling renderer-js v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/js)
-   Compiling apiclient-renderer v0.0.0 (/home/runner/work/APIClient/APIClient/host/renderer)
-   Compiling apiclient-messages v0.0.0 (/home/runner/work/APIClient/APIClient/messages)
    Compiling serde_json v1.0.157
-   Compiling itoa v1.0.19
+   Compiling apiclient-messages v0.0.0 (/home/runner/work/APIClient/APIClient/messages)
+   Compiling apiclient-renderer v0.0.0 (/home/runner/work/APIClient/APIClient/host/renderer)
    Compiling memchr v2.8.4
    Compiling renderer-dom v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/dom)
-   Compiling renderer-css v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/css)
    Compiling renderer-html v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/html)
+   Compiling renderer-css v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/css)
    Compiling renderer-web v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/web)
    Compiling renderer-page v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/page)
+   Compiling itoa v1.0.19
    Compiling renderer-solver v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/solver)
    Compiling apiclient-renderer-process v0.0.0 (/home/runner/work/APIClient/APIClient/renderer_process)
-    Finished `test` profile [optimized + debuginfo] target(s) in 30.50s
+    Finished `test` profile [optimized + debuginfo] target(s) in 30.37s
      Running unittests src/main.rs (target/debug/deps/apiclient_renderer_process-16d15950819092f7)
 
 running 1 test
@@ -244,14 +244,14 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 ## engine processes against the zone
 command: cargo test --locked --profile host-dev -p apiclient-engine --test engine_process_ends
 exit: 0
-seconds: 359
+seconds: 363
 ```
+   Compiling rayon-core v1.13.0
+   Compiling fnv v1.0.7
    Compiling rustix v1.1.6
-   Compiling bitflags v2.13.2
-   Compiling cpufeatures v0.2.17
+   Compiling bumpalo v3.20.4
    Compiling sha2 v0.10.9
    Compiling gimli v0.33.0
-   Compiling bumpalo v3.20.4
    Compiling cranelift-bforest v0.138.0
    Compiling postcard v1.2.0
    Compiling wasmtime-internal-versioned-export-macros v51.0.0
@@ -260,71 +260,71 @@ seconds: 359
    Compiling regalloc2 v0.15.3
    Compiling cranelift-control v0.138.0
    Compiling semver v1.0.28
-   Compiling wasmtime-internal-cranelift v51.0.0
    Compiling shlex v2.0.1
+   Compiling wasmtime-internal-cranelift v51.0.0
    Compiling find-msvc-tools v0.1.16
    Compiling cc v1.12.0
    Compiling wasmparser v0.263.0
+   Compiling memchr v2.8.3
    Compiling termcolor v1.4.1
    Compiling leb128fmt v0.1.0
-   Compiling memchr v2.8.3
-   Compiling object v0.40.0
    Compiling wasm-encoder v0.263.0
    Compiling wasmprinter v0.263.0
+   Compiling object v0.40.0
    Compiling wasmtime v51.0.0
-   Compiling either v1.19.0
-   Compiling wasmtime-internal-component-util v51.0.0
    Compiling apiclient-fonts v0.0.0 (/home/runner/work/APIClient/APIClient/host/fonts)
+   Compiling wasmtime-internal-component-util v51.0.0
+   Compiling either v1.19.0
    Compiling wasmtime-environ v51.0.0
    Compiling async-trait v0.1.92
    Compiling linux-raw-sys v0.12.1
-   Compiling cranelift-frontend v0.138.0
    Compiling cranelift-native v0.138.0
+   Compiling cranelift-frontend v0.138.0
    Compiling itertools v0.14.0
    Compiling libc v0.2.191
    Compiling apiclient-engine v0.0.0 (/home/runner/work/APIClient/APIClient/host/engine)
    Compiling rayon v1.12.0
    Compiling memfd v0.6.6
    Compiling wasmtime-internal-jit-icache-coherence v51.0.0
+   Compiling renderer-unicode v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/unicode)
    Compiling apiclient-compression v0.0.0 (/home/runner/work/APIClient/APIClient/host/compression)
    Compiling once_cell v1.21.4
-   Compiling renderer-unicode v0.0.0 (/home/runner/work/APIClient/APIClient/renderer/unicode)
    Compiling apiclient-images v0.0.0 (/home/runner/work/APIClient/APIClient/host/images)
    Compiling apiclient-sandbox v0.0.0 (/home/runner/work/APIClient/APIClient/host/sandbox)
    Compiling apiclient-check v0.0.0 (/home/runner/work/APIClient/APIClient/host/check)
-    Finished `host-dev` profile [optimized + debuginfo] target(s) in 5m 38s
+    Finished `host-dev` profile [optimized + debuginfo] target(s) in 5m 43s
      Running ../../testing/native/engine_process_ends.rs (target/host-dev/deps/engine_process_ends-7def145686ff32f0)
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11313,11314]}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11882,11883]}
 stand-in output
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11313,11314],"exit":"code","status":0}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11322,11323]}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11322,11323],"exit":"killed"}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11324,11325]}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11324,11325],"exit":"killed"}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11326,11327]}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11326,11327],"exit":"killed"}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11329,11331]}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11332,11333]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11882,11883],"exit":"code","status":0}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11890,11891]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11890,11891],"exit":"killed"}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11892,11893]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11892,11893],"exit":"killed"}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11894,11895]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11894,11895],"exit":"killed"}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11897,11899]}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11900,11901]}
 stand-in output
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11332,11333],"exit":"code","status":0}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11334,11335]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11900,11901],"exit":"code","status":0}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11902,11903]}
 stand-in output
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11334,11335],"exit":"code","status":0}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11338,11339]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11902,11903],"exit":"code","status":0}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11905,11907]}
 stand-in output
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11341,11343]}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11909,11911]}
 stand-in output
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11341,11343],"exit":"code","status":0}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11344,11345]}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11344,11345],"exit":"code","status":0}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11350,11351]}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11352,11353]}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11352,11353],"exit":"code","status":0}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11350,11351],"exit":"code","status":0}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11363,11364]}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11363,11364],"exit":"code","status":0}
-@PROCESS {"role":"engine","zone_pid":11311,"pids":[11365,11366]}
-@ENDED {"role":"engine","zone_pid":11311,"pids":[11365,11366],"exit":"terminated","status":31}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11909,11911],"exit":"code","status":0}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11912,11913]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11912,11913],"exit":"code","status":0}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11918,11919]}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11920,11921]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11920,11921],"exit":"code","status":0}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11918,11919],"exit":"code","status":0}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11931,11932]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11931,11932],"exit":"code","status":0}
+@PROCESS {"role":"engine","zone_pid":11880,"pids":[11933,11934]}
+@ENDED {"role":"engine","zone_pid":11880,"pids":[11933,11934],"exit":"terminated","status":31}
 engine_process_ends: every row holds
 ```
 ran:
