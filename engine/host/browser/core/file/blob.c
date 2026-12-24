@@ -34,6 +34,7 @@
 #include "core/byte_reader.h"
 #include "core/file/blob.h"
 #include "core/file/file_list.h"
+#include "core/crypto/random_source.h"
 #include "core/idl_args.h"
 #include "core/agent_state.h"
 #include "core/realm.h"
@@ -329,10 +330,8 @@ static JSValue blob_alloc(JSContext *ctx, JSValueConst proto, const char *bytes,
  * what the URL is for: `URL.createObjectURL(blob)` is how a page keeps bytes alive under a name it can hand to
  * an <img> or a fetch, and revoking is how it stops.
  *
- * THE URL IS DERIVED, NOT DRAWN AT RANDOM. §8.1 says the path is a UUID, and a browser generates one; this
- * engine is deterministic on purpose — a time-travel resume must produce the byte-identical URL, or a flow that
- * stored one and a flow that resumes to read it disagree about which entry they mean. A counter is unique for
- * exactly as long as a random UUID is, and it is unique by construction rather than with high probability.
+ * §8.1's UUID is drawn from core/crypto/random_source.h, so a resume produces the byte-identical URL: a flow that
+ * stored one and a flow that resumes to read it agree on which entry they mean.
  *
  * AND THE STORE THAT SENTENCE IS ABOUT IS THE PART THAT COULD NOT RESUME. It was a `realloc`'d array of
  * `{ char *url; JSValue blob; }` with the counter beside it as a `static unsigned`, which is the shape
@@ -422,7 +421,7 @@ char *blob_url_create(JSContext *ctx, JSValueConst obj)
 {
     UrlRecord base;
     const char *base_str = document_url(ctx);
-    char *origin = NULL, *url;
+    char *origin = NULL, *url, uuid[RANDOM_UUID_SIZE];
     size_t n;
     uint32_t mint = 0, slot, have;
     JSValue q, entry, nv;
@@ -452,7 +451,8 @@ char *blob_url_create(JSContext *ctx, JSValueConst obj)
     n = strlen("blob:") + strlen(origin ? origin : "null") + 1 + 36 + 1;
     url = lexbor_malloc(n);
     CHECK(url, "blob: OOM minting an object URL");
-    snprintf(url, n, "blob:%s/%08x-0000-4000-8000-%012x", origin ? origin : "null", mint, mint);
+    random_source_uuid(CONCOLIC_ENV_CALL_BLOB_URL, uuid);
+    snprintf(url, n, "blob:%s/%s", origin ? origin : "null", uuid);
     free(origin);
 
     entry = JS_NewArray(ctx);
