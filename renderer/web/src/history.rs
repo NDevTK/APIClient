@@ -380,6 +380,11 @@ pub fn go(s: &mut Step<'_, '_>, replaces: bool) -> Next {
     leave(s, to, replaces)
 }
 
+/// Follows a link to an address: §7.4.2.2 "navigate".
+pub fn follow(s: &mut Step<'_, '_>, to: Value) -> Next {
+    leave(s, to, false)
+}
+
 /// The setter of a part.
 fn change(s: &mut Step<'_, '_>, set: fn(&mut Url, &str)) -> Next {
     let (given, store) = (s.given(0), s.interpreter.store);

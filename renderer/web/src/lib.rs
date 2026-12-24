@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod abort;
+pub mod activation;
 pub mod address;
 pub mod ambient;
 pub mod body;
@@ -29,6 +30,7 @@ pub mod markup;
 pub mod media;
 pub mod member;
 pub mod module;
+pub mod mouse;
 pub mod named;
 pub mod node;
 pub mod observer;
@@ -130,7 +132,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT]),
     (Home::HTMLImageElement, &[script::IMAGE]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
@@ -143,6 +145,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::MessagePort, &[channel::PORT]),
+        (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
@@ -157,6 +160,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::PerformanceObserver, &[timeline::OBSERVER]),
     (Home::PerformanceObserverEntryList, &[performance::ENTRIES]),
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
+        (Home::PointerEvent, &[event::NEW_ONE, mouse::POINTER]),
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),

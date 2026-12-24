@@ -93,7 +93,8 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                 if free || v.is_finite() {
                     Now::Is(Value::number(v))
                 } else {
-                    Now::Wrong("The provided double value is non-finite.".to_owned())
+                    let kind = if single { "float" } else { "double" };
+                    Now::Wrong(format!("The provided {kind} value is non-finite."))
                 }
             }
             other => other.into(),
@@ -495,7 +496,10 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                     .expect("read just now");
                 let v = s.at(NOW);
                 let failed = |s: &mut Step<'_, '_>, why: &str| {
-                    let of = of.name;
+                    // Chrome names the dictionary that has the member itself.
+                    let has = |of: &&Dictionary| of.members.iter().any(|own| own.0 == name);
+                    let of = std::iter::successors(Some(of), |of| of.parent).find(has);
+                    let of = of.expect("one of them has it").name;
                     wrong(
                         s,
                         &format!("Failed to read the '{name}' property from '{of}': {why}"),

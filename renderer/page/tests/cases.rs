@@ -219,6 +219,11 @@ fn a_javascript_address_runs_as_in_chrome() {
 }
 
 #[test]
+fn a_click_follows_a_link_as_in_chrome() {
+    check("click");
+}
+
+#[test]
 fn modules_run_in_the_order_of_chrome() {
     check("modules");
 }

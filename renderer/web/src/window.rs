@@ -21,6 +21,7 @@ use renderer_js::object::{ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
 use renderer_js::text;
+use renderer_js::unknown::example;
 
 record! {
     /// What the global object of a realm keeps.
@@ -221,6 +222,16 @@ pub fn visited_value(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Va
     let held = mem.get(window(interpreter, mem)).held;
     let place = place.expect("one of the sources") as u32;
     held.get(mem, place).expect("a text for each source")
+}
+
+/// HTML §7.3.1 a navigable's "target name" as it is now, whoever gave it.
+pub fn target_name(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
+    let held = mem.get(window(interpreter, mem)).held;
+    let given = held.get(mem, SOURCES.len() as u32);
+    match given.and_then(|given| example(mem, given)) {
+        Some(given) => text::whole(interpreter.store, mem, given).to_string(),
+        None => visited(interpreter, mem, "window.name"),
+    }
 }
 
 /// DOM §4.5 "set the URL" of the page's document, to one of the same origin: what `location` reads is of the new one. A part that

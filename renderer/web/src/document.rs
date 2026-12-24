@@ -5,6 +5,7 @@ use crate::collection::{self, Filter, of_document};
 use crate::element::{
     by_class_name, by_tag_name, by_tag_name_ns, extract, is_element_name, lowered,
 };
+use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Act, Built, NEW, does, steps};
@@ -112,6 +113,18 @@ pub const MEMBERS: &[Built] = &[
         let name = QName::written(store, uri.as_ref(), prefix.as_ref(), &local);
         let r = node::element(store, call.mem, this, name, Ref::NONE, 0);
         Ok(Value::object(r))
+    }),
+    does("createEvent", |call| {
+        let given = call
+            .text_of(0)
+            .map_or(String::new(), |name| name.to_string());
+        match event::create_bare(call, &given.to_ascii_lowercase()) {
+            Some(event) => Ok(Value::object(event?)),
+            None => {
+                let why = format!("The provided event type ('{given}') is invalid.");
+                Err(exception::throw(call, "NotSupportedError", &why))
+            }
+        }
     }),
     does("createDocumentFragment", |call| {
         let this = call.this_node();

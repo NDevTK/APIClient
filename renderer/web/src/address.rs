@@ -54,6 +54,18 @@ fn base(store: &Store, mem: &Mem, document: Ref<Node>) -> (Option<Url>, bool) {
     (own, false)
 }
 
+/// The `target` of the first base element that has one: HTML §4.2.3 "get an element's target".
+pub fn target_of(store: &Store, mem: &Mem, document: Ref<Node>) -> Option<Value> {
+    if !node::has_bases(mem, document) {
+        return None;
+    }
+    let all = std::iter::successors(Some(document), |at| {
+        Some(node::after(mem, document, *at)?.0)
+    });
+    let mut bases = all.filter(|r| mem.get(*r).name() == QName::html(Name::BASE));
+    bases.find_map(|r| attributes::get(mem, r, QName::plain(store.name("target"))))
+}
+
 /// "Document base URL", serialized.
 pub fn base_of(store: &Store, mem: &Mem, document: Ref<Node>) -> String {
     let base = base(store, mem, document).0;

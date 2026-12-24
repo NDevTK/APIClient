@@ -153,6 +153,7 @@ pub struct Web {
     pub run_module: Machine,
     pub import_map: Machine,
     pub javascript: Machine,
+    pub activate: Machine,
     pub restore: Machine,
     pub rejects: u32,
     /// `history::traverse`.
@@ -593,7 +594,7 @@ pub fn tables() -> Tables {
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
-    let dispatch = machine(&mut tables, "dispatch", 6, crate::target::dispatch);
+    let dispatch = machine(&mut tables, "dispatch", 7, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let compile = machine(&mut tables, "compile", 1, handler::compile);
@@ -616,6 +617,7 @@ pub fn tables() -> Tables {
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
     let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
+    let activate = machine(&mut tables, "activate", 0, crate::activation::activate);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
@@ -717,6 +719,7 @@ pub fn tables() -> Tables {
         run_module,
         import_map,
         javascript,
+        activate,
         restore,
         rejects,
         traverse,
@@ -745,7 +748,7 @@ pub fn tables() -> Tables {
 }
 
 /// The algorithms of an interface that a page finds: one of `BUILT`, an event's or an HTML element's.
-fn built(home: Home) -> Option<Vec<Built>> {
+pub fn built(home: Home) -> Option<Vec<Built>> {
     if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
         return Some(of.1.concat());
     }

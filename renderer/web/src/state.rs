@@ -33,6 +33,12 @@ pub fn unbuilt(state: State) -> Option<&'static str> {
     }
 }
 
+/// Whether the element is a form control that is disabled: HTML §4.10.19.5.
+pub fn is_disabled_control(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    let states = States { store, mem };
+    states.is_one(r, &["button", "input", "select", "textarea"]) && states.is_disabled(r)
+}
+
 impl States<'_> {
     fn value(self, r: Ref<Node>, name: &str) -> Option<Value> {
         let attributes = node::attributes(self.mem, r);

@@ -23,6 +23,8 @@ pub mod flag {
     pub const BUBBLES: u16 = 1 << 6;
     pub const CANCELABLE: u16 = 1 << 7;
     pub const TRUSTED: u16 = 1 << 8;
+    /// Made by createEvent() and not given a type yet: the "initialized flag" turned round.
+    pub const BARE: u16 = 1 << 9;
 }
 
 /// The values of one item of an event's path: the invocation target, the shadow-adjusted target or null, and whether the first
@@ -118,6 +120,15 @@ pub fn is_whole(home: Home) -> bool {
             .all(|member| matches!(member.what, What::Attribute(..)) && is_field(member.name))
 }
 
+/// The list at this place of the dictionary, as the constructor was given it.
+pub fn list(call: &Call<'_, '_>, place: u32) -> List<Value> {
+    let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
+    let list = fields
+        .get(call.mem, place)
+        .and_then(|v| v.as_handle::<{ tag::STATE }, Row>());
+    list.map_or(List::default(), |list| call.mem.get(list).cells)
+}
+
 /// The attribute at this place of the dictionary. A list becomes a frozen array when it is first asked for.
 pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
     let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
@@ -138,7 +149,7 @@ pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
 }
 
 /// Puts what an `init` method was given behind its third argument into the members of these names.
-fn fill(call: &mut Call<'_, '_>, home: Home, names: &[&str]) -> Result<Value, Stop> {
+pub fn fill(call: &mut Call<'_, '_>, home: Home, names: &[&str]) -> Result<Value, Stop> {
     if initialize(call) {
         let cells = call.mem.get(call.mem.get(this(call)).fields).cells;
         for (i, name) in names.iter().enumerate() {
@@ -216,6 +227,40 @@ pub fn create(
     let state = of(mem, r);
     mem.edit(state).flags |= flags | flag::TRUSTED;
     r
+}
+
+/// DOM §4.5 "createEvent(interface)": an event of the interface that this name in lower case is one of, with no type yet, or none.
+pub fn create_bare(call: &mut Call<'_, '_>, name: &str) -> Option<Result<Ref<Object>, Stop>> {
+    const NOT_BUILT: Stop = Stop::Gap("createEvent() of an interface that is not built");
+    let home = match name {
+        "beforeunloadevent" => Home::BeforeUnloadEvent,
+        "compositionevent" => Home::CompositionEvent,
+        "customevent" => Home::CustomEvent,
+        "event" | "events" | "htmlevents" | "svgevents" => Home::Event,
+        "focusevent" => Home::FocusEvent,
+        "hashchangeevent" => Home::HashChangeEvent,
+        "keyboardevent" => Home::KeyboardEvent,
+        "messageevent" => Home::MessageEvent,
+        "mouseevent" | "mouseevents" => Home::MouseEvent,
+        "storageevent" => Home::StorageEvent,
+        "uievent" | "uievents" => Home::UIEvent,
+        // The table of the interfaces does not have these yet.
+        "devicemotionevent"
+        | "deviceorientationevent"
+        | "dragevent"
+        | "textevent"
+        | "touchevent" => return Some(Err(NOT_BUILT)),
+        _ => return None,
+    };
+    if crate::member::built(home).is_none() || dictionary(home.interface()).is_none() {
+        return Some(Err(Stop::Gap(
+            "createEvent() of an interface that is not built",
+        )));
+    }
+    let r = create(call.interpreter, call.mem, home, "", 0, &[]);
+    let state = of(call.mem, r);
+    call.mem.edit(state).flags = flag::BARE;
+    Some(Ok(r))
 }
 
 /// The constructor of every interface of an event.
@@ -316,9 +361,12 @@ pub const CUSTOM: &[Built] = &[does("initCustomEvent", |call| {
     fill(call, Home::CustomEvent, &["detail"])
 })];
 
-pub const UI: &[Built] = &[does("initUIEvent", |call| {
-    fill(call, Home::UIEvent, &["view", "detail"])
-})];
+pub const UI: &[Built] = &[
+    does("initUIEvent", |call| {
+        fill(call, Home::UIEvent, &["view", "detail"])
+    }),
+    does("which", crate::mouse::which),
+];
 
 pub const MESSAGE: &[Built] = &[does("initMessageEvent", |call| {
     let names = ["data", "origin", "lastEventId", "source", "ports"];

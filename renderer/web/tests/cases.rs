@@ -258,6 +258,11 @@ fn chance_is_given_as_in_chrome() {
 }
 
 #[test]
+fn events_of_a_mouse_are_those_of_chrome() {
+    check("mouse");
+}
+
+#[test]
 fn trees_are_walked_as_in_chrome() {
     check("traversal");
 }
