@@ -166,7 +166,7 @@ pub const MEMBERS: &[Built] = &[
             call.mem, this, target, data,
         )))
     }),
-    steps("importNode", 3, |s| clone(s, true)),
+    steps("importNode", 4, |s| clone(s, true)),
     steps("adoptNode", 1, adopt),
 ];
 
@@ -256,7 +256,7 @@ pub const IMPLEMENTATION: &[Built] = &[
         let document = node::document(call.mem, Home::XMLDocument, realm);
         if let Some(doctype) = call.given_node(2).some() {
             if !call.mem.get(doctype).parent().is_none() {
-                tree::remove(call.mem, doctype);
+                tree::remove(call.interpreter.store, call.mem, doctype);
             }
             node::set_owner(call.interpreter.store, call.mem, doctype, document);
             node::append(call.mem, document, doctype);
@@ -532,8 +532,14 @@ fn adopt(s: &mut Step<'_, '_>) -> Next {
             let why = "The node provided is a shadow root, which may not be adopted.";
             return exception::next(s, "HierarchyRequestError", why);
         }
-        if !node.parent().is_none() {
-            tree::remove(s.mem, root);
+        if node.is_a(Kind::Attribute) {
+            // One of an element leaves it.
+            if let Some(element) = node::attribute_element(s.mem, root).some() {
+                let name = s.mem.get(root).name();
+                crate::element::change_of(s.interpreter, s.mem, element, name, None);
+            }
+        } else if !node.parent().is_none() {
+            tree::remove(s.interpreter.store, s.mem, root);
         }
         if s.mem.get(root).owner() == document {
             return Next::Return(Value::object(root));

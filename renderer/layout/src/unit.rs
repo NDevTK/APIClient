@@ -12,6 +12,8 @@ const ONE: f32 = 64.0;
 impl LayoutUnit {
     pub const ZERO: LayoutUnit = LayoutUnit(0);
     pub const MAX: LayoutUnit = LayoutUnit(i32::MAX);
+    /// Less than any sum of lengths.
+    pub const NONE: LayoutUnit = LayoutUnit(i32::MIN / 4);
 
     /// Cut towards zero.
     pub fn of(pixels: f32) -> LayoutUnit {
@@ -24,6 +26,11 @@ impl LayoutUnit {
 
     pub fn round_of(pixels: f32) -> LayoutUnit {
         LayoutUnit((pixels * ONE).round() as i32)
+    }
+
+    /// The nearest to so many pixels.
+    pub fn nearest(pixels: f64) -> LayoutUnit {
+        LayoutUnit((pixels * 64.0).round() as i32)
     }
 
     pub const fn whole(pixels: i32) -> LayoutUnit {

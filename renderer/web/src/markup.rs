@@ -5,11 +5,13 @@
 //! until then a path that asks for it ends by that name.
 
 use crate::convert::given_back;
+use crate::custom_elements;
 use crate::element;
 use crate::exception;
 use crate::given::Given;
 use crate::member::{Act, Built, NEW, does, steps, thread, web};
 use crate::platform;
+use crate::shadow;
 use crate::tree::{self, Mode, PIECE};
 use crate::window;
 use renderer_content::store::Name;
@@ -20,23 +22,57 @@ use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::{Html, Parser, Rest, Start};
 use renderer_idl::Home;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, D, E, Machine, Next, OWN, Step};
 use renderer_js::need;
-use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::object::{Class, ObjectValue, Row, tag};
 use renderer_js::store::Store;
 use renderer_js::text::{self, Flat};
 
 pub const XML: &str = "the markup of an XML document";
 
-pub const ELEMENT: &[Built] = &[
+/// Residual: HTML §8.6 HTML sanitization. A path that names a sanitizer ends by this name; the diff that builds the Sanitizer interface
+/// and setHTML() asks it.
+const SANITIZER: &str = "markup with a sanitizer";
+
+/// Whether the options of a member name one: a configuration of which nothing is given is none.
+fn has_sanitizer(mem: &Mem, given: Value) -> bool {
+    let cells = mem.get(Row::at(given)).cells;
+    (0..cells.len()).any(|i| cells.get(mem, i) != Some(Value::HOLE))
+}
+
+/// Of an element and of a shadow root.
+pub const INNER: &[Built] = &[
     Built {
         name: "innerHTML",
-        does: Act::Steps(6, |s| serialize(s, false)),
-        sets: Some(Act::Steps(1, set_inner)),
+        does: Act::Steps(6, |s| serialize(s, Of::Inside)),
+        sets: Some(Act::Steps(1, |s| set_inner(s, false))),
     },
+    steps("setHTMLUnsafe", 1, |s| {
+        if s.stage() == 0 && s.given_field(1, 0) == Value::TRUE {
+            return Next::Gap("setHTMLUnsafe() that runs scripts");
+        }
+        if s.stage() == 0 && has_sanitizer(s.mem, s.given_field(1, 1)) {
+            return Next::Gap(SANITIZER);
+        }
+        set_inner(s, true)
+    }),
+    steps("getHTML", 6, |s| serialize(s, Of::WithRoots)),
+];
+
+/// HTML §8.5.3 parseHTMLUnsafe().
+pub const DOCUMENT: &[Built] = &[steps("static parseHTMLUnsafe", 1, |s| {
+    let store: &Store = s.interpreter.store;
+    if has_sanitizer(s.mem, s.given_field(1, 0)) {
+        return Next::Gap(SANITIZER);
+    }
+    let given = [s.given(0), Value::HOLE, Value::TRUE];
+    s.run_last(web(store).parse_document, given)
+})];
+
+pub const ELEMENT: &[Built] = &[
     Built {
         name: "outerHTML",
-        does: Act::Steps(6, |s| serialize(s, true)),
+        does: Act::Steps(6, |s| serialize(s, Of::Whole)),
         sets: Some(Act::Steps(3, set_outer)),
     },
     steps("insertAdjacentHTML", 1, insert_adjacent),
@@ -61,7 +97,8 @@ pub fn asked(mem: &Mem, value: Value) -> Option<(Ref<Parser>, Value)> {
 }
 
 /// HTML §13.4 Parsing HTML fragments: the fragment that the text in `C` makes in the context `A`, whose nodes have the document
-/// of the node in `B`. `D` is the name of the member that asks. The host sees the parser before it reads.
+/// of the node in `B`. `D` is the name of the member that asks, and `E` is true where templates in the text may be shadow roots. The
+/// host sees the parser before it reads.
 pub fn parse(s: &mut Step<'_, '_>) -> Next {
     const PARSER: usize = OWN;
     let store: &Store = s.interpreter.store;
@@ -72,7 +109,7 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
             // The standard asks the context's document; of a template Chrome 159 asks that of its contents, where no script runs.
             scripting: document == window::document(s.interpreter, s.mem),
             keeps_mode: true,
-            shadow_roots: false,
+            shadow_roots: s.at(E) == Value::TRUE,
         };
         let parser = html(s.interpreter).fragment(store, s.mem, context, start);
         let parser = Value::handle::<{ tag::STATE }, _>(parser);
@@ -125,6 +162,7 @@ pub const PARSES: &[Built] = &[
 ];
 
 /// The document that the text in `A` makes, whose address is in `B`: HTML §8.5.1 "parse HTML from a string", of which no script runs.
+/// Templates in it may be shadow roots if `C` is true.
 pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
     const PARSER: usize = OWN;
     const DOCUMENT: usize = OWN + 1;
@@ -132,11 +170,12 @@ pub fn parse_document(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
         let document = node::document(s.mem, Home::HTMLDocument, s.interpreter.realm);
         node::set_address(s.mem, document, s.at(B));
+        custom_elements::join(s.interpreter, s.mem, document);
         let start = Start {
             document,
             scripting: false,
             keeps_mode: false,
-            shadow_roots: false,
+            shadow_roots: s.at(C) == Value::TRUE,
         };
         let parser = Parser::new(s.mem, start);
         let text = s.at(A);
@@ -170,6 +209,7 @@ fn fragment(
     [context, target]: [Ref<Node>; 2],
     given: usize,
     into: usize,
+    shadow_roots: bool,
 ) -> Next {
     if !node::is_html_document(s.mem, s.mem.get(context).owner()) {
         return Next::Gap(XML);
@@ -180,6 +220,7 @@ fn fragment(
         Value::object(target),
         s.given(given),
         Value::name(store.name(name).0),
+        Value::boolean(shadow_roots),
     ];
     s.run(web(store).parse, given, into, 1)
 }
@@ -202,11 +243,23 @@ fn target(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
     contents.some().unwrap_or(r)
 }
 
-fn set_inner(s: &mut Step<'_, '_>) -> Next {
+/// Of a shadow root the host is the context. With `is_unsafe` it is setHTMLUnsafe().
+fn set_inner(s: &mut Step<'_, '_>, is_unsafe: bool) -> Next {
     let this = s.object(B);
     let target = target(s.mem, this);
     if s.stage() == 0 {
-        return fragment(s, "innerHTML", [this, target], 0, OWN);
+        let is_root = s.mem.get(this).is(Class::ShadowRoot);
+        let context = if is_root {
+            s.mem.get(this).host()
+        } else {
+            this
+        };
+        let name = if is_unsafe {
+            "setHTMLUnsafe"
+        } else {
+            "innerHTML"
+        };
+        return fragment(s, name, [context, target], 0, OWN, is_unsafe);
     }
     let new = s.object(OWN);
     tree::replace_all(s, new, target)
@@ -233,7 +286,7 @@ fn set_outer(s: &mut Step<'_, '_>) -> Next {
                 Kind::Element => parent,
                 _ => body(s),
             };
-            fragment(s, "outerHTML", [context, parent], 0, NEW)
+            fragment(s, "outerHTML", [context, parent], 0, NEW, false)
         }
         1 => {
             let node = s.mem.get(this);
@@ -267,7 +320,7 @@ fn join_next(s: &mut Step<'_, '_>, at: Ref<Node>) -> Result<(), Next> {
     let (before, behind) = (s.mem.get(at).data(), s.mem.get(next).data());
     let data = s.join(before, behind)?;
     node::set_data(s.mem, at, data);
-    tree::remove(s.mem, next);
+    tree::remove(s.interpreter.store, s.mem, next);
     Ok(())
 }
 
@@ -302,7 +355,7 @@ fn insert_adjacent(s: &mut Step<'_, '_>) -> Next {
         } else {
             body(s)
         };
-        return fragment(s, "insertAdjacentHTML", [context, parent], 1, OWN);
+        return fragment(s, "insertAdjacentHTML", [context, parent], 1, OWN, false);
     }
     let node = s.mem.get(this);
     let before = match place {
@@ -393,6 +446,21 @@ const ATTRIBUTES: i32 = 2;
 const WRITE: i32 = 3;
 const LEAVE: i32 = 4;
 const BEHIND: i32 = 5;
+/// With the children of an element whose start tag and shadow root are written, with nothing any more, and with the shadow root.
+const CHILDREN: i32 = 6;
+const ENDS: i32 = 7;
+const SHADOW: i32 = 8;
+
+/// What `serialize` writes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Of {
+    /// What is in the node.
+    Inside,
+    /// The node and what is in it.
+    Whole,
+    /// What is in it with the shadow roots that the options of getHTML() ask for.
+    WithRoots,
+}
 
 /// The node a step is at, and how many of its attributes are written.
 const AT: usize = OWN;
@@ -407,16 +475,26 @@ const FLAT: usize = OWN + 5;
 /// Units a step writes, about.
 const UNITS: usize = 1024;
 
-/// HTML §13.3 Serializing HTML fragments, of what is in `this`, or with `outer` of `this` itself. No shadow root is written.
-pub fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
+/// HTML §13.3 Serializing HTML fragments, of the node `this`.
+pub fn serialize(s: &mut Step<'_, '_>, what: Of) -> Next {
     let (this, store) = (s.object(B), s.interpreter.store);
     let root = target(s.mem, this);
+    let outer = what == Of::Whole;
+    let written = |s: &Step<'_, '_>, host: Ref<Node>| {
+        let root = node::shadow(s.mem, host).some();
+        root.filter(|root| {
+            let asked = s.given_field(0, 0) == Value::TRUE;
+            shadow::is_serialized(s.mem, *root, asked, s.given_field(0, 1))
+        })
+    };
     if s.stage() == 0 {
         if !node::is_html_document(s.mem, s.mem.get(this).owner()) {
             return Next::Gap(XML);
         }
         let node = s.mem.get(this);
-        let first = if outer {
+        let has_root =
+            what == Of::WithRoots && node.is_a(Kind::Element) && written(s, this).is_some();
+        let first = if outer || has_root {
             this
         } else if is_void(node.name()) {
             Ref::NONE
@@ -429,7 +507,7 @@ pub fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
         let flat = Flat::begin(s.mem);
         s.set(FLAT, Value::handle::<{ tag::STATE }, _>(flat));
         s.set(AT, Value::object(first));
-        s.enter(ENTER);
+        s.enter(if has_root { SHADOW } else { ENTER });
     }
     let mut out: Vec<u16> = Vec::with_capacity(UNITS + 256);
     let mut stage = s.stage();
@@ -499,14 +577,33 @@ pub fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
                     continue;
                 }
                 say(&mut out, ">");
-                if is_void(node.name()) {
-                    stage = BEHIND;
+                stage = if what == Of::WithRoots {
+                    SHADOW
+                } else {
+                    CHILDREN
+                };
+            }
+            SHADOW => {
+                stage = CHILDREN;
+                let Some(root) = written(s, at) else {
                     continue;
-                }
-                match s.mem.get(target(s.mem, at)).first().some() {
+                };
+                say(&mut out, &shadow::start_tag(s.mem, root));
+                match s.mem.get(root).first().some() {
                     Some(first) => (at, stage) = (first, ENTER),
-                    None => stage = LEAVE,
+                    None => say(&mut out, "</template>"),
                 }
+            }
+            CHILDREN if is_void(node.name()) => stage = BEHIND,
+            CHILDREN => match s.mem.get(target(s.mem, at)).first().some() {
+                Some(first) => (at, stage) = (first, ENTER),
+                None if at == this && !outer => stage = ENDS,
+                None => stage = LEAVE,
+            },
+            ENDS => {
+                need!(settle(s, &out, true));
+                let whole = s.at(DONE);
+                return Next::Return(given_back(store, s.mem, whole));
             }
             WRITE => {
                 if let Some(pieces) = text::in_pieces(store, s.mem, s.at(TEXT)) {
@@ -544,15 +641,19 @@ pub fn serialize(s: &mut Step<'_, '_>, outer: bool) -> Next {
             _ => {
                 let parent = node.parent();
                 if outer && at == this || node.next().is_none() && !outer && parent == root {
-                    need!(settle(s, &out, true));
-                    let whole = s.at(DONE);
-                    return Next::Return(given_back(store, s.mem, whole));
+                    stage = ENDS;
+                    continue;
                 }
                 if let Some(next) = node.next().some() {
                     (at, stage) = (next, ENTER);
                     continue;
                 }
                 let above = s.mem.get(parent);
+                if above.is(Class::ShadowRoot) {
+                    say(&mut out, "</template>");
+                    (at, stage) = (above.host(), CHILDREN);
+                    continue;
+                }
                 // Behind the last node of a template's contents its end tag comes.
                 at = if above.is_a(Kind::Fragment) {
                     above.host()

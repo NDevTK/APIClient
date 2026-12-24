@@ -18,6 +18,7 @@ use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
+use renderer_dom::shadow;
 use renderer_dom::{Attributes, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
@@ -191,6 +192,8 @@ pub fn change_of(
 ) {
     let before = control::before(interpreter.store, mem, element, name);
     let was_open = details::is_open(interpreter, mem, element);
+    let is_named = matches!(name, name if name == QName::plain(Name::SLOT) || name == QName::plain(Name::NAME));
+    let old = is_named.then(|| attributes::get(mem, element, name));
     let reacts = custom::of(mem, element)
         .filter(|_| custom::state(mem, element) == custom::State::Custom)
         .map(|registry| (registry, attributes::get(mem, element, name)));
@@ -199,6 +202,9 @@ pub fn change_of(
         None => {
             attributes::remove(mem, element, name);
         }
+    }
+    if let Some(old) = old {
+        shadow::renamed(interpreter.store, mem, element, name, [old, value]);
     }
     if let Some((registry, old)) = reacts
         && (old.is_some() || value.is_some())
@@ -243,7 +249,7 @@ pub fn lowered(store: &Store, name: Name) -> Name {
 }
 
 /// The qualified name an argument is, as an element of HTML in an HTML document asks for it: in lower case.
-fn asked(call: &Call<'_, '_>, i: usize) -> Name {
+pub fn asked(call: &Call<'_, '_>, i: usize) -> Name {
     let (store, node) = (call.store(), call.mem.get(call.this_node()));
     let name = call.name_of(i);
     if node.name().is_in_html(store) && node::is_html_document(call.mem, node.owner()) {
@@ -262,7 +268,7 @@ pub fn by_name(store: &Store, mem: &Mem, element: Ref<Node>, name: Name) -> Opti
 }
 
 /// "Get an attribute by namespace and local name".
-fn by_parts(
+pub fn by_parts(
     store: &Store,
     mem: &Mem,
     element: Ref<Node>,
@@ -274,7 +280,7 @@ fn by_parts(
 }
 
 /// A namespace argument: the empty one is none.
-fn uri(call: &Call<'_, '_>, i: usize) -> Option<Text> {
+pub fn uri(call: &Call<'_, '_>, i: usize) -> Option<Text> {
     call.text_of(i).filter(|uri| !uri.is_empty())
 }
 

@@ -275,6 +275,21 @@ fn a_node_moves_as_in_chrome() {
 }
 
 #[test]
+fn shadow_trees_are_as_in_chrome() {
+    check("shadow");
+}
+
+#[test]
+fn attributes_are_nodes_as_in_chrome() {
+    check("attributes");
+}
+
+#[test]
+fn svg_reflects_as_in_chrome() {
+    check("svg");
+}
+
+#[test]
 fn streams_carry_bodies_as_in_chrome() {
     check("streams");
 }

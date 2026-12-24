@@ -7,7 +7,7 @@ use crate::style::Blocks;
 use crate::visit::Happened;
 use crate::{
     BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
-    platform, reflect, rendering, resize, script, search_params, sheets, storage, tasks,
+    platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
     url_record,
 };
 use renderer_dom::custom::Registry;
@@ -115,6 +115,8 @@ enum Does {
     Refuses,
     /// HTML §3.2.3 HTML element constructors.
     Makes,
+    /// An attribute of an SVG element that is an object of the interface.
+    Object(Home),
 }
 
 /// One function: whose it is, what it takes, and what it does.
@@ -178,6 +180,8 @@ pub struct Web {
     pub construct: Machine,
     pub parsed: Machine,
     pub settled: Machine,
+    /// That of `shadow`.
+    pub slots_change: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -577,6 +581,7 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
             Err(Stop::Run(web(store).forward, given))
         }
         Does::Sets(_) => unreachable!("an attribute that is written has an algorithm"),
+        Does::Object(of) => svg::get(&mut call, bound.name, of),
         Does::Makes => custom_elements::construct(&mut call, bound.home),
         Does::Refuses => unreachable!("refused before its arguments were looked at"),
     };
@@ -686,7 +691,7 @@ pub fn tables() -> Tables {
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
-    let dispatch = machine(&mut tables, "dispatch", 8, crate::target::dispatch);
+    let dispatch = machine(&mut tables, "dispatch", 10, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
@@ -729,7 +734,7 @@ pub fn tables() -> Tables {
         crate::markup::parse_document,
     );
     let serialize = machine(&mut tables, "serialize", 6, |s| {
-        crate::markup::serialize(s, false)
+        crate::markup::serialize(s, crate::markup::Of::Inside)
     });
     let reset = machine(&mut tables, "reset", 1, crate::forms::reset);
     let collect = machine(&mut tables, "collect", 2, crate::form_data::collect);
@@ -777,6 +782,7 @@ pub fn tables() -> Tables {
     let create = machine(&mut tables, "create", 1, custom_elements::create);
     let construct = machine(&mut tables, "construct", 1, custom_elements::construct_with);
     let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
+    let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
@@ -882,6 +888,7 @@ pub fn tables() -> Tables {
         construct,
         parsed,
         settled,
+        slots_change,
         streams,
         settings,
         idle,
@@ -962,7 +969,7 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
         return Some(event::NEW_ONE.to_vec());
     }
     // An element of the interface is made whatever stands of it, so its constructor is there to ask what an element is.
-    home.is(Home::HTMLElement).then(Vec::new)
+    (home.is(Home::HTMLElement) || home.is(Home::SVGElement)).then(Vec::new)
 }
 
 fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {
@@ -1184,6 +1191,11 @@ fn accessors(
 ) {
     let reads = match (built, reflects) {
         (Some(built), _) => Does::Built(built.does),
+        _ if let Type::Is(of) = TYPES[takes[0].0 as usize]
+            && svg::is_built(home, member.name, of) =>
+        {
+            Does::Object(of)
+        }
         (None, Some(reflects)) if reflects.reads && reflect::is_built(reflects) => {
             Does::Reflects(reflects)
         }

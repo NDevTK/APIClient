@@ -118,7 +118,7 @@ impl<'a> Laid<'a> {
         };
         for (left, place) in way.iter().enumerate().rev() {
             if let Some(kid) = place.at {
-                let (Parts::Blocks(kids), Content::Blocks(ids)) =
+                let (Parts::Blocks(kids), Content::Blocks(ids) | Content::Flex(ids)) =
                     (&stand.fragment.parts, &self.contents.get(stand.id).content)
                 else {
                     unreachable!("a child is among blocks");

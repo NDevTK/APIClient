@@ -14,10 +14,9 @@ use renderer_css::rules::{Rules, Used};
 use renderer_css::selector::Selectors;
 use renderer_css::sheet::Reader;
 use renderer_css::style::Style;
-use renderer_dom::{Attributes, Node, QName, Tree, node};
+use renderer_dom::{Node, Tree};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
-use renderer_js::text;
 use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
@@ -38,6 +37,9 @@ pub struct Found {
     /// How long its boxes and their layout took.
     #[allow(dead_code, reason = "the example prints it, and no test may ask it")]
     pub times: [Duration; 2],
+    /// How many boxes and how many fragments were made.
+    #[allow(dead_code, reason = "the example prints it")]
+    pub counts: [usize; 2],
 }
 
 /// Lays out a page with one sheet, resting after `piece` units of work each.
@@ -130,6 +132,7 @@ pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found
         lines: page.elements().into_iter().map(line).collect(),
         gaps: boxes.gaps.clone(),
         times,
+        counts: [contents.len(), layouter.len()],
     }
 }
 
@@ -140,16 +143,6 @@ struct Styled<'a> {
     plain: &'a Plain<'a>,
     maker: Maker,
     resolver: Resolver,
-}
-
-impl Styled<'_> {
-    fn attribute(&self, r: Ref<Node>, name: &str) -> Option<f32> {
-        let (store, mem) = (&self.page.store, &self.page.world.mem);
-        let name = QName::plain(store.name(name));
-        let value = Attributes::find(mem, node::attributes(mem, r), name)?;
-        let value = text::whole(store, mem, value).to_string();
-        value.trim().trim_end_matches("px").parse().ok()
-    }
 }
 
 impl Source for Styled<'_> {
@@ -178,24 +171,15 @@ impl Source for Styled<'_> {
     }
 
     fn natural(&mut self, element: Ref<Node>) -> Natural {
-        let name = self.page.world.mem.get(element).name();
-        let tag = self.page.store.text(name.local()).to_string();
-        let own = |name: &str| self.attribute(element, name).map(LayoutUnit::of);
-        let whole = |width, height| {
-            [
-                Some(LayoutUnit::whole(width)),
-                Some(LayoutUnit::whole(height)),
-            ]
-        };
-        let size = match tag.as_str() {
+        let (store, mem) = (&self.page.store, &self.page.world.mem);
+        match store
+            .text(mem.get(element).name().local())
+            .to_string()
+            .as_str()
+        {
             // Nothing comes over the network, so an image has no size of its own.
-            "img" => whole(0, 0),
-            "canvas" => [
-                own("width").or(Some(LayoutUnit::whole(300))),
-                own("height").or(Some(LayoutUnit::whole(150))),
-            ],
-            _ => [None, None],
-        };
-        Natural::of(size)
+            "img" => Natural::of([Some(LayoutUnit::ZERO); 2]),
+            _ => renderer_layout::tree::natural(store, mem, element),
+        }
     }
 }

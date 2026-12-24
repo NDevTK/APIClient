@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod breaks;
+mod flex;
 pub mod flow;
 pub mod fragment;
 pub mod lines;

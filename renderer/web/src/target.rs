@@ -13,7 +13,8 @@ use crate::platform;
 use crate::tasks;
 use crate::tree::PIECE;
 use crate::window;
-use renderer_dom::node;
+use renderer_dom::node::{self, Node};
+use renderer_dom::shadow;
 use renderer_dom::{Kind, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -301,9 +302,6 @@ fn is_passive(interpreter: &Interpreter<'_>, mem: &Mem, kind: Name, target: Ref<
 }
 
 /// The object an event goes to behind `at`: DOM §2.7 "get the parent", as nodes, documents and shadow roots have it.
-///
-/// Residual: a node goes to its parent, and a slotted one is to go to its slot. The diff that builds slots changes it; until then
-/// the listeners of a slot do not hear what happens in what it shows.
 fn parent(
     interpreter: &Interpreter<'_>,
     mem: &Mem,
@@ -324,13 +322,29 @@ fn parent(
         };
     }
     if of.is(Class::ShadowRoot) {
-        return if event.flags & event_flag::COMPOSED != 0 {
+        // Who did not begin in this tree goes on: a light child's event leaves the tree of the slot that shows it.
+        let first = event.path.get(mem, 0).and_then(ObjectValue::as_object);
+        let begins_here = first
+            .is_some_and(|first| mem.get(first).is_node() && shadow::root_of(mem, first) == at);
+        return if event.flags & event_flag::COMPOSED != 0 || !begins_here {
             of.host()
         } else {
             Ref::NONE
         };
     }
+    if !of.is_a(Kind::Attribute)
+        && let Some(slot) = shadow::assigned_slot(interpreter.store, mem, at)
+    {
+        return slot;
+    }
     of.parent()
+}
+
+/// The root of a node's tree if that is a shadow root, and whether it is closed. Any other object is in none.
+fn shade_of(mem: &Mem, r: Ref<Object>) -> Option<(Ref<Node>, bool)> {
+    let root = Some(r).filter(|r| mem.get(*r).is_node());
+    let root = root.and_then(|r| shadow::tree_of(mem, r))?;
+    Some((root, shadow::has(mem, root, shadow::flag::CLOSED)))
 }
 
 /// What `dispatch` is asked beside the event and its target, a bit each: that the target a listener sees is the window's document
@@ -339,8 +353,6 @@ pub const OVERRIDES: i32 = 1;
 pub const OUTSIDE: i32 = 2;
 
 /// DOM §2.9 "dispatch" the event in `A` to the target in `B`; `C` has the bits above. Returns whether it was not canceled.
-///
-/// Residual: the related target of an event is not changed for a listener outside of its shadow tree, which attachShadow brings.
 pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
     const AT: usize = OWN;
     /// How many items of the path had their turn, the way down and the way up in a row.
@@ -355,6 +367,9 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
     /// The "activation target", or a hole, and what its "legacy-pre-activation behavior" found.
     const ACTIVE: usize = OWN + 6;
     const FOUND_THERE: usize = OWN + 7;
+    /// The target that is seen from where the walk is, and "clearTargets".
+    const SEEN: usize = OWN + 8;
+    const CLEARS: usize = OWN + 9;
 
     const WALK: i32 = 1;
     const ITEMS: i32 = 2;
@@ -379,10 +394,26 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             } else {
                 target
             };
-            let path = List::default().extend(s.mem, [target, seen, Value::FALSE]);
+            let of = s.object(B);
+            let related = event::related(s.mem, object).map(|(_, _, related)| related);
+            let adjusted = related.map(|related| retargeted(s.mem, related, of));
+            // From where the target lies nothing went anywhere.
+            if adjusted == Some(of) && related != Some(of) {
+                s.mem.edit(event).target = seen;
+                return s.return_boolean(s.mem.get(event).flags & event_flag::CANCELED == 0);
+            }
+            let bits = bits_of(s.mem, of, false);
+            let path = [
+                target,
+                seen,
+                node::value(adjusted.unwrap_or(Ref::NONE)),
+                bits,
+            ];
+            let path = List::default().extend(s.mem, path);
             let of = s.mem.edit(event);
             of.flags |= event_flag::DISPATCHED;
             of.path = path;
+            s.set(SEEN, target);
             let of = s.object(B);
             let is_active = activation::is_click(store, s.mem, object)
                 && activation::is_active(s.interpreter, s.mem, of, of);
@@ -393,8 +424,21 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             let mut at = s.object(AT);
             let mut path = s.mem.get(event).path;
             for _ in 0..PIECE {
-                let Some(next) = parent(s.interpreter, s.mem, event, at).some() else {
+                let next = parent(s.interpreter, s.mem, event, at).some();
+                let related = event::related(s.mem, object).map(|(_, _, related)| related);
+                let related =
+                    next.and_then(|next| related.map(|related| retargeted(s.mem, related, next)));
+                // Behind the root of the target's tree the host stands for what lies in it, unless what the event is about lies
+                // there too.
+                let is_root = s.mem.get(at).is(Class::ShadowRoot)
+                    && s.at(SEEN).as_object().is_some_and(|seen| {
+                        s.mem.get(seen).is_node() && shadow::root_of(s.mem, seen) == at
+                    });
+                let next = next.filter(|next| !is_root || related != Some(*next));
+                let Some(next) = next else {
                     s.mem.edit(event).path = path;
+                    let clears = clears(s.mem, path);
+                    s.set(CLEARS, Value::boolean(clears));
                     if let Some(active) = s.at(ACTIVE).as_object() {
                         let found = activation::before(s.interpreter, s.mem, active);
                         s.set(FOUND_THERE, found);
@@ -403,12 +447,8 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                     s.set(LISTENERS, Value::HOLE);
                     return s.to(ITEMS);
                 };
-                let is_root = s.mem.get(at).is(Class::ShadowRoot);
-                if is_root {
-                    shade(s.mem, path);
-                }
-                // Behind a shadow root its host stands for what lies in it.
                 let seen = if is_root {
+                    s.set(SEEN, Value::object(next));
                     Value::object(next)
                 } else {
                     Value::NULL
@@ -421,7 +461,13 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                 {
                     s.set(ACTIVE, Value::object(next));
                 }
-                path = path.extend(s.mem, [Value::object(next), seen, Value::FALSE]);
+                let is_shown = s.mem.get(next).is_node()
+                    && s.mem.get(at).is_node()
+                    && s.mem.get(at).parent() != next
+                    && !s.mem.get(at).is(Class::ShadowRoot);
+                let bits = bits_of(s.mem, next, is_shown);
+                let related = node::value(related.unwrap_or(Ref::NONE));
+                path = path.extend(s.mem, [Value::object(next), seen, related, bits]);
                 at = next;
             }
             s.mem.edit(event).path = path;
@@ -435,7 +481,8 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
             let mut turn = s.number(TURN) as u32;
             for _ in 0..PIECE {
                 if turn == 2 * count {
-                    finish(s.mem, event);
+                    let clears = s.at(CLEARS) == Value::TRUE;
+                    finish(s.mem, object, clears);
                     let is_canceled = s.mem.get(event).flags & event_flag::CANCELED != 0;
                     let active = s.at(ACTIVE);
                     let Some(element) = active.as_object() else {
@@ -473,6 +520,13 @@ pub fn dispatch(s: &mut Step<'_, '_>) -> Next {
                     seen = get(before * ITEM + 1);
                 }
                 let is_stopped = of.flags & event_flag::STOPPED != 0;
+                let related = get(item * ITEM + 2);
+                if related != Value::HOLE
+                    && let Some((row, place, _)) = event::related(s.mem, object)
+                {
+                    let cells = s.mem.get(row).cells;
+                    cells.set(s.mem, place, related);
+                }
                 let of = s.mem.edit(event);
                 (of.phase, of.target) = (phase, seen);
                 if is_stopped {
@@ -601,7 +655,7 @@ fn begin(
     got: usize,
     [found, returned, threw]: [i32; 3],
 ) -> Next {
-    let (target, path) = (s.mem.get(event).current, s.mem.get(event).path);
+    let target = s.mem.get(event).current;
     let flags = s.mem.get(r).flags;
     if flags & flag::ONCE != 0 {
         let of = target.as_object().expect("a target is an object");
@@ -611,10 +665,8 @@ fn begin(
     let window = window::window(s.interpreter, s.mem);
     let current = s.mem.get(window).event;
     s.set(before, current);
-    let mut items = (0..path.len()).step_by(ITEM as usize);
-    let item = items.find(|i| path.get(s.mem, *i) == Some(target));
-    let item = item.expect("the current target lies on the path");
-    if path.get(s.mem, item + 2) == Some(Value::FALSE) {
+    let of = target.as_object().expect("a target is an object");
+    if shade_of(s.mem, of).is_none() {
         s.mem.edit(window).event = s.at(A);
     }
     if flags & flag::PASSIVE != 0 {
@@ -642,27 +694,44 @@ fn store_name(s: &Step<'_, '_>, name: &str) -> Name {
     s.interpreter.store.name(name)
 }
 
-/// Says of the items behind the last whose target is seen that they lie in a shadow tree, whose root is the last.
-fn shade(mem: &mut Mem, path: List<Value>) {
-    let mut at = path.len();
-    loop {
-        at -= ITEM;
-        path.set(mem, at + 2, Value::TRUE);
-        if path.get(mem, at + 1) != Some(Value::NULL) {
-            return;
-        }
+/// DOM §4.8 "retarget", of an object that may be no node against one that may be none.
+fn retargeted(mem: &Mem, a: Ref<Object>, b: Ref<Object>) -> Ref<Object> {
+    if !mem.get(a).is_node() {
+        return a;
     }
+    shadow::retarget(mem, a, Some(b).filter(|b| mem.get(*b).is_node()))
+}
+
+/// The bits of `event::closed` for an item: `is_shown` says that the item before it is assigned to this slot.
+fn bits_of(mem: &Mem, r: Ref<Object>, is_shown: bool) -> Value {
+    use crate::event::closed;
+    let of = mem.get(r);
+    let is_closed = |r: Ref<Object>| shadow::has(mem, r, shadow::flag::CLOSED);
+    let is_root = of.is(Class::ShadowRoot) && is_closed(r);
+    let is_slot = is_shown && shade_of(mem, r).is_some_and(|(_, closed)| closed);
+    let bits = [(is_root, closed::ROOT), (is_slot, closed::SLOT)];
+    let bits = bits.into_iter().filter(|of| of.0);
+    Value::int(bits.fold(0, |all, of| all | of.1))
+}
+
+/// "clearTargets": the last target that is seen, or the related one beside it, lies in a shadow tree.
+fn clears(mem: &Mem, path: List<Value>) -> bool {
+    let get = |i| path.get(mem, i).expect("an item of the path");
+    let mut at = path.len() - ITEM;
+    while get(at + 1) == Value::NULL {
+        at -= ITEM;
+    }
+    let mut both = [get(at + 1), get(at + 2)].into_iter();
+    both.any(|v| v.as_object().is_some_and(|r| shade_of(mem, r).is_some()))
 }
 
 /// What "dispatch" does behind the last callback.
-fn finish(mem: &mut Mem, event: Ref<Occurrence>) {
-    let path = mem.get(event).path;
-    // "Clear targets": the last target that is seen lies in a shadow tree.
-    let mut at = path.len() - ITEM;
-    while path.get(mem, at + 1) == Some(Value::NULL) {
-        at -= ITEM;
+fn finish(mem: &mut Mem, object: Ref<Object>, clears: bool) {
+    let event = event::of(mem, object);
+    if clears && let Some((row, place, _)) = event::related(mem, object) {
+        let cells = mem.get(row).cells;
+        cells.set(mem, place, Value::NULL);
     }
-    let clears = path.get(mem, at + 2) == Some(Value::TRUE);
     let of = mem.edit(event);
     (of.phase, of.current, of.path) = (0, Value::NULL, List::default());
     let done = event_flag::DISPATCHED | event_flag::STOPPED | event_flag::STOPPED_NOW;

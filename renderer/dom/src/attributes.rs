@@ -4,6 +4,7 @@ use crate::name::QName;
 use crate::node::{self, Node, Tree};
 use crate::observe;
 use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_js::object::ObjectValue;
 use renderer_js::object::Row;
 use renderer_js::store::Store;
 
@@ -164,7 +165,66 @@ pub fn remove(mem: &mut Mem, element: Ref<Node>, name: QName) -> Option<Value> {
     observe::changes(mem, element, Some(name), value.unwrap_or(Value::HOLE));
     let new = Attributes::without(mem, old, at);
     node::set_attributes(mem, element, new);
+    if let Some(r) = known_node(mem, element, name) {
+        node::set_attribute_value(mem, r, value.unwrap_or(Value::HOLE));
+        leave(mem, element, r);
+    }
     value
+}
+
+/// The node that a script was given for an attribute.
+fn known_node(mem: &Mem, element: Ref<Node>, name: QName) -> Option<Ref<Node>> {
+    let nodes = node::attribute_nodes(mem, element);
+    let mut all = (0..nodes.len()).filter_map(|i| nodes.get(mem, i));
+    all.find_map(|v| Some(node::of_value(v)).filter(|r| mem.get(*r).name() == name))
+}
+
+/// The node of an attribute that the element has.
+pub fn node(mem: &mut Mem, element: Ref<Node>, name: QName) -> Ref<Node> {
+    known_node(mem, element, name).unwrap_or_else(|| {
+        let document = mem.get(element).owner();
+        let new = node::attribute(mem, document, name, Value::HOLE);
+        attach(mem, element, new);
+        new
+    })
+}
+
+/// Makes a node of no element stand for the element's attribute of its name.
+pub fn attach(mem: &mut Mem, element: Ref<Node>, new: Ref<Node>) {
+    debug_assert!(
+        known_node(mem, element, mem.get(new).name()).is_none(),
+        "an attribute has one node"
+    );
+    node::set_attribute_element(mem, new, element);
+    let nodes = node::attribute_nodes(mem, element).push(mem, Value::object(new));
+    node::set_attribute_nodes(mem, element, nodes);
+}
+
+/// A node stands for no attribute any more, and keeps the value.
+pub fn detach(mem: &mut Mem, element: Ref<Node>, r: Ref<Node>) {
+    let value = value_of(mem, r);
+    node::set_attribute_value(mem, r, value);
+    leave(mem, element, r);
+}
+
+fn leave(mem: &mut Mem, element: Ref<Node>, r: Ref<Node>) {
+    node::set_attribute_element(mem, r, Ref::NONE);
+    let nodes = node::attribute_nodes(mem, element);
+    let all = (0..nodes.len()).filter_map(|i| nodes.get(mem, i));
+    let left: Vec<Value> = all.filter(|v| *v != Value::object(r)).collect();
+    let left = List::default().extend(mem, left);
+    node::set_attribute_nodes(mem, element, left);
+}
+
+/// The value of an attribute's node: that of its element, if it has one.
+pub fn value_of(mem: &Mem, r: Ref<Node>) -> Value {
+    match node::attribute_element(mem, r).some() {
+        Some(element) => {
+            let value = get(mem, element, mem.get(r).name());
+            value.expect("a node is let go with its attribute")
+        }
+        None => node::attribute_value(mem, r),
+    }
 }
 
 pub fn get(mem: &Mem, element: Ref<Node>, name: QName) -> Option<Value> {

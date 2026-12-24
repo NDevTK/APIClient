@@ -738,7 +738,7 @@ const LENGTH: Built = Built {
         let select = select_of(s.mem, this);
         let all = States { store, mem: s.mem }.options(select);
         for option in all.iter().skip(to as usize) {
-            tree::remove(s.mem, *option);
+            tree::remove(s.interpreter.store, s.mem, *option);
         }
         // Chrome 159 and the standard have the same bound.
         if to <= all.len() as f64 || to > 100_000.0 {
@@ -760,7 +760,7 @@ fn append(s: &mut Step<'_, '_>, select: Ref<Node>, count: usize, last: Option<Re
     }
     if let Some(last) = last {
         if !s.mem.get(last).parent().is_none() {
-            tree::remove(s.mem, last);
+            tree::remove(s.interpreter.store, s.mem, last);
         }
         node::link(s.mem, all, last, Ref::NONE);
     }
@@ -833,7 +833,7 @@ fn remove(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
         }
     };
     if let Some(gone) = gone.filter(|gone| !call.mem.get(*gone).parent().is_none()) {
-        tree::remove(call.mem, gone);
+        tree::remove(call.interpreter.store, call.mem, gone);
     }
     Ok(Value::UNDEFINED)
 }
@@ -897,7 +897,7 @@ pub fn write_index(s: &mut Step<'_, '_>, this: Ref<Object>, index: u32, value: V
     let old = all.get(index as usize).copied();
     if matches!(value, Value::NULL | Value::UNDEFINED) {
         if let Some(old) = old {
-            tree::remove(s.mem, old);
+            tree::remove(s.interpreter.store, s.mem, old);
         }
         return Next::Return(Value::UNDEFINED);
     }

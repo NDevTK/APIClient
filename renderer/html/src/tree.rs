@@ -9,6 +9,7 @@ use renderer_content::store::Name;
 use renderer_dom::custom::{self, Definition, Walk};
 use renderer_dom::{
     Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node, observe,
+    shadow,
 };
 use renderer_heap::{List, Ref, Value};
 use renderer_js::object::ObjectValue;
@@ -402,6 +403,7 @@ impl Step<'_> {
     fn link(&mut self, node: Ref<Node>, place: Place) {
         self.mem.lives(PLACES);
         node::link(self.mem, place.parent, node, place.before);
+        shadow::child_changes(self.store, self.mem, node);
         observe::added(self.mem, place.parent, node);
         if !self.began.is_before(place.parent) {
             Changes::note(self.mem, place.parent);
@@ -831,6 +833,7 @@ impl Step<'_> {
         };
         if !is_second {
             self.link(node, place);
+            shadow::enters(self.store, self.mem, node);
         }
     }
 
