@@ -1,12 +1,11 @@
 /* The image decoder: an encoded image's bytes to its natural dimensions and its first frame's pixels, as
- * non-premultiplied RGBA8 that is sRGB, top row first: Blink's ImageDecoder. host/images decodes PNG (core/image/image_host.h),
- * and the C libraries the followed Chromium decodes with the rest: libwebp for WebP (engine/libwebp.mjs), libjpeg-turbo for JPEG
- * through Blink's JPEGImageDecoder (core/image/jpeg_image_decoder.h, engine/libjpeg_turbo.mjs) and Wuffs for GIF, as Skia's
- * SkGifDecoder is (engine/wuffs.mjs), and for BMP, which Chromium decodes with Blink's C++ BMPImageReader. A step of a C
+ * non-premultiplied RGBA8 that is sRGB, top row first: Blink's ImageDecoder. host/images decodes PNG and JPEG
+ * (core/image/image_host.h), and the C libraries the followed Chromium decodes with the rest: libwebp for WebP
+ * (engine/libwebp.mjs) and Wuffs for GIF, as Skia's SkGifDecoder is (engine/wuffs.mjs), and for BMP, which Chromium decodes with Blink's C++ BMPImageReader. A step of a C
  * library's decode reveals one rest unit more of the bytes (REST_UNIT_IMAGE_DECODE_BYTES) and resumes; a frame with a colour
  * profile is then converted, a rest unit of its bytes per step. The frame stays in its encoded orientation: the header answers the
  * EXIF orientation it is drawn with and the density-corrected size, as Blink's ImageDecoder::ApplyExifMetadata reads them from a
- * JPEG's APP1 (core/image/exif_metadata.h) and Skia's PNG codec the orientation from an eXIf; Blink reads no EXIF from WebP or
+ * JPEG's APP1 and Skia's PNG codec the orientation from an eXIf; Blink reads no EXIF from WebP or
  * GIF. MIME Sniffing §6.1 "Matching an image type pattern" over the bytes picks the decoder, as Blink sniffs, and everything
  * server bytes can be is an answer below, never an assert. */
 /* Named residual. Not covered: ICO and CUR (Blink's ICOImageDecoder), AVIF (crabbyavif, Rust in Chromium), BMP

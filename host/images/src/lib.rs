@@ -15,6 +15,7 @@ pub mod edge;
 pub mod emoji;
 pub mod exif;
 pub mod glyph;
+mod jpeg;
 pub mod png;
 
 use std::sync::Arc;
@@ -59,6 +60,8 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub exif: exif::Exif,
+    /// The size the image is to be shown at, where the file states one that is not its own.
+    pub density_corrected: Option<(u32, u32)>,
     /// How many frames the file states it holds, and how often they are played, 0 for without end.
     pub frames: u32,
     pub plays: u32,
@@ -77,15 +80,38 @@ pub enum Step {
 /// A decode of a file's first picture.
 pub struct Decode {
     goal: Goal,
-    reader: png::Reader,
+    reader: Reader,
     at: At,
     image: Option<Image>,
+}
+
+enum Reader {
+    Png(Box<png::Reader>),
+    Jpeg(Box<jpeg::Reader>),
+}
+
+impl Reader {
+    fn open(&mut self, work: &mut usize) -> Poll<Result<Image, End>> {
+        match self {
+            Reader::Png(r) => r.open(work),
+            Reader::Jpeg(r) => r.open(work),
+        }
+    }
+
+    /// What makes the picture's samples sRGB, and how many of its `rows` were drawn.
+    fn to_srgb(&self, rows: usize) -> (&[color::Conversion], usize) {
+        match self {
+            Reader::Png(r) => (r.to_srgb(), rows),
+            Reader::Jpeg(r) => (r.to_srgb(), r.drawn()),
+        }
+    }
 }
 
 enum At {
     Header,
     /// Before the first frame.
     Sized,
+    /// The first frame, at its place.
     Draw(animation::Place),
     /// The picture's samples up to a byte are made sRGB by one of the reader's conversions and all before it.
     Color {
@@ -101,9 +127,14 @@ const CONVERTED: usize = 4096;
 
 impl Decode {
     pub fn new(bytes: Arc<[u8]>, goal: Goal) -> Decode {
+        let reader = if jpeg::is(&bytes) {
+            Reader::Jpeg(Box::new(jpeg::Reader::new(bytes)))
+        } else {
+            Reader::Png(Box::new(png::Reader::new(bytes)))
+        };
         Decode {
             goal,
-            reader: png::Reader::new(bytes),
+            reader,
             at: At::Header,
             image: None,
         }
@@ -130,17 +161,24 @@ impl Decode {
                         }
                     }
                 },
-                At::Sized => match self.reader.next_frame(work) {
-                    Poll::Pending => return Step::Rest,
-                    Poll::Ready(Err(end)) => self.at = At::Ended(end),
-                    Poll::Ready(Ok(frame)) => self.at = At::Draw(frame.place),
+                At::Sized => match &mut self.reader {
+                    Reader::Jpeg(_) => self.at = At::Draw(animation::Place::default()),
+                    Reader::Png(r) => match r.next_frame(work) {
+                        Poll::Pending => return Step::Rest,
+                        Poll::Ready(Err(end)) => self.at = At::Ended(end),
+                        Poll::Ready(Ok(frame)) => self.at = At::Draw(frame.place),
+                    },
                 },
                 At::Draw(place) => {
                     let image = self.image.expect("a frame of an image");
                     let stride = image.width as usize * 4;
                     assert_eq!(rgba.len(), stride * image.height as usize);
                     let first = place.y as usize * stride + place.x as usize * 4;
-                    match self.reader.draw(work, &mut rgba[first..], stride) {
+                    let drawn = match &mut self.reader {
+                        Reader::Png(r) => r.draw(work, &mut rgba[first..], stride),
+                        Reader::Jpeg(r) => r.draw(work, rgba),
+                    };
+                    match drawn {
                         Poll::Pending => return Step::Rest,
                         Poll::Ready(end) => {
                             self.at = At::Color {
@@ -151,16 +189,21 @@ impl Decode {
                         }
                     }
                 }
-                At::Color { made, byte, end } => match self.reader.to_srgb().get(*made) {
-                    None => self.at = At::Ended(*end),
-                    Some(_) if *byte == rgba.len() => (*made, *byte) = (*made + 1, 0),
-                    Some(conversion) => {
-                        let to = rgba.len().min(*byte + 4 * CONVERTED);
-                        conversion.convert(&mut rgba[*byte..to]);
-                        *work = work.saturating_sub(to - *byte);
-                        *byte = to;
+                At::Color { made, byte, end } => {
+                    let image = self.image.expect("a frame of an image");
+                    let (conversions, rows) = self.reader.to_srgb(image.height as usize);
+                    let drawn = rows * image.width as usize * 4;
+                    match conversions.get(*made) {
+                        None => self.at = At::Ended(*end),
+                        Some(_) if *byte == drawn => (*made, *byte) = (*made + 1, 0),
+                        Some(conversion) => {
+                            let to = drawn.min(*byte + 4 * CONVERTED);
+                            conversion.convert(&mut rgba[*byte..to]);
+                            *work = work.saturating_sub(to - *byte);
+                            *byte = to;
+                        }
                     }
-                },
+                }
             }
         }
     }

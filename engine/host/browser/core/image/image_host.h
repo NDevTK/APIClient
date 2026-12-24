@@ -15,15 +15,17 @@ typedef enum {
     IMAGE_HOST_CORRUPT       /* the bytes are not the format's; as above */
 } ImageHostState;
 
-/* What a step came to. The size and the EXIF orientation (0 for none stated) are 0 before they are known. */
+/* What a step came to. The size and the EXIF orientation (0 for none stated) are 0 before they are known. The density-corrected size,
+   0 for none, is the one Blink's ExtractDensityCorrectedSize has the image shown at. */
 typedef struct {
     uint32_t state;          /* an ImageHostState */
     uint32_t width, height;
     uint32_t orientation;
     uint32_t left;           /* of the work given, what the step did not need */
+    uint32_t density_corrected_width, density_corrected_height;
 } ImageHostStep;
 
-/* Begins a PNG's decode, of its first frame or, for `first_frame` 0, of its header alone, over a copy of the bytes. Its number,
+/* Begins the decode of a PNG or a JPEG, of its first frame or, for `first_frame` 0, of its header alone, over a copy of the bytes. Its number,
    which is not 0 and is ended by image_host_end. */
 uint32_t image_host_start(const uint8_t *bytes, size_t n, uint32_t first_frame);
 /* Goes on by about `work` (at least 1) bytes read and made. How much a decode takes in all is a function of its bytes. Once it

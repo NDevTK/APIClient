@@ -54,7 +54,7 @@ pub unsafe extern "C" fn image_host_step(
     // SAFETY: the engine's, which waits for the call.
     let rgba = unsafe { write(rgba, len) };
     let answer = edge().step(decode, work, rgba);
-    // SAFETY: an ImageHostStep of the engine's, five words.
+    // SAFETY: an ImageHostStep of the engine's, an `Answer`'s words.
     unsafe { out.write(answer) };
 }
 
