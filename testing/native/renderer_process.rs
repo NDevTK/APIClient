@@ -630,6 +630,10 @@ fn a_visit_finds_what_another_left() {
         entry(&states[0], How::Pushed),
         entry(&states[1], How::Replaced),
         title("one"),
+        // A page that names none has its origin's.
+        Did::Icon {
+            address: text("https://a.test/favicon.ico"),
+        },
         Did::ContentLoaded,
         Did::Loaded,
         title("late"),
@@ -637,12 +641,12 @@ fn a_visit_finds_what_another_left() {
         Did::Goes { delta: Delta(-3) },
     ];
     let mut said: Vec<_> = first.did.iter().map(|(_, did)| did.clone()).collect();
-    // The title is seen where a run of the path ends, which is none of the page's own moments.
+    // The title and the icon are seen where a run of the path ends, which is none of the page's own moments.
     let key = |did: &Did| expected.iter().position(|of| of == did);
     said.sort_by_key(key);
     assert_eq!(said, expected);
     assert!(first.did.iter().all(|(at, did)| {
-        let is_late = key(did).expect("one of them") > 8;
+        let is_late = key(did).expect("one of them") > key(&Did::Loaded).expect("it is");
         (*at >= 2000) == is_late
     }));
     let item = |key: &str, value: &str| Item {
