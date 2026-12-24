@@ -332,6 +332,11 @@ pub struct Computing<'a> {
 impl Computed {
     /// How long a calculation is where a hundred percent are so many pixels.
     pub fn length_in(&self, whole: f64) -> f64 {
+        Computed::length_of(self.values(), self.items(), whole)
+    }
+
+    /// The same for a part of a value.
+    pub fn length_of(values: &Values, items: &[Item], whole: f64) -> f64 {
         let environment = Environment::default();
         let context = Context {
             whole: Some(whole),
@@ -339,13 +344,13 @@ impl Computed {
         };
         let mut computing = Computing {
             context: &context,
-            from: self.values(),
+            from: values,
             to: Values::default(),
             current: None,
             is_invalid: false,
             base: None,
         };
-        let items = computing.held(Holds::default(), self.items());
+        let items = computing.held(Holds::default(), items);
         let length = items.first().and_then(|item| computing.to.number(*item));
         length.map_or(0.0, |(length, _)| length)
     }

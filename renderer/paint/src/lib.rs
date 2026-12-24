@@ -9,6 +9,5 @@ mod glyphs;
 mod order;
 mod paint;
 mod style;
-mod transform;
 
 pub use paint::{Page, Painted, Painter};

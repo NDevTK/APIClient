@@ -163,7 +163,7 @@ pub struct Breaker<'a> {
     /// That of the box, whose text its lines begin with: CSS 2 §10.8.1 "strut".
     pub style: &'a TextStyle,
     pub width: LayoutUnit,
-    /// Those of the boxes among the items.
+    /// Those of the boxes among the items, but for one that is out of the flow.
     pub boxes: &'a [Option<Boxed>],
 }
 
@@ -555,6 +555,17 @@ pub fn intrinsic(
     [least, most.max(line).max(least)]
 }
 
+/// css-text-3 §6.1 Text Alignment: how far a line stands from the left that leaves so much of the width.
+pub(crate) fn aligned(style: &TextStyle, rest: LayoutUnit) -> LayoutUnit {
+    match style.align {
+        TextAlign::Center => rest.half(),
+        TextAlign::Right => rest,
+        TextAlign::End if !style.is_rtl => rest,
+        TextAlign::Start | TextAlign::Justify if style.is_rtl => rest,
+        _ => LayoutUnit::ZERO,
+    }
+}
+
 /// A line whose parts are given their heights.
 struct Placing<'a, 'b> {
     breaker: &'a Breaker<'b>,
@@ -629,7 +640,7 @@ impl<'a> Placing<'a, '_> {
         if levels[0].is_counted {
             groups[0].take(LayoutUnit::ZERO, with_leading(metrics, self.breaker.style));
         }
-        let shift = self.shift(used);
+        let shift = aligned(self.breaker.style, (self.breaker.width - used).or_zero());
         let mut pieces: Vec<(Piece, usize)> = Vec::new();
         for item in begun {
             self.open(*item, shift, false, &mut levels, &mut groups, &mut pieces);
@@ -703,12 +714,12 @@ impl<'a> Placing<'a, '_> {
                     });
                 }
                 Item::Aside(_) => {
-                    let Boxed { id, fragment, .. } = self.breaker.boxed(part.item as usize);
+                    let boxed = self.breaker.boxes[part.item as usize].as_ref();
                     let piece = Piece {
                         item: part.item,
                         at: [part.left + shift, LayoutUnit::ZERO],
-                        size: fragment.size,
-                        shows: Shows::Box(*id),
+                        size: boxed.map_or([LayoutUnit::ZERO; 2], |of| of.fragment.size),
+                        shows: boxed.map_or(Shows::Away, |of| Shows::Box(of.id)),
                     };
                     pieces.push((piece, usize::MAX));
                 }
@@ -755,19 +766,6 @@ impl<'a> Placing<'a, '_> {
             baseline,
             pieces,
         })
-    }
-
-    /// css-text-3 §6.1 Text Alignment: how far the line stands from the left.
-    fn shift(&self, used: LayoutUnit) -> LayoutUnit {
-        let rest = (self.breaker.width - used).or_zero();
-        let is_rtl = self.breaker.style.is_rtl;
-        match self.breaker.style.align {
-            TextAlign::Center => rest.half(),
-            TextAlign::Right => rest,
-            TextAlign::End if !is_rtl => rest,
-            TextAlign::Start | TextAlign::Justify if is_rtl => rest,
-            _ => LayoutUnit::ZERO,
-        }
     }
 
     /// An inline box goes on the line, `begins` with its left edge.

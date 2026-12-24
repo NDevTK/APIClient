@@ -10,17 +10,18 @@ use crate::decoration;
 use crate::glyphs;
 use crate::order::{Atomic, Clip, Contents, Context, Found, Lines, Positioned, Space, Unit, Walk};
 use crate::style::{color, is, is_visible, opacity, unpainted};
-use crate::transform;
 use raster::list::{self, Item, List, Paint, Shape};
+use raster::matrix::Matrix;
 use raster::path::{Rect, Rule};
 use renderer_base::Work;
 use renderer_css::style::Style;
-use renderer_dom::Node;
+use renderer_css::transform;
+use renderer_dom::{Node, Tree};
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
-use renderer_layout::fragment::{Line, Parts, Piece, Point, Shows};
+use renderer_layout::fragment::{Away, Line, Parts, Piece, Point, Shows};
 use renderer_layout::lines::Faces;
-use renderer_layout::place::Laid;
+use renderer_layout::place::{Laid, Within};
 use renderer_layout::tree::{Content, Item as OfText};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::BTreeSet;
@@ -103,7 +104,7 @@ fn background(style: &Style) -> Option<[u8; 4]> {
 impl Painter {
     pub fn new(page: Page<'_>) -> Painter {
         let boxes = page.laid.boxes;
-        let root = boxes.root.map(|of| Unit {
+        let mut root = boxes.root.map(|of| Unit {
             of,
             fragment: page.laid.run.fragment(),
             shown: boxes.first_shown,
@@ -114,10 +115,20 @@ impl Painter {
             clip: None,
             decoration: None,
             space: Space::default(),
+            within: Within::default(),
         });
+        let mut found = Found::default();
+        if let Some(root) = &mut root {
+            let laid = page.laid;
+            let document = laid.mem.get(root.shown(laid).of).owner();
+            let origin = |away: &Away| laid.window(away, document);
+            root.within = laid.outside(document);
+            let place = (None, root.within);
+            found.hold(laid, root.shown, &laid.run.away, origin, place);
+        }
         Painter {
             painted: Painted::default(),
-            found: Found::default(),
+            found,
             tasks: root
                 .map(|root| Task::Walk(Box::new(Walk::new(root))))
                 .into_iter()
@@ -226,7 +237,7 @@ impl Painter {
                 let Some(of) = all.get(line).and_then(|line| line.pieces.get(piece)) else {
                     return;
                 };
-                if let Shows::Box(_) = of.shows {
+                if let Shows::Box(_) | Shows::Away = of.shows {
                     let atomic = own.atomics.iter().find(|(item, _)| *item == of.item);
                     match atomic.expect("a box in a line was walked over").1 {
                         Atomic::Group(group) => self.group(context, group),
@@ -264,10 +275,22 @@ impl Painter {
             return None;
         }
         let mut space = unit.space;
-        let size = unit.fragment(laid).size.map(LayoutUnit::float);
-        let at = unit.at.map(LayoutUnit::float);
+        let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
         let list = &mut self.painted.list;
-        if let Some(matrix) = transform::of(style, at, size, &mut self.painted.gaps) {
+        if let Some(own) = transform::of(style, size) {
+            let own = own.flat().at(unit.at.map(LayoutUnit::pixels));
+            let [x, y, shift] = own.0.map(|column| column.map(|side| side as f32));
+            if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
+                self.painted.gaps.insert("a transform with a perspective");
+            }
+            let matrix = Matrix {
+                a: x[0],
+                b: x[1],
+                c: y[0],
+                d: y[1],
+                e: shift[0],
+                f: shift[1],
+            };
             let parent = space.transform;
             list.transforms.push(list::Transform { parent, matrix });
             space.transform = Some(list.transforms.len() as u32 - 1);

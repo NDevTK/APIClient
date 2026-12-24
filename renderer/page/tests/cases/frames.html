@@ -10,5 +10,7 @@ const next = now => {
   else print(frames > 40 && frames < 65, isApart);
 };
 requestAnimationFrame(next);
+// One that is asked for shortly before it comes.
+for (const wait of [3, 15, 16]) setTimeout(() => requestAnimationFrame(() => { if (wait === 16) print("soon"); }), wait);
 setTimeout(() => print("a second", frames > 40 && frames < 65), 1100);
 </script>

@@ -43,6 +43,7 @@ pub mod supports;
 pub mod svg_path;
 pub mod token;
 pub mod tokenizer;
+pub mod transform;
 pub mod types;
 pub mod unit;
 pub mod value;

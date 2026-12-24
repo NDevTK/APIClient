@@ -1,6 +1,7 @@
 //! From styles to places: boxes from the tree and its styles, and fragments from boxes (docs/renderer-design.md §15).
 #![forbid(unsafe_code)]
 
+mod away;
 mod breaks;
 mod flex;
 pub mod flow;

@@ -240,6 +240,7 @@ impl Styles {
             size_keyword: parent.size_keyword,
             is_sized: parent.is_sized,
             blockifies: false,
+            was_inline: false,
             context: Context {
                 environment: &self.environment,
                 size: pixels(parent, ids.font_size),
@@ -291,6 +292,7 @@ impl Styles {
             size_keyword: making.size_keyword,
             is_sized: making.is_sized,
             blockifies: false,
+            was_inline: false,
         };
         // Of a flow-relative longhand and its physical one the stronger stays.
         if given.iter().any(|(longhand, _)| is_logical(*longhand)) {
@@ -322,6 +324,7 @@ impl Styles {
         }
         making.adjust(around.is_none(), on.kind);
         style.blockifies = making.blockifies;
+        style.was_inline = making.was_inline;
         for (row, made) in making.rows.into_iter().enumerate() {
             style.rows[row] = match made {
                 Ok(values) => self.rows.put(row, values),
@@ -626,6 +629,12 @@ const SIZES_OF_13: [f64; 8] = [9.0, 10.0, 12.0, 13.0, 16.0, 20.0, 26.0, 39.0];
 /// No pixels.
 const ZERO: Item = Item::Numeric(Unit::Px, 0, 0);
 
+/// css-display-3 §2.1 "inline-level".
+fn is_inline(display: &str) -> bool {
+    let is_word = display.starts_with("inline") || display.starts_with("ruby");
+    is_word || display == "-webkit-inline-box"
+}
+
 /// css-display-3 §2.7: the block-level box that takes the place of the other one, if it does.
 fn blockified_as(display: &str) -> Option<&'static str> {
     Some(match display {
@@ -651,6 +660,7 @@ struct Making<'a> {
     size_keyword: u8,
     is_sized: bool,
     blockifies: bool,
+    was_inline: bool,
     context: Context<'a>,
 }
 
@@ -823,6 +833,7 @@ impl Making<'_> {
         }
         let display = self.word(ids.display);
         if blockified && let Some(block) = blockified_as(display) {
+            self.was_inline = is_inline(display);
             self.put_word(ids.display, block);
         }
         self.blockifies = match display {
@@ -1068,5 +1079,6 @@ fn initial(store: &Store, environment: &Environment, rows: &mut Rows) -> Style {
         size_keyword: 4,
         is_sized: false,
         blockifies: false,
+        was_inline: false,
     }
 }

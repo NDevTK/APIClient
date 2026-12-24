@@ -32,9 +32,7 @@ fn check(name: &str, html: &str, expected: &str) {
     for piece in [1000, 1] {
         let machine = Machine::new(Some(ahem.to_vec()));
         let (pixels, gaps) = draw::draw(html, css, &machine, SIZE, piece);
-        // What layout says of its rectangles, which are not of the picture.
-        let gaps = gaps.iter().filter(|gap| !gap.starts_with("a transform,"));
-        assert_eq!(gaps.count(), 0, "{name}");
+        assert!(gaps.is_empty(), "{name}: {gaps:?}");
         let mut wrong = Vec::new();
         for (y, (ours, theirs)) in pixels.chunks(SIZE[0] as usize).zip(&expected).enumerate() {
             for (x, (ours, theirs)) in ours.iter().zip(theirs).enumerate() {
@@ -65,5 +63,6 @@ cases! {
     layers,
     lines,
     order,
+    placed,
     text,
 }

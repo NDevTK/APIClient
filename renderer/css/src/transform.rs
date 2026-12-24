@@ -1,0 +1,281 @@
+//! css-transforms-1 §11 Mathematical Description of Transform Functions, and those of css-transforms-2 §7: the matrix of a list of them,
+//! and the one that a box is drawn and measured by.
+//!
+//! Residual. Not covered: `perspective` of the box around, `transform-style: preserve-3d`, in which boxes share a space, and
+//! `transform-box`. The next diff builds: the first two where a matrix is made flat, and the reference box by layout's fragment. Absence
+//! shows as: a card that turns over in a scene and is as high as before it turned.
+
+use crate::grammar::Grammar;
+use crate::keywords::kw;
+use crate::numeric::Unit;
+use crate::style::{Computed, Style};
+use crate::value::{Item, Values};
+
+/// By columns, as `matrix3d()` names them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Matrix(pub [[f64; 4]; 4]);
+
+/// What a matrix does to the plane, seen from in front of it: by columns, of which the third is the shift, and with what a point is divided
+/// by as the last row.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Flat(pub [[f64; 3]; 3]);
+
+/// A length in percent of the box, or a number with its unit.
+pub(crate) enum Argument<'a> {
+    Number(f64, Unit),
+    /// One that waits for the size of the box.
+    Calculation(&'a Values, &'a [Item]),
+    None,
+}
+
+impl Argument<'_> {
+    /// In pixels, of which a hundred percent are so many. Percentages are single floats as Blink has them.
+    pub(crate) fn length(&self, whole: f64) -> f64 {
+        match self {
+            Argument::Number(of, Unit::Percent) => f64::from(whole as f32 * *of as f32 / 100.0_f32),
+            Argument::Number(of, _) => *of,
+            Argument::Calculation(values, items) => Computed::length_of(values, items, whole),
+            Argument::None => 0.0,
+        }
+    }
+
+    /// A number or a share of one, or an angle.
+    fn number(&self) -> f64 {
+        match self {
+            Argument::Number(of, Unit::Percent) => of / 100.0,
+            _ => self.length(1.0),
+        }
+    }
+}
+
+/// The items up to each comma, or each one by itself, with those that they hold.
+pub(crate) fn arguments<'a>(values: &'a Values, items: &'a [Item]) -> Vec<Argument<'a>> {
+    let (mut all, mut at) = (Vec::new(), 0);
+    while let Some(item) = items.get(at) {
+        let len = match item {
+            Item::Function(_, len) | Item::Calc(len) => 1 + *len as usize,
+            _ => 1,
+        };
+        let own = &items[at..at + len];
+        at += len;
+        all.push(match (item, values.number(*item)) {
+            (Item::Comma, _) => continue,
+            (_, Some((of, unit))) => Argument::Number(of, unit),
+            (Item::Keyword(_), _) => Argument::None,
+            _ => Argument::Calculation(values, own),
+        });
+    }
+    all
+}
+
+/// The sine and the cosine, exact at each quarter of a turn as Blink has them.
+fn turned(degrees: f64) -> [f64; 2] {
+    let quarters = degrees / 90.0;
+    if quarters.fract() == 0.0 {
+        return match quarters.rem_euclid(4.0) as i32 {
+            0 => [0.0, 1.0],
+            1 => [1.0, 0.0],
+            2 => [0.0, -1.0],
+            _ => [-1.0, 0.0],
+        };
+    }
+    let angle = degrees.to_radians();
+    [math::sin(angle), math::cos(angle)]
+}
+
+impl Matrix {
+    pub const IDENTITY: Matrix = Matrix::scale([1.0; 3]);
+
+    const fn scale([x, y, z]: [f64; 3]) -> Matrix {
+        Matrix([
+            [x, 0.0, 0.0, 0.0],
+            [0.0, y, 0.0, 0.0],
+            [0.0, 0.0, z, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])
+    }
+
+    fn shift([x, y, z]: [f64; 3]) -> Matrix {
+        let mut own = Matrix::IDENTITY;
+        own.0[3] = [x, y, z, 1.0];
+        own
+    }
+
+    /// Of `matrix()`.
+    fn plane([a, b, c, d, e, f]: [f64; 6]) -> Matrix {
+        let mut own = Matrix::shift([e, f, 0.0]);
+        [own.0[0][0], own.0[0][1], own.0[1][0], own.0[1][1]] = [a, b, c, d];
+        own
+    }
+
+    /// `rotate3d()`: nothing turns around no axis.
+    fn turn(axis: [f64; 3], degrees: f64) -> Matrix {
+        let long = axis.iter().map(|side| side * side).sum::<f64>().sqrt();
+        if long == 0.0 {
+            return Matrix::IDENTITY;
+        }
+        let axis = axis.map(|side| side / long);
+        let [sin, cos] = turned(degrees);
+        let mut own = Matrix::IDENTITY;
+        for column in 0..3 {
+            for row in 0..3 {
+                let both = axis[column] * axis[row] * (1.0 - cos);
+                own.0[column][row] = both
+                    + match (row + 3 - column) % 3 {
+                        0 => cos,
+                        1 => axis[3 - column - row] * sin,
+                        _ => -axis[3 - column - row] * sin,
+                    };
+            }
+        }
+        own
+    }
+
+    /// The map that does `first` and then this one.
+    pub fn after(&self, first: &Matrix) -> Matrix {
+        Matrix(first.0.map(|column| {
+            [0, 1, 2, 3].map(|row: usize| (0..4).map(|k| self.0[k][row] * column[k]).sum())
+        }))
+    }
+
+    /// Whether `matrix()` says it: css-transforms-2 §9 "Serialization of the computed value of <transform-list>".
+    pub fn is_plane(&self) -> bool {
+        let [x, y, z, shift] = self.0;
+        [x[2], x[3], y[2], y[3], z[0], z[1], z[3], shift[2]] == [0.0; 8]
+            && [z[2], shift[3]] == [1.0; 2]
+    }
+
+    pub fn flat(&self) -> Flat {
+        let [x, y, _, shift] = self.0;
+        Flat([x, y, shift].map(|column| [column[0], column[1], column[3]]))
+    }
+
+    /// The matrix of one function for a box of a size.
+    fn function(name: &str, all: &[Argument<'_>], [width, height]: [f64; 2]) -> Matrix {
+        let none = &Argument::None;
+        let at = |i: usize| all.get(i).unwrap_or(none);
+        let or = |i: usize, default: f64| all.get(i).map_or(default, Argument::number);
+        let slant = |i: usize| math::tan(or(i, 0.0).to_radians());
+        let along = [1.0, 0.0, 0.0];
+        match name {
+            "matrix" => Matrix::plane([0, 1, 2, 3, 4, 5].map(|i| or(i, 0.0))),
+            "matrix3d" => Matrix([0, 4, 8, 12].map(|c| [0, 1, 2, 3].map(|r| or(c + r, 0.0)))),
+            "translate" | "translate3d" => {
+                Matrix::shift([at(0).length(width), at(1).length(height), at(2).length(0.0)])
+            }
+            "translateX" => Matrix::shift([at(0).length(width), 0.0, 0.0]),
+            "translateY" => Matrix::shift([0.0, at(0).length(height), 0.0]),
+            "translateZ" => Matrix::shift([0.0, 0.0, at(0).length(0.0)]),
+            "scale" | "scale3d" => Matrix::scale([or(0, 1.0), or(1, or(0, 1.0)), or(2, 1.0)]),
+            "scaleX" => Matrix::scale([or(0, 1.0), 1.0, 1.0]),
+            "scaleY" => Matrix::scale([1.0, or(0, 1.0), 1.0]),
+            "scaleZ" => Matrix::scale([1.0, 1.0, or(0, 1.0)]),
+            "rotate" | "rotateZ" => Matrix::turn([0.0, 0.0, 1.0], or(0, 0.0)),
+            "rotateX" => Matrix::turn(along, or(0, 0.0)),
+            "rotateY" => Matrix::turn([0.0, 1.0, 0.0], or(0, 0.0)),
+            "rotate3d" => Matrix::turn([0, 1, 2].map(|i| or(i, 0.0)), or(3, 0.0)),
+            "skew" => Matrix::plane([1.0, slant(1), slant(0), 1.0, 0.0, 0.0]),
+            "skewX" => Matrix::plane([1.0, 0.0, slant(0), 1.0, 0.0, 0.0]),
+            "skewY" => Matrix::plane([1.0, slant(0), 0.0, 1.0, 0.0, 0.0]),
+            "perspective" => {
+                let mut own = Matrix::IDENTITY;
+                if !matches!(at(0), Argument::None) {
+                    // §7.1: less than a pixel is one.
+                    own.0[2][3] = -1.0 / at(0).length(0.0).max(1.0);
+                }
+                own
+            }
+            name => unreachable!("{name} is no transform function"),
+        }
+    }
+
+    /// The matrix of a computed `transform`, or none where it is `none`.
+    pub fn of(value: &Computed, size: [f64; 2]) -> Option<Matrix> {
+        let names = &Grammar::get().keywords;
+        let (items, mut at) = (value.items(), 0);
+        let mut whole = None;
+        while let Some(Item::Function(name, len)) = items.get(at) {
+            let own = &items[at + 1..][..*len as usize];
+            at += 1 + own.len();
+            let own = arguments(value.values(), own);
+            let own = Matrix::function(names.name(*name), &own, size);
+            whole = Some(whole.map_or(own, |whole: Matrix| whole.after(&own)));
+        }
+        whole
+    }
+}
+
+/// css-transforms-2 §3.1 Current Transformation Matrix: that of a box of a size, from its own corner. None for one that says none.
+pub fn of(style: &Style, size: [f64; 2]) -> Option<Matrix> {
+    let some = |name: &str| Some(style.named(name)).filter(|value| !value.is(kw::NONE));
+    let function = |name: &str, value: &Computed| {
+        let all = arguments(value.values(), value.items());
+        Matrix::function(name, &all, size)
+    };
+    let all = [
+        some("translate").map(|value| function("translate3d", value)),
+        some("rotate").map(rotated),
+        some("scale").map(|value| function("scale3d", value)),
+        Matrix::of(style.named("transform"), size),
+    ];
+    let whole = all.into_iter().flatten();
+    let whole = whole.reduce(|whole, own| whole.after(&own));
+    let origin = style.named("transform-origin");
+    let origin = arguments(origin.values(), origin.items());
+    let place = |axis: usize, whole: f64| origin.get(axis).map_or(0.0, |of| of.length(whole));
+    let origin = [place(0, size[0]), place(1, size[1]), place(2, 0.0)];
+    let back = Matrix::shift(origin.map(|side| -side));
+    whole.map(|whole| Matrix::shift(origin).after(&whole).after(&back))
+}
+
+/// css-transforms-2 §5, `rotate`: an angle, behind an axis by its name or its numbers.
+fn rotated(value: &Computed) -> Matrix {
+    let (names, items) = (&Grammar::get().keywords, value.items());
+    let numbers: Vec<f64> = arguments(value.values(), items)
+        .iter()
+        .filter(|of| !matches!(of, Argument::None))
+        .map(Argument::number)
+        .collect();
+    let named = items.iter().find_map(|item| match item {
+        Item::Keyword(word) => Some(names.name(*word)),
+        _ => None,
+    });
+    let axis = match (named, &numbers[..]) {
+        (Some("x"), _) => [1.0, 0.0, 0.0],
+        (Some("y"), _) => [0.0, 1.0, 0.0],
+        (_, [x, y, z, _]) => [*x, *y, *z],
+        _ => [0.0, 0.0, 1.0],
+    };
+    Matrix::turn(axis, *numbers.last().expect("an angle is there"))
+}
+
+impl Flat {
+    pub const IDENTITY: Flat = Flat([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]);
+
+    /// The map that does `first` and then this one.
+    pub fn after(&self, first: &Flat) -> Flat {
+        Flat(first.0.map(|column| {
+            [0, 1, 2].map(|row: usize| (0..3).map(|k| self.0[k][row] * column[k]).sum())
+        }))
+    }
+
+    pub fn shift([x, y]: [f64; 2]) -> Flat {
+        Flat([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [x, y, 1.0]])
+    }
+
+    /// The same for what has its origin at a place.
+    pub fn at(&self, [x, y]: [f64; 2]) -> Flat {
+        Flat::shift([x, y])
+            .after(self)
+            .after(&Flat::shift([-x, -y]))
+    }
+
+    pub fn point(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let of = |row: usize| self.0[0][row] * x + self.0[1][row] * y + self.0[2][row];
+        let by = of(2);
+        if by == 1.0 {
+            return [of(0), of(1)];
+        }
+        [of(0) / by, of(1) / by]
+    }
+}

@@ -39,5 +39,6 @@ cases! {
     flex,
     lines,
     margins,
+    positions,
     sizes,
 }

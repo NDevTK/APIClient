@@ -1,10 +1,9 @@
 //! cssom-1 §7.2 Extensions to the Window Interface: getComputedStyle(), whose object says at each use what the element's style is then.
 //!
-//! Residual. Not covered: a transform's matrix, the tracks of a grid, the insets of a box that is taken out of the flow, and the box of a
-//! pseudo-element, for which the computed value is said and a gap; the pseudo-elements that are named by an argument; and a charge or a question for what a member of the object finds after a change, where a machine cannot
-//! rest. The next diffs build: each of the boxes with its layout; the names in `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows
-//! as: `width` that is `auto`, `::highlight(a)` without a style, and a page that turns a class and reads a style in a loop taking far
-//! longer than its work.
+//! Residual. Not covered: the tracks of a grid and the box of a pseudo-element, for which the computed value is said and a gap; the pseudo-elements that are named by an argument; and a charge or a question for what a member of the object finds
+//! after a change, where a machine cannot rest. The next diffs build: each of the boxes with its layout; the names in
+//! `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows as: `width` that is `auto`, `::highlight(a)`
+//! without a style, and a page that turns a class and reads a style in a loop taking far longer than its work.
 
 use crate::given::Given;
 use crate::member::{Built, steps};

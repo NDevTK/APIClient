@@ -10,7 +10,7 @@
 
 use crate::lines::{Faces, There};
 use crate::store::{BoxId, Contents, One};
-use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Styled, TextStyle, word};
+use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Styled, TextStyle};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_base::hash::Seeded;
@@ -127,7 +127,7 @@ pub struct Shown {
 }
 
 /// The name of a `Shown`: an element, and which of those that are made with its box, its own the first.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct ShownId {
     pub of: Ref<Node>,
     pub part: u32,
@@ -557,13 +557,6 @@ impl Builder {
         }
         if self.is_quirky && (self.stack.is_empty() || is_body) {
             contents.styles.filling(&mut styled);
-        }
-        let transforms = ["transform", "translate", "rotate", "scale"];
-        let is_shown = styled.own.outer != Outer::None;
-        if is_shown && transforms.iter().any(|name| word(&style, name) != "none") {
-            self.boxes
-                .gaps
-                .insert("a transform, which moves what is in a box");
         }
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
         let first = source.mem().get(r).first().some();
