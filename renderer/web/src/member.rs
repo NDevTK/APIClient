@@ -7,7 +7,7 @@ use crate::style::Blocks;
 use crate::visit::Happened;
 use crate::{
     BUILT, collection, custom_elements, event, handler, intersection, iterable, module, named,
-    platform, reflect, rendering, resize, script, search_params, sheets, storage, tasks,
+    platform, reflect, rendering, resize, script, search_params, sheets, storage, svg, tasks,
     url_record,
 };
 use renderer_dom::custom::Registry;
@@ -115,6 +115,8 @@ enum Does {
     Refuses,
     /// HTML §3.2.3 HTML element constructors.
     Makes,
+    /// An attribute of an SVG element that is an object of the interface.
+    Object(Home),
 }
 
 /// One function: whose it is, what it takes, and what it does.
@@ -579,6 +581,7 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
             Err(Stop::Run(web(store).forward, given))
         }
         Does::Sets(_) => unreachable!("an attribute that is written has an algorithm"),
+        Does::Object(of) => svg::get(&mut call, bound.name, of),
         Does::Makes => custom_elements::construct(&mut call, bound.home),
         Does::Refuses => unreachable!("refused before its arguments were looked at"),
     };
@@ -966,7 +969,7 @@ pub fn built(home: Home) -> Option<Vec<Built>> {
         return Some(event::NEW_ONE.to_vec());
     }
     // An element of the interface is made whatever stands of it, so its constructor is there to ask what an element is.
-    home.is(Home::HTMLElement).then(Vec::new)
+    (home.is(Home::HTMLElement) || home.is(Home::SVGElement)).then(Vec::new)
 }
 
 fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {
@@ -1188,6 +1191,11 @@ fn accessors(
 ) {
     let reads = match (built, reflects) {
         (Some(built), _) => Does::Built(built.does),
+        _ if let Type::Is(of) = TYPES[takes[0].0 as usize]
+            && svg::is_built(home, member.name, of) =>
+        {
+            Does::Object(of)
+        }
         (None, Some(reflects)) if reflects.reads && reflect::is_built(reflects) => {
             Does::Reflects(reflects)
         }

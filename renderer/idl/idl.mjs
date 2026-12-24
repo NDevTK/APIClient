@@ -125,7 +125,7 @@ const INTERFACES = `
   Storage
   StorageEvent
   SubmitEvent
-  SVGElement
+  SVG*
   Text
   TextDecoder
   TextDecoderStream

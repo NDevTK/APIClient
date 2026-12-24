@@ -285,6 +285,11 @@ fn attributes_are_nodes_as_in_chrome() {
 }
 
 #[test]
+fn svg_reflects_as_in_chrome() {
+    check("svg");
+}
+
+#[test]
 fn streams_carry_bodies_as_in_chrome() {
     check("streams");
 }

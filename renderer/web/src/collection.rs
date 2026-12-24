@@ -11,7 +11,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
 use crate::state::States;
-use crate::{forms, style, tokens};
+use crate::{forms, style, svg, tokens};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -22,7 +22,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::operate;
 use renderer_js::property::{Got, Key, Place, Property};
-use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store};
+use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store, WRITABLE};
 use renderer_js::text;
 
 record! {
@@ -489,6 +489,15 @@ pub fn own(
     if home == Home::NamedNodeMap {
         return attr::own(interpreter, mem, r, key);
     }
+    if svg::is_list(home)
+        && let Key::Index(index) = key
+    {
+        return svg::at(interpreter, mem, r, index).map(|value| Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE | WRITABLE,
+            place: Place::Computed,
+        });
+    }
     let is_control = matches!(home, Home::HTMLSelectElement | Home::HTMLFormElement);
     if is_control && let Key::Index(index) = key {
         let found = control_at(store, mem, r, index)?;
@@ -603,6 +612,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
         }
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
         Some(Home::NamedNodeMap) => attr::count(mem, r),
+        Some(home) if svg::is_list(home) => svg::count(interpreter, mem, r),
         Some(Home::FileList | Home::DOMRectList) => blob::count(mem, r),
         Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
         _ => 0,

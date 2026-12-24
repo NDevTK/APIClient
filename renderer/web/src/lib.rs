@@ -74,6 +74,7 @@ pub mod storage;
 pub mod streams;
 pub mod style;
 pub mod submission;
+pub mod svg;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
@@ -274,7 +275,37 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Screen, &[ambient::SCREEN]),
     (Home::Storage, &[storage::MEMBERS]),
     (Home::StorageEvent, &[event::NEW_ONE, event::STORAGE]),
-    (Home::SVGElement, &[named::DATASET, style::INLINE]),
+        (Home::SVGAElement, &[svg::LINK]),
+    (Home::SVGAngle, &[svg::QUANTITY]),
+    (Home::SVGAnimatedAngle, &[svg::ANIMATED_OBJECT]),
+    (Home::SVGAnimatedBoolean, &[svg::ANIMATED]),
+    (Home::SVGAnimatedEnumeration, &[svg::ANIMATED]),
+    (Home::SVGAnimatedInteger, &[svg::ANIMATED]),
+    (Home::SVGAnimatedLength, &[svg::ANIMATED_OBJECT]),
+    (Home::SVGAnimatedLengthList, &[svg::ANIMATED_OBJECT]),
+    (Home::SVGAnimatedNumber, &[svg::ANIMATED]),
+    (Home::SVGAnimatedNumberList, &[svg::ANIMATED_OBJECT]),
+    (Home::SVGAnimatedPreserveAspectRatio, &[svg::ANIMATED_OBJECT]),
+    (Home::SVGAnimatedRect, &[svg::ANIMATED_OBJECT]),
+    (Home::SVGAnimatedString, &[svg::ANIMATED]),
+    (Home::SVGAnimatedTransformList, &[svg::ANIMATED_OBJECT]),
+    (Home::SVGElement, &[named::DATASET, style::INLINE, svg::ELEMENT]),
+    (Home::SVGGraphicsElement, &[svg::GRAPHICS]),
+    (Home::SVGLength, &[svg::QUANTITY]),
+    (Home::SVGLengthList, &[svg::LIST]),
+    (Home::SVGMarkerElement, &[svg::MARKER]),
+    (Home::SVGMatrix, &[svg::MATRIX, svg::MATRIX_MAKES]),
+    (Home::SVGNumber, &[svg::NUMBER]),
+    (Home::SVGNumberList, &[svg::LIST]),
+    (Home::SVGPoint, &[svg::POINT, svg::POINT_MOVES]),
+    (Home::SVGPointList, &[svg::LIST]),
+    (Home::SVGPreserveAspectRatio, &[svg::RATIO]),
+    (Home::SVGRect, &[svg::RECT]),
+    (Home::SVGStringList, &[svg::LIST]),
+    (Home::SVGSVGElement, &[svg::ROOT, parent::BY_ID]),
+    (Home::SVGTransform, &[svg::TRANSFORM]),
+    (Home::SVGTransformList, &[svg::LIST, svg::TRANSFORMS]),
+    (Home::SVGUnitTypes, &[]),
     (Home::Text, &[character_data::TEXT, shadow::SLOTTABLE]),
     (Home::TextDecoder, &[encoding::DECODER]),
     (Home::TextDecoderStream, &[streams::DECODER]),

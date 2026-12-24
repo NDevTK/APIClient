@@ -10,3 +10,55 @@ partial interface CSSStyleDeclaration {
 partial interface File {
   readonly attribute object lastModifiedDate;
 };
+
+// SVG 1.1's interfaces of numbers, which SVG 2 makes other names of those of geometry-1.
+[Exposed=Window]
+interface SVGPoint {
+  attribute float x;
+  attribute float y;
+  SVGPoint matrixTransform(SVGMatrix matrix);
+};
+
+[Exposed=Window]
+interface SVGRect {
+  attribute float x;
+  attribute float y;
+  attribute float width;
+  attribute float height;
+};
+
+[Exposed=Window]
+interface SVGMatrix {
+  attribute double a;
+  attribute double b;
+  attribute double c;
+  attribute double d;
+  attribute double e;
+  attribute double f;
+  SVGMatrix multiply(SVGMatrix secondMatrix);
+  SVGMatrix inverse();
+  SVGMatrix translate(float x, float y);
+  SVGMatrix scale(float scaleFactor);
+  SVGMatrix scaleNonUniform(float scaleFactorX, float scaleFactorY);
+  SVGMatrix rotate(float angle);
+  SVGMatrix rotateFromVector(float x, float y);
+  SVGMatrix flipX();
+  SVGMatrix flipY();
+  SVGMatrix skewX(float angle);
+  SVGMatrix skewY(float angle);
+};
+
+partial interface SVGGraphicsElement {
+  readonly attribute SVGElement? nearestViewportElement;
+  readonly attribute SVGElement? farthestViewportElement;
+};
+
+partial interface SVGTextPathElement {
+  const unsigned short TEXTPATH_SIDETYPE_UNKNOWN = 0;
+  const unsigned short TEXTPATH_SIDETYPE_LEFT = 1;
+  const unsigned short TEXTPATH_SIDETYPE_RIGHT = 2;
+  [SameObject] readonly attribute SVGAnimatedEnumeration side;
+};
+
+SVGMaskElement includes SVGTests;
+SVGPatternElement includes SVGTests;
