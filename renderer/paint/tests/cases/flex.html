@@ -1,0 +1,8 @@
+<!doctype html><style>
+html { overflow: hidden } body { margin: 5px; font: 10px/12px Ahem; color: #225 } .f { display: flex; background: #eee; margin-bottom: 6px } .f > * { width: 50px; height: 30px; margin-right: -12px }
+.a { background: #c44 } .b { background: #4a4 } .c { background: #48c } .first { order: -1 } .over { z-index: 1 } .in { width: 60px; height: 10px; background: #fc0 } .left { float: left }
+.moved { position: relative; top: 6px } .faint { opacity: .5 } .column { flex-direction: column } .column > * { margin: 0 0 -8px }
+</style><body><div class=f><div class=a><div class=in></div>ab</div><div class=b>c<div class=in></div></div><div class=c>de</div></div>
+<div class=f><div class="a left">ab</div><div class="b first"><div class=in></div>c</div><div class=c>de</div></div>
+<div class=f><div class="a over">ab</div><div class="b moved">c</div>text<div class="c faint">de</div></div>
+<u class="f column"><div class="a over">ab</div><div class=b>c</div></u>

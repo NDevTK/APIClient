@@ -79,7 +79,15 @@ pub struct Group {
     pub blocks: Vec<Unit>,
     /// The groups of what floats.
     pub floats: Vec<u32>,
-    pub lines: Vec<Lines>,
+    pub contents: Vec<Contents>,
+}
+
+/// What stands before the blocks and floats.
+#[derive(Debug)]
+pub enum Contents {
+    Lines(Lines),
+    /// The group of an item of a flex container, which is painted as one in a line is: css-flexbox-1 §4.3 Flex Item Z-Ordering.
+    Item(u32),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -114,6 +122,8 @@ enum Of {
     Child(u32),
     /// One in a line, by the place of the lines in the group and the item.
     Item(u32, u32, u32),
+    /// An item of a flex container.
+    Flexed(u32),
 }
 
 impl Unit {
@@ -204,10 +214,32 @@ impl Walk {
                 }));
                 self.open[start..].reverse();
             }
+            (Content::Flex(boxes), Parts::Blocks(parts)) => {
+                debug_assert_eq!(boxes.len(), parts.len(), "each item has its fragment");
+                let start = self.open.len();
+                let kids = boxes.iter().zip(parts).enumerate();
+                self.open.extend(kids.map(|(kid, (of, (by, fragment)))| {
+                    let kid = inside(*of, *fragment, kid, *by);
+                    let is_in_flow = !kid.style(laid).is_out_of_flow();
+                    let decoration = decoration.filter(|_| is_in_flow);
+                    (Unit { decoration, ..kid }, Of::Flexed(group))
+                }));
+                let kids = &mut self.open[start..];
+                kids.sort_by_key(|(kid, _)| {
+                    let style = kid.style(laid);
+                    // css-flexbox-1 §5.4: what is out of the flow stands as with `order: 0`.
+                    if style.is_out_of_flow() {
+                        0
+                    } else {
+                        style.item.order
+                    }
+                });
+                kids.reverse();
+            }
             (Content::Lines(inline), Parts::Lines(lines)) => {
-                let of_group = &mut self.context.groups[group as usize].lines;
+                let of_group = &mut self.context.groups[group as usize].contents;
                 let own = of_group.len() as u32;
-                of_group.push(Lines {
+                of_group.push(Contents::Lines(Lines {
                     unit: Unit {
                         at: origin,
                         clip,
@@ -216,7 +248,7 @@ impl Walk {
                     },
                     atomics: Vec::new(),
                     decorations: found.decorate_items(laid, inline, kids, decoration),
-                });
+                }));
                 let start = self.open.len();
                 for piece in lines.iter().flat_map(|line| &line.pieces) {
                     let Shows::Box(fragment) = piece.shows else {
@@ -239,14 +271,16 @@ impl Walk {
 
     /// The group that a box is painted in, or none where it makes a context.
     fn group(&mut self, laid: Laid<'_>, unit: Unit, of: Of) -> Option<u32> {
-        let (Of::Own(group) | Of::Child(group) | Of::Item(group, ..)) = of;
+        let (Of::Own(group) | Of::Child(group) | Of::Item(group, ..) | Of::Flexed(group)) = of;
         if matches!(of, Of::Own(_)) {
             return Some(group);
         }
         let position = unit.style(laid).position;
         let style = unit.shown(laid).style.as_deref();
         let is_positioned = position != Position::Static;
-        let level = style.and_then(|style| stacks(style, is_positioned, is_out(position)));
+        // css-flexbox-1 §4.3 Flex Item Z-Ordering: a `z-index` applies to an item that is not positioned as well.
+        let has_level = is_positioned || matches!(of, Of::Flexed(_));
+        let level = style.and_then(|style| stacks(style, has_level, is_out(position)));
         let new = self.context.groups.len() as u32;
         let (inside, atomic) = match level {
             Some(level) => {
@@ -260,9 +294,14 @@ impl Walk {
             }
             None => (Some(new), Atomic::Group(new)),
         };
+        let contents = &mut self.context.groups[group as usize].contents;
         if let Of::Item(_, lines, item) = of {
-            let lines = &mut self.context.groups[group as usize].lines[lines as usize];
+            let Contents::Lines(lines) = &mut contents[lines as usize] else {
+                unreachable!("the box is in lines");
+            };
             lines.atomics.push((item, atomic));
+        } else if let (Of::Flexed(_), Atomic::Group(item)) = (of, atomic) {
+            contents.push(Contents::Item(item));
         } else if inside.is_some() && !is_positioned {
             if !unit.style(laid).is_floating() {
                 return Some(group);

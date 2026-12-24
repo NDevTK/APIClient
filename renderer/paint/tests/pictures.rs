@@ -61,6 +61,7 @@ macro_rules! cases {
 cases! {
     borders,
     effects,
+    flex,
     layers,
     lines,
     order,

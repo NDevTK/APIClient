@@ -8,7 +8,7 @@ use crate::border;
 use crate::corners::Rounded;
 use crate::decoration;
 use crate::glyphs;
-use crate::order::{Atomic, Clip, Context, Found, Lines, Positioned, Space, Unit, Walk};
+use crate::order::{Atomic, Clip, Contents, Context, Found, Lines, Positioned, Space, Unit, Walk};
 use crate::style::{color, is, is_visible, opacity, unpainted};
 use crate::transform;
 use raster::list::{self, Item, List, Paint, Shape};
@@ -204,8 +204,15 @@ impl Painter {
                 }
             }
             Task::Lines(context, group, [lines, line, piece]) => {
-                let Some(own) = context.groups[group as usize].lines.get(lines) else {
-                    return;
+                let own = match context.groups[group as usize].contents.get(lines) {
+                    None => return,
+                    Some(Contents::Lines(own)) => own,
+                    Some(Contents::Item(item)) => {
+                        let item = *item;
+                        let next = Task::Lines(context.clone(), group, [lines + 1, 0, 0]);
+                        self.tasks.push(next);
+                        return self.group(context, item);
+                    }
                 };
                 let Parts::Lines(all) = &own.unit.fragment(laid).parts else {
                     unreachable!("a box with a text has lines");
