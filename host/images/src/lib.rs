@@ -11,6 +11,7 @@
 pub mod animation;
 mod color;
 pub mod crc32;
+pub mod edge;
 pub mod exif;
 pub mod png;
 

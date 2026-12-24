@@ -45,7 +45,7 @@
 #include "core/html/nonce_attribute.h" /* the request's nonce */
 #include "core/html/referrer_policy_attribute.h" /* the request's referrer policy */
 #include "core/html/cors_settings_attribute.h" /* the request's mode and credentials mode */
-#include "core/image/image_decoder.h"   /* whether a preloaded image decodes */
+#include "core/image/image_decoding_store.h"   /* whether a preloaded image decodes */
 #include "core/html/image_source_set.h" /* the source an `as=image` preload selects */
 #include "core/html/html_link.h"
 #include "core/html/parse_url.h"
@@ -312,15 +312,8 @@ typedef struct {
     JSStepHdr     hdr;       /* first: the driver writes through it */
     bool          started;
     JSValue       body;      /* an image's body, whose bytes the decode borrows (owned) */
-    size_t        revealed;  /* the decode's coordinate */
-    ImageDecoder *decoder;   /* the decode at `revealed`, a re-derivable cache (image_decoder_at) */
+    uint32_t      steps;     /* of its decode, taken (core/image/image_decoding_store.h) */
 } LinkPreloaded;
-
-static void link_preloaded_decoder_destroy(JSContext *ctx, void *p)
-{
-    (void)ctx;
-    image_decoder_free(p);
-}
 
 static void link_preloaded_visit(JSContext *ctx, void *stp, JSStepVisit *v)
 {
@@ -329,7 +322,6 @@ static void link_preloaded_visit(JSContext *ctx, void *stp, JSStepVisit *v)
     /* A new state is zeroed, and a zeroed JSValue is not JS_UNDEFINED. */
     if (!s->started) return;
     v->val(ctx, &s->body);
-    v->cache(ctx, (void **)&s->decoder, link_preloaded_decoder_destroy);
 }
 
 static void link_preload_event(JSContext *ctx, JSValueConst el, bool ok)
@@ -374,7 +366,7 @@ static int link_preloaded_step(JSContext *ctx, void *stp, JSValue cb_result, JSV
         size_t n = 0;
         const uint8_t *bytes = fetch_body_bytes(ctx, s->body, &n);
         ImageHeader hdr;
-        ImageHeaderAnswer answer = image_decoder_header_step(&s->decoder, bytes, n, &s->revealed, &hdr);
+        ImageHeaderAnswer answer = image_decoding_header_step(bytes, n, &s->steps, &hdr);
 
         if (answer == IMAGE_HEADER_RESTS) return JS_STEP_YIELD;
         link_preload_event(ctx, el, answer == IMAGE_HEADER_SIZED);

@@ -63,7 +63,9 @@ static void display_image_mark_selftest(void)
     {
         ImageDecoder *d = image_decoder_new(PNG_2x2, sizeof PNG_2x2, IMAGE_DECODE_FIRST_FRAME);
 
-        while (image_decoder_step(d) == IMAGE_DECODE_MORE) {}
+        size_t work;
+
+        while (image_decoder_step(d, &work) == IMAGE_DECODE_MORE) {}
         rgba = image_decoder_take_rgba(d, &n);
         if (!image_decoder_size(d, &w, &h)) w = h = 0;
         image_decoder_free(d);

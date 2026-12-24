@@ -686,7 +686,7 @@ static void img_queue_fire(JSContext *ctx, JSValueConst el, const char *name)
  * It runs none of the page's code: it writes this element's own image request and enqueues the task above, and
  * the page's `onerror` runs when the scheduler reaches that task, under a flow, as §8.1.7 says. It is a step
  * machine because the header decode that picks the arm walks bytes the server chose, so it rests at each decode
- * unit (image_decoder_header_step) inside this one networking task, with no task boundary added between the
+ * unit (image_decoding_header_step) inside this one networking task, with no task boundary added between the
  * reply and the arm. Captured: [the element's wrapper, urlString, the generation this request was issued at,
  * whether it was the pending request]; argv = [the reply record, or null for a network error]. */
 #define IMG_DELIVER_STAGES(X) \

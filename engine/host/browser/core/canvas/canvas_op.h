@@ -28,7 +28,7 @@ typedef struct {
     JSValue  prev;        /* the operation before it, or null; owned */
     JSValue  state;       /* the drawing state it was painted under (canvas_state.h), or undefined; owned */
     JSValue  paint;       /* the gradient's or pattern's value in place of the style's colour, or undefined; owned */
-    JSValue  pixels;      /* an ArrayBuffer nothing writes, or undefined; owned */
+    JSValue  pixels;      /* what bitmap_image_pixel_bytes reads and nothing writes, or undefined; owned */
     double  *path;        /* `path_n` elements of core/canvas/canvas_path.h's op stream; owned */
     uint32_t path_n;
     uint32_t count;       /* the operations of the list ending here */
