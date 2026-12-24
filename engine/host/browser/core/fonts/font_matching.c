@@ -255,19 +255,43 @@ static bool fm_fallback(const FontFallbackList *l, uint32_t cp, FontFallbackFace
     return true;
 }
 
+/* Whether `f`, the web face `web` where it is one, draws `cps[0, n)`, an emoji's joiner, selectors and tags aside, with pictures
+   where `pictures`. */
+static bool fm_draws(FontId f, const FontFallbackWebFace *web, const uint32_t *cps, size_t n, bool pictures)
+{
+    size_t len;
+    unsigned index;
+
+    if (pictures && font_data_pictures(f, &len, &index) == NULL) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (n > 1 && (cps[i] == 0x200D || cps[i] == 0xFE0F || (cps[i] >= 0xE0020 && cps[i] <= 0xE007F))) continue;
+        if ((web != NULL && !fm_web_has(web, cps[i])) || !fm_covers(f, cps[i])) return false;
+    }
+    return true;
+}
+
+/* The first face of the list that does. */
+static bool fm_listed(const FontFallbackList *l, const uint32_t *cps, size_t n, bool pictures, FontFallbackFace *out)
+{
+    size_t w = 0;
+
+    for (unsigned i = 0; i <= l->n; i++) {
+        for (; w < l->nweb && (l->web[w].before <= i || !l->named); w++) {
+            *out = (FontFallbackFace){ l->web[w].id, l->web[w].synthesis };
+            if (fm_draws(out->id, &l->web[w], cps, n, pictures)) return true;
+        }
+        if (i < l->n && fm_draws((*out = l->face[i]).id, NULL, cps, n, pictures)) return true;
+    }
+    return false;
+}
+
 static FontFallbackFace fm_font_for_character(const FontFallbackList *l, uint32_t cp)
 {
     FontFallbackFace out;
-    size_t w = 0;
 
     DCHECK(cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF),
            "css-fonts-4 §5.2 was asked for a face for something that is not a Unicode scalar value");
-    for (unsigned i = 0; i <= l->n; i++) {
-        for (; w < l->nweb && (l->web[w].before <= i || !l->named); w++)
-            if (fm_web_has(&l->web[w], cp) && fm_covers(l->web[w].id, cp))
-                return (FontFallbackFace){ l->web[w].id, l->web[w].synthesis };
-        if (i < l->n && fm_covers(l->face[i].id, cp)) return l->face[i];
-    }
+    if (fm_listed(l, &cp, 1, false, &out)) return out;
     if (fm_fallback(l, cp, &out)) return out;
     /* No font has it: the primary one draws its .notdef. */
     if (fm_first_web(l) == NULL) return l->face[0];
@@ -280,4 +304,18 @@ FontId font_matching_font_for_character(const FontFallbackList *l, uint32_t cp, 
 
     if (synthesis != NULL) *synthesis = (FontSynthesis){ f.synthesis.bold && l->allowed.bold, f.synthesis.italic && l->allowed.italic };
     return f.id;
+}
+
+bool font_matching_font_for_emoji(const FontFallbackList *l, const uint32_t *cps, size_t n, bool selected, FontFallbackFace *out)
+{
+    FontPlatformFace face;
+
+    if (!fm_listed(l, cps, n, selected, out)) {
+        /* PlatformFallbackFontForCharacter asks for uchar::kFamily whatever the emoji is. */
+        if (!font_platform_fallback(0x1F46A, "und-Zsye", &face) || !fm_draws(face.id, NULL, cps, n, true)) return false;
+        *out = (FontFallbackFace){ face.id, { false, l->want.slope == FONT_ITALIC_SLOPE && face.style.slant == FONT_SLANT_UPRIGHT } };
+    }
+    out->synthesis.bold &= l->allowed.bold;
+    out->synthesis.italic &= l->allowed.italic;
+    return true;
 }

@@ -31,6 +31,8 @@ static inline bool font_synthesis_same(FontSynthesis a, FontSynthesis b) { retur
 /* The face's OpenType tables, and its immutable HarfBuzz font at its default scale (unitsPerEm). */
 const OpenTypeMetrics *font_data_metrics(FontId f);
 hb_font_t *font_data_harfbuzz(FontId f);
+/* The file of a face that has pictures of its glyphs ('sbix', 'CBDT'), and the face's place there; NULL for any other. */
+const uint8_t *font_data_pictures(FontId f, size_t *len, unsigned *index);
 /* What a message calls the face. */
 const char *font_data_name(FontId f);
 

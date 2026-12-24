@@ -8,7 +8,7 @@
  * property. Absence shows as: two adjacent CJK brackets as wide apart as two characters.
  *
  * Named residual. Not covered: §9.3's `font-variant-emoji`, which chooses a character's face and not a feature. Next
- * diff builds: Blink's emoji fallback priority in core/fonts/font_matching.c, over an installed emoji face. Absence
+ * diff builds: it beside each token's kind in core/layout/text_run.c's tr_emoji_step. Absence
  * shows as: U+2708 under `font-variant-emoji: emoji` drawn from a text face. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FONTS_FONT_FEATURES_H
 #define ENGINE_HOST_BROWSER_CORE_FONTS_FONT_FEATURES_H
