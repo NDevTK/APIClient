@@ -53,6 +53,8 @@ pub use code_file::CodeFile;
 pub enum Role {
     /// One engine instance (one origin-keyed agent cluster): no file, no network, no other process.
     Engine,
+    /// The renderer in Rust (docs/renderer-design.md §11): as an engine, and it maps no code of its spawner's.
+    Renderer,
     /// The network stack: the sockets the zone connects and hands it (socket.rs) and the CA files it is given;
     /// no socket, connection or name lookup of its own.
     Network,
@@ -220,6 +222,7 @@ pub fn ended_record(role: Role, pids: &[u32], exit: Exit) -> String {
 fn role_name(role: Role) -> &'static str {
     match role {
         Role::Engine => "engine",
+        Role::Renderer => "renderer",
         Role::Network => "network",
         Role::Chrome => "chrome",
         #[cfg(target_os = "linux")]
