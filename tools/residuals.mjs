@@ -4,7 +4,7 @@
 //
 //   node tools/residuals.mjs [--count] [path-prefix...]
 //
-// A residual is a comment containing "named residual" that does not say it is retired. Each is printed as
+// A residual is a comment with "named residual" or "Residual:" that does not say it is retired. Each is printed as
 // `file:line  first sentence`. With --count, one line per file and a total. The scan is textual, so it is a
 // floor: a residual spelled another way is not seen.
 import { execFileSync } from 'node:child_process';
@@ -16,13 +16,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const countOnly = args.includes('--count');
 const prefixes = args.filter((a) => !a.startsWith('--'));
-const scopes = prefixes.length ? prefixes : ['host', 'renderer', 'renderer_process', 'messages', 'cookies', 'url', 'unicode', 'raster'];
+const scopes = prefixes.length ? prefixes : ['host', 'renderer', 'renderer_process', 'messages', 'cookies', 'url', 'unicode', 'raster', 'fonts'];
 
 const files = execFileSync('git', ['-C', root, 'ls-files', '--', ...scopes], { encoding: 'utf8', maxBuffer: 1 << 26 })
   .split('\n')
   .filter((f) => /\.(c|h|js|mjs|rs)$/.test(f));
 
-const MARK = /named residual/i;
+const MARK = /named residual|\bresiduals?[.:]/i;
 const RETIRED = /retired|that stood here|is built|was built/i;
 let total = 0;
 const perFile = [];

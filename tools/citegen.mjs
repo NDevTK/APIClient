@@ -5251,7 +5251,7 @@ function treeAuthored(cands, read) {
 /* What this project wrote: its programs, its tests, its tools and the documents that a file cites by name. */
 function defaultTargets(notify = () => {}) {
   const out = [];
-  for (const dir of ["host", "renderer", "renderer_process", "messages", "cookies", "url", "unicode", "raster", "testing"]) {
+  for (const dir of ["host", "renderer", "renderer_process", "messages", "cookies", "url", "unicode", "raster", "fonts", "testing"]) {
     const p = join(ROOT, dir);
     if (existsSync(p)) out.push(...walk(p));
     else notify(`[citegen] NOT READ: ${dir}/ is absent from this checkout, so what it cites is not in the totals below.`);

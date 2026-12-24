@@ -1,0 +1,23 @@
+# Boxes, where they stand, and the lines of text in them.
+[package]
+name = "renderer-layout"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true
+renderer-content.workspace = true
+renderer-css.workspace = true
+renderer-dom.workspace = true
+renderer-heap.workspace = true
+renderer-js.workspace = true
+unicode.workspace = true
+
+[dev-dependencies]
+fonts = { path = "../../fonts" }
+renderer-html.workspace = true
+url.workspace = true

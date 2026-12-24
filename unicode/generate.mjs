@@ -1,7 +1,7 @@
 // Writes src/tables.bin and src/names.rs from the Unicode Character Database: the properties ECMA-262 §22.2.2.9.7
 // UnicodeMatchProperty names, the two case mappings of §22.2.2.7.3 Canonicalize, the full ones of The Unicode Standard §3.13
 // Default Case Algorithms, the data of UAX #15 Unicode Normalization Forms, and that of UTS #46 Unicode IDNA Compatibility
-// Processing.
+// Processing, and the line breaking classes of UAX #14 Unicode Line Breaking Algorithm.
 //
 // Every set of code points is Chrome 159.0.8154.112's own, compared by asking it `\p{…}` of every code point.
 //
@@ -28,6 +28,8 @@ const INPUTS = {
   'ucd/SpecialCasing.txt': 'efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588',
   'ucd/extracted/DerivedBidiClass.txt': '4867b4b7f0731ed1bfcd34cc6251211ff1542541fce0734b6fbda139ee80b3a4',
   'ucd/extracted/DerivedJoiningType.txt': 'f39ebe974825d6736aee15582250307aa532b2cfab3caf3f86bd23fddc9c5c4d',
+  'ucd/LineBreak.txt': 'e6a18fa91f8f6a6f8e534b1d3f128c21ada45bfe152eb6b1bcc5e15fd8ac92e6',
+  'ucd/EastAsianWidth.txt': 'ea7ce50f3444a050333448dffef1cadd9325af55cbb764b4a2280faf52170a33',
   'idna/IdnaMappingTable.txt': '87f05505dc026fdb2bff16132bdc68a8014675836882a9a2b1844540ad3be382',
   'emoji/emoji-sequences.txt': '12cc8267dc33cbd11ed32bcf6fc5dc2ad9c7a77bae1bdfba2f41b1b9b3ead8dd',
   'emoji/emoji-zwj-sequences.txt': '5b25441daed2322b068c5e70cda522946a4f0274df864445a1965a92e5fc5cad',
@@ -161,6 +163,33 @@ for (const [codes, type] of files.DerivedJoiningType) {
   if (type === 'T') put('join:THROUGH', range(codes));
 }
 
+// UAX #14 §6: the class of each code point as rule LB1 resolves it, and what the rules ask beside it. Runs of a class and a length.
+const WIDE = { Wide: 'W', Neutral: 'N' };
+const width = new Array(END).fill('N');
+for (const [, codes, name] of missing.EastAsianWidth) width.fill(WIDE[name] ?? name, range(codes)[0], range(codes)[1] + 1);
+for (const [codes, name] of files.EastAsianWidth) width.fill(name, range(codes)[0], range(codes)[1] + 1);
+const LINE = { Ideographic: 'ID', Prefix_Numeric: 'PR', Unknown: 'XX' };
+const line = new Array(END).fill('XX');
+for (const [, codes, name] of missing.LineBreak) line.fill(LINE[name] ?? name, range(codes)[0], range(codes)[1] + 1);
+for (const [codes, name] of files.LineBreak) line.fill(name, range(codes)[0], range(codes)[1] + 1);
+const BREAKS = ['AK', 'AL', 'AP', 'AS', 'B2', 'BA', 'BB', 'BK', 'CB', 'CL', 'CM', 'CP', 'CR', 'EB', 'EM', 'EX', 'GL', 'H2', 'H3', 'HH', 'HL',
+  'HY', 'ID', 'IN', 'IS', 'JL', 'JT', 'JV', 'LF', 'NL', 'NS', 'NU', 'OP', 'PO', 'PR', 'QU', 'RI', 'SP', 'SY', 'VF', 'VI', 'WJ', 'ZW', 'ZWJ',
+  'QUPi', 'QUPf', 'IDCn', 'ALCn', 'Dotted'];
+const breaks = (c) => {
+  const gc = category[c], own = line[c];
+  if (own === 'QU' && (gc === 'Pi' || gc === 'Pf')) return own + gc;
+  if (gc === 'Cn' && setOf('b:Extended_Pictographic')[c]) return own === 'ID' ? 'IDCn' : 'ALCn';
+  if (c === 0x25CC) return 'Dotted';
+  if (own === 'SA') return gc === 'Mn' || gc === 'Mc' ? 'CM' : 'AL';
+  return { AI: 'AL', SG: 'AL', XX: 'AL', CJ: 'NS' }[own] ?? own;
+};
+const lines = [];
+for (let c = 0; c < END; c++) {
+  const of = BREAKS.indexOf(breaks(c)) * 2 + ('FWH'.includes(width[c]) ? 1 : 0);
+  if (of < 0) throw new Error(`the class of U+${c.toString(16)} is ${breaks(c)}`);
+  if (lines.at(-1)?.[0] === of) lines.at(-1)[1]++; else lines.push([of, 1]);
+}
+
 const sequences = new Map(STRINGS.map((n) => [n, []]));
 for (const [codes, kind] of [...files['emoji-sequences'], ...files['emoji-zwj-sequences']]) {
   if (codes.includes('..')) { const [a, b] = range(codes); for (let c = a; c <= b; c++) sequences.get(kind).push([c]); }
@@ -200,6 +229,7 @@ place('CANONICAL', () => texts(canonical));
 place('COMPATIBILITY', () => texts(compatibility));
 place('CLASSES', () => texts(classes));
 place('IDNA', () => texts(idna));
+place('BREAKS', () => { number(lines.length); for (const run of lines) run.forEach(number); });
 place('PAIRS', () => { number(pairs.length); for (const pair of pairs) pair.forEach(number); });
 for (const [name, list] of sequences) place(name, () => { number(list.length); for (const s of list) { number(s.length); s.forEach(number); } });
 
@@ -226,6 +256,8 @@ pub(crate) const CLASSES: u32 = ${places.get('CLASSES')};
 pub(crate) const IDNA: u32 = ${places.get('IDNA')};
 /// Two code points and the one they become.
 pub(crate) const PAIRS: u32 = ${places.get('PAIRS')};
+/// Runs of code points: twice the number of a line breaking class, one more for East Asian ones, and how many.
+pub(crate) const BREAKS: u32 = ${places.get('BREAKS')};
 /// Sets.
 pub(crate) const DISALLOWED: u32 = ${places.get('idna:disallowed')};
 ${Object.keys(directions).map((n) => `pub(crate) const BIDI_${n}: u32 = ${places.get(`bidi:${n}`)};\n`).join('')}${

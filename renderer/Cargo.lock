@@ -7,6 +7,10 @@ name = "cookies"
 version = "0.0.0"
 
 [[package]]
+name = "fonts"
+version = "0.0.0"
+
+[[package]]
 name = "math"
 version = "0.0.0"
 
@@ -93,6 +97,22 @@ dependencies = [
  "renderer-heap",
  "renderer-regexp",
  "unicode",
+]
+
+[[package]]
+name = "renderer-layout"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "renderer-base",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "unicode",
+ "url",
 ]
 
 [[package]]

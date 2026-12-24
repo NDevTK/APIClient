@@ -1,0 +1,570 @@
+//! What layout reads of a style, as numbers and words of its own. Two styles that differ in nothing here lay a box out alike, so a box
+//! goes by these and not by its style (docs/renderer-design.md §15).
+
+use crate::store::{One, Ones};
+use crate::unit::LayoutUnit;
+use renderer_base::hash::Seeded;
+use renderer_content::store::Store;
+use renderer_css::grammar::Grammar;
+use renderer_css::numeric::Unit;
+use renderer_css::style::{Computed, Style};
+use renderer_css::value::Item;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// A single float that is compared by its bits.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
+pub struct Float(u32);
+
+impl Float {
+    pub fn of(value: f64) -> Float {
+        Float((value as f32).to_bits())
+    }
+
+    pub fn get(self) -> f32 {
+        f32::from_bits(self.0)
+    }
+}
+
+/// A length, or a share of one that is known later.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Length {
+    Of(LayoutUnit),
+    Percent(Float),
+    Calculation(Computed),
+}
+
+impl Length {
+    pub const ZERO: Length = Length::Of(LayoutUnit::ZERO);
+
+    pub fn get(&self, whole: LayoutUnit) -> LayoutUnit {
+        match self {
+            Length::Of(length) => *length,
+            Length::Percent(percent) => whole.percent(percent.get()),
+            Length::Calculation(of) => LayoutUnit::of(of.length_in(whole.pixels()) as f32),
+        }
+    }
+
+    /// Whether it is another one where the whole is.
+    pub fn asks(&self) -> bool {
+        !matches!(self, Length::Of(_))
+    }
+}
+
+/// css-sizing-3 §3.2 Sizing Values.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Size {
+    /// `auto`, and `none` of a greatest size.
+    Auto,
+    MinContent,
+    MaxContent,
+    FitContent,
+    Stretch,
+    Of(Length),
+}
+
+/// css-display-3 §2: what the box is to those around it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Outer {
+    Block,
+    Inline,
+    /// `contents` and `none`: it has no box.
+    Contents,
+    None,
+}
+
+/// And how it lays out what is in it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Inner {
+    Flow,
+    FlowRoot,
+    Flex,
+    Grid,
+    Table,
+    /// A part of a table.
+    Part,
+    /// What is laid out as a flow although it is none.
+    Other,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Position {
+    Static,
+    Relative,
+    Absolute,
+    Fixed,
+    Sticky,
+}
+
+/// css-overflow-3 §3.1; `clip` is `Visible` to layout.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Overflow {
+    Visible,
+    Hidden,
+    Scroll,
+    Auto,
+}
+
+/// CSS 2 §9.5 Floats: the side that the box goes to.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Side {
+    None,
+    Left,
+    Right,
+}
+
+/// The four sides from the top on, as the clock goes.
+pub type Sides<T> = [T; 4];
+pub const TOP: usize = 0;
+pub const RIGHT: usize = 1;
+pub const BOTTOM: usize = 2;
+pub const LEFT: usize = 3;
+
+/// The values that a box itself is laid out by.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct BoxStyle {
+    pub outer: Outer,
+    pub inner: Inner,
+    pub is_list_item: bool,
+    pub position: Position,
+    pub float: Side,
+    /// `clear`: left and right.
+    pub clear: [bool; 2],
+    pub margin: Sides<Option<Length>>,
+    pub border: Sides<LayoutUnit>,
+    pub padding: Sides<Length>,
+    pub inset: Sides<Option<Length>>,
+    /// Width and height, and the least and the greatest of each.
+    pub size: [Size; 2],
+    pub least: [Size; 2],
+    pub most: [Size; 2],
+    /// `box-sizing: border-box`.
+    pub by_border: bool,
+    /// Across and down.
+    pub overflow: [Overflow; 2],
+    /// css-scrollbars-1 §3: how wide a scroll bar is.
+    pub bar: LayoutUnit,
+    pub ratio: Option<(Float, bool)>,
+    pub align: VerticalAlign,
+}
+
+/// CSS 2 §10.8.1 `vertical-align`.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum VerticalAlign {
+    Baseline,
+    Sub,
+    Super,
+    TextTop,
+    TextBottom,
+    Middle,
+    Top,
+    Bottom,
+    /// A distance upwards; percentages are of the line's height.
+    Raised(Length),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum TextAlign {
+    Start,
+    End,
+    Left,
+    Right,
+    Center,
+    Justify,
+}
+
+/// css-text-4 §3: `white-space-collapse`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Collapse {
+    Collapse,
+    Preserve,
+    PreserveBreaks,
+    BreakSpaces,
+}
+
+/// CSS 2 §10.8 `line-height`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum LineHeight {
+    Normal,
+    /// So many times the size of the text, or so many pixels.
+    Times(Float),
+    Of(LayoutUnit),
+}
+
+/// What a text is laid out by, all of it inherited.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct TextStyle {
+    pub font: Font,
+    pub line_height: LineHeight,
+    pub letter_spacing: Float,
+    pub word_spacing: Float,
+    pub collapse: Collapse,
+    pub wraps: bool,
+    pub align: TextAlign,
+    pub indent: Length,
+    pub is_rtl: bool,
+    pub tab_size: LineHeight,
+    pub transform: Vec<&'static str>,
+    pub word_break: &'static str,
+    /// `overflow-wrap`: `normal`, `break-word` or `anywhere`.
+    pub overflow_wrap: &'static str,
+    pub line_break: &'static str,
+}
+
+/// What a face is chosen by, and its size in pixels.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Font {
+    /// Names, and the generic ones with a mark.
+    pub families: Vec<Family>,
+    pub size: Float,
+    pub weight: Float,
+    /// In percent.
+    pub stretch: Float,
+    pub is_italic: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub enum Family {
+    Named(String),
+    Generic(&'static str),
+}
+
+/// What layout reads of one style.
+#[derive(Clone, Debug)]
+pub struct Styled {
+    pub own: One<BoxStyle>,
+    pub text: One<TextStyle>,
+}
+
+/// Every such value once, so that they are compared by their places.
+#[derive(Default)]
+pub struct Styles {
+    boxes: Ones<BoxStyle>,
+    texts: Ones<TextStyle>,
+    /// By the places of the styles, which stand beside them.
+    read: HashMap<usize, (Arc<Style>, Styled), Seeded>,
+}
+
+impl Styles {
+    pub fn of(&mut self, store: &Store, style: &Arc<Style>) -> Styled {
+        let place = Arc::as_ptr(style) as usize;
+        if let Some((_, styled)) = self.read.get(&place) {
+            return styled.clone();
+        }
+        let styled = Styled {
+            own: self.boxes.put(BoxStyle::of(style)),
+            text: self.texts.put(TextStyle::of(store, style)),
+        };
+        self.read.insert(place, (style.clone(), styled.clone()));
+        styled
+    }
+
+    /// The window takes the overflow of the root or its body for its own.
+    pub fn without_overflow(&mut self, of: &mut Styled) {
+        let mut own = BoxStyle::clone(&of.own);
+        own.overflow = [Overflow::Visible; 2];
+        of.own = self.boxes.put(own);
+    }
+
+    /// That of an anonymous box: css-display-3 §2, a block that inherits and has nothing of its own.
+    pub fn anonymous(&mut self) -> One<BoxStyle> {
+        self.boxes.put(BoxStyle::anonymous())
+    }
+}
+
+/// The keywords of a value.
+fn words(value: &Computed) -> Vec<&'static str> {
+    let names = &Grammar::get().keywords;
+    let of = |item: &Item| match item {
+        Item::Keyword(word) | Item::Function(word, _) => Some(names.name(*word)),
+        _ => None,
+    };
+    value.items().iter().filter_map(of).collect()
+}
+
+fn word(style: &Style, name: &str) -> &'static str {
+    words(style.named(name)).first().copied().unwrap_or("")
+}
+
+fn length(value: &Computed) -> Option<Length> {
+    match value.number() {
+        Some((number, Unit::Percent)) => Some(Length::Percent(Float::of(number))),
+        Some((number, _)) => Some(Length::Of(LayoutUnit::of(number as f32))),
+        None => match value.items().first()? {
+            Item::Keyword(_) => None,
+            _ => Some(Length::Calculation(value.clone())),
+        },
+    }
+}
+
+fn size(value: &Computed) -> Size {
+    match words(value).first().copied() {
+        Some("min-content" | "-webkit-min-content") => Size::MinContent,
+        Some("max-content" | "-webkit-max-content") => Size::MaxContent,
+        Some("fit-content" | "-webkit-fit-content") if value.items().len() == 1 => Size::FitContent,
+        Some("stretch" | "-webkit-fill-available") => Size::Stretch,
+        _ => length(value).map_or(Size::Auto, Size::Of),
+    }
+}
+
+fn sides<T>(of: impl Fn(&str) -> T) -> Sides<T> {
+    ["top", "right", "bottom", "left"].map(of)
+}
+
+/// Whether an inline box of the style has something of its own to show, or moves what is around it: only then, and where what is in it
+/// asks for one, Chrome 159 makes it.
+pub fn shows(style: &Style) -> bool {
+    let own = BoxStyle::of(style);
+    let zero =
+        |length: &Length| *length == Length::ZERO || *length == Length::Percent(Float::of(0.0));
+    let is_plain = own
+        .margin
+        .iter()
+        .all(|margin| margin.as_ref().is_some_and(zero))
+        && own.padding.iter().all(zero)
+        && own.border.iter().all(|width| width.is_zero())
+        && own.position == Position::Static;
+    let is_clear = match style.named("background-color").items() {
+        [Item::Color(color)] => color[3] == 0,
+        _ => false,
+    };
+    let opacity = style
+        .named("opacity")
+        .number()
+        .map_or(1.0, |(opacity, _)| opacity);
+    let defaults = [
+        ("anchor-name", "none"),
+        ("backdrop-filter", "none"),
+        ("background-image", "none"),
+        ("border-image-source", "none"),
+        ("box-shadow", "none"),
+        ("clip-path", "none"),
+        ("filter", "none"),
+        ("isolation", "auto"),
+        ("mask-image", "none"),
+        ("mix-blend-mode", "normal"),
+        ("outline-style", "none"),
+        ("view-transition-name", "none"),
+    ];
+    let is_default = |(name, value): (&str, &str)| words(style.named(name)) == [value];
+    !is_plain || !is_clear || opacity < 1.0 || !defaults.into_iter().all(is_default)
+}
+
+/// Whether an inline box that stands in another asks for one of that: it stands off its baseline, or has another size of letters.
+pub fn asks_around(style: &Style, around: &Style) -> bool {
+    let of = |name: &str| (style.named(name), around.named(name));
+    let is_same = |name: &str| of(name).0 == of(name).1;
+    vertical_align(style.named("vertical-align")) != VerticalAlign::Baseline
+        || !is_same("font-size")
+        || !is_same("font-family")
+}
+
+impl BoxStyle {
+    pub fn of(style: &Style) -> BoxStyle {
+        let display = words(style.named("display"));
+        let (outer, inner) = display_of(&display);
+        let own = |name: &str| style.named(name);
+        let overflow = ["overflow-x", "overflow-y"].map(|name| word(style, name));
+        let border = |side: &str| {
+            let width = own(&format!("border-{side}-width")).number();
+            LayoutUnit::of(width.map_or(0.0, |(width, _)| width as f32))
+        };
+        let zero = |value: Option<Length>| value.unwrap_or(Length::ZERO);
+        BoxStyle {
+            outer,
+            inner,
+            is_list_item: display.contains(&"list-item"),
+            position: match word(style, "position") {
+                "relative" => Position::Relative,
+                "absolute" => Position::Absolute,
+                "fixed" => Position::Fixed,
+                "sticky" => Position::Sticky,
+                _ => Position::Static,
+            },
+            float: match word(style, "float") {
+                "left" | "inline-start" => Side::Left,
+                "right" | "inline-end" => Side::Right,
+                _ => Side::None,
+            },
+            clear: match word(style, "clear") {
+                "left" | "inline-start" => [true, false],
+                "right" | "inline-end" => [false, true],
+                "both" => [true, true],
+                _ => [false, false],
+            },
+            margin: sides(|side| length(own(&format!("margin-{side}")))),
+            border: sides(border),
+            padding: sides(|side| zero(length(own(&format!("padding-{side}"))))),
+            inset: sides(|side| length(own(side))),
+            size: ["width", "height"].map(|name| size(own(name))),
+            least: ["min-width", "min-height"].map(|name| size(own(name))),
+            most: ["max-width", "max-height"].map(|name| size(own(name))),
+            by_border: word(style, "box-sizing") == "border-box",
+            overflow: overflow.map(|word| match word {
+                "scroll" => Overflow::Scroll,
+                "auto" => Overflow::Auto,
+                "hidden" => Overflow::Hidden,
+                _ => Overflow::Visible,
+            }),
+            // As Chrome 159 has them on Linux.
+            bar: LayoutUnit::whole(match word(style, "scrollbar-width") {
+                "none" => 0,
+                "thin" => 11,
+                _ => 15,
+            }),
+            ratio: ratio(own("aspect-ratio")),
+            align: vertical_align(own("vertical-align")),
+        }
+    }
+
+    pub fn anonymous() -> BoxStyle {
+        BoxStyle {
+            outer: Outer::Block,
+            inner: Inner::Flow,
+            is_list_item: false,
+            position: Position::Static,
+            float: Side::None,
+            clear: [false; 2],
+            margin: [const { Some(Length::ZERO) }; 4],
+            border: [LayoutUnit::ZERO; 4],
+            padding: [Length::ZERO; 4],
+            inset: [const { None }; 4],
+            size: [Size::Auto, Size::Auto],
+            least: [Size::Auto, Size::Auto],
+            most: [Size::Auto, Size::Auto],
+            by_border: false,
+            overflow: [Overflow::Visible; 2],
+            bar: LayoutUnit::ZERO,
+            ratio: None,
+            align: VerticalAlign::Baseline,
+        }
+    }
+
+    pub fn is_floating(&self) -> bool {
+        self.float != Side::None && !self.is_out_of_flow()
+    }
+
+    /// Whether it is a scroll container.
+    pub fn scrolls(&self) -> bool {
+        self.overflow[0] != Overflow::Visible
+    }
+
+    pub fn is_out_of_flow(&self) -> bool {
+        matches!(self.position, Position::Absolute | Position::Fixed)
+    }
+}
+
+/// css-display-3 §2.
+fn display_of(words: &[&str]) -> (Outer, Inner) {
+    let mut outer = Outer::Block;
+    let mut inner = Inner::Flow;
+    for word in words {
+        match *word {
+            "none" => return (Outer::None, Inner::Flow),
+            "contents" => return (Outer::Contents, Inner::Flow),
+            "inline" => outer = Outer::Inline,
+            "flow-root" => inner = Inner::FlowRoot,
+            "inline-block" => (outer, inner) = (Outer::Inline, Inner::FlowRoot),
+            "flex" | "-webkit-box" | "-webkit-flex" => inner = Inner::Flex,
+            "inline-flex" | "-webkit-inline-box" | "-webkit-inline-flex" => {
+                (outer, inner) = (Outer::Inline, Inner::Flex);
+            }
+            "grid" | "grid-lanes" => inner = Inner::Grid,
+            "inline-grid" | "inline-grid-lanes" => (outer, inner) = (Outer::Inline, Inner::Grid),
+            "table" => inner = Inner::Table,
+            "inline-table" => (outer, inner) = (Outer::Inline, Inner::Table),
+            word if word.starts_with("table-") => inner = Inner::Part,
+            "ruby" | "ruby-text" => (outer, inner) = (Outer::Inline, Inner::Flow),
+            "math" | "block math" => inner = Inner::Other,
+            _ => {}
+        }
+    }
+    (outer, inner)
+}
+
+fn ratio(value: &Computed) -> Option<(Float, bool)> {
+    let numbers = value.items().iter();
+    let numbers = numbers.filter_map(|item| value.values().number(*item));
+    let numbers: Vec<f64> = numbers.map(|(number, _)| number).collect();
+    let [width, height] = numbers[..] else {
+        return None;
+    };
+    let is_one = width > 0.0 && height > 0.0;
+    is_one.then(|| (Float::of(width / height), words(value).contains(&"auto")))
+}
+
+fn vertical_align(value: &Computed) -> VerticalAlign {
+    match words(value).first().copied() {
+        Some("sub") => VerticalAlign::Sub,
+        Some("super") => VerticalAlign::Super,
+        Some("text-top") => VerticalAlign::TextTop,
+        Some("text-bottom") => VerticalAlign::TextBottom,
+        Some("middle" | "-webkit-baseline-middle") => VerticalAlign::Middle,
+        Some("top") => VerticalAlign::Top,
+        Some("bottom") => VerticalAlign::Bottom,
+        _ => length(value).map_or(VerticalAlign::Baseline, VerticalAlign::Raised),
+    }
+}
+
+impl TextStyle {
+    pub fn of(store: &Store, style: &Style) -> TextStyle {
+        let number = |name: &str| style.named(name).number();
+        let spacing = |name: &str| Float::of(number(name).map_or(0.0, |(number, _)| number));
+        let height = |name: &str| match number(name) {
+            Some((height, Unit::Px)) => LineHeight::Of(LayoutUnit::of(height as f32)),
+            Some((times, _)) => LineHeight::Times(Float::of(times)),
+            None => LineHeight::Normal,
+        };
+        TextStyle {
+            font: Font::of(store, style),
+            line_height: height("line-height"),
+            letter_spacing: spacing("letter-spacing"),
+            word_spacing: spacing("word-spacing"),
+            collapse: match word(style, "white-space-collapse") {
+                "preserve" => Collapse::Preserve,
+                "preserve-breaks" => Collapse::PreserveBreaks,
+                "break-spaces" => Collapse::BreakSpaces,
+                _ => Collapse::Collapse,
+            },
+            wraps: word(style, "text-wrap-mode") != "nowrap",
+            align: match word(style, "text-align") {
+                "end" => TextAlign::End,
+                "left" | "-webkit-left" => TextAlign::Left,
+                "right" | "-webkit-right" => TextAlign::Right,
+                "center" | "-webkit-center" => TextAlign::Center,
+                "justify" => TextAlign::Justify,
+                _ => TextAlign::Start,
+            },
+            indent: length(style.named("text-indent")).unwrap_or(Length::ZERO),
+            is_rtl: word(style, "direction") == "rtl",
+            tab_size: height("tab-size"),
+            transform: words(style.named("text-transform")),
+            word_break: word(style, "word-break"),
+            overflow_wrap: word(style, "overflow-wrap"),
+            line_break: word(style, "line-break"),
+        }
+    }
+}
+
+impl Font {
+    fn of(store: &Store, style: &Style) -> Font {
+        let number = |name: &str| style.named(name).number().map_or(0.0, |(number, _)| number);
+        let families = style.named("font-family");
+        let names = &Grammar::get().keywords;
+        let family = |item: &Item| match *item {
+            Item::String(at) | Item::Tokens(at) => Some(Family::Named(
+                families.values().texts[at as usize].to_string(),
+            )),
+            Item::Ident(name) => Some(Family::Named(store.text(name).to_string())),
+            Item::Keyword(word) => Some(Family::Generic(names.name(word))),
+            _ => None,
+        };
+        Font {
+            families: families.items().iter().filter_map(family).collect(),
+            size: Float::of(number("font-size")),
+            weight: Float::of(number("font-weight")),
+            stretch: Float::of(number("font-stretch")),
+            is_italic: word(style, "font-style") != "normal",
+        }
+    }
+}

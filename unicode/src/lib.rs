@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod idna;
+pub mod line_break;
 mod names;
 pub mod normal;
 pub mod texts;
