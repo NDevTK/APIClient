@@ -1099,14 +1099,14 @@ static bool fp_origin_agrees(lxb_dom_element_t *el, const lxb_dom_element_t *cb,
         (css_computed_keyword_is(el, "position", CSS_KEYWORD_RELATIVE) &&
          (fp_inset_has_percentage(el, false) || fp_inset_has_percentage(el, true))))
         return true;
-    x = css_px_add(css_px_add(o.x, used_value_leading_edge_px((lxb_dom_element_t *)cb, false)),
-                   fp_left_offset(el, used_value_containing_block_width(el)));
-    y = css_px_add(css_px_add(o.y, used_value_leading_edge_px((lxb_dom_element_t *)cb, true)), top);
+    /* The offset first, as the question adds it up, so the two sums round alike. */
+    x = css_px_add(used_value_leading_edge_px((lxb_dom_element_t *)cb, false), fp_left_offset(el, used_value_containing_block_width(el)));
+    y = css_px_add(used_value_leading_edge_px((lxb_dom_element_t *)cb, true), top);
     /* CSS 2.2 §9.4.3's term is part of the equation: the recorded point includes this box's relative
        translation (see `flow_border_box_origin`). The ancestor's needs no term: `o` is its recorded point,
        which carries it. */
-    x = css_px_add(x, fp_relative_offset(el, false));
-    y = css_px_add(y, fp_relative_offset(el, true));
+    x = css_px_add(o.x, css_px_add(x, fp_relative_offset(el, false)));
+    y = css_px_add(o.y, css_px_add(y, fp_relative_offset(el, true)));
     return layout_example_same(x, rec.x) && layout_example_same(y, rec.y);
 }
 

@@ -1,0 +1,9 @@
+# What every part of the renderer uses and no part owns: checks, work, text and the lock-free list of the store.
+[package]
+name = "renderer-base"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

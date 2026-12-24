@@ -1,0 +1,53 @@
+# The renderer
+
+The page engine, the JavaScript engine and the solver in Rust, on one heap made for many worlds. `docs/renderer-design.md` is
+the design and holds its marks; this page says what lies where. Nothing here ships yet: `engine/` is the product until the switch.
+
+    cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
+    node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
+
+`unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
+
+| Crate | Holds | Uses |
+|---|---|---|
+| `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
+| `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
+| `js` | objects, shapes, the interpreter; for now also the store, lexer, parser and compiler | `base`, `heap` |
+
+To come: `content` (the store of names and code, with `code.rs`), `compile` (lexer, parser, compiler), `regexp`, `string_domain`,
+`html`, `dom`. A crate of its own for each part that can be tested alone.
+
+## The shared pieces
+
+- **Checks.** `debug_assert!` is DCHECK, `assert!` and `panic!` are CHECK, `renderer_base::dfail!` is DFAIL.
+- **Work.** A machine has `step(&mut self, work: &mut Work)`. It does a piece, calls `work.charge(units)` for it by its input, and
+  returns with its state complete once `work.is_done()`. It never charges by what the instance happened to have made already.
+- **Text.** `Text` is Latin-1 bytes or 16-bit units, always the bytes where they suffice, so equal texts are equal bytes.
+- **The store.** What a content names is written once and found by what it is. Its numbers depend on what other worlds stored
+  first, so a number decides no order and no result that a path can see, and a park for another session writes what it names.
+- **State of a path** is records and nothing else. Declare one with `record!`, make it with `mem.make`, read it with `mem.get`,
+  write it with `mem.edit`. Handles are only good inside a step: whoever holds one over a rest puts it into a record that the
+  world's anchor or a frame leads to, because a trace may run at any rest.
+
+## The bytecode, not fixed yet
+
+One instruction is eight bytes and one unit of work (`js/src/code.rs`). It names cells of the frame by a byte, so a frame has
+at most 256; what does not fit lives in an environment.
+
+| Cell | Holds |
+|---|---|
+| 0 | the stack's link to the caller's frame |
+| 1 | where the function goes on, while it does not run |
+| 2 | the environment |
+| 3 | the function |
+| 4 | `this` |
+| 5 on | parameters, then the other bindings, then temporaries |
+
+- A call has the function, `this` and the arguments in cells in a row, which become the new frame's cells from 3 on. Missing
+  arguments are undefined. The result goes to the cell that the caller's instruction before its resting place names.
+- A binding that an inner function uses lives in an environment record, one for each scope that has such a binding, and is named by
+  how many environments up it lies and its index. A hole is a binding without its first value.
+- A property is named by a site, a number counted from the code's first. A thread remembers per site the shape and the cell it met
+  last. Shapes are contents and hold the keys; the prototype is the object's own.
+- Throws go through the code's table of handlers, inner ones first.
+- An instruction that makes a record ends with it: the interpreter may rest for a trace right behind it.

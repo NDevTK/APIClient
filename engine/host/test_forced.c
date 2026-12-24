@@ -191,6 +191,9 @@
    machine, as the modelled display is one display, so the native and WASM builds' answers compare and a
    fixture's expected user agent is the row it was written against. */
 #define TF_PLATFORM "linux-x86_64"
+/* The fixtures' random key (solver/env_record.h's ENV_RANDOM_KEY): a fixed one, so a document draws the same values in
+   every run. */
+#define TF_RANDOM_KEY "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 #include "solver/cold.h"      /* the cross-session tier: this host's residue, and what a resume rebuilt */
 #include "solver/dom_cow.h"   /* dom_attr_capture — the DOM write host-edge records into the per-flow DOM delta */
 #include "solver/route_seed.h"    /* the `document.seed` record — an address this bundle declared is its page */
@@ -3022,6 +3025,8 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/btnact.h"
 #include "fixture/hitorder.h"
 #include "fixture/hitevery.h"
+#include "fixture/rootcontainer.h"
+#include "fixture/percentpeer.h"
 #include "fixture/scrollroot.h"
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
@@ -4027,6 +4032,8 @@ TF_DOCS[] = {
     { "btnact", HTML_BTNACT },
     { "hitorder", HTML_HITORDER },
     { "hitevery", HTML_HITEVERY },
+    { "rootcontainer", HTML_ROOTCONTAINER },
+    { "percentpeer", HTML_PERCENTPEER },
     { "scrollroot", HTML_SCROLLROOT },
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
@@ -21247,6 +21254,7 @@ TF_UNIT int abi_main(int argc, char **argv)
 
     /* The fixtures' platform, which the realm qjs_init builds reads (solver/env_record.h's ENV_PLATFORM). */
     env_record_adopt("platform", 0, TF_PLATFORM);
+    env_record_adopt("random-key", 0, TF_RANDOM_KEY);
     /* HTML §7.5.1 "Shared document creation infrastructure"'s Document, out of the eighteen facts a document
        arrival carries — every one of them now stated by the party that HAS it. This document's OWN policy is
        not on that list at all: it arrives in the header block above, where a server put it. */
@@ -21917,6 +21925,7 @@ int main(int argc, char **argv) {
        otherwise be reported as a CSP verdict being wrong. */
     tf_selftest_run("secure_hash_selftest");
     tf_selftest_run("hmac_selftest");
+    tf_selftest_run("random_source_selftest");
     tf_selftest_run("gc_cycle_step_selftest");
     tf_selftest_run("gc_free_step_selftest");
     tf_selftest_run("gc_scope_pages_selftest");
@@ -22026,6 +22035,7 @@ int main(int argc, char **argv) {
     const char *environment_path = arg_val(argc, argv, "--environment");
     if (environment_path) tf_environment_adopt(environment_path);
     if (!env_record_stated(ENV_PLATFORM)) env_record_adopt("platform", 0, TF_PLATFORM);
+    env_record_adopt("random-key", 0, TF_RANDOM_KEY);
     rt = JS_NewRuntime();
     JS_SetMaxStackSize(rt, 4 * 1024 * 1024);   /* align quickjs's overflow check with the emcc 8MB wasm stack */
     JSContext *ctx = JS_NewContext(rt);

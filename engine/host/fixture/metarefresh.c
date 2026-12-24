@@ -3,10 +3,10 @@
 /* The rows of the documents of fixture/metarefresh.h. */
 static void probes_metarefresh(const char *js, Probe *tab, int *n) {
     static const struct { const char *row, *ask, *went; } ROW[] = {
-        { "meta-refresh", "/api/mr/where", "bothh0,hdr0,now0" },
-        { "refresh-stated", "/api/mr/stated", "ins0,js0,q%27x0,twob0" },
-        { "refresh-ended", "/api/mr/ended", "frag1,navb1,rm0" },
-        { "refresh-stopped", "/api/mr/stopped", "later1" },
+        { "meta-refresh", "/api/mr/where", "bothh,hdr,now" },
+        { "refresh-stated", "/api/mr/stated", "ins,js,q%27x,twob" },
+        { "refresh-ended", "/api/mr/ended", "frag1,rm" },
+        { "refresh-stopped", "/api/mr/stopped", "later,navb" },
         { "refresh-again", "/api/mr/again", "again0" },
     };
     Probe rows[COUNTOF(ROW)];

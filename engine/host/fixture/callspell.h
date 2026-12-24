@@ -34,7 +34,7 @@ static const char HTML_CALLSPELL[] =
 /* The hole's own code does not run, the rest of the program is no program, or the page escapes the quote. */
 static const char HTML_CALLLEAVE[] =
     CALLSPELL_HEAD
-    "splRun('splIdle', \"function splN(){ if (1) { splF('\", \"', 2) } else { splF() } return 1 }\\ncsF()\");\n"
+    "splRun('splIdle', \"function splN(){ if (1) { splF('\", \"', 2) } else { splF() } return 1 }\\nsplF()\");\n"
     "splRun('splArm', \"splF() && splF({a: 1, b: ['\", \"']}, function () { return 1 })\");\n"
     "splRun('splBroken', \"splF('\", \"')) \");\n"
     "splRun('splQuote', \"splF('\", \"')\", function (v) { return v.replace(/'/g, \"\\\\'\"); });\n"

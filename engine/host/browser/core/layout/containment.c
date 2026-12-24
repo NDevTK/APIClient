@@ -9,6 +9,7 @@
 #include "core/css/css_container.h"
 #include "core/css/css_display.h"
 #include "core/dom/document.h"
+#include "core/dom/element_view.h"
 #include "core/layout/containment.h"
 #include "core/layout/replaced_element.h"
 #include "core/layout/table_box.h"
@@ -108,16 +109,28 @@ static bool ct_any_active(lxb_dom_element_t *el)
            !css_display_is_box(d, CSS_KEYWORD_CONTENTS);
 }
 
-bool containment_disables_body_propagation(const lxb_dom_node_t *doc)
+bool containment_root_disables_body_propagation(const lxb_dom_node_t *doc)
 {
-    lxb_dom_node_t *root, *body;
+    lxb_dom_node_t *root;
 
     DCHECK(doc != NULL && doc->type == LXB_DOM_NODE_TYPE_DOCUMENT,
            "css-contain-2 §2's body-propagation question was asked of a node that is not a Document");
     root = document_document_element_of(doc);
-    body = document_body_of(doc);
-    if (root != NULL && root->type == LXB_DOM_NODE_TYPE_ELEMENT && root->ns == LXB_NS_HTML &&
-        ct_any_active(lxb_dom_interface_element(root)))
-        return true;
-    return body != NULL && ct_any_active(lxb_dom_interface_element(body));
+    return root != NULL && root->type == LXB_DOM_NODE_TYPE_ELEMENT && root->ns == LXB_NS_HTML &&
+           ct_any_active(lxb_dom_interface_element(root));
+}
+
+bool containment_disables_body_propagation(const lxb_dom_node_t *doc)
+{
+    lxb_dom_node_t *body = document_body_of(doc);
+
+    return containment_root_disables_body_propagation(doc) || (body != NULL && ct_any_active(lxb_dom_interface_element(body)));
+}
+
+lxb_dom_node_t *containment_propagating_body(const lxb_dom_node_t *doc)
+{
+    lxb_dom_node_t *body = document_body_of(doc);
+
+    if (body == NULL || containment_root_disables_body_propagation(doc)) return NULL;
+    return element_view_has_box(body) && !ct_any_active(lxb_dom_interface_element(body)) ? body : NULL;
 }

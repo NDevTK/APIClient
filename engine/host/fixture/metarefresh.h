@@ -1,6 +1,6 @@
 /* HTML §4.2.5.3's declarative refresh, from a `<meta>` and from a response's `Refresh` header: each frame states one, and the
-   page each goes to reports its name with the index of its navigation entry, 0 where the refresh replaced the frame's first.
-   The values are Chrome 159.0.8154.112's on the same pages.
+   page each goes to reports its name. Where the document stays or reloads, the index of its navigation entry stands beside it;
+   a new document's is the host's to know, and test_forced.c has none. The values are Chrome 159.0.8154.112's on the same pages.
    Five of test_forced.c's exploring documents (its TF_DOCS table), beside `metaredirect`, whose refresh the page's address
    decides. Each ends with TF_CANVAS_INK, which test_forced.c defines before including it. */
 #ifndef ENGINE_HOST_FIXTURE_METAREFRESH_H
@@ -21,14 +21,14 @@
     "</script>\n" TF_CANVAS_INK "</body></html>"
 static const char HTML_METAREFRESH[] = REFRESH_PAGE("/api/mr/where", "3", "'hdr', 'both', 'now'");
 static const char HTML_REFRESHSTATED[] = REFRESH_PAGE("/api/mr/stated", "4", "'ins', 'js', 'two', 'quote', 'nos'");
-static const char HTML_REFRESHENDED[] = REFRESH_PAGE("/api/mr/ended", "3", "'rm', 'frag', 'nav'");
-static const char HTML_REFRESHSTOPPED[] = REFRESH_PAGE("/api/mr/stopped", "1", "'stop', 'later'");
+static const char HTML_REFRESHENDED[] = REFRESH_PAGE("/api/mr/ended", "2", "'rm', 'frag'");
+static const char HTML_REFRESHSTOPPED[] = REFRESH_PAGE("/api/mr/stopped", "2", "'stop', 'later', 'nav'");
 static const char HTML_REFRESHAGAIN[] = REFRESH_PAGE("/api/mr/again", "1", "'again', 'forever'");
 
 /* The responses at /refresh/<name>, each with its Refresh field, if any, and its body; `to` is where they go. */
 #define REFRESH_META(c) "<meta http-equiv=refresh content=\"" c "\">"
 static const struct { const char *name, *header, *body; } REFRESH_ROWS[] = {
-    { "to", NULL, "<script>parent.mrSay(location.search.slice(1) + navigation.currentEntry.index)</script>" },
+    { "to", NULL, "<script>parent.mrSay(location.search.slice(1))</script>" },
     { "hdr", "0;url=/refresh/to?hdr", "x" },
     { "both", "1;url=/refresh/to?bothh", "<!doctype html>" REFRESH_META("2;url=/refresh/to?bothm") },
     { "now", NULL, "<!doctype html>" REFRESH_META("0;url=/refresh/to?now") },

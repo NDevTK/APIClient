@@ -35,6 +35,12 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - A cross-agent operation or post (`host/src/operations.rs`, `host/src/session.rs`) is routed as typed text to
   the instance holding its target and stamped with the sender's origin from the zone's record, never one the
   engine states.
+- Every random value page script reads (`Math.random`, Web Crypto, a UUID, a blob URL) is an HMAC-SHA-256 of the
+  draw's name under a key the zone states to the instance (`host/src/random_key.rs`,
+  `core/crypto/random_source.h`). The zone draws a secret from the system for each page load and derives each
+  agent cluster's key from it, so no reload repeats a value and no instance can compute another origin's. The solver
+  is given the key of the page it re-executes, so it knows that page's random values; the key itself is written only
+  to the profile's park store, in a directory its owner alone enters.
 
 ## Every send is judged by one rule
 

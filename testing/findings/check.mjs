@@ -1,0 +1,84 @@
+// Performs every attack of rows.json in real Chrome and compares what fired with the row's verdict.
+//
+// Usage: node testing/findings/check.mjs <chrome> [<row id>...]
+//   Every host name of the rows resolves to a local server, so nothing leaves the machine. A row that fires where its
+//   verdict is `none`, or does not where it is `finding`, is printed as WRONG and the exit status is 1.
+"use strict";
+import { spawn } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const STEP_WAIT = 2500;   // after each step: the document stands, its listeners and its database writes are done
+const [chrome, ...only] = process.argv.slice(2);
+if (!chrome) throw new Error('usage: check.mjs <chrome> [<row id>...]');
+const rows = JSON.parse(readFileSync(join(here, 'rows.json'), 'utf8')).rows.filter((r) => !only.length || only.includes(r.id));
+if (only.length && rows.length !== new Set(only).size) throw new Error(`an unknown row among: ${only}`);
+
+// The witness names its row, so a late one is never another row's.
+const filled = (value, id) => JSON.parse(JSON.stringify(value).replaceAll('W', `opener.postMessage('${id}','*')`));
+
+async function attacker(rows, wait) {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const fired = new Set();
+  addEventListener('message', (e) => { if (rows.some((r) => r.id === e.data)) fired.add(e.data); });
+  for (const r of rows) {
+    const w = open('about:blank');
+    for (const s of r.steps) {
+      if (s.open) w.location = s.open;
+      else (s.frame === undefined ? w : w.frames[s.frame]).postMessage(s.post, '*');
+      await sleep(wait);
+    }
+    w.close();
+  }
+  await fetch('/done', { method: 'POST', body: JSON.stringify([...fired]) });
+}
+
+const steps = rows.map((r) => ({ id: r.id, steps: filled(r.steps, r.id) }));
+let done;
+const fired = new Promise((resolve) => { done = resolve; });
+const served = new Set();
+const server = createServer((req, res) => {
+  const host = req.headers.host.split(':')[0], path = new URL(req.url, 'http://x').pathname;
+  if (host === 'attacker.test' && path === '/done') {
+    let body = '';
+    req.on('data', (d) => { body += d; }).on('end', () => { res.end(); done(new Set(JSON.parse(body))); });
+    return;
+  }
+  res.setHeader('content-type', 'text/html; charset=utf-8');
+  if (host === 'attacker.test' && path === '/') {
+    res.end(`<!doctype html><script>(${attacker})(${JSON.stringify(steps).replaceAll('<', '\\u003c')}, ${STEP_WAIT})</script>`);
+  } else if (/^\/[a-z-]+\.html$/.test(path)) {
+    served.add(host + path);
+    res.end(readFileSync(join(here, 'pages', path.slice(1))));
+  } else { res.statusCode = 404; res.end(); }
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const profile = mkdtempSync(join(tmpdir(), 'findings-'));
+const child = spawn(chrome, ['--headless=new', '--no-sandbox', '--no-proxy-server', '--disable-popup-blocking', `--user-data-dir=${profile}`,
+  `--host-resolver-rules=MAP * 127.0.0.1:${server.address().port}`, 'http://attacker.test/'], { stdio: 'ignore' });
+const got = await Promise.race([fired, new Promise((r) => child.on('exit', () => r(null)))]);
+child.removeAllListeners('exit');
+const gone = new Promise((r) => child.on('exit', r));
+child.kill();
+await gone;
+server.close();
+rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
+if (!got) throw new Error('Chrome ended before the rows did');
+
+let wrong = 0;
+for (const r of rows) {
+  for (const s of r.steps) {
+    if (!s.open) continue;
+    const u = new URL(s.open);
+    if (!served.has(u.host + u.pathname)) throw new Error(`${r.id}: ${u.host}${u.pathname} was never asked for`);
+  }
+  const ok = got.has(r.id) === (r.verdict === 'finding');
+  wrong += !ok;
+  console.log(`${ok ? 'ok   ' : 'WRONG'} ${r.id}: ${got.has(r.id) ? 'fired' : 'did not fire'}, ${r.verdict} expected`);
+}
+console.log(`${rows.length - wrong} of ${rows.length} rows are as stated`);
+process.exit(wrong ? 1 : 0);
