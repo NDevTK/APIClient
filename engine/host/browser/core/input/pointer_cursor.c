@@ -49,19 +49,12 @@ void pointer_cursor_init(PointerCursorRun *r)
     *r = (PointerCursorRun){ .keyword = JS_UNDEFINED, .image = JS_UNDEFINED, .bitmap = JS_UNDEFINED };
 }
 
-static void pc_decoder_free(JSContext *ctx, void *p)
-{
-    (void)ctx;
-    image_decoder_free(p);
-}
-
 void pointer_cursor_visit(JSContext *ctx, PointerCursorRun *r, JSStepVisit *v)
 {
     v->tree(ctx, (void **)&r->job, NULL, 0, &layout_job_step_ops);
     v->val(ctx, &r->keyword);
     v->val(ctx, &r->image);
     v->val(ctx, &r->bitmap);
-    v->cache(ctx, (void **)&r->decoder, pc_decoder_free);
 }
 
 static void pc_set_string(JSContext *ctx, JSValue *slot, const char *s)
@@ -301,7 +294,7 @@ int pointer_cursor_run(JSContext *ctx, JSStepHdr *hdr, PointerCursorRun *r, JSVa
         layout_job_release(r->job);
         r->job = NULL;
     }
-    if (!JS_IsUndefined(r->bitmap) && !bitmap_image_decode_step(ctx, r->bitmap, &r->decoder)) return JS_STEP_YIELD;
+    if (!JS_IsUndefined(r->bitmap) && !bitmap_image_decode_step(ctx, r->bitmap)) return JS_STEP_YIELD;
     pc_tell(ctx, r);
     scrollbar_press_over(ctx, target, r->bar);
     JS_FreeValue(ctx, r->keyword);

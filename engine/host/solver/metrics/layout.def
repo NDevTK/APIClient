@@ -62,7 +62,7 @@ METRIC(frames_patched,      "_paintFramesPatched",      LIFETIME, "frame", AGENT
 METRIC(resize_rests,        "_layoutResizeObserverRests", LIFETIME, "rest", AGENT, "core/resize_observer/resize_observer.c", INT)
 METRIC(intersect_rests,     "_layoutIntersectionObserverRests", LIFETIME, "rest", AGENT, "core/intersection_observer/intersection_observer.c", INT)
 METRIC(paint_decode_rests,  "_layoutPaintDecodeRests",   LIFETIME, "rest",  AGENT, "core/paint/box_paint.c", INT)
-METRIC(image_decodes_rederived, "_imageDecodesRederived", LIFETIME, "decoder", AGENT, "core/image/image_decoder.c", INT)
+METRIC(image_decodes_rederived, "_imageDecodesRederived", LIFETIME, "decoder", AGENT, "core/image/image_decoding_store.c", INT)
 METRIC(run_measures,        "_layoutRunMeasures",        LIFETIME, "measurement", AGENT, "core/layout/intrinsic_size.c", INT)
 METRIC(run_measured_again,  "_layoutRunMeasuredAgain",   LIFETIME, "measurement", AGENT, "core/layout/intrinsic_size.c", INT)
 /* After a write a job was kept over (core/layout/layout_cost.h): the answers found to stand, the questions asked again because

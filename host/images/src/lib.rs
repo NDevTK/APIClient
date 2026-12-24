@@ -2,7 +2,8 @@
 //! Blink's ImageDecoder answers in Chrome 159.0.8154.112, damaged and cut files included. A file's colour profile is read and its
 //! samples are made sRGB here (color.rs), so a frame has no profile beside it.
 //!
-//! A decode has the whole file and goes by steps, each of the work its caller gives it. How much that takes is a function of the file.
+//! A decode has the whole file and goes by steps, each of the work its caller gives it. How much that takes is a function of the
+//! file. The bitmap is the caller's: a decode states the size and draws into what it is given.
 //!
 //! An animated file is read frame by frame (`png::Reader`, `animation::Canvas`), and `Decode` gives its first picture alone. The C
 //! engine asks for that one and nothing plays there.
@@ -10,6 +11,7 @@
 pub mod animation;
 mod color;
 pub mod crc32;
+pub mod edge;
 pub mod exif;
 pub mod png;
 
@@ -24,7 +26,7 @@ pub enum Goal {
     FirstFrame,
 }
 
-/// How a decode ended. An image that has a size keeps it, and a frame the pixels decoded, whichever way it ended.
+/// How a decode ended. An image that has a size keeps it, and a bitmap the pixels drawn, whichever way it ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
     Done,
@@ -32,8 +34,6 @@ pub enum End {
     Incomplete,
     /// The bytes are not the format's, and how.
     Corrupt(&'static str),
-    /// A bitmap of the image's size cannot be had.
-    NoRoom,
 }
 
 /// The colour a file states its samples are in, as its chunks hold it.
@@ -62,21 +62,29 @@ pub struct Image {
     pub plays: u32,
 }
 
-/// A decode of a file's first picture, a step at a time: for a caller that has other things to do.
+/// What a step came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// Its work was done before the decode's was.
+    Rest,
+    /// The size is known, and the next step draws. A decode of the header alone ends instead.
+    Sized,
+    Ended(End),
+}
+
+/// A decode of a file's first picture.
 pub struct Decode {
     goal: Goal,
     reader: png::Reader,
-    room: u64,
     at: At,
     image: Option<Image>,
-    rgba: Option<Vec<u8>>,
 }
 
 enum At {
     Header,
-    Frame,
-    /// The frame is a part of the picture, which has its rows up to one.
-    Place(animation::Frame, u32),
+    /// Before the first frame.
+    Sized,
+    Draw(animation::Place),
     /// The picture's samples up to a byte are made sRGB by one of the reader's conversions and all before it.
     Color {
         made: usize,
@@ -86,105 +94,72 @@ enum At {
     Ended(End),
 }
 
-impl At {
-    fn color(end: End) -> At {
-        At::Color {
-            made: 0,
-            byte: 0,
-            end,
-        }
-    }
-}
-
 /// Pixels a conversion makes at once.
 const CONVERTED: usize = 4096;
 
 impl Decode {
-    /// Of `bytes`, with no more than `room` bytes for each of the bitmaps it takes: the frame, and the picture where the frame is a
-    /// part of it.
-    pub fn new(bytes: Arc<[u8]>, goal: Goal, room: u64) -> Decode {
+    pub fn new(bytes: Arc<[u8]>, goal: Goal) -> Decode {
         Decode {
             goal,
-            reader: png::Reader::new(bytes, room),
-            room,
+            reader: png::Reader::new(bytes),
             at: At::Header,
             image: None,
-            rgba: None,
         }
     }
 
-    /// Goes on by about `work` bytes read and made; how the decode ended, once it has.
-    pub fn step(&mut self, mut work: usize) -> Option<End> {
+    /// Goes on by about `work` bytes read and made, and leaves in it what it did not need. Once the size is known `rgba` is the
+    /// picture's `width * height * 4` bytes, zero at first and the same at each step.
+    pub fn step(&mut self, work: &mut usize, rgba: &mut [u8]) -> Step {
         loop {
             match &mut self.at {
-                At::Ended(end) => return Some(*end),
-                _ if work == 0 => return None,
-                At::Header => match self.reader.open(&mut work) {
-                    Poll::Pending => return None,
+                At::Ended(end) => return Step::Ended(*end),
+                _ if *work == 0 => return Step::Rest,
+                At::Header => match self.reader.open(work) {
+                    Poll::Pending => return Step::Rest,
                     Poll::Ready(Err(end)) => self.at = At::Ended(end),
                     Poll::Ready(Ok(image)) => {
                         self.image = Some(image);
-                        self.at = match self.goal {
-                            Goal::Header => At::Ended(End::Done),
-                            Goal::FirstFrame => At::Frame,
-                        };
+                        match self.goal {
+                            Goal::Header => self.at = At::Ended(End::Done),
+                            Goal::FirstFrame => {
+                                self.at = At::Sized;
+                                return Step::Sized;
+                            }
+                        }
                     }
                 },
-                At::Frame => match self.reader.next_frame(&mut work) {
-                    Poll::Pending => return None,
+                At::Sized => match self.reader.next_frame(work) {
+                    Poll::Pending => return Step::Rest,
                     Poll::Ready(Err(end)) => self.at = At::Ended(end),
-                    Poll::Ready(Ok(frame)) => self.at = self.framed(frame),
+                    Poll::Ready(Ok(frame)) => self.at = At::Draw(frame.place),
                 },
-                At::Place(frame, y) => {
+                At::Draw(place) => {
                     let image = self.image.expect("a frame of an image");
-                    let rgba = self.rgba.as_mut().expect("a picture's room");
-                    if *y == image.height {
-                        self.at = At::color(frame.end);
-                        continue;
-                    }
-                    let row = image.width as usize * 4;
-                    let (place, start) = (frame.place, rgba.len());
-                    rgba.resize(start + row, 0);
-                    if (place.y..place.y + place.height).contains(y) {
-                        let len = place.width as usize * 4;
-                        let from = (*y - place.y) as usize * len;
-                        rgba[start + place.x as usize * 4..][..len]
-                            .copy_from_slice(&frame.rgba[from..from + len]);
-                    }
-                    *y += 1;
-                    work = work.saturating_sub(row);
-                }
-                At::Color { made, byte, end } => {
-                    let rgba = self.rgba.as_mut().expect("a picture");
-                    match self.reader.to_srgb().get(*made) {
-                        None => self.at = At::Ended(*end),
-                        Some(_) if *byte == rgba.len() => (*made, *byte) = (*made + 1, 0),
-                        Some(conversion) => {
-                            let to = rgba.len().min(*byte + 4 * CONVERTED);
-                            conversion.convert(&mut rgba[*byte..to]);
-                            work = work.saturating_sub(to - *byte);
-                            *byte = to;
+                    let stride = image.width as usize * 4;
+                    assert_eq!(rgba.len(), stride * image.height as usize);
+                    let first = place.y as usize * stride + place.x as usize * 4;
+                    match self.reader.draw(work, &mut rgba[first..], stride) {
+                        Poll::Pending => return Step::Rest,
+                        Poll::Ready(end) => {
+                            self.at = At::Color {
+                                made: 0,
+                                byte: 0,
+                                end,
+                            }
                         }
                     }
                 }
+                At::Color { made, byte, end } => match self.reader.to_srgb().get(*made) {
+                    None => self.at = At::Ended(*end),
+                    Some(_) if *byte == rgba.len() => (*made, *byte) = (*made + 1, 0),
+                    Some(conversion) => {
+                        let to = rgba.len().min(*byte + 4 * CONVERTED);
+                        conversion.convert(&mut rgba[*byte..to]);
+                        *work = work.saturating_sub(to - *byte);
+                        *byte = to;
+                    }
+                },
             }
-        }
-    }
-
-    /// What there is to do with the first frame.
-    fn framed(&mut self, frame: animation::Frame) -> At {
-        let image = self.image.expect("a frame of an image");
-        if frame.rgba.is_empty() {
-            return At::Ended(frame.end);
-        }
-        if (frame.place.width, frame.place.height) == (image.width, image.height) {
-            self.rgba = Some(frame.rgba);
-            return At::color(frame.end);
-        }
-        self.rgba = bitmap(image.width, image.height, self.room);
-        match self.rgba {
-            Some(_) => At::Place(frame, 0),
-            None => At::Ended(End::NoRoom),
         }
     }
 
@@ -192,49 +167,54 @@ impl Decode {
     pub fn image(&self) -> Option<Image> {
         self.image
     }
+}
 
-    /// `width * height * 4` bytes of sRGB: what the first frame held of the picture, and transparent black elsewhere. None before the
-    /// decode has ended, where it made no picture, and once taken.
-    pub fn take_rgba(&mut self) -> Option<Vec<u8>> {
-        match self.at {
-            At::Ended(_) => self.rgba.take(),
-            _ => None,
+/// A whole decode by steps of `work`: how it ended, what the header states, the picture, and the number of steps.
+#[cfg(test)]
+fn decode(bytes: &[u8], goal: Goal, work: usize) -> (End, Option<Image>, Vec<u8>, usize) {
+    let mut decode = Decode::new(bytes.into(), goal);
+    let mut rgba = Vec::new();
+    for steps in 1.. {
+        match decode.step(&mut { work }, &mut rgba) {
+            Step::Rest => (),
+            Step::Sized => {
+                let image = decode.image().expect("a size");
+                rgba.resize(image.width as usize * image.height as usize * 4, 0);
+            }
+            Step::Ended(end) => return (end, decode.image(), rgba, steps),
         }
     }
+    unreachable!()
 }
 
-/// The whole decode of `bytes`: how it ended, what the header states, and the picture.
-pub fn decode(bytes: &[u8], goal: Goal) -> (End, Option<Image>, Option<Vec<u8>>) {
-    let mut decode = Decode::new(bytes.into(), goal, u64::MAX);
-    let end = loop {
-        if let Some(end) = decode.step(usize::MAX) {
-            break end;
+/// What the samples of a JPEG or WebP image stand for, which an embedded profile has to be one of (Blink's JPEGImageReader::Decode
+/// and WEBPImageDecoder::ReadColorProfile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Samples {
+    Rgb,
+    /// Its profile is a grey one, or one of red, green and blue.
+    Grey,
+    Cmyk,
+}
+
+/// What makes an image's samples sRGB's by the ICC profile that came with them.
+pub struct Converter(Vec<color::Conversion>);
+
+impl Converter {
+    /// None where the profile is no profile for the samples, or changes none.
+    pub fn new(icc: &[u8], samples: Samples) -> Option<Converter> {
+        Some(Converter(color::of_icc(icc, samples))).filter(|c| !c.0.is_empty())
+    }
+
+    /// Converts pixels of four bytes in their place.
+    pub fn convert(&self, pixels: &mut [u8]) {
+        for conversion in &self.0 {
+            conversion.convert(pixels);
         }
-    };
-    (end, decode.image(), decode.take_rgba())
-}
-
-/// Makes the samples of an image, a grey one or not, sRGB's by the ICC profile that came with them.
-pub fn convert_by_profile(icc: Vec<u8>, grey: bool, rgba: &mut [u8]) {
-    let color = Color {
-        icc: Some(icc),
-        ..Color::default()
-    };
-    for c in color::to_srgb(&color, grey) {
-        c.convert(rgba);
     }
 }
 
 /// Blink's ImageDecoder::SetSize: a bitmap's bytes are counted in an int32.
 pub fn size_fits(width: u32, height: u32) -> bool {
     u64::from(width) * u64::from(height) * 4 <= i32::MAX as u64
-}
-
-/// An empty vector with the room of a bitmap; None where that is more than `room` bytes, or they are not had.
-fn bitmap(width: u32, height: u32, room: u64) -> Option<Vec<u8>> {
-    let len = u64::from(width) * u64::from(height) * 4;
-    let len = usize::try_from(len).ok().filter(|_| len <= room)?;
-    let mut rgba = Vec::new();
-    rgba.try_reserve_exact(len).ok()?;
-    Some(rgba)
 }
