@@ -608,6 +608,8 @@ impl<'s> Explorer<'s> {
     /// work shows it.
     fn comes(&mut self, seek: &Seek, held: Text) -> bool {
         let printed = std::mem::take(&mut self.pages.interpreter.printed);
+        // What the page does here is nobody's visit.
+        self.pages.notes = false;
         let stand = self.back(&seek.of, seek.plan.source, held);
         let mut here = self.stand(stand, u32::MAX, Vec::new(), None);
         let mut work = Work::new(1 << 16);

@@ -213,3 +213,17 @@ fn the_visit_alone_says_what_it_does() {
     // The others are records, which say how their paths came to be.
     assert_eq!(explorer.records.len(), 2);
 }
+
+/// A proof that no text leads somewhere is asked of the page itself, from a read before its load. What the page does there is no visit's.
+#[test]
+fn what_a_proof_runs_is_not_the_visit() {
+    let store = renderer_page::store();
+    let markup = "<script>var h = location.hash, n = 0; onload = () => setTimeout(() => {
+        if (h.length > 5) { if (h === '#a') { n = 1; } } var t = setInterval(() => { if (++n > 300) clearInterval(t); }, 1); }, 1);</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {}
+    assert!(explorer.counts.proven > 0, "{:?}", explorer.counts);
+    let is_load = |(_, did): &&(f64, Did)| *did == Did::Here(Happened::Loaded);
+    assert_eq!(explorer.did.iter().filter(is_load).count(), 1);
+}
