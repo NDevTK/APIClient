@@ -311,7 +311,7 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
 }
 
 /// The answer to `question` where the path knows its values or was asked it before.
-fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
+pub(crate) fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
     match question.map(|v| known(mem, v)) {
         Some(known) => Some(known.of_known(store, mem)),
         None => settled(mem, question),

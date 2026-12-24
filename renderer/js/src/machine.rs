@@ -5,12 +5,13 @@
 
 use crate::interpret::Interpreter;
 use crate::object::tag;
+use crate::reads;
 use crate::store::{Name, Store};
 use crate::text::{self, Laying, PIECE};
-use crate::unknown;
+use crate::unknown::{self, Path, Question};
 use renderer_base::Work;
 use renderer_content::code::{Compare, Reg};
-use renderer_heap::{FRAME, Mem, Stack, Value};
+use renderer_heap::{FRAME, Mem, Ref, Stack, Value};
 use std::cmp::Ordering;
 
 /// The cells of a machine's frame that all machines have; the operands follow.
@@ -32,6 +33,8 @@ pub enum Next {
     Return(Value),
     /// Runs a machine on these operands, whose result this one finds in `RESULT`.
     Call(Machine, [Value; 3]),
+    /// Asks what the path has not settled. The step runs again once it has, and finds it settled.
+    Ask(Question),
     /// Rests, so that the driver can say what the source holds.
     Source {
         source: Name,
@@ -45,6 +48,22 @@ pub struct Step<'a, 's> {
     pub mem: &'a mut Mem,
     pub frame: &'a mut [Value; FRAME],
     pub work: &'a mut Work,
+    pub path: Ref<Path>,
+}
+
+impl Step<'_, '_> {
+    pub fn operands(&self) -> [Value; 3] {
+        [self.frame[A], self.frame[B], self.frame[HOW]]
+    }
+
+    pub fn set_operand(&mut self, at: usize, value: Value) {
+        self.frame[A + at] = value;
+    }
+
+    /// The first of the cells that are the machine's own.
+    pub fn own(&mut self) -> &mut Value {
+        &mut self.frame[AT]
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +77,10 @@ pub enum Machine {
     UnitAt,
     /// Reads the source named in the first cell, whose example the second holds.
     ReadSource,
+    /// `reads::slice` of the text in the first cell, between the places in the others.
+    Slice,
+    /// `reads::split` of the text in the first cell at the unit in the second.
+    Split,
 }
 
 /// The form in which a unit is asked for.
@@ -71,11 +94,13 @@ pub enum Unit {
 }
 
 type Run = fn(&mut Step<'_, '_>) -> Next;
-const MACHINES: [(Machine, Run); 4] = [
+const MACHINES: [(Machine, Run); 6] = [
     (Machine::LayFlat, lay_flat),
     (Machine::CompareTexts, compare_texts),
     (Machine::UnitAt, unit_at),
     (Machine::ReadSource, read_source),
+    (Machine::Slice, reads::slice),
+    (Machine::Split, reads::split),
 ];
 
 impl Machine {
