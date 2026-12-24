@@ -1,6 +1,7 @@
 //! HTML §4.13 Custom elements: which are defined, what each element is of them, and the reactions that wait. A change to a tree notes
 //! here the subtree that went or came (`Walk`), and who runs the page's callbacks, `custom_elements` of the web's, walks it in pieces
-//! before any other code runs. A document of whose window no script defined an element has no `Registry`, and costs a change one look.
+//! before any other code runs. A document of whose window no script defined an element costs a change one look. The agent of the window has more that waits for the end of what changes a tree, and
+//! keeps it in the same record: the slots that were signaled (`shadow`).
 //!
 //! Residual: §4.13.1.7 Scoped custom element registries: every element is of the window's registry or of none. The diff that builds
 //! `new CustomElementRegistry()` gives an element and a shadow root a registry of their own; until then that constructor throws.
@@ -11,6 +12,7 @@
 use crate::attributes::Attributes;
 use crate::name::QName;
 use crate::node::{self, Node, Tree};
+use crate::shadow;
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::map::Map;
@@ -62,8 +64,16 @@ record! {
         jobs: Ref<Row>,
         job: Value,
         /// "throw-on-dynamic-markup-insertion counter" of the window's document, and the definitions.
-        pub refuses_markup: u32,
+                pub refuses_markup: u32,
         count: u32,
+        /// DOM §4.2.2.5 "signal slots" of the agent, and the job that sees to them where nobody observes a node.
+        signals: List<Value>,
+        signals_job: Value,
+        /// DOM §4.2.2.2 "manual slot assignment" of each node that has one.
+        manual: Ref<Map>,
+        /// Whether something may react: a script asked for the registry, or an element has a shadow root.
+        is_on: u32,
+        gap: u32,
     }
 }
 
@@ -134,6 +144,9 @@ pub enum Walk {
     Defined,
     /// `upgrade()`.
     Upgraded,
+    /// It came into the tree of the shadow root that the first value is, or left it: `shadow::slot_moves`.
+    SlotsEntered,
+    SlotsLeft,
 }
 
 /// A reaction taken from an element's queue.
@@ -212,13 +225,69 @@ impl Definition {
 }
 
 impl Registry {
-    /// `job` is what sees to the backup queue, as a job of the queue.
-    pub fn new(mem: &mut Mem, jobs: Ref<Row>, job: Value) -> Ref<Registry> {
+    /// The two are what sees to the backup queue and to the slots that were signaled, as jobs of the queue.
+    pub fn new(mem: &mut Mem, jobs: Ref<Row>, [job, signals_job]: [Value; 2]) -> Ref<Registry> {
         let maps = [(); 3].map(|()| Map::new(mem));
         let (r, new) = mem.make::<Registry>(0);
         [new.constructors, new.names, new.promises] = maps;
-        (new.jobs, new.job) = (jobs, job);
+        (new.jobs, new.job, new.signals_job) = (jobs, job, signals_job);
         r
+    }
+
+    /// From here on something may react.
+    pub fn begins(mem: &mut Mem, r: Ref<Registry>) {
+        if mem.get(r).is_on == 0 {
+            mem.edit(r).is_on = 1;
+        }
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.is_on != 0
+    }
+
+    pub(crate) fn signal(mem: &mut Mem, r: Ref<Registry>, slot: Ref<Node>) {
+        let signals = mem.get(r).signals.push(mem, Value::object(slot));
+        mem.edit(r).signals = signals;
+    }
+
+    /// The microtask for the first slot that was signaled.
+    pub(crate) fn asks_microtask(mem: &mut Mem, r: Ref<Registry>) {
+        let of = mem.get(r);
+        let (jobs, job) = (of.jobs, of.signals_job);
+        if of.signals.len() == 1 {
+            Row::push(mem, jobs, job);
+        }
+    }
+
+    pub(crate) fn take_signals(mem: &mut Mem, r: Ref<Registry>) -> List<Value> {
+        std::mem::take(&mut mem.edit(r).signals)
+    }
+
+    /// The slot that `assign()` gave a node to, or none.
+    pub(crate) fn manual(mem: &Mem, r: Ref<Registry>, node: Ref<Node>) -> Option<Ref<Node>> {
+        let map = mem.get(r).manual.some()?;
+        let found = Map::get(None, mem, map, Value::object(node));
+        found.map(|entry| node::of_value(entry.value))
+    }
+
+    pub(crate) fn set_manual(
+        mem: &mut Mem,
+        r: Ref<Registry>,
+        node: Ref<Node>,
+        slot: Option<Ref<Node>>,
+    ) {
+        let map = mem.get(r).manual.some().unwrap_or_else(|| {
+            let new = Map::new(mem);
+            mem.edit(r).manual = new;
+            new
+        });
+        let key = Value::object(node);
+        if let Some(place) = Map::find(None, mem, map, key) {
+            Map::remove(None, mem, map, place);
+        }
+        if let Some(slot) = slot {
+            Map::add(None, mem, map, key, Value::object(slot), Value::HOLE);
+        }
     }
 
     pub fn by_name(
@@ -343,7 +412,12 @@ impl Registry {
                 [0, 1, 2, 3, AT].map(|i| cells.get(mem, i).expect("five values"));
             let (root, at) = (node::of_value(root), node::of_value(at));
             let is = |of: Walk| walk == Value::int(of as i32);
-            if mem.get(at).is_a(node::Kind::Element) {
+            if is(Walk::SlotsEntered) || is(Walk::SlotsLeft) {
+                if shadow::is_slot(mem.get(at)) {
+                    let root = node::of_value(one);
+                    shadow::slot_moves(store, mem, at, root, is(Walk::SlotsEntered));
+                }
+            } else if mem.get(at).is_a(node::Kind::Element) {
                 let state = state(mem, at);
                 if is(Walk::Defined) {
                     let new = definition_at(one);
@@ -371,6 +445,8 @@ impl Registry {
             }
             let next = if is(Walk::Adopted) {
                 node::inclusive_after(mem, root, at)
+            } else if is(Walk::SlotsEntered) || is(Walk::SlotsLeft) {
+                node::after(mem, root, at).map(|found| found.0)
             } else {
                 node::composed_after(mem, root, at)
             };

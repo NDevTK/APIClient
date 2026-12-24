@@ -275,6 +275,11 @@ fn a_node_moves_as_in_chrome() {
 }
 
 #[test]
+fn shadow_trees_are_as_in_chrome() {
+    check("shadow");
+}
+
+#[test]
 fn streams_carry_bodies_as_in_chrome() {
     check("streams");
 }

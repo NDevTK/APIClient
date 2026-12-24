@@ -4,7 +4,7 @@ use crate::kinds::TEMPLATE;
 use crate::state::{Mode, State, Step, flag};
 use crate::tree::{Next, Place, Token};
 use renderer_content::store::Name;
-use renderer_dom::{Kind, Node, QName, Tree as _, flag as node_flag, node};
+use renderer_dom::{Kind, Node, QName, Tree as _, custom, flag as node_flag, node, shadow};
 use renderer_heap::{List, Ref, Value};
 use renderer_js::text::{self, PIECE};
 
@@ -350,14 +350,11 @@ impl Step<'_> {
 
     /// The template start tag with a shadowrootmode attribute: the current node becomes a shadow host, and what the template
     /// would hold goes into its shadow root. Whether it did.
-    ///
-    /// Residual: the root's mode, its slot assignment and what the other shadowroot attributes say are not kept, since a shadow
-    /// root has no record of its own yet; the diff that builds Element.attachShadow gives it one. A closed root that a script
-    /// can read shows it.
     fn start_shadow_root(&mut self) -> bool {
-        let is_mode = self
-            .token_value(Name::SHADOWROOTMODE)
-            .is_some_and(|value| self.is_value(value, "open") || self.is_value(value, "closed"));
+        let mode = self.token_value(Name::SHADOWROOTMODE);
+        let is = |word: &str| mode.is_some_and(|value| self.is_value(value, word));
+        let (is_open, is_closed) = (is("open"), is("closed"));
+        let is_mode = is_open || is_closed;
         let (host, name) = (self.current, self.current_name);
         let is_host = name.is_html()
             && (HOSTS.contains(&name.local()) || self.is_custom_name(name.local()))
@@ -365,11 +362,36 @@ impl Step<'_> {
         if !is_mode || !is_host || self.open.len() < 2 {
             return false;
         }
+        let mut flags = shadow::flag::DECLARATIVE;
+        flags |= if is_closed { shadow::flag::CLOSED } else { 0 };
+        for (name, flag) in [
+            ("shadowrootdelegatesfocus", shadow::flag::DELEGATES_FOCUS),
+            ("shadowrootclonable", shadow::flag::CLONABLE),
+            ("shadowrootserializable", shadow::flag::SERIALIZABLE),
+        ] {
+            if self.token_value(self.store.name(name)).is_some() {
+                flags |= flag;
+            }
+        }
+        let assignment = self.token_value(self.store.name("shadowrootslotassignment"));
+        if assignment.is_some_and(|value| self.is_value(value, "manual")) {
+            flags |= shadow::flag::MANUAL;
+        }
+        // DOM §4.9 "attach a shadow root" refuses where the definition does; then the template is one as others are.
+        let is_value = custom::is(self.mem, host);
+        let document = self.mem.get(host).owner();
+        let found = custom::definition(self.store, self.mem, document, name, is_value);
+        if found.is_some_and(|of| self.mem.get(of).flags & custom::flag::NO_SHADOW != 0) {
+            return false;
+        }
+        if custom::state(self.mem, host) == custom::State::Custom {
+            flags |= shadow::flag::INTERNALS;
+        }
         let place = self.place(self.current);
         let attributes = self.html_attributes();
         let template = self.create(TEMPLATE, attributes, place.parent);
         self.push(template, TEMPLATE);
-        let shadow = node::shadow_root(self.mem, host);
+        let shadow = node::shadow_root(self.mem, host, flags);
         node::set_contents(self.mem, template, shadow);
         true
     }

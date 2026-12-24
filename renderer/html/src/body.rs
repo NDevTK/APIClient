@@ -6,7 +6,7 @@ use crate::state::{Mode, State, Step, flag};
 use crate::tree::{Next, Place, Token};
 use renderer_content::store::Name;
 use renderer_dom::custom::Walk;
-use renderer_dom::{Attributes, Node, QName, Tree as _, flag as node_flag, node};
+use renderer_dom::{Attributes, Node, QName, Tree as _, flag as node_flag, node, shadow};
 use renderer_heap::{List, Ref, Value};
 use renderer_js::object::tag;
 use renderer_js::text::{self, PIECE};
@@ -674,8 +674,7 @@ impl Step<'_> {
         let mut child = self.mem.get(furthest).first();
         while let Some(node) = child.some() {
             child = self.mem.get(node).next();
-            self.moved(node, Walk::Left);
-            node::remove(self.mem, node);
+            self.detach(node);
             node::append(self.mem, new, node);
             self.walked += 4;
         }
@@ -700,6 +699,8 @@ impl Step<'_> {
     pub fn detach(&mut self, node: Ref<Node>) {
         if !self.mem.get(node).parent().is_none() {
             self.moved(node, Walk::Left);
+            shadow::child_changes(self.store, self.mem, node);
+            shadow::leaves(self.store, self.mem, node);
             node::remove(self.mem, node);
         }
     }

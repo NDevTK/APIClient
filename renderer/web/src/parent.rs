@@ -93,7 +93,7 @@ pub const CHILD: &[Built] = &[
     does("remove", |call| {
         let this = call.this_node();
         if !call.mem.get(this).parent().is_none() {
-            tree::remove(call.mem, this);
+            tree::remove(call.interpreter.store, call.mem, this);
         }
         Ok(Value::UNDEFINED)
     }),

@@ -178,6 +178,8 @@ pub struct Web {
     pub construct: Machine,
     pub parsed: Machine,
     pub settled: Machine,
+    /// That of `shadow`.
+    pub slots_change: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -686,7 +688,7 @@ pub fn tables() -> Tables {
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
     let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
-    let dispatch = machine(&mut tables, "dispatch", 8, crate::target::dispatch);
+    let dispatch = machine(&mut tables, "dispatch", 10, crate::target::dispatch);
     let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let rejections = machine(&mut tables, "rejections", 2, crate::target::rejections);
@@ -729,7 +731,7 @@ pub fn tables() -> Tables {
         crate::markup::parse_document,
     );
     let serialize = machine(&mut tables, "serialize", 6, |s| {
-        crate::markup::serialize(s, false)
+        crate::markup::serialize(s, crate::markup::Of::Inside)
     });
     let reset = machine(&mut tables, "reset", 1, crate::forms::reset);
     let collect = machine(&mut tables, "collect", 2, crate::form_data::collect);
@@ -777,6 +779,7 @@ pub fn tables() -> Tables {
     let create = machine(&mut tables, "create", 1, custom_elements::create);
     let construct = machine(&mut tables, "construct", 1, custom_elements::construct_with);
     let parsed = machine(&mut tables, "parsed", 3, custom_elements::parsed);
+    let slots_change = machine(&mut tables, "slots_change", 3, crate::shadow::slots_change);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
@@ -882,6 +885,7 @@ pub fn tables() -> Tables {
         construct,
         parsed,
         settled,
+        slots_change,
         streams,
         settings,
         idle,

@@ -4,6 +4,7 @@
 use crate::address;
 use crate::convert::given_back;
 use crate::cookie::Cookies;
+use crate::custom_elements;
 use crate::given::Given;
 use crate::history::{self, Past};
 use crate::member::{Act, Built, does};
@@ -269,6 +270,7 @@ fn make(
 ) -> Ref<Window> {
     let address = held.get(mem, 1).expect("a text for each source");
     node::set_address(mem, document, address);
+    custom_elements::begin(interpreter, mem, document);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let names = platform::names_of_window(interpreter, mem, document);
     let prototype = Realm::home(mem, interpreter.realm, prototype_home(Home::Window));

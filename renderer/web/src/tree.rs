@@ -12,7 +12,7 @@ use crate::window;
 use renderer_dom::custom::{self, Registry, Walk};
 pub use renderer_dom::node::is_connected;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree, observe};
+use renderer_dom::{Kind, Tree, observe, shadow};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
 use renderer_js::object::{Class, ObjectValue, Row};
@@ -96,7 +96,7 @@ fn check(
         return Err(("NotFoundError", why.to_owned()));
     }
     let kind = mem.get(node).kind();
-    if matches!(kind, Kind::Document | Kind::Attribute) || mem.get(node).is(Class::ShadowRoot) {
+        if matches!(kind, Kind::Document | Kind::Attribute) {
         return misplaced(node);
     }
     if !mem.get(parent).is_a(Kind::Document) {
@@ -257,11 +257,11 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             // As Chrome 159 has it, a new node leaves its place before the old one does: replacing a child with itself or with
             // its sibling is two changes.
             if is(Mode::Replace) && !s.mem.get(new).parent().is_none() {
-                remove(s.mem, new);
+                remove(s.interpreter.store, s.mem, new);
             }
             if is(Mode::Replace) && child != new {
                 note(s.mem, child, s.row(REMOVED));
-                leaves(s.mem, child);
+                leaves(s.interpreter.store, s.mem, child);
                 node::unlink(s.mem, child);
             }
             s.to(4)
@@ -272,7 +272,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 match s.mem.get(parent).first().some() {
                     Some(first) => {
                         note(s.mem, first, s.row(REMOVED));
-                        leaves(s.mem, first);
+                        leaves(s.interpreter.store, s.mem, first);
                         node::unlink_told(s.mem, first);
                     }
                     None => {
@@ -298,12 +298,18 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let Some(next) = next.some() else {
                 return s.to(6);
             };
-            if s.mem.get(next).parent() == new && !new.is_none() {
+                        if s.mem.get(next).parent() == new && !new.is_none() {
+                if s.mem.get(new).is(Class::ShadowRoot) {
+                    leaves(s.interpreter.store, s.mem, next);
+                }
                 node::unlink(s.mem, next);
             } else if is(Mode::Move) {
+                let store = s.interpreter.store;
+                shadow::child_changes(store, s.mem, next);
+                shadow::leaves(store, s.mem, next);
                 node::remove(s.mem, next);
             } else if !s.mem.get(next).parent().is_none() {
-                remove(s.mem, next);
+                remove(s.interpreter.store, s.mem, next);
             }
             let added = s.row(ADDED);
             Row::push(s.mem, added, Value::object(next));
@@ -318,6 +324,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let list = s.mem.get(s.row(ADDED)).cells;
             let next = node::of_value(list.get(s.mem, list.len() - 1).expect("pushed just now"));
             node::link(s.mem, parent, next, child);
+            shadow::child_changes(s.interpreter.store, s.mem, next);
+            shadow::enters(s.interpreter.store, s.mem, next);
             if s.at(CONNECTED) == Value::TRUE
                 && let Some(registry) = custom::of(s.mem, next)
             {
@@ -334,9 +342,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             s.to(4)
         }
         // What the custom elements that went and came react to is noted before a script moves them again.
-        6 if custom::of(s.mem, parent).is_some_and(|of| s.mem.get(of).has_walks()) => {
-            s.run(web(s.interpreter.store).walks, [], AT, 6)
-        }
+        6 if has_walks(s.mem, parent) => s.run(web(s.interpreter.store).walks, [], AT, 6),
         6 => {
             tell(s.mem, new, (parent, child), s.row(ADDED), s.row(REMOVED));
             node::Changes::note(s.mem, parent);
@@ -499,13 +505,21 @@ fn tell(
 }
 
 /// "Remove" a node that has a parent.
-pub fn remove(mem: &mut Mem, r: Ref<Node>) {
-    leaves(mem, r);
+pub fn remove(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+    leaves(store, mem, r);
     node::remove(mem, r);
 }
 
-/// Notes that a node is to leave its parent, for the custom elements in it.
-pub fn leaves(mem: &mut Mem, r: Ref<Node>) {
+/// Whether something of a subtree that went or came is still to be looked at.
+fn has_walks(mem: &Mem, r: Ref<Node>) -> bool {
+    let registry = node::customs(mem, mem.get(r).owner()).some();
+    registry.is_some_and(|of| mem.get(of).has_walks())
+}
+
+/// Notes that a node is to leave its parent, for the custom elements and the slots in it, and for the slot that shows it.
+pub fn leaves(store: &Store, mem: &mut Mem, r: Ref<Node>) {
+    shadow::child_changes(store, mem, r);
+    shadow::leaves(store, mem, r);
     if let Some(registry) = custom::of(mem, r)
         && is_connected(mem, r)
     {

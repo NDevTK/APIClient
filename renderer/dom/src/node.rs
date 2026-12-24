@@ -9,6 +9,7 @@ use crate::interface::element_interface;
 use crate::iterators;
 use crate::name::QName;
 use crate::observe::{self, Watch};
+use crate::shadow::{Root, Slot};
 use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -38,7 +39,9 @@ record! {
         /// HTML §4.10: what a control has beside its attributes.
                 control: Ref<Control>,
         /// HTML §4.13: what it is as a custom element.
-        custom: Ref<Custom>,
+                custom: Ref<Custom>,
+        /// DOM §4.2.2.1: what it is as a slot.
+        slot: Ref<Slot>,
     }
 }
 
@@ -66,7 +69,10 @@ record! {
         /// HTML §4.13 Custom elements: the registry of the window whose elements it has or had, once a script asked for that.
         customs: Ref<Registry>,
         /// Whether that is the document's own "custom element registry".
-        has_registry: u32,
+                has_registry: u32,
+        /// Whether a slot element was ever made in it or came into it, and whether an element with a shadow root.
+        has_slots: u32,
+        has_shadows: u32,
         gap: u32,
     }
 }
@@ -117,6 +123,8 @@ mod cell {
     pub const ATTRIBUTES: u32 = 7;
     /// DOM §4.7 "host" of a shadow root, and of the fragment that a template's contents are.
     pub const HOST: u32 = 7;
+    /// A shadow root's `shadow::Root`.
+    pub const ROOT: u32 = 6;
     /// A document's `Changes`, and its `State`.
     pub const CHANGES: u32 = 6;
     pub const STATE: u32 = 7;
@@ -261,9 +269,7 @@ impl Tree for Node {
     #[inline(always)]
     fn name(&self) -> QName {
         let cell = match self.class() {
-            Class::Element | Class::NamedElement | Class::DocumentFragment | Class::ShadowRoot => {
-                cell::NAME
-            }
+            Class::Element | Class::NamedElement | Class::DocumentFragment => cell::NAME,
             Class::ProcessingInstruction => cell::TARGET,
             Class::DocumentType => cell::DOCTYPE,
             _ => return QName::plain(Name::EMPTY),
@@ -375,6 +381,9 @@ pub fn element(
     if name == QName::html(Name::BASE) {
         note_base(mem, document);
     }
+    if name == QName::html(Name::SLOT) {
+        note_shadows(mem, document, true, false);
+    }
     if name == QName::html(Name::TEMPLATE) {
         let inert = inert_document(mem, document);
         let contents = fragment(mem, inert, QName::plain(Name::EMPTY));
@@ -431,11 +440,18 @@ pub fn fragment(mem: &mut Mem, document: Ref<Node>, name: QName) -> Ref<Node> {
     r
 }
 
-/// DOM §4.8 Interface ShadowRoot, of the element `host`.
-pub fn shadow_root(mem: &mut Mem, host: Ref<Node>) -> Ref<Node> {
+/// DOM §4.9 "attach a shadow root" to an element that has none: the bits are those of `shadow::flag`. Styles and boxes hear of it by
+/// the change of the host.
+pub fn shadow_root(mem: &mut Mem, host: Ref<Node>, flags: u16) -> Ref<Node> {
     let document = mem.get(host).owner();
+    let state = Root::make(mem, flags);
     let (r, new) = make(mem, Class::ShadowRoot, Home::ShadowRoot, document);
     new.set_own_cell(cell::HOST, Value::object(host));
+    new.set_own_cell(cell::ROOT, Value::handle::<{ tag::STATE }, _>(state));
+    note_shadows(mem, document, false, true);
+    if let Some(registry) = customs(mem, document).some() {
+        Registry::begins(mem, registry);
+    }
     set_shadow(mem, host, r);
     r
 }
@@ -513,10 +529,41 @@ pub fn has_registry(mem: &Mem, document: Ref<Node>) -> bool {
     mem.get(of).has_registry != 0
 }
 
-pub fn set_registry(mem: &mut Mem, document: Ref<Node>, registry: Ref<Registry>) {
+/// Gives the document the registry of the window it is of, with `is_own` as its own.
+pub fn set_registry(mem: &mut Mem, document: Ref<Node>, registry: Ref<Registry>, is_own: bool) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     let of = mem.edit(of);
-    (of.customs, of.has_registry) = (registry, 1);
+    (of.customs, of.has_registry) = (registry, is_own.into());
+}
+
+/// Whether the document may have slots, and shadow roots.
+pub fn has_slots(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).has_slots != 0
+}
+
+pub fn has_shadows(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).has_shadows != 0
+}
+
+fn note_shadows(mem: &mut Mem, document: Ref<Node>, slots: bool, shadows: bool) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    let known = mem.get(of);
+    if slots && known.has_slots == 0 || shadows && known.has_shadows == 0 {
+        let of = mem.edit(of);
+        of.has_slots |= u32::from(slots);
+        of.has_shadows |= u32::from(shadows);
+    }
+}
+
+/// What a shadow root has beside its tree.
+pub fn root_state(mem: &Mem, r: Ref<Node>) -> Ref<Root> {
+    debug_assert!(
+        mem.get(r).is(Class::ShadowRoot),
+        "only a shadow root is one"
+    );
+    state(mem.get(r).own_cell(cell::ROOT))
 }
 
 fn note_base(mem: &mut Mem, document: Ref<Node>) {
@@ -568,6 +615,9 @@ pub fn inert_document(mem: &mut Mem, r: Ref<Node>) -> Ref<Node> {
     }
     let (interface, realm) = (document_interface(mem, r), mem.get(of).realm);
     let inert = document(mem, interface, realm);
+    if let Some(customs) = customs(mem, r).some() {
+        set_registry(mem, inert, customs, false);
+    }
     mem.edit(of).inert = inert;
     let of: Ref<State> = state(mem.get(inert).own_cell(cell::STATE));
     mem.edit(of).inert = inert;
@@ -705,6 +755,22 @@ pub fn custom_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Custom {
     mem.edit(custom)
 }
 
+/// What the element has as a slot, once something of it was asked for.
+pub fn slot(mem: &Mem, r: Ref<Node>) -> Option<&Slot> {
+    let slot = extra(mem, r)?.slot.some();
+    slot.map(|slot| mem.get(slot))
+}
+
+pub fn slot_mut(mem: &mut Mem, r: Ref<Node>) -> &mut Slot {
+    let held = extra(mem, r).and_then(|extra| extra.slot.some());
+    let slot = held.unwrap_or_else(|| {
+        let slot = mem.make::<Slot>(0).0;
+        extra_mut(mem, r).slot = slot;
+        slot
+    });
+    mem.edit(slot)
+}
+
 /// DOM §4.9 "shadow root", none for an element that is no host.
 pub fn shadow(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
     extra(mem, r).map_or(Ref::NONE, |extra| extra.shadow)
@@ -737,6 +803,10 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
     }
     if has_bases(mem, mem.get(r).owner()) {
         note_base(mem, document);
+    }
+    let old = mem.get(r).owner();
+    if has_slots(mem, old) || has_shadows(mem, old) {
+        note_shadows(mem, document, has_slots(mem, old), has_shadows(mem, old));
     }
     if let Some(customs) = customs(mem, mem.get(r).owner()).some()
         && self::customs(mem, document).is_none()

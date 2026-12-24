@@ -131,6 +131,13 @@ pub fn is_names_of(mem: &Mem, r: Ref<Object>) -> Option<Ref<Object>> {
     is_one.then(|| object.own_cell(STATE).as_object()).flatten()
 }
 
+/// The interface of an object of the web that is no node.
+pub fn home(mem: &Mem, r: Ref<Object>) -> Option<Home> {
+    let object = mem.get(r);
+    debug_assert!(object.is(Class::Platform), "asked of an object of the web");
+    Some(Home::number(object.own_cell(HOME).as_int()? as usize))
+}
+
 /// What an object that is no node keeps for its interface.
 pub fn state(mem: &Mem, r: Ref<Object>) -> Value {
     let object = mem.get(r);

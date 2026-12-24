@@ -27,9 +27,15 @@ pub mod flag {
     pub const BARE: u16 = 1 << 9;
 }
 
-/// The values of one item of an event's path: the invocation target, the shadow-adjusted target or null, and whether the first
-/// lies in a shadow tree.
-pub const ITEM: u32 = 3;
+/// The values of one item of an event's path: the invocation target, the shadow-adjusted target or null, the related target or a hole
+/// for an event without one, and the bits of `closed`.
+pub const ITEM: u32 = 4;
+
+/// DOM §2.9 "root-of-closed-tree" and "slot-in-closed-tree".
+pub mod closed {
+    pub const ROOT: i32 = 1;
+    pub const SLOT: i32 = 2;
+}
 
 record! {
     /// What an event object keeps.
@@ -341,20 +347,64 @@ fn initialize(call: &mut Call<'_, '_>) -> bool {
     true
 }
 
+/// DOM §2.2 composedPath(): the targets but for those in a closed shadow tree that the current one lies outside of.
+fn composed_path(mem: &Mem, event: Ref<Occurrence>) -> Vec<Value> {
+    let (path, current) = (mem.get(event).path, mem.get(event).current);
+    let get = |i: u32, value: u32| path.get(mem, i * ITEM + value).expect("inside the path");
+    let count = path.len() / ITEM;
+    let Some(at) = (0..count).find(|i| get(*i, 0) == current) else {
+        return Vec::new();
+    };
+    let has = |i: u32, bit: i32| get(i, 3).as_int().expect("the bits of an item") & bit != 0;
+    // How deep the current target lies in closed trees, beginning at the last item, which lies in none.
+    let depth = |i: u32| i32::from(has(i, closed::ROOT));
+    let mut hidden = 0;
+    for i in (at..count).rev() {
+        hidden += depth(i);
+        if i != at {
+            hidden -= i32::from(has(i, closed::SLOT));
+        }
+    }
+    // On both sides of it the level says what it cannot see: one that lies deeper than the least met so far.
+    let side = |all: &mut dyn Iterator<Item = u32>, enters: i32, leaves: i32| {
+        let (mut level, mut most, mut seen) = (hidden, hidden, Vec::new());
+        for i in all {
+            if has(i, enters) {
+                level += 1;
+            }
+            if level <= most {
+                seen.push(get(i, 0));
+            }
+            if has(i, leaves) {
+                level -= 1;
+                most = most.min(level);
+            }
+        }
+        seen
+    };
+    let mut before = side(&mut (0..at).rev(), closed::ROOT, closed::SLOT);
+    before.reverse();
+    before.push(current);
+    before.extend(side(&mut (at + 1..count), closed::SLOT, closed::ROOT));
+    before
+}
+
+/// The place of `relatedTarget` in the dictionary that an event was made of, and the node there, if it has one.
+pub fn related(mem: &Mem, r: Ref<Object>) -> Option<(Ref<Row>, u32, Ref<Object>)> {
+    let home = platform::home(mem, r)?;
+    let (place, row) = (field(home, "relatedTarget")?, mem.get(of(mem, r)).fields);
+    let target = mem.get(row).cells.get(mem, place)?.as_object()?;
+    Some((row, place, target))
+}
+
 pub const MEMBERS: &[Built] = &[
     does(NEW, construct),
     does("type", |call| Ok(call.mem.get(this(call)).kind)),
     does("target", target),
     does("srcElement", target),
     does("currentTarget", |call| Ok(call.mem.get(this(call)).current)),
-    // Residual: what lies in a closed shadow tree is left out for who listens outside of it. No root says yet that it is closed;
-    // attachShadow brings that, and until then every target is given.
     does("composedPath", |call| {
-        let path = call.mem.get(this(call)).path;
-        let targets: Vec<Value> = (0..path.len())
-            .step_by(ITEM as usize)
-            .filter_map(|i| path.get(call.mem, i))
-            .collect();
+        let targets = composed_path(call.mem, this(call));
         let targets = List::default().extend(call.mem, targets);
         Ok(call.interpreter.array(call.mem, targets))
     }),

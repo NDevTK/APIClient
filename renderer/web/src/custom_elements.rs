@@ -2,7 +2,8 @@
 //! and the part of DOM §4.9 "create an element" that runs a constructor. `renderer_dom::custom` has the records.
 //!
 //! A member with [CEReactions] has a queue of its own as long as it runs. One of a single step is looked at behind it, and only if
-//! something waits does `react` run; a machine runs within `reacting`. Neither happens before a script asks for the registry.
+//! something waits does `react` run; a machine runs within `reacting`. Neither happens before a script asks for the registry or an
+//! element has a shadow root.
 
 use crate::exception;
 use crate::given::{Given, GivenText};
@@ -36,9 +37,9 @@ use renderer_js::store::Store;
 use renderer_js::text;
 
 pub const WINDOW: &[Built] = &[does("customElements", |call| {
-    let global = window::window(call.interpreter, call.mem);
-    let registry = registry(call.interpreter, call.mem);
-    let document = call.mem.get(global).document;
+    let document = window::document(call.interpreter, call.mem);
+    let registry = node::customs(call.mem, document);
+    Registry::begins(call.mem, registry);
     let home = Home::CustomElementRegistry;
     let made = platform::same_of(call.interpreter, call.mem, document, "customElements", home);
     let r = made.as_object().expect("an object");
@@ -67,17 +68,13 @@ pub const REGISTRY: &[Built] = &[
     }),
 ];
 
-/// The registry of the window's document, made when a script first asks for it.
-fn registry(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Ref<Registry> {
-    let document = window::document(interpreter, mem);
-    if let Some(known) = node::customs(mem, document).some() {
-        return known;
-    }
-    let react = web(interpreter.store).react;
-    let (jobs, job) = interpreter.microtask(mem, react);
-    let new = Registry::new(mem, jobs, job);
-    node::set_registry(mem, document, new);
-    new
+/// Gives the document of a new window its registry.
+pub fn begin(interpreter: &Interpreter<'_>, mem: &mut Mem, document: Ref<Node>) {
+    let web = web(interpreter.store);
+    let (jobs, react) = interpreter.microtask(mem, web.react);
+    let (_, slots) = interpreter.microtask(mem, web.slots_change);
+    let new = Registry::new(mem, jobs, [react, slots]);
+    node::set_registry(mem, document, new, true);
 }
 
 fn this(call: &Call<'_, '_>) -> Ref<Registry> {
@@ -89,9 +86,19 @@ fn of_object(mem: &Mem, r: Ref<Object>) -> Ref<Registry> {
     registry.expect("the registry it was made for")
 }
 
-/// The registry of the window whose script runs, once a script asked for it.
+/// The registry of the window whose script runs, once something may react.
 pub fn active(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Ref<Registry>> {
-    node::customs(mem, window::document(interpreter, mem)).some()
+    let registry = node::customs(mem, window::document(interpreter, mem)).some()?;
+    mem.get(registry).is_on().then_some(registry)
+}
+
+/// The document of a node takes part in what the window's agent sees to.
+pub fn join(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
+    let document = mem.get(r).owner();
+    if node::customs(mem, document).is_none() {
+        let registry = node::customs(mem, window::document(interpreter, mem));
+        node::set_registry(mem, document, registry, false);
+    }
 }
 
 /// What ran was ended where it stood, so no member and no constructor runs.

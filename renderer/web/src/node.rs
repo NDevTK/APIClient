@@ -7,6 +7,7 @@ use crate::element;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, attribute, does, steps};
+use crate::shadow;
 use crate::tree::{self, Mode, PIECE, or_null};
 use renderer_base::Text;
 use renderer_content::store::Name;
@@ -116,7 +117,7 @@ pub const MEMBERS: &[Built] = &[
         sets: Some(crate::member::Act::Steps(0, set_text_content)),
     },
     steps("normalize", 2, normalize),
-    steps("cloneNode", 2, |s| clone(s, false)),
+    steps("cloneNode", 3, |s| clone(s, false)),
     steps("isEqualNode", 2, is_equal),
     does("isSameNode", |call| {
         Ok(Value::boolean(call.argument(0) == call.this))
@@ -184,7 +185,7 @@ pub const MEMBERS: &[Built] = &[
             let why = "The node to be removed is not a child of this node.";
             return Err(exception::throw(call, "NotFoundError", why));
         }
-        tree::remove(call.mem, child);
+        tree::remove(call.interpreter.store, call.mem, child);
         Ok(Value::object(child))
     }),
 ];
@@ -319,7 +320,7 @@ fn normalize(s: &mut Step<'_, '_>) -> Next {
         let node = s.mem.get(next);
         let (data, before) = (node.data(), node.previous());
         if text::len(store, s.mem, data) == 0 {
-            tree::remove(s.mem, next);
+            tree::remove(s.interpreter.store, s.mem, next);
             continue;
         }
         match before.some() {
@@ -327,7 +328,7 @@ fn normalize(s: &mut Step<'_, '_>) -> Next {
                 let old = s.mem.get(before).data();
                 let joined = need!(s.join(old, data));
                 node::set_data(s.mem, before, joined);
-                tree::remove(s.mem, next);
+                tree::remove(s.interpreter.store, s.mem, next);
             }
             _ => at = next,
         }
@@ -382,12 +383,13 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
 
 /// "Clone a node" with what is in it, which cloneNode() and importNode() say in different ways: `B` is what is cloned.
 ///
-/// Residual: a clonable shadow root is not cloned with its host, since no root says yet that it is; attachShadow brings that. The
-/// contents of a template are, as HTML §4.12.3 The template element has it.
+/// A clonable shadow root is cloned with its host, and the contents of a template with it, as HTML §4.12.3 The template element has it.
 pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
     const AT: usize = OWN;
     const COPY_AT: usize = OWN + 1;
-    /// How the walk goes on: with the contents of a template, with the children, or behind the node.
+    /// Whether what is in the node is asked for.
+    const DEEP: usize = OWN + 2;
+    /// How the walk goes on: with the contents of a template or a shadow root, with the children, or behind the node.
     const WITH_CONTENTS: i32 = 1;
     const WITH_CHILDREN: i32 = 2;
     const BEHIND: i32 = 3;
@@ -424,9 +426,7 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
         } else {
             s.given(0) == Value::TRUE
         };
-        if !deep {
-            return Next::Return(copy);
-        }
+        s.set(DEEP, Value::boolean(deep));
         s.set(COPY_AT, copy);
         return s.give(AT, Value::object(this), WITH_CONTENTS);
     }
@@ -437,7 +437,17 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
         let into = match stage {
             WITH_CONTENTS => {
                 stage = WITH_CHILDREN;
-                [node::contents(s.mem, at), node::contents(s.mem, copy)]
+                match shadow::cloned(s.interpreter, s.mem, at, copy) {
+                    Some(roots) => roots,
+                    None if s.at(DEEP) == Value::TRUE => {
+                        [node::contents(s.mem, at), node::contents(s.mem, copy)]
+                    }
+                    None => continue,
+                }
+            }
+            // Of a node whose children are not asked for only its shadow root is walked.
+            WITH_CHILDREN if at == this && s.at(DEEP) != Value::TRUE => {
+                return Next::Return(Value::object(copy));
             }
             WITH_CHILDREN => {
                 stage = BEHIND;
@@ -483,6 +493,7 @@ fn copy_one(s: &mut Step<'_, '_>, of: Ref<Node>, into: Ref<Node>) -> Ref<Node> {
     let document = s.mem.get(into).owner();
     let new = cloned(s, of, document);
     node::link(s.mem, into, new, Ref::NONE);
+    renderer_dom::shadow::enters(s.interpreter.store, s.mem, new);
     new
 }
 
