@@ -213,6 +213,16 @@ const headOf = (f) => {
   } catch (e) { return null; }   /* the file is deleted on this side */
 };
 
+/* A file this diff renames is named by its new path in the text that is compared, so a comment that says only the new path is
+   no new comment. */
+const renamed = git(["diff", "--name-status", "-M", "--diff-filter=R", ...range]).split("\n").filter(Boolean)
+  .map((l) => l.split("\t").slice(1));
+for (const [from, to] of [...renamed]) {   /* the directory they moved from, below the top level */
+  const dirs = [dirname(from), dirname(to)];
+  if (dirs[0].includes("/") && dirs[0] !== dirs[1] && !renamed.some(([d]) => d === dirs[0])) renamed.push(dirs);
+}
+const asNamedNow = (text) => renamed.reduce((t, [from, to]) => t.split(from).join(to), text);
+
 /* Blocks that left a file this diff modifies or deletes: for each text, how many more copies the file's base
    side holds than its head side. Each departed copy excuses one arrival of the same text in another file, which
    is how a split that moves text into a new file is read as a move. */
@@ -221,7 +231,7 @@ for (const f of git(["diff", "--name-only", "--no-renames", "--diff-filter=MD", 
   const baseSrc = baseOf(f), headSrc = headOf(f);
   if (baseSrc === null) continue;
   const net = new Map();
-  for (const b of commentsOf(f, baseSrc) || []) net.set(b.text, (net.get(b.text) || 0) + 1);
+  for (const b of commentsOf(f, baseSrc) || []) net.set(asNamedNow(b.text), (net.get(asNamedNow(b.text)) || 0) + 1);
   for (const b of (headSrc === null ? [] : commentsOf(f, headSrc)) || []) net.set(b.text, (net.get(b.text) || 0) - 1);
   for (const [text, n] of net) if (n > 0) departed.set(text, (departed.get(text) || 0) + n);
 }
@@ -243,7 +253,7 @@ for (const f of files) {
   if (!untracked.has(f)) {
     const baseSrc = baseOf(f);   /* null when the file is new on this side: nothing moved within it */
     const baseBlocks = baseSrc === null ? [] : (commentsOf(f, baseSrc) || []);
-    for (const b of baseBlocks) moved.set(b.text, (moved.get(b.text) || 0) + 1);
+    for (const b of baseBlocks) moved.set(asNamedNow(b.text), (moved.get(asNamedNow(b.text)) || 0) + 1);
   }
   for (const b of blocks) {
     let plus = 0;
