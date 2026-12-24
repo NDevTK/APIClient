@@ -4,7 +4,7 @@
 //
 //   node testing/findings/host.mjs --host <apiclient-host> [--chrome <binary>]
 "use strict";
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
@@ -70,9 +70,11 @@ if (args.chrome) {
   const dir = mkdtempSync(join(tmpdir(), 'findings-'));
   for (const { id, finding } of found) writeFileSync(join(dir, `${id}.result.json`), JSON.stringify({ found: [finding] }));
   const out = join(dir, 'chrome.json');
-  const run = spawnSync(process.execPath, [join(here, '..', 'poc_chrome.mjs'), args.chrome, out, '--all', dir], { encoding: 'utf8' });
+  // Not waited for in place: the pages that Chrome opens are this process's to serve.
+  const run = spawn(process.execPath, [join(here, '..', 'poc_chrome.mjs'), args.chrome, out, '--all', dir], { stdio: 'ignore' });
+  const status = await new Promise((r) => run.on('close', r));
   const fired = JSON.parse(readFileSync(out, 'utf8'));
-  table.push(['each found attack fires in Chrome', run.status === 0 && fired.length === found.length && fired.every((r) => r.fired),
+  table.push(['each found attack fires in Chrome', status === 0 && fired.length === found.length && fired.every((r) => r.fired),
               fired.map((r) => `${r.page} ${r.fired ? 'fired' : r.why}`).join('; ')]);
   rmSync(dir, { recursive: true, force: true });
 }
