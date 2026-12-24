@@ -3,11 +3,13 @@
 use super::number::locale;
 use super::settings::{Refused, Service, Setting, Settings};
 use super::{Formats, bound_settings, joined, own_settings, remember, settle};
+use crate::builtins::date::figured;
 use crate::convert::Unary;
 use crate::date::{Person, clip};
 use crate::machine::native::{A, OWN};
 use crate::machine::{Next, Step};
 use crate::need;
+use crate::spot::Sort;
 use crate::text;
 use renderer_heap::Value;
 use renderer_locale::calendar::Calendar;
@@ -211,8 +213,8 @@ pub fn format(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §20.4.1 Date.prototype.toLocaleString ( [ locales [ , options ] ] ) and its like, of a time value.
-pub fn to_locale_text(s: &mut Step<'_, '_>, service: Service, time: f64) -> Next {
-    if time.is_nan() {
+pub fn to_locale_text(s: &mut Step<'_, '_>, service: Service, time: Value) -> Next {
+    if time.as_number().is_some_and(f64::is_nan) {
         return Next::Return(text::of_str(s.mem, "Invalid Date"));
     }
     match s.stage() {
@@ -222,8 +224,15 @@ pub fn to_locale_text(s: &mut Step<'_, '_>, service: Service, time: f64) -> Next
         }
         _ => {
             let settings = s.string(OWN);
-            let parts = s.interpreter.formats.date(&settings).parts(time as i64);
-            joined(s, &parts)
+            let format = s.interpreter.formats.date(&settings);
+            s.work.charge(1);
+            Next::Return(figured(s.mem, &[time], Sort::Text, |mem, t| {
+                let text = match t[0].is_nan() {
+                    true => "Invalid Date".to_owned(),
+                    false => format.format(t[0] as i64),
+                };
+                text::of_str(mem, &text)
+            }))
         }
     }
 }

@@ -11,8 +11,8 @@ use crate::property::{Key, Property};
 use crate::realm::Intrinsic;
 use crate::store::{Name, PLAIN};
 use crate::text;
-use crate::unknown::{Path, as_unknown};
-use renderer_content::code::{Form, cell};
+use crate::unknown::{self, Path, Question, as_unknown};
+use renderer_content::code::{Compare, Form, cell};
 use renderer_content::source::Source;
 use renderer_content::tree::{Declared, Exported, Part, Request};
 use renderer_heap::{List, Mem, Ref, Stack, Value, record};
@@ -1080,8 +1080,21 @@ pub fn import(s: &mut Step<'_, '_>) -> Next {
             s.text_of(B, 1)
         }
         1 => {
-            // The specifier stays as it is, for the address made of it says what of it is unknown.
-            need!(s.assume(s.at(B), Assumed::Imported));
+            let specifier = s.at(B);
+            if unknown::known(s.mem, specifier).is_none() {
+                let Some(at_hand) = unknown::example(s.mem, specifier) else {
+                    return Next::Gap("a module whose specifier has no example");
+                };
+                // Which module it is follows from the whole of the text. It stays as it is, for the address made of it says what of it
+                // is unknown.
+                //
+                // Residual: a path that is given another specifier loads nothing. The diff that has the solver propose one that the
+                // page's own tables name loads that; until then such a path ends here by name.
+                let is_it = Question::Compare(Compare::StrictEqual, specifier, at_hand);
+                if !need!(s.ask_whether(is_it)) {
+                    return Next::Gap("a module of another specifier than the one at hand");
+                }
+            }
             need!(s.take_examples(&[C], Assumed::Imported));
             match s.at(C) {
                 Value::UNDEFINED => s.to(8),
