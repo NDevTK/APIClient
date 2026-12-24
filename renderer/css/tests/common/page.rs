@@ -73,6 +73,7 @@ impl Page {
             store: &self.store,
             mem: &self.world.mem,
             selectors,
+            sheet: 0,
             elements: plain,
             scope: Ref::NONE,
             html: true,

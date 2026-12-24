@@ -14,13 +14,24 @@ use renderer_base::Work;
 use renderer_content::store::{Name, Store};
 use std::task::Poll;
 
+/// §3.4 Relative Selectors: whether a selector may begin with a combinator, and what it then stands on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Relative {
+    No,
+    /// css-nesting-1 §3: the elements of the rule around, on which one stands as well that does not contain the nesting selector.
+    Nested,
+    /// The root of the scope that it is the end of.
+    Scope,
+    /// The element whose `:has()` it is, on which every one stands.
+    Anchor,
+}
+
 /// What a list's selectors may be.
 #[derive(Clone, Copy, Debug)]
 struct Allowed {
     /// An invalid one is left out (§16.1).
     forgiving: bool,
-    /// One may begin with a combinator.
-    relative: bool,
+    relative: Relative,
     /// There may be more than one.
     several: bool,
     pseudo_elements: bool,
@@ -163,13 +174,18 @@ pub struct SelectorParser {
 struct Invalid;
 
 impl SelectorParser {
-    /// Reads the tokens of `span` as a list. With `relative` each may begin with a combinator (css-nesting-1 §3).
-    pub fn new(span: Span, relative: bool, to: &Selectors) -> SelectorParser {
+    /// Reads the tokens of `span` as a list.
+    pub fn new(
+        span: Span,
+        relative: Relative,
+        pseudo_elements: bool,
+        to: &Selectors,
+    ) -> SelectorParser {
         let allowed = Allowed {
             forgiving: false,
             relative,
             several: true,
-            pseudo_elements: true,
+            pseudo_elements,
             compound: false,
             has: true,
             groups: None,
@@ -242,7 +258,7 @@ impl SelectorParser {
             self.at += 1;
             open.next(self.at);
         } else if let Some(combinator) = combinator {
-            let leads = open.parts.is_empty() && !open.allowed.relative;
+            let leads = open.parts.is_empty() && open.allowed.relative == Relative::No;
             if open.combinator.is_some() || leads || open.allowed.compound {
                 return Err(Invalid);
             }
@@ -486,7 +502,7 @@ impl SelectorParser {
         let allowed = self.last().allowed;
         let within = Allowed {
             forgiving: false,
-            relative: false,
+            relative: Relative::No,
             several: true,
             pseudo_elements: false,
             groups,
@@ -507,7 +523,7 @@ impl SelectorParser {
             ..within
         };
         let relative = Allowed {
-            relative: true,
+            relative: Relative::Anchor,
             has: false,
             ..within
         };
@@ -567,7 +583,7 @@ impl SelectorParser {
         // It takes a pseudo-element in the list where one may stand around it, which then matches nothing.
         let allowed = Allowed {
             forgiving: false,
-            relative: false,
+            relative: Relative::No,
             several: true,
             compound: false,
             ..self.last().allowed
@@ -636,7 +652,7 @@ impl SelectorParser {
             argument @ (Argument::Compound | Argument::Compounds) => {
                 let allowed = Allowed {
                     forgiving: false,
-                    relative: false,
+                    relative: Relative::No,
                     several: argument == Argument::Compounds,
                     pseudo_elements: false,
                     compound: true,
@@ -763,19 +779,21 @@ impl Open {
         }
         // §3.4 Relative Selectors: one stands on what is around it, by the descendant combinator if it says none.
         let leads = matches!(self.parts[0], Simple::Combinator(c) if c != Combinator::Pseudo);
-        let has = matches!(self.role, Role::Has);
-        if leads || has || (self.allowed.relative && !self.nests) {
+        let on = match self.allowed.relative {
+            Relative::Nested if leads || !self.nests => {
+                let own = reading.nesting.map(|list| to.list(list).specificity);
+                self.specificity = self.specificity.and(own.unwrap_or_default());
+                Some(nesting(reading))
+            }
+            Relative::Scope if leads => Some(Simple::Anchor),
+            Relative::Anchor => Some(Simple::Anchor),
+            _ => None,
+        };
+        if let Some(on) = on {
             if !leads {
                 to.parts.push(Simple::Combinator(Combinator::Descendant));
             }
-            let own = reading.nesting.filter(|_| !has);
-            let own = own.map(|list| to.list(list).specificity);
-            self.specificity = self.specificity.and(own.unwrap_or_default());
-            to.parts.push(if has {
-                Simple::Anchor
-            } else {
-                nesting(reading)
-            });
+            to.parts.push(on);
         }
         self.done.push(Complex {
             start,
@@ -856,7 +874,7 @@ fn names_context<U: Unit>(text: Text<'_, U>, item: Span) -> Option<bool> {
 }
 
 /// The name with its ASCII letters in lower case.
-fn lowered(store: &Store, name: Name) -> Name {
+pub(crate) fn lowered(store: &Store, name: Name) -> Name {
     let text = store.text(name);
     if !text.units().any(|unit| lower(unit) != unit) {
         return name;

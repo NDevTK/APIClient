@@ -8,7 +8,7 @@ use renderer_base::Work;
 use renderer_content::store::Store;
 use renderer_css::parser::Text;
 use renderer_css::selector::{ListId, Namespaces, Nth, Selectors};
-use renderer_css::selector_parser::{Reading, SelectorParser};
+use renderer_css::selector_parser::{Reading, Relative, SelectorParser};
 use renderer_css::serialize;
 use renderer_css::token::Source;
 use renderer_css::tokenizer::Tokens;
@@ -44,7 +44,8 @@ impl Sheet {
             nesting,
             quirks: false,
         };
-        let mut parser = SelectorParser::new(0..text.end(), nesting.is_some(), &self.selectors);
+        let mut parser =
+            SelectorParser::new(0..text.end(), relative(nesting), true, &self.selectors);
         loop {
             let mut work = Work::new(work);
             if let Poll::Ready(list) = parser.step(text, reading, &mut self.selectors, &mut work) {
@@ -165,4 +166,12 @@ fn places_that_nth_holds() {
     assert_eq!(holds(-2, -1), []);
     assert_eq!(holds(i32::MIN, i32::MAX), []);
     assert_eq!(holds(i32::MAX, i32::MIN), []);
+}
+
+fn relative(nesting: Option<ListId>) -> Relative {
+    if nesting.is_some() {
+        Relative::Nested
+    } else {
+        Relative::No
+    }
 }

@@ -61,6 +61,24 @@ pub enum Simple {
     Unread(u32),
 }
 
+impl Simple {
+    /// The list that it holds, `:nth-child()`'s included.
+    pub fn list(self, all: &Selectors) -> Option<ListId> {
+        match self {
+            Simple::Is(list)
+            | Simple::Where(list)
+            | Simple::WebkitAny(list)
+            | Simple::Not(list) => Some(list),
+            Simple::Has(list)
+            | Simple::HostIs(list)
+            | Simple::HostContext(list)
+            | Simple::Nesting(list) => Some(list),
+            Simple::Nth(at) => all.nths[at as usize].of,
+            _ => None,
+        }
+    }
+}
+
 /// selectors-4 §14 Combinators, and what joins a pseudo-element to the compound it originates from.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Combinator {
@@ -206,6 +224,23 @@ impl Selectors {
     pub fn of(&self, list: ListId) -> &[Complex] {
         let list = self.list(list);
         &self.complexes[list.start as usize..list.end as usize]
+    }
+
+    /// Makes a list of one selector, whose parts stand there already and which has no specificity.
+    pub fn put_list(&mut self, parts: std::ops::Range<u32>) -> ListId {
+        let start = self.complexes.len() as u32;
+        let specificity = Specificity::default();
+        self.complexes.push(Complex {
+            start: parts.start,
+            end: parts.end,
+            specificity,
+        });
+        self.lists.push(List {
+            start,
+            end: start + 1,
+            specificity,
+        });
+        ListId(self.lists.len() as u32 - 1)
     }
 
     pub fn parts(&self, complex: Complex) -> &[Simple] {

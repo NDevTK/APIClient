@@ -1,0 +1,605 @@
+//! The style rules of the sheets a document uses, by what an element must have for them to match, and which of them do.
+
+use crate::matching::{Matcher, Matching};
+use crate::memo::Memo;
+use crate::pseudo::{Element, State};
+use crate::selector::{Combinator, Complex, ListId, Selectors, Simple, Specificity};
+use crate::selector_parser::lowered;
+use crate::sheet::{RuleKind, Sheet};
+use renderer_base::Work;
+use renderer_base::hash::Seeded;
+use renderer_content::store::Name;
+use renderer_dom::{Attributes, Node, node};
+use renderer_heap::Ref;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
+use std::sync::Arc;
+use std::task::Poll;
+
+/// What the subject of a selector must have: the one of its simple selectors that the fewest elements of a page have. Tag names
+/// and attribute names are in lower case.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Key {
+    Id(Name),
+    Class(Name),
+    Attribute(Name),
+    Tag(Name),
+    /// A state that few elements are in at a time.
+    State(State),
+    /// `:host`, which is none of the elements of the document itself.
+    Host,
+    /// Nothing that can be looked up.
+    Any,
+}
+
+impl Key {
+    /// How well it tells elements apart, the best first.
+    fn rank(self) -> u32 {
+        match self {
+            Key::Id(_) => 0,
+            Key::Class(_) => 1,
+            Key::Attribute(_) | Key::State(_) | Key::Host => 2,
+            Key::Tag(_) => 3,
+            Key::Any => 4,
+        }
+    }
+}
+
+/// Which keys stand on an element's ancestors, two bits for each: one that is not all there stands on none.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Filter([u64; 16]);
+
+impl Filter {
+    /// A key's hash. A number of the store is no input: it decides only how much is asked in vain.
+    fn hash(key: Key) -> u16 {
+        let (kind, name) = match key {
+            Key::Id(name) => (1, name),
+            Key::Class(name) => (2, name),
+            Key::Tag(name) => (3, name),
+            Key::Attribute(name) => (0, name),
+            _ => return 0,
+        };
+        ((name.0 * 4 + kind).wrapping_mul(0x9E37_79B9) >> 16) as u16
+    }
+
+    /// The words and the bits in them of a hash.
+    fn bits(hash: u16) -> [(usize, u64); 2] {
+        [hash, hash.rotate_left(8)].map(|bit| (usize::from(bit >> 6 & 15), 1 << (bit & 63)))
+    }
+
+    pub fn put(&mut self, key: Key) {
+        for (word, bit) in Filter::bits(Filter::hash(key)) {
+            self.0[word] |= bit;
+        }
+    }
+
+    fn may_have(&self, hash: u16) -> bool {
+        Filter::bits(hash)
+            .iter()
+            .all(|(word, bit)| self.0[*word] & bit != 0)
+    }
+}
+
+/// A selector of a rule, under one key.
+#[derive(Clone, Copy, Debug)]
+struct Entry {
+    /// The number of its rule in `Rules`.
+    rule: u32,
+    /// Its number in the sheet's `Selectors`.
+    complex: u32,
+    /// The hashes of what its ancestors must have, 0 for nothing.
+    around: [u16; 4],
+    /// The part from which it is matched: behind that of its pseudo-elements.
+    part: u32,
+    /// The key is all it asks, but of a tag name in a document that is not HTML's, where its case counts.
+    whole: bool,
+}
+
+/// The style rules of some sheets, in the order in which they appear. Made anew when the sheets or what holds of their conditions change.
+#[derive(Default)]
+pub struct Rules {
+    sheets: Vec<Arc<Sheet>>,
+    /// The sheet and the rule in it of each.
+    rules: Vec<(u32, u32)>,
+    /// Those of one key in a row.
+    entries: Vec<Entry>,
+    keys: HashMap<Key, Range<u32>, Seeded>,
+    attributes: bool,
+    /// The states that are keys.
+    states: Vec<State>,
+    /// The names of attributes, in lower case, that are asked of what stands around an element.
+    asked_around: HashSet<Name, Seeded>,
+}
+
+/// Selectors by their keys, while they are gathered.
+#[derive(Default)]
+struct Keyed {
+    places: HashMap<Key, usize, Seeded>,
+    runs: Vec<(Key, Vec<Entry>)>,
+}
+
+impl Keyed {
+    fn put(&mut self, key: Key, entry: Entry) {
+        let at = *self.places.entry(key).or_insert(self.runs.len());
+        if at == self.runs.len() {
+            self.runs.push((key, Vec::new()));
+        }
+        self.runs[at].1.push(entry);
+    }
+}
+
+fn once_each(mut keys: Vec<Key>) -> Vec<Key> {
+    let mut seen: HashSet<Key, Seeded> = HashSet::default();
+    keys.retain(|key| seen.insert(*key));
+    keys
+}
+
+/// Whether few elements are in the state at a time, so that asking each for it costs less than following every selector that does.
+fn is_rare(state: State) -> bool {
+    matches!(
+        state,
+        State::Root
+            | State::Active
+            | State::Focus
+            | State::FocusVisible
+            | State::FocusWithin
+            | State::Fullscreen
+            | State::Hover
+            | State::Modal
+            | State::PopoverOpen
+            | State::Target
+            | State::WebkitFullScreen
+    )
+}
+
+/// What each element that a list matches has, and what its ancestors have.
+#[derive(Clone, Default)]
+struct Wants {
+    /// One of these; none where the list is not known to want any.
+    one_of: Option<Vec<Key>>,
+    /// All of these.
+    own: Vec<Key>,
+    /// Its ancestors have all of these between them.
+    around: Vec<Key>,
+    /// The attributes that are asked of it, and of others.
+    asked: Vec<Name>,
+    asked_around: Vec<Name>,
+}
+
+impl Wants {
+    /// That of the simple selector itself.
+    fn key(all: &Selectors, part: Simple) -> Option<Key> {
+        let low = |at: u32| all.cased[at as usize][1];
+        Some(match part {
+            Simple::Id(id) => Key::Id(id),
+            Simple::CasedId(id) => Key::Id(low(id)),
+            Simple::Class(class) => Key::Class(class),
+            Simple::CasedClass(class) => Key::Class(low(class)),
+            Simple::Attribute(at) => Key::Attribute(all.attributes[at as usize].lower),
+            Simple::Tag(tag) => Key::Tag(tag),
+            Simple::CasedTag(tag) => Key::Tag(low(tag)),
+            Simple::State(state) if is_rare(state) => Key::State(state),
+            Simple::Host | Simple::HostIs(_) => Key::Host,
+            _ => return None,
+        })
+    }
+
+    /// What a selector wants from the part `from` on, where `lists` has what the lists in it do.
+    fn of(all: &Selectors, lists: &[Wants], complex: Complex, from: u32) -> Wants {
+        let mut wants = Wants::default();
+        let parts = &all.parts[from as usize..complex.end as usize];
+        let (mut subject, mut above) = (true, false);
+        for part in parts {
+            if let Simple::Combinator(combinator) = part {
+                subject = false;
+                above = matches!(combinator, Combinator::Descendant | Combinator::Child);
+                continue;
+            }
+            if let Some(list) = part.list(all) {
+                let of = &lists[list.0 as usize];
+                let to = if subject {
+                    &mut wants.asked
+                } else {
+                    &mut wants.asked_around
+                };
+                to.extend(&of.asked);
+                wants.asked_around.extend(&of.asked_around);
+            }
+            if let Simple::Attribute(at) = part {
+                let to = if subject {
+                    &mut wants.asked
+                } else {
+                    &mut wants.asked_around
+                };
+                to.push(all.attributes[*at as usize].lower);
+            }
+            let combined = match part {
+                Simple::Is(list) | Simple::Where(list) => Some(list),
+                Simple::WebkitAny(list) | Simple::Nesting(list) => Some(list),
+                _ => None,
+            };
+            let (one_of, own, around) = match combined {
+                Some(list) => {
+                    let of = &lists[list.0 as usize];
+                    (of.one_of.clone(), of.own.clone(), &of.around[..])
+                }
+                None => {
+                    let key = Wants::key(all, *part);
+                    (key.map(|key| vec![key]), key.into_iter().collect(), &[][..])
+                }
+            };
+            if subject {
+                wants.offer(one_of);
+                wants.own.extend(&own);
+            }
+            if above {
+                wants.around.extend(&own);
+            }
+            if subject || above {
+                wants.around.extend(around);
+            }
+        }
+        wants
+    }
+
+    /// Takes the keys in place of those it has, if they tell elements apart better.
+    fn offer(&mut self, keys: Option<Vec<Key>>) {
+        let cost = |keys: &[Key]| (keys.iter().map(|key| key.rank()).max(), keys.len());
+        let better = |keys: &Vec<Key>| {
+            self.one_of
+                .as_ref()
+                .is_none_or(|own| cost(keys) < cost(own))
+        };
+        if let Some(keys) = keys.filter(better) {
+            self.one_of = Some(keys);
+        }
+    }
+
+    /// Those of the lists of a sheet. A list stands behind those it holds, so what they want is known already.
+    fn of_lists(all: &Selectors) -> Vec<Wants> {
+        let mut lists: Vec<Wants> = Vec::with_capacity(all.lists.len());
+        for list in &all.lists {
+            let complexes = &all.complexes[list.start as usize..list.end as usize];
+            let mut each: Vec<_> = complexes
+                .iter()
+                .map(|one| Wants::of(all, &lists, *one, one.start))
+                .collect();
+            let wants = if each.len() == 1 {
+                each.remove(0)
+            } else {
+                let keys: Option<Vec<Vec<Key>>> =
+                    each.iter_mut().map(|wants| wants.one_of.take()).collect();
+                Wants {
+                    one_of: keys.map(|keys| once_each(keys.concat())),
+                    asked: each
+                        .iter()
+                        .flat_map(|wants| &wants.asked)
+                        .copied()
+                        .collect(),
+                    asked_around: each
+                        .iter()
+                        .flat_map(|wants| &wants.asked_around)
+                        .copied()
+                        .collect(),
+                    ..Wants::default()
+                }
+            };
+            lists.push(wants);
+        }
+        lists
+    }
+}
+
+impl Rules {
+    /// The style rules of the sheets. `holds` says of a rule that others stand in whether they count.
+    ///
+    /// Residual. Not covered: rules in `@scope` and `@starting-style`, and those for a pseudo-element that is in a state or belongs to
+    /// another, which are left out. The next diffs build: a scope's root with its proximity, the style before the first one, and the
+    /// styles of pseudo-elements. Absence shows as: a page that styles by `@scope` stands unstyled there, and
+    /// `::-webkit-scrollbar-thumb:hover` changes nothing.
+    pub fn new(sheets: Vec<Arc<Sheet>>, holds: &dyn Fn(&Sheet, u32) -> bool) -> Rules {
+        let mut rules = Rules::default();
+        let mut keyed = Keyed::default();
+        for (number, sheet) in sheets.iter().enumerate() {
+            let lists = Wants::of_lists(&sheet.selectors);
+            let mut at = 0;
+            while let Some(rule) = sheet.rules.get(at as usize) {
+                match rule.kind {
+                    RuleKind::Style(list) | RuleKind::NestedDeclarations(list) => {
+                        let order = rules.rules.len() as u32;
+                        rules.rules.push((number as u32, at));
+                        if !rule.declarations.is_empty() {
+                            rules.put(&sheet.selectors, &lists, list, order, &mut keyed);
+                        }
+                        at += 1;
+                    }
+                    RuleKind::Media(_)
+                    | RuleKind::Supports(_)
+                    | RuleKind::Container(_)
+                    | RuleKind::Layer(_)
+                        if holds(sheet, at) =>
+                    {
+                        at += 1;
+                    }
+                    _ => at = rule.behind,
+                }
+            }
+        }
+        for (key, run) in keyed.runs {
+            let start = rules.entries.len() as u32;
+            rules.entries.extend(run);
+            match key {
+                Key::Attribute(_) => rules.attributes = true,
+                Key::State(state) => rules.states.push(state),
+                _ => {}
+            }
+            rules.keys.insert(key, start..rules.entries.len() as u32);
+        }
+        rules.sheets = sheets;
+        rules
+    }
+
+    fn put(&mut self, all: &Selectors, lists: &[Wants], list: ListId, rule: u32, to: &mut Keyed) {
+        let list = all.list(list);
+        for number in list.start..list.end {
+            let complex = all.complexes[number as usize];
+            let parts = all.parts(complex);
+            let pseudo = |part: &Simple| *part == Simple::Combinator(Combinator::Pseudo);
+            let skipped = parts.iter().rposition(pseudo).map_or(0, |at| at as u32 + 1);
+            // Of a pseudo-element of another, or of one in a state, neither is here to ask.
+            if skipped > 2 {
+                continue;
+            }
+            let part = complex.start + skipped;
+            let wants = Wants::of(all, lists, complex, part);
+            self.asked_around.extend(&wants.asked_around);
+            let mut named = once_each(wants.around);
+            named.retain(|key| !matches!(key, Key::State(_) | Key::Host | Key::Any));
+            named.sort_by_key(|key| key.rank());
+            let mut around = [0; 4];
+            for (to, key) in around.iter_mut().zip(named) {
+                *to = Filter::hash(key);
+            }
+            let whole = complex.end == part
+                || complex.end - part == 1
+                    && matches!(
+                        all.parts[part as usize],
+                        Simple::Universal
+                            | Simple::Tag(_)
+                            | Simple::Id(_)
+                            | Simple::Class(_)
+                            | Simple::CasedId(_)
+                            | Simple::CasedClass(_)
+                    );
+            let entry = Entry {
+                rule,
+                complex: number,
+                around,
+                part,
+                whole,
+            };
+            match wants.one_of {
+                Some(keys) => keys.iter().for_each(|key| to.put(*key, entry)),
+                None => to.put(Key::Any, entry),
+            }
+        }
+    }
+
+    pub fn sheets(&self) -> &[Arc<Sheet>] {
+        &self.sheets
+    }
+
+    /// The sheet and the rule in it that has the number, if there are so many.
+    pub fn get(&self, rule: u32) -> Option<(u32, u32)> {
+        self.rules.get(rule as usize).copied()
+    }
+
+    pub(crate) fn asked_around(&self) -> &HashSet<Name, Seeded> {
+        &self.asked_around
+    }
+
+    /// How many selectors it holds, one for each of its keys.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// A rule that matches an element, or a pseudo-element of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Found {
+    /// The pseudo-element and its argument, as in `Simple::Element`; none for the element itself.
+    pub pseudo: Option<(Element, u32)>,
+    pub rule: u32,
+    pub specificity: Specificity,
+}
+
+/// The rules for the elements of one chain.
+#[derive(Default, Debug)]
+pub struct Row {
+    /// These match each of them.
+    found: Vec<Found>,
+    /// These entries ask something else of an element.
+    rest: Vec<u32>,
+}
+
+/// What the matcher is asked of the entry that is next.
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+enum Asked {
+    #[default]
+    Nothing,
+    /// Whether the element matches.
+    Element,
+    /// Whether another of its chain could, since this one does not for a reason of its own.
+    Chain,
+}
+
+/// The rules that match an element, being looked for: a plain value.
+#[derive(Default)]
+pub struct Finding {
+    /// The entries that may match, by their numbers.
+    runs: Vec<Range<u32>>,
+    /// Those of the chain's row, if it has one, and how many are done.
+    row: Option<Arc<Row>>,
+    done: usize,
+    /// How many runs are those of attributes and states, which come last and are no part of the row that is made if there is none.
+    first: usize,
+    making: Row,
+    matcher: Matcher,
+    asked: Asked,
+    found: Vec<Found>,
+    /// Selectors that were followed past the index, for measurements.
+    pub tried: u32,
+}
+
+impl Finding {
+    /// Begins with another element.
+    pub fn begin(&mut self, rules: &Rules, of: Matching<'_>, memo: &mut Memo, element: Ref<Node>) {
+        self.found.clear();
+        self.runs.clear();
+        (self.asked, self.done) = (Asked::Nothing, 0);
+        self.making = Row::default();
+        let run = |key: Key| rules.keys.get(&key).cloned();
+        // An element is told apart from others of its chain by its attributes and what it is.
+        if rules.attributes {
+            for (name, _) in Attributes::all(of.mem, node::attributes(of.mem, element)) {
+                let name = lowered(of.store, name.local_name(of.store));
+                self.runs.extend(run(Key::Attribute(name)));
+            }
+        }
+        for state in &rules.states {
+            let is = match state {
+                State::Root => of.is_root(element),
+                state => of.elements.is(element, *state),
+            };
+            if is {
+                self.runs.extend(run(Key::State(*state)));
+            }
+        }
+        let chain = memo.element(of, element);
+        self.row = chain.row.clone();
+        if let Some(row) = &self.row {
+            self.found.extend(&row.found);
+        } else {
+            self.first = self.runs.len();
+            chain.keys(|key| self.runs.extend(run(key)));
+            self.runs.extend(run(Key::Any));
+        }
+    }
+
+    /// The entry that is next.
+    fn next(&mut self) -> Option<u32> {
+        while let Some(run) = self.runs.last() {
+            if run.start < run.end {
+                return Some(run.start);
+            }
+            self.runs.pop();
+        }
+        self.row.as_ref()?.rest.get(self.done).copied()
+    }
+
+    /// Goes on. Ready with the rules, each once with the highest specificity it matches with, in the order in which they appear.
+    pub fn step(
+        &mut self,
+        rules: &Rules,
+        of: Matching<'_>,
+        memo: &mut Memo,
+        element: Ref<Node>,
+        work: &mut Work,
+    ) -> Poll<&[Found]> {
+        let chain = memo.chain(of, element);
+        let above = memo.get(chain).above;
+        while let Some(number) = self.next() {
+            if work.is_done() {
+                return Poll::Pending;
+            }
+            let entry = &rules.entries[number as usize];
+            let (sheet, _) = rules.rules[entry.rule as usize];
+            let selectors = &rules.sheets[sheet as usize].selectors;
+            // The runs of the chain stand behind those of the attributes, and are taken first.
+            let of_chain = self.row.is_none() && self.runs.len() > self.first;
+            let (mut matches, mut beyond) = (entry.whole && of.html, false);
+            if !matches
+                && entry
+                    .around
+                    .iter()
+                    .all(|hash| *hash == 0 || above.may_have(*hash))
+            {
+                let of = Matching {
+                    selectors,
+                    sheet,
+                    ..of
+                };
+                if self.asked == Asked::Nothing {
+                    self.matcher.ask(entry.complex, entry.part, element, false);
+                    self.asked = Asked::Element;
+                    self.tried += 1;
+                    memo.beyond = false;
+                }
+                let Poll::Ready(found) = self.matcher.step(of, memo, work) else {
+                    return Poll::Pending;
+                };
+                match self.asked {
+                    Asked::Element if of_chain && memo.beyond && !found => {
+                        self.asked = Asked::Chain;
+                        self.matcher.ask(entry.complex, entry.part, element, true);
+                        continue;
+                    }
+                    Asked::Chain => beyond = found,
+                    _ => (matches, beyond) = (found, memo.beyond),
+                }
+                self.asked = Asked::Nothing;
+            } else {
+                work.charge(1);
+            }
+            let complex = selectors.complexes[entry.complex as usize];
+            let pseudo = match selectors.parts[complex.start as usize] {
+                Simple::Element(element, argument) => Some((element, argument)),
+                _ => None,
+            };
+            let found = Found {
+                pseudo,
+                rule: entry.rule,
+                specificity: complex.specificity,
+            };
+            if of_chain && beyond {
+                self.making.rest.push(number);
+            } else if of_chain && matches {
+                self.making.found.push(found);
+            }
+            if matches {
+                self.found.push(found);
+            }
+            match self.runs.last_mut() {
+                Some(run) => run.start += 1,
+                None => self.done += 1,
+            }
+        }
+        if self.row.is_none() {
+            let mut row = std::mem::take(&mut self.making);
+            settle(&mut row.found);
+            let row = Arc::new(row);
+            memo.get_mut(chain).row = Some(row.clone());
+            self.done = row.rest.len();
+            self.row = Some(row);
+        }
+        let of_row = self.row.as_ref().map_or(0, |row| row.found.len());
+        if self.found.len() != of_row {
+            settle(&mut self.found);
+        }
+        Poll::Ready(&self.found)
+    }
+}
+
+/// Leaves of each rule that was found by several of its selectors, or by several keys of one, that of the highest specificity.
+fn settle(found: &mut Vec<Found>) {
+    let pseudo = |f: &Found| {
+        f.pseudo
+            .map(|(element, argument)| (element as u8, argument))
+    };
+    found.sort_unstable_by_key(|f| (pseudo(f), f.rule, std::cmp::Reverse(f.specificity)));
+    found.dedup_by_key(|f| (f.pseudo, f.rule));
+}

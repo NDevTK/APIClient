@@ -393,7 +393,12 @@ of style is derived. An answer found by its content, whether a sheet, a list of 
 compared whole on a hit. Its digest only says where to look.
 
 - **Rules.** The sheets in use, with the conditions of theirs that hold for the document, make one index: each selector lies
-  under what its subject must have, an id, a class, an attribute, a tag, or nothing.
+  under what its subject must have, an id, a class, an attribute, a state few elements are in, a tag, or nothing. It says too
+  what the subject's ancestors must have, which a filter for each element refuses at once.
+- **Chains.** An element and its ancestors, each by its name, its id, its class list and those of its attributes that selectors
+  ask of ancestors, are a chain. What a selector finds out by these alone holds for every element of the chain, so a chain has
+  one row: the rules that match all of them, and the selectors that ask something else, a place among siblings or a state, which
+  are asked of each.
 - **A style** is found by its parent's style, the blocks of declarations that matched, in order, and what computing it asked
   outside of the two: the viewport, a font's metrics, a container's size, each with its answer. So elements that match alike
   share one.
@@ -453,8 +458,9 @@ The list holds every name whose answer could change what was read, alone or toge
 fork. One left out lets the solver claim that no text changes the read, so what is unsure is listed. How the list is asked, all
 at once or name by name, is the solver's.
 
-A map's memory counts against the heap's ceiling. A world's maps go with its last root, and when memory is short they go before
-anything else does, those that were not asked for longest first.
+A map's memory counts against the heap's ceiling, and maps go before anything else does when memory is short, those that were
+not asked for longest first. The map as of the last style change event goes last: only with its world, when that is parked,
+which writes down what no one could make again. A world's maps go with its last root.
 
 | Question | Passes when |
 |---|---|

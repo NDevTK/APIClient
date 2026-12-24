@@ -1,0 +1,627 @@
+= @charset "x";a{}
+0 Style a
+= @import "a";
+0 Import
+= @import url(a) layer(b) supports(display:block) screen;
+0 Import
+= @namespace a "b";
+0 Namespace
+= @media all{a{}}
+0 Media
+1 Style a
+= @supports (a:b){a{}}
+0 Supports
+1 Style a
+= @layer a,b;
+0 LayerStatement a, b
+= @layer a{a{}}
+0 LayerBlock a
+1 Style a
+= @layer{a{}}
+0 LayerBlock
+1 Style a
+= @container x (width>1px){a{}}
+0 Container
+1 Style a
+= @container style(--a:b){a{}}
+0 Container
+1 Style a
+= @scope (.a) to (.b){a{} left:1px}
+0 Scope .a to .b
+1 Style a
+1 NestedDeclarations
+= @starting-style{a{}}
+0 StartingStyle
+1 Style a
+= @keyframes a{0%{left:1px}}
+0 Keyframes a
+1 Keyframe 0.00
+= @-webkit-keyframes a{0%{left:1px}}
+0 Keyframes a
+1 Keyframe 0.00
+= @font-face{font-family:a;src:url(b)}
+0 FontFace
+= @font-feature-values a{@styleset{b:1}}
+0 FontFeatureValues
+= @font-palette-values --a{font-family:b}
+0 FontPaletteValues --a
+= @counter-style a{system:cyclic;symbols:b}
+0 CounterStyle a
+= @property --a{syntax:"*";inherits:false}
+0 Property --a
+= @page{margin:1px}
+0 Page
+= @page :first{@top-left{left:1px}}
+0 Page
+1 Margin top-left
+= @position-try --a{left:1px}
+0 PositionTry --a
+= @view-transition{navigation:auto}
+0 ViewTransition
+= @function --a(--b){result:1px}
+0 Function
+1 FunctionDeclarations
+= @function --a(--b){@media all{result:1px}--c:d}
+0 Function
+1 Media
+2 FunctionDeclarations
+1 FunctionDeclarations
+= @custom-media --a (width>1px);
+= @custom-selector :--a a;
+= @mixin --a{left:1px}
+= @when all{a{}}
+= @else{a{}}
+= @if a{b{}}
+= @route{}
+= @navigation (a){a{}}
+= @color-profile --a{src:url(b)}
+= @document url(a){a{}}
+= @-moz-document url(a){a{}}
+= @viewport{width:1px}
+= @apply --a;
+= @supports-condition --a (left:1px);
+= @env --a:b;
+= @image{}
+= @contents{}
+= @result{}
+= @macro --a(){}
+= @media print{@import "a";a{}}
+0 Media
+1 Style a
+= a{@layer b{left:1px}}
+0 Style a
+1 LayerBlock b
+2 NestedDeclarations
+= a{@layer b;}
+0 Style a
+= a{@container (width>1px){left:1px}}
+0 Style a
+1 Container
+2 NestedDeclarations
+= a{@scope(b){c{left:1px}}}
+0 Style a
+1 Scope & b to
+2 Style c
+= a{@starting-style{left:1px}}
+0 Style a
+1 StartingStyle
+2 NestedDeclarations
+= a{@font-face{font-family:a;src:url(b)}}
+0 Style a
+= a{@keyframes b{from{left:1px}}}
+0 Style a
+= a{@import "a";}
+0 Style a
+= a{} @import "a";
+0 Style a
+= a{} @namespace "b";
+0 Style a
+= @layer a;@import "b";
+0 LayerStatement a
+0 Import
+= @layer a{}@import "b";
+0 LayerBlock a
+= @media all{}@import "b";
+0 Media
+= @import "a";@namespace "b";@import "c";
+0 Import
+0 Namespace
+= a{@property --a{syntax:"*";inherits:false}}
+0 Style a
+= @media all{@layer a;@page{}@font-face{src:url(a);font-family:b}@property --a{syntax:"*";inherits:false}@namespace "a";}
+0 Media
+1 LayerStatement a
+1 Page
+1 FontFace
+1 Property --a
+= @media{a{}}
+0 Media
+1 Style a
+= @media !{a{}}
+0 Media
+1 Style a
+= @media all
+= @media all{a{left:1px}
+0 Media
+1 Style a
+= @supports{a{}}
+= @container{a{}}
+= @scope{a{}}
+0 Scope  to
+1 Style a
+= @scope(!){a{}}
+= @layer a b{a{}}
+= @layer a.b{a{}}
+0 LayerBlock a.b
+1 Style a
+= @layer a. b{a{}}
+= @layer inherit{a{}}
+0 LayerBlock inherit
+1 Style a
+= @layer a,{a{}}
+= @keyframes "a"{from,50%{left:1px}TO{left:1px}101%{left:1px}-1%{}1{}}
+0 Keyframes a
+1 Keyframe 0.00, 50.00
+1 Keyframe 100.00
+= @keyframes none{from{left:1px}}
+= @KEYFRAMES a{}
+0 Keyframes a
+= @media all{a{};b{}}
+0 Media
+1 Style a
+= @starting-style x{a{}}
+= @page a:first:left{}
+= @page a :first{}
+= @page a,b{}
+= a{left:1px;!{}top:2px}
+0 Style a
+= a{left:1px;b{}top:2px}
+0 Style a
+1 Style & b
+1 NestedDeclarations
+= a{left:1px;@x{}top:2px}
+0 Style a
+= a{left:1px;@media all{}top:2px}
+0 Style a
+1 Media
+1 NestedDeclarations
+= a{left:1px;@media all{top:2px;b{}top:3px;left:4px}top:2px}
+0 Style a
+1 Media
+2 NestedDeclarations
+2 Style & b
+2 NestedDeclarations
+1 NestedDeclarations
+= a{b{}}
+0 Style a
+1 Style & b
+= a{b{}left:1px;c{}left:1px}
+0 Style a
+1 Style & b
+1 NestedDeclarations
+1 Style & c
+1 NestedDeclarations
+= a{left:1px;b:hover c{left:1px}}
+0 Style a
+1 Style & b:hover c
+= a{color:hover{left:1px}left:2px}
+0 Style a
+1 Style & color:hover
+1 NestedDeclarations
+= a{colour:hover{left:1px}left:2px}
+0 Style a
+1 Style & colour:hover
+1 NestedDeclarations
+= a{colour:red;left:2px}
+0 Style a
+= a{--b:hover{left:1px};left:2px}
+0 Style a
+= a{&:hover{left:1px}.b &{left:1px}> c{left:1px}}
+0 Style a
+1 Style &:hover
+1 Style .b &
+1 Style & > c
+= a,b{&{left:1px}}
+0 Style a, b
+1 Style &
+= a::before{left:1px;@media all{left:1px}}
+0 Style a::before
+1 Media
+2 NestedDeclarations
+= @media all{left:1px;a{left:1px}}
+0 Media
+= @media all{left:1px}
+0 Media
+= @scope (.a){left:1px;top:1px;b{left:1px}top:1px}
+0 Scope .a to
+1 NestedDeclarations
+1 Style b
+1 NestedDeclarations
+= @scope (.a) to (> .b,:scope c){& d{left:1px}}
+0 Scope .a to > .b, :scope c
+1 Style & d
+= @scope (.a){@media all{left:1px;b{left:1px}}}
+0 Scope .a to
+1 Media
+= @scope (.a){b{c{left:1px}left:1px}}
+0 Scope .a to
+1 Style b
+2 Style & c
+2 NestedDeclarations
+= a{@scope (> b){left:1px;c{left:1px}}}
+0 Style a
+1 Scope & > b to
+2 NestedDeclarations
+2 Style c
+= a{@scope (b) to (c){& d{left:1px}}}
+0 Style a
+1 Scope & b to c
+2 Style & d
+= @scope to (.b){a{left:1px}}
+0 Scope  to .b
+1 Style a
+= @scope (.a) (.b){a{left:1px}}
+= @scope (.a) to .b{a{left:1px}}
+= @scope (.a,!){a{left:1px}}
+= @scope (> .a){b{left:1px}}
+= @scope (::before){b{left:1px}}
+= @layer a{@layer b,c;@layer d{a{left:1px}}}
+0 LayerBlock a
+1 LayerStatement b, c
+1 LayerBlock d
+2 Style a
+= @layer a{@import "b";a{left:1px}}
+0 LayerBlock a
+1 Style a
+= @layer a;a{left:1px}
+0 LayerStatement a
+0 Style a
+= @namespace a "b";a|b{left:1px}c|d{left:1px}
+0 Namespace
+0 Style a|b
+= @namespace url(b);a{left:1px}
+0 Namespace
+0 Style a
+= @namespace url("b");a{left:1px}
+0 Namespace
+0 Style a
+= @namespace a url(b) c;a|b{left:1px}
+= @namespace a b;a{left:1px}
+0 Style a
+= a{left:1px}@namespace a "b";a|b{left:1px}
+0 Style a
+= @layer x;@namespace a "b";a|b{left:1px}
+0 LayerStatement x
+0 Namespace
+0 Style a|b
+= @layer x{}@namespace a "b";a|b{left:1px}
+0 LayerBlock x
+= @import "a";@layer b;@import "c";
+0 Import
+0 LayerStatement b
+= @keyframes a{from{left:1px}to{left:2px}b{left:1px}50%,x{left:1px}0%, 50% , to{left:1px}}
+0 Keyframes a
+1 Keyframe 0.00
+1 Keyframe 100.00
+1 Keyframe 0.00, 50.00, 100.00
+= @keyframes a{from{b{left:1px}left:1px}@media all{to{left:1px}}}
+0 Keyframes a
+1 Keyframe 0.00
+= @keyframes a b{}
+= @keyframes{}
+= @keyframes a,b{}
+= @keyframes INHERIT{}
+= @keyframes "none"{}
+0 Keyframes none
+= @keyframes default{}
+= @property a{syntax:"*";inherits:false}
+= @counter-style none{system:cyclic;symbols:b}
+= @counter-style inherit{system:cyclic;symbols:b}
+= @counter-style decimal{system:cyclic;symbols:b}
+= @counter-style disc{system:cyclic;symbols:b}
+= @counter-style "a"{system:cyclic;symbols:b}
+= @position-try a{left:1px}
+= @font-palette-values a{font-family:b}
+= @font-face a{font-family:a;src:url(b)}
+= @view-transition a{navigation:auto}
+= @page{@top-left{left:1px}@foo{left:1px}@media all{left:1px}margin:1px}
+0 Page
+1 Margin top-left
+= @page{@top-left x{left:1px}}
+0 Page
+= @page a:first{margin:1px}
+0 Page
+= @media all{@media print{a{left:1px}}b{left:1px}}
+0 Media
+1 Media
+2 Style a
+1 Style b
+= @media all{@charset "a";b{left:1px}}
+0 Media
+1 Style b
+= @supports (left:1px){@supports not (left:1px){a{left:1px}}}
+0 Supports
+1 Supports
+2 Style a
+= @container a{b{left:1px}}
+0 Container
+1 Style b
+= @starting-style{left:1px;a{left:1px}}
+0 StartingStyle
+= a{@starting-style{left:1px;b{left:1px}}}
+0 Style a
+1 StartingStyle
+2 NestedDeclarations
+2 Style & b
+= a{left:1px}} b{left:1px} c{left:1px}
+0 Style a
+0 Style c
+= a{left:1px;}; b{left:1px} c{left:1px}
+0 Style a
+0 Style c
+= <!-- a{left:1px} --> b{left:1px}
+0 Style a
+0 Style b
+= a{<!-- left:1px; --> top:1px}
+0 Style a
+= @media all{a{left:1px} <!-- b{left:1px} c{left:1px}}
+0 Media
+1 Style a
+1 Style c
+= a{left:1px
+0 Style a
+= @media all{a{left:1px
+0 Media
+1 Style a
+= @media all{a{b{left:1px
+0 Media
+1 Style a
+2 Style & b
+= a{(left:1px}b{left:1px}
+0 Style a
+= a[b="}"]{left:1px}
+0 Style a[b="}"]
+= a{b:c}@{left:1px}d{left:1px}
+0 Style a
+0 Style d
+= @media all;a{left:1px}
+0 Style a
+= @foo;a{left:1px}
+0 Style a
+= @foo{b{left:1px}}a{left:1px}
+0 Style a
+= @foo a{b;c}d;e{left:1px}
+= @function --a(--b){@supports (left:1px){@container x{result:1px}}}
+0 Function
+1 Supports
+2 Container
+3 FunctionDeclarations
+= @function --a(--b){a{left:1px}--c:d;result:1px}
+0 Function
+1 FunctionDeclarations
+= @function a(){result:1px}
+0 Function
+1 FunctionDeclarations
+= @function --a{result:1px}
+= @-webkit-keyframes a{from{left:1px}}
+0 Keyframes a
+1 Keyframe 0.00
+= @-WEBKIT-KEYFRAMES a{from{left:1px}}
+0 Keyframes a
+1 Keyframe 0.00
+= @k\65 yframes a{from{left:1px}}
+0 Keyframes a
+1 Keyframe 0.00
+= @layer A.b,C{left:1px}
+= @layer a . b{c{left:1px}}
+= @layer a .b{c{left:1px}}
+= @layer a.b,c;
+0 LayerStatement a.b, c
+= @layer a.b,c.;
+= @layer;
+= a{@layer{left:1px}}
+0 Style a
+1 LayerBlock
+2 NestedDeclarations
+= a{@media all{@media print{left:1px}}}
+0 Style a
+1 Media
+2 Media
+3 NestedDeclarations
+= a{&{&{left:1px}}}
+0 Style a
+1 Style &
+2 Style &
+= a{left:1px;;;;top:1px;b{}}
+0 Style a
+1 Style & b
+= a{b{left:1px};c{left:1px}}
+0 Style a
+1 Style & b
+1 Style & c
+= a{left:1px !important;b{}top:1px!important}
+0 Style a
+1 Style & b
+1 NestedDeclarations
+= @keyframes a{0%,101%{left:1px}101%{left:1px}-0%{left:1px}0.0%{left:1px}}
+0 Keyframes a
+1 Keyframe 0.00
+1 Keyframe 0.00
+= @keyframes a{0{left:1px}}
+0 Keyframes a
+= @keyframes a{calc(50%){left:1px}}
+0 Keyframes a
+= @page a{margin:1px}
+0 Page
+= @page :left{margin:1px}
+0 Page
+= @page :blank{margin:1px}
+= @page a:right{margin:1px}
+0 Page
+= @page :FIRST{margin:1px}
+0 Page
+= @page :foo{margin:1px}
+= @page a :first{margin:1px}
+= @page auto{margin:1px}
+0 Page
+= @page inherit{margin:1px}
+0 Page
+= @page 1{margin:1px}
+= @page :first :left{margin:1px}
+= a{@scope (> b){@media all{left:1px;c{left:1px}}}}
+0 Style a
+1 Scope & > b to
+2 Media
+= @scope (.a){@layer x{left:1px;b{left:1px}}}
+0 Scope .a to
+1 LayerBlock x
+= @scope (.a){@scope (.b){left:1px;@supports (left:1px){left:1px;c{left:1px}}}}
+0 Scope .a to
+1 Scope .b to
+2 NestedDeclarations
+2 Supports
+= @scope (.a){b{@media all{left:1px;c{left:1px}}}}
+0 Scope .a to
+1 Style b
+2 Media
+3 NestedDeclarations
+3 Style & c
+= @scope (.a){@starting-style{left:1px}}
+0 Scope .a to
+1 StartingStyle
+= @layer a;@import "b";@import "c";@layer d;@import "e";
+0 LayerStatement a
+0 Import
+0 Import
+0 LayerStatement d
+= @import "a";@charset "b";@import "c";
+0 Import
+0 Import
+= @import;@import "a";
+0 Import
+= @import a;@import "b";
+0 Import
+= @import "a"{}@import "b";
+0 Import
+= @import url(a) x;@import "b";
+0 Import
+0 Import
+= a{}@import "b";@layer c;@namespace "d";
+0 Style a
+0 LayerStatement c
+= @foo;@import "a";
+0 Import
+= @foo{}@import "a";
+0 Import
+= !{}@import "a";
+0 Import
+= @layer 1;@import "a";
+0 Import
+= @namespace "a";@import "b";
+0 Namespace
+= @namespace "a";@namespace b "c";b|d{left:1px}
+0 Namespace
+0 Namespace
+0 Style b|d
+= @namespace "a";@layer x;@namespace b "c";b|d{left:1px}
+0 Namespace
+0 LayerStatement x
+= @counter-style square{system:cyclic;symbols:b}
+= @counter-style circle{system:cyclic;symbols:b}
+= @counter-style disclosure-open{system:cyclic;symbols:b}
+= @counter-style lower-roman{system:cyclic;symbols:b}
+0 CounterStyle lower-roman
+= @counter-style armenian{system:cyclic;symbols:b}
+0 CounterStyle armenian
+= @counter-style DECIMAL{system:cyclic;symbols:b}
+= @counter-style A{system:cyclic;symbols:b}
+0 CounterStyle A
+= @counter-style a{}
+0 CounterStyle a
+= @function --a(--b, --c <length>: 1px) returns <length>{result:1px}
+0 Function
+1 FunctionDeclarations
+= @function --a() {result:1px}
+0 Function
+1 FunctionDeclarations
+= @function --a (--b){result:1px}
+= @function --a(--b){}
+0 Function
+= @function --a(b){result:1px}
+= @function --a(--b){left:1px;result:1px}
+0 Function
+1 FunctionDeclarations
+= @function --a(--b){--c:1px;@media all{--c:2px;b{left:1px}result:1px}--d:1px;result:2px}
+0 Function
+1 FunctionDeclarations
+1 Media
+2 FunctionDeclarations
+1 FunctionDeclarations
+= @function --a(){@layer x{result:1px}}
+0 Function
+= @function --a(){@supports (left:1px){result:1px}}
+0 Function
+1 Supports
+2 FunctionDeclarations
+= @page{margin:1px;@top-left{left:1px}margin:1px;@top-right{left:1px}margin-left:1px}
+0 Page
+1 Margin top-left
+1 Margin top-right
+= @property --a{syntax:"<length>";inherits:true;initial-value:1px}
+0 Property --a
+= @font-face{}
+0 FontFace
+= @position-try --a{}
+0 PositionTry --a
+= @view-transition{}
+0 ViewTransition
+= @font-palette-values --a{}
+0 FontPaletteValues --a
+= @font-feature-values a{}
+0 FontFeatureValues
+= @font-feature-values a,b{@swash{c:1}}
+0 FontFeatureValues
+= @font-feature-values "a b"{@swash{c:1}}
+0 FontFeatureValues
+= @font-feature-values a b{@swash{c:1}}
+0 FontFeatureValues
+= @page{}
+0 Page
+= @container{}
+= @container not (width>1px){c{left:1px}}
+0 Container
+1 Style c
+= @container (foo>1px){c{left:1px}}
+0 Container
+1 Style c
+= @container a, b{c{left:1px}}
+0 Container
+1 Style c
+= @scope (.a) to (.b) c{d{left:1px}}
+= @scope (.a) to(.b){d{left:1px}}
+= @scope(.a)to (.b){d{left:1px}}
+0 Scope .a to .b
+1 Style d
+= @scope () {d{left:1px}}
+= @scope (.a) to (){d{left:1px}}
+= @scope (&){d{left:1px}}
+0 Scope & to
+1 Style d
+= @scope (.a, .b > c) to (.d,.e){f{left:1px}}
+0 Scope .a, .b > c to .d, .e
+1 Style f
+= a{@scope (.b){&{left:1px}}}
+0 Style a
+1 Scope & .b to
+2 Style &
+= a{@scope to (& > b){&{left:1px}}}
+0 Style a
+1 Scope  to & > b
+2 Style &
+= a{@scope (:scope b){&{left:1px}}}
+0 Style a
+1 Scope & :scope b to
+2 Style &
+= @scope (.a) to (+ .b){c{left:1px}}
+0 Scope .a to + .b
+1 Style c
