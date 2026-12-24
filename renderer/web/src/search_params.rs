@@ -67,13 +67,11 @@ fn read(store: &Store, mem: &mut Mem, r: Ref<Params>, v: Value, marked: bool) {
     }
 }
 
-/// The object for the query of a URL object, a text, an unknown or null.
+/// The object for the query of a URL object with its mark, a text or an unknown.
 pub fn of_query(call: &mut Call<'_, '_>, query: Value, url: Value) -> Value {
     let (r, new) = call.mem.make::<Params>(0);
     (new.url, new.whole) = (url, Value::HOLE);
-    if query != Value::NULL {
-        read(call.interpreter.store, call.mem, r, query, false);
-    }
+    read(call.interpreter.store, call.mem, r, query, true);
     let state = Value::handle::<{ tag::STATE }, _>(r);
     Value::object(platform::make(
         call.interpreter,
@@ -88,9 +86,7 @@ pub fn renew(store: &Store, mem: &mut Mem, params: Ref<Object>, query: Value) {
     let r = of(mem, params);
     let new = mem.edit(r);
     (new.list, new.whole) = (List::default(), Value::HOLE);
-    if query != Value::NULL {
-        read(store, mem, r, query, false);
-    }
+    read(store, mem, r, query, true);
 }
 
 const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Next) -> Built {
@@ -291,7 +287,15 @@ fn with_list(
         _ => {
             let (store, url, query) = (s.interpreter.store, s.mem.get(r).url, s.at(OWN));
             let is_none = is_known(s.mem, query) && string(store, s.mem, query).is_empty();
-            object::take_query(s.mem, url, if is_none { Value::NULL } else { query });
+            let query = match is_none {
+                true => query,
+                false => {
+                    let query = text_of(store, s.mem, query);
+                    need!(s.join(Value::name(store.name("?").0), query))
+                }
+            };
+            let query = unknown::whole(store, s.mem, query);
+            object::take_query(s.mem, url, query);
             Next::Return(Value::UNDEFINED)
         }
     }

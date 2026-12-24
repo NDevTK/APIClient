@@ -1,6 +1,7 @@
 //! URL §4.1 URL representation in the heap: an address in the texts it is serialized of, each of which may have units from
 //! outside, and the parser of `url` over texts that have some.
 
+use renderer_content::code::Compare;
 use renderer_heap::{Mem, Ref, Value, record};
 use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::measure::{self, Negative};
@@ -8,13 +9,14 @@ use renderer_js::need;
 use renderer_js::object::tag;
 use renderer_js::pattern;
 use renderer_js::reads;
-use renderer_js::store::Store;
+use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{self, Question, as_unknown};
 use url::percent::{self, EncodeSet};
 use url::{Front, Url};
 
 use crate::member::web;
+use crate::window;
 
 record! {
     /// An address. Its texts are known ones or unknowns, so that what a path was asked of one it is not asked again.
@@ -30,8 +32,9 @@ record! {
         /// What stands before the path. It is always known.
         front: Value,
         path: Value,
-        /// Null where there is none.
+        /// With its `?`, or an empty text where there is none.
         query: Value,
+        /// With its `#`, or an empty text.
         fragment: Value,
         /// The whole, or a hole until it is asked for.
         href: Value,
@@ -77,14 +80,14 @@ pub fn answer(s: &Step<'_, '_>, question: Question) -> Result<bool, Next> {
     fixed.ok_or(Next::Ask(question))
 }
 
-/// An unknown made of `of`, whose example is `text`.
+/// An unknown made of these, whose example is `text`.
 ///
 /// Residual: a text that has to be encoded is known by its example alone, and so is what is read of it later. The diff that gives
 /// the solver the percent-encoding of a unit says it of every text; until then no attack is found that goes through an address
 /// and needs a character that is encoded there.
-pub fn remade(mem: &mut Mem, of: Value, text: &str) -> Value {
+pub fn remade(mem: &mut Mem, of: &[Value], text: &str) -> Value {
     let example = text::of_str(mem, text);
-    unknown::derived(mem, &[of], example)
+    unknown::derived(mem, of, example)
 }
 
 /// A part of an address or of a form, as the characters that stay as they are in it.
@@ -109,7 +112,7 @@ fn segments(begins: bool) -> String {
     let escape = "%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF])";
     let segment = |except| {
         let kept = kept(percent::PATH, except);
-        format!("\\.*(?:[{kept}]|{escape})(?:[{kept}.]|{escape})*")
+        format!("(?:\\.{{3,}}|\\.*(?:[{kept}]|{escape})(?:[{kept}.]|{escape})*)")
     };
     let any = segment(b"/\\.%");
     let first = match begins {
@@ -173,7 +176,7 @@ pub fn encode(s: &mut Step<'_, '_>) -> Next {
     let stays = pattern::ready(s.interpreter.store, &format!("^{}$", part.units()), "");
     match need!(answer(s, Question::Match(stays, v, 0))) {
         true => Next::Return(v),
-        false => Next::Return(remade(s.mem, v, &encoded)),
+        false => Next::Return(remade(s.mem, &[v], &encoded)),
     }
 }
 
@@ -188,6 +191,24 @@ fn write_front(mem: &mut Mem, r: Ref<Address>, front: Front<'_>) {
     (new.scheme, new.username) = (front.scheme, front.username);
     (new.host, new.host_end) = (front.host, front.host_end);
     new.front = text;
+}
+
+/// Another address with the same texts.
+fn copy(mem: &mut Mem, r: Ref<Address>) -> Ref<Address> {
+    let of = mem.get(r);
+    let (opaque, scheme, username) = (of.opaque, of.scheme, of.username);
+    let (host, host_end) = (of.host, of.host_end);
+    let texts = [of.front, of.path, of.query, of.fragment, of.href];
+    let (new, to) = mem.make::<Address>(0);
+    (to.opaque, to.scheme, to.username) = (opaque, scheme, username);
+    (to.host, to.host_end) = (host, host_end);
+    [to.front, to.path, to.query, to.fragment, to.href] = texts;
+    new
+}
+
+/// Whether the text is this address, written whole.
+pub fn is(mem: &Mem, r: Ref<Address>, whole: Value) -> bool {
+    mem.get(r).href == whole
 }
 
 /// A new address of known texts.
@@ -214,30 +235,30 @@ pub enum Written {
 
 /// Takes over a part of a known address.
 pub fn write(mem: &mut Mem, r: Ref<Address>, url: &Url, part: Written) {
-    let mut of = |part: Option<&str>| match part {
-        Some(part) => text::of_str(mem, part),
-        None => Value::NULL,
+    let mut marked = |mark: char, part: Option<&str>| {
+        let part = part.map_or(String::new(), |part| format!("{mark}{part}"));
+        text::of_str(mem, &part)
     };
     match part {
         Written::Front => write_front(mem, r, url.front()),
         Written::Path => {
-            let path = of(Some(url.path()));
+            let path = text::of_str(mem, url.path());
             mem.edit(r).opaque = url.has_opaque_path().into();
             mem.edit(r).path = path;
         }
         Written::Query => {
-            let query = of(url.query());
+            let query = marked('?', url.query());
             mem.edit(r).query = query;
         }
         Written::Fragment => {
-            let fragment = of(url.fragment());
+            let fragment = marked('#', url.fragment());
             mem.edit(r).fragment = fragment;
         }
     }
     mem.edit(r).href = Value::HOLE;
 }
 
-/// Gives it a query or a fragment that is encoded, or null for none, or a path.
+/// Gives it a path, or a query or a fragment with its mark, each encoded.
 pub fn put(mem: &mut Mem, r: Ref<Address>, part: Written, v: Value) {
     let new = mem.edit(r);
     match part {
@@ -269,12 +290,12 @@ pub fn has_opaque_path(mem: &Mem, r: Ref<Address>) -> bool {
     mem.get(r).opaque != 0
 }
 
-/// The query, or null.
+/// The query with its mark, or an empty text.
 pub fn query(mem: &Mem, r: Ref<Address>) -> Value {
     mem.get(r).query
 }
 
-/// The fragment, or null.
+/// The fragment with its mark, or an empty text.
 pub fn fragment(mem: &Mem, r: Ref<Address>) -> Value {
     mem.get(r).fragment
 }
@@ -282,8 +303,9 @@ pub fn fragment(mem: &Mem, r: Ref<Address>) -> Value {
 /// The address with the examples of what is from outside.
 pub fn url(store: &Store, mem: &Mem, r: Ref<Address>) -> Url {
     let of = mem.get(r);
-    let some = |v: Value| (v != Value::NULL).then(|| string(store, mem, v));
-    let (query, fragment) = (some(of.query), some(of.fragment));
+    let [query, fragment] = [of.query, of.fragment].map(|v| string(store, mem, v));
+    let part = |text: &'_ str| text.get(1..).map(str::to_owned);
+    let (query, fragment) = (part(&query), part(&fragment));
     let path = string(store, mem, of.path);
     front(store, mem, r, |front| {
         Url::of_parts(
@@ -303,24 +325,19 @@ pub fn href(s: &mut Step<'_, '_>, r: Ref<Address>) -> Result<Value, Next> {
     if of.href != Value::HOLE {
         return Ok(of.href);
     }
-    let (front, path, opaque) = (of.front, of.path, of.opaque != 0);
+    let (front, opaque) = (of.front, of.opaque != 0);
     let is_dotted = !opaque
         && text::len(store, s.mem, front) == of.scheme
-        && string(store, s.mem, path).starts_with("//");
-    let parts = [("?", of.query), ("#", of.fragment)];
+        && string(store, s.mem, of.path).starts_with("//");
+    let parts = [of.path, of.query, of.fragment];
     let mut out = front;
     if is_dotted {
         let dot = Value::name(store.name("/.").0);
         out = s.join(out, dot)?;
     }
-    let path = text_of(store, s.mem, path);
-    out = s.join(out, path)?;
-    for (mark, part) in parts {
-        if part != Value::NULL {
-            out = s.join(out, Value::name(store.name(mark).0))?;
-            let part = text_of(store, s.mem, part);
-            out = s.join(out, part)?;
-        }
+    for part in parts {
+        let part = text_of(store, s.mem, part);
+        out = s.join(out, part)?;
     }
     let href = unknown::whole(store, s.mem, out);
     s.mem.edit(r).href = href;
@@ -336,13 +353,16 @@ enum Region {
     Relative = 1,
     Query = 2,
     Fragment = 3,
+    /// Behind the host or the port, which end there if this begins so.
+    Host = 4,
 }
 
-const REGIONS: [Region; 4] = [
+const REGIONS: [Region; 5] = [
     Region::Path,
     Region::Relative,
     Region::Query,
     Region::Fragment,
+    Region::Host,
 ];
 
 impl Region {
@@ -355,8 +375,9 @@ impl Region {
         match self {
             Region::Path => format!("^{}(?:\\?{query})?{fragment}$", segments(false)),
             Region::Relative => format!("^{}(?:\\?{query})?{fragment}$", segments(true)),
-            Region::Query => format!("^{query}{fragment}$"),
-            Region::Fragment => format!("^{}$", Part::Fragment.units()),
+            Region::Query => format!("^\\?{query}{fragment}$"),
+            Region::Fragment => format!("^#{}$", Part::Fragment.units()),
+            Region::Host => unreachable!("it is a path once the host has ended"),
         }
     }
 }
@@ -364,8 +385,10 @@ impl Region {
 /// The address in the text in `A`, seen from the one whose text or `Address` is in `B`, a hole for none: URL §4.4 "URL parser".
 /// The result is an `Address`, or undefined where there is none, or null where the base has none.
 ///
-/// What is from outside may lie in the path, the query and the fragment. The path is asked whether the parser leaves all of it as
-/// it is, and then where the query and the fragment begin; a text that the parser changes is known by its example alone.
+/// What is from outside may lie in the path, the query and the fragment. What follows a host is asked whether it ends it, the
+/// path whether the parser leaves all of it as it is, and then where the query and the fragment begin; a text that the parser
+/// changes is known by its example alone. A text that may say its scheme or its host is asked whether it does, and then whether
+/// it is the text at hand.
 ///
 /// Residual: a known address is parsed in one step, which is charged for its length. The diff that keeps a `url::parser::Parser`
 /// over a rest gives it many; until then a `data:` address of megabytes holds its instance for one long step.
@@ -394,6 +417,9 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
             let (whole, base) = (s.at(A), at(s.at(BASE)));
             let whole = unknown::whole(store, s.mem, whole);
             s.set(A, whole);
+            if let Some(known) = window::address_with(s, whole) {
+                return Next::Return(value(copy(s.mem, known)));
+            }
             if is_known(s.mem, whole) {
                 let whole = string(store, s.mem, whole);
                 s.work.charge(whole.len() as u64);
@@ -401,8 +427,9 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
                 return Next::Return(made.map_or(Value::UNDEFINED, value));
             }
             let (region, made, left) = match need!(before(s, whole, base)) {
-                Some(parts) => parts,
-                None => return Next::Return(Value::UNDEFINED),
+                Before::Known(region, made, left) => (region, made, left),
+                Before::Fails => return Next::Return(Value::UNDEFINED),
+                Before::HasNoHost => return s.to(5),
             };
             s.set(MADE, value(made));
             s.set(LEFT, left);
@@ -410,44 +437,92 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
         }
         2 => {
             let left = s.at(LEFT);
-            let region = REGIONS[s.number(REGION) as usize];
+            let mut region = REGIONS[s.number(REGION) as usize];
+            if region == Region::Host {
+                let begins = |s: &Step<'_, '_>, v: Value, with: &str| {
+                    let pattern = pattern::ready(store, with, "");
+                    answer(s, Question::Match(pattern, v, 0))
+                };
+                let first = first_of(store, s.mem, left);
+                let has_path = match need!(begins(s, first, "^[\\/\\\\]")) {
+                    false if first != left => need!(begins(s, left, "^[\\/\\\\]")),
+                    has_path => has_path,
+                };
+                if !has_path {
+                    if !need!(begins(s, left, "^(?:[?#]|$)")) {
+                        return s.to(6);
+                    }
+                    let made = at(s.at(MADE)).expect("made before");
+                    put(s.mem, made, Written::Path, mark("/"));
+                }
+                region = Region::Path;
+                s.set(REGION, Value::int(region as i32));
+            }
             let pattern = pattern::ready(store, &region.stays(), "");
             if need!(answer(s, Question::Match(pattern, left, 0))) {
-                return s.to(3);
+                let of_path = matches!(region, Region::Path | Region::Relative);
+                let made = at(s.at(MADE)).expect("made before");
+                // Its directory may be one of an unknown path: then only the example says what is made of the two.
+                return match of_path && !is_known(s.mem, path(s.mem, made)) {
+                    true => by_example(s, BASE),
+                    false => s.to(3),
+                };
             }
-            if region == Region::Relative {
-                return Next::Gap(NO_HOST);
+            match region {
+                Region::Relative => s.to(5),
+                _ => by_example(s, BASE),
             }
-            let (whole, base) = (s.at(A), at(s.at(BASE)));
-            let example = string(store, s.mem, whole);
-            let Some(made) = need!(of_known(s, &example, base)) else {
-                return Next::Return(Value::UNDEFINED);
-            };
-            for (part, v) in from_outside(s, whole, made) {
-                let v = string(store, s.mem, v);
-                let v = remade(s.mem, whole, &v);
-                put(s.mem, made, part, v);
-            }
-            Next::Return(value(made))
         }
         3 => {
             let (left, made) = (s.at(LEFT), at(s.at(MADE)).expect("made before"));
             let region = REGIONS[s.number(REGION) as usize];
             if region != Region::Fragment
-                && let Some([before, fragment]) = need!(reads::parted(s, left, mark("#"), PLACE))
+                && let Some([before, fragment]) =
+                    need!(reads::parted_before(s, left, mark("#"), PLACE))
             {
                 put(s.mem, made, Written::Fragment, fragment);
                 s.set(LEFT, before);
             }
             s.to(4)
         }
+        // Whether the text says its own scheme or host, or has them of the base.
+        5 => {
+            let (whole, base) = (s.at(A), at(s.at(BASE)));
+            let begins = if base.is_none() { HAS_SCHEME } else { HAS_HOST };
+            let begins = pattern::ready(store, begins, "");
+            if need!(answer(s, Question::Match(begins, whole, 0))) {
+                return s.to(6);
+            }
+            match base {
+                None => Next::Return(Value::UNDEFINED),
+                Some(base) if has_opaque_path(s.mem, base) => s.to(6),
+                Some(_) => by_example(s, BASE),
+            }
+        }
+        // Residual: a scheme or a host from outside is taken apart only as the text at hand. The diff that gives `Address` a front
+        // of unknowns asks for its parts; until then a path with another text there ends at this gap.
+        6 => {
+            let example = string(store, s.mem, s.at(A));
+            let is = Value::name(store.name(&example).0);
+            if !need!(answer(
+                s,
+                Question::Compare(Compare::StrictEqual, s.at(A), is)
+            )) {
+                return Next::Gap("an address whose scheme or host is an unknown");
+            }
+            let base = at(s.at(BASE));
+            let made = need!(of_known(s, &example, base));
+            Next::Return(made.map_or(Value::UNDEFINED, value))
+        }
         _ => {
             let (mut left, made) = (s.at(LEFT), at(s.at(MADE)).expect("made before"));
             match REGIONS[s.number(REGION) as usize] {
                 Region::Fragment => put(s.mem, made, Written::Fragment, left),
                 Region::Query => put(s.mem, made, Written::Query, left),
-                Region::Path | Region::Relative => {
-                    if let Some([before, query]) = need!(reads::parted(s, left, mark("?"), PLACE)) {
+                Region::Path | Region::Relative | Region::Host => {
+                    if let Some([before, query]) =
+                        need!(reads::parted_before(s, left, mark("?"), PLACE))
+                    {
                         put(s.mem, made, Written::Query, query);
                         left = before;
                     }
@@ -462,7 +537,40 @@ pub fn parse(s: &mut Step<'_, '_>) -> Next {
     }
 }
 
-const NO_HOST: &str = "an address whose scheme or host is an unknown";
+/// The address of an unknown's example. The parts that have units from outside are known by it alone.
+fn by_example(s: &mut Step<'_, '_>, base: usize) -> Next {
+    let (whole, base) = (s.at(A), at(s.at(base)));
+    let example = string(s.interpreter.store, s.mem, whole);
+    let Some(made) = need!(of_known(s, &example, base)) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    for (part, v) in from_outside(s, whole, made) {
+        let text = string(s.interpreter.store, s.mem, v);
+        let v = match is_known(s.mem, v) {
+            true => remade(s.mem, &[whole], &text),
+            false => remade(s.mem, &[whole, v], &text),
+        };
+        put(s.mem, made, part, v);
+    }
+    Next::Return(value(made))
+}
+
+/// The texts that begin with a scheme.
+const HAS_SCHEME: &str = "^[\\x00- ]*[a-zA-Z][a-zA-Z\\d+\\-.\\t\\n\\r]*:";
+
+/// The same, and those that begin as what an authority follows, which has the scheme of the base.
+const HAS_HOST: &str =
+    "^[\\x00- ]*(?:[a-zA-Z][a-zA-Z\\d+\\-.\\t\\n\\r]*:|[\\/\\\\][\\t\\n\\r]*[\\/\\\\])";
+
+/// What stands before the first unit from outside.
+enum Before {
+    /// Which region that unit stands in, the address of what is before it, and the rest of the text.
+    Known(Region, Ref<Address>, Value),
+    /// The parser fails there.
+    Fails,
+    /// It does not say what the host is.
+    HasNoHost,
+}
 
 /// The address of a known text. What it takes from the base as it is stays an unknown.
 fn of_known(
@@ -491,7 +599,8 @@ fn of_known(
         if text.is_empty() || text.starts_with(['?', '#']) {
             put(s.mem, made, Written::Path, path);
         } else if takes(&|from| from.set_pathname("/a/b/c/d")) {
-            return Err(Next::Gap("an address beside one whose path is an unknown"));
+            let path = remade(s.mem, &[path], url.path());
+            put(s.mem, made, Written::Path, path);
         }
     }
     if !is_known(s.mem, query) && (text.is_empty() || text.starts_with('#')) {
@@ -500,14 +609,8 @@ fn of_known(
     Ok(Some(made))
 }
 
-/// Takes the text from outside apart before the first unit that is from outside: which region that stands in, the address of what
-/// is before it, and the rest. None where the parser fails.
-#[allow(clippy::type_complexity)]
-fn before(
-    s: &mut Step<'_, '_>,
-    v: Value,
-    base: Option<Ref<Address>>,
-) -> Result<Option<(Region, Ref<Address>, Value)>, Next> {
+/// Takes the text from outside apart before the first unit that is from outside.
+fn before(s: &mut Step<'_, '_>, v: Value, base: Option<Ref<Address>>) -> Result<Before, Next> {
     let store = s.interpreter.store;
     let whole = text_of(store, s.mem, v);
     let units = text::units(store, s.mem, whole);
@@ -517,42 +620,68 @@ fn before(
     let place = |mark: u8| units[..first].iter().position(|unit| *unit == mark.into());
     let known = |to: usize| String::from_utf16_lossy(&units[..to]);
     let (region, made, from) = match (place(b'#'), place(b'?')) {
-        (Some(at), _) => (Region::Fragment, of_known(s, &known(at), base)?, at + 1),
-        (None, Some(at)) => (Region::Query, of_known(s, &known(at), base)?, at + 1),
+        (Some(at), _) => (Region::Fragment, of_known(s, &known(at), base)?, at),
+        (None, Some(at)) => (Region::Query, of_known(s, &known(at), base)?, at),
         (None, None) => {
             let slash = units[..first].iter().rposition(|unit| *unit == b'/'.into());
             let from = slash.map_or(0, |at| at + 1);
-            let region = match from {
-                0 => Region::Relative,
-                _ => Region::Path,
-            };
-            (region, Some(directory(s, &known(from), base)?), from)
+            if let Some(host) = host(s, &known(first), base) {
+                (Region::Host, Some(host), first)
+            } else {
+                let region = match from {
+                    0 => Region::Relative,
+                    _ => Region::Path,
+                };
+                let Some(made) = directory(s, &known(from), base) else {
+                    return Ok(Before::HasNoHost);
+                };
+                (region, Some(made), from)
+            }
         }
     };
     let Some(made) = made else {
-        return Ok(None);
+        return Ok(Before::Fails);
     };
-    if region == Region::Query {
-        put(s.mem, made, Written::Query, Value::NULL);
-    }
     let places = [Value::int(from as i32), Value::double(f64::INFINITY)];
     let left = measure::cut(store, s.mem, v, places, Negative::FromEnd);
-    Ok(Some((region, made, left)))
+    Ok(Before::Known(region, made, left))
+}
+
+/// The address without a path that this is, if it ends in a host or a port.
+fn host(s: &mut Step<'_, '_>, text: &str, base: Option<Ref<Address>>) -> Option<Ref<Address>> {
+    let behind = text.rfind("//")? + 2;
+    if text.len() == behind || text[behind..].contains(['/', '\\']) {
+        return None;
+    }
+    let base = base.map(|base| url(s.interpreter.store, s.mem, base));
+    let url = Url::parse(&format!("{text}/"), base.as_ref()).filter(|url| url.path() == "/")?;
+    let made = of_url(s.mem, &url);
+    put(s.mem, made, Written::Path, Value::name(Name::EMPTY.0));
+    Some(made)
+}
+
+/// The unknown whose units this begins with, if it has all of them from its first on: what it is asked is asked once on a path,
+/// however many addresses are made of it.
+fn first_of(store: &Store, mem: &Mem, v: Value) -> Value {
+    let example = unknown::example(mem, v).expect("a text from outside has an example");
+    let runs = text::runs(store, mem, example, 0, text::len(store, mem, example));
+    match runs.first() {
+        Some(run) if run.at == 0 && run.from == 0 && !run.made && run.len > 0 => {
+            Value::handle::<{ tag::UNKNOWN }, _>(run.of)
+        }
+        _ => v,
+    }
 }
 
 /// The address of a directory, in which whatever comes behind the text lies, if two names do.
-fn directory(
-    s: &mut Step<'_, '_>,
-    text: &str,
-    base: Option<Ref<Address>>,
-) -> Result<Ref<Address>, Next> {
+fn directory(s: &mut Step<'_, '_>, text: &str, base: Option<Ref<Address>>) -> Option<Ref<Address>> {
     let store = s.interpreter.store;
-    if text.is_empty() && base.is_none_or(|base| !is_known(s.mem, path(s.mem, base))) {
-        return Err(Next::Gap(NO_HOST));
+    if text.is_empty() && base.is_none() {
+        return None;
     }
-    let base = base.map(|base| url(store, s.mem, base));
-    let with = |last: &str| {
-        let mut url = Url::parse(&format!("{text}{last}"), base.as_ref())?;
+    let of_base = base.map(|base| url(store, s.mem, base));
+    let in_base = |last: &str, base: Option<&Url>| {
+        let mut url = Url::parse(&format!("{text}{last}"), base)?;
         let above = url.path().strip_suffix(last)?.to_string();
         if !above.ends_with('/') {
             return None;
@@ -560,8 +689,18 @@ fn directory(
         url.set_pathname(&above);
         Some(url)
     };
-    let url = with("x").filter(|url| with("yy").as_ref() == Some(url));
-    Ok(of_url(s.mem, &url.ok_or(Next::Gap(NO_HOST))?))
+    let with = |last: &str| in_base(last, of_base.as_ref());
+    let url = with("x").filter(|url| with("yy").as_ref() == Some(url))?;
+    let made = of_url(s.mem, &url);
+    if let (Some(base), Some(mut other)) = (base, of_base) {
+        let above = path(s.mem, base);
+        other.set_pathname("/a/b/c/d");
+        if !is_known(s.mem, above) && in_base("x", Some(&other)).as_ref() != Some(&url) {
+            let path = remade(s.mem, &[above], url.path());
+            put(s.mem, made, Written::Path, path);
+        }
+    }
+    Some(made)
 }
 
 /// The parts of the address of an unknown's example that have units from outside.
@@ -590,8 +729,6 @@ fn from_outside(s: &Step<'_, '_>, v: Value, made: Ref<Address>) -> Vec<(Written,
             is_outside(hash, units.len()),
         ),
     ];
-    let parts = parts
-        .into_iter()
-        .filter(|part| part.2 && part.1 != Value::NULL);
+    let parts = parts.into_iter().filter(|part| part.2);
     parts.map(|(part, v, _)| (part, v)).collect()
 }

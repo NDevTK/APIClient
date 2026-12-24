@@ -193,7 +193,9 @@ fn check(name: &str) {
     let expected = std::fs::read_to_string(file(&format!("{name}.txt"))).expect("a case");
     let expected: Vec<&str> = expected.lines().skip(1).collect();
     for (quantum, parks) in [(1 << 20, false), (1 << 20, true), (100, false), (100, true)] {
-        let found = run(name, quantum, parks);
+        // What is made of the page's address prints as one from outside.
+        let found = run(name, quantum, parks).into_iter();
+        let found: Vec<_> = found.map(|line| line.replace("unknown() ", "")).collect();
         let wrong = expected.iter().enumerate().filter_map(|(i, line)| {
             let found = found.get(i).map_or("nothing", |line| line);
             (found != *line).then(|| format!("{}: {found}\n  not {line}\n", i + 1))

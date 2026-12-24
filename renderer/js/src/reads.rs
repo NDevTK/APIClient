@@ -250,6 +250,43 @@ pub fn parted(
     separator: Value,
     cell: usize,
 ) -> Early<Option<[Value; 2]>> {
+    let Some((before, place)) = up_to(step, left, separator, cell)? else {
+        return Ok(None);
+    };
+    let at = example(step.mem, place).and_then(Value::as_number);
+    let mut behind = Value::number(at.expect("a place has its number") + 1.0);
+    if known(step.mem, place).is_none() {
+        behind = unknown::derived(step.mem, &[place], behind);
+        measure::added(step.mem, behind, place, 1);
+    }
+    Ok(Some([before, from(step, left, behind)]))
+}
+
+/// The same, where the separator goes with what is behind it.
+pub fn parted_before(
+    step: &mut Step<'_, '_>,
+    left: Value,
+    separator: Value,
+    cell: usize,
+) -> Early<Option<[Value; 2]>> {
+    let parts = up_to(step, left, separator, cell)?;
+    Ok(parts.map(|(before, place)| [before, from(step, left, place)]))
+}
+
+/// What a text holds from a place on.
+fn from(step: &mut Step<'_, '_>, left: Value, place: Value) -> Value {
+    let places = [place, Value::double(f64::INFINITY)];
+    let store = step.interpreter.store;
+    measure::cut(store, step.mem, left, places, Negative::FromEnd)
+}
+
+/// What stands before the first `separator`, and its place.
+fn up_to(
+    step: &mut Step<'_, '_>,
+    left: Value,
+    separator: Value,
+    cell: usize,
+) -> Early<Option<(Value, Value)>> {
     let store = step.interpreter.store;
     if step.at(cell) == Value::HOLE {
         let place = first(store, step.mem, left, separator);
@@ -268,17 +305,7 @@ pub fn parted(
     }
     let places = [Value::int(0), place];
     let before = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-    let at = example(step.mem, place)
-        .and_then(Value::as_number)
-        .expect("a place has its number");
-    let mut behind = Value::number(at + 1.0);
-    if known(step.mem, place).is_none() {
-        behind = unknown::derived(step.mem, &[place], behind);
-        measure::added(step.mem, behind, place, 1);
-    }
-    let places = [behind, Value::double(f64::INFINITY)];
-    let behind = measure::cut(store, step.mem, left, places, Negative::FromEnd);
-    Ok(Some([before, behind]))
+    Ok(Some((before, place)))
 }
 
 /// `split` of an unknown's text at one unit: whether another one stands in what is left is asked of the path before each

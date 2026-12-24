@@ -24,6 +24,9 @@ pub struct Source {
     pub texts: Option<&'static str>,
 }
 
+const PATH: &str = "^(?:\\/(?:\\.{3,}|\\.*(?:[!$&-,\\-0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))\
+(?:[!$&-.0-;=@A-\\[\\]_a-z~]|%(?:[013-9a-fA-F][\\da-fA-F]|2[\\da-dfA-DF]))*)?)+$";
+
 /// The source of this name, as `Rest::Source` says it.
 pub fn source(name: &str) -> Source {
     let (class, texts) = match name {
@@ -34,6 +37,11 @@ pub fn source(name: &str) -> Source {
         "location.hash" => (Class::Attacker, Some("^(?:#[!#-;=?-_a-~]+)?$")),
         // URL §1.3 "special-query percent-encode set": the same for a query, but for `'` and the backtick.
         "location.search" => (Class::Address, Some("^(?:\\?[!$-&(-;=?-~]+)?$")),
+        // URL §1.3 "path percent-encode set", and §4.4 "path state", which leaves no segment of one dot or two.
+        //
+        // Residual: a `%` that is no escape and one that spells a dot are left out, though the parser keeps some of them. The diff
+        // that gives a pattern what must not follow says which; until then no text with one is proposed.
+        "location.pathname" => (Class::Other, Some(PATH)),
         _ => (Class::Other, None),
     };
     Source { class, texts }

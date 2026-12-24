@@ -307,21 +307,17 @@ fn tell(s: &mut Step<'_, '_>, state: Value, before: Value, outside: i32) -> Next
     s.run_last(web(store).dispatch, given)
 }
 
-const fn part(
-    name: &'static str,
-    run: fn(&mut Step<'_, '_>) -> Next,
-    set: fn(&mut Step<'_, '_>) -> Next,
-) -> Built {
+const fn part(name: &'static str, get: Act, set: fn(&mut Step<'_, '_>) -> Next) -> Built {
     Built {
         name,
-        does: Act::Steps(1, run),
+        does: get,
         sets: Some(Act::Steps(2, set)),
     }
 }
 
 pub const LOCATION: &[Built] = &[
-    part("href", window::read::<1>, |s| go(s, false)),
-    part("protocol", window::read::<2>, |s| {
+    part("href", Act::Steps(1, window::href), |s| go(s, false)),
+    part("protocol", Act::Now(window::fixed::<2>), |s| {
         let given = text::whole(s.interpreter.store, s.mem, s.given(0));
         let scheme = given.to_string();
         let scheme = scheme.split(':').next().expect("a first part");
@@ -335,16 +331,22 @@ pub const LOCATION: &[Built] = &[
         }
         change(s, Url::set_protocol)
     }),
-    part("host", window::read::<3>, |s| change(s, Url::set_host)),
-    part("hostname", window::read::<4>, |s| {
+    part("host", Act::Now(window::fixed::<3>), |s| {
+        change(s, Url::set_host)
+    }),
+    part("hostname", Act::Now(window::fixed::<4>), |s| {
         change(s, Url::set_hostname)
     }),
-    part("port", window::read::<5>, |s| change(s, Url::set_port)),
-    part("pathname", window::read::<6>, |s| {
+    part("port", Act::Now(window::fixed::<5>), |s| {
+        change(s, Url::set_port)
+    }),
+    part("pathname", Act::Steps(1, window::read::<6>), |s| {
         change(s, Url::set_pathname)
     }),
-    part("search", window::read::<7>, |s| change(s, Url::set_search)),
-    part("hash", window::read::<8>, |s| {
+    part("search", Act::Steps(1, window::read::<7>), |s| {
+        change(s, Url::set_search)
+    }),
+    part("hash", Act::Steps(1, window::read::<8>), |s| {
         let given = text::whole(s.interpreter.store, s.mem, s.given(0));
         let mut to = now(s);
         let before = to.fragment().unwrap_or("").to_owned();
@@ -361,7 +363,7 @@ pub const LOCATION: &[Built] = &[
             }
         })
     }),
-    steps("origin", 1, window::read::<9>),
+    does("origin", window::fixed::<9>),
     steps("assign", 1, |s| go(s, false)),
     steps("replace", 1, |s| go(s, true)),
     does("reload", |_| {
