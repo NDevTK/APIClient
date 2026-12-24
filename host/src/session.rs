@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use apiclient_messages::visit::{Area, Did, How, Opens, Target};
+use apiclient_messages::visit::{Area, Browser, Did, How, Opens, Target};
 use apiclient_messages::{Bytes, List, Str};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::platform;
@@ -14,8 +14,9 @@ use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_view::endpoint::{Outcome as ObservedOutcome, Part};
 use apiclient_view::surface::{RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_window::Key;
-use apiclient_zone::chrome_request::CacheMode;
+use apiclient_zone::chrome_request::{self, CacheMode};
 use apiclient_zone::egress_url::origin_serialization;
+use apiclient_zone::followed_chromium;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
 use apiclient_zone::request_referrer::ReferrerPolicy;
@@ -311,6 +312,7 @@ impl Session {
             state: Bytes::new(state)?,
             before: count(before),
             behind: count(behind),
+            browser: browser()?,
             time: solving::now(),
             refresh: Str::new(&document.refresh[..])?,
             seed: solving::random(),
@@ -798,6 +800,18 @@ impl Session {
             panel,
         }));
     }
+}
+
+/// What a page can ask of this browser, which is what its requests say too.
+fn browser() -> Option<Browser> {
+    let languages = chrome_request::LANGUAGES.into_iter().map(Str::new);
+    let identity = followed_chromium::this_os();
+    Some(Browser {
+        user_agent: Str::new(&identity.user_agent[..])?,
+        platform: Str::new(&identity.platform[..])?,
+        languages: List::new(languages.collect::<Option<_>>()?)?,
+        time_zone: Str::new(platform::time_zone())?,
+    })
 }
 
 /// The requests the zone's egress decision refused that changed after revision `*seen`, recorded or restated in

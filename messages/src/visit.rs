@@ -28,6 +28,7 @@ record! {
         /// How many entries of the session history are before and behind it.
         pub before: u32,
         pub behind: u32,
+        pub browser: Browser,
         /// When the page begins, in milliseconds since 1970, which its clock counts from.
         pub time: u64,
         /// The value of the response's header `Refresh`, or empty.
@@ -36,6 +37,19 @@ record! {
         /// of the former tells.
         pub seed: u64,
         pub secret: [u64; 4],
+    }
+}
+
+record! {
+    /// What a page can ask of the browser and the machine: the same that its requests say.
+    pub struct Browser {
+        /// `navigator.userAgent` and `navigator.platform`.
+        pub user_agent: Str<1024>,
+        pub platform: Str<64>,
+        /// `navigator.languages`, the most preferred first.
+        pub languages: List<Str<64>, 64>,
+        /// The IANA name of the machine's time zone.
+        pub time_zone: Str<64>,
     }
 }
 
@@ -145,6 +159,12 @@ impl Opens {
             before: 0,
             behind: 0,
             time: 0,
+            browser: Browser {
+                user_agent: Str::new("")?,
+                platform: Str::new("")?,
+                languages: List::new(Vec::new())?,
+                time_zone: Str::new("UTC")?,
+            },
             refresh: none(),
             seed: 0,
             secret: [0; 4],

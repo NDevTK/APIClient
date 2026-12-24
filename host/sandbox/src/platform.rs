@@ -14,6 +14,16 @@ pub fn fill_random(out: &mut [u8]) {
     backend::platform::fill_random(out);
 }
 
+/// The IANA name of the machine's time zone, or "UTC" where it states none.
+pub fn time_zone() -> String {
+    let is_name = |name: &String| {
+        let is_part = |b: u8| b.is_ascii_alphanumeric() || b"/_+-".contains(&b);
+        !name.is_empty() && name.len() <= 64 && name.bytes().all(is_part)
+    };
+    let name = backend::platform::time_zone().filter(is_name);
+    name.unwrap_or_else(|| "UTC".to_owned())
+}
+
 /// The bytes the system could still commit to this host's processes beside what they hold now.
 pub fn commit_room() -> u64 {
     backend::platform::commit_room()

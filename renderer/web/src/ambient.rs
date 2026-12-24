@@ -2,7 +2,7 @@
 //! namespace.
 
 use crate::member::{Built, does};
-use crate::platform;
+use crate::{platform, window};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{self, Call, Constant, Made, Native, Role, Run, Stop, Tables};
@@ -10,28 +10,14 @@ use renderer_js::object::{Class, ObjectValue};
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{HIDDEN, PLAIN};
 
-/// The texts of a Navigator, as Chrome 159 on Linux has them.
-///
-/// Residual: they are to be those of the machine the person sits at, and what the host sends with each request. The message that
-/// begins a document brings them; until then every page meets this one browser.
-const TEXTS: [(&str, &str); 11] = [
+/// What of a Navigator is one text in every Chrome, and what the visit says of it (`visit::Browser`).
+const TEXTS: [(&str, &str); 6] = [
     ("appCodeName", "Mozilla"),
     ("appName", "Netscape"),
-    (
-        "appVersion",
-        "5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-    ),
-    ("language", "en-US"),
-    ("platform", "Linux x86_64"),
     ("product", "Gecko"),
     ("productSub", "20030107"),
-    (
-        "userAgent",
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
-    ),
     ("vendor", "Google Inc."),
     ("vendorSub", ""),
-    ("languages", "en-US en"),
 ];
 
 fn text(call: &Call<'_, '_>, name: &str) -> Value {
@@ -46,26 +32,47 @@ macro_rules! texts {
 pub const NAVIGATOR_TEXTS: &[Built] = texts![
     "appCodeName",
     "appName",
-    "appVersion",
-    "language",
-    "platform",
     "product",
     "productSub",
-    "userAgent",
     "vendor",
     "vendorSub",
 ];
 
+/// The user agent, the platform, and the languages.
+fn browser(call: &Call<'_, '_>) -> [Value; 3] {
+    call.mem
+        .get(window::window(call.interpreter, call.mem))
+        .browser
+}
+
+/// The part of the user agent or of the languages that `part` takes.
+fn part_of(call: &Call<'_, '_>, v: Value, part: fn(&str) -> &str) -> Value {
+    let whole = renderer_js::text::whole(call.store(), call.mem, v).to_string();
+    Value::name(call.store().name(part(&whole)).0)
+}
+
 pub const NAVIGATOR: &[Built] = &[
+    does("userAgent", |call| Ok(browser(call)[0])),
+    does("platform", |call| Ok(browser(call)[1])),
+    does("appVersion", |call| {
+        Ok(part_of(call, browser(call)[0], |whole| {
+            whole.strip_prefix("Mozilla/").unwrap_or(whole)
+        }))
+    }),
+    does("language", |call| {
+        Ok(part_of(call, browser(call)[2], |all| {
+            all.split(' ').next().unwrap_or(all)
+        }))
+    }),
     does("languages", |call| {
         let this = call.this.as_object().expect("checked by who calls");
         let key = platform::own_name(call.store(), "languages");
         if let Some(kept) = call.interpreter.own_name(call.mem, this, key) {
             return Ok(kept.value);
         }
-        let all = TEXTS.iter().find(|of| of.0 == "languages");
-        let all = all.expect("a text of the table").1.split(' ');
+        let all = renderer_js::text::whole(call.store(), call.mem, browser(call)[2]).to_string();
         let all: Vec<Value> = all
+            .split(' ')
             .map(|name| Value::name(call.store().name(name).0))
             .collect();
         let all = List::default().extend(call.mem, all);

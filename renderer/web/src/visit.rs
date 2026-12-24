@@ -26,6 +26,7 @@ pub struct Visit<'a> {
     pub entry: Entry<'a>,
     /// The value of the header `Refresh`, or nothing.
     pub refresh: &'a str,
+    pub browser: Browser<'a>,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
     pub time: Option<f64>,
     /// What its random numbers are drawn from, or none for the interpreter's own seed: Math.random's, and by a key that nothing of
@@ -34,6 +35,30 @@ pub struct Visit<'a> {
     pub secret: Option<[u64; 4]>,
     /// Whether nothing on its path is unknown, so that no question is asked.
     pub is_plain: bool,
+}
+
+/// What the page can ask of the browser and the machine, which is also what the browser's requests say.
+#[derive(Clone, Copy, Debug)]
+pub struct Browser<'a> {
+    /// `navigator.userAgent` and `navigator.platform`.
+    pub user_agent: &'a str,
+    pub platform: &'a str,
+    /// `navigator.languages`, the most preferred first, which is never none.
+    pub languages: &'a [&'a str],
+    /// The IANA name of the machine's time zone.
+    pub time_zone: &'a str,
+}
+
+/// Chrome 159 on Linux, where who opens the page states none.
+impl Default for Browser<'_> {
+    fn default() -> Self {
+        Browser {
+            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
+            platform: "Linux x86_64",
+            languages: &["en-US", "en"],
+            time_zone: "UTC",
+        }
+    }
 }
 
 /// HTML §7.4.1.1: the "session history entry" that the page is opened at.
@@ -139,7 +164,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     of.time = visit.time.unwrap_or(of.time);
     of.draws = visit.seed.unwrap_or(of.draws);
     of.secret = visit.secret.unwrap_or(of.secret);
-    let document = window::open(interpreter, mem, visit.sources);
+    let document = window::open(interpreter, mem, visit.sources, &visit.browser);
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);
     storage::fill(interpreter, mem, Kind::Session, visit.session);

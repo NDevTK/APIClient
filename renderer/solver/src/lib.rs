@@ -21,5 +21,5 @@ pub use breakout::breakouts;
 pub use explorer::{Counts, Did, End, Explorer, NO_ROOM, Waits};
 pub use network::{Ask, Came, Left, Marks};
 pub use renderer_page::{
-    Aim, Answer, Area, Destination, Entry, Filter, Happened, How, Reply, Sent, Visit,
+    Aim, Answer, Area, Browser, Destination, Entry, Filter, Happened, How, Reply, Sent, Visit,
 };
