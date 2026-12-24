@@ -91,6 +91,7 @@ fn stand_in(mode: &str) -> ! {
                     | ToProcess::CancelAuth { .. } => {
                         panic!("the broker's rows make no tunnel")
                     }
+                    ToProcess::Cancel { .. } => panic!("the broker's rows give up no send"),
                     ToProcess::Connected { id, socket } => {
                         // The handed socket is non-blocking, and a fresh one takes four bytes at once.
                         inbox

@@ -12,6 +12,9 @@ const TEXTS: [&str; 9] = [
     "title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "noscript", "script",
 ];
 
+/// The address of an image that no browser asks a server for: it has a scheme that is none.
+pub const NOTHING: &str = "x:";
+
 /// What goes into the markup, the likeliest first. `program` has no white space, quote or `>` in it. `scripts`: a script element
 /// that the markup makes runs, as one that `document.write` wrote does and one that `innerHTML` made does not.
 pub fn breakouts(store: &Store, place: Place, program: &str, scripts: bool) -> Vec<Text> {
@@ -35,7 +38,7 @@ pub fn breakouts(store: &Store, place: Place, program: &str, scripts: bool) -> V
         Place::CData => "]]>".to_owned(),
     };
     let script = scripts.then(|| format!("<script>{program}</script>"));
-    let image = format!("<img src=x onerror={program}>");
+    let image = format!("<img src={NOTHING} onerror={program}>");
     let elements = script.into_iter().chain([image]);
     let whole = |element| Text::from(format!("{end}{element}").as_str());
     elements.map(whole).collect()

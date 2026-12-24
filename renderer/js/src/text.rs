@@ -4,6 +4,7 @@
 //! unknown it came from. A text without such a part pays nothing for that.
 
 use crate::object::tag;
+use crate::operate::Fault;
 use crate::origin::{Bound, Cutting, Places, Window};
 use crate::store::{Name, Store};
 use crate::unknown::Unknown;
@@ -238,6 +239,46 @@ pub fn of_latin1(mem: &mut Mem, bytes: &[u8]) -> Value {
     handle(r)
 }
 
+/// A text that a machine writes a piece at a time. It is a value once it ends.
+impl Flat {
+    pub fn begin(mem: &mut Mem) -> Ref<Flat> {
+        mem.make::<Flat>(0).0
+    }
+
+    pub fn write(mem: &mut Mem, r: Ref<Flat>, units: &[u16]) {
+        let flat = mem.get(r);
+        let (mut latin1, mut wide) = (flat.latin1, flat.units);
+        let is_wide = flat.wide != 0;
+        if !is_wide && units.iter().all(|unit| *unit <= 0xFF) {
+            latin1 = latin1.extend(mem, units.iter().map(|unit| *unit as u8));
+        } else {
+            if !is_wide {
+                let narrow = latin1;
+                for i in 0..narrow.len() {
+                    let unit = narrow.get(mem, i).expect("inside the list");
+                    wide = wide.push(mem, unit.into());
+                }
+                latin1 = List::default();
+            }
+            wide = wide.extend(mem, units.iter().copied());
+        }
+        let len = latin1.len() + wide.len();
+        let flat = mem.edit(r);
+        (flat.wide, flat.len) = (u16::from(!wide.is_empty()), len);
+        (flat.latin1, flat.units) = (latin1, wide);
+    }
+
+    pub fn end(mem: &mut Mem, r: Ref<Flat>) -> Value {
+        let len = mem.get(r).len as usize;
+        if len > PIECE {
+            return handle(r);
+        }
+        let view = View::Flat(r, 0);
+        let units: Vec<u16> = (0..len as u32).map(|i| view.unit(mem, i)).collect();
+        short(mem, &units)
+    }
+}
+
 /// A new text of what the engine itself writes.
 pub fn of_str(mem: &mut Mem, text: &str) -> Value {
     if text.is_ascii() {
@@ -301,29 +342,31 @@ pub fn has_parts(store: &Store, mem: &Mem, v: Value) -> bool {
     head(store, mem, v).1 & PARTS != 0
 }
 
+/// The length past which Chromium throws "Invalid string length": V8's String::kMaxLength on a machine of 64 bits.
+pub const LONGEST: u32 = 536_870_888;
+
 /// `left` and `right` as one text: ECMAScript §6.1.4 "string-concatenation".
-pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
+pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Result<Value, Fault> {
     let ((a, some), (b, other)) = (head(store, mem, left), head(store, mem, right));
     // An empty part stays: it says where the units would be that another text of its source has.
     if a == 0 && some & PARTS == 0 {
-        return right;
+        return Ok(right);
     }
     if b == 0 && other & PARTS == 0 {
-        return left;
+        return Ok(left);
     }
     let marks = some | other;
-    let len = a
-        .checked_add(b)
-        .expect("ECMAScript §13.15.3 asks for a RangeError past the longest text: 2^32 units here");
+    let len = a.checked_add(b).filter(|len| *len <= LONGEST);
+    let len = len.ok_or(Fault::Range("Invalid string length"))?;
     if len <= SHORT && marks & PARTS == 0 {
         let mut units = [0; SHORT as usize];
         read(store, mem, left, 0, &mut units[..a as usize]);
         read(store, mem, right, 0, &mut units[a as usize..len as usize]);
-        return short(mem, &units[..len as usize]);
+        return Ok(short(mem, &units[..len as usize]));
     }
     let (r, new) = mem.make::<Join>(0);
     (new.marks, new.len, new.left, new.right) = (marks, len, left, right);
-    handle(r)
+    Ok(handle(r))
 }
 
 /// The text that `v` spells with escapes, or `None` where it spells none: see `renderer_base::decode`.
@@ -418,12 +461,29 @@ pub fn cut_name(mem: &mut Mem, of: Name, start: u32, len: u32, wide: bool) -> Va
     handle(r)
 }
 
-/// The text of the unknown `of`, whose units are those of `units`.
+/// The text of the unknown `of`, whose units are those of `units`. Where parts lie in those, they say where each came from.
 pub fn part(store: &Store, mem: &mut Mem, of: Ref<Unknown>, units: Value) -> Value {
     let len = len(store, mem, units);
     let (r, new) = mem.make::<Part>(0);
     (new.len, new.from_len, new.of, new.units) = (len, len, of, units);
     handle(r)
+}
+
+/// The units of an unknown's text that say themselves where each came from.
+fn parted(store: &Store, mem: &Mem, v: Value) -> Option<Value> {
+    let part = v.as_name().is_none().then(|| form(mem, v));
+    let Some(Form::Part(r)) = part else {
+        return None;
+    };
+    Some(mem.get(r).units).filter(|units| has_parts(store, mem, *units))
+}
+
+/// The unknown whose whole text `v` is, as `part` made it.
+pub fn unknown_of(mem: &Mem, v: Value) -> Option<Ref<Unknown>> {
+    match v.as_name().is_none().then(|| form(mem, v)) {
+        Some(Form::Part(r)) if mem.get(r).made == 0 && mem.get(r).start == 0 => Some(mem.get(r).of),
+        _ => None,
+    }
 }
 
 /// The pieces that the units from `start` on, `len` of them, lie in, the first last: one piece taken apart by a step.
@@ -743,6 +803,10 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
             });
         } else if let Form::Part(r) = form(mem, piece.of) {
             let part = mem.get(r);
+            if let Some(of) = parted(store, mem, piece.of) {
+                left.push((Piece { of, ..piece }, at));
+                continue;
+            }
             let made = part.made != 0;
             // Of units that were made, which one came from which is not known, so a run of some names all.
             let (from, from_len) = if made {
@@ -794,6 +858,10 @@ pub enum Made {
 }
 
 pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
+    let mut v = v;
+    while let Some(units) = parted(store, mem, v) {
+        v = units;
+    }
     if head(store, mem, v).1 & PARTS == 0 {
         return Made::Known;
     }

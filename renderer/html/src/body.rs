@@ -5,7 +5,7 @@ use crate::modes::is_head_tag;
 use crate::state::{Mode, State, Step, flag};
 use crate::tree::{Next, Place, Token};
 use renderer_content::store::Name;
-use renderer_dom::{Attributes, Node, QName, flag as node_flag};
+use renderer_dom::{Attributes, Node, QName, Tree as _, flag as node_flag, node};
 use renderer_heap::{List, Ref, Value};
 use renderer_js::object::tag;
 use renderer_js::text::{self, PIECE};
@@ -143,7 +143,7 @@ impl Step<'_> {
                 self.set(flag::FRAMESET_NOT_OK, true);
             }
             Name::TABLE => {
-                if !self.mem.get(self.document).has(node_flag::QUIRKS) {
+                if !self.mem.get(self.mode_document()).has(node_flag::QUIRKS) {
                     self.close_paragraph();
                 }
                 self.insert_html(tag);
@@ -425,16 +425,16 @@ impl Step<'_> {
                 .expect("inside the list of formatting elements")
         };
         let attributes = get(at + 1).as_handle::<{ tag::STATE }, _>();
-        (Node::of_value(get(at)), attributes.unwrap_or(Ref::NONE))
+        (node::of_value(get(at)), attributes.unwrap_or(Ref::NONE))
     }
 
     fn set_formatted(&mut self, at: u32, node: Ref<Node>) {
-        self.formatting.set(self.mem, at, Node::value(node));
+        self.formatting.set(self.mem, at, node::value(node));
     }
 
     fn insert_formatting(&mut self, tag: Name) {
         let node = self.insert_html(tag);
-        let attributes = self.mem.get(node).attributes();
+        let attributes = node::attributes(self.mem, node);
         self.push_formatting(QName::html(tag), node, attributes);
     }
 
@@ -460,7 +460,7 @@ impl Step<'_> {
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
         self.formatting = self
             .formatting
-            .extend(self.mem, [Node::value(node), attributes]);
+            .extend(self.mem, [node::value(node), attributes]);
     }
 
     fn are_same(&mut self, a: Ref<Attributes>, b: Ref<Attributes>) -> bool {
@@ -653,14 +653,14 @@ impl Step<'_> {
             let theirs = self.formatted(entry).1;
             let new = self.create(name, theirs, ancestor);
             self.set_formatted(entry, new);
-            self.open.set(self.mem, i, Node::value(new));
+            self.open.set(self.mem, i, node::value(new));
             self.left(node, name);
             self.entered(name);
             if !is_moved {
                 (bookmark, is_moved) = (entry + 2, true);
             }
             self.detach(last);
-            Node::append(self.mem, new, last);
+            node::append(self.mem, new, last);
             last = new;
         }
         self.detach(last);
@@ -672,8 +672,8 @@ impl Step<'_> {
         let mut child = self.mem.get(furthest).first();
         while let Some(node) = child.some() {
             child = self.mem.get(node).next();
-            Node::remove(self.mem, node);
-            Node::append(self.mem, new, node);
+            node::remove(self.mem, node);
+            node::append(self.mem, new, node);
             self.walked += 4;
         }
         let place = Place {
@@ -695,7 +695,7 @@ impl Step<'_> {
 
     fn detach(&mut self, node: Ref<Node>) {
         if !self.mem.get(node).parent().is_none() {
-            Node::remove(self.mem, node);
+            node::remove(self.mem, node);
         }
     }
 
@@ -706,7 +706,7 @@ impl Step<'_> {
             let later = list.get(self.mem, i).expect("inside the list");
             list.set(self.mem, i + 2, later);
         }
-        list.set(self.mem, at, Node::value(node));
+        list.set(self.mem, at, node::value(node));
         list.set(self.mem, at + 1, attributes);
         self.walked += u64::from(list.len() - at);
         self.formatting = list;
@@ -718,7 +718,7 @@ impl Step<'_> {
             let below = list.get(self.mem, i).expect("inside the stack");
             list.set(self.mem, i + 1, below);
         }
-        list.set(self.mem, at, Node::value(node));
+        list.set(self.mem, at, node::value(node));
         self.walked += u64::from(list.len() - at);
         self.open = list;
         self.entered(name);

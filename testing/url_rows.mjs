@@ -1,6 +1,6 @@
 // The two URL parsers this product runs, against WPT's url/resources/urltestdata.json: the engine's
 // (engine/host/browser/core/url/url.c, inside its sandbox, driven by the native program's `--url-rows`) and
-// rust-url (the trusted zone's, host/zone). Every row with an input is parsed
+// url/ (the trusted zone's and the renderer's). Every row with an input is parsed
 // (against its base when the row names one) and its href, search and hash are compared with the row's; then the
 // two parsers' answers are compared with each other. The rows are the corpus the url/ tests read; the controls
 // are one row each that must agree and one invented row that must not, run through each parser.

@@ -1,6 +1,6 @@
 //! The followed Chromium's identity on the OS this host was built for, as Chrome on that OS presents it: the
 //! User-Agent and the low-entropy client hints (Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform) from
-//! engine/followed_chromium.json's brands and this OS's platform row, which testing/ci/measure_chrome.sh measured
+//! tools/followed_chromium.json's brands and this OS's platform row, which testing/ci/measure_chrome.sh measured
 //! in Chrome for Testing on that OS. A person's Chrome presents the OS it runs on, so the host does too; an OS
 //! with no measured row has no identity, and the host refuses to start there rather than present another OS's.
 
@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-const FOLLOWED: &str = include_str!("../../../engine/followed_chromium.json");
+const FOLLOWED: &str = include_str!("../../../tools/followed_chromium.json");
 
 /// This build's key in the file's `platforms`: `<os>-<arch>`, as testing/followed_platform_row.mjs names a row.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -38,7 +38,7 @@ pub struct Identity {
 /// The identity of `platform` in the followed Chromium's file `text`, or why it has none. The file is this
 /// repository's own, so a field of the wrong shape is a defect in it and is asserted on.
 fn identity_of(text: &str, platform: &str) -> Result<Identity, String> {
-    let f: Value = serde_json::from_str(text).expect("engine/followed_chromium.json is JSON");
+    let f: Value = serde_json::from_str(text).expect("tools/followed_chromium.json is JSON");
     let str_of = |v: &Value, what: &str| -> String {
         v.as_str()
             .unwrap_or_else(|| panic!("followed_chromium.json's {what} is not a string"))
@@ -49,7 +49,7 @@ fn identity_of(text: &str, platform: &str) -> Result<Identity, String> {
         .expect("followed_chromium.json states its platform rows");
     let Some(row) = rows.get(platform) else {
         return Err(format!(
-            "the followed Chrome is not measured on {platform}: engine/followed_chromium.json's platform rows \
+            "the followed Chrome is not measured on {platform}: tools/followed_chromium.json's platform rows \
              are {:?}, and the host presents only the OS it runs on. Run host-matrix's measure job on a {platform} \
              runner (testing/ci/measure_chrome.sh) and add the row its chrome-<platform>.md states",
             rows.keys().collect::<Vec<_>>()

@@ -14,6 +14,7 @@ libc.workspace = true
 sha2.workspace = true
 windows-sys = { workspace = true, features = [
     "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
     "Wdk_System_Threading",
     "Win32_Foundation",
     "Win32_Globalization",
@@ -54,3 +55,12 @@ required-features = ["probe"]
 
 [dev-dependencies]
 apiclient-check.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+# What the hostile engine tries beside the calls the sandbox itself makes.
+windows-sys = { workspace = true, features = ["Win32_System_Registry"] }
+
+# A program in an engine's place that tries everything native code could, each act beside the same act outside the sandbox.
+[[example]]
+name = "hostile_engine"
+path = "../../testing/native/hostile_engine/main.rs"

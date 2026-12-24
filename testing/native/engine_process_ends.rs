@@ -1,6 +1,7 @@
 //! The zone against engine processes that break the conversation: one that closes its channel and spins, one
 //! that sends an oversized frame and one that sends a malformed frame each fail the call that was out and end
-//! within the pump's bound, and one that never answers holds no other instance. The control is an honest
+//! within the pump's bound, one that sends more than the zone takes fails without filling the zone's memory, and one that
+//! never answers holds no other instance and no person who quits. The control is an honest
 //! stand-in that answers its module, one step and its teardown. A sealed engine process that DFAILs delivers
 //! its `@E` record to the zone and ends by SIGABRT, beside a stand-in that seals without routing its records,
 //! which the engine role's allowlist kills by SIGSYS when the panic writes to stderr. A sealed thread whose
@@ -8,15 +9,19 @@
 //!
 //!   cargo test --profile host-dev -p apiclient-engine --test engine_process_ends
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::ffi::OsStr;
 use std::io::{Read, Seek, Write};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
 use apiclient_engine::instance::GrowingMemory;
 use apiclient_engine::process::{EngineFailure, EngineProcess};
-use apiclient_engine::protocol::{Call, Event, LEN_BYTES, MAX_FROM_ENGINE, frames_from_engine};
+use apiclient_engine::protocol::{
+    BYTES_MOST, Call, Event, LEN_BYTES, MAX_FROM_ENGINE, frames_from_engine,
+};
 use apiclient_sandbox::frame::FrameReader;
-use apiclient_sandbox::pump::{PeerEvent, Pump};
+use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{CodeFile, END_GRACE, Exit, Priority, Role, Sandboxed, Spec, lockdown};
 
 const MODE: &str = "--stand-in";
@@ -71,11 +76,77 @@ fn stand_in(mode: &str) -> ! {
         }
         "oversized" => put(&(MAX_FROM_ENGINE + 1).to_le_bytes()),
         "malformed" => put(&[4, 0, 0, 0, 0, 0, 0, 0, b'X', b'X', b'X', b'X']),
-        "silent" => {}
-        "honest" => {
+        // The head of an answer as long as the protocol lets one be, and bytes without end.
+        "torrent" => {
             assert!(matches!(call(), Call::Module { .. }));
             put(&Event::Ready.encode());
             assert!(matches!(call(), Call::Step { .. }));
+            let mut head = Event::Bytes(Vec::new()).encode();
+            head[..8].copy_from_slice(&MAX_FROM_ENGINE.to_le_bytes());
+            put(&head);
+            let zeros = vec![0u8; 1 << 20];
+            loop {
+                put(&zeros);
+            }
+        }
+        // Whole messages without end, which no call asked for.
+        "flood" => {
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            let said = Event::Output {
+                stream: 1,
+                bytes: vec![b'x'; 1 << 20],
+            }
+            .encode();
+            loop {
+                put(&said);
+            }
+        }
+        // A blob, and its bytes asked for again and again with no answer read.
+        "asker" => {
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            assert!(matches!(call(), Call::Step { .. }));
+            let len = 64 << 20;
+            put(&Event::SpillWrite(vec![0; len]).encode());
+            let Call::SpillWritten(key) = call() else {
+                panic!("the zone answered a write with no key");
+            };
+            let ask = Event::SpillRead {
+                key,
+                off: 0,
+                len: len as u64,
+            }
+            .encode();
+            loop {
+                put(&ask);
+            }
+        }
+        // A page of a document after every call, and never the empty one that ends it.
+        "pages" => {
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            let page = Event::Bytes(vec![0; 16 << 20]).encode();
+            loop {
+                call();
+                put(&page);
+            }
+        }
+        // The longest answer the zone takes.
+        "longest" => {
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            assert!(matches!(call(), Call::PaintAhead(_)));
+            put(&Event::Bytes(vec![b'x'; BYTES_MOST as usize]).encode());
+        }
+        "silent" => {}
+        "honest" | "late" => {
+            assert!(matches!(call(), Call::Module { .. }));
+            put(&Event::Ready.encode());
+            assert!(matches!(call(), Call::Step { .. }));
+            if mode == "late" {
+                std::thread::sleep(Duration::from_secs(3));
+            }
             put(&Event::Output {
                 stream: 2,
                 bytes: b"stand-in output\n".to_vec(),
@@ -264,6 +335,92 @@ fn failure(r: Result<i32, EngineFailure>) -> String {
     }
 }
 
+/// What this process may hold at once (`Bounded`), past the longest answer the zone takes and its copies.
+const ZONE_MOST: usize = 1 << 30;
+
+/// This process's memory, of which it is given no more than ZONE_MOST: an engine that fills the zone ends this test and
+/// takes nothing from the machine's other work.
+struct Bounded(AtomicUsize);
+
+// SAFETY: every block is the system allocator's, asked for and given back as it was.
+unsafe impl GlobalAlloc for Bounded {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        if self.0.fetch_add(l.size(), Relaxed) + l.size() > ZONE_MOST {
+            return std::ptr::null_mut();
+        }
+        // SAFETY: the caller's.
+        unsafe { System.alloc(l) }
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        self.0.fetch_sub(l.size(), Relaxed);
+        // SAFETY: the caller's.
+        unsafe { System.dealloc(p, l) }
+    }
+}
+
+#[global_allocator]
+static MEMORY: Bounded = Bounded(AtomicUsize::new(0));
+
+/// Engine processes that send the zone more than it takes: each fails by itself, the zone goes on within ZONE_MOST, and
+/// one the zone stopped reading is still read again, ended and reaped.
+fn fill_the_zone(pump: &Pump) {
+    let failed = |why: String, what: &str| {
+        assert!(
+            why.contains(what) && why.contains("(the zone shut the engine process down"),
+            "{why}"
+        );
+    };
+    let t = Instant::now();
+    failed(failure(spawn(pump, "torrent").qjs_step()), "over the");
+    failed(failure(spawn(pump, "asker").qjs_step()), "asked again");
+    let pages = spawn(pump, "pages").qjs_novelty_taken();
+    failed(pages.expect_err("a document without end").0, "no end");
+    assert!(t.elapsed() < 10 * END_GRACE, "{:?}", t.elapsed());
+
+    // While the zone waits for another process, one sends messages nobody asked for and one the longest answer there is.
+    // Neither is read past what the zone has room for, and the answer arrives whole once its driver takes it.
+    let flood = spawn(pump, "flood");
+    let mut longest = spawn(pump, "longest");
+    longest.send_ahead(0).expect("a process that is there");
+    let mut late = spawn(pump, "late");
+    assert_eq!(late.qjs_step(), Ok(7));
+    let held = MEMORY.0.load(Relaxed);
+    assert!(
+        held < 32 << 20,
+        "the zone holds {held} bytes of two processes"
+    );
+    assert_eq!(late.qjs_teardown(), Ok(()));
+    let id = longest.peer_id().expect("a live process");
+    let answered = loop {
+        match pump.next_any(None) {
+            Some(Next::Peer(peer, ev)) if peer == id => match longest.ahead_event(ev) {
+                Ok(None) => {}
+                Ok(Some(a)) => break format!("{a:?}"),
+                Err(e) => break e.0,
+            },
+            Some(_) => {}
+            None => panic!("no process is left"),
+        }
+    };
+    assert!(answered.contains("no end of its lines"), "{answered}");
+
+    // The zone quits with one that is full and waits in its write.
+    let t = Instant::now();
+    drop((flood, longest));
+    let mut honest = spawn(pump, "honest");
+    assert_eq!(honest.qjs_step(), Ok(7));
+    assert_eq!(honest.qjs_teardown(), Ok(()));
+    assert!(t.elapsed() < END_GRACE, "{:?}", t.elapsed());
+    let own = Pump::new();
+    let flood = spawn(&own, "flood");
+    let mut late = spawn(&own, "late");
+    assert_eq!(late.qjs_step(), Ok(7));
+    let t = Instant::now();
+    drop((late, flood, own));
+    assert!(t.elapsed() < END_GRACE, "{:?}", t.elapsed());
+}
+
 fn main() {
     apiclient_sandbox::enter_reaper_if_requested();
     apiclient_check::install();
@@ -301,6 +458,8 @@ fn main() {
         );
         assert!(t.elapsed() < END_GRACE, "{mode} waited for a grace: {why}");
     }
+
+    fill_the_zone(&pump);
 
     // A process that never answers its module holds no other instance.
     let silent = spawn(&pump, "silent");
@@ -366,6 +525,22 @@ fn main() {
     // allowlist answers EPERM rather than killing the process.
     let (out, end) = records_and_end(&pump, "arena-trim");
     assert_eq!(end, Exit::Code(0), "the arena stand-in: {out:?}");
+    // One the zone waits for in place, and which never answers, does not keep the person from quitting. The control is the
+    // honest one above, which nothing hurries.
+    let mut mute = spawn(&pump, "silent");
+    apiclient_sandbox::platform::arm_stop_request();
+    let quit = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(500));
+        apiclient_sandbox::platform::raise_close_request();
+    });
+    let t = Instant::now();
+    let why = failure(mute.qjs_step());
+    quit.join().expect("the person's quit");
+    assert!(
+        why.contains("said nothing for 10s of the browser's end"),
+        "{why}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
     #[cfg(any(target_os = "linux", windows))]
     grant_under_the_process_limit(&pump);
     println!("engine_process_ends: every row holds");

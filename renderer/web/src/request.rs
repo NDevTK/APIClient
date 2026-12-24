@@ -1,0 +1,338 @@
+//! What a page asks of outside: Fetch §2.2.5 Requests, for scripts, images and `fetch()` alike. A request goes to who runs the
+//! page (`tasks::untold`) and waits for its answer, and what it was for goes on then.
+
+use crate::address::{self, Resolved};
+use crate::body;
+use crate::headers::{Guard, Headers};
+use crate::member::web;
+use crate::module;
+use crate::script;
+use crate::tasks;
+use renderer_dom::Tree;
+use renderer_dom::node::Node;
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_js::interpret::Interpreter;
+use renderer_js::object::{Row, tag};
+use renderer_js::text;
+
+record! {
+    pub struct Request = 49 {
+        /// A `Use`.
+        purpose: u16,
+        /// The number that its answer names, or 0 for one that was not sent.
+        pub id: u32,
+        /// The element that asked, or none.
+        pub element: Ref<Node>,
+        /// The promise of `fetch()`, or a hole.
+        pub promise: Value,
+        /// The module script that waits for it, or a hole.
+        pub module: Value,
+        pub method: Value,
+        /// The serialized URL.
+        pub address: Value,
+        pub headers: Ref<Headers>,
+        /// The object that stands for the headers, once a script asked for it.
+        pub headers_object: Value,
+        /// Null, or the bytes: see `body`.
+        pub body: Value,
+        /// `How`, packed.
+        how: u32,
+        /// 1 once its body was read.
+        pub is_used: u32,
+        pub integrity: Value,
+        pub signal: Value,
+        /// The answer: a hole before it, null for a failure, else a `Row` of an image's width and height or a `Reply`. False: nobody
+        /// waits for it any more.
+        pub answer: Value,
+    }
+}
+
+/// What becomes of the answer.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u16)]
+pub enum Use {
+    /// "Pending parsing-blocking script".
+    Blocks = 0,
+    /// "Scripts that will execute when the document has finished parsing".
+    Deferred,
+    /// "Set of scripts that will execute as soon as possible".
+    Async,
+    /// "List of scripts that will execute in order as soon as possible".
+    Ordered,
+    /// HTML §4.8.4.3 "update the image data".
+    Image,
+    /// The same of an image that delays no load event: its attribute `loading` says `lazy`.
+    LazyImage,
+    /// HTML §8.1.4.2 "fetch a single module script", and one of JSON or of plain text.
+    Module,
+    JsonModule,
+    TextModule,
+    /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
+    Navigation,
+    /// Fetch §5.6 fetch(), which nothing waits for but its promise.
+    Fetch,
+}
+
+const USES: [Use; 11] = [
+    Use::Blocks,
+    Use::Deferred,
+    Use::Async,
+    Use::Ordered,
+    Use::Image,
+    Use::LazyImage,
+    Use::Module,
+    Use::JsonModule,
+    Use::TextModule,
+    Use::Navigation,
+    Use::Fetch,
+];
+
+/// What a request says beside its address, headers and body, each as the place of its word in a list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct How {
+    pub mode: u8,
+    pub credentials: u8,
+    pub cache: u8,
+    pub redirect: u8,
+}
+
+/// §2.2.5 "mode", "credentials mode", "cache mode" and "redirect mode".
+pub const MODES: [&str; 4] = ["navigate", "same-origin", "no-cors", "cors"];
+pub const CREDENTIALS: [&str; 3] = ["omit", "same-origin", "include"];
+pub const CACHES: [&str; 6] = [
+    "default",
+    "no-store",
+    "reload",
+    "no-cache",
+    "force-cache",
+    "only-if-cached",
+];
+pub const REDIRECTS: [&str; 3] = ["follow", "error", "manual"];
+
+impl How {
+    pub const SAME_ORIGIN: u8 = 1;
+    pub const NO_CORS: u8 = 2;
+    pub const CORS: u8 = 3;
+    /// What `fetch()` begins with.
+    pub const FETCH: How = How {
+        mode: How::CORS,
+        credentials: 1,
+        cache: 0,
+        redirect: 0,
+    };
+
+    /// HTML §2.5.4 CORS settings attributes, "create a potential-CORS request": of an element whose attribute `crossorigin` says so.
+    pub fn of_element(crossorigin: Option<&str>) -> How {
+        let (mode, credentials) = match crossorigin {
+            None => (How::NO_CORS, 2),
+            Some(word) if word.eq_ignore_ascii_case("use-credentials") => (How::CORS, 2),
+            Some(_) => (How::CORS, 1),
+        };
+        How {
+            mode,
+            credentials,
+            ..How::FETCH
+        }
+    }
+
+    fn packed(self) -> u32 {
+        u32::from_le_bytes([self.mode, self.credentials, self.cache, self.redirect])
+    }
+}
+
+impl Request {
+    pub fn purpose(&self) -> Use {
+        USES[usize::from(self.purpose)]
+    }
+
+    pub fn how(&self) -> How {
+        let [mode, credentials, cache, redirect] = self.how.to_le_bytes();
+        How {
+            mode,
+            credentials,
+            cache,
+            redirect,
+        }
+    }
+
+    pub fn set_purpose(&mut self, purpose: Use) {
+        self.purpose = purpose as u16;
+    }
+
+    /// A request that is not sent yet, by GET and with nothing else.
+    pub fn new(
+        interpreter: &Interpreter<'_>,
+        mem: &mut Mem,
+        address: Value,
+        how: How,
+    ) -> Ref<Request> {
+        let headers = Headers::new(mem, Guard::Request, List::default());
+        let empty = Value::name(renderer_js::store::Name::EMPTY.0);
+        let (r, new) = mem.make::<Request>(0);
+        (new.purpose, new.address, new.how) = (Use::Fetch as u16, address, how.packed());
+        (new.headers, new.headers_object, new.body) = (headers, Value::HOLE, Value::NULL);
+        (new.promise, new.answer, new.signal) = (Value::HOLE, Value::HOLE, Value::NULL);
+        new.module = Value::HOLE;
+        new.method = Value::name(interpreter.store.name("GET").0);
+        new.integrity = empty;
+        r
+    }
+
+    pub fn set_how(mem: &mut Mem, r: Ref<Request>, how: How) {
+        mem.edit(r).how = how.packed();
+    }
+}
+
+/// What the network answered: Fetch §2.2.6 Responses, whose body is there as a whole.
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct Reply {
+    /// The last of its URL list.
+    pub url: String,
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// Whether a redirect led there.
+    pub redirected: bool,
+    pub kind: Filter,
+}
+
+/// "Type" of a response: what a page may see of it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(u16)]
+pub enum Filter {
+    #[default]
+    Basic = 0,
+    Cors,
+    Default,
+    Error,
+    /// Nothing at all, though an element may use it.
+    Opaque,
+    OpaqueRedirect,
+}
+
+/// Asks for an element's address, or none where it is none.
+pub fn ask_for(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    purpose: Use,
+    element: Ref<Node>,
+    address: Value,
+    how: How,
+) -> Option<Ref<Request>> {
+    let document = mem.get(element).owner();
+    let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
+        return None;
+    };
+    let r = Request::new(interpreter, mem, address, how);
+    let new = mem.edit(r);
+    (new.purpose, new.element) = (purpose as u16, element);
+    ask(interpreter, mem, r);
+    Some(r)
+}
+
+/// Sends the request.
+pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
+    let all = tasks::of(interpreter, mem);
+    let requests = mem.get(all).requests;
+    let id = requests.len() + 1;
+    mem.edit(r).id = id;
+    let me = value(r);
+    let requests = requests.push(mem, me);
+    let of = mem.edit(all);
+    (of.requests, of.open) = (requests, of.open + 1);
+}
+
+pub fn request(v: Value) -> Ref<Request> {
+    v.as_handle::<{ tag::STATE }, _>().expect("a request")
+}
+
+pub fn value(r: Ref<Request>) -> Value {
+    Value::handle::<{ tag::STATE }, _>(r)
+}
+
+/// The request of this number was answered: with a `Row` of an image's width and height, with a reply (`body::reply`), or with
+/// null.
+pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Value) {
+    let all = tasks::of(interpreter, mem);
+    let found = mem.get(all).requests.get(mem, id - 1);
+    let me = found.expect("an answer names a request that was made");
+    let r = request(me);
+    if mem.get(r).answer != Value::HOLE {
+        return;
+    }
+    mem.edit(all).open -= 1;
+    match mem.get(r).purpose() {
+        Use::Fetch => {
+            mem.edit(r).answer = answer;
+            let fetched = web(interpreter.store).fetched;
+            tasks::queue(interpreter, mem, fetched, [me]);
+        }
+        Use::Navigation => mem.edit(r).answer = answer,
+        Use::Module | Use::JsonModule | Use::TextModule => {
+            mem.edit(r).answer = answer;
+            module::answered(interpreter, mem, r, answer);
+        }
+        Use::Image | Use::LazyImage => {
+            mem.edit(r).answer = answer;
+            tasks::queue(interpreter, mem, web(interpreter.store).loaded, [me]);
+        }
+        _ => {
+            mem.edit(r).answer = match answer {
+                Value::NULL => Value::NULL,
+                reply => body::script_of(interpreter, mem, body::of(reply)),
+            };
+            script::answered(interpreter, mem, me);
+        }
+    }
+}
+
+/// The parts of a request as who sends it reads them.
+#[derive(Clone, PartialEq, Eq, Hash, Debug)]
+pub struct Sent {
+    pub method: String,
+    pub address: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    pub mode: &'static str,
+    pub credentials: &'static str,
+    pub cache: &'static str,
+    pub redirect: &'static str,
+    pub integrity: String,
+    /// §2.2.5 "destination".
+    pub destination: &'static str,
+}
+
+impl Sent {
+    pub fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Request>) -> Sent {
+        let (store, of) = (interpreter.store, mem.get(r));
+        let text = |v| text::whole(store, mem, v).to_string();
+        let how = of.how();
+        Sent {
+            method: text(of.method),
+            address: text(of.address),
+            headers: Headers::all(store, mem, of.headers),
+            body: (of.body != Value::NULL).then(|| body::bytes(store, mem, of.body)),
+            mode: MODES[usize::from(how.mode)],
+            credentials: CREDENTIALS[usize::from(how.credentials)],
+            cache: CACHES[usize::from(how.cache)],
+            redirect: REDIRECTS[usize::from(how.redirect)],
+            integrity: text(of.integrity),
+            destination: match of.purpose() {
+                Use::Fetch => "",
+                Use::Image | Use::LazyImage => "image",
+                Use::JsonModule => "json",
+                Use::TextModule => "text",
+                Use::Navigation => "document",
+                _ => "script",
+            },
+        }
+    }
+}
+
+/// The value of an image's size as `answer` takes it.
+pub fn size(mem: &mut Mem, width: u32, height: u32) -> Value {
+    let size = [width, height].map(|v| Value::number(f64::from(v)));
+    let size = List::default().extend(mem, size);
+    Row::value(Row::of(mem, size))
+}

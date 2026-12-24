@@ -760,13 +760,12 @@ impl<U: Unit> Parser<U> {
             self.tree.bindings[binding as usize].ready = ready;
         }
         self.finish_class(open.class);
-        let class = &mut self.tree.classes[open.class as usize];
-        let mut name = class.name;
+        let mut name = self.tree.classes[open.class as usize].name;
+        let value = self.tree.add(Node::Class(open.class), from);
         if open.part == Part::Default && name == Name::EMPTY {
-            class.name = Name::DEFAULT;
+            self.name_value(value, Name::DEFAULT);
             name = Name::STAR_DEFAULT;
         }
-        let value = self.tree.add(Node::Class(open.class), from);
         if open.part == Part::Expression {
             self.done.push(value);
             return Ok(());

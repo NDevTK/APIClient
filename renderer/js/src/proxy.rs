@@ -1,6 +1,7 @@
 //! ECMAScript §10.5 Proxy Object Internal Methods and Internal Slots. Each begins with the trap of its handler, and without
 //! one does the same to the target.
 
+use crate::bytes::Window;
 use crate::call::{Args, Invoke};
 use crate::convert::{Unary, descriptor_of, descriptor_row, from_descriptor};
 use crate::keys::ALL;
@@ -62,7 +63,14 @@ pub fn own_of(s: &mut Step<'_, '_>, of: Value, kept: Value, into: usize, then: i
     if s.mem.get(r).is(Class::Proxy) {
         return s.run(Machine::ProxyGetOwn, [of, kept], into, then);
     }
-    let own = s.interpreter.own_descriptor(s.mem, r, Key::from_kept(kept));
+    let key = Key::from_kept(kept);
+    if s.interpreter.is_early(s.mem, r, key) {
+        let name = key.value(s.mem);
+        let text = format!("{} is not defined", s.interpreter.show(s.mem, name));
+        let of = crate::realm::Intrinsic::ReferenceErrorPrototype;
+        return Next::Throw(s.interpreter.error(s.mem, of, &text));
+    }
+    let own = s.interpreter.own_descriptor(s.mem, r, key);
     let own = own.map_or(Value::UNDEFINED, |own| descriptor_row(s.mem, &own));
     s.give(into, own, then)
 }
@@ -558,6 +566,9 @@ pub fn is_extensible(s: &mut Step<'_, '_>) -> Next {
 pub fn prevent_extensions(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
     if !s.mem.get(r).is(Class::Proxy) {
+        if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
+            return Next::Return(Value::FALSE);
+        }
         s.mem.edit(r).raise(flag::FIXED);
         return Next::Return(Value::TRUE);
     }

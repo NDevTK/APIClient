@@ -11,15 +11,16 @@ use super::http_auth_handler_mock::HttpAuthHandlerMock;
 use super::http_response_headers::HttpResponseHeaders;
 use super::http_util::assemble_raw_headers;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 fn create_mock_handler(connection_based: bool) -> HttpAuthHandlerMock {
     let mut auth_handler = HttpAuthHandlerMock::default();
     auth_handler.set_connection_based(connection_based);
     let challenge = HttpAuthChallengeTokenizer::new(b"Basic");
-    let scheme_host_port = SchemeHostPort::from_url(&Gurl::new("https://www.example.com"));
+    let scheme_host_port =
+        SchemeHostPort::from_url(&Url::parse("https://www.example.com", None).expect("an address"));
     assert!(auth_handler.init_from_challenge(
         &challenge,
         Target::Server,
@@ -73,7 +74,8 @@ fn choose_best_challenge_cases() {
             "",
         ),
     ];
-    let scheme_host_port = SchemeHostPort::from_url(&Gurl::new("http://www.example.com"));
+    let scheme_host_port =
+        SchemeHostPort::from_url(&Url::parse("http://www.example.com", None).expect("an address"));
     let mut factory = HttpAuthHandlerRegistryFactory::create_default(None);
     for (headers, challenge_scheme, challenge_realm) in tests {
         let headers = headers_from_response_text(&format!("HTTP/1.1 401 Unauthorized\n{headers}"));

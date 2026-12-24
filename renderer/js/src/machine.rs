@@ -3,6 +3,7 @@
 //! a fork copies it, a park keeps it and any thread goes on with it. The interpreter's loop drives it, charges what it
 //! says it did and rests when the work given is done.
 
+use crate::assumed::Assumed;
 use crate::builtins;
 use crate::call::{Args, Invoke};
 use crate::convert;
@@ -10,6 +11,7 @@ use crate::generator;
 use crate::interpret::Interpreter;
 use crate::iterate;
 use crate::keys;
+use crate::modules;
 use crate::object::{Object, ObjectValue, Row, tag};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Put};
@@ -111,6 +113,8 @@ pub enum Next {
         text: Arc<Text>,
         entry: Entry,
     },
+    /// Rests, so that the driver can make the program of this pattern of the store.
+    Pattern(u32),
     /// What is not built, by its name: the path goes on no further.
     Gap(&'static str),
 }
@@ -160,7 +164,7 @@ machines! {
     Math = convert::math, 0;
     /// The comparison of the number of a `Compare` on the first two cells.
     Compare = convert::compare, 0;
-    /// The operator of the number of a `convert::Unary` on the first cell.
+    /// The operator of the number of a `convert::Unary` on the first cell. Where the third is true it may give an unknown.
     Unary = convert::unary, 0;
     /// Converts the arguments of the built-in in the first cell, a `Row` that `this` begins, and calls it.
     Coerce = convert::coerce, 3;
@@ -174,6 +178,20 @@ machines! {
     In = convert::is_in, 0;
     /// ECMAScript §13.10.2 InstanceofOperator ( V, target ).
     InstanceOf = convert::instance_of, 2;
+    RunModule = modules::run, 1;
+    LinkModule = modules::link, 5;
+    EvaluateModule = modules::evaluate, 5;
+    ResumeModule = modules::resume, 0;
+    RunAsyncModule = modules::run_async, 1;
+    FinishModule = modules::fulfilled, 3;
+    FailModule = modules::failed, 1;
+    Import = modules::import, 5;
+    EndImport = modules::end_import, 1;
+    SettleImport = modules::settle_import, 0;
+    /// ECMAScript §7.4.5 GetIteratorFlattenable ( obj, primitiveHandling ).
+    Flattenable = builtins::helper::flattenable, 2;
+    /// ECMAScript §7.4.15 IteratorCloseAll ( iters, completion ).
+    CloseAll = builtins::helper::close_all, 2;
     /// ECMAScript §7.3.20 OrdinaryHasInstance ( C, O ).
     HasInstance = convert::has_instance, 2;
     /// ECMAScript §7.3.12 HasProperty ( O, P ), the key as it is kept.
@@ -243,15 +261,38 @@ machines! {
     Sort = builtins::array::sort_row, 7;
     /// The host's function that the first cell names, on the value in the second. The third is what the host answered.
     Host = host, 0;
-    /// `reads::slice` of the text in the first cell, between the places in the next two.
+    /// `reads::slice` of the text in the first cell, between the places in the next two, negative ones being 0 where the
+    /// fourth is true.
     Slice = reads::slice, 0;
+    /// `reads::substr` of the text in the first cell between the places in the next two.
+    Substr = reads::substr, 0;
+    /// `reads::unit` of the text in the first cell at the place in the second.
+    UnitOf = reads::unit, 0;
     /// `reads::split` of the text in the first cell at the unit in the second.
     Split = reads::split, 0;
     /// Calls the built-in in the first cell on the text in the second once that is laid flat, with the `Row` of arguments in
     /// the third.
     CallOnFlat = call_on_flat, 0;
+    /// `reads::member` of the object in the first cell under the unknown text in the second.
+    MemberOf = reads::member, 0;
     /// `reads::decode` of the text in the first cell.
     Decode = reads::decode, 0;
+    /// Reads a JSON text: ECMAScript §25.5.1.
+    ReadJson = builtins::json::read, 2;
+    /// ECMAScript §25.5.1.1 InternalizeJSONProperty ( holder, name, reviver ).
+    Revive = builtins::json::revive, 4;
+    /// ECMAScript §23.2.4.1 TypedArraySpeciesCreate ( exemplar, argumentList ).
+    TypedSpecies = builtins::typed_array::species, 1;
+    /// Finds a pattern of the store in a text.
+    Find = builtins::regexp::find, 1;
+    /// ECMAScript §22.2.7.2 RegExpBuiltinExec ( R, S ), without the array.
+    BuiltinExec = builtins::regexp::builtin_exec, 2;
+    /// ECMAScript §22.2.7.1 RegExpExec ( R, S ), without the array where it is the engine's own.
+    RegexpExec = builtins::regexp::exec, 1;
+    /// ECMAScript §22.2.6.16 RegExp.prototype.test ( S ).
+    RegexpTest = builtins::regexp::test, 1;
+    /// ECMAScript §22.2.3.3 RegExpInitialize ( obj, pattern, flags ).
+    RegexpInitialize = builtins::regexp::initialize, 1;
     /// Runs a text: ECMAScript §19.2.1.1 PerformEval ( x, strictCaller, direct ) of an indirect one.
     Evaluate = builtins::function_::evaluate, 1;
     /// Runs one job of the path: the first cell is its kind and the others are its own.
@@ -290,6 +331,12 @@ impl Machine {
     }
 
     #[inline]
+    /// The built-in function that it is, if it is one.
+    pub fn native_of(self, store: &Store) -> Option<&builtins::Native> {
+        let number = self.0.checked_sub(NATIVE).filter(|number| *number >= 0);
+        number.map(|number| store.tables.native(number as u32))
+    }
+
     pub fn number(self) -> i32 {
         self.0
     }
@@ -297,7 +344,7 @@ impl Machine {
     #[inline]
     pub fn step(self, step: &mut Step<'_, '_>) -> Next {
         let run = if self.0 >= NATIVE {
-            builtins::stepped((self.0 - NATIVE) as u32)
+            step.store().tables.stepped((self.0 - NATIVE) as u32)
         } else {
             NAMED[self.0 as usize].0
         };
@@ -305,9 +352,9 @@ impl Machine {
     }
 
     /// Cells of the machine's frame.
-    pub fn cells(self) -> usize {
+    pub fn cells(self, store: &Store) -> usize {
         if self.0 >= NATIVE {
-            native::OWN + builtins::own_cells((self.0 - NATIVE) as u32)
+            native::OWN + store.tables.own_cells((self.0 - NATIVE) as u32)
         } else {
             A + OPERANDS + NAMED[self.0 as usize].1 as usize
         }
@@ -333,6 +380,7 @@ pub const A: usize = cell::FIRST as usize;
 pub const B: usize = A + 1;
 pub const C: usize = A + 2;
 pub const D: usize = A + 3;
+pub const E: usize = A + 4;
 pub const OWN: usize = A + OPERANDS;
 
 /// What a step returns early with.
@@ -414,6 +462,13 @@ impl Step<'_, '_> {
         let all = self.frame[native::ARGUMENTS].as_handle::<{ tag::STATE }, Row>();
         let of = all.and_then(|row| self.mem.get(row).cells.get(self.mem, i as u32));
         of.unwrap_or(Value::UNDEFINED)
+    }
+
+    /// `Native::data` of a built-in.
+    pub fn data(&self) -> u16 {
+        let number = self.frame[cell::MACHINE as usize].as_int();
+        let number = number.expect("a machine's number") - NATIVE;
+        self.store().tables.native(number as u32).data
     }
 
     /// Arguments given to a built-in.
@@ -516,6 +571,16 @@ impl Step<'_, '_> {
         then: i32,
     ) -> Next {
         let arguments = Args::of_slice(self.mem, given);
+        self.construct_with(constructor, arguments, into, then)
+    }
+
+    pub fn construct_with(
+        &mut self,
+        constructor: Value,
+        arguments: Args,
+        into: usize,
+        then: i32,
+    ) -> Next {
         self.expect(into, then);
         Next::Invoke(Invoke {
             callee: constructor,
@@ -555,9 +620,7 @@ impl Step<'_, '_> {
         into: usize,
         then: i32,
     ) -> Next {
-        if as_unknown(from).is_some() {
-            return Next::Gap("a built-in function reads a property of an unknown");
-        }
+        let from = need!(self.assume(from, Assumed::Property));
         if from == Value::UNDEFINED || from == Value::NULL {
             let error = self.interpreter.nothing_read(self.mem, from, key);
             return Next::Throw(error);
@@ -643,13 +706,39 @@ impl Step<'_, '_> {
         Err(self.type_error(&text))
     }
 
+    /// The TypeError of a value that a built-in would call and cannot, with what kind of value it is.
+    pub fn uncallable(&mut self, v: Value) -> Next {
+        let kind = operate::type_of(self.mem, v);
+        let (kind, shown) = (self.show(kind), self.show(v));
+        let text = match operate::kind(v) {
+            Kind::Text(_) => format!("string \"{shown}\" is not a function"),
+            Kind::Null | Kind::Boolean(_) | Kind::Number(_) => {
+                format!("{kind} {shown} is not a function")
+            }
+            _ => format!("{kind} is not a function"),
+        };
+        self.type_error(&text)
+    }
+
+    /// Two texts as one, either of which may be an unknown's.
+    pub fn join(&mut self, left: Value, right: Value) -> Early<Value> {
+        let joined = match [left, right].into_iter().any(|v| as_unknown(v).is_some()) {
+            true => self
+                .interpreter
+                .math(self.mem, renderer_content::code::Math::Add, left, right),
+            false => text::join(self.interpreter.store, self.mem, left, right),
+        };
+        joined.map_err(|fault| self.fault(fault))
+    }
+
     /// ECMAScript §7.1.18 ToObject ( argument ).
-    pub fn to_object(&mut self, v: Value, whose: &str) -> Early<Ref<Object>> {
+    pub fn to_object(&mut self, mut v: Value, whose: &str) -> Early<Ref<Object>> {
         if let Some(r) = v.as_object() {
             return Ok(r);
         }
-        if as_unknown(v).is_some() {
-            return Err(Next::Gap("ToObject of an unknown"));
+        v = self.assume(v, Assumed::Object)?;
+        if let Some(r) = v.as_object() {
+            return Ok(r);
         }
         match self.interpreter.wrap(self.mem, v) {
             Some(r) => Ok(r),
@@ -666,6 +755,20 @@ impl Step<'_, '_> {
         match convert::at_once(self.interpreter.store, self.mem, how, v) {
             Ok(v) => self.give(cell, v, then),
             Err(Fault::Object) => self.run(Machine::Unary, [v, Value::int(how as i32)], cell, then),
+            Err(Fault::Unknown) => {
+                let example = need!(self.assume(v, Assumed::Conversion));
+                let store = self.interpreter.store;
+                match convert::at_once(store, self.mem, how, example) {
+                    Ok(v) => self.give(cell, v, then),
+                    Err(Fault::Object) => self.run(
+                        Machine::Unary,
+                        [example, Value::int(how as i32)],
+                        cell,
+                        then,
+                    ),
+                    Err(fault) => self.fault(fault),
+                }
+            }
             Err(fault) => self.fault(fault),
         }
     }
@@ -674,16 +777,45 @@ impl Step<'_, '_> {
     /// example is a text.
     pub fn text_of(&mut self, cell: usize, then: i32) -> Next {
         let v = self.at(cell);
+        if v.as_object().is_some() {
+            // An object may give an unknown for its text.
+            let how = Value::int(convert::Unary::Text as i32);
+            return self.run(Machine::Unary, [v, how, Value::TRUE], cell, then);
+        }
         if as_unknown(v).is_none() {
             return self.convert(convert::Unary::Text, cell, then);
         }
-        if unknown::example(self.mem, v).is_some_and(text::is_text) {
-            return self.give(cell, v, then);
-        }
-        match self.interpreter.unary(self.mem, convert::Unary::Text, v) {
+        match self.text_of_unknown(v) {
             Ok(v) => self.give(cell, v, then),
             Err(fault) => self.fault(fault),
         }
+    }
+
+    /// Puts the examples of the unknowns that stand in the cells there, for what an instruction or a built-in does with an object
+    /// or a key and has no question for.
+    ///
+    /// Residual: the path is not asked, and only says that it did so. The diff that gives such a step its question asks it there,
+    /// as `object[key]` does; until then a path never forks at what another object or key would do.
+    pub fn take_examples(&mut self, cells: &[usize], what: Assumed) -> Early<()> {
+        for cell in cells {
+            let v = self.assume(self.at(*cell), what)?;
+            self.set(*cell, v);
+        }
+        Ok(())
+    }
+
+    /// The value, or an unknown's example, which the path then assumed: see `take_examples`.
+    pub fn assume(&mut self, v: Value, what: Assumed) -> Early<Value> {
+        let assumed = what.of(self.mem, self.interpreter.path, v);
+        assumed.ok_or(Next::Gap(what.words()))
+    }
+
+    /// ToString of an unknown.
+    pub fn text_of_unknown(&mut self, v: Value) -> Result<Value, Fault> {
+        if unknown::example(self.mem, v).is_some_and(text::is_text) {
+            return Ok(v);
+        }
+        self.interpreter.unary(self.mem, convert::Unary::Text, v)
     }
 
     pub fn return_boolean(&self, v: bool) -> Next {
@@ -731,9 +863,10 @@ fn lay_flat(step: &mut Step<'_, '_>) -> Next {
     }
 }
 
-/// Lays flat what is in pieces.
+/// Lays flat a text that is in pieces; none for anything else.
 pub fn flatten(step: &mut Step<'_, '_>, operand: usize) -> Option<Next> {
-    let pieces = text::in_pieces(step.interpreter.store, step.mem, step.frame[operand])?;
+    let v = Some(step.frame[operand]).filter(|v| text::is_text(*v))?;
+    let pieces = text::in_pieces(step.interpreter.store, step.mem, v)?;
     Some(Next::Call(Machine::LayFlat, operands([pieces])))
 }
 

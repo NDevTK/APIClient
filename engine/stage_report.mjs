@@ -2,7 +2,7 @@
    about (STAGE_KIND), which host ran it (STAGE_HOST), and the per-stage report each entry point ends with. The
    act (ACT) is the entry point's: a compile's red means there is no artifact, and a stage run's red blocks
    nothing. */
-import { revisionLines, revisionMoved } from "./gate_revision.mjs";
+import { revisionLines, revisionMoved } from "../tools/gate_revision.mjs";
 
 
 /* ── WHAT A NON-ZERO STAGE IS A STATEMENT ABOUT ────────────────────────────────────────────────────────────

@@ -1,0 +1,299 @@
+//! Fetch §5.4 Request class and §5.6 Fetch methods.
+//!
+//! `window` is read and does nothing, as in Chrome 159, where HTML has a TypeError for what is not null.
+//!
+//! Residual: `referrer`, `referrerPolicy`, `keepalive`, `priority` and `duplex` are read and go no further. Who sends a request
+//! computes its Referer from the document's policy; until the messages carry these, a page that names them asks as if it had not.
+//! Residual: a signal that is aborted once the request is on its way changes nothing. It comes with `Cancel`.
+
+use crate::abort;
+use crate::address::{self, Resolved};
+use crate::body::{self, extracted};
+use crate::given::Given;
+use crate::headers::{self, Guard, Headers, is_token};
+use crate::member::{Built, NEW, does, steps, type_error};
+use crate::platform;
+use crate::request::{self, CACHES, CREDENTIALS, How, MODES, REDIRECTS, Request};
+use crate::window;
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, Machine, Next, Step};
+use renderer_js::object::{Object, ObjectValue, Row};
+use renderer_js::store::Store;
+use renderer_js::text;
+use url::Url;
+
+/// The members of a RequestInit by their places in what one is converted to.
+#[derive(Clone, Copy)]
+enum Init {
+    Body = 0,
+    Cache = 1,
+    Credentials = 2,
+    Headers = 4,
+    Integrity = 5,
+    Method = 7,
+    Mode = 8,
+    Redirect = 11,
+    Signal = 14,
+}
+
+/// The request that an object stands for, if it is a Request.
+pub fn is_request(
+    interpreter: &Interpreter<'_>,
+    mem: &Mem,
+    r: Ref<Object>,
+) -> Option<Ref<Request>> {
+    let is_one = platform::implements(interpreter.store, mem, r, Home::Request);
+    is_one.then(|| request::request(platform::state(mem, r)))
+}
+
+fn word(store: &Store, mem: &Mem, v: Value, words: &[&str]) -> u8 {
+    let said = text::whole(store, mem, v).to_string();
+    let place = words.iter().position(|word| *word == said);
+    place.expect("a word of the enumeration") as u8
+}
+
+/// §5.4 "new Request ( input , init )", steps 5 to 41, of what the two were converted to.
+fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Request>, Stop> {
+    let store: &Store = call.interpreter.store;
+    let fields = call.mem.get(Row::at(init)).cells;
+    let of = |mem: &Mem, field: Init| {
+        let v = fields.get(mem, field as u32).unwrap_or(Value::HOLE);
+        (v != Value::HOLE).then_some(v)
+    };
+    let from = input.as_object();
+    let from = from.map(|r| is_request(call.interpreter, call.mem, r).expect("a RequestInfo"));
+    let (address, mut how) = match from {
+        Some(from) => (call.mem.get(from).address, call.mem.get(from).how()),
+        None => {
+            let said = text::whole(store, call.mem, input);
+            let document = window::document(call.interpreter, call.mem);
+            let found = address::resolve(call.interpreter, call.mem, document, input);
+            let Resolved::Is(address) = found else {
+                return Err(type_error(
+                    call,
+                    &format!("Failed to parse URL from {said}"),
+                ));
+            };
+            let url = Url::parse(&text::whole(store, call.mem, address).to_string(), None);
+            let url = url.expect("an address that was resolved");
+            if !url.username().is_empty() || !url.password().is_empty() {
+                let why = "Request cannot be constructed from a URL that includes credentials: ";
+                return Err(type_error(call, &format!("{why}{said}")));
+            }
+            (address, How::FETCH)
+        }
+    };
+    if let Some(mode) = of(call.mem, Init::Mode) {
+        how.mode = word(store, call.mem, mode, &MODES);
+        if how.mode == 0 {
+            let why = "Cannot construct a Request with a RequestInit whose mode member is set as 'navigate'.";
+            return Err(type_error(call, why));
+        }
+    }
+    if let Some(credentials) = of(call.mem, Init::Credentials) {
+        how.credentials = word(store, call.mem, credentials, &CREDENTIALS);
+    }
+    if let Some(cache) = of(call.mem, Init::Cache) {
+        how.cache = word(store, call.mem, cache, &CACHES);
+    }
+    if CACHES[usize::from(how.cache)] == "only-if-cached" && how.mode != How::SAME_ORIGIN {
+        let why = "'only-if-cached' can be set only with 'same-origin' mode";
+        return Err(type_error(call, why));
+    }
+    if let Some(redirect) = of(call.mem, Init::Redirect) {
+        how.redirect = word(store, call.mem, redirect, &REDIRECTS);
+    }
+    let r = Request::new(call.interpreter, call.mem, address, how);
+    if let Some(from) = from {
+        let of = call.mem.get(from);
+        let (method, integrity, signal) = (of.method, of.integrity, of.signal);
+        let new = call.mem.edit(r);
+        (new.method, new.integrity, new.signal) = (method, integrity, signal);
+    }
+    if let Some(integrity) = of(call.mem, Init::Integrity) {
+        call.mem.edit(r).integrity = integrity;
+    }
+    if let Some(signal) = of(call.mem, Init::Signal) {
+        call.mem.edit(r).signal = signal;
+    }
+    if let Some(method) = of(call.mem, Init::Method) {
+        let said = text::whole(store, call.mem, method).to_string();
+        if !is_token(&said) {
+            return Err(type_error(
+                call,
+                &format!("'{said}' is not a valid HTTP method."),
+            ));
+        }
+        // §2.2.1 Methods: "normalize", and "forbidden method".
+        let large = said.to_ascii_uppercase();
+        if matches!(&large[..], "CONNECT" | "TRACE" | "TRACK") {
+            return Err(type_error(
+                call,
+                &format!("'{said}' HTTP method is unsupported."),
+            ));
+        }
+        let is_known = matches!(
+            &large[..],
+            "DELETE" | "GET" | "HEAD" | "OPTIONS" | "POST" | "PUT"
+        );
+        let method = Value::name(store.name(if is_known { &large } else { &said }).0);
+        call.mem.edit(r).method = method;
+    }
+    let method = text::whole(store, call.mem, call.mem.get(r).method).to_string();
+    let guard = match how.mode {
+        How::NO_CORS if !matches!(&method[..], "GET" | "HEAD" | "POST") => {
+            return Err(type_error(
+                call,
+                &format!("'{method}' is unsupported in no-cors mode."),
+            ));
+        }
+        How::NO_CORS => Guard::RequestNoCors,
+        _ => Guard::Request,
+    };
+    let headers = Headers::new(call.mem, guard, List::default());
+    call.mem.edit(r).headers = headers;
+    match (of(call.mem, Init::Headers), from) {
+        (Some(given), _) => {
+            if let Err(why) = Headers::fill(store, call.mem, headers, given) {
+                return Err(type_error(call, &why));
+            }
+        }
+        (None, Some(from)) => {
+            let from = call.mem.get(from).headers;
+            Headers::take(store, call.mem, headers, from);
+        }
+        (None, None) => {}
+    }
+    let given = of(call.mem, Init::Body).filter(|v| *v != Value::NULL);
+    let old = from.map_or(Value::NULL, |from| call.mem.get(from).body);
+    if (given.is_some() || old != Value::NULL) && matches!(&method[..], "GET" | "HEAD") {
+        return Err(type_error(
+            call,
+            "Request with GET/HEAD method cannot have body.",
+        ));
+    }
+    if let Some(given) = given {
+        let (bytes, kind) = extracted(store, call.mem, given)?;
+        call.mem.edit(r).body = bytes;
+        if let Some(kind) = kind {
+            body::typed(store, call.mem, headers, kind);
+        }
+    } else if let Some(from) = from.filter(|_| old != Value::NULL) {
+        if call.mem.get(from).is_used != 0 {
+            let why =
+                "Cannot construct a Request with a Request object that has already been used.";
+            return Err(type_error(call, why));
+        }
+        call.mem.edit(from).is_used = 1;
+        call.mem.edit(r).body = old;
+    }
+    Ok(r)
+}
+
+fn this(call: &Call<'_, '_>) -> Ref<Request> {
+    let this = call.this.as_object();
+    let this = this.expect("`this` is checked before an algorithm runs");
+    request::request(platform::state(call.mem, this))
+}
+
+fn named(call: &Call<'_, '_>, word: &str) -> Result<Value, Stop> {
+    Ok(Value::name(call.interpreter.store.name(word).0))
+}
+
+pub const REQUEST: &[Built] = &[
+    does(NEW, |call| {
+        let r = wanted(call, call.given(0), call.given(1))?;
+        let r = platform::make(call.interpreter, call.mem, Home::Request, request::value(r));
+        platform::made(call, r)
+    }),
+    does("method", |call| Ok(call.mem.get(this(call)).method)),
+    does("url", |call| Ok(call.mem.get(this(call)).address)),
+    does("headers", |call| {
+        let r = this(call);
+        let of = call.mem.get(r);
+        if of.headers_object != Value::HOLE {
+            return Ok(of.headers_object);
+        }
+        let made = headers::object(call.interpreter, call.mem, of.headers);
+        call.mem.edit(r).headers_object = made;
+        Ok(made)
+    }),
+    does("destination", |call| named(call, "")),
+    does("mode", |call| {
+        let how = call.mem.get(this(call)).how();
+        named(call, MODES[usize::from(how.mode)])
+    }),
+    does("credentials", |call| {
+        let how = call.mem.get(this(call)).how();
+        named(call, CREDENTIALS[usize::from(how.credentials)])
+    }),
+    does("cache", |call| {
+        let how = call.mem.get(this(call)).how();
+        named(call, CACHES[usize::from(how.cache)])
+    }),
+    does("redirect", |call| {
+        let how = call.mem.get(this(call)).how();
+        named(call, REDIRECTS[usize::from(how.redirect)])
+    }),
+    does("integrity", |call| Ok(call.mem.get(this(call)).integrity)),
+    does("clone", |call| {
+        let r = this(call);
+        let of = call.mem.get(r);
+        if of.is_used != 0 && of.body != Value::NULL {
+            return Err(type_error(call, "Request body is already used"));
+        }
+        let (address, how, method) = (of.address, of.how(), of.method);
+        let (integrity, signal, body) = (of.integrity, of.signal, of.body);
+        let headers = Headers::copy(call.mem, of.headers);
+        let r = Request::new(call.interpreter, call.mem, address, how);
+        let new = call.mem.edit(r);
+        (new.method, new.headers, new.body) = (method, headers, body);
+        (new.integrity, new.signal) = (integrity, signal);
+        let r = platform::make(call.interpreter, call.mem, Home::Request, request::value(r));
+        Ok(Value::object(r))
+    }),
+];
+
+pub const WINDOW: &[Built] = &[steps("fetch", 0, |s| {
+    let given = [s.given(0), s.given(1)];
+    let (this, callee) = (s.at(B), s.object(A));
+    let mut call = Call {
+        interpreter: s.interpreter,
+        mem: s.mem,
+        this,
+        arguments: &given,
+        new_target: Value::UNDEFINED,
+        callee,
+        with: Value::HOLE,
+    };
+    let r = match wanted(&mut call, given[0], given[1]) {
+        Ok(r) => r,
+        Err(stop) => return crate::member::next(stop),
+    };
+    if let Some(reason) = abort::reason_of(s.mem, s.mem.get(r).signal) {
+        return Next::Throw(reason);
+    }
+    let promise = s.interpreter.new_promise(s.mem);
+    s.mem.edit(r).promise = promise;
+    request::ask(s.interpreter, s.mem, r);
+    Next::Return(promise)
+})];
+
+/// The task of a request of `fetch()` that was answered.
+pub fn fetched(s: &mut Step<'_, '_>) -> Next {
+    let r = request::request(s.at(A));
+    let (promise, answer) = (s.mem.get(r).promise, s.mem.get(r).answer);
+    let (what, throws) = if answer == Value::NULL {
+        let error = s.interpreter.type_error(s.mem, "Failed to fetch");
+        (error, Value::TRUE)
+    } else {
+        let response = body::of(answer);
+        body::filtered(s.mem, response);
+        let response = body::object(s.interpreter, s.mem, response);
+        (Value::object(response), Value::FALSE)
+    };
+    s.run_last(Machine::Settle, [promise, what, throws, Value::TRUE])
+}

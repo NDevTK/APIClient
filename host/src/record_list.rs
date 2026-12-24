@@ -218,7 +218,7 @@ impl RecordList {
     fn heading_of(&self, key: &RowKey, r: &Record) -> Heading {
         let mut h = all_of(r.section);
         if let (Section::Requests, RowKey::Group(g) | RowKey::Observed(g)) = (r.section, key) {
-            let to = Url::parse(&g.origin).ok();
+            let to = Url::parse(&g.origin, None);
             h.site = match to.as_ref().and_then(site_host) {
                 None => Site::Unknown,
                 Some(s) if self.page.as_deref() == Some(s) => Site::Own,
@@ -230,7 +230,7 @@ impl RecordList {
 
     /// The person sees the page at `url` now; whether that is of another site than the one before.
     pub fn on_page(&mut self, url: &str) -> bool {
-        let url = Url::parse(url).ok();
+        let url = Url::parse(url, None);
         let site = url.as_ref().and_then(site_host).map(str::to_owned);
         if site == self.page {
             return false;
@@ -983,9 +983,9 @@ mod tests {
     }
 
     fn endpoint_of(a: &ApiRow) -> GroupKey {
-        let to = Url::parse(a.resolved.as_ref().unwrap_or(&a.partition)).unwrap();
+        let to = Url::parse(a.resolved.as_ref().unwrap_or(&a.partition), None).unwrap();
         GroupKey {
-            origin: to.origin().ascii_serialization(),
+            origin: to.origin().to_string(),
             method: "GET".to_owned(),
             template: vec![Part::Literal(a.identity.digest.to_string())],
             operation: None,

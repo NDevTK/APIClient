@@ -40,7 +40,7 @@ use apiclient_zone::egress_policy::{
     Facts, Pinned, Reach, Role, Signal, Vector, Zone, method_is_safe, signal_name, signal_usable,
     signal_value_name,
 };
-use apiclient_zone::egress_url::widenable;
+use apiclient_zone::egress_url::{NoAddress, origin_serialization, widenable};
 use apiclient_zone::observed;
 use apiclient_zone::subresource_integrity::Integrity;
 
@@ -296,9 +296,13 @@ pub fn site_of_url(u: &Url) -> String {
 
 /// That site's host, whatever the scheme; None for a URL that has none.
 pub fn site_host(u: &Url) -> Option<&str> {
+    let host = u.host_str()?;
     match u.host()? {
-        url::Host::Domain(d) => Some(public_suffix::registrable_domain(d).unwrap_or(d)),
-        _ => u.host_str(),
+        url::Host::Domain(_) | url::Host::Opaque(_) => {
+            Some(public_suffix::registrable_domain(host).unwrap_or(host))
+        }
+        url::Host::V4(_) | url::Host::V6(_) => Some(host),
+        url::Host::Empty => None,
     }
 }
 
@@ -307,8 +311,8 @@ pub fn site_host(u: &Url) -> Option<&str> {
 pub fn site_of_origin(o: &Origin) -> String {
     match o {
         Origin::Tuple { scheme, host, .. } => site_of_url(
-            &Url::parse(&format!("{scheme}://{host}/"))
-                .unwrap_or_else(|e| panic!("the tuple origin {o:?} is not a URL's: {e}")),
+            &Url::parse(&format!("{scheme}://{host}/"), None)
+                .unwrap_or_else(|| panic!("the tuple origin {o:?} is not a URL's")),
         ),
         Origin::Opaque(_) => "null".to_owned(),
     }
@@ -316,20 +320,8 @@ pub fn site_of_origin(o: &Origin) -> String {
 
 pub fn origin_of_url(u: &Url) -> Origin {
     match u.origin() {
-        url::Origin::Tuple(scheme, host, port) => Origin::Tuple {
-            scheme,
-            host: host.to_string(),
-            port: (Some(port) != default_port(u.scheme())).then_some(port),
-        },
-        url::Origin::Opaque(_) => Origin::Opaque(0),
-    }
-}
-
-fn default_port(scheme: &str) -> Option<u16> {
-    match scheme {
-        "http" | "ws" => Some(80),
-        "https" | "wss" => Some(443),
-        _ => None,
+        url::Origin::Tuple { scheme, host, port } => Origin::Tuple { scheme, host, port },
+        url::Origin::File | url::Origin::Opaque => Origin::Opaque(0),
     }
 }
 
@@ -343,7 +335,7 @@ fn now() -> i64 {
 
 fn jar_uri(u: &Url) -> Uri<'_> {
     let host = match u.host() {
-        Some(url::Host::Domain(d)) => Host::Domain(d),
+        Some(url::Host::Domain(_)) => Host::Domain(u.host_str().unwrap_or("")),
         _ => Host::Ip(u.host_str().unwrap_or("")),
     };
     Uri {
@@ -479,8 +471,8 @@ fn cache_key(
     }
     let mut u = wire.clone();
     // HttpUtil::SpecForRequest: no credentials in the key's URL.
-    let _ = u.set_username("");
-    let _ = u.set_password(None);
+    u.set_username("");
+    u.set_password("");
     let subframe = matches!(r.destination.as_str(), "iframe" | "frame");
     // The client's site is its origin's: an initial about:blank document has the creator's origin and no host.
     let client_site = r.client.as_ref().map(|c| site_of_origin(&c.origin));
@@ -1084,7 +1076,7 @@ impl ZoneFetch {
     /// cookie_jar_receive_http_pairs). Its absence shows as a cookie a `fetch()` reply set missing from the
     /// page's `document.cookie`.
     pub fn document_view_pairs(&mut self, url: &str, same_site: bool) -> String {
-        let u = Url::parse(url).expect("the zone's record holds a parsed URL");
+        let u = Url::parse(url, None).expect("the zone's record holds a parsed URL");
         let view = self.jar.document_view(jar_uri(&u), same_site, now());
         let pairs: Vec<serde_json::Value> = view
             .iter()
@@ -1105,7 +1097,7 @@ impl ZoneFetch {
     ) -> FetchId {
         let id = FetchId(self.next);
         self.next += 1;
-        let Ok(first) = Url::parse(&r.url) else {
+        let Some(first) = Url::parse(&r.url, None) else {
             let why = format!("the request URL {:?} does not parse", r.url);
             self.finished.push((
                 id,
@@ -1146,7 +1138,7 @@ impl ZoneFetch {
             r.asker == Asker::PersonSend,
             "a request nobody is shown was previewed"
         );
-        let first = Url::parse(&r.url).map_err(|e| format!("{} is no address: {e}", r.url))?;
+        let first = Url::parse(&r.url, None).ok_or_else(|| format!("{} is no address", r.url))?;
         if !matches!(first.scheme(), "http" | "https") {
             return Err(format!("nothing is sent to a {}: address", first.scheme()));
         }
@@ -1374,10 +1366,9 @@ impl ZoneFetch {
             }
             None => {
                 let i = self.refused.len();
-                let origin = Url::parse(&act.request.url)
-                    .expect("the egress decision parsed the URL it refused")
-                    .origin()
-                    .ascii_serialization();
+                let origin = Url::parse(&act.request.url, None)
+                    .expect("the egress decision parsed the URL it refused");
+                let origin = origin_serialization(&origin);
                 self.refused.push(RefusedRequest {
                     method: act.request.method.clone(),
                     url: act.request.url.clone(),
@@ -2006,7 +1997,7 @@ impl ZoneFetch {
             credentialed: include_credentials,
             headers,
         };
-        let refused_url = |e: url::ParseError| Stop::NetworkError {
+        let refused_url = |e: NoAddress| Stop::NetworkError {
             how: "answered-locally",
             why: format!("the zone's URL parser refuses {current}: {e}"),
         };
@@ -2287,7 +2278,7 @@ impl ZoneFetch {
                 .collect();
             if let [only] = locations.as_slice() {
                 // Fetch §2.2.6 Responses' location URL, then §4.5 HTTP-redirect fetch.
-                let Ok(mut next) = current.join(&isomorphic(&only.value)) else {
+                let Some(mut next) = Url::parse(&isomorphic(&only.value), Some(current)) else {
                     return Next::Done(Outcome::NetworkError {
                         how,
                         grants,
@@ -2334,7 +2325,7 @@ impl ZoneFetch {
                         why: format!("a redirect to {next} that HTTP-redirect fetch refuses"),
                     });
                 }
-                let credentials_in_url = !next.username().is_empty() || next.password().is_some();
+                let credentials_in_url = !next.username().is_empty() || !next.password().is_empty();
                 if credentials_in_url
                     && ((f.r.mode == Mode::Cors && origin_of_url(&next) != origin_of_url(current))
                         || f.tainting == Tainting::Cors)
@@ -2620,7 +2611,10 @@ pub(crate) mod tests {
                 pinned: false,
             },
             navigation: true,
-            url_list: vec![Url::parse(&r.url).unwrap(), Url::parse(target).unwrap()],
+            url_list: vec![
+                Url::parse(&r.url, None).unwrap(),
+                Url::parse(target, None).unwrap(),
+            ],
             method: r.method.clone(),
             body: None,
             body_class: Body::None,
@@ -2656,7 +2650,7 @@ pub(crate) mod tests {
     #[test]
     fn a_redirect_of_a_send_is_shown_before_it_is_followed() {
         let mut z = zone_fetch();
-        let at = Url::parse("https://b.test/x").expect("a URL");
+        let at = Url::parse("https://b.test/x", None).expect("a URL");
         let from = Source::Http {
             same_site: true,
             top_level_navigation: true,
@@ -2677,7 +2671,7 @@ pub(crate) mod tests {
         r.client = Some(DocumentRecord {
             name: "d1".to_owned(),
             url: seen.to_owned(),
-            origin: origin_of_url(&Url::parse(seen).expect("a URL")),
+            origin: origin_of_url(&Url::parse(seen, None).expect("a URL")),
             record: p.f.doc,
         });
         p.f = Fetch::new(
@@ -2703,7 +2697,7 @@ pub(crate) mod tests {
         f.r.destination = String::new();
         f.r.credentials = "include".to_owned();
         f.r.mode = Mode::Cors;
-        let seen = Url::parse("https://a.test/").expect("a URL");
+        let seen = Url::parse("https://a.test/", None).expect("a URL");
         f.r.client = Some(DocumentRecord {
             name: "d1".to_owned(),
             url: seen.to_string(),
@@ -2836,7 +2830,7 @@ pub(crate) mod tests {
     #[test]
     fn a_send_is_shown_as_it_leaves() {
         let mut z = zone_fetch();
-        let at = Url::parse("https://api.app.test/x").expect("a URL");
+        let at = Url::parse("https://api.app.test/x", None).expect("a URL");
         let store = |z: &mut ZoneFetch, c: &[u8]| {
             let from = Source::Http {
                 same_site: true,
@@ -2857,7 +2851,7 @@ pub(crate) mod tests {
         r.method = "DELETE".to_owned();
         r.asker = Asker::PersonSend;
         let mut sent_by = |url: &str, credentials: &str, site: &str| {
-            let u = Url::parse(url).expect("a URL");
+            let u = Url::parse(url, None).expect("a URL");
             let mut r = r.clone();
             r.credentials = credentials.to_owned();
             r.referrer = url.to_owned();
@@ -2964,7 +2958,7 @@ pub(crate) mod tests {
     #[test]
     fn a_load_is_kept_with_what_an_attack_sends_otherwise() {
         let mut z = zone_fetch();
-        let at = Url::parse("https://a.test/b?q#here").expect("a URL");
+        let at = Url::parse("https://a.test/b?q#here", None).expect("a URL");
         let store = |z: &mut ZoneFetch, c: &[u8]| {
             let from = Source::Http {
                 same_site: true,
@@ -2992,7 +2986,7 @@ pub(crate) mod tests {
             },
         });
         let asked = |z: &mut ZoneFetch, r: &FetchRequest| {
-            let mut f = Fetch::new(r.clone(), None, Url::parse(&r.url).unwrap());
+            let mut f = Fetch::new(r.clone(), None, Url::parse(&r.url, None).unwrap());
             let Ok((h, _)) = z.hop_facts(&mut f) else {
                 panic!("a navigation was not judged");
             };

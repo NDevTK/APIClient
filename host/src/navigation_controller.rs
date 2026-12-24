@@ -75,8 +75,9 @@ impl Entry {
     /// The entry's document was populated again, from `url`, its response's. Another origin's is handed nothing the
     /// first one's stated.
     fn moved(&mut self, url: &str) {
-        let origin = |u: &str| url::Url::parse(u).map(|u| u.origin());
-        if origin(url) != origin(&self.url) {
+        let origin = |u: &str| url::Url::parse(u, None).map(|u| u.origin());
+        let same = origin(url).zip(origin(&self.url));
+        if !same.is_some_and(|(a, b)| a.is_same(&b)) {
             self.kept = None;
         }
         url.clone_into(&mut self.url);
@@ -130,7 +131,7 @@ impl NavigationController {
     /// loading its document anew.
     pub fn is_fragment(&self, url: &str) -> bool {
         let bare = |u: &str| {
-            let mut u = url::Url::parse(u).ok()?;
+            let mut u = url::Url::parse(u, None)?;
             u.set_fragment(None);
             Some(u)
         };
@@ -367,13 +368,16 @@ impl NavigationController {
 /// HTML §7.2.5 The History interface's "can have its URL rewritten", for a document at `document_url` and a
 /// `target` URL; both are serialized URLs, and one that does not parse cannot be rewritten to.
 fn can_have_url_rewritten(document_url: &str, target: &str) -> bool {
-    let (Ok(d), Ok(t)) = (url::Url::parse(document_url), url::Url::parse(target)) else {
+    let (Some(d), Some(t)) = (
+        url::Url::parse(document_url, None),
+        url::Url::parse(target, None),
+    ) else {
         return false;
     };
     if t.scheme() != d.scheme()
         || t.username() != d.username()
         || t.password() != d.password()
-        || t.host() != d.host()
+        || t.host_str() != d.host_str()
         || t.port() != d.port()
     {
         return false;

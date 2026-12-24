@@ -1,6 +1,8 @@
 //! ECMAScript §7.4 Operations on Iterator Objects. Where nobody can tell the difference, the engine iterates an array or a
 //! text itself: the object stands in the iterator's place, and the count of what was taken in that of its `next`.
 
+use crate::assumed::Assumed;
+use crate::builtins::array::truth;
 use crate::call::{Args, Invoke};
 use crate::interpret::Interpreter;
 use crate::machine::{A, B, C, Machine, Next, OWN, Step};
@@ -11,8 +13,8 @@ use crate::operate;
 use crate::property::{Got, Key, array_elements, elements};
 use crate::realm::Intrinsic;
 use crate::store::Name;
+use crate::store::ShapeId;
 use crate::text;
-use crate::unknown::as_unknown;
 use renderer_heap::{List, Mem, Ref, Value};
 
 /// What the engine's own iteration came to.
@@ -138,9 +140,8 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
     let is_async = s.at(B) == Value::TRUE;
     match s.stage() {
         0 => {
-            if as_unknown(from).is_some() {
-                return Next::Gap("the iteration of an unknown");
-            }
+            need!(s.take_examples(&[A], Assumed::Iterated));
+            let from = s.at(A);
             if from == Value::UNDEFINED || from == Value::NULL {
                 let v = s.show(from);
                 return s.type_error(&format!("{v} is not iterable"));
@@ -172,7 +173,7 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
             let above = s
                 .interpreter
                 .intrinsic(s.mem, Intrinsic::AsyncFromSyncPrototype);
-            let shape = s.interpreter.store.root(Class::AsyncFromSync.own());
+            let shape = ShapeId::root(Class::AsyncFromSync.own());
             let (iterator, next) = (s.at(OWN), s.at(OWN + 1));
             let (r, object) = Object::make(s.mem, Class::AsyncFromSync, shape, above, 3);
             object.set_own_cell(0, iterator);
@@ -186,6 +187,7 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
 pub fn step(s: &mut Step<'_, '_>) -> Next {
     let result = s.at(OWN);
     match s.stage() {
+        0 if !operate::is_callable(s.mem, s.at(B)) => s.uncallable(s.frame[B]),
         0 => s.call(s.at(B), s.at(A), &[], OWN, 1),
         1 => {
             if result.as_object().is_none() {
@@ -195,10 +197,7 @@ pub fn step(s: &mut Step<'_, '_>) -> Next {
             s.get_name(result, Name::DONE, C, 2)
         }
         2 => {
-            if as_unknown(s.at(C)).is_some() {
-                return Next::Gap("an iterator whose `done` is unknown");
-            }
-            if operate::truthy(s.interpreter.store, s.mem, s.frame[C]) {
+            if need!(truth(s, s.at(C))) {
                 return Next::Return(Value::HOLE);
             }
             s.get_name(result, Name::VALUE, OWN, 3)
@@ -235,9 +234,8 @@ pub fn append_all(s: &mut Step<'_, '_>) -> Next {
     let (array, from) = (s.object(A), s.at(B));
     match s.stage() {
         0 => {
-            if as_unknown(from).is_some() {
-                return Next::Gap("the iteration of an unknown");
-            }
+            need!(s.take_examples(&[B], Assumed::Iterated));
+            let from = s.at(B);
             if s.interpreter.iterates_itself(s.mem, from) {
                 s.set_number(OWN, 0.0);
                 return s.to(5);

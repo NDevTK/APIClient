@@ -72,7 +72,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## Known residuals
 
 Each is a named residual at the site that would close it, stating what is not covered, what the next diff
-builds and how its absence shows. `node engine/residuals.mjs host` lists them; among them are credential
+builds and how its absence shows. `node tools/residuals.mjs host` lists them; among them are credential
 lineage (every request reads `lineage=unknown`), Local Network Access's address-space gate, the destructive-path
 deny list under the tool's own autonomy, and the Windows sandbox's unbuilt parts.
 

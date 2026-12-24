@@ -6,9 +6,11 @@
 mod arena;
 mod census;
 mod collect;
+mod derived;
 mod list;
 mod mem;
 mod packed;
+mod park;
 mod record;
 #[cfg(doctest)]
 mod refused;
@@ -18,11 +20,12 @@ mod value;
 mod world;
 
 pub use census::Census;
+pub use derived::Derived;
 pub use list::{Item, List};
 pub use mem::{Mem, Moment};
 pub use record::{Field, Head, Kind, Record, Ref, Tail};
 pub use stack::{FRAME, Frame, Stack};
 pub use value::Value;
-pub use world::{APART, Heap, Root, World};
+pub use world::{APART, Heap, Held, Root, World};
 
 pub use collect::Tracer;

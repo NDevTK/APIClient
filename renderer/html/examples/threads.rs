@@ -8,8 +8,8 @@
 
 use renderer_base::Work;
 use renderer_compile::compiler;
-use renderer_dom::Node;
-use renderer_heap::{Heap, Root, Value, World};
+use renderer_dom::node;
+use renderer_heap::{Heap, Ref, Root, Value, World};
 use renderer_html::{Decoder, Html, Parser, Rest as Parsed, Start};
 use renderer_js::interpret::{Interpreter, Rest};
 use renderer_js::store::Store;
@@ -35,7 +35,7 @@ fn times() -> [f64; 2] {
 struct Runner<'s> {
     store: &'s Store,
     interpreter: Interpreter<'s>,
-    html: Html<'s>,
+    html: Html,
     is_page: bool,
 }
 
@@ -54,7 +54,7 @@ impl<'s> Runner<'s> {
         while !work.is_done() {
             if self.is_page {
                 let parser = world.anchor();
-                match self.html.parse(&mut world.mem, parser, work) {
+                match self.html.parse(self.store, &mut world.mem, parser, work) {
                     Parsed::Done => return true,
                     Parsed::Script(_) => Parser::script_ran(&mut world.mem, parser),
                     Parsed::Full => world.collect(),
@@ -86,7 +86,7 @@ fn first(store: &Store, heap: &Arc<Heap>, file: &str, is_page: bool) -> World {
     let bytes = std::fs::read(file).unwrap_or_else(|error| panic!("{file}: {error}"));
     let mut world = World::new(heap);
     if is_page {
-        let document = Node::document(&mut world.mem);
+        let document = node::document(&mut world.mem, renderer_dom::Home::HTMLDocument, Ref::NONE);
         let start = Start {
             document,
             scripting: true,
@@ -168,7 +168,7 @@ fn main() {
     for file in std::env::args().skip(1) {
         let is_page = !file.ends_with(".js");
         let store = Store::new();
-        let heap = renderer_html::heap();
+        let heap = renderer_html::heap(1 << 32);
         let mut world = first(&store, &heap, &file, is_page);
         let copies = if is_page { WORLDS * 40 } else { WORLDS };
         let mut least = [f64::MAX; 3];

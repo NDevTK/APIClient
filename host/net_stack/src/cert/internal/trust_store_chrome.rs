@@ -2,7 +2,7 @@
 //! as a trust store, with the data the store attaches to an anchor, which the verifier's delegate checks a path
 //! against.
 //!
-//! The compiled table is cert/chrome_root_store_inc.rs, which engine/chrome_root_store.mjs generates.
+//! The compiled table is cert/chrome_root_store_inc.rs, which tools/chrome_root_store.mjs generates.
 //!
 //! Named residual. Not covered: the SignerSet and the MTC metadata (ChromeRootStoreSignerSet,
 //! ChromeRootStoreMtcMetadata, the cosigner policy), which kVerifyMTCs gates and Chrome 155 leaves off by default;

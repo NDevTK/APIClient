@@ -1,0 +1,24 @@
+# The web's interfaces: Web IDL's conversions, and what each interface's members do to the DOM.
+[package]
+name = "renderer-web"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+cookies.workspace = true
+renderer-base.workspace = true
+renderer-content.workspace = true
+renderer-css.workspace = true
+renderer-dom.workspace = true
+renderer-heap.workspace = true
+renderer-html.workspace = true
+renderer-idl.workspace = true
+renderer-js.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+renderer-compile.workspace = true

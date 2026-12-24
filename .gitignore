@@ -3,6 +3,9 @@ node_modules
 # Build output.
 /host/target/
 /renderer/target/
+/renderer_process/target/
+/messages/target/
+/cookies/target/
 /engine/host/out
 /engine/.work
 

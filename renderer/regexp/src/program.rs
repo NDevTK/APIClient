@@ -3,7 +3,7 @@
 use crate::flags::Flags;
 use crate::set::Set;
 use renderer_base::Text;
-use renderer_unicode::Case;
+use unicode::Case;
 
 /// An instruction. Going on means the next one, unless it says where. `back` reads the text backwards, inside a look behind.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -112,6 +112,8 @@ pub struct Program {
     pub flags: Flags,
     /// The capturing groups, the whole match not among them.
     pub groups: u32,
+    /// Those that may take no part in a match, by number.
+    pub optional: Box<[u32]>,
     /// The named groups in the pattern's order, each with its number from 1 on. Groups of one name stand in different
     /// alternatives.
     pub names: Box<[(Text, u32)]>,

@@ -592,13 +592,21 @@ pub enum Op {
         promise: Reg,
         throws: bool,
     },
-    /// ECMAScript §13.3.10.1 Runtime Semantics: Evaluation of `import(a)`, with the options behind it.
+    /// ECMAScript §13.3.10.1 Runtime Semantics: Evaluation of `import(a)`, with the options in the cell behind it, or undefined.
     Import {
         to: Reg,
         a: Reg,
     },
     ImportMeta {
         to: Reg,
+    },
+    /// The end of what a module does before its first statement: its environment is made and its functions are in it.
+    Linked,
+    /// `GetCell` of a name that a module imports.
+    GetImport {
+        to: Reg,
+        up: u16,
+        index: u16,
     },
 }
 

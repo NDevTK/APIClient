@@ -1,0 +1,72 @@
+@namespace "u";	a	a
+@namespace "u";	*	*
+@namespace "u";	.x	.x
+@namespace "u";	a|b	-
+@namespace "u";	*|b	*|b
+@namespace "u";	|b	|b
+@namespace "u";	*|*	*|*
+@namespace "u";	|*	|*
+@namespace "u";	a|*	-
+@namespace "u";	*.x	.x
+@namespace "u";	a|*.x	-
+@namespace "u";	*|*.x	*|*.x
+@namespace "u";	[a|b]	-
+@namespace "u";	[*|b]	[*|b]
+@namespace "u";	[|b]	[b]
+@namespace "u";	[b]	[b]
+@namespace "u";	:is(.x)	:is(.x)
+@namespace "u";	:not(*)	:not(*)
+@namespace "u";	:not(*|*)	:not(*|*)
+@namespace "u";	A|b	-
+@namespace "u";	::before	::before
+@namespace "u";	a|*::before	-
+@namespace "u";	*|*::before	*|*::before
+@namespace "u";	:is(*|a)	:is(*|a)
+@namespace a "u";	a	a
+@namespace a "u";	*	*
+@namespace a "u";	.x	.x
+@namespace a "u";	a|b	a|b
+@namespace a "u";	*|b	b
+@namespace a "u";	|b	|b
+@namespace a "u";	*|*	*
+@namespace a "u";	|*	|*
+@namespace a "u";	a|*	a|*
+@namespace a "u";	*.x	.x
+@namespace a "u";	a|*.x	a|*.x
+@namespace a "u";	*|*.x	.x
+@namespace a "u";	[a|b]	[a|b]
+@namespace a "u";	[*|b]	[*|b]
+@namespace a "u";	[|b]	[b]
+@namespace a "u";	[b]	[b]
+@namespace a "u";	:is(.x)	:is(.x)
+@namespace a "u";	:not(*)	:not(*)
+@namespace a "u";	:not(*|*)	:not(*)
+@namespace a "u";	A|b	-
+@namespace a "u";	::before	::before
+@namespace a "u";	a|*::before	a|*::before
+@namespace a "u";	*|*::before	::before
+@namespace a "u";	:is(*|a)	:is(a)
+@namespace "u";@namespace a "v";@namespace a "w";	a	a
+@namespace "u";@namespace a "v";@namespace a "w";	*	*
+@namespace "u";@namespace a "v";@namespace a "w";	.x	.x
+@namespace "u";@namespace a "v";@namespace a "w";	a|b	a|b
+@namespace "u";@namespace a "v";@namespace a "w";	*|b	*|b
+@namespace "u";@namespace a "v";@namespace a "w";	|b	|b
+@namespace "u";@namespace a "v";@namespace a "w";	*|*	*|*
+@namespace "u";@namespace a "v";@namespace a "w";	|*	|*
+@namespace "u";@namespace a "v";@namespace a "w";	a|*	a|*
+@namespace "u";@namespace a "v";@namespace a "w";	*.x	.x
+@namespace "u";@namespace a "v";@namespace a "w";	a|*.x	a|*.x
+@namespace "u";@namespace a "v";@namespace a "w";	*|*.x	*|*.x
+@namespace "u";@namespace a "v";@namespace a "w";	[a|b]	[a|b]
+@namespace "u";@namespace a "v";@namespace a "w";	[*|b]	[*|b]
+@namespace "u";@namespace a "v";@namespace a "w";	[|b]	[b]
+@namespace "u";@namespace a "v";@namespace a "w";	[b]	[b]
+@namespace "u";@namespace a "v";@namespace a "w";	:is(.x)	:is(.x)
+@namespace "u";@namespace a "v";@namespace a "w";	:not(*)	:not(*)
+@namespace "u";@namespace a "v";@namespace a "w";	:not(*|*)	:not(*|*)
+@namespace "u";@namespace a "v";@namespace a "w";	A|b	-
+@namespace "u";@namespace a "v";@namespace a "w";	::before	::before
+@namespace "u";@namespace a "v";@namespace a "w";	a|*::before	a|*::before
+@namespace "u";@namespace a "v";@namespace a "w";	*|*::before	*|*::before
+@namespace "u";@namespace a "v";@namespace a "w";	:is(*|a)	:is(*|a)

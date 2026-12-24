@@ -1,0 +1,1042 @@
+//! Web IDL §3.7 Interfaces: the members of the interfaces as functions of script. The Web IDL files say what each takes; the
+//! modules of this crate give its algorithm (`Built`), and a member without one does not exist for a page.
+
+use crate::convert::{self, Now};
+use crate::select::Queries;
+use crate::style::Blocks;
+use crate::{
+    BUILT, collection, event, handler, iterable, module, named, platform, reflect, script,
+    search_params, storage, tasks, url_record,
+};
+use renderer_dom::node::{constructor_home, prototype_home};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_html::Html;
+use renderer_idl::{
+    Argument, Arguments, Given, Home, INTERFACES, Member, Reflect, Set, TYPES, Type, What, flag,
+};
+use renderer_js::builtins::{self, Call, Constant, Exotic, Made, Native, Role, Run, Stop, Tables};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, C, D, Machine, Next, OPERANDS, OWN, Step, operands};
+use renderer_js::object::{Class, Object, ObjectValue, Row, function};
+use renderer_js::property::Key;
+use renderer_js::realm::Intrinsic;
+use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
+
+/// The algorithm of a member, given `this` and its arguments converted.
+#[derive(Clone, Copy)]
+pub enum Act {
+    Now(fn(&mut Call<'_, '_>) -> Result<Value, Stop>),
+    /// A machine with so many cells of its own, whose operands are the function, `this`, a `Row` of the arguments and new.target.
+    Steps(u8, fn(&mut Step<'_, '_>) -> Next),
+}
+
+/// The algorithms of a member: of an operation or a constructor the first, of an attribute what reads and what writes it.
+#[derive(Clone, Copy)]
+pub struct Built {
+    pub name: &'static str,
+    pub does: Act,
+    pub sets: Option<Act>,
+}
+
+type Simple = fn(&mut Call<'_, '_>) -> Result<Value, Stop>;
+
+/// An attribute that is only read, or an operation.
+pub const fn does(name: &'static str, run: Simple) -> Built {
+    Built {
+        name,
+        does: Act::Now(run),
+        sets: None,
+    }
+}
+
+pub const fn attribute(name: &'static str, get: Simple, set: Simple) -> Built {
+    Built {
+        name,
+        does: Act::Now(get),
+        sets: Some(Act::Now(set)),
+    }
+}
+
+pub const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Next) -> Built {
+    Built {
+        name,
+        does: Act::Steps(own, run),
+        sets: None,
+    }
+}
+
+/// The interface's constructor among its `Built`.
+pub const NEW: &str = "constructor";
+
+/// The interface's legacy factory function among its `Built`.
+pub const FACTORY: &str = "factory";
+/// The algorithm of a stringifier that is no attribute.
+const STRINGIFIER: &str = "toString";
+
+/// What a function of script does for a member.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Side {
+    Get,
+    Set,
+    Call,
+    New,
+}
+
+#[derive(Clone, Copy)]
+enum Does {
+    Built(Act),
+    /// The machine of this number does.
+    Machine(u32),
+    Reflects(&'static Reflect),
+    /// The member at this place of the dictionary that the event was made of.
+    Field(u32),
+    /// An event handler IDL attribute.
+    Handler,
+    /// [PutForwards], [Replaceable] and [LegacyLenientSetter].
+    Sets(Set),
+    /// An interface that a script cannot construct.
+    Refuses,
+}
+
+/// One function: whose it is, what it takes, and what it does.
+struct Bound {
+    home: Home,
+    name: &'static str,
+    side: Side,
+    flags: u16,
+    does: Does,
+    /// The arguments of each overload.
+    takes: Vec<Arguments>,
+    /// Whether it gives a promise, which what it would throw then rejects.
+    promises: bool,
+}
+
+/// What this crate keeps beside js's tables.
+pub struct Web {
+    bound: Vec<Bound>,
+    /// The machines of `convert` and of `tree`.
+    pub convert: Machine,
+    pub insert: Machine,
+    /// `markup::parse`.
+    pub parse: Machine,
+    /// Those of `target`, `handler` and `abort`.
+    pub dispatch: Machine,
+    pub report: Machine,
+    pub checkpoint: Machine,
+    pub compile: Machine,
+    pub abort: Machine,
+    pub time_out: Machine,
+    /// Those of `tasks` and `script`.
+    pub timer: Machine,
+    pub frame: Machine,
+    pub fire: Machine,
+    pub becomes: Machine,
+    pub content_loaded: Machine,
+    pub execute: Machine,
+    pub loaded: Machine,
+    /// Those of `url_record` and `search_params`.
+    pub parse_address: Machine,
+    pub encode: Machine,
+    pub divide: Machine,
+    pub write_form: Machine,
+    /// The prototypes of the iterators of the interfaces whose declaration has pairs.
+    pub iterators: Vec<(Home, builtins::Home)>,
+    pub idle: Machine,
+    /// Those of `fetch` and `body`.
+    pub fetched: Machine,
+    pub consumed: Machine,
+    promised: Machine,
+    /// Those of `clone` and `channel`.
+    pub clone: Machine,
+    pub deliver: Machine,
+    /// `observer::notify` and `timeline::notify`.
+    pub notify: Machine,
+    pub observe: Machine,
+    /// Those of `module`, and the native that reports a rejection.
+    pub arrived: Machine,
+    pub run_module: Machine,
+    pub import_map: Machine,
+    pub javascript: Machine,
+    pub activate: Machine,
+    pub restore: Machine,
+    pub rejects: u32,
+    /// `history::traverse`.
+    pub traverse: Machine,
+    /// `forward`.
+    forward: Machine,
+    /// Those of `storage`, and the numbers of the functions that begin them.
+    pub read_named: Machine,
+    pub write_named: Machine,
+    pub reads_named: u32,
+    pub writes_named: u32,
+    arguments: Machine,
+    /// Web IDL §2.13.5.13 [LegacyUnforgeable]: beside an interface the object of a realm that has such members of it, and their
+    /// names. Each new object of the interface gets them as its own.
+    pub unforgeable: Vec<(Home, builtins::Home, Vec<&'static str>)>,
+}
+
+/// What an interpreter keeps for this crate.
+pub struct Thread {
+    /// Whether the text of an exception that nobody caught or canceled is printed.
+    pub prints_errors: bool,
+    /// The text of each such exception, on whatever path, until who runs the page takes them.
+    pub threw: Vec<String>,
+    /// What a page came to that is not built and that it can go on without, until who runs it is told.
+    pub missed: Vec<&'static str>,
+    pub html: Html,
+    /// The key under which an object keeps its listeners.
+    pub listeners: Name,
+    /// The key under which an image keeps its request.
+    pub request: Name,
+    pub handlers: handler::Names,
+    pub queries: Queries,
+    pub styles: Blocks,
+}
+
+pub fn thread<'a>(interpreter: &'a mut Interpreter<'_>) -> &'a mut Thread {
+    let thread = interpreter.thread.downcast_mut();
+    thread.expect("an interpreter of a store with this crate's tables")
+}
+
+pub fn web(store: &Store) -> &Web {
+    let web = store.tables.more.downcast_ref();
+    web.expect("a store that this crate's tables were given to")
+}
+
+/// The number a conversion keeps for its messages: of the function, and of the argument.
+pub fn context(number: u16, argument: u32) -> i32 {
+    i32::from(number) << 8 | argument.min(255) as i32
+}
+
+impl Web {
+    pub fn number_of(&self, store: &Store, mem: &Mem, callee: Ref<Object>) -> u16 {
+        let number = mem.get(callee).own_cell(function::CODE).as_int();
+        store
+            .tables
+            .native(number.expect("a built-in's number") as u32)
+            .data
+    }
+
+    /// The interface whose member the function of this number is.
+    pub fn home(&self, number: u16) -> Home {
+        self.bound[usize::from(number)].home
+    }
+
+    /// `context` of a function's member, for a message that is about no argument.
+    pub fn context_of(&self, store: &Store, mem: &Mem, callee: Ref<Object>) -> i32 {
+        context(self.number_of(store, mem, callee), 0)
+    }
+
+    /// The arguments of each overload of the function.
+    fn overloads(&self, number: u16) -> &[Arguments] {
+        &self.bound[usize::from(number)].takes
+    }
+
+    /// The message of a refusal by the member that a context is of.
+    pub fn refusal(&self, context: i32, why: &str) -> String {
+        let bound = &self.bound[(context >> 8) as usize];
+        let (name, of) = (bound.name, bound.home.interface().name);
+        let which = match bound.side {
+            Side::Set => format!("Failed to set the '{name}' property on '{of}'"),
+            Side::Get => format!("Failed to read the '{name}' property from '{of}'"),
+            Side::Call => format!("Failed to execute '{name}' on '{of}'"),
+            Side::New => format!("Failed to construct '{name}'"),
+        };
+        format!("{which}: {why}")
+    }
+
+    /// The message of a TypeError about an argument, or about the member where that is what it says.
+    pub fn message(&self, context: i32, why: &str) -> String {
+        if why.starts_with(|c: char| c.is_ascii_lowercase()) {
+            let why = match self.bound[(context >> 8) as usize].side {
+                Side::Set => match why.strip_prefix("is not of type ") {
+                    Some(name) => format!("Failed to convert value to {name}"),
+                    None => format!("The provided value {why}"),
+                },
+                _ => format!("parameter {} {why}", (context & 0xFF) + 1),
+            };
+            return self.refusal(context, &why);
+        }
+        self.refusal(context, why)
+    }
+}
+
+/// Web IDL §3.6 Overload resolution algorithm: what the function takes that is given these values.
+pub fn takes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    number: u16,
+    given: &[Value],
+) -> Arguments {
+    let all = web(interpreter.store).overloads(number);
+    let ([] | [_]) = all else {
+        let longest = all.iter().map(|takes| takes.len()).max();
+        let count = given.len().min(longest.expect("two overloads"));
+        let fits = |takes: &&Arguments| {
+            let is_open = takes.last().is_some_and(|last| last.1 == Given::Rest);
+            needs(takes) as usize <= count && (count <= takes.len() || is_open)
+        };
+        let left: Vec<Arguments> = all.iter().filter(fits).copied().collect();
+        let [first, others @ ..] = &left[..] else {
+            // Too few were given for any: the one that wants the least says so.
+            let least = all.iter().min_by_key(|takes| needs(takes));
+            return least.expect("two overloads");
+        };
+        // "Distinguishing argument index": the first place where they take different types.
+        let kind = |takes: &Arguments, i| taken(takes, i, count as u32).map(|taken| taken.0);
+        let differs = |i: &u32| others.iter().any(|of| kind(of, *i) != kind(first, *i));
+        let Some(place) = (0..count as u32).find(differs) else {
+            return first;
+        };
+        let kinds: Vec<_> = left.iter().filter_map(|of| kind(of, place)).collect();
+        let picked = convert::pick_of(interpreter, mem, &kinds, given[place as usize]);
+        return left[picked.unwrap_or(0)];
+    };
+    all.first().copied().unwrap_or(&[])
+}
+
+/// How many arguments have to be given: Web IDL §3.7.7 Operations, the length of the function.
+fn needs(takes: Arguments) -> u32 {
+    takes
+        .iter()
+        .take_while(|argument| argument.1 == Given::Required)
+        .count() as u32
+}
+
+/// The type of argument `at` of `given`, and how it is asked for; none behind the last.
+pub fn taken(takes: Arguments, at: u32, given: u32) -> Option<Argument> {
+    match takes.get(at as usize) {
+        Some((_, Given::Rest)) if at >= given => None,
+        Some(argument) => Some(*argument),
+        None => {
+            let last = takes
+                .last()
+                .filter(|last| last.1 == Given::Rest && at < given);
+            last.copied()
+        }
+    }
+}
+
+/// Every function of a member begins here. Web IDL §3.7.7 Operations: what one throws that gives a promise is a promise rejected
+/// with it.
+fn enter(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let web = web(call.interpreter.store);
+    let promises = web.bound[usize::from(call.data())].promises;
+    match run(call) {
+        Err(Stop::Throw(error)) if promises => {
+            let promise = call.interpreter.new_promise(call.mem);
+            call.interpreter.reject(call.mem, promise, error);
+            Ok(promise)
+        }
+        Err(Stop::Run(machine, mut given)) if promises => {
+            given[OPERANDS - 1] = Value::int(machine.number());
+            Err(Stop::Run(web.promised, given))
+        }
+        came => came,
+    }
+}
+
+/// Runs the machine whose number is the last operand on the others, for a member that gives a promise.
+fn promised(s: &mut Step<'_, '_>) -> Next {
+    const GAVE: i32 = 1;
+    const THREW: i32 = 2;
+    match s.stage() {
+        0 => {
+            s.catch_at(THREW);
+            let number = s.at(A + OPERANDS - 1).as_int().expect("a machine's number");
+            let given = [0, 1, 2, 3].map(|i| s.at(A + i));
+            s.run(Machine::of(number), given, OWN, GAVE)
+        }
+        GAVE => Next::Return(s.at(OWN)),
+        _ => {
+            let (error, promise) = (s.caught(), s.interpreter.new_promise(s.mem));
+            s.interpreter.reject(s.mem, promise, error);
+            Next::Return(promise)
+        }
+    }
+}
+
+/// The TypeError of the member that runs, whose words are `why`.
+pub fn type_error(call: &mut Call<'_, '_>, why: &str) -> Stop {
+    let store = call.interpreter.store;
+    let of = web(store).context_of(store, call.mem, call.callee);
+    call.type_error(&web(store).refusal(of, why))
+}
+
+/// The same as what the machine of a member does next.
+pub fn next_type_error(s: &mut Step<'_, '_>, why: &str) -> Next {
+    let store = s.interpreter.store;
+    let of = web(store).context_of(store, s.mem, s.object(A));
+    s.type_error(&web(store).refusal(of, why))
+}
+
+/// It checks `this`, converts what the member was given, and does what it does.
+fn run(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let store = call.interpreter.store;
+    let web = web(store);
+    let number = call.data();
+    let bound = &web.bound[usize::from(number)];
+    if bound.side == Side::New {
+        let of = bound.name;
+        if matches!(bound.does, Does::Refuses) {
+            return Err(
+                call.type_error(&format!("Failed to construct '{of}': Illegal constructor"))
+            );
+        }
+        if !call.constructs() {
+            let why = "Please use the 'new' operator, this DOM object constructor cannot be called as a function.";
+            return Err(call.type_error(&format!("Failed to construct '{of}': {why}")));
+        }
+    } else if bound.flags & flag::STATIC == 0 {
+        // Web IDL §3.7.6 Attributes and §3.7.7 Operations: no `this` is the global object.
+        if call.this == Value::UNDEFINED || call.this == Value::NULL {
+            call.this = Value::object(call.interpreter.intrinsic(call.mem, Intrinsic::Global));
+        }
+        let is_one = |r: Ref<Object>| platform::implements(store, call.mem, r, bound.home);
+        if !call.this.as_object().is_some_and(is_one) {
+            if bound.flags & flag::LENIENT_THIS != 0 {
+                return Ok(Value::UNDEFINED);
+            }
+            return Err(if bound.promises {
+                type_error(call, "Illegal invocation")
+            } else {
+                call.type_error("Illegal invocation")
+            });
+        }
+    }
+    if matches!(bound.does, Does::Sets(_)) {
+        // The value goes on as it is.
+        let given = [call.argument(0)];
+        return does_with(call, bound, &given);
+    }
+    let count = call.arguments.len() as u32;
+    let takes = takes(call.interpreter, call.mem, number, call.arguments);
+    if count < needs(takes) {
+        let why = format!(
+            "{} argument{} required, but only {count} present.",
+            needs(takes),
+            if needs(takes) == 1 { "" } else { "s" },
+        );
+        return Err(call.type_error(&web.message(context(number, 0), &why)));
+    }
+    let mut converted = Vec::new();
+    while let Some((to, how)) = taken(takes, converted.len() as u32, count) {
+        let v = call.argument(converted.len());
+        if v == Value::UNDEFINED && how != Given::Required && how != Given::Rest {
+            converted.push(convert::default(store, call.mem, to, how));
+            continue;
+        }
+        match convert::now(call.interpreter, call.mem, to, v) {
+            Now::Is(v) => converted.push(v),
+            Now::Wrong(why) => {
+                // Web IDL §3.7.6 Attributes: a text that is no value of an enumeration changes nothing.
+                if bound.side == Side::Set && convert::is_enumeration(to) {
+                    return Ok(Value::UNDEFINED);
+                }
+                let text = web.message(context(number, converted.len() as u32), &why);
+                return Err(call.type_error(&text));
+            }
+            Now::Gap(gap) => return Err(Stop::Gap(gap)),
+            // Nothing of the page has run, so the machine begins anew.
+            Now::Runs => {
+                let given = List::default().extend(call.mem, call.arguments.iter().copied());
+                let given = Row::value(Row::of(call.mem, given));
+                let callee = Value::object(call.callee);
+                let given = operands([callee, call.this, given, call.new_target]);
+                return Err(Stop::Run(web.arguments, given));
+            }
+        }
+    }
+    does_with(call, bound, &converted)
+}
+
+fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<Value, Stop> {
+    let mut call = Call {
+        interpreter: call.interpreter,
+        mem: call.mem,
+        this: call.this,
+        arguments: given,
+        new_target: call.new_target,
+        callee: call.callee,
+        with: call.with,
+    };
+    let gives = match bound.does {
+        Does::Built(Act::Now(run)) => run(&mut call),
+        Does::Built(Act::Steps(..)) => unreachable!("a machine has a number"),
+        Does::Machine(number) => {
+            let row = List::default().extend(call.mem, given.iter().copied());
+            let row = Row::value(Row::of(call.mem, row));
+            let callee = Value::object(call.callee);
+            let given = operands([callee, call.this, row, call.new_target]);
+            Err(Stop::Run(Machine::native(number), given))
+        }
+        Does::Reflects(how) if bound.side == Side::Get => reflect::get(&mut call, how),
+        Does::Reflects(how) => reflect::set(&mut call, how),
+        Does::Field(place) => Ok(event::get(&mut call, place)),
+        Does::Handler if bound.side == Side::Get => handler::read(&mut call, bound.name),
+        Does::Handler => handler::write(&mut call, bound.name),
+        Does::Sets(Set::Nothing) => Ok(Value::UNDEFINED),
+        Does::Sets(Set::Replaces) => {
+            let this = call.this.as_object().expect("checked before");
+            let (name, value) = (call.store().name(bound.name), call.argument(0));
+            let interpreter = &mut *call.interpreter;
+            interpreter.define_own(call.mem, this, Key::Name(name), value, PLAIN);
+            Ok(Value::UNDEFINED)
+        }
+        Does::Sets(Set::Forwards(name)) => {
+            let store = call.interpreter.store;
+            let given = operands([
+                call.this,
+                Value::name(store.name(bound.name).0),
+                Value::name(store.name(name).0),
+                call.argument(0),
+            ]);
+            Err(Stop::Run(web(store).forward, given))
+        }
+        Does::Sets(_) => unreachable!("an attribute that is written has an algorithm"),
+        Does::Refuses => unreachable!("refused before its arguments were looked at"),
+    };
+    let store = call.interpreter.store;
+    gives.map(|v| convert::given_back(store, call.mem, v))
+}
+
+/// Web IDL §3.7.7.1.1 Default toJSON operation: a new object with the attributes of the interface and of those it inherits from, by
+/// their getters, which run no code of the page. An interface that has the operation has no attribute of a type without a JSON form.
+pub fn to_json(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let web = web(call.interpreter.store);
+    let mut chain = vec![web.home(call.data())];
+    while let Some(above) = chain[chain.len() - 1].interface().parent {
+        chain.push(above);
+    }
+    let above = call
+        .interpreter
+        .intrinsic(call.mem, Intrinsic::ObjectPrototype);
+    let made = call
+        .interpreter
+        .object_of(call.mem, Class::Ordinary, above, &[]);
+    for home in chain.into_iter().rev() {
+        let getters = web.bound.iter();
+        for bound in getters.filter(|of| of.home == home && of.side == Side::Get) {
+            let value = does_with(call, bound, &[])?;
+            let key = Key::of(
+                call.interpreter.store,
+                call.interpreter.store.name(bound.name),
+            );
+            call.interpreter
+                .define_own(call.mem, made, key, value, PLAIN);
+        }
+    }
+    Ok(Value::object(made))
+}
+
+/// Web IDL §3.7.6 Attributes, the setter of one with [PutForwards]: the attribute of the object in `A` whose name is in `B` is an
+/// object, whose own of the name in `C` gets the value in `D`.
+fn forward(s: &mut Step<'_, '_>) -> Next {
+    let name = |s: &Step<'_, '_>, cell| Name(s.at(cell).as_name().expect("an attribute's name"));
+    match s.stage() {
+        0 => {
+            let (from, name) = (s.at(A), name(s, B));
+            s.get_name(from, name, OWN, 1)
+        }
+        1 => {
+            let Some(into) = s.at(OWN).as_object() else {
+                return s.type_error("The attribute's value is not an object.");
+            };
+            let (key, value) = (Key::Name(name(s, C)), s.at(D));
+            s.put(into, key, value, 2)
+        }
+        _ => Next::Return(Value::UNDEFINED),
+    }
+}
+
+/// `enter` behind the conversions, as the last step of the machine that made them.
+pub fn perform(
+    s: &mut Step<'_, '_>,
+    number: u16,
+    callee: Ref<Object>,
+    this: Value,
+    given: &[Value],
+    new_target: Value,
+) -> Next {
+    let bound = &web(s.interpreter.store).bound[usize::from(number)];
+    let mut call = Call {
+        interpreter: s.interpreter,
+        mem: s.mem,
+        this,
+        arguments: &[],
+        new_target,
+        callee,
+        with: Value::HOLE,
+    };
+    match does_with(&mut call, bound, given) {
+        Ok(v) => Next::Return(v),
+        Err(stop) => next(stop),
+    }
+}
+
+/// Why a function of one step gave no value, as what a machine does next.
+pub fn next(stop: Stop) -> Next {
+    match stop {
+        Stop::Throw(v) => Next::Throw(v),
+        Stop::Gap(gap) => Next::Gap(gap),
+        Stop::Run(machine, given) => Next::Become(machine, given),
+        Stop::Invoke(call) => Next::Tail(call),
+    }
+}
+
+/// js's tables with the interfaces behind them.
+pub fn tables() -> Tables {
+    let mut tables = Tables::new();
+    let machine = |tables: &mut Tables, name, own, run| {
+        let number = tables.natives.len() as u32;
+        let machine = Native::of(0, name, 0, Run::Steps(own, run)).role(Role::Loose);
+        tables.natives.push(machine);
+        Machine::native(number)
+    };
+    let mut bound = Vec::new();
+    let convert = machine(&mut tables, "convert", 6, convert::convert);
+    let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
+    let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
+    let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
+    let dispatch = machine(&mut tables, "dispatch", 7, crate::target::dispatch);
+    let report = machine(&mut tables, "report", 2, crate::target::report);
+    let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
+    let compile = machine(&mut tables, "compile", 1, handler::compile);
+    let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
+    let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
+    let timer = machine(&mut tables, "timer", 1, tasks::timer);
+    let frame = machine(&mut tables, "frame", 4, tasks::frame);
+    let fire = machine(&mut tables, "fire", 0, tasks::fire);
+    let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
+    let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
+    let execute = machine(&mut tables, "execute", 2, script::execute);
+    let loaded = machine(&mut tables, "loaded", 1, script::loaded);
+    let idle = machine(&mut tables, "idle", 1, tasks::idle);
+    let fetched = machine(&mut tables, "fetched", 0, crate::fetch::fetched);
+    let consumed = machine(&mut tables, "consumed", 1, crate::body::consumed);
+    let promised = machine(&mut tables, "promised", 1, promised);
+    let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
+    let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
+    let arrived = machine(&mut tables, "arrived", 1, module::arrived);
+    let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
+    let javascript = machine(&mut tables, "javascript", 2, crate::javascript::evaluate);
+    let activate = machine(&mut tables, "activate", 0, crate::activation::activate);
+    let restore = machine(&mut tables, "restore", 1, crate::history::restore);
+    let run_module = machine(&mut tables, "run_module", 1, module::run);
+    let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
+    let traverse = machine(&mut tables, "traverse", 2, crate::history::traverse);
+    let forward = machine(&mut tables, "forward", 1, forward);
+    let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
+    let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
+    let mut function = |run| {
+        let number = tables.natives.len() as u32;
+        let native = Native::of(0, "", 0, Run::Now(run)).role(Role::Loose);
+        tables.natives.push(native);
+        number
+    };
+    let rejects = function(module::rejects);
+    let reads_named = function(named::read_named);
+    let writes_named = function(named::write_named);
+    let parse_address = machine(&mut tables, "parse_address", 5, url_record::parse);
+    let encode = machine(&mut tables, "encode", 0, url_record::encode);
+    let divide = machine(&mut tables, "divide", 4, search_params::divide);
+    let write_form = machine(&mut tables, "write_form", 3, search_params::write);
+    for interface in &INTERFACES {
+        let above = interface.parent.map(prototype_home);
+        let above = match interface.name {
+            "DOMException" => Intrinsic::ErrorPrototype as builtins::Home,
+            _ => above.unwrap_or(Intrinsic::ObjectPrototype as builtins::Home),
+        };
+        tables.homes.push(Made {
+            class: Class::Ordinary,
+            above: Some(above),
+        });
+        let above = interface.parent.map(constructor_home);
+        tables.homes.push(Made {
+            class: Class::Native,
+            above: Some(above.unwrap_or(Intrinsic::FunctionPrototype as builtins::Home)),
+        });
+    }
+    for home in Home::all() {
+        constructor(&mut tables, &mut bound, home);
+    }
+    let mut unforgeable = Vec::new();
+    for home in Home::all() {
+        let own = members(&mut tables, &mut bound, home);
+        unforgeable.extend(own.map(|(object, names)| (home, object, names)));
+    }
+    crate::ambient::console(&mut tables);
+    crate::css::namespace(&mut tables);
+    let pairs = |home: &Home| {
+        let iterable = home.interface().special.iterable;
+        built(*home).is_some() && iterable.is_some_and(|of| of.len() == 2)
+    };
+    let pairs: Vec<Home> = Home::all().filter(pairs).collect();
+    let iterators = pairs
+        .into_iter()
+        .map(|home| (home, iterable::members(&mut tables, home)));
+    let iterators = iterators.collect();
+    tables.global = (Class::Platform, prototype_home(Home::Window));
+    let resolve = Native::of(
+        0,
+        "resolve",
+        1,
+        Run::Steps(0, crate::import_map::meta_resolve),
+    );
+    tables.resolve = Some(tables.natives.len() as u32);
+    tables.natives.push(resolve.role(Role::Later));
+    tables.exotic = Exotic {
+        own: |interpreter, mem, r, key| {
+            named::own(interpreter, mem, r, key)
+                .or_else(|| collection::own(interpreter, mem, r, key))
+        },
+        indices: collection::indices,
+        names: named::names,
+        reads: named::reads,
+        writes: named::writes,
+        deletes: named::deletes,
+    };
+    // A machine of a member has a number of its own beside that of the function that begins it.
+    for of in &mut bound {
+        if let Does::Built(Act::Steps(own, run)) = of.does {
+            let number = tables.natives.len() as u32;
+            let machine = Native::of(0, of.name, 0, Run::Steps(own, run)).role(Role::Loose);
+            tables.natives.push(machine);
+            of.does = Does::Machine(number);
+        }
+    }
+    tables.more = Box::new(Web {
+        bound,
+        convert,
+        insert,
+        parse,
+        dispatch,
+        report,
+        checkpoint,
+        compile,
+        abort,
+        time_out,
+        timer,
+        frame,
+        fire,
+        becomes,
+        content_loaded,
+        execute,
+        loaded,
+        parse_address,
+        encode,
+        divide,
+        write_form,
+        iterators,
+        idle,
+        fetched,
+        consumed,
+        promised,
+        clone,
+        deliver,
+        notify,
+        observe,
+        arrived,
+        run_module,
+        import_map,
+        javascript,
+        activate,
+        restore,
+        rejects,
+        traverse,
+        forward,
+        read_named,
+        write_named,
+        reads_named,
+        writes_named,
+        arguments,
+        unforgeable,
+    });
+    tables.thread = |store| {
+        Box::new(Thread {
+            prints_errors: false,
+            threw: Vec::new(),
+            missed: Vec::new(),
+            html: Html::new(store),
+            listeners: platform::own_name(store, "listeners"),
+            request: platform::own_name(store, "request"),
+            handlers: handler::Names::new(store),
+            queries: Queries::default(),
+            styles: Blocks::default(),
+        })
+    };
+    tables
+}
+
+/// The algorithms of an interface that a page finds: one of `BUILT`, an event's or an HTML element's.
+pub fn built(home: Home) -> Option<Vec<Built>> {
+    if let Some(of) = BUILT.iter().find(|of| of.0 == home) {
+        return Some(of.1.concat());
+    }
+    if event::is_whole(home) {
+        let mut above = home.interface().parent;
+        while let Some(of) = above {
+            if !event::is_whole(of) && !BUILT.iter().any(|built| built.0 == of) {
+                return None;
+            }
+            above = of.interface().parent;
+        }
+        return Some(event::NEW_ONE.to_vec());
+    }
+    // An element of the interface is made whatever stands of it, so its constructor is there to ask what an element is.
+    home.is(Home::HTMLElement).then(Vec::new)
+}
+
+fn native(bound: &mut Vec<Bound>, home: builtins::Home, of: Bound) -> Native {
+    let length = of.takes.iter().map(|takes| needs(takes)).min().unwrap_or(0) as u8;
+    let mut native = Native::of(home, of.name, length, Run::Now(enter));
+    native.data = u16::try_from(bound.len()).expect("fewer than 2^16 functions");
+    bound.push(of);
+    native
+}
+
+/// Web IDL §3.7.1 Interface object, a property of the global object if the interface is built.
+fn constructor(tables: &mut Tables, bound: &mut Vec<Bound>, home: Home) {
+    let interface = home.interface();
+    let of = built(home);
+    let does = of.iter().flatten().find(|built| built.name == NEW);
+    assert!(
+        does.is_none() || !interface.constructors.is_empty(),
+        "{} has no constructor to build",
+        interface.name
+    );
+    let native = native(
+        bound,
+        Intrinsic::Global as builtins::Home,
+        Bound {
+            home,
+            name: interface.name,
+            side: Side::New,
+            flags: 0,
+            does: does.map_or(Does::Refuses, |built| Does::Built(built.does)),
+            takes: interface.constructors.to_vec(),
+            promises: false,
+        },
+    );
+    let prototype = Some(prototype_home(home));
+    let mut native = native.role(match of {
+        Some(_) => Role::Constructor(prototype),
+        None => Role::Abstract(prototype),
+    });
+    native.is = Some(constructor_home(home));
+    tables.natives.push(native);
+    let factory = of.iter().flatten().find(|built| built.name == FACTORY);
+    if let Some(built) = factory {
+        let (name, takes) = interface.factory.expect("a factory of the interface");
+        let bound_to = Bound {
+            home,
+            name,
+            side: Side::New,
+            flags: 0,
+            does: Does::Built(built.does),
+            takes: vec![takes],
+            promises: false,
+        };
+        let native = self::native(bound, Intrinsic::Global as builtins::Home, bound_to);
+        tables
+            .natives
+            .push(native.role(Role::Factory(prototype_home(home))));
+    }
+    let tag = Constant::Text(interface.name);
+    tables
+        .constants
+        .push((prototype_home(home), "@@toStringTag", tag, CONFIGURABLE));
+    for (name, value) in interface.constants {
+        for of in [prototype_home(home), constructor_home(home)] {
+            tables
+                .constants
+                .push((of, name, Constant::Number(*value), ENUMERABLE));
+        }
+    }
+}
+
+/// Puts the members of an interface where a page finds them. Returns the object with those that go to each object of the interface,
+/// and their names.
+fn members(
+    tables: &mut Tables,
+    bound: &mut Vec<Bound>,
+    home: Home,
+) -> Option<(builtins::Home, Vec<&'static str>)> {
+    let interface = home.interface();
+    let is_built = built(home).is_some();
+    let of = built(home).unwrap_or_default();
+    for built in &of {
+        let name = built.name.strip_prefix("static ").unwrap_or(built.name);
+        let has = interface.members.iter().any(|member| member.name == name);
+        assert!(
+            has || built.name == NEW
+                || built.name == FACTORY
+                || built.name == STRINGIFIER && interface.special.stringifier == Some(""),
+            "{} has no member {}",
+            interface.name,
+            built.name
+        );
+    }
+    // Web IDL §3.7.6 Attributes: those of a global interface are the object's own.
+    let object = match home {
+        Home::Window => Intrinsic::Global as builtins::Home,
+        _ => prototype_home(home),
+    };
+    let mut unforgeable: Option<(builtins::Home, Vec<&'static str>)> = None;
+    for member in interface.members {
+        // A name in two words is that of a static one beside another.
+        let is_static = member.flags & flag::STATIC != 0;
+        let named = |built: &&Built| built.name.strip_prefix("static ") == Some(member.name);
+        let built = of.iter().find(named).filter(|_| is_static);
+        let built = built.or_else(|| of.iter().find(|built| built.name == member.name));
+        let object = if member.flags & flag::STATIC != 0 {
+            constructor_home(home)
+        } else if member.flags & flag::UNFORGEABLE != 0 && home != Home::Window && built.is_some() {
+            let (object, names) = unforgeable.get_or_insert_with(|| {
+                tables.homes.push(Made {
+                    class: Class::Ordinary,
+                    above: Some(Intrinsic::ObjectPrototype as builtins::Home),
+                });
+                (tables.homes.len() as builtins::Home - 1, Vec::new())
+            });
+            names.push(member.name);
+            *object
+        } else {
+            object
+        };
+        match &member.what {
+            What::Attribute(takes, set, reflects) => {
+                accessors(
+                    tables,
+                    bound,
+                    home,
+                    object,
+                    member,
+                    built,
+                    takes,
+                    *set,
+                    reflects.as_ref(),
+                );
+            }
+            What::Operation(signatures) => {
+                let Some(built) = built else { continue };
+                let of = Bound {
+                    home,
+                    name: member.name,
+                    side: Side::Call,
+                    flags: member.flags,
+                    does: Does::Built(built.does),
+                    takes: signatures.iter().map(|signature| signature.takes).collect(),
+                    promises: signatures.iter().any(|signature| {
+                        matches!(TYPES[signature.gives as usize], Type::Promise(_))
+                    }),
+                };
+                let attributes = match member.flags & flag::UNFORGEABLE {
+                    0 => PLAIN,
+                    _ => ENUMERABLE,
+                };
+                tables
+                    .natives
+                    .push(native(bound, object, of).role(Role::Fixed(attributes)));
+            }
+        }
+    }
+    if let Some(of_text) = interface.special.stringifier
+        && let Some(built) = of.iter().find(|built| match of_text {
+            "" => built.name == STRINGIFIER,
+            of_text => built.name == of_text,
+        })
+    {
+        // Web IDL §3.7.8 Stringifiers, of an attribute or with an algorithm of its own.
+        let of = Bound {
+            home,
+            name: "toString",
+            side: Side::Call,
+            flags: 0,
+            does: Does::Built(built.does),
+            takes: vec![&[]],
+            promises: false,
+        };
+        let native = native(bound, object, of).role(Role::Fixed(PLAIN));
+        tables.natives.push(native);
+    }
+    if interface.special.indexed_getter && is_built {
+        // Web IDL §3.7.9 Iterable declarations: what is indexed iterates as an array does.
+        let values = Constant::Same(Intrinsic::ArrayPrototype, "values");
+        tables
+            .constants
+            .push((object, "@@iterator", values, HIDDEN));
+        if interface.special.iterable.is_some() {
+            for name in ["entries", "forEach", "keys", "values"] {
+                let same = Constant::Same(Intrinsic::ArrayPrototype, name);
+                tables.constants.push((object, name, same, PLAIN));
+            }
+        }
+    }
+    let hidden = |member: &&Member| {
+        member.flags & flag::UNSCOPABLE != 0 && of.iter().any(|built| built.name == member.name)
+    };
+    let names: Vec<_> = interface
+        .members
+        .iter()
+        .filter(hidden)
+        .map(|member| member.name)
+        .collect();
+    if !names.is_empty() {
+        tables.unscopables.push((object, names));
+    }
+    unforgeable
+}
+
+#[allow(clippy::too_many_arguments)]
+fn accessors(
+    tables: &mut Tables,
+    bound: &mut Vec<Bound>,
+    home: Home,
+    object: builtins::Home,
+    member: &'static Member,
+    built: Option<&Built>,
+    takes: Arguments,
+    set: Set,
+    reflects: Option<&'static Reflect>,
+) {
+    let reads = match (built, reflects) {
+        (Some(built), _) => Does::Built(built.does),
+        (None, Some(reflects)) if reflects.reads && reflect::is_built(reflects) => {
+            Does::Reflects(reflects)
+        }
+        _ if handler::is_one(member) && self::built(home).is_some() => Does::Handler,
+        _ => match event::field(home, member.name) {
+            Some(place) if self::built(home).is_some() => Does::Field(place),
+            _ => return,
+        },
+    };
+    let of = |side, does, takes| Bound {
+        home,
+        name: member.name,
+        side,
+        flags: member.flags,
+        does,
+        takes,
+        promises: false,
+    };
+    let getter = native(bound, object, of(Side::Get, reads, Vec::new()));
+    tables.natives.push(getter.role(Role::Getter));
+    let writes = match (set, built.and_then(|built| built.sets), reflects) {
+        (Set::Never, ..) => return,
+        (Set::Yes, Some(sets), _) => Does::Built(sets),
+        (Set::Yes, None, Some(reflects)) => Does::Reflects(reflects),
+        (Set::Yes, None, None) if handler::is_one(member) => Does::Handler,
+        (Set::Yes, None, None) => {
+            panic!(
+                "{}.{} has no algorithm that writes it",
+                home.interface().name,
+                member.name
+            )
+        }
+        (set, ..) => Does::Sets(set),
+    };
+    let setter = native(bound, object, of(Side::Set, writes, vec![takes]));
+    tables.natives.push(setter.role(Role::Setter));
+}

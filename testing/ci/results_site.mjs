@@ -43,13 +43,13 @@ function wpt(sha) {
   return { sha, at: when(path), run: field(text, 'run').split(' ')[0], areas };
 }
 
-/* A test262 run's own summary: run-test262's `<errors>/<executions> errors`, or the browser runner's `ran` line. */
+/* A test262 table's own summary, `<not passing>/<runs> errors` (testing/ci/test262_renderer_table.sh). */
 function test262(sha, name) {
   const path = `ci/${sha}/${name}.md`;
   if (!existsSync(join(results, path))) return null;
   const text = readFileSync(join(results, path), 'utf8');
-  const m = text.match(/^ {2}(\d+)\/(\d+) errors/m), b = text.match(/^ {2}ran (\d+): (\d+) pass, (\d+) fail, (\d+) unscored/m);
-  const sum = m ? { ran: +m[2], bad: +m[1] } : b ? { ran: +b[1], bad: +b[3] + +b[4] } : null;
+  const m = text.match(/^ {2}(\d+)\/(\d+) errors/m);
+  const sum = m ? { ran: +m[2], bad: +m[1] } : null;
   return { sha, name, at: when(path), run: field(text, 'run').split(' ')[0], sum };
 }
 
@@ -68,7 +68,7 @@ const runs = shas.map(fixtures).filter(Boolean).sort((a, b) => a.at.localeCompar
 /* In the order of the revisions, since a run of an older one may finish last. */
 const committed = (sha) => { try { return git('.', ['log', '-1', '--format=%ct', sha]); } catch { return '0'; } };
 const wpts = shas.map(wpt).filter(Boolean).map((w) => ({ ...w, order: +committed(w.sha) })).sort((a, b) => a.order - b.order);
-const T262 = [['test262', 'Language and built-ins, under forced time travel'], ['test262-intl', 'Intl, in a page']];
+const T262 = [['test262-renderer', 'The new JavaScript engine']];
 const t262 = T262.map(([name]) => shas.map((sha) => test262(sha, name)).filter(Boolean).sort((a, b) => b.at.localeCompare(a.at)));
 const OSES = ['ubuntu', 'windows', 'macos'];
 const matrix = shas.map((sha) => ({ sha, os: OSES.map((o) => platform(sha, o)) })).filter((m) => m.os.some(Boolean))

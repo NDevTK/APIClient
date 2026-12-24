@@ -1,12 +1,12 @@
 //! ECMAScript §20.2 Function Objects.
 
-use crate::builtins::{Native, Role, now, steps, tail};
+use crate::builtins::{Home, Native, Role, now, steps, tail};
 use crate::call::Args;
 use crate::convert::{Unary, integer};
 use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
 use crate::need;
-use crate::object::{Class, ObjectValue, Row, function};
+use crate::object::{Class, Object, ObjectValue, Row, function};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, FunctionPrototype as PROTOTYPE, *};
@@ -24,17 +24,19 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "GeneratorFunction", 1, 3, |s| {
         dynamic(s, "", Form::Generator)
     })
-    .role(Role::Abstract(Some(GeneratorFunctionPrototype)))
+    .role(Role::Abstract(Some(GeneratorFunctionPrototype as Home)))
     .is(GeneratorFunctionConstructor),
     steps(Global, "AsyncFunction", 1, 3, |s| {
         dynamic(s, "async ", Form::Async)
     })
-    .role(Role::Abstract(Some(AsyncFunctionPrototype)))
+    .role(Role::Abstract(Some(AsyncFunctionPrototype as Home)))
     .is(AsyncFunctionConstructor),
     steps(Global, "AsyncGeneratorFunction", 1, 3, |s| {
         dynamic(s, "async ", Form::AsyncGenerator)
     })
-    .role(Role::Abstract(Some(AsyncGeneratorFunctionPrototype)))
+    .role(Role::Abstract(Some(
+        AsyncGeneratorFunctionPrototype as Home,
+    )))
     .is(AsyncGeneratorFunctionConstructor),
     // §19.2.1 eval ( x ), called as any function is.
     steps(Global, "eval", 1, 0, |s| match s.frame[A] {
@@ -63,6 +65,76 @@ fn read(s: &mut Step<'_, '_>, text: Value, entry: Entry, into: usize, then: i32)
     Next::Read { text, entry }
 }
 
+impl Step<'_, '_> {
+    /// Has the store read the text of a function of this name and these parameters, as a host writes one: HTML §8.1.8.1 "getting
+    /// the current value of the event handler". `read_code` has it at the stage `then`.
+    pub fn read_function(
+        &mut self,
+        name: &str,
+        parameters: &str,
+        body: Value,
+        into: usize,
+        then: i32,
+    ) -> Next {
+        let head = format!("(function {name}({parameters}");
+        let parameters_end = head.len() as u32;
+        let head = text::of_str(self.mem, &(head + ") {\n"));
+        let whole = need!(self.join(head, body));
+        let end = text::of_str(self.mem, "\n})");
+        let whole = need!(self.join(whole, end));
+        read(self, whole, Entry::Function { parameters_end }, into, then)
+    }
+
+    /// Has the store read the text of a classic script: `script_read` has it at the stage `then`.
+    pub fn read_script(&mut self, text: Value, into: usize, then: i32) -> Next {
+        read(self, text, Entry::Script, into, then)
+    }
+
+    /// The same of a script that is run for its value, which the call of its function returns.
+    pub fn read_valued(&mut self, text: Value, into: usize, then: i32) -> Next {
+        read(self, text, Entry::Valued, into, then)
+    }
+
+    /// The script that was read as a function to call with the global object, or the SyntaxError of a text that is none. `script`:
+    /// where it was loaded from, which its `import()`s are looked for from.
+    pub fn script_read(&mut self, from: usize, script: Value) -> Result<Ref<Object>, Value> {
+        let (code, form) = (self.code_read(from)?, Form::Plain);
+        let root = self.interpreter.root(self.mem, script, Value::HOLE);
+        Ok(self.interpreter.closure(self.mem, code, root, form))
+    }
+
+    /// Has the store read the text of a module: `module_read` has it at the stage `then`.
+    pub fn read_module(&mut self, text: Value, into: usize, then: i32) -> Next {
+        read(self, text, Entry::Module, into, then)
+    }
+
+    /// The code of the module, or the SyntaxError of a text that is none.
+    pub fn module_read(&mut self, from: usize) -> Result<u32, Value> {
+        self.code_read(from)
+    }
+
+    fn code_read(&mut self, from: usize) -> Result<u32, Value> {
+        match self.at(from).as_int() {
+            Some(code) => Ok(code as u32),
+            None => {
+                let why = self.show(self.at(from));
+                let prototype = Intrinsic::SyntaxErrorPrototype;
+                Err(self.interpreter.error(self.mem, prototype, &why))
+            }
+        }
+    }
+
+    /// The function that was read, or the SyntaxError of a text that is none.
+    pub fn read_code(&mut self, from: usize) -> Result<Ref<Object>, Value> {
+        // The function is the only one of the text's top level.
+        let (code, form) = (self.code_read(from)? + 1, Form::Normal);
+        let root = self
+            .interpreter
+            .root(self.mem, Value::UNDEFINED, Value::HOLE);
+        Ok(self.interpreter.closure(self.mem, code, root, form))
+    }
+}
+
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     use crate::machine::{A, OWN};
     match s.stage() {
@@ -72,9 +144,10 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
                 let why = s.show(s.at(OWN));
                 return s.error(Intrinsic::SyntaxErrorPrototype, &why);
             };
-            let function = s
-                .interpreter
-                .closure(s.mem, code as u32, Ref::NONE, Form::Plain);
+            // Residual: what an evaluated text imports is looked for from the document, and not from the script that evaluates
+            // it. The diff that captures the calls of an error's stack knows that script.
+            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let function = s.interpreter.closure(s.mem, code as u32, root, Form::Plain);
             let global = Value::object(s.mem.get(s.interpreter.realm).global);
             tail(Value::object(function), global, Args::NONE)
         }
@@ -89,17 +162,18 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
     let count = s.count();
     let stage = s.stage();
     let store = s.interpreter.store;
-    let add = |s: &mut Step<'_, '_>, text: &str| {
+    let add = |s: &mut Step<'_, '_>, text: &str| -> Result<(), Next> {
         let text = text::of_str(s.mem, text);
-        let whole = text::join(store, s.mem, s.frame[TEXT], text);
+        let whole = s.join(s.frame[TEXT], text)?;
         s.set(TEXT, whole);
+        Ok(())
     };
     match stage {
         0 => {
             s.set(TEXT, Value::name(Name::EMPTY.0));
             let star = matches!(form, Form::Generator | Form::AsyncGenerator);
             let star = if star { "*" } else { "" };
-            add(s, &format!("({before}function{star} anonymous("));
+            need!(add(s, &format!("({before}function{star} anonymous(")));
             if count < 2 {
                 return s.to(-2);
             }
@@ -109,20 +183,20 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
         // The parameters, each behind a comma.
         1.. => {
             let at = stage as usize;
-            let whole = text::join(store, s.mem, s.frame[TEXT], s.frame[NOW]);
+            let whole = need!(s.join(s.frame[TEXT], s.frame[NOW]));
             s.set(TEXT, whole);
             if at + 1 == count {
                 return s.to(-2);
             }
-            add(s, ",");
+            need!(add(s, ","));
             s.set(NOW, s.argument(at));
             s.convert(Unary::Text, NOW, stage + 1)
         }
         -2 => {
-            add(s, "\n");
+            need!(add(s, "\n"));
             let end = text::len(store, s.mem, s.frame[TEXT]);
             s.set(END, Value::int(end as i32));
-            add(s, ") {\n");
+            need!(add(s, ") {\n"));
             if count == 0 {
                 return s.give(NOW, Value::name(Name::EMPTY.0), -3);
             }
@@ -130,9 +204,9 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
             s.convert(Unary::Text, NOW, -3)
         }
         -3 => {
-            let whole = text::join(store, s.mem, s.frame[TEXT], s.frame[NOW]);
+            let whole = need!(s.join(s.frame[TEXT], s.frame[NOW]));
             s.set(TEXT, whole);
-            add(s, "\n})");
+            need!(add(s, "\n})"));
             let parameters_end = s.at(END).as_int().expect("a place in the text") as u32;
             read(
                 s,
@@ -155,7 +229,8 @@ fn dynamic(s: &mut Step<'_, '_>, before: &str, form: Form) -> Next {
         _ => {
             // The function is the only one of the text's top level.
             let code = s.at(END).as_int().expect("the number of its code") as u32 + 1;
-            let r = s.interpreter.closure(s.mem, code, Ref::NONE, form);
+            let root = s.interpreter.root(s.mem, Value::UNDEFINED, Value::HOLE);
+            let r = s.interpreter.closure(s.mem, code, root, form);
             if let Some(above) = s.at(NOW).as_object() {
                 s.mem.edit(r).prototype = above;
             }
@@ -278,7 +353,7 @@ fn bind(s: &mut Step<'_, '_>) -> Next {
                 Value::name(Name::EMPTY.0)
             };
             let prefix = text::of_str(s.mem, "bound ");
-            let name = text::join(s.interpreter.store, s.mem, prefix, name);
+            let name = need!(s.join(prefix, name));
             let bound = s.object(BOUND);
             let key = Key::Name(Name::NAME);
             s.interpreter

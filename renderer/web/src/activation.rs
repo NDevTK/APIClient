@@ -1,0 +1,116 @@
+//! What a click does: HTML §6.5 Activation behavior of elements, and the activation behavior of a link: HTML §4.6.2 and §4.6.5.
+
+use crate::address::{self, Resolved};
+use crate::event;
+use crate::history;
+use crate::member::{Built, steps, thread, web};
+use crate::mouse;
+use crate::state;
+use crate::window;
+use renderer_dom::node::{Node, flag};
+use renderer_dom::{Kind, QName, Space, Tree, attributes};
+use renderer_heap::{Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::machine::{A, B, Next, OWN, Step};
+use renderer_js::object::ObjectValue;
+use renderer_js::store::Store;
+use renderer_js::text;
+
+pub const ELEMENT: &[Built] = &[steps("click", 1, click)];
+
+/// HTML §6.5 "element.click()".
+fn click(s: &mut Step<'_, '_>) -> Next {
+    let this = s.object(B);
+    if s.stage() != 0 {
+        s.mem.edit(this).set_flag(flag::CLICKED, false);
+        return Next::Return(Value::UNDEFINED);
+    }
+    let is_off = state::is_disabled_control(s.interpreter.store, s.mem, this);
+    if is_off || s.mem.get(this).has(flag::CLICKED) {
+        return Next::Return(Value::UNDEFINED);
+    }
+    s.mem.edit(this).set_flag(flag::CLICKED, true);
+    let event = mouse::click(s.interpreter, s.mem);
+    let dispatch = web(s.interpreter.store).dispatch;
+    let given = [Value::object(event), Value::object(this), Value::int(0)];
+    s.run(dispatch, given, OWN, 1)
+}
+
+/// Where a link leads: the `href` of an HTML or SVG `a`, or of an `area`.
+fn link(store: &Store, mem: &Mem, r: Ref<Node>) -> Option<Value> {
+    let of = mem.get(r);
+    if !of.is_node() || !of.is_a(Kind::Element) {
+        return None;
+    }
+    let (name, href) = (of.name(), store.name("href"));
+    let is = |space, local: &str| name.space() == space && name.local() == store.name(local);
+    let own = || attributes::get(mem, r, QName::plain(href));
+    if is(Space::Svg, "a") {
+        return own().or_else(|| attributes::get(mem, r, QName::new(Space::XLink, href)));
+    }
+    own().filter(|_| is(Space::Html, "a") || is(Space::Html, "area"))
+}
+
+/// Whether the target of an event has an activation behavior. The standard gives one to a link without `href` too, which then does
+/// nothing; Chrome 159 looks for the next one above.
+///
+/// Residual: a button, an input, a label and a summary. They come with what their acts change: the values of controls, the
+/// submission of forms and the toggling of details; until then a click on one only tells its listeners.
+pub fn is_active(store: &Store, mem: &Mem, r: Ref<Node>) -> bool {
+    link(store, mem, r).is_some()
+}
+
+/// Whether the event asks for the activation behavior of its target: DOM §2.9 "dispatch", its "isActivationEvent".
+pub fn is_click(store: &Store, mem: &Mem, r: Ref<renderer_js::object::Object>) -> bool {
+    mem.get(event::of(mem, r)).kind == Value::name(store.name("click").0)
+        && crate::platform::implements(store, mem, r, Home::MouseEvent)
+}
+
+/// The activation behavior of the element in `A`, given the event in `B`.
+///
+/// Residual: `ping`, whose addresses are told of the click, and an address that is none, for which Chrome 159 leaves the page.
+pub fn activate(s: &mut Step<'_, '_>) -> Next {
+    if s.stage() != 0 {
+        return Next::Return(Value::UNDEFINED);
+    }
+    let store: &Store = s.interpreter.store;
+    let (this, event) = (s.object(A), s.object(B));
+    let member = |name| event::member(s.mem, event, Home::MouseEvent, name);
+    let is_main = member("button") == Value::int(0);
+    let is_elsewhere = ["ctrlKey", "metaKey", "shiftKey"]
+        .map(member)
+        .contains(&Value::TRUE);
+    let Some(href) = link(store, s.mem, this).filter(|_| is_main) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    // §4.6.5 "cannot navigate".
+    let (document, name) = (
+        window::document(s.interpreter, s.mem),
+        s.mem.get(this).name(),
+    );
+    let is_free = name == QName::html(store.name("a")) || crate::tree::is_connected(s.mem, this);
+    if s.mem.get(this).owner() != document || !is_free {
+        return Next::Return(Value::UNDEFINED);
+    }
+    if is_elsewhere || !is_here(s, this) {
+        let missed = &mut thread(s.interpreter).missed;
+        missed.push("a navigation of another window");
+        return Next::Return(Value::UNDEFINED);
+    }
+    let Resolved::Is(to) = address::resolve(s.interpreter, s.mem, document, href) else {
+        return Next::Return(Value::UNDEFINED);
+    };
+    history::follow(s, to)
+}
+
+/// Whether the link's target is the window itself: §4.2.3 "get an element's target" and §7.3.1.7 "choose a navigable".
+fn is_here(s: &Step<'_, '_>, link: Ref<Node>) -> bool {
+    let store: &Store = s.interpreter.store;
+    let target = QName::plain(store.name("target"));
+    let of = |r| attributes::get(s.mem, r, target);
+    let given = of(link).or_else(|| address::target_of(store, s.mem, s.mem.get(link).owner()));
+    let given = given.map(|v| text::whole(store, s.mem, v).to_string());
+    let given = given.unwrap_or_default();
+    let is_self = ["", "_self", "_parent", "_top"].contains(&&given.to_ascii_lowercase()[..]);
+    is_self || given == window::target_name(s.interpreter, s.mem)
+}

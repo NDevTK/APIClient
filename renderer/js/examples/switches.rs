@@ -20,7 +20,7 @@ fn processor() -> f64 {
 fn run(source: &str, worlds: usize, quantum: u32, total: u64) -> (f64, u64) {
     let store = Store::new();
     let code = compiler::compile(&store, source).expect("a script that is read");
-    let mut world = World::new(&heap());
+    let mut world = World::new(&heap(1 << 32));
     let mut interpreter = Interpreter::new(&store);
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);

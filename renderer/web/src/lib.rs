@@ -1,0 +1,197 @@
+//! The web's interfaces as a page's scripts see them: Web IDL's functions around the algorithms of the DOM.
+#![forbid(unsafe_code)]
+
+pub mod abort;
+pub mod activation;
+pub mod address;
+pub mod ambient;
+pub mod body;
+pub mod channel;
+pub mod character_data;
+pub mod clone;
+pub mod collection;
+pub mod convert;
+pub mod cookie;
+pub mod crypto;
+pub mod css;
+pub mod document;
+pub mod element;
+pub mod encoding;
+pub mod event;
+pub mod exception;
+pub mod fetch;
+pub mod given;
+pub mod handler;
+pub mod headers;
+pub mod history;
+pub mod import_map;
+pub mod iterable;
+pub mod javascript;
+pub mod markup;
+pub mod media;
+pub mod member;
+pub mod module;
+pub mod mouse;
+pub mod named;
+pub mod node;
+pub mod observer;
+pub mod parent;
+pub mod performance;
+pub mod platform;
+pub mod reflect;
+pub mod request;
+pub mod script;
+pub mod search_params;
+pub mod select;
+pub mod state;
+pub mod storage;
+pub mod style;
+pub mod target;
+pub mod tasks;
+pub mod timeline;
+pub mod tokens;
+pub mod traversal;
+pub mod tree;
+pub mod url;
+pub mod url_record;
+pub mod window;
+
+pub use member::tables;
+pub use window::open;
+
+use member::Built;
+use renderer_heap::Kind;
+use renderer_idl::Home;
+
+/// The records of this crate.
+pub const KINDS: &[Kind] = &[
+    Kind::of::<collection::Collection>(),
+    Kind::of::<window::Window>(),
+    Kind::of::<event::Occurrence>(),
+    Kind::of::<target::Listeners>(),
+    Kind::of::<target::Listener>(),
+    Kind::of::<abort::Signal>(),
+    Kind::of::<tasks::Task>(),
+    Kind::of::<tasks::Loop>(),
+    Kind::of::<request::Request>(),
+    Kind::of::<module::Script>(),
+    Kind::of::<module::Graph>(),
+    Kind::of::<import_map::ImportMap>(),
+    Kind::of::<headers::Headers>(),
+    Kind::of::<body::Response>(),
+    Kind::of::<history::Past>(),
+    Kind::of::<url_record::Address>(),
+    Kind::of::<url::Of>(),
+    Kind::of::<search_params::Params>(),
+    Kind::of::<channel::Port>(),
+    Kind::of::<storage::Area>(),
+    Kind::of::<cookie::Cookies>(),
+];
+
+/// The interfaces a page finds in alphabetical order, each with its algorithms: its own and those of the mixins it includes. An HTML
+/// element's needs none where all its attributes reflect.
+#[rustfmt::skip]
+const BUILT: &[(Home, &[&[Built]])] = &[
+    (Home::AbortController, &[abort::CONTROLLER]),
+    (Home::AbortSignal, &[abort::SIGNAL]),
+    (Home::CDATASection, &[]),
+    (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
+    (Home::Comment, &[character_data::COMMENT]),
+    (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::CSSStyleDeclaration, &[style::MEMBERS]),
+    (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
+    (Home::Document, &[
+        document::MEMBERS,
+        ambient::DOCUMENT,
+        traversal::DOCUMENT,
+        document::LOADING,
+        document::COLLECTIONS,
+        cookie::DOCUMENT,
+        window::WRITES,
+        parent::PARENT,
+        select::PARENT,
+        parent::BY_ID,
+    ]),
+    (Home::DocumentFragment, &[
+        character_data::FRAGMENT,
+        parent::PARENT,
+        select::PARENT,
+        parent::BY_ID,
+    ]),
+    (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
+    (Home::DOMException, &[exception::MEMBERS]),
+    (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::DOMStringMap, &[]),
+    (Home::DOMTokenList, &[tokens::MEMBERS]),
+    (Home::Element, &[
+        element::MEMBERS,
+        markup::ELEMENT,
+        select::ELEMENT,
+        parent::PARENT,
+        select::PARENT,
+        parent::BETWEEN_ELEMENTS,
+        parent::CHILD,
+    ]),
+    (Home::Event, &[event::MEMBERS]),
+    (Home::EventTarget, &[target::MEMBERS]),
+    (Home::Headers, &[headers::MEMBERS]),
+    (Home::History, &[history::HISTORY]),
+    (Home::HTMLBaseElement, &[address::BASE]),
+    (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
+    (Home::HTMLDocument, &[]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT]),
+    (Home::HTMLImageElement, &[script::IMAGE]),
+    (Home::HTMLScriptElement, &[script::SCRIPT]),
+    (Home::HTMLTemplateElement, &[element::TEMPLATE]),
+        (Home::HTMLTitleElement, &[&[script::TEXT]]),
+    (Home::HTMLUnknownElement, &[]),
+    (Home::IdleDeadline, &[tasks::IDLE]),
+    (Home::Location, &[history::LOCATION]),
+    (Home::MathMLElement, &[named::DATASET, style::INLINE]),
+    (Home::MediaQueryList, &[media::LIST]),
+    (Home::MessageChannel, &[channel::CHANNEL]),
+    (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
+    (Home::MessagePort, &[channel::PORT]),
+        (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
+    (Home::MutationObserver, &[observer::MEMBERS]),
+    (Home::MutationRecord, &[observer::RECORD]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
+    (Home::Node, &[node::MEMBERS]),
+    (Home::NodeFilter, &[]),
+    (Home::NodeIterator, &[traversal::ITERATOR]),
+    (Home::NodeList, &[collection::NODE_LIST]),
+    (Home::Performance, &[performance::PERFORMANCE]),
+    (Home::PerformanceEntry, &[performance::ENTRY]),
+    (Home::PerformanceMark, &[performance::MARK]),
+    (Home::PerformanceMeasure, &[performance::MEASURE]),
+    (Home::PerformanceObserver, &[timeline::OBSERVER]),
+    (Home::PerformanceObserverEntryList, &[performance::ENTRIES]),
+    (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
+        (Home::PointerEvent, &[event::NEW_ONE, mouse::POINTER]),
+    (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
+    (Home::Request, &[fetch::REQUEST, body::BODY]),
+    (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
+    (Home::Screen, &[ambient::SCREEN]),
+    (Home::Storage, &[storage::MEMBERS]),
+    (Home::SVGElement, &[named::DATASET, style::INLINE]),
+    (Home::Text, &[character_data::TEXT]),
+    (Home::TextDecoder, &[encoding::DECODER]),
+    (Home::TextEncoder, &[encoding::ENCODER]),
+    (Home::TreeWalker, &[traversal::WALKER]),
+    (Home::UIEvent, &[event::NEW_ONE, event::UI]),
+    (Home::URL, &[url::URL]),
+    (Home::URLSearchParams, &[search_params::PARAMS]),
+    (Home::Window, &[
+        window::MEMBERS,
+        storage::WINDOW,
+        fetch::WINDOW,
+        tasks::TIMERS,
+        crypto::WINDOW,
+        ambient::WINDOW,
+        channel::WINDOW,
+        media::WINDOW,
+        history::WINDOW,
+        ambient::VIEWS,
+    ]),
+    (Home::XMLDocument, &[]),
+];

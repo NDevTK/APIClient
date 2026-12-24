@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Downloads Chrome for Testing for this runner's OS from the project's public bucket into the directory $1, and
-# prints the path of its browser binary. $2 is the version, engine/followed_chromium.json's fullVersion where it is
+# prints the path of its browser binary. $2 is the version, tools/followed_chromium.json's fullVersion where it is
 # absent or empty.
 set -eu
 dir="$1" ver="${2:-}"
 cd "$(dirname "$0")/../.."
-[ -n "$ver" ] || ver="$(node -p 'require("./engine/followed_chromium.json").fullVersion')"
+[ -n "$ver" ] || ver="$(node -p 'require("./tools/followed_chromium.json").fullVersion')"
 # The archive is a zip. Windows runner images ship no unzip in Git Bash; Windows' own bsdtar
 # (System32\tar.exe) extracts zip archives.
 extract() { unzip -q -o "$1" -d "$2"; }

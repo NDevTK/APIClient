@@ -129,7 +129,7 @@ fn run(flags: u8, body_buf_len: usize, pieces: Vec<Piece>) -> Outcome {
     let method: &[u8] = if flags & 4 != 0 { b"HEAD" } else { b"GET" };
     let mut parser = HttpStreamParser::new(
         flags & 8 != 0,
-        apiclient_net_stack::url::gurl::Gurl::new(spec),
+        url::Url::parse(spec, None).expect("an address"),
         method,
         None,
         GrowableIoBuffer::new(),

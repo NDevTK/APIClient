@@ -1,5 +1,6 @@
-# The checks of renderer/ (its README.md) on Linux and Windows: tests, clippy, fmt, the recursion census,
-# and the heap crate under Miri, which finds undefined behaviour and data races.
+# The checks of renderer/ (its README.md) and of the workspaces beside it on Linux and Windows: tests, clippy, fmt and the
+# recursion census; and the host's own tests on Linux, whose three systems host-matrix.yml covers. The heap crate under Miri is
+# heap.yml.
 # Started by hand, like the others:
 #   gh api repos/<owner>/<repo>/actions/workflows/renderer.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
 # The verdict is the jobs' own; no file is written.
@@ -14,6 +15,11 @@ on:
         default: main
 
 run-name: "renderer ${{ inputs.ref }}"
+
+# One at a time: a newer revision takes the place of the one that waits.
+concurrency:
+  group: renderer
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -43,23 +49,42 @@ jobs:
       # The version and its components are rust-toolchain.toml's.
       - name: Toolchain
         run: rustup toolchain install && cargo --version
+      # The Web IDL files that renderer/idl's table is made from, at the version of package-lock.json.
+      - name: Web IDL
+        working-directory: .
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Format
         run: cargo fmt --check
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
-        run: cargo test --locked
+        run: cargo test --locked --no-fail-fast
       # objdump and c++filt read the programs, so on Linux alone.
       - name: No recursion a page can grow
         if: runner.os == 'Linux'
-        run: node ../engine/recgate.mjs --renderer
+        run: node ../tools/recgate.mjs --renderer
+      # What the renderer and the host both build with, and the program that joins the renderer with the sandbox.
+      - name: The workspaces beside it
+        if: "!cancelled()"
+        working-directory: .
+        run: |
+          export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
+          # As testing/ci/host_matrix.sh: a runner that restricts user namespaces gets the profile an install would carry.
+          if [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" = 1 ]; then
+            sudo bash host/sandbox/apparmor/install.sh "$PWD/renderer_process/target/debug/**"
+          fi
+          failed=0
+          for d in messages cookies url unicode raster fonts renderer_process; do
+            [ -f "$d/Cargo.toml" ] || continue
+            echo "::group::$d"
+            (cd "$d" && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --no-fail-fast) || { failed=1; echo "::error::$d"; }
+            echo "::endgroup::"
+          done
+          exit $failed
 
-  # No change of the heap crate goes in without this one: its `unsafe` is judged here.
-  miri:
+  host:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      RUSTUP_TOOLCHAIN: nightly
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,14 +94,12 @@ jobs:
           REF: ${{ inputs.ref }}
         run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
       - name: Toolchain
-        run: rustup toolchain install nightly --profile minimal --component miri,rust-src
-      - name: Stacked borrows, five orders of threads
-        working-directory: renderer
-        run: cargo miri test --locked -p renderer-heap --lib --tests
-        env:
-          MIRIFLAGS: -Zmiri-many-seeds=0..5
-      - name: Tree borrows
-        working-directory: renderer
-        run: cargo miri test --locked -p renderer-heap --lib --tests
-        env:
-          MIRIFLAGS: -Zmiri-tree-borrows
+        run: rustup toolchain install && cargo --version
+      - name: AppArmor profile
+        run: |
+          [ "$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] \
+            || sudo bash host/sandbox/apparmor/install.sh "$PWD/host/target/host-dev/**"
+      - name: Tests
+        run: |
+          export APICLIENT_REVISION="$(node engine/native_host.mjs --revision)"
+          cd host && cargo fmt --check && cargo test --locked --profile host-dev --workspace --no-fail-fast

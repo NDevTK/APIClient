@@ -1,0 +1,19 @@
+# CSS: the syntax of a sheet, its selectors, values and rules, and the styles they give elements.
+[package]
+name = "renderer-css"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+renderer-base.workspace = true
+renderer-content.workspace = true
+renderer-dom.workspace = true
+renderer-heap.workspace = true
+renderer-js.workspace = true
+
+[dev-dependencies]
+renderer-html.workspace = true

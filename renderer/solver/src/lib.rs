@@ -7,10 +7,14 @@ mod attack;
 mod breakout;
 mod explorer;
 mod fact;
+mod network;
 mod plan;
+mod stand;
 mod trail;
 mod way;
 
-pub use attack::Finding;
+pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
-pub use explorer::{Counts, End, Explorer, Waits};
+pub use explorer::{Counts, End, Explorer, NO_ROOM, Waits};
+pub use network::{Ask, Came, Marks};
+pub use renderer_page::{Answer, Filter, Reply, Sent};

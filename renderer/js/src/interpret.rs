@@ -1,11 +1,14 @@
 //! The interpreter. It keeps nothing between two instructions but the frame: a rest writes where the function goes on
 //! into it, and any world of the instance can be run from there, by any thread.
 
-use crate::access::{Decided, above, compared, decide, plain, takes_key, wants_primitive};
+use crate::access::{
+    Decided, above, compared, decide, imported, plain, takes_key, wants_primitive,
+};
+use crate::assumed::Assumed;
 use crate::bigint;
-use crate::builtins;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
+use crate::date::Zone;
 use crate::iterate::Taken;
 use crate::machine::{self, Machine, Next, Operands, Step, operands};
 use crate::object::{Class, Environment, Object, ObjectValue, Row, function, tag};
@@ -19,6 +22,7 @@ use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
 use renderer_content::source::Entry;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
+use std::any::Any;
 use std::sync::Arc;
 
 /// Why the interpreter came back.
@@ -56,6 +60,8 @@ pub enum Rest {
     /// The path evaluates a text: the driver has the store read it and gives the machine that rests its code's number, or why
     /// it is wrong, with [`crate::read`].
     Read { text: Arc<Text>, entry: Entry },
+    /// The path needs the program of this pattern of the store: the driver makes it with [`crate::pattern::make`].
+    Pattern(u32),
     /// The path needs what this names and what is not built: it goes on no further.
     Gap(&'static str),
 }
@@ -64,6 +70,7 @@ pub enum Rest {
 enum Before {
     Question(Question),
     Missing(u32),
+    Pattern(u32),
 }
 
 /// Why the frames on top of the stack stopped running.
@@ -125,14 +132,22 @@ pub struct Interpreter<'s> {
     pub realm: Ref<Realm>,
     /// What `print` was given.
     pub printed: Vec<String>,
+    /// What the tables' `thread` made.
+    pub thread: Box<dyn Any + Send>,
     /// Whether a run rests at each read of a source.
     pub asks_sources: bool,
+    /// The zone of the person's clock: UTC until the host says another.
+    pub zone: Zone,
+    /// What the clock of a new path shows, in milliseconds since 1970 in UTC.
+    pub start: f64,
+    /// What the draws of a new path begin with.
+    pub seed: u64,
 }
 
 impl<'s> Interpreter<'s> {
     pub fn new(store: &'s Store) -> Interpreter<'s> {
-        let ordinary = store.root(0);
-        let own = store.root(Class::Function.own());
+        let ordinary = ShapeId::root(0);
+        let own = ShapeId::root(Class::Function.own());
         let named = store.grown(own, Name::LENGTH, CONFIGURABLE);
         let named = store.grown(named, Name::NAME, CONFIGURABLE);
         Interpreter {
@@ -141,7 +156,7 @@ impl<'s> Interpreter<'s> {
             roots: [
                 ordinary,
                 store.grown(named, Name::PROTOTYPE, WRITABLE),
-                store.root(Class::Array.own()),
+                ShapeId::root(Class::Array.own()),
                 store.grown(ordinary, Name::CONSTRUCTOR, HIDDEN),
                 named,
                 store.grown(named, Name::PROTOTYPE, 0),
@@ -150,7 +165,11 @@ impl<'s> Interpreter<'s> {
             path: Ref::NONE,
             realm: Ref::NONE,
             printed: Vec::new(),
+            thread: (store.tables.thread)(store),
             asks_sources: false,
+            zone: Zone::default(),
+            start: 0.0,
+            seed: 0,
         }
     }
 
@@ -160,8 +179,18 @@ impl<'s> Interpreter<'s> {
         let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
+        (new.time, new.draws) = (self.start, self.seed);
         self.path = path;
         path
+    }
+
+    /// Gives the path a new realm in the place of the one it has, with none of the jobs, modules and joins of that.
+    pub fn renew(&mut self, mem: &mut Mem) {
+        let realm = self.make_realm(mem);
+        let (jobs, joining) = (Row::of(mem, List::default()), Row::of(mem, List::default()));
+        let path = mem.edit(self.path);
+        (path.realm, path.jobs, path.jobs_run, path.joining) = (realm, jobs, 0, joining);
+        (path.modules, path.imports) = (Ref::NONE, Ref::NONE);
     }
 
     /// Says which path the interpreter's own methods are about, before they are called from outside of a run.
@@ -184,22 +213,48 @@ impl<'s> Interpreter<'s> {
 
     /// Puts the frame of the script `code` on an empty stack, where `run` finds it.
     pub fn enter(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>, code: u32) {
+        self.enter_script(mem, stack, path, code, Value::UNDEFINED);
+    }
+
+    /// The same of a script that was loaded as this text says, which is the base of its `import()`s.
+    pub fn enter_script(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        path: Ref<Path>,
+        code: u32,
+        script: Value,
+    ) {
         self.stand(mem, path);
-        let function = self.closure(mem, code, Ref::NONE, renderer_content::code::Form::Plain);
+        let root = self.root(mem, script, Value::HOLE);
+        let function = self.closure(mem, code, root, renderer_content::code::Form::Plain);
         let global = Value::object(mem.get(self.realm).global);
         let code = self.store.code(code);
         self.push_function(mem, stack, code, function, global, Value::UNDEFINED, &[]);
     }
 
-    /// Puts the frame that runs the path's next job on an empty stack: whether there is one.
-    pub fn enter_job(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>) -> bool {
+    /// Puts the machine on an empty stack.
+    pub fn begin(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        path: Ref<Path>,
+        machine: Machine,
+        given: &machine::Operands,
+    ) {
         self.stand(mem, path);
+        self.push_machine(mem, stack, machine, given);
+    }
+
+    /// The operands of `Machine::Job` for the path's next job, which is taken from its queue.
+    pub fn next_job(&self, mem: &mut Mem) -> Option<machine::Operands> {
+        let path = self.path;
         let (jobs, run) = (mem.get(path).jobs, mem.get(path).jobs_run);
         let list = mem.get(jobs).cells;
         let Some(job) = list.get(mem, run as u32) else {
             mem.edit(jobs).cells = List::default();
             mem.edit(path).jobs_run = 0;
-            return false;
+            return None;
         };
         list.set(mem, run as u32, Value::HOLE);
         mem.edit(path).jobs_run = run + 1;
@@ -208,7 +263,16 @@ impl<'s> Interpreter<'s> {
         for (i, cell) in given.iter_mut().enumerate() {
             *cell = cells.get(mem, i as u32).unwrap_or(Value::HOLE);
         }
-        self.push_machine(mem, stack, Machine::Job, &given);
+        Some(given)
+    }
+
+    /// Puts the frame that runs the path's next job on an empty stack: whether there is one.
+    pub fn enter_job(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>) -> bool {
+        self.stand(mem, path);
+        let Some(job) = self.next_job(mem) else {
+            return false;
+        };
+        self.push_machine(mem, stack, Machine::Job, &job);
         true
     }
 
@@ -253,7 +317,8 @@ impl<'s> Interpreter<'s> {
                 return Got::Proxy(at);
             }
             let above = object.prototype;
-            remembers &= object.shape() != DICTIONARY && !object.is(Class::TypedArray);
+            remembers &= object.shape() != DICTIONARY
+                && !matches!(object.class(), Class::TypedArray | Class::Namespace);
             if depth == 1 {
                 first = (at, object.shape());
             }
@@ -347,61 +412,6 @@ impl<'s> Interpreter<'s> {
 
     pub fn type_error(&mut self, mem: &mut Mem, text: &str) -> Value {
         self.error(mem, Intrinsic::TypeErrorPrototype, text)
-    }
-
-    /// What a message writes for a value, and `print` for an unknown.
-    pub fn show(&self, mem: &Mem, v: Value) -> String {
-        match operate::kind(v) {
-            Kind::Undefined => "undefined".to_owned(),
-            Kind::Null => "null".to_owned(),
-            Kind::Boolean(v) => v.to_string(),
-            Kind::Number(v) => crate::number::text(v),
-            Kind::Text(v) => text::whole(self.store, mem, v).to_string(),
-            Kind::BigInt(r) => crate::bigint::text(mem, r, 10),
-            Kind::Symbol(name) => {
-                let description = self.store.symbol(name).description;
-                let text =
-                    description.map_or(String::new(), |name| self.store.text(name).to_string());
-                format!("Symbol({text})")
-            }
-            Kind::Object(r) if mem.get(r).is(Class::Error) => {
-                let part = |name| {
-                    let mut at = Some(r);
-                    while let Some(r) = at {
-                        let object = mem.get(r);
-                        let own = (object.shape() != DICTIONARY)
-                            .then(|| self.store.find(object.shape(), name))
-                            .flatten();
-                        if let Some((cell, _)) = own {
-                            let v = Object::cell(mem, r, cell);
-                            return match operate::kind(v) {
-                                Kind::Text(v) => text::whole(self.store, mem, v).to_string(),
-                                _ => String::new(),
-                            };
-                        }
-                        at = object.prototype.some();
-                    }
-                    String::new()
-                };
-                format!("{}: {}", part(Name::NAME), part(Name::MESSAGE))
-            }
-            Kind::Object(r) if mem.get(r).is_callable() => "function".to_owned(),
-            Kind::Object(r) if mem.get(r).is(Class::Array) => "[object Array]".to_owned(),
-            Kind::Object(_) => "#<Object>".to_owned(),
-            Kind::Unknown(r) => {
-                let source = mem.get(r).source();
-                let source = source.map_or(String::new(), |name| self.store.text(name).to_string());
-                let example = unknown::example(mem, v).map(|v| match operate::kind(v) {
-                    Kind::Unknown(_) => String::new(),
-                    Kind::Text(v) => text::whole(self.store, mem, v).to_string(),
-                    Kind::Number(v) => crate::number::text(v),
-                    Kind::Boolean(v) => v.to_string(),
-                    _ => format!("{v:?}"),
-                });
-                let example = example.unwrap_or_default();
-                format!("unknown({source}) {example}").trim_end().to_owned()
-            }
-        }
     }
 
     /// ECMAScript §7.1.19 ToPropertyKey ( argument ) of a primitive value.
@@ -599,6 +609,11 @@ impl<'s> Interpreter<'s> {
                     return Leave::Rest(Rest::Source { source, example });
                 }
                 Next::Read { text, entry } => return Leave::Rest(Rest::Read { text, entry }),
+                Next::Pattern(id) => {
+                    if self.store.pattern(id).made().is_none() {
+                        return Leave::Rest(Rest::Pattern(id));
+                    }
+                }
                 Next::Gap(gap) => return Leave::Rest(Rest::Gap(gap)),
             }
         };
@@ -1031,6 +1046,18 @@ impl<'s> Interpreter<'s> {
                     }
                     at!(to) = value;
                 }
+                Op::GetImport { to, up, index } => {
+                    let mut r = environment_of(at!(cell::ENVIRONMENT));
+                    for _ in 0..up {
+                        r = mem.get(r).outer;
+                    }
+                    let value = imported(mem, Environment::get(mem, r, index));
+                    if value == Value::HOLE {
+                        let name = self.name_at(running(mem, frame), pc as u32 - 1);
+                        throw!(self.early(mem, name));
+                    }
+                    at!(to) = value;
+                }
                 Op::GetCellOrHole { to, up, index } => {
                     let mut r = environment_of(at!(cell::ENVIRONMENT));
                     for _ in 0..up {
@@ -1291,7 +1318,17 @@ impl<'s> Interpreter<'s> {
                     }
                 }
                 Op::Regexp { to, regexp } => {
-                    at!(to) = done!(self.regexp_literal(mem, running(mem, frame), regexp));
+                    // ECMAScript §13.2.7.3 Runtime Semantics: Evaluation of a regular expression literal.
+                    let (source, _) = store.source_of(running(mem, frame));
+                    let literal = &source.tree.regexps[regexp as usize];
+                    let id = store.pattern_of(literal.pattern, literal.flags);
+                    let Some(made) = store.pattern(id).made() else {
+                        break Err(Before::Pattern(id));
+                    };
+                    work.charge(made.work);
+                    let above = self.intrinsic(mem, Intrinsic::RegexpPrototype);
+                    let pattern = Value::int(id as i32);
+                    at!(to) = Value::object(self.regexp_under(mem, above, pattern));
                     made!();
                 }
                 Op::TemplateObject { to, template } => {
@@ -1481,7 +1518,7 @@ impl<'s> Interpreter<'s> {
                     }
                     if let (Some(r), Some(object)) = (r, object)
                         && object.is(Class::Native)
-                        && builtins::is_now(object)
+                        && self.store.tables.is_now(object)
                     {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];
@@ -1618,9 +1655,9 @@ impl<'s> Interpreter<'s> {
                 Op::SloppyThis => {
                     let this = at!(cell::THIS);
                     if this.as_object().is_none() {
-                        if as_unknown(this).is_some() {
-                            rest!(Rest::Gap("a sloppy function whose `this` is unknown"));
-                        }
+                        let Some(this) = Assumed::This.of(mem, self.path, this) else {
+                            rest!(Rest::Gap(Assumed::This.words()));
+                        };
                         let global = mem.get(realm).global;
                         let this = self.wrap(mem, this).unwrap_or(global);
                         at!(cell::THIS) = Value::object(this);
@@ -1635,13 +1672,15 @@ impl<'s> Interpreter<'s> {
                 | Op::Await { .. }
                 | Op::Finish { .. }
                 | Op::Import { .. }
-                | Op::ImportMeta { .. }) => break Ok(Leave::Suspend(op)),
+                | Op::ImportMeta { .. }
+                | Op::Linked) => break Ok(Leave::Suspend(op)),
             }
         };
         let leave = why.unwrap_or_else(|before| {
             // The instruction runs again, and is charged then.
             let again = Leave::Rest(match before {
                 Before::Missing(id) => Rest::Missing(id),
+                Before::Pattern(id) => Rest::Pattern(id),
                 Before::Question(question) => {
                     if question.known(mem).is_some() || wants_primitive(mem, question) {
                         // Nothing is unknown, or an object is to be converted first: a machine finds it, and the

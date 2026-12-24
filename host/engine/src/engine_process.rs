@@ -15,7 +15,8 @@ use apiclient_sandbox::{Channel, Locked, Role, lockdown};
 use super::abi::{InitFacts, RequestIdentity};
 use super::instance::{Compiled, ENGINE_THREAD_STACK_BYTES, EngineInstance, Fonts, Host, Storage};
 use super::protocol::{
-    Call, Event, IDENTITY, LEN_BYTES, Picture, SPILL_BYTES_HEAD, spill_bytes_head, spill_write_head,
+    BYTES_MOST, Call, Event, IDENTITY, LEN_BYTES, OUTPUT_MOST, Picture, SPILL_BYTES_HEAD,
+    spill_bytes_head, spill_write_head,
 };
 
 /// The switch that makes the host binary an engine process (Chromium's `--type=renderer`).
@@ -31,6 +32,9 @@ pub fn switch_of(role: Role) -> &'static str {
         Role::Chrome => CHROME_SWITCH,
         Role::Network => {
             panic!("the network role runs the network process, never an engine instance")
+        }
+        Role::Renderer => {
+            panic!("the renderer role runs renderer_process, never an engine instance")
         }
         #[cfg(target_os = "linux")]
         Role::Fonts => panic!("the fonts role runs the font process, never an engine instance"),
@@ -79,10 +83,12 @@ fn send(e: &Event) {
 }
 
 fn output(stream: u8, bytes: &[u8]) {
-    send(&Event::Output {
-        stream,
-        bytes: bytes.to_vec(),
-    });
+    for part in bytes.chunks(OUTPUT_MOST) {
+        send(&Event::Output {
+            stream,
+            bytes: part.to_vec(),
+        });
+    }
 }
 
 fn record(rec: &[u8]) {
@@ -493,9 +499,13 @@ fn send_raw(bytes: &[u8]) {
     }
 }
 
-/// `Event::SpillWrite` over the concatenation of `parts`, streamed from them, and the zone's key.
+/// `Event::SpillWrite` over the concatenation of `parts`, streamed from them, and the zone's key, or 0 where it refuses the
+/// blob, as it would one over BYTES_MOST.
 fn spill_write(parts: &[&[u8]]) -> u64 {
     let len = parts.iter().map(|p| p.len() as u64).sum();
+    if len > BYTES_MOST {
+        return 0;
+    }
     send_raw(&spill_write_head(len));
     for p in parts {
         send_raw(p);

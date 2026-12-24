@@ -8,8 +8,10 @@ use renderer_js::{finish, heap};
 
 fn main() {
     let store = Store::new();
-    let mut world = World::new(&heap());
+    let mut world = World::new(&heap(1 << 32));
     let mut interpreter = Interpreter::new(&store);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    interpreter.start = now.expect("a time after 1970").as_millis() as f64;
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
     for file in std::env::args().skip(1) {

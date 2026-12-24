@@ -8,20 +8,29 @@
 use super::seccomp::{ArgMask, Filter};
 use crate::Role;
 
+/// linux/mman.h's MAP_DROPPABLE, which the vDSO's getrandom maps its state with.
+const MAP_DROPPABLE: libc::c_int = 0x08;
+
 /// The rules every role shares: the allocator's memory calls without PROT_EXEC, the runtime's signals,
-/// randomness, the clock, and abort(3), which raises SIGABRT on its own thread (a CHECK).
+/// randomness, the clock, and abort(3), which raises SIGABRT on its own thread (a CHECK). What a call's flags, operation,
+/// advice or clock may be is what Chromium 159.0.8154.112's renderer holds it to
+/// (sandbox/linux/seccomp-bpf-helpers/syscall_parameters_restrictions.cc and baseline_policy.cc), or less.
 fn common() -> Filter {
     let mut f = Filter::new();
-    let no_exec = [ArgMask::clear(2, libc::PROT_EXEC as u64)];
+    let read_write = ArgMask::clear(2, !(libc::PROT_READ | libc::PROT_WRITE) as u64);
+    // RestrictMmapFlags, which names MAP_HUGETLB and MAP_POPULATE as left out on purpose.
+    let mapped = libc::MAP_SHARED
+        | libc::MAP_PRIVATE
+        | libc::MAP_FIXED
+        | libc::MAP_ANONYMOUS
+        | libc::MAP_NORESERVE
+        | libc::MAP_STACK
+        | MAP_DROPPABLE;
     for nr in [
         libc::SYS_close,
         libc::SYS_brk,
         libc::SYS_munmap,
         libc::SYS_mremap,
-        libc::SYS_madvise,
-        libc::SYS_futex,
-        libc::SYS_getrandom,
-        libc::SYS_clock_gettime,
         libc::SYS_rt_sigaction,
         libc::SYS_rt_sigprocmask,
         libc::SYS_rt_sigreturn,
@@ -35,10 +44,60 @@ fn common() -> Filter {
     }
     // Rust's OwnedFd drop checks the descriptor is open with F_GETFD before it closes it where debug
     // assertions are armed (the host-dev regime), which the probe's sealed engine role measured.
-    f.allow_if(libc::SYS_mmap, &no_exec)
-        .allow_if(libc::SYS_mprotect, &no_exec)
-        .allow_if(libc::SYS_tgkill, &[ArgMask::eq(2, libc::SIGABRT as u64)])
-        .allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, libc::F_GETFD as u64)]);
+    f.allow_if(
+        libc::SYS_mmap,
+        &[read_write, ArgMask::clear(3, !mapped as u64)],
+    )
+    .allow_if(libc::SYS_mprotect, &[read_write])
+    .allow_if(libc::SYS_tgkill, &[ArgMask::eq(2, libc::SIGABRT as u64)])
+    .allow_if(libc::SYS_fcntl, &[ArgMask::eq(1, libc::F_GETFD as u64)])
+    // RestrictGetRandom.
+    .allow_if(
+        libc::SYS_getrandom,
+        &[ArgMask::int(
+            2,
+            0,
+            (libc::GRND_NONBLOCK | libc::GRND_INSECURE) as i32,
+        )],
+    );
+    // RestrictClockID: no clock of another process and none a descriptor names.
+    for clock in [
+        libc::CLOCK_REALTIME,
+        libc::CLOCK_MONOTONIC,
+        libc::CLOCK_PROCESS_CPUTIME_ID,
+        libc::CLOCK_THREAD_CPUTIME_ID,
+        libc::CLOCK_MONOTONIC_RAW,
+        libc::CLOCK_REALTIME_COARSE,
+        libc::CLOCK_MONOTONIC_COARSE,
+        libc::CLOCK_BOOTTIME,
+    ] {
+        f.allow_if(libc::SYS_clock_gettime, &[ArgMask::int(0, clock, 0)]);
+    }
+    // RestrictFutex: none of the priority-inheriting operations, where the kernel's own faults have been.
+    for op in [
+        libc::FUTEX_WAIT,
+        libc::FUTEX_WAKE,
+        libc::FUTEX_REQUEUE,
+        libc::FUTEX_CMP_REQUEUE,
+        libc::FUTEX_WAKE_OP,
+        libc::FUTEX_WAIT_BITSET,
+        libc::FUTEX_WAKE_BITSET,
+    ] {
+        let either = libc::FUTEX_PRIVATE_FLAG | libc::FUTEX_CLOCK_REALTIME;
+        f.allow_if(libc::SYS_futex, &[ArgMask::int(1, op, either)]);
+    }
+    // Any other advice answers EPERM, as there: merging pages with other processes' (MADV_MERGEABLE) is one.
+    for advice in [
+        libc::MADV_NORMAL,
+        libc::MADV_RANDOM,
+        libc::MADV_WILLNEED,
+        libc::MADV_DONTNEED,
+        libc::MADV_FREE,
+        libc::MADV_REMOVE,
+    ] {
+        f.allow_if(libc::SYS_madvise, &[ArgMask::int(2, advice, 0)]);
+    }
+    f.errno(libc::SYS_madvise, libc::EPERM);
     f
 }
 
@@ -113,7 +172,7 @@ pub(super) fn filter(role: Role) -> Filter {
         Role::Network => network_filter(),
         // The chrome process is an engine instance over the chrome's own document, so it makes the engine's
         // calls and no other.
-        Role::Engine | Role::Chrome => engine_filter(),
+        Role::Engine | Role::Chrome | Role::Renderer => engine_filter(),
     }
 }
 

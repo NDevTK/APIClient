@@ -58,6 +58,28 @@ pub fn session_ending() -> bool {
     SESSION_END.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The person keeps the browser: a page's question took back the requests to close it that arrived until now.
+pub fn withdraw_close_requests() {
+    CLOSES_WITHDRAWN.store(close_requests(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether the browser is to end: the session does, or a request to close it stands.
+pub fn closing() -> bool {
+    closing_since().is_some()
+}
+
+/// When the browser was first seen to end, which every wait of its last seconds counts from.
+pub fn closing_since() -> Option<std::time::Instant> {
+    let withdrawn = CLOSES_WITHDRAWN.load(std::sync::atomic::Ordering::Relaxed);
+    let mut since = CLOSING_SINCE.lock().expect("no holder panics");
+    if session_ending() || close_requests() != withdrawn {
+        since.get_or_insert_with(std::time::Instant::now);
+    } else {
+        *since = None;
+    }
+    *since
+}
+
 /// Whether either request arrived since `arm_stop_request`: what wakes a pump.
 pub fn stop_requested() -> bool {
     close_requests() > 0 || session_ending()
@@ -66,6 +88,8 @@ pub fn stop_requested() -> bool {
 /// Counted and set by the backend's handler, which may run on a signal or a console thread.
 pub(crate) static CLOSE_REQUESTS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+static CLOSING_SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+static CLOSES_WITHDRAWN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub(crate) static SESSION_END: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 

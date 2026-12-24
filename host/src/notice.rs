@@ -238,7 +238,7 @@ fn local_response(
     }
     let response = (!content_type.is_empty()).then_some((content_type, body));
     let srcdoc = address == "about:srcdoc";
-    if !srcdoc && !Url::parse(address).is_ok_and(|u| u.scheme() == "data") {
+    if !srcdoc && !Url::parse(address, None).is_some_and(|u| u.scheme() == "data") {
         return match (about_base, response) {
             ("-", None) => Ok(None),
             _ => Err("a response for an address that is fetched"),
@@ -251,7 +251,7 @@ fn local_response(
     }
     let about_base_url = match (about_base, srcdoc) {
         ("-", false) => None,
-        (base, true) if Url::parse(base).is_ok() => Some(base.to_owned()),
+        (base, true) if Url::parse(base, None).is_some() => Some(base.to_owned()),
         _ => return Err("an about base URL that disagrees with its address"),
     };
     Ok(Some(Local {
@@ -879,7 +879,7 @@ fn judge_route_seed(
         );
         return Ok(Effect::None);
     };
-    let address = Url::parse(f[1]).map_err(|e| bad(&format!("an address that is no URL ({e})")))?;
+    let address = Url::parse(f[1], None).ok_or_else(|| bad("an address that is no URL"))?;
     let origin = crate::fetch::origin_of_url(&address);
     if !matches!(origin, Origin::Tuple { .. }) || origin != issuer.record.origin {
         return Err(bad(
@@ -1323,7 +1323,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         let delta = f.get(2).and_then(|d| d.parse::<i64>().ok());
         let url = f
             .get(3)
-            .filter(|u| url::Url::parse(u).is_ok_and(|p| p.as_str() == **u));
+            .filter(|u| url::Url::parse(u, None).is_some_and(|p| p.as_str() == **u));
         let (Some(step), Some(delta), Some(url), 4) = (step, delta, url, f.len()) else {
             return Err(EngineFailure(format!(
                 "a history.step notice is not a step, a delta and a serialized URL: {line:?}"
@@ -1382,7 +1382,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         }
         let url = f
             .get(3)
-            .filter(|u| url::Url::parse(u).is_ok_and(|p| p.as_str() == **u));
+            .filter(|u| url::Url::parse(u, None).is_some_and(|p| p.as_str() == **u));
         let (Some(handling), Some(url), 4) = (handling, url, f.len()) else {
             return Err(EngineFailure(format!(
                 "a history.load notice is not a history handling, a document and a serialized URL: {line:?}"
@@ -1751,7 +1751,7 @@ mod tests {
         use crate::registry::{Navigable, Seated};
         use apiclient_zone::egress_policy::Role;
         let mut r = Registry::new();
-        let a = url::Url::parse("https://a.test/").unwrap();
+        let a = url::Url::parse("https://a.test/", None).unwrap();
         for (id, role, name) in [(1, Role::Person, "p1"), (2, Role::Solving, "d1")] {
             let g = r.new_group(role);
             let k = r.agent_cluster_key(g, &a, false);
@@ -1881,7 +1881,7 @@ mod tests {
                 },
             ),
         ] {
-            let u = url::Url::parse(url).unwrap();
+            let u = url::Url::parse(url, None).unwrap();
             let k = r.agent_cluster_key(g, &u, true);
             r.add_instance(InstanceId(id), g, k, crate::fetch::origin_of_url(&u));
             r.seat(
@@ -1967,7 +1967,7 @@ mod tests {
         use apiclient_zone::egress_policy::Role;
         let mut r = Registry::new();
         let g = r.new_group(Role::Solving);
-        let u = url::Url::parse("https://a.test/").unwrap();
+        let u = url::Url::parse("https://a.test/", None).unwrap();
         let k = r.agent_cluster_key(g, &u, true);
         r.add_instance(InstanceId(1), g, k, crate::fetch::origin_of_url(&u));
         r.seat(

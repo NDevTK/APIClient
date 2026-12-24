@@ -1,52 +1,99 @@
-//! A document that runs: its parser and its scripts in one world, one at a time. What a page is lies in the world's records and
-//! on its stack, so it rests anywhere, a fork copies it and any thread goes on with it.
+//! A document that runs: its parser, its scripts and what waits for its turn, in one world. What a page is lies in the world's
+//! records and on its stack, so it rests anywhere, a fork copies it and any thread goes on with it.
 //!
-//! Residual: there is one document, its inline scripts and `document.write`. The diff that joins the event loop runs what waits
-//! for its turn, and scripts with a `src` are fetched then; until then such a script does nothing, and a page ends with its parser.
+//! `run` goes on until the page has to be told something: what a script it asked for holds, or that time passes.
 #![forbid(unsafe_code)]
 
 pub mod source;
 
 use renderer_base::{Text, Work};
-use renderer_compile::compiler;
-use renderer_dom::{Kind as NodeKind, Node};
+use renderer_dom::Node;
 use renderer_heap::{Heap, Kind, Ref, Value, World, record};
-use renderer_html::{Html, Parser, Place, Start};
+use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
-use renderer_js::machine;
+use renderer_js::machine::{self, Machine, operands};
+use renderer_js::object::ObjectValue;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
+use renderer_web::member::{thread, web};
+use renderer_web::request::{self, Request};
+pub use renderer_web::request::{Filter, Reply, Sent, Use};
+use renderer_web::script::{self, Prepared};
+use renderer_web::tasks::{self, Ready};
+use renderer_web::{body, javascript, markup, window};
 use std::sync::Arc;
 
 record! {
     /// What the world's anchor names, and nothing beside it is held outside of the world.
     pub struct Page = 20 {
-        /// 1 while the script runs that makes the page's own objects, before the parser begins.
-        begins: u8,
         /// 1 while the parser reads what the script on top of the stack writes.
         parses: u8,
-        /// How many scripts threw what nothing caught.
-        thrown: u32,
+        /// 1 if who runs the page was told that nothing is left to do now: then time goes on.
+        waited: u8,
+        /// What the stack is for, a `Runs`.
+        runs: u16,
+        /// How far the document is, a `Phase`.
+        phase: u16,
         path: Ref<Path>,
         document: Ref<Node>,
         parser: Ref<Parser>,
+        /// HTML §4.12.1.1 "pending parsing-blocking script", a `Request`.
+        blocks: Ref<Request>,
+        /// The request that the machine at the bottom of the stack ends.
+        running: Ref<Request>,
+        /// How many of the scripts for the end of the document had their turn.
+        deferred: f64,
         /// The text a script writes, while the driver that asked for it looks, or a hole.
         written: Value,
     }
 }
 
+/// What the machine at the bottom of the stack is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u16)]
+enum Runs {
+    /// A task, and the jobs behind it.
+    Task = 0,
+    Jobs,
+    /// A script that the parser met, whose jobs are its own work.
+    Script,
+    /// A task of `javascript::evaluate`, which gives the text of the next document or undefined.
+    Address,
+}
+
+/// HTML §13.2.7 The end, its steps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u16)]
+enum Phase {
+    /// The parser has more to read.
+    Parses = 0,
+    /// The scripts for the end run.
+    Deferred,
+    /// DOMContentLoaded is queued, and the load event waits for what delays it.
+    Loads,
+    /// The load event is queued.
+    Done,
+}
+
+/// A store of what pages name, with the interfaces of the web.
+pub fn store() -> Store {
+    Store::with(renderer_web::tables())
+}
+
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[Kind::of::<Page>()];
 
-pub fn heap() -> Arc<Heap> {
+/// A heap for pages, of so many bytes at most.
+pub fn heap(ceiling: usize) -> Arc<Heap> {
     let kinds = [
         renderer_js::KINDS,
         renderer_dom::KINDS,
         renderer_html::KINDS,
+        renderer_web::KINDS,
         KINDS,
     ];
-    Heap::new(&kinds.concat())
+    Heap::new(&kinds.concat(), ceiling)
 }
 
 /// Why a page rests.
@@ -57,46 +104,108 @@ pub enum Rest {
     /// The parser's work is done, or the world is to be traced before its next step.
     Quantum,
     Full,
-    /// A script writes this text into the document, for a driver that asked with [`Pages::asks_writes`]. The parser stands where
-    /// the text goes, and gets it when the page goes on.
+    /// The page wants what stands at the address: who runs it gives [`Pages::answer`] now or later.
+    Ask(Asked),
+    /// There is nothing to do before a request is answered, or before so many milliseconds pass on the page's clock, if it has a
+    /// task for that time. They pass when the page goes on without an answer.
+    Waits {
+        requests: u32,
+        time: Option<f64>,
+    },
+    /// A script gives a parser this text, for a driver that asked with [`Pages::asks_writes`]: `document.write()` that of the
+    /// page, and the member of this name one of a fragment, whose scripts do not run. The parser stands where the text goes, and
+    /// gets it when the page goes on.
     Write {
+        sink: Name,
         parser: Ref<Parser>,
         text: Value,
     },
     /// The program that an attack brings called `fired` with this.
     Fired(Value),
+    /// The page came to something that is not built, and goes on without it.
+    Missed(&'static str),
     /// The parser has read what it has: more of the document goes to [`Parser::feed`], or [`Parser::close`].
     Input,
     Done,
+}
+
+/// A request of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Asked {
+    pub id: u32,
+    pub purpose: Use,
+    /// Its record, whose texts say what of them is unknown.
+    pub request: Ref<Request>,
+}
+
+/// What came of a request.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Answer {
+    /// What came over the network, whatever its status.
+    Reply(Reply),
+    /// An image of so many pixels.
+    Image(u32, u32),
+    /// Nothing, or not what was asked for.
+    Failed,
 }
 
 /// What a thread needs to run pages, nothing of any one of them.
 pub struct Pages<'s> {
     pub store: &'s Store,
     pub interpreter: Interpreter<'s>,
-    html: Html<'s>,
     /// Whether a page rests at each write.
     pub asks_writes: bool,
+    /// Whether the text of an exception that nobody caught or canceled is printed.
+    pub prints_errors: bool,
 }
+
+/// What the clock of a page shows first, in milliseconds since 1970: the 24th of December 2026.
+///
+/// Residual: it is to be the time of the visit, which who runs the page knows and a path keeps. The message that begins a document
+/// brings it; until then `Pages::interpreter` can be given another, and every page is loaded on one day.
+const START: f64 = 1_798_070_400_000.0;
 
 impl<'s> Pages<'s> {
     pub fn new(store: &'s Store) -> Pages<'s> {
+        let mut interpreter = Interpreter::new(store);
+        interpreter.start = START;
         Pages {
             store,
-            interpreter: Interpreter::new(store),
-            html: Html::new(store),
+            interpreter,
             asks_writes: false,
+            prints_errors: false,
         }
     }
 
     /// Opens a page in an empty world. `sources`: what `window.name` and the parts of `location` hold, by these names.
-    ///
-    /// Residual: they are read once, before the first script, since the engine has no getters yet. The diff that binds the
-    /// Location interface reads each where a script does; until then a driver that asks for sources sees a read of each on every
-    /// page.
     pub fn open(&mut self, world: &mut World, sources: &[(&str, &str)]) {
         let path = self.interpreter.path(&mut world.mem);
-        let document = Node::document(&mut world.mem);
+        let document = renderer_web::open(&mut self.interpreter, &mut world.mem, sources);
+        self.load(world, path, document);
+    }
+
+    /// The document that a javascript: address came to takes the place of the page's.
+    fn renew(&mut self, world: &mut World, text: Value) {
+        let path = Self::path(world);
+        let document = javascript::renew(&mut self.interpreter, &mut world.mem);
+        self.load(world, path, document);
+        // Half of a pair is no character of the bytes that the text goes by.
+        let whole = text::whole(self.store, &world.mem, text);
+        let sent = Text::from(&whole.to_string()[..]);
+        let text = if sent == whole {
+            text
+        } else {
+            Value::name(self.store.intern(sent).0)
+        };
+        let parser = Self::parser(world);
+        Parser::feed(&mut world.mem, parser, text);
+        Parser::close(&mut world.mem, parser);
+        let restore = web(self.store).restore;
+        self.begin(world, Runs::Jobs, restore, &operands([]));
+    }
+
+    /// Begins to load a document.
+    fn load(&mut self, world: &mut World, path: Ref<Path>, document: Ref<Node>) {
         let parser = Parser::new(
             &mut world.mem,
             Start {
@@ -107,30 +216,54 @@ impl<'s> Pages<'s> {
             },
         );
         let (page, new) = world.mem.make::<Page>(0);
-        (new.begins, new.path, new.document, new.parser) = (1, path, document, parser);
+        (new.path, new.document, new.parser) = (path, document, parser);
         world.set_anchor(page);
-        let mut own = "var document = { write: write }, location = {}, name;".to_owned();
-        for (source, text) in sources {
-            let place = source.strip_prefix("window.").unwrap_or(source);
-            own += &format!("{place} = unknown({source:?}, {text:?});");
-        }
-        let code = compiler::compile(self.store, &own).expect("the page's own script is read");
-        self.interpreter
-            .enter(&mut world.mem, &mut world.stack, path, code);
     }
 
-    /// Where the parser would stand behind this text, if the script on top of the stack wrote it. Only for a fork that nothing
-    /// goes on with: scripts in the text do not run.
-    pub fn place_behind(&mut self, world: &mut World, text: Value) -> Place {
-        let parser = Self::parser(world);
-        Parser::write(&mut world.mem, parser, text);
+    /// Lets so many milliseconds pass on the page's clock.
+    pub fn pass(&mut self, world: &mut World, time: f64) {
+        let path = Self::path(world);
+        world.mem.edit(path).time += time;
+    }
+
+    /// Has a page that rests with [`Rest::Waits`] rest there once more when it goes on, instead of letting time pass.
+    pub fn waits_again(&self, world: &mut World) {
+        let page = world.anchor::<Page>();
+        world.mem.edit(page).waited = 0;
+    }
+
+    /// What the page asks for, as who sends it reads it.
+    pub fn sent(&self, world: &World, asked: Asked) -> Sent {
+        Sent::of(&self.interpreter, &world.mem, asked.request)
+    }
+
+    /// Answers the request of this number. One that nobody waits for any more is left as it is.
+    pub fn answer(&mut self, world: &mut World, id: u32, answer: Answer) {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let mem = &mut world.mem;
+        let answer = match answer {
+            Answer::Reply(reply) => body::reply(&self.interpreter, mem, &reply),
+            Answer::Failed => Value::NULL,
+            Answer::Image(width, height) => request::size(mem, width, height),
+        };
+        request::answer(&self.interpreter, mem, id, answer);
+        let page = world.anchor::<Page>();
+        world.mem.edit(page).waited = 0;
+    }
+
+    /// Where the parser of a [`Rest::Write`] would stand behind this text. Only for a fork that nothing goes on with: scripts in
+    /// the text do not run.
+    pub fn place_behind(&mut self, world: &mut World, parser: Ref<Parser>, text: Value) -> Place {
+        if parser == Self::parser(world) {
+            Parser::write(&mut world.mem, parser, text);
+        } else {
+            Parser::feed(&mut world.mem, parser, text);
+        }
+        let html = markup::html(&mut self.interpreter);
         loop {
-            match self
-                .html
-                .parse(&mut world.mem, parser, &mut Work::new(1 << 20))
-            {
+            match html.parse(self.store, &mut world.mem, parser, &mut Work::new(1 << 20)) {
                 renderer_html::Rest::Input | renderer_html::Rest::Done => break,
-                renderer_html::Rest::Script(_) => Self::script_ran(world),
+                renderer_html::Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
                 renderer_html::Rest::Quantum | renderer_html::Rest::Full => {}
             }
         }
@@ -145,25 +278,51 @@ impl<'s> Pages<'s> {
         world.mem.get(world.anchor::<Page>()).parser
     }
 
-    /// How many scripts threw what nothing caught.
+    /// How many exceptions were reported that no listener canceled.
     pub fn thrown(world: &World) -> u32 {
-        world.mem.get(world.anchor::<Page>()).thrown
+        let realm = world.mem.get(Self::path(world)).realm;
+        world.mem.get(window::of_realm(&world.mem, realm)).thrown
+    }
+
+    /// What scripts threw that nothing caught and no listener canceled since this was asked last, on whatever path.
+    pub fn threw(&mut self) -> Vec<String> {
+        std::mem::take(&mut thread(&mut self.interpreter).threw)
     }
 
     /// Goes on until the page rests.
     pub fn run(&mut self, world: &mut World, work: &mut Work) -> Rest {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        thread(&mut self.interpreter).prints_errors = self.prints_errors;
         loop {
+            if let Some(missed) = thread(&mut self.interpreter).missed.pop() {
+                return Rest::Missed(missed);
+            }
+            if let Some(asked) = tasks::untold(&self.interpreter, &mut world.mem) {
+                let of = world.mem.get(asked);
+                return Rest::Ask(Asked {
+                    id: of.id,
+                    purpose: of.purpose(),
+                    request: asked,
+                });
+            }
             let page = world.anchor::<Page>();
             if world.mem.get(page).written != Value::HOLE {
                 let page = world.mem.edit(page);
-                page.parses = 1;
                 let (parser, text) = (page.parser, std::mem::take(&mut page.written));
+                // A parser that waits for a script reads nothing before it ran: the text stands ready, and the writer goes on.
+                let is_blocked = !page.blocks.is_none();
+                page.parses = u8::from(!is_blocked);
                 Parser::write(&mut world.mem, parser, text);
+                if is_blocked {
+                    machine::answer(&mut world.stack, Value::UNDEFINED);
+                }
             }
-            let rest = if world.stack.size() == 0 || world.mem.get(page).parses != 0 {
+            let rest = if world.mem.get(page).parses != 0 {
                 self.parse(world, work)
-            } else {
+            } else if world.stack.size() > 0 {
                 self.script(world, work)
+            } else {
+                self.next(world, work)
             };
             if let Some(rest) = rest {
                 return rest;
@@ -171,62 +330,199 @@ impl<'s> Pages<'s> {
         }
     }
 
-    fn script_ran(world: &mut World) {
-        let parser = Self::parser(world);
-        Parser::script_ran(&mut world.mem, parser);
+    fn begin(
+        &mut self,
+        world: &mut World,
+        runs: Runs,
+        machine: Machine,
+        given: &machine::Operands,
+    ) {
+        let page = world.anchor::<Page>();
+        let web = web(self.store);
+        let running = match machine {
+            machine if machine == web.execute => given[2],
+            machine if machine == web.loaded => given[0],
+            _ => Value::HOLE,
+        };
+        let running = match running {
+            Value::HOLE | Value::NULL => Ref::NONE,
+            running => request::request(running),
+        };
+        let of = world.mem.edit(page);
+        (of.runs, of.waited, of.running) = (runs as u16, 0, running);
+        let path = of.path;
+        self.interpreter
+            .begin(&mut world.mem, &mut world.stack, path, machine, given);
     }
 
-    fn parses(&self, world: &mut World, yes: bool) {
+    /// Ends what is on the stack, for who comes to what is not built and wants the page to go on with the next.
+    pub fn abandon(&mut self, world: &mut World) {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        while world.stack.size() > 0 {
+            world.stack.pop(&world.mem);
+        }
         let page = world.anchor::<Page>();
-        world.mem.edit(page).parses = u8::from(yes);
+        let of = world.mem.edit(page);
+        let (parser, running) = (of.parser, of.running);
+        (of.parses, of.running) = (0, Ref::NONE);
+        while Parser::has_insertion_point(&world.mem, parser) {
+            Parser::script_ran(&mut world.mem, parser);
+        }
+        script::abandoned(&self.interpreter, &mut world.mem, running);
+    }
+
+    /// Takes up what comes next, with nothing on the stack.
+    fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
+        let page = world.anchor::<Page>();
+        let of = world.mem.get(page);
+        let (phase, blocks, parser, deferred) = (of.phase, of.blocks, of.parser, of.deferred);
+        let all = tasks::of(&self.interpreter, &world.mem);
+        let web = web(self.store);
+        if phase == Phase::Parses as u16 {
+            if blocks.is_none() {
+                return self.parse(world, work);
+            }
+            if world.mem.get(blocks).answer != Value::HOLE {
+                world.mem.edit(page).blocks = Ref::NONE;
+                Parser::script_runs(&mut world.mem, parser);
+                self.execute(world, blocks, Runs::Script);
+                return None;
+            }
+        } else if phase == Phase::Deferred as u16 {
+            match world.mem.get(all).deferred.get(&world.mem, deferred as u32) {
+                Some(next) => {
+                    let next = request::request(next);
+                    if world.mem.get(next).answer != Value::HOLE {
+                        world.mem.edit(page).deferred = deferred + 1.0;
+                        self.execute(world, next, Runs::Task);
+                        return None;
+                    }
+                }
+                None => {
+                    tasks::queue(&self.interpreter, &mut world.mem, web.content_loaded, []);
+                    world.mem.edit(page).phase = Phase::Loads as u16;
+                }
+            }
+        }
+        let of = world.mem.get(all);
+        let is_free = of.scripts == 0 && of.images == 0;
+        if world.mem.get(page).phase == Phase::Loads as u16 && is_free {
+            let complete = Value::int(Ready::Complete as i32);
+            tasks::queue(&self.interpreter, &mut world.mem, web.becomes, [complete]);
+            world.mem.edit(page).phase = Phase::Done as u16;
+        }
+        self.task(world)
+    }
+
+    /// Begins the next task, or says that there is none now.
+    fn task(&mut self, world: &mut World) -> Option<Rest> {
+        let page = world.anchor::<Page>();
+        let due = tasks::due(&self.interpreter, &mut world.mem);
+        let requests = world.mem.get(tasks::of(&self.interpreter, &world.mem)).open;
+        if due.is_none_or(|due| due > 0.0) {
+            if due.is_none() && requests == 0 {
+                return Some(Rest::Done);
+            }
+            if due.is_none() || world.mem.get(page).waited == 0 {
+                world.mem.edit(page).waited = 1;
+                return Some(Rest::Waits {
+                    requests,
+                    time: due,
+                });
+            }
+        }
+        let next = tasks::next(&self.interpreter, &mut world.mem);
+        let (machine, given) = next.expect("a task is due");
+        let is_address = machine == web(self.store).javascript;
+        let runs = if is_address {
+            Runs::Address
+        } else {
+            Runs::Task
+        };
+        self.begin(world, runs, machine, &given);
+        None
+    }
+
+    fn execute(&mut self, world: &mut World, r: Ref<Request>, runs: Runs) {
+        let of = world.mem.get(r);
+        let given = [
+            Value::object(of.element),
+            of.answer,
+            request::value(r),
+            Value::TRUE,
+        ];
+        self.begin(world, runs, web(self.store).execute, &operands(given));
     }
 
     /// The parser goes on, with the script that wrote on the stack if one did.
     fn parse(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let parser = Self::parser(world);
-        match self.html.parse(&mut world.mem, parser, work) {
+        let html = markup::html(&mut self.interpreter);
+        let rest = html.parse(self.store, &mut world.mem, parser, work);
+        for image in Parser::take_images(&mut world.mem, parser) {
+            script::update_image(&mut self.interpreter, &mut world.mem, image);
+        }
+        match rest {
             renderer_html::Rest::Quantum => Some(Rest::Quantum),
             renderer_html::Rest::Full => Some(Rest::Full),
-            renderer_html::Rest::Script(node) => {
-                self.start(world, node);
-                None
-            }
+            renderer_html::Rest::Script(node) => self.prepare(world, node),
             renderer_html::Rest::Input if world.stack.size() > 0 => {
                 // HTML §8.4.3 document.write(): all that was written is read, and the script goes on.
-                self.parses(world, false);
-                machine::answer(&mut world.stack, Value::UNDEFINED);
+                self.go_back(world);
                 None
             }
-            renderer_html::Rest::Input => Some(Rest::Input),
-            renderer_html::Rest::Done => Some(Rest::Done),
+            renderer_html::Rest::Input => {
+                let due = tasks::due(&self.interpreter, &mut world.mem);
+                if due.is_some_and(|due| due <= 0.0) {
+                    return self.task(world);
+                }
+                Some(Rest::Input)
+            }
+            renderer_html::Rest::Done => {
+                let page = world.anchor::<Page>();
+                world.mem.edit(page).phase = Phase::Deferred as u16;
+                let given = operands([Value::int(Ready::Interactive as i32)]);
+                self.begin(world, Runs::Task, web(self.store).becomes, &given);
+                None
+            }
         }
     }
 
-    /// HTML §4.12.1.1 "prepare the script element", for a classic inline one, which runs at once.
-    fn start(&mut self, world: &mut World, node: Ref<Node>) {
-        let mem = &mut world.mem;
-        let mut source: Vec<u16> = Vec::new();
-        let mut child = mem.get(node).first();
-        while !child.is_none() {
-            if mem.get(child).is(NodeKind::Text) {
-                source.extend(text::whole(self.store, mem, mem.get(child).data()).units());
+    /// The script that writes goes on.
+    fn go_back(&mut self, world: &mut World) {
+        let page = world.anchor::<Page>();
+        world.mem.edit(page).parses = 0;
+        machine::answer(&mut world.stack, Value::UNDEFINED);
+    }
+
+    /// The parser met the end of a script element, whose text runs now, later or not at all.
+    fn prepare(&mut self, world: &mut World, node: Ref<Node>) -> Option<Rest> {
+        let page = world.anchor::<Page>();
+        let parser = Self::parser(world);
+        let is_nested = world.stack.size() > 0;
+        match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
+            Prepared::Nothing => Parser::script_ran(&mut world.mem, parser),
+            Prepared::Runs(source, of) => {
+                let given = operands([Value::object(node), source, of, Value::boolean(!is_nested)]);
+                let execute = web(self.store).execute;
+                world.mem.edit(page).parses = 0;
+                if is_nested {
+                    let path = Self::path(world);
+                    self.interpreter
+                        .begin(&mut world.mem, &mut world.stack, path, execute, &given);
+                } else {
+                    self.begin(world, Runs::Script, execute, &given);
+                }
             }
-            child = mem.get(child).next();
+            Prepared::Blocks(request) => {
+                Parser::script_ran(&mut world.mem, parser);
+                world.mem.edit(page).blocks = request;
+                if is_nested {
+                    self.go_back(world);
+                }
+            }
         }
-        let source = Text::from_units(&source).to_string();
-        match compiler::compile(self.store, &source) {
-            Ok(code) => {
-                self.parses(world, false);
-                let path = Self::path(world);
-                self.interpreter
-                    .enter(&mut world.mem, &mut world.stack, path, code);
-            }
-            Err(_) => {
-                let page = world.anchor::<Page>();
-                world.mem.edit(page).thrown += 1;
-                Self::script_ran(world);
-            }
-        }
+        None
     }
 
     fn script(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
@@ -234,33 +530,38 @@ impl<'s> Pages<'s> {
         let rest = self
             .interpreter
             .run(&mut world.mem, &mut world.stack, path, work);
+        let page = world.anchor::<Page>();
         match rest {
-            interpret::Rest::Done(_) | interpret::Rest::Thrown(_) => {
-                let page = world.anchor::<Page>();
-                let threw = matches!(rest, interpret::Rest::Thrown(_));
-                world.mem.edit(page).thrown += u32::from(threw);
-                // HTML §8.1.4.3 "clean up after running script": the jobs run before anything else does.
-                let (mem, stack) = (&mut world.mem, &mut world.stack);
-                if self.interpreter.enter_job(mem, stack, path) {
-                    return None;
-                }
-                let page = world.mem.edit(page);
-                if std::mem::take(&mut page.begins) == 0 {
-                    Self::script_ran(world);
+            interpret::Rest::Done(text)
+                if world.mem.get(page).runs == Runs::Address as u16 && text != Value::UNDEFINED =>
+            {
+                self.renew(world, text);
+                None
+            }
+            interpret::Rest::Done(_) => {
+                // HTML §8.1.7.3: the jobs run behind each task.
+                let runs = world.mem.get(page).runs;
+                let checkpoint = web(self.store).checkpoint;
+                if runs == Runs::Task as u16 || runs == Runs::Address as u16 {
+                    self.begin(world, Runs::Jobs, checkpoint, &operands([]));
+                } else if runs == Runs::Script as u16 {
+                    let parser = Self::parser(world);
+                    Parser::script_ran(&mut world.mem, parser);
                 }
                 None
+            }
+            interpret::Rest::Thrown(error) => {
+                unreachable!("what a task throws is reported: {error:?}")
             }
             interpret::Rest::Host {
                 call: Name::WRITE,
                 value: Value::HOLE,
-                threw,
                 ..
             } => {
                 // What the script wrote had a script, which has run.
-                let page = world.anchor::<Page>();
-                world.mem.edit(page).thrown += u32::from(threw);
-                Self::script_ran(world);
-                self.parses(world, true);
+                let parser = Self::parser(world);
+                Parser::script_ran(&mut world.mem, parser);
+                world.mem.edit(page).parses = 1;
                 None
             }
             interpret::Rest::Host {
@@ -268,19 +569,33 @@ impl<'s> Pages<'s> {
                 value,
                 ..
             } => {
-                let written = example(&world.mem, value).filter(|v| text::is_text(*v));
-                let Some(text) = written else {
-                    // Residual: a number or an object is written as its text once ToString is a machine that a native calls.
+                let parser = Self::parser(world);
+                if !Parser::has_insertion_point(&world.mem, parser) {
+                    let all = tasks::of(&self.interpreter, &world.mem);
+                    if world.mem.get(all).keeps == 0 {
+                        // Residual: document.open(), which makes the document anew. The diff that builds it goes on here.
+                        return Some(Rest::Script(interpret::Rest::Gap("document.open()")));
+                    }
                     machine::answer(&mut world.stack, Value::UNDEFINED);
                     return None;
-                };
-                let page = world.anchor::<Page>();
+                }
+                let written = example(&world.mem, value).filter(|v| text::is_text(*v));
+                let text = written.expect("document.write() gives its arguments as one text");
                 world.mem.edit(page).written = text;
-                let parser = Self::parser(world);
-                self.asks_writes.then_some(Rest::Write { parser, text })
+                self.asks_writes.then_some(Rest::Write {
+                    sink: Name::WRITE,
+                    parser,
+                    text,
+                })
             }
-            interpret::Rest::Host { value, .. } => {
+            interpret::Rest::Host { call, value, .. } => {
                 machine::answer(&mut world.stack, Value::UNDEFINED);
+                if let Some((parser, text)) = markup::asked(&world.mem, value) {
+                    let sink = call;
+                    return self
+                        .asks_writes
+                        .then_some(Rest::Write { sink, parser, text });
+                }
                 Some(Rest::Fired(value))
             }
             rest => Some(Rest::Script(rest)),

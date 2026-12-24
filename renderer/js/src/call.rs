@@ -1,7 +1,7 @@
 //! ECMAScript §7.3.13 Call ( F, V ), §7.3.14 Construct ( F ) and the [[Call]] and [[Construct]] of each kind of function,
 //! as frames put on the world's stack; and where a result goes that a frame leaves behind.
 
-use crate::builtins::{self, Call, Run, Stop};
+use crate::builtins::{Call, Home, Run, Stop};
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{self, Machine, Next, native, operands};
@@ -10,7 +10,7 @@ use crate::operate::Fault;
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
 use crate::realm::Intrinsic;
-use crate::store::{HIDDEN, Name};
+use crate::store::{HIDDEN, Name, ShapeId};
 use crate::text;
 use crate::unknown::{self, as_unknown};
 use renderer_base::Work;
@@ -58,7 +58,7 @@ impl Args {
         Args::of_list(mem, row, mem.get(row).cells)
     }
 
-    fn of_list(mem: &Mem, row: Ref<Row>, list: List) -> Args {
+    pub fn of_list(mem: &Mem, row: Ref<Row>, list: List) -> Args {
         let mut arguments = Args {
             count: list.len(),
             row,
@@ -133,7 +133,7 @@ pub fn is_constructor(interpreter: &Interpreter<'_>, mem: &Mem, v: Value) -> boo
                 .own_cell(function::CODE)
                 .as_int()
                 .expect("its number");
-            builtins::native(number as u32).constructs()
+            interpreter.store.tables.native(number as u32).constructs()
         }
         Class::Proxy => object.own_cell(2) == Value::int(3),
         _ => false,
@@ -306,7 +306,13 @@ impl<'s> Interpreter<'s> {
     fn arguments(&mut self, mem: &mut Mem, code: &Code, callee: Value, given: &[Value]) -> Value {
         let list = List::default().extend(mem, given.iter().copied());
         let above = mem.get(self.realm).object_prototype;
-        let (r, _) = Object::make(mem, Class::Arguments, self.store.root(2), above, 4);
+        let (r, _) = Object::make(
+            mem,
+            Class::Arguments,
+            ShapeId::root(Class::Arguments.own()),
+            above,
+            4,
+        );
         let length = Value::int(given.len() as i32);
         self.define_own(mem, r, Key::Name(Name::LENGTH), length, HIDDEN);
         if code.strict {
@@ -337,7 +343,7 @@ impl<'s> Interpreter<'s> {
         machine: Machine,
         given: &machine::Operands,
     ) {
-        let cells = machine.cells();
+        let cells = machine.cells(self.store);
         stack.push(mem, cells, Value::HOLE, 0, 0, 1);
         let frame = &mut stack.frame()[1..cells];
         frame.copy_from_slice(&machine::frame(machine, given)[1..cells]);
@@ -374,7 +380,10 @@ impl<'s> Interpreter<'s> {
     ) -> Result<Option<Value>, Stop> {
         let object = mem.get(callee);
         let (number, with) = (object.own_cell(function::CODE), object.own_cell(1));
-        let native = builtins::native(number.as_int().expect("a built-in has its number") as u32);
+        let native = self
+            .store
+            .tables
+            .native(number.as_int().expect("a built-in has its number") as u32);
         if new_target != Value::UNDEFINED && !native.constructs() {
             let name = self.show(mem, Value::object(callee));
             return Err(Stop::Throw(
@@ -397,8 +406,13 @@ impl<'s> Interpreter<'s> {
                 return read.map(Some);
             }
         }
-        if native.is_pure() && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v)))
-        {
+        // A machine of a text's own runs no code of the page where nothing it is given is an object.
+        let is_plain =
+            |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
+        let follows = native.is_pure()
+            || native.home == Intrinsic::TextPrototype as Home
+                && std::iter::once(&this).chain(given).all(is_plain);
+        if follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))) {
             return self.lift(mem, callee, this, given).map(Some);
         }
         let mut converted = Vec::new();
@@ -492,7 +506,7 @@ impl<'s> Interpreter<'s> {
     ) -> Option<Result<Value, Stop>> {
         let number = mem.get(native).own_cell(function::CODE).as_int();
         let number = number.expect("a built-in has its number") as u32;
-        if builtins::native(number).home != Intrinsic::TextPrototype {
+        if self.store.tables.native(number).home != Intrinsic::TextPrototype as Home {
             return None;
         }
         let name = self.store.natives()[number as usize];
@@ -565,6 +579,7 @@ impl<'s> Interpreter<'s> {
                 }
                 Next::Source { .. }
                 | Next::Ask(_)
+                | Next::Pattern(_)
                 | Next::Host { .. }
                 | Next::Throw(_)
                 | Next::Invoke(_)
@@ -592,6 +607,19 @@ impl<'s> Interpreter<'s> {
         if native.is_none() && unknown::example(mem, callee).is_some() {
             let gap = "the call of an unknown whose example is a function of the page";
             return Err(Stop::Gap(gap));
+        }
+        let pattern = given.get(1).and_then(|v| v.as_object());
+        if let Some(callee) = native
+            && pattern.is_some_and(|r| mem.get(r).is(Class::Regexp))
+            && unknown::example(mem, given[0]).is_some_and(text::is_text)
+        {
+            // What a pattern finds is asked where it is looked for, so the method runs on the unknown itself.
+            return Err(Stop::Invoke(Invoke {
+                callee: Value::object(callee),
+                this: given[0],
+                new_target: Value::UNDEFINED,
+                arguments: Args::of_slice(mem, &given[1..]),
+            }));
         }
         if let Some(native) = native
             && let Some(read) = self.read_of_text(mem, native, given)
@@ -660,7 +688,7 @@ impl<'s> Interpreter<'s> {
             .own_cell(function::CODE)
             .as_int()
             .expect("its number") as u32;
-        let cells = Machine::native(number).cells();
+        let cells = Machine::native(number).cells(self.store);
         stack.push(mem, cells, Value::HOLE, 0, 0, 1);
         stack.frame()[1..cells].copy_from_slice(&frame[1..cells]);
     }

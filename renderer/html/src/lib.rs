@@ -52,13 +52,15 @@ pub enum Rest {
 pub const KINDS: &[Kind] = &[Kind::of::<Parser>(), Kind::of::<state::Tree>()];
 
 /// A heap of the records a parser needs.
-pub fn heap() -> Arc<Heap> {
-    Heap::new(&[renderer_js::KINDS, renderer_dom::KINDS, KINDS].concat())
+pub fn heap(ceiling: usize) -> Arc<Heap> {
+    Heap::new(
+        &[renderer_js::KINDS, renderer_dom::KINDS, KINDS].concat(),
+        ceiling,
+    )
 }
 
 /// What a thread needs to run parsers, nothing of any one of them.
-pub struct Html<'s> {
-    store: &'s Store,
+pub struct Html {
     names: Names,
     /// The units at hand of a text that is not the store's.
     window: Vec<u16>,
@@ -67,19 +69,24 @@ pub struct Html<'s> {
 /// Units of a text of script that are at hand at once.
 const WINDOW: u32 = 1024;
 
-impl<'s> Html<'s> {
-    pub fn new(store: &'s Store) -> Html<'s> {
+impl Html {
+    pub fn new(store: &Store) -> Html {
         Html {
-            store,
             names: Names::new(store),
             window: Vec::new(),
         }
     }
 
     /// A parser of a fragment that goes into `context` (HTML §13.4 Parsing HTML fragments), which has no input yet.
-    pub fn fragment(&mut self, mem: &mut Mem, context: Ref<Node>, start: Start) -> Ref<Parser> {
+    pub fn fragment(
+        &mut self,
+        store: &Store,
+        mem: &mut Mem,
+        context: Ref<Node>,
+        start: Start,
+    ) -> Ref<Parser> {
         let r = Parser::new(mem, start);
-        let mut step = Step::load(self.store, &mut self.names, mem, r);
+        let mut step = Step::load(store, &mut self.names, mem, r);
         step.context = context;
         step.begin_fragment();
         step.save();
@@ -87,8 +94,8 @@ impl<'s> Html<'s> {
     }
 
     /// Goes on with the parser `r` until it rests.
-    pub fn parse(&mut self, mem: &mut Mem, r: Ref<Parser>, work: &mut Work) -> Rest {
-        let mut step = Step::load(self.store, &mut self.names, mem, r);
+    pub fn parse(&mut self, store: &Store, mem: &mut Mem, r: Ref<Parser>, work: &mut Work) -> Rest {
+        let mut step = Step::load(store, &mut self.names, mem, r);
         let rest = if step.has(flag::DONE) {
             Rest::Done
         } else {

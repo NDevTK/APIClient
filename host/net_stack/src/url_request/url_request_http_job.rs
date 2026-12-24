@@ -101,18 +101,21 @@ impl UrlRequestHttpJob {
     ) -> UrlRequestHttpJob {
         let scheme = info.url.scheme();
         assert!(
-            info.url.is_valid() && (scheme == "http" || scheme == "https"),
+            scheme == "http" || scheme == "https",
             "the loader sent {} to the HTTP stack",
-            info.url.spec()
+            info.url
         );
-        let host_allowed = info.url.host_is_ip_address()
-            || is_canonicalized_host_compliant(info.url.host().as_bytes());
+        let host = info.url.host().expect("an http or https URL has a host");
+        let is_ip = host.ip().is_some();
+        let host = host.to_string();
+        let host_allowed = is_ip || is_canonicalized_host_compliant(host.as_bytes());
         let group = GroupId {
             destination: (
                 scheme.to_owned(),
-                info.url.host().to_owned(),
-                u16::try_from(info.url.effective_int_port())
-                    .expect("a valid http or https URL's port fits 16 bits"),
+                host,
+                info.url
+                    .port_or_default()
+                    .expect("an http or https URL has a port"),
             ),
             privacy_mode: info.privacy_mode,
             partition: partition.to_owned(),

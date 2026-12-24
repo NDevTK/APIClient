@@ -12,28 +12,28 @@ use std::collections::BTreeSet;
 
 use crate::base::string_tokenizer::StringTokenizer;
 use crate::base::url_util::simplify_url_for_request;
-use crate::url::gurl::Gurl;
+use url::Url;
 
 use super::http_response_headers::HttpResponseHeaders;
 
 /// GenerateRequestLine: "<method> <target> HTTP/1.1\r\n", whose target is the path and query, or for a GET
 /// through an HTTP proxy the absolute URL (RFC 9112 §3.2 request target).
-pub fn generate_request_line(method: &[u8], url: &Gurl, is_for_get_to_http_proxy: bool) -> Vec<u8> {
+pub fn generate_request_line(method: &[u8], url: &Url, is_for_get_to_http_proxy: bool) -> Vec<u8> {
     let path = if is_for_get_to_http_proxy {
         spec_for_request(url)
     } else {
-        url.path_for_request().to_owned()
+        url.target().to_owned()
     };
     [method, b" ", path.as_bytes(), b" HTTP/1.1\r\n"].concat()
 }
 
 /// SpecForRequest: a valid http(s) or ws(s) URL as a request names it.
-pub fn spec_for_request(url: &Gurl) -> String {
+pub fn spec_for_request(url: &Url) -> String {
     debug_assert!(
-        url.is_valid() && (url.scheme_is_http_or_https() || url.scheme_is_ws_or_wss()),
-        "SpecForRequest of {url}, not a valid http(s) or ws(s) URL"
+        matches!(url.scheme(), "http" | "https" | "ws" | "wss"),
+        "SpecForRequest of {url}, not an http(s) or ws(s) URL"
     );
-    simplify_url_for_request(url).spec().to_owned()
+    simplify_url_for_request(url).to_string()
 }
 
 /// IsLWS: linear white space, SP or HT (HTTP_LWS).
@@ -650,7 +650,7 @@ pub fn parse_content_encoding(content_encoding: &[u8]) -> Option<BTreeSet<Vec<u8
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::url::gurl::Gurl;
+    use url::Url;
 
     #[test]
     fn headers_iterator() {
@@ -1055,7 +1055,10 @@ mod tests {
                 "wss://www.google.com:78/foobar?query=1",
             ),
         ] {
-            assert_eq!(spec_for_request(&Gurl::new(url)), expected);
+            assert_eq!(
+                spec_for_request(&Url::parse(url, None).expect("an address")),
+                expected
+            );
         }
     }
 
@@ -1063,7 +1066,8 @@ mod tests {
     /// to an HTTP proxy uses.
     #[test]
     fn generate_request_line_targets() {
-        let url = Gurl::new("http://user:pw@example.com:8080/a/b?q=1&r#frag");
+        let url =
+            Url::parse("http://user:pw@example.com:8080/a/b?q=1&r#frag", None).expect("an address");
         assert_eq!(
             generate_request_line(b"GET", &url, false),
             b"GET /a/b?q=1&r HTTP/1.1\r\n"
@@ -1072,12 +1076,12 @@ mod tests {
             generate_request_line(b"GET", &url, true),
             b"GET http://example.com:8080/a/b?q=1&r HTTP/1.1\r\n"
         );
-        let url = Gurl::new("https://example.com");
+        let url = Url::parse("https://example.com", None).expect("an address");
         assert_eq!(
             generate_request_line(b"HEAD", &url, false),
             b"HEAD / HTTP/1.1\r\n"
         );
-        let url = Gurl::new("https://example.com/?");
+        let url = Url::parse("https://example.com/?", None).expect("an address");
         assert_eq!(
             generate_request_line(b"POST", &url, false),
             b"POST /? HTTP/1.1\r\n"

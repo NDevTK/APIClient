@@ -1,0 +1,525 @@
+//! HTML §8.1.4.2 Fetching scripts, of module scripts and what they import, and §8.1.6.7 JavaScript specification host hooks for
+//! modules.
+//!
+//! Residual: `<link rel=modulepreload>` loads nothing, and a module of CSS or of another type is refused by its type.
+
+use crate::address;
+use crate::body;
+use crate::headers::Headers;
+use crate::import_map;
+use crate::member::web;
+use crate::request::{self, How, Request, Use, request};
+use crate::script;
+use crate::tasks;
+use crate::window;
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_js::builtins::promise::Reaction;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step, operands};
+use renderer_js::map::Map;
+use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::store::Store;
+use renderer_js::text;
+
+record! {
+    /// §8.1.4.1 "module script".
+    pub struct Script = 65 {
+        /// A `State`.
+        state: u16,
+        /// Whether its module was told which modules its requests came to.
+        is_answered: u32,
+        /// Its "base URL", which for one from outside is the address it came from.
+        address: Value,
+        /// The module of js, or a hole while there is none.
+        module: Value,
+        /// "Parse error", or a hole.
+        error: Value,
+        /// The scripts that it imports, by the places of its requests.
+        requests: List<Value>,
+        /// The graphs that wait for it.
+        waits: List<Value>,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u16)]
+enum State {
+    Fetching = 0,
+    Ready,
+    /// The module map's null: there is no such script.
+    Failed,
+}
+
+record! {
+    /// A module script with all that it imports, which somebody waits for.
+    pub struct Graph = 64 {
+        gap: u16,
+        /// Scripts of it that are being fetched.
+        open: u32,
+        root: Ref<Script>,
+        /// The `Request` of a script element, or the promise of an `import()`.
+        to: Value,
+        /// The scripts that were reached, in that order.
+        seen: Ref<Map>,
+    }
+}
+
+fn value<T: ?Sized>(r: Ref<T>) -> Value {
+    Value::handle::<{ tag::STATE }, _>(r)
+}
+
+fn script(v: Value) -> Ref<Script> {
+    v.as_handle::<{ tag::STATE }, _>().expect("a module script")
+}
+
+fn is(mem: &Mem, r: Ref<Script>, state: State) -> bool {
+    mem.get(r).state == state as u16
+}
+
+/// What a module is imported as: `import x from "x" with { type: "json" }`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Script,
+    Json,
+    Text,
+}
+
+impl Kind {
+    const ALL: [Kind; 3] = [Kind::Script, Kind::Json, Kind::Text];
+
+    fn of(number: Value) -> Kind {
+        Kind::ALL[number.as_int().expect("a kind's number") as usize]
+    }
+}
+
+fn make(mem: &mut Mem, address: Value) -> Ref<Script> {
+    let (r, new) = mem.make::<Script>(0);
+    (new.address, new.module, new.error) = (address, Value::HOLE, Value::HOLE);
+    r
+}
+
+/// The script of an address in the module map, which asks for it if nobody did. `integrity`: what an element says of it; else the
+/// import map does.
+fn load(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    address: Value,
+    kind: Kind,
+    how: How,
+    integrity: Option<Value>,
+) -> Ref<Script> {
+    let store: &Store = interpreter.store;
+    let all = tasks::of(interpreter, mem);
+    let map = match mem.get(all).modules.some() {
+        Some(map) => map,
+        None => {
+            let map = Map::new(mem);
+            mem.edit(all).modules = map;
+            map
+        }
+    };
+    let name = text::whole(store, mem, address);
+    let key = match kind {
+        Kind::Script => store.intern(name),
+        Kind::Json => store.name(&format!("json {name}")),
+        Kind::Text => store.name(&format!("text {name}")),
+    };
+    let key = Value::name(key.0);
+    if let Some(known) = Map::get(store, mem, map, key) {
+        return script(known.value);
+    }
+    let r = make(mem, address);
+    Map::add(store, mem, map, key, value(r), Value::HOLE);
+    let integrity = integrity.unwrap_or_else(|| import_map::integrity(interpreter, mem, address));
+    let request = Request::new(interpreter, mem, address, how);
+    let of = mem.edit(request);
+    of.set_purpose(match kind {
+        Kind::Script => Use::Module,
+        Kind::Json => Use::JsonModule,
+        Kind::Text => Use::TextModule,
+    });
+    of.module = value(r);
+    of.integrity = integrity;
+    request::ask(interpreter, mem, request);
+    r
+}
+
+/// The request of a module was answered.
+pub fn answered(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>, answer: Value) {
+    let of = mem.get(r);
+    let kind = match of.purpose() {
+        Use::JsonModule => Kind::Json,
+        Use::TextModule => Kind::Text,
+        _ => Kind::Script,
+    };
+    let module = of.module;
+    let what = match answer {
+        Value::NULL => Value::NULL,
+        reply => text_of(interpreter, mem, reply, kind),
+    };
+    let arrived = web(interpreter.store).arrived;
+    let given = [module, what, Value::int(kind as i32)];
+    tasks::queue(interpreter, mem, arrived, given);
+}
+
+/// "Fetch a single module script", steps 13.1 to 13.7: the text of what came, or null for what is no such module.
+fn text_of(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: Value, wanted: Kind) -> Value {
+    let (store, reply) = (interpreter.store, body::of(reply));
+    let kind = Headers::get(store, mem, body::headers(mem, reply), "content-type");
+    let kind = kind.map_or(String::new(), |kind| {
+        text::whole(store, mem, kind).to_string()
+    });
+    let kind = kind.to_ascii_lowercase();
+    let kind = kind
+        .split(';')
+        .next()
+        .expect("a first part")
+        .trim()
+        .to_owned();
+    let fits = match wanted {
+        Kind::Script => script::is_javascript(&kind),
+        Kind::Json => kind == "application/json" || kind == "text/json" || kind.ends_with("+json"),
+        Kind::Text => true,
+    };
+    if fits {
+        body::script_of(interpreter, mem, reply)
+    } else {
+        Value::NULL
+    }
+}
+
+/// What a script element is given in the place of a text: the module and a hole, or a hole and the error of a graph that has one.
+pub fn parts(mem: &Mem, given: Value) -> Option<[Value; 2]> {
+    let row = given.as_handle::<{ tag::STATE }, Row>()?;
+    let cells = mem.get(row).cells;
+    Some([0, 1].map(|i| cells.get(mem, i).expect("both parts")))
+}
+
+/// "Fetch an external module script graph", for the script element whose request `to` is.
+pub fn load_for(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    address: Value,
+    how: How,
+    integrity: Option<Value>,
+    to: Ref<Request>,
+) {
+    let root = load(interpreter, mem, address, Kind::Script, how, integrity);
+    let graph = begin(mem, root, request::value(to));
+    if let Some(done) = done(interpreter, mem, graph) {
+        deliver(interpreter, mem, graph, done);
+    }
+}
+
+/// "Fetch an inline module script graph".
+pub fn load_text(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    source: Value,
+    to: Ref<Request>,
+) {
+    let document = window::document(interpreter, mem);
+    let base = address::base_of(interpreter.store, mem, document);
+    let base = Value::name(interpreter.store.name(&base).0);
+    let root = make(mem, base);
+    begin(mem, root, request::value(to));
+    let arrived = web(interpreter.store).arrived;
+    tasks::queue(
+        interpreter,
+        mem,
+        arrived,
+        [value(root), source, Value::int(Kind::Script as i32)],
+    );
+}
+
+fn begin(mem: &mut Mem, root: Ref<Script>, to: Value) -> Ref<Graph> {
+    let seen = Map::new(mem);
+    let (r, new) = mem.make::<Graph>(0);
+    (new.root, new.to, new.seen) = (root, to, seen);
+    visit(mem, r, root);
+    r
+}
+
+/// Reaches a script and what it imports, as far as that is there.
+fn visit(mem: &mut Mem, graph: Ref<Graph>, from: Ref<Script>) {
+    let mut left = vec![from];
+    while let Some(at) = left.pop() {
+        let seen = mem.get(graph).seen;
+        if Map::find(None, mem, seen, value(at)).is_some() {
+            continue;
+        }
+        Map::add(None, mem, seen, value(at), Value::HOLE, Value::HOLE);
+        if is(mem, at, State::Fetching) {
+            let waits = mem.get(at).waits.push(mem, value(graph));
+            mem.edit(at).waits = waits;
+            mem.edit(graph).open += 1;
+        }
+        let requests = mem.get(at).requests;
+        let requests = (0..requests.len())
+            .rev()
+            .filter_map(|i| requests.get(mem, i));
+        left.extend(requests.map(script));
+    }
+}
+
+/// What came of a graph.
+enum Done {
+    Module(Value),
+    Error(Value),
+    Failed,
+}
+
+/// What came of the graph, or none as long as it waits.
+fn done(interpreter: &Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>) -> Option<Done> {
+    let of = mem.get(graph);
+    if of.open > 0 {
+        return None;
+    }
+    let (root, seen) = (of.root, of.seen);
+    let all: Vec<_> = (0..mem.get(seen).end())
+        .filter_map(|i| Map::entry(mem, seen, i))
+        .map(|entry| script(entry.key))
+        .collect();
+    if all.iter().any(|of| is(mem, *of, State::Failed)) {
+        return Some(Done::Failed);
+    }
+    let errors = all.iter().map(|of| mem.get(*of).error);
+    if let Some(error) = errors.into_iter().find(|error| *error != Value::HOLE) {
+        return Some(Done::Error(error));
+    }
+    for at in all {
+        if mem.get(at).is_answered != 0 {
+            continue;
+        }
+        let of = mem.edit(at);
+        of.is_answered = 1;
+        let (module, requests) = (of.module, of.requests);
+        for i in 0..requests.len() {
+            let with = script(requests.get(mem, i).expect("inside the list"));
+            let with = mem.get(with).module;
+            interpreter.answer_request(mem, module, i, with);
+        }
+    }
+    Some(Done::Module(mem.get(root).module))
+}
+
+/// Gives who waits for the graph what came of it: a script element at its turn, an `import()` in a task.
+fn deliver(interpreter: &mut Interpreter<'_>, mem: &mut Mem, graph: Ref<Graph>, done: Done) {
+    let to = mem.get(graph).to;
+    if to.as_object().is_some() {
+        let given = import_ends(interpreter, mem, graph, done);
+        return tasks::queue(interpreter, mem, Machine::EndImport, given);
+    }
+    let answer = match done {
+        Done::Failed => Value::NULL,
+        Done::Module(module) => row(mem, [module, Value::HOLE]),
+        Done::Error(error) => row(mem, [Value::HOLE, error]),
+    };
+    mem.edit(request(to)).answer = answer;
+    script::answered(interpreter, mem, to);
+}
+
+fn row(mem: &mut Mem, cells: [Value; 2]) -> Value {
+    let cells = List::default().extend(mem, cells);
+    Row::value(Row::of(mem, cells))
+}
+
+/// The operands of `Machine::EndImport`.
+fn import_ends(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    graph: Ref<Graph>,
+    done: Done,
+) -> [Value; 3] {
+    let of = mem.get(graph);
+    let (promise, root) = (of.to, of.root);
+    match done {
+        Done::Module(module) => [promise, module, Value::HOLE],
+        Done::Error(error) => [promise, Value::HOLE, error],
+        Done::Failed => {
+            let address = text::whole(interpreter.store, mem, mem.get(root).address);
+            let why = format!("Failed to fetch dynamically imported module: {address}");
+            [promise, Value::HOLE, interpreter.type_error(mem, &why)]
+        }
+    }
+}
+
+/// "Module type from module request", or the message for one that is not loaded.
+fn kind_of(store: &Store, mem: &Mem, attributes: &[(Value, Value)]) -> Result<Kind, String> {
+    let mut kind = Kind::Script;
+    for (key, said) in attributes {
+        let [key, said] = [key, said].map(|v| text::whole(store, mem, *v).to_string());
+        if key != "type" {
+            return Err(format!("Invalid attribute key \"{key}\"."));
+        }
+        kind = match &said[..] {
+            "json" => Kind::Json,
+            "text" => Kind::Text,
+            _ => return Err(format!("\"{said}\" is not a valid module type.")),
+        };
+    }
+    Ok(kind)
+}
+
+/// The task of a module script whose text is in `B`, or null where it did not come; `C`: its `Kind`. "Create a JavaScript
+/// module script" or "create a JSON module script", and the scripts that it imports are fetched.
+pub fn arrived(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const READ: i32 = 1;
+    const PARSED: i32 = 2;
+    const THREW: i32 = 3;
+    const MADE: i32 = 4;
+    let me = script(s.at(A));
+    match s.stage() {
+        0 if s.at(B) == Value::NULL => {
+            s.mem.edit(me).state = State::Failed as u16;
+            s.to(MADE)
+        }
+        0 if Kind::of(s.at(C)) == Kind::Text => s.give(GOT, s.at(B), PARSED),
+        0 if Kind::of(s.at(C)) == Kind::Json => {
+            s.catch_at(THREW);
+            s.run(Machine::ReadJson, [s.at(B)], GOT, PARSED)
+        }
+        0 => s.read_module(s.at(B), GOT, READ),
+        READ => {
+            match s.module_read(GOT) {
+                Err(error) => s.mem.edit(me).error = error,
+                Ok(code) => {
+                    let address = s.mem.get(me).address;
+                    let module = s.interpreter.new_module(s.mem, code, address);
+                    s.mem.edit(me).module = module;
+                    if let Err(why) = imports(s.interpreter, s.mem, me) {
+                        let error = s.interpreter.type_error(s.mem, &why);
+                        let of = s.mem.edit(me);
+                        (of.error, of.requests) = (error, List::default());
+                    }
+                }
+            }
+            s.to(MADE)
+        }
+        PARSED => {
+            s.catch_no_more();
+            let module = s.interpreter.new_value_module(s.mem, s.at(GOT));
+            let of = s.mem.edit(me);
+            (of.module, of.is_answered) = (module, 1);
+            s.to(MADE)
+        }
+        THREW => {
+            let error = s.caught();
+            s.catch_no_more();
+            s.mem.edit(me).error = error;
+            s.to(MADE)
+        }
+        _ => {
+            let of = s.mem.edit(me);
+            if of.state == State::Fetching as u16 {
+                of.state = State::Ready as u16;
+            }
+            let (waits, requests) = (std::mem::take(&mut of.waits), of.requests);
+            for graph in (0..waits.len())
+                .filter_map(|i| waits.get(s.mem, i))
+                .collect::<Vec<_>>()
+            {
+                let graph = graph.as_handle::<{ tag::STATE }, Graph>().expect("a graph");
+                s.mem.edit(graph).open -= 1;
+                for i in 0..requests.len() {
+                    let next = script(requests.get(s.mem, i).expect("inside the list"));
+                    visit(s.mem, graph, next);
+                }
+                if let Some(done) = done(s.interpreter, s.mem, graph) {
+                    deliver(s.interpreter, s.mem, graph, done);
+                }
+            }
+            Next::Return(Value::UNDEFINED)
+        }
+    }
+}
+
+/// Loads what a module asks for, or gives the message of the first request that names nothing.
+fn imports(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    me: Ref<Script>,
+) -> Result<(), String> {
+    let (base, module) = (mem.get(me).address, mem.get(me).module);
+    let mut all = Vec::new();
+    for request in interpreter.requests_of(mem, module) {
+        let attributes = request.attributes.iter();
+        let attributes: Vec<_> = attributes
+            .map(|(key, said)| (Value::name(key.0), Value::name(said.0)))
+            .collect();
+        let kind = kind_of(interpreter.store, mem, &attributes)?;
+        let specifier = Value::name(request.specifier.0);
+        let address = import_map::resolve(interpreter, mem, base, specifier);
+        let refused =
+            |why: String| import_map::not_resolved(interpreter.store, mem, specifier, &why);
+        all.push((address.map_err(refused)?, kind));
+    }
+    for (address, kind) in all {
+        let next = load(interpreter, mem, address, kind, How::FETCH, None);
+        let requests = mem.get(me).requests.push(mem, value(next));
+        mem.edit(me).requests = requests;
+    }
+    Ok(())
+}
+
+/// Begins the next `import()` of the path. What ends it at once, the operands of `Machine::EndImport`, where nothing is to be
+/// fetched for it, or nothing where it waits.
+pub fn next_import(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> Option<Option<[Value; 3]>> {
+    let wanted = interpreter.take_import(mem, interpreter.path)?;
+    let store: &Store = interpreter.store;
+    let attributes = wanted.attributes.chunks_exact(2);
+    let attributes: Vec<_> = attributes.map(|pair| (pair[0], pair[1])).collect();
+    let base = match wanted.script {
+        Value::UNDEFINED => {
+            let document = window::document(interpreter, mem);
+            Value::name(store.name(&address::base_of(store, mem, document)).0)
+        }
+        script => script,
+    };
+    // Chrome 159 says less of a specifier here than where a module names it.
+    let kind = kind_of(store, mem, &attributes);
+    let said = text::whole(store, mem, wanted.specifier).to_string();
+    let short = |_| format!("Failed to resolve module specifier '{said}'");
+    let found = kind.and_then(|kind| {
+        let address = import_map::resolve(interpreter, mem, base, wanted.specifier);
+        Ok((address.map_err(short)?, kind))
+    });
+    let (address, kind) = match found {
+        Ok(found) => found,
+        Err(why) => {
+            let error = interpreter.type_error(mem, &why);
+            return Some(Some([wanted.promise, Value::HOLE, error]));
+        }
+    };
+    let root = load(interpreter, mem, address, kind, How::FETCH, None);
+    let graph = begin(mem, root, wanted.promise);
+    let done = done(interpreter, mem, graph);
+    Some(done.map(|done| import_ends(interpreter, mem, graph, done)))
+}
+
+/// §8.1.4.4 "run a module script": what `load_for` gave a script element, in `A`. The rejection of its evaluation is reported.
+pub fn run(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const RAN: i32 = 1;
+    let [module, error] = parts(s.mem, s.at(A)).expect("what a graph came to");
+    match s.stage() {
+        0 if module == Value::HOLE => Next::Throw(error),
+        0 => s.run(Machine::RunModule, [module], GOT, RAN),
+        _ => {
+            let rejects = web(s.interpreter.store).rejects;
+            let rejected = s.interpreter.native(s.mem, rejects, Value::HOLE);
+            let then = Value::int(Reaction::Then as i32);
+            let reaction = [then, Value::UNDEFINED, Value::HOLE, Value::object(rejected)];
+            s.interpreter.react(s.mem, s.at(GOT), &reaction);
+            Next::Return(Value::UNDEFINED)
+        }
+    }
+}
+
+/// The function that reports what a module's evaluation came to.
+pub fn rejects(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let report = web(call.interpreter.store).report;
+    Err(Stop::Run(report, operands([call.argument(0)])))
+}

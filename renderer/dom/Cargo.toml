@@ -1,4 +1,4 @@
-# The DOM's nodes as records of the heap, and the changes to its trees.
+# The DOM: nodes, their attributes and names, and the changes to their trees.
 [package]
 name = "renderer-dom"
 version.workspace = true
@@ -9,6 +9,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+renderer-base.workspace = true
 renderer-content.workspace = true
 renderer-heap.workspace = true
+renderer-idl.workspace = true
 renderer-js.workspace = true

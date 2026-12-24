@@ -1,6 +1,8 @@
 //! ECMAScript §23.1 Array Objects. Each method works on any object with a length, as the standard says it, one element a
 //! step where the element may run code.
 
+use crate::assumed::Assumed;
+use crate::builtins::typed_array;
 use crate::builtins::{Constant, ConstantOf, Native, iterator, now, quick, steps, tail};
 use crate::call::{Args, is_constructor};
 use crate::convert::Unary;
@@ -9,18 +11,20 @@ use crate::machine::{self, Machine, Next, Step};
 use crate::need;
 use crate::object::{Class, Object, ObjectValue, Row, flag};
 use crate::operate;
-use crate::property::{Got, Key, array_elements};
+use crate::pattern;
+use crate::property::{self, Got, Key, array_elements};
 use crate::realm::Intrinsic::{
-    ArrayConstructor as OF, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
+    ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
 };
 use crate::store::{HIDDEN, Name};
 use crate::text;
-use crate::unknown::as_unknown;
+use crate::unknown::{self, Question, as_unknown};
+use renderer_content::code::Compare;
 use renderer_heap::{List, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
     steps(Global, "Array", 1, 2, construct).constructor(OF, PROTOTYPE),
-    steps(OF, "from", 1, 7, from),
+    steps(OF, "from", 1, 7, from).is(ArrayFrom),
     steps(OF, "isArray", 1, 1, |s| match s.stage() {
         0 => s.run(Machine::IsArray, [s.at(A)], OWN, 1),
         _ => Next::Return(s.at(OWN)),
@@ -95,6 +99,10 @@ const TOO_LONG: &str = "Pushing elements past the largest length an object can h
 /// Reads `this` as an object and its length: ECMAScript §7.3.19 LengthOfArrayLike ( obj ), in the stages 0 and 1.
 fn begin(s: &mut Step<'_, '_>, name: &str, then: i32) -> Next {
     match s.stage() {
+        0 if typed_array::is_method(s) => {
+            let (_, length) = need!(typed_array::validate(s, s.frame[THIS]));
+            s.give(LENGTH, Value::number(f64::from(length)), then)
+        }
         0 => {
             let r = need!(s.to_object(s.frame[THIS], name));
             s.set(O, Value::object(r));
@@ -121,6 +129,8 @@ impl Step<'_, '_> {
         let r = of.as_object().expect("an object with elements");
         match self.interpreter.get(self.mem, r, key) {
             Got::Value(v) => self.give(into, v, then),
+            // An element that a typed array lost on the way is undefined to its own methods.
+            Got::Absent if typed_array::is_method(self) => self.give(into, Value::UNDEFINED, then),
             Got::Absent => self.give(into, Value::HOLE, then),
             Got::Getter(getter) => self.call(getter, of, &[], into, then),
             Got::Proxy(_) => self.run(Machine::GetIfHas, [of, key.kept()], into, then),
@@ -170,7 +180,7 @@ impl Step<'_, '_> {
     }
 
     /// An index counted from the end if it is negative, inside of 0 to `length`.
-    fn relative(&self, cell: usize, length: f64, otherwise: f64) -> f64 {
+    pub fn relative(&self, cell: usize, length: f64, otherwise: f64) -> f64 {
         match self.at(cell) {
             Value::UNDEFINED => otherwise,
             _ => {
@@ -185,7 +195,7 @@ impl Step<'_, '_> {
     }
 
     /// Converts an argument to an integer unless it is undefined.
-    fn maybe_integer(&mut self, cell: usize, then: i32) -> Next {
+    pub fn maybe_integer(&mut self, cell: usize, then: i32) -> Next {
         if self.at(cell) == Value::UNDEFINED {
             return self.to(then);
         }
@@ -208,9 +218,7 @@ pub fn get_if_has(s: &mut Step<'_, '_>) -> Next {
 /// ECMAScript §7.2.2 IsArray ( argument ): one proxy a step.
 pub fn is_array(s: &mut Step<'_, '_>) -> Next {
     use machine::A;
-    if as_unknown(s.at(A)).is_some() {
-        return Next::Gap("whether an unknown is an array");
-    }
+    need!(s.take_examples(&[A], Assumed::IsArray));
     let Some(r) = s.at(A).as_object() else {
         return Next::Return(Value::FALSE);
     };
@@ -272,9 +280,9 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             let above = s.at(OWN).as_object();
             let above = above.unwrap_or(s.mem.get(s.interpreter.realm).array_prototype);
             let count = s.count();
-            let one = s.at(A);
-            if count == 1 && as_unknown(one).is_some() {
-                return Next::Gap("an array of an unknown length");
+            let mut one = s.at(A);
+            if count == 1 && unknown::example(s.mem, one).is_some_and(|v| v.as_number().is_some()) {
+                one = need!(s.assume(one, Assumed::Length));
             }
             let mut length = None;
             let list = if let (1, Some(v)) = (count, one.as_number()) {
@@ -321,9 +329,8 @@ fn from(s: &mut Step<'_, '_>) -> Next {
             }
             s.set(AT, Value::int(0));
             s.set(DIRECT, Value::FALSE);
-            if as_unknown(items).is_some() {
-                return Next::Gap("Array.from of an unknown");
-            }
+            need!(s.take_examples(&[A], Assumed::Iterated));
+            let items = s.at(A);
             s.get_name(items, Name::ITERATOR, NOW, 1)
         }
         1 => match need!(s.method(NOW)) {
@@ -458,7 +465,7 @@ fn of(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.1 Array.prototype.at ( index ).
-fn at(s: &mut Step<'_, '_>) -> Next {
+pub fn at(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.at", 2),
         2 => s.convert(Unary::Integer, A, 3),
@@ -502,13 +509,14 @@ fn concat(s: &mut Step<'_, '_>) -> Next {
             };
             s.set_number(ITEMS, at + 1.0);
             s.set(ITEM, item);
-            if as_unknown(item).is_some() {
-                return Next::Gap("whether an unknown is spread by concat");
-            }
-            if item.as_object().is_none() {
+            // An unknown is spread where its example is.
+            let object = unknown::example(s.mem, item).filter(|v| v.as_object().is_some());
+            let Some(object) = object else {
                 return s.to(8);
-            }
-            s.get_name(item, Name::IS_CONCAT_SPREADABLE, NOW, 2)
+            };
+            need!(s.assume(item, Assumed::Object));
+            s.set(ITEM, object);
+            s.get_name(object, Name::IS_CONCAT_SPREADABLE, NOW, 2)
         }
         2 if s.at(NOW) != Value::UNDEFINED => {
             let yes = operate::truthy(s.interpreter.store, s.mem, s.frame[NOW]);
@@ -612,7 +620,7 @@ fn iterate(s: &mut Step<'_, '_>, how: i32) -> Next {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Visit {
+pub enum Visit {
     Every,
     Some,
     Each,
@@ -626,7 +634,7 @@ enum Visit {
 
 /// The methods that call a function for each element: §23.1.3.6 every, §23.1.3.8 filter, §23.1.3.12.1 FindViaPredicate (
 /// O, len, direction, predicate, thisArg ), §23.1.3.15 forEach, §23.1.3.21 map and §23.1.3.29 some.
-fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
+pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
     const COUNT: usize = OWN + 4;
     const ANSWER: usize = OWN + 5;
     let finds = matches!(
@@ -677,6 +685,8 @@ fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
         }
         _ => {
             let (at, v, answer) = (s.number(AT), s.at(NOW), s.at(ANSWER));
+            let asks = !matches!(how, Visit::Each | Visit::Map);
+            let yes = asks && need!(truth(s, answer));
             s.set_number(AT, if back { at - 1.0 } else { at + 1.0 });
             match how {
                 Visit::Each => return s.to(3),
@@ -686,7 +696,6 @@ fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
                 }
                 _ => {}
             }
-            let yes = need!(truth(s, answer));
             match how {
                 Visit::Every if !yes => Next::Return(Value::FALSE),
                 Visit::Some if yes => Next::Return(Value::TRUE),
@@ -703,15 +712,33 @@ fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
     }
 }
 
-/// Whether an answer of the page is truthy.
-///
-/// Residual: an unknown answer is not asked, which stops the path by name. The diff that lets a machine rest with a question
-/// runs a world for each answer.
+/// Whether an answer of the page is truthy. The path is asked of an unknown one, and the step that asks runs again then: it
+/// has changed nothing yet.
 pub fn truth(s: &Step<'_, '_>, v: Value) -> Result<bool, Next> {
-    if as_unknown(v).is_some() {
-        return Err(Next::Gap("a callback's answer that is unknown"));
+    if as_unknown(v).is_none() {
+        return Ok(operate::truthy(s.interpreter.store, s.mem, v));
     }
-    Ok(operate::truthy(s.interpreter.store, s.mem, v))
+    let question = Question::Truth(v);
+    unknown::fixed(s.interpreter.store, s.mem, question).ok_or(Next::Ask(question))
+}
+
+/// ECMAScript §7.2.13 IsStrictlyEqual ( x, y ) or, with `zero`, §7.2.10 SameValueZero ( x, y ), which the path is asked where one
+/// of the two is unknown.
+pub fn is_same(s: &Step<'_, '_>, a: Value, b: Value, zero: bool) -> Result<bool, Next> {
+    let store = s.interpreter.store;
+    let known = match (as_unknown(a), as_unknown(b)) {
+        (None, None) if zero => return Ok(operate::same_value_zero(store, s.mem, a, b)),
+        (None, None) => return Ok(operate::strictly_equal(store, s.mem, a, b)),
+        (Some(_), Some(_)) => None,
+        (Some(_), None) => Some(b),
+        (None, Some(_)) => Some(a),
+    };
+    // The two differ where both are NaN.
+    if zero && known.is_none_or(|v| v.as_number().is_some_and(f64::is_nan)) {
+        return Err(Next::Gap("whether an unknown is the same NaN"));
+    }
+    let question = Question::Compare(Compare::StrictEqual, a, b);
+    unknown::fixed(store, s.mem, question).ok_or(Next::Ask(question))
 }
 
 /// §23.1.3.7 Array.prototype.fill ( value [ , start [ , end ] ] ).
@@ -850,25 +877,52 @@ pub fn flatten_into(s: &mut Step<'_, '_>) -> Next {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Search {
+pub enum Search {
     First,
     Last,
     Includes,
 }
 
+/// Whether an unknown is one of the texts that an array holds and nothing else: a path that is no such text is asked once, and
+/// not of each. `None` where that is no question about a text.
+fn is_one_of(s: &mut Step<'_, '_>, v: Value) -> Option<Question> {
+    let store = s.interpreter.store;
+    let example = unknown::example(s.mem, v).filter(|_| unknown::known(s.mem, v).is_none());
+    example.filter(|v| text::is_text(*v))?;
+    let elements = s.mem.get(property::elements(s.mem, s.at(O).as_object()?)?);
+    if !elements.sparse.is_none() {
+        return None;
+    }
+    let list = elements.list;
+    let mut pattern = "^(?:".to_owned();
+    for index in 0..list.len() {
+        let of = list.get(s.mem, index).filter(|v| text::is_text(*v))?;
+        pattern.push_str(if index == 0 { "" } else { "|" });
+        pattern.push_str(&pattern::literal(&text::whole(store, s.mem, of)));
+    }
+    s.work.charge(pattern.len() as u64);
+    pattern.push_str(")$");
+    Some(Question::Match(pattern::ready(store, &pattern, ""), v, 0))
+}
+
 /// §23.1.3.16 Array.prototype.includes ( searchElement [ , fromIndex ] ), §23.1.3.17 indexOf and §23.1.3.20 lastIndexOf.
-fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
+pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     let v = s.at(A);
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.indexOf", 2),
         2 => {
-            if as_unknown(v).is_some() {
-                return Next::Gap("an unknown that is looked for in an array");
-            }
             if s.number(LENGTH) == 0.0 {
                 return s.to(6);
             }
             if s.count() < 2 {
+                if let Some(any) = is_one_of(s, v) {
+                    match unknown::fixed(s.interpreter.store, s.mem, any) {
+                        None => return Next::Ask(any),
+                        Some(false) => return s.to(6),
+                        Some(true) if how == Search::Includes => return Next::Return(Value::TRUE),
+                        Some(true) => {}
+                    }
+                }
                 let otherwise = if how == Search::Last {
                     s.number(LENGTH) - 1.0
                 } else {
@@ -899,18 +953,18 @@ fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
                 s.work.charge(1);
                 return s.get(s.at(O), key, NOW, 5);
             }
+            if typed_array::is_method(s) {
+                let (store, r) = (s.interpreter.store, s.object(O));
+                s.work.charge(1);
+                let v = typed_array::element(store, s.mem, r, at);
+                return s.give(NOW, v.unwrap_or(Value::HOLE), 5);
+            }
             s.element(s.frame[O], at, NOW, 5)
         }
         5 => {
             let (at, found) = (s.number(AT), s.at(NOW));
-            if as_unknown(found).is_some() {
-                return Next::Gap("a value that is looked for beside an unknown");
-            }
-            let store = s.interpreter.store;
-            let same = match how {
-                Search::Includes => operate::same_value_zero(store, s.mem, v, found),
-                _ => found != Value::HOLE && operate::strictly_equal(store, s.mem, v, found),
-            };
+            let zero = how == Search::Includes;
+            let same = found != Value::HOLE && need!(is_same(s, v, found, zero));
             if same {
                 return Next::Return(match how {
                     Search::Includes => Value::TRUE,
@@ -968,7 +1022,7 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
             }
             if at > 0.0 {
                 let (text, between) = (s.at(TEXT), s.at(C));
-                let text = text::join(s.interpreter.store, s.mem, text, between);
+                let text = need!(s.join(text, between));
                 s.set(TEXT, text);
             }
             let key = s.key_at(at);
@@ -982,14 +1036,10 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
             }
             if as_unknown(v).is_some() {
                 // The text of an unknown is one, and what it is joined into is.
-                let v = s.interpreter.unary(s.mem, Unary::Text, v);
-                return match v {
-                    Ok(v) => s.give(NOW, v, 5),
-                    Err(fault) => s.fault(fault),
-                };
+                return s.text_of(NOW, 5);
             }
             if s.at(D) != Value::TRUE {
-                return s.convert(Unary::Text, NOW, 5);
+                return s.text_of(NOW, 5);
             }
             let name = s.interpreter.store.name("toLocaleString");
             s.get_name(v, name, OWN + 3, 3)
@@ -1019,7 +1069,7 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.18 Array.prototype.join ( separator ).
-fn join(s: &mut Step<'_, '_>) -> Next {
+pub fn join(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.join", 2),
         2 if s.at(A) == Value::UNDEFINED => {
@@ -1036,7 +1086,7 @@ fn join(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.32 Array.prototype.toLocaleString ( ).
-fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
+pub fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.toLocaleString", 2),
         2 => {
@@ -1173,7 +1223,7 @@ fn push(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.24 Array.prototype.reduce ( callback [ , initialValue ] ) and §23.1.3.25 reduceRight.
-fn reduce(s: &mut Step<'_, '_>, back: bool) -> Next {
+pub fn reduce(s: &mut Step<'_, '_>, back: bool) -> Next {
     const SUM: usize = OWN + 3;
     let callback = s.at(A);
     match s.stage() {
@@ -1212,7 +1262,7 @@ fn reduce(s: &mut Step<'_, '_>, back: bool) -> Next {
 }
 
 /// §23.1.3.26 Array.prototype.reverse ( ).
-fn reverse(s: &mut Step<'_, '_>) -> Next {
+pub fn reverse(s: &mut Step<'_, '_>) -> Next {
     const LOW: usize = OWN + 3;
     const HIGH: usize = OWN + 4;
     match s.stage() {
@@ -1796,9 +1846,6 @@ pub fn sort_row(s: &mut Step<'_, '_>) -> Next {
                 return s.to(3);
             }
             let v = s.mem.get(s.row(A)).cells.get(s.mem, at).expect("a value");
-            if as_unknown(v).is_some() {
-                return Next::Gap("an unknown that is sorted");
-            }
             s.set(NOW, v);
             s.convert(Unary::Text, NOW, 2)
         }

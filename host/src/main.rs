@@ -47,6 +47,7 @@ mod poc_steps;
 mod pointer;
 mod process_singleton;
 mod profile;
+mod quit_watch;
 mod random_key;
 mod record_detail;
 mod record_list;
@@ -110,8 +111,8 @@ pub fn secure_context(url: &str) -> bool {
 
 fn site_of(url: &str) -> String {
     fetch::site_of_url(
-        &Url::parse(url)
-            .unwrap_or_else(|e| panic!("a seated document's URL {url:?} is not a URL: {e}")),
+        &Url::parse(url, None)
+            .unwrap_or_else(|| panic!("a seated document's URL {url:?} is not a URL")),
     )
 }
 
@@ -497,6 +498,10 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
     });
     open_window(script, |waker| {
         let (closer, stopper, raiser) = (waker.clone(), waker.clone(), waker.clone());
+        let quit = quit_watch::QuitWatch::new(move || {
+            stopper.close();
+        });
+        let zone_quit = quit.clone();
         let held = held.take().expect("the loop makes its shell once");
         let frame = |p: apiclient_engine::protocol::Picture| {
             assert!(
@@ -595,9 +600,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
                         .expect("the window opens before its loop ends");
                     let window = Window {
                         show: Box::new(show),
-                        close: Box::new(move || {
-                            stopper.close();
-                        }),
+                        quit: zone_quit,
                         starting: Box::new(starting),
                         raise: Box::new(move || {
                             raiser.raise();
@@ -629,6 +632,7 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
             ui::ActLink {
                 acts: to_session,
                 zone: zone_waker,
+                quit,
             },
             ui_to_chrome,
             ui::PanelLink {
@@ -781,8 +785,8 @@ struct Window {
     /// The window's sinks for pictures of the person's world (None while it has none) and of the chrome.
     show: Box<dyn FnMut(Option<apiclient_engine::protocol::Picture>)>,
     show_chrome: ShowChrome,
-    /// Closes the window, which the session asks once as it begins to stop.
-    close: Box<dyn FnOnce()>,
+    /// What closes the window, as the session begins to stop or where it is held.
+    quit: std::sync::Arc<quit_watch::QuitWatch>,
     /// Brings it to the person's front.
     raise: Box<dyn Fn()>,
     /// What the pointer looks like over the page, the chrome and the panel.
@@ -1023,7 +1027,7 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
         session.show_pages(
             session::WindowSinks {
                 show: w.show,
-                close: w.close,
+                quit: w.quit,
                 raise: w.raise,
                 dress: w.dress,
             },

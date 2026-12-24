@@ -1,0 +1,22 @@
+# Google Chrome for Testing 159.0.8154.112
+true true true true false constructor,disconnect,observe,takeRecords constructor,getEntries,getEntriesByName,getEntriesByType 0
+no list by hand throws TypeError Failed to construct 'PerformanceObserverEntryList': Illegal constructor
+no callback throws TypeError Failed to construct 'PerformanceObserver': parameter 1 is not of type 'Function'.
+nothing throws TypeError Failed to execute 'observe' on 'PerformanceObserver': An observe() call must include either entryTypes or type arguments.
+no type throws TypeError Failed to execute 'observe' on 'PerformanceObserver': An observe() call must include either entryTypes or type arguments.
+both throws TypeError Failed to execute 'observe' on 'PerformanceObserver': An observe() call must not include both entryTypes and type arguments.
+an unknown one gives undefined
+then one throws InvalidModificationError Failed to execute 'observe' on 'PerformanceObserver': This observer has performed observe({entryTypes:...}, therefore it cannot perform observe({type:...})
+a type that is none gives undefined
+then many throws InvalidModificationError Failed to execute 'observe' on 'PerformanceObserver': This PerformanceObserver has performed observe({type:...}, therefore it cannot perform observe({entryTypes:...})
+taken b,a,m,c 0
+a job
+one [object PerformanceObserverEntryList] mark d true {"droppedEntriesCount":0} 0 1
+many [object PerformanceObserverEntryList] measure n,mark early,mark e true {"droppedEntriesCount":0} 0 2
+many [object PerformanceObserverEntryList] measure o true {"droppedEntriesCount":0} 0 0
+again [object PerformanceObserverEntryList] mark b,mark c,mark early,mark d,mark e,mark gone,mark f true {"droppedEntriesCount":0} 0 7
+again [object PerformanceObserverEntryList] mark z true {} 0 1
+behind it [object PerformanceObserverEntryList] mark z true {"droppedEntriesCount":0} 0 1
+throws [object PerformanceObserverEntryList] mark z true {"droppedEntriesCount":0} 0 1
+reported Uncaught from a callback
+a third [object PerformanceObserverEntryList] mark z true {"droppedEntriesCount":0} 0 1

@@ -1,6 +1,9 @@
 //! ECMAScript §7.1 Type Conversion and the operators that convert: as steps where an object's own conversion runs the
 //! page's code, and at once where nothing does.
 
+use crate::assumed::Assumed;
+use crate::builtins::array::truth;
+use crate::bytes::Window;
 use crate::call::{Args, Invoke, is_constructor};
 use crate::interpret::Interpreter;
 use crate::machine::{self, A, B, C, D, Machine, Next, OWN, Step, flatten};
@@ -10,7 +13,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Place, Put, Refusal};
 use crate::realm::Intrinsic;
-use crate::store::{CONFIGURABLE, ENUMERABLE, Name, Store, WRITABLE};
+use crate::store::{CONFIGURABLE, ENUMERABLE, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Made, as_unknown};
 use renderer_content::code::{Compare, Math};
@@ -166,7 +169,6 @@ impl To {
     fn hint(self) -> Hint {
         match self {
             To::Text | To::MaybeText | To::ThisText => Hint::Text,
-            To::Primitive => Hint::Default,
             _ => Hint::Number,
         }
     }
@@ -176,7 +178,8 @@ fn hint_of(v: Value) -> Hint {
     [Hint::Default, Hint::Text, Hint::Number][v.as_int().expect("a hint's number") as usize]
 }
 
-/// ECMAScript §7.1.1 ToPrimitive ( input [ , preferredType ] ), with §7.1.1.1 OrdinaryToPrimitive ( O, hint ).
+/// ECMAScript §7.1.1 ToPrimitive ( input [ , preferredType ] ), or with a third cell that is true §7.1.1.1
+/// OrdinaryToPrimitive ( O, hint ).
 pub fn to_primitive(s: &mut Step<'_, '_>) -> Next {
     let v = s.at(A);
     let hint = hint_of(s.at(B));
@@ -187,6 +190,7 @@ pub fn to_primitive(s: &mut Step<'_, '_>) -> Next {
     let is_object = |v| matches!(operate::kind(v), Kind::Object(_));
     match s.stage() {
         0 if !is_object(v) => Next::Return(v),
+        0 if s.at(C) == Value::TRUE => s.to(3),
         0 => s.get_name(v, Name::TO_PRIMITIVE, OWN, 1),
         1 => {
             let Some(method) = need!(s.method(OWN)) else {
@@ -298,10 +302,8 @@ pub fn compare(s: &mut Step<'_, '_>) -> Next {
         0 => primitive(s, A, hint, 1).unwrap_or_else(|| s.to(1)),
         1 => primitive(s, B, hint, 2).unwrap_or_else(|| s.to(2)),
         2 => {
+            need!(s.take_examples(&[A, B], Assumed::Compared));
             let (a, b) = (s.at(A), s.at(B));
-            if as_unknown(a).is_some() || as_unknown(b).is_some() {
-                return Next::Gap("an object's primitive value compared with an unknown");
-            }
             if operate::are_long_texts(s.interpreter.store, s.mem, compare, a, b) {
                 return s.run(Machine::CompareTexts, [a, b, s.at(C)], OWN - 1, 3);
             }
@@ -326,7 +328,15 @@ pub fn unary(s: &mut Step<'_, '_>) -> Next {
         }
     }
     let v = s.at(A);
-    match at_once(s.interpreter.store, s.mem, how, v) {
+    let made = match as_unknown(v) {
+        Some(_) if s.at(C) == Value::TRUE => s.text_of_unknown(v),
+        Some(_) => {
+            let example = need!(s.assume(v, Assumed::Conversion));
+            at_once(s.interpreter.store, s.mem, how, example)
+        }
+        None => at_once(s.interpreter.store, s.mem, how, v),
+    };
+    match made {
         Ok(v) => Next::Return(v),
         Err(fault) => s.fault(fault),
     }
@@ -339,7 +349,11 @@ pub fn coerce(s: &mut Step<'_, '_>) -> Next {
     let at = s.stage() as usize;
     let callee = s.object(A);
     let number = s.mem.get(callee).own_cell(crate::object::function::CODE);
-    let native = crate::builtins::native(number.as_int().expect("a built-in's number") as u32);
+    let native = s
+        .interpreter
+        .store
+        .tables
+        .native(number.as_int().expect("a built-in's number") as u32);
     let row = s.row(C);
     let takes = |i: usize| native.takes.get(i).copied().unwrap_or(native.rest);
     // Two stages for each value: its primitive value, and what is made of that.
@@ -399,9 +413,7 @@ pub fn get_value(s: &mut Step<'_, '_>) -> Next {
                 let error = s.interpreter.nothing_read_at(s.mem, from, s.frame[B]);
                 return Next::Throw(error);
             }
-            if as_unknown(s.at(B)).is_some() {
-                return Next::Gap("a property of an object whose key is unknown");
-            }
+            need!(s.take_examples(&[B], Assumed::Property));
             s.convert(Unary::Key, B, 1)
         }
         1 => {
@@ -442,14 +454,13 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[A, B], Assumed::Write));
+            let into = s.at(A);
             if into == Value::UNDEFINED || into == Value::NULL {
                 let (into, key) = (s.show(into), s.show(s.at(B)));
                 return s.type_error(&format!(
                     "Cannot set properties of {into} (setting '{key}')"
                 ));
-            }
-            if as_unknown(into).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("a write to a property where the object or the key is unknown");
             }
             s.convert(Unary::Key, B, 1)
         }
@@ -479,8 +490,8 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
                 }
                 Put::Setter(setter) => s.call(setter, receiver, &[s.frame[C]], OWN, 9),
                 Put::Proxy(proxy) if Value::object(proxy) == receiver && on != proxy => {
-                    // The property is defined on a receiver that is a proxy: §10.1.9.2, steps 2.c to 2.e.
-                    s.run(Machine::ProxyGetOwn, [receiver, key.kept()], OWN, 6)
+                    // The property is defined on a receiver that has its own ways: §10.1.9.2, steps 2.c to 2.e.
+                    crate::proxy::own_of(s, receiver, key.kept(), OWN, 6)
                 }
                 Put::Proxy(proxy) => {
                     let given = [Value::object(proxy), key.kept(), s.at(C), receiver];
@@ -533,7 +544,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             s.interpreter
                 .refusal(s.mem, Refusal::ByProxy, key, receiver, strict)
         }
-        // The own property of the receiver that is a proxy.
+        // The own property of the receiver that is a proxy or a namespace.
         6 => {
             let to = match s.at(OWN) {
                 Value::UNDEFINED => Descriptor::data(s.at(C), crate::store::PLAIN),
@@ -551,7 +562,7 @@ pub fn put_value(s: &mut Step<'_, '_>) -> Next {
             };
             let to = descriptor_row(s.mem, &to);
             let key = s.key(B).kept();
-            s.run(Machine::ProxyDefine, [receiver, key, to], OWN, 8)
+            s.run(Machine::Define, [receiver, key, to, Value::TRUE], OWN, 8)
         }
         _ => Next::Return(Value::TRUE),
     }
@@ -569,12 +580,10 @@ fn own_of_text(s: &Step<'_, '_>, text: Value, key: Key) -> bool {
 pub fn delete(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
+            need!(s.take_examples(&[A, B], Assumed::Delete));
             let from = s.at(A);
             if from == Value::UNDEFINED || from == Value::NULL {
                 return s.type_error("Cannot convert undefined or null to object");
-            }
-            if as_unknown(from).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("`delete` where the object or the key is unknown");
             }
             s.convert(Unary::Key, B, 1)
         }
@@ -602,9 +611,7 @@ pub fn delete(s: &mut Step<'_, '_>) -> Next {
 pub fn is_in(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 => {
-            if as_unknown(s.at(A)).is_some() || as_unknown(s.at(B)).is_some() {
-                return Next::Gap("`in` where the object or the key is unknown");
-            }
+            need!(s.take_examples(&[A, B], Assumed::In));
             let Some(_) = s.at(B).as_object() else {
                 let (key, of) = (s.show(s.at(A)), s.show(s.at(B)));
                 return s.type_error(&format!(
@@ -641,9 +648,8 @@ pub fn instance_of(s: &mut Step<'_, '_>) -> Next {
     let (v, target) = (s.at(A), s.at(B));
     match s.stage() {
         0 => {
-            if as_unknown(target).is_some() || as_unknown(v).is_some() {
-                return Next::Gap("`instanceof` where a side is unknown");
-            }
+            need!(s.take_examples(&[A, B], Assumed::InstanceOf));
+            let target = s.at(B);
             if target.as_object().is_none() {
                 return s.type_error("Right-hand side of 'instanceof' is not an object");
             }
@@ -770,6 +776,8 @@ pub fn needs_machine(mem: &Mem, on: Ref<Object>, key: Key, to: &Descriptor) -> b
         Class::Proxy => true,
         Class::Array => key == Key::Name(Name::LENGTH) && to.value.is_some(),
         Class::TypedArray => to.value.is_some(),
+        // A setter of its named properties may run.
+        Class::Platform => true,
         _ => false,
     }
 }
@@ -824,6 +832,10 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
                 s.set(OWN, to.value.expect("an element is given"));
                 s.convert(how, OWN, 5)
             }
+            Put::Setter(setter) => {
+                let value = to.value.unwrap_or(Value::UNDEFINED);
+                s.call(setter, s.frame[A], &[value], OWN, 6)
+            }
             Put::Refused(_) if !throws => Next::Return(Value::FALSE),
             Put::Refused(why) => {
                 let error = s.interpreter.refused(s.mem, why, key, s.frame[A]);
@@ -831,6 +843,7 @@ pub fn define(s: &mut Step<'_, '_>) -> Next {
             }
             put => unreachable!("a definition came to {put:?}"),
         },
+        6 => Next::Return(Value::TRUE),
         _ => {
             crate::builtins::typed_array::set_element(
                 s.interpreter.store,
@@ -890,10 +903,7 @@ pub fn to_descriptor(s: &mut Step<'_, '_>) -> Next {
                     return s.type_error(&format!("{what} must be a function: {v}"));
                 }
             } else if cell > 2 {
-                if as_unknown(v).is_some() {
-                    return Next::Gap("a property descriptor with an unknown attribute");
-                }
-                v = Value::boolean(operate::truthy(s.interpreter.store, s.mem, v));
+                v = Value::boolean(need!(truth(s, v)));
             }
             let row = s.row(ROW);
             let cells = s.mem.get(row).cells;
@@ -963,7 +973,7 @@ impl Interpreter<'_> {
         } else {
             Class::Primitive
         };
-        let shape = self.store.root(class.own());
+        let shape = ShapeId::root(class.own());
         let (r, object) = Object::make(mem, class, shape, above, 4);
         object.set_own_cell(0, v);
         Some(r)
@@ -1019,7 +1029,16 @@ impl Interpreter<'_> {
                 format!("Cannot set property {key} of {of} which has only a getter")
             }
             Refusal::Fixed => format!("Cannot add property {key}, object is not extensible"),
+            Refusal::Closed => format!("Cannot define property {key}, object is not extensible"),
             Refusal::Redefined => format!("Cannot redefine property: {key}"),
+            Refusal::OfModule => format!("Cannot assign to property '{key}' of {of}"),
+            Refusal::NoIndex => "Invalid typed array index".to_owned(),
+            Refusal::Named => {
+                let of = of.trim_start_matches("#<").trim_end_matches('>');
+                format!(
+                    "Failed to set a named property '{key}' on '{of}': Accessor properties are not allowed."
+                )
+            }
             Refusal::ByProxy => {
                 format!("'set' on proxy: trap returned falsish for property '{key}'")
             }
@@ -1041,7 +1060,22 @@ impl Interpreter<'_> {
         let (of, text) = match fault {
             Fault::Type(text) => (Intrinsic::TypeErrorPrototype, text),
             Fault::Range(text) => (Intrinsic::RangeErrorPrototype, text),
-            Fault::Syntax(text) => (Intrinsic::SyntaxErrorPrototype, text),
+            Fault::NoBigInt(v) => {
+                let text = format!("Cannot convert {} to a BigInt", self.show(mem, v));
+                let of = if text::is_text(v) {
+                    Intrinsic::SyntaxErrorPrototype
+                } else {
+                    Intrinsic::TypeErrorPrototype
+                };
+                return Ok(self.error(mem, of, &text));
+            }
+            Fault::Fraction(v) => {
+                let v = crate::number::text(v);
+                let text = format!(
+                    "The number {v} cannot be converted to a BigInt because it is not an integer"
+                );
+                return Ok(self.error(mem, Intrinsic::RangeErrorPrototype, &text));
+            }
             Fault::Unknown => return Err("a built-in function converts an unknown"),
             Fault::Object => unreachable!("an object is converted by a machine"),
         };
@@ -1063,7 +1097,11 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
     let (frozen, tests) = (s.at(B) == Value::int(2), s.at(C) == Value::TRUE);
     let proxy = s.mem.get(r).is(Class::Proxy);
-    if !proxy && !tests {
+    let ordinary = !proxy && !s.mem.get(r).is(Class::Namespace);
+    if ordinary && !tests {
+        if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
+            return Next::Return(Value::FALSE);
+        }
         s.interpreter.restrict(s.mem, r, frozen);
         return Next::Return(Value::TRUE);
     }
@@ -1098,12 +1136,7 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
                 s.set_number(AT, f64::from(at + 1));
                 return s.define(r, key, to, 2);
             }
-            if proxy {
-                return s.run(Machine::ProxyGetOwn, [s.at(A), key], NOW, 3);
-            }
-            let own = s.interpreter.own_descriptor(s.mem, r, Key::from_kept(key));
-            let own = own.map_or(Value::UNDEFINED, |own| descriptor_row(s.mem, &own));
-            s.give(NOW, own, 3)
+            crate::proxy::own_of(s, s.at(A), key, NOW, 3)
         }
         _ => {
             let at = s.number(AT) as u32;
@@ -1119,7 +1152,11 @@ pub fn integrity(s: &mut Step<'_, '_>) -> Next {
             }
             let own = descriptor_of(s.mem, s.at(NOW));
             if tests {
-                let open = own.configurable == Some(true) || frozen && own.writable == Some(true);
+                // §10.4.5.1 has the elements of a typed array configurable; Chrome 159 says such an array is sealed all the same.
+                let element = s.mem.get(r).is(Class::TypedArray)
+                    && matches!(Key::from_kept(key), Key::Index(_));
+                let open = own.configurable == Some(true) && !element
+                    || frozen && own.writable == Some(true);
                 return if open {
                     Next::Return(Value::FALSE)
                 } else {

@@ -10,6 +10,7 @@ use crate::operate::{self, Fault};
 use crate::realm::Realm;
 use crate::store::{Name, Store};
 use crate::text;
+use renderer_base::json;
 use renderer_content::code::Compare;
 use renderer_heap::{List, Mem, Ref, Value, record};
 
@@ -82,6 +83,18 @@ record! {
         /// have run.
         pub jobs: Ref<crate::object::Row>,
         pub jobs_run: u64,
+        /// Milliseconds since 1970 in UTC: what the path's clock shows.
+        pub time: f64,
+        /// A bit for each `Assumed` that it did.
+        pub assumed: u64,
+        /// What the next draw of Math.random follows from.
+        pub draws: u64,
+        /// How many modules began to wait: ECMAScript §9.7 [[ModuleAsyncEvaluationCount]].
+        pub evaluated: u64,
+        /// A `Row` of the `import()`s that the host has not taken yet, or none: see `modules::Wanted`.
+        pub imports: Ref<crate::object::Row>,
+        /// The modules of the path by the names the host gives them, or none: HTML §8.1.6.7's module map.
+        pub modules: Ref<crate::map::Map>,
         /// A `Row` of the arrays whose elements are being joined, the innermost last.
         pub joining: Ref<crate::object::Row>,
     }
@@ -97,10 +110,13 @@ pub enum Question {
     Compare(Compare, Value, Value),
     /// Does the pattern of this number in the store, whose program is made, match the text from the unit numbered so on?
     Match(u32, Value, u32),
+    /// Is the text one that ECMAScript §25.5.1 JSON.parse reads?
+    Json(Value),
 }
 
 /// The first number behind those of the comparisons and 0.
-const MATCH: u32 = COMPARES.len() as u32 + 1;
+const JSON: u32 = COMPARES.len() as u32 + 1;
+const MATCH: u32 = JSON + 1;
 
 /// The comparisons in the order of their numbers.
 const COMPARES: [Compare; 8] = [
@@ -132,6 +148,7 @@ impl Question {
             Question::Nullish(v) => Ok(v == Value::UNDEFINED || v == Value::NULL),
             Question::Compare(compare, a, b) => operate::compare(store, mem, compare, a, b),
             Question::Match(pattern, v, at) => Ok(matching::at_once(store, mem, pattern, v, at)),
+            Question::Json(v) => Ok(json::is_json(text::whole(store, mem, v).units())),
         }
     }
 
@@ -140,12 +157,14 @@ impl Question {
         self.map(|v| known(mem, v))
     }
 
-    fn map(self, mut f: impl FnMut(Value) -> Option<Value>) -> Option<Question> {
+    /// The same question about other values, if there is one for each.
+    pub fn map(self, mut f: impl FnMut(Value) -> Option<Value>) -> Option<Question> {
         Some(match self {
             Question::Truth(v) => Question::Truth(f(v)?),
             Question::Nullish(v) => Question::Nullish(f(v)?),
             Question::Compare(compare, a, b) => Question::Compare(compare, f(a)?, f(b)?),
             Question::Match(pattern, v, at) => Question::Match(pattern, f(v)?, at),
+            Question::Json(v) => Question::Json(f(v)?),
         })
     }
 
@@ -190,6 +209,21 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
         made(store, mem, v, Made::Read);
     }
     v
+}
+
+/// The text of the unknown `v`, which is none itself, with the units that its example has as one.
+pub fn as_text(store: &Store, mem: &mut Mem, v: Value, units: Value) -> Value {
+    let text = derived(mem, &[v], Value::HOLE);
+    let r = as_unknown(text).expect("just made");
+    let part = text::part(store, mem, r, units);
+    mem.edit(r).example = part;
+    text
+}
+
+/// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself.
+pub fn of_text(mem: &Mem, v: Value) -> Value {
+    let of = text::unknown_of(mem, v).map(Value::handle::<{ tag::UNKNOWN }, _>);
+    of.map_or(v, |of| known(mem, of).unwrap_or(of))
 }
 
 /// Runs `operation` on the values if the path knows them. Otherwise the result is an unknown made of them, whose example
@@ -276,6 +310,50 @@ pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made) {
     mem.edit(r).for_every = u16::from(every);
 }
 
+/// A text with units from outside as the unknown whose example it is, so that what is asked of it is asked of the path. Any other
+/// text is given back.
+pub fn whole(store: &Store, mem: &mut Mem, v: Value) -> Value {
+    if !text::has_parts(store, mem, v) {
+        return v;
+    }
+    let one = of_text(mem, v);
+    if one != v {
+        return one;
+    }
+    let mut of: Vec<Value> = Vec::new();
+    for run in text::runs(store, mem, v, 0, text::len(store, mem, v)) {
+        let unknown = Value::handle::<{ tag::UNKNOWN }, _>(run.of);
+        if !of.contains(&unknown) {
+            of.push(unknown);
+        }
+    }
+    if of.is_empty() {
+        return v;
+    }
+    let (mut left, mut every) = (vec![v], true);
+    while let Some(v) = left.pop() {
+        match text::pieces(store, mem, v) {
+            text::Made::Known => {}
+            text::Made::Of(part) => {
+                let part = Value::handle::<{ tag::UNKNOWN }, _>(part);
+                every &= holds(mem, part) == Holds::ForEvery;
+            }
+            text::Made::Other => every = false,
+            text::Made::Join(one, two) => left.extend([two, one]),
+            text::Made::Cut(from, _) => {
+                every &= text::says_places(store, mem, v);
+                left.push(from);
+            }
+            text::Made::Decoded(from, _) => left.push(from),
+        }
+    }
+    let whole = derived(mem, &of, v);
+    if let Some(r) = as_unknown(whole) {
+        mem.edit(r).for_every = u16::from(every);
+    }
+    whole
+}
+
 /// What a question about the value says. A value the path knows is the same on every path with the same answers.
 pub fn holds(mem: &Mem, v: Value) -> Holds {
     if known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).for_every != 0) {
@@ -309,7 +387,9 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
                 _ => return (question, false),
             }
         }
-        Question::Nullish(_) | Question::Match(..) => return (question, false),
+        Question::Nullish(_) | Question::Match(..) | Question::Json(_) => {
+            return (question, false);
+        }
     };
     let asked = as_unknown(v).and_then(|r| mem.get(r).asked.some());
     let Some(asked) = asked.map(|r| mem.get(r)) else {
@@ -317,6 +397,7 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
     };
     let behind = match asked.how {
         0 => Question::Truth(asked.a),
+        JSON => Question::Json(asked.a),
         MATCH.. => {
             let at = asked.b.as_int().expect("a match begins at a unit");
             Question::Match(asked.how - MATCH, asked.a, at as u32)
@@ -329,12 +410,18 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
 }
 
 /// The answer to `question` where the path knows its values or was asked it before.
-pub(crate) fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
-    match question.map(|v| known(mem, v)) {
+pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
+    if let Some(known) = question.map(|v| known(mem, v)) {
         // An answer that was kept is one that did not throw, whatever the path learned of its values since.
-        Some(known) => Some(known.of_known(store, mem).unwrap_or(false)),
-        None => settled(mem, question),
+        return Some(known.of_known(store, mem).unwrap_or(false));
     }
+    // What was asked and kept is the question behind it.
+    let (question, negated) = behind(mem, question);
+    let answer = match question.map(|v| known(mem, v)) {
+        Some(known) => known.of_known(store, mem).unwrap_or(false),
+        None => settled(mem, question)?,
+    };
+    Some(answer != negated)
 }
 
 /// The answer to `question` as a value, or with `negated` the other one: true or false where the path knows it, or else an
@@ -350,6 +437,7 @@ pub fn answer(store: &Store, mem: &mut Mem, question: Question, negated: bool) -
         Question::Nullish(_) => unreachable!("no operator gives this answer as a value"),
         Question::Compare(compare, a, b) => (compare as u32 + 1, a, b),
         Question::Match(pattern, v, at) => (MATCH + pattern, v, Value::int(at as i32)),
+        Question::Json(v) => (JSON, v, Value::HOLE),
     };
     let example = question.likely(store, mem);
     let mut of = [a, b].into_iter().filter(|v| known(mem, *v).is_none());
@@ -385,7 +473,7 @@ pub fn ask(store: &Store, mem: &mut Mem, path: Ref<Path>, question: Question) ->
 /// The question with the unknown first and without a negation, whether its answer is the negated one, and the unknown.
 fn normal(mem: &Mem, question: Question) -> (Ref<Unknown>, Compare, Value, bool) {
     let (compare, a, b) = match question {
-        Question::Truth(_) | Question::Match(..) => {
+        Question::Truth(_) | Question::Match(..) | Question::Json(_) => {
             unreachable!("a question that compares nothing")
         }
         // §7.2.14 IsLooselyEqual: undefined and null are equal to themselves and each other alone.
@@ -491,6 +579,9 @@ fn settled(mem: &Mem, question: Question) -> Option<bool> {
     if let Question::Match(pattern, v, at) = question {
         return found(mem, as_unknown(v)?, MATCH + pattern, Value::int(at as i32));
     }
+    if let Question::Json(v) = question {
+        return found(mem, as_unknown(v)?, JSON, Value::HOLE);
+    }
     let (unknown, compare, other, negated) = normal(mem, question);
     if let Some(k) = bound(mem, compare, other) {
         let domain = mem.get(mem.get(unknown).domain.some()?);
@@ -537,6 +628,11 @@ fn settle(mem: &mut Mem, question: Question, yes: bool) {
     if let Question::Match(pattern, v, at) = question {
         let r = as_unknown(v).expect("a question of known values is answered before");
         keep(mem, r, MATCH + pattern, Value::int(at as i32), yes);
+        return;
+    }
+    if let Question::Json(v) = question {
+        let r = as_unknown(v).expect("a question of known values is answered before");
+        keep(mem, r, JSON, Value::HOLE, yes);
         return;
     }
     let (unknown, compare, other, negated) = normal(mem, question);

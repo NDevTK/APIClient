@@ -15,7 +15,7 @@ use crate::http::http_response_headers_test_util::http_response_headers_to_simpl
 use crate::http::http_response_info::HttpResponseInfo;
 use crate::quiche::common::http::http_header_block::HttpHeaderBlock;
 use crate::quiche::http2::core::spdy_protocol::{HTTP2_METHOD_HEADER, HTTP2_STATUS_HEADER};
-use crate::url::gurl::Gurl;
+use url::Url;
 
 use RequestPriority::*;
 
@@ -41,10 +41,11 @@ fn get<'h>(headers: &'h HttpHeaderBlock, name: &str) -> &'h [u8] {
 
 fn request(method: &str, priority_incremental: bool) -> (HttpRequestInfo, HttpRequestHeaders) {
     let info = HttpRequestInfo {
-        url: Gurl::new("https://www.google.com/index.html"),
         method: method.as_bytes().to_vec(),
         priority_incremental,
-        ..HttpRequestInfo::default()
+        ..HttpRequestInfo::new(
+            Url::parse("https://www.google.com/index.html", None).expect("an address"),
+        )
     };
     let mut extra_headers = HttpRequestHeaders::new();
     extra_headers.set_header(b"User-Agent", b"Chrome/1.1");

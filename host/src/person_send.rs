@@ -112,7 +112,7 @@ mod tests {
     use apiclient_zone::egress_policy::DocRecord;
 
     pub fn speaker(url: &str, site: &str) -> Speaker {
-        let u = url::Url::parse(url).expect("a URL");
+        let u = url::Url::parse(url, None).expect("a URL");
         Speaker {
             record: DocumentRecord {
                 name: "d1".to_owned(),
@@ -167,7 +167,9 @@ mod tests {
         assert!(r.asks_redirects, "one send is one request");
         assert_eq!(
             r.client.expect("a document").origin,
-            crate::fetch::origin_of_url(&url::Url::parse("https://app.test/").expect("a URL"))
+            crate::fetch::origin_of_url(
+                &url::Url::parse("https://app.test/", None).expect("a URL")
+            )
         );
     }
 }

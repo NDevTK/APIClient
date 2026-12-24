@@ -1,0 +1,105 @@
+# Google Chrome for Testing 159.0.8154.112
+true 0 true  false
+b a 2 b a undefined a null true false false
+a
+true 0
+true
+3 true true
+x y z
+true false false true true x y z q
+true x q z false true x q z true x z
+an empty token throws SyntaxError Failed to execute 'add' on 'DOMTokenList': The token provided must not be empty.
+a space throws InvalidCharacterError Failed to execute 'add' on 'DOMTokenList': The token provided ('a b') contains HTML space characters, which are not valid in tokens.
+x z
+toggle nothing throws SyntaxError Failed to execute 'toggle' on 'DOMTokenList': The token provided must not be empty.
+replace throws SyntaxError Failed to execute 'replace' on 'DOMTokenList': The token provided must not be empty.
+replace with a space throws InvalidCharacterError Failed to execute 'replace' on 'DOMTokenList': The token provided ('b c') contains HTML space characters, which are not valid in tokens.
+no argument throws TypeError Failed to execute 'toggle' on 'DOMTokenList': 1 argument required, but only 0 present.
+supports throws TypeError Failed to execute 'supports' on 'DOMTokenList': DOMTokenList has no supported tokens.
+one two 2 true
+three
+three 0 0,three
+three 0 true
+four 1 true
+three
+four
+noopener true false true
+true true
+<link rel="stylesheet">
+2 <output for="p q"></output>
+true
+<g class="s"></g> s
+[object console] function log 0 undefined undefined true false true
+undefined
+[object Navigator] true Netscape Mozilla Gecko 20030107 Google Inc. true Linux x86_64 true true 0 false false true Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 en-US en-US,en true true number false true
+true
+true true number true true
+5
+a number gives true [object Number] 0
+a text gives true [object String] x
+nothing gives true [object Undefined] undefined
+null gives true [object Null] null
+a bigint gives true [object BigInt] 5
+a symbol throws DataCloneError Failed to execute 'structuredClone' on 'Window': Symbol(s) could not be cloned.
+a function throws DataCloneError Failed to execute 'structuredClone' on 'Window': function f(x) { return x; } could not be cloned.
+an arrow throws DataCloneError Failed to execute 'structuredClone' on 'Window': () => 1 could not be cloned.
+an object gives false [object Object] {"b":1,"a":{"c":[1,null,3]},"d":"got"}
+a date gives false [object Date] "1970-01-01T00:00:00.005Z"
+a pattern gives false [object RegExp] {}
+a boxed number gives false [object Number] 5
+a boxed text gives false [object String] "t"
+a boxed symbol throws DataCloneError Failed to execute 'structuredClone' on 'Window': [object Symbol] could not be cloned.
+an error gives false [object Error] {}
+an element throws DataCloneError Failed to execute 'structuredClone' on 'Window': HTMLParagraphElement object could not be cloned.
+the window throws DataCloneError Failed to execute 'structuredClone' on 'Window': #<Window> could not be cloned.
+a promise throws DataCloneError Failed to execute 'structuredClone' on 'Window': #<Promise> could not be cloned.
+a weak map throws DataCloneError Failed to execute 'structuredClone' on 'Window': #<WeakMap> could not be cloned.
+an event throws DataCloneError Failed to execute 'structuredClone' on 'Window': Event object could not be cloned.
+arguments throws DataCloneError Failed to execute 'structuredClone' on 'Window': #<Object> could not be cloned.
+an instance gives false [object Object] {"x":1}
+a hidden part throws DataCloneError Failed to execute 'structuredClone' on 'Window': function () {} could not be cloned.
+no argument gives true [object Undefined] undefined
+no argument at all throws TypeError Failed to execute 'structuredClone' on 'Window': 1 argument required, but only 0 present.
+true true true
+2 1 3 true 2
+true t TypeError 0
+Error undefined true
+g x 0
+true InvalidCharacterError 5
+stop a,b
+2 m true 5
+[object DOMStringMap] true 0 undefined false function
+<p data-foo-bar="1" data-x="undefined" data-y--z="yz" data-0="zero" data-="empty"></p>
+fooBar,x,y-Z,0, {"fooBar":"1","x":"undefined","y-Z":"yz","0":"zero","":"empty"} true true true true true zero
+n u e h d no fooBar,x,y-Z,0,,longName,upper,X,1a,ns
+fooBar
+x
+y-Z
+0
+
+longName
+upper
+X
+1a
+ns
+true true true undefined false
+a hyphen throws SyntaxError Failed to set a named property 'a-b' on 'DOMStringMap': 'a-b' is not a valid property name.
+a space throws InvalidCharacterError Failed to set a named property 'a b' on 'DOMStringMap': 'data-a b' is not a valid attribute name.
+undefined undefined
+undefined true true true
+v v
+an accessor throws TypeError Failed to set a named property 'g' on 'DOMStringMap': Accessor properties are not allowed.
+string text
+function
+converted
+5
+0,1,2 0,1,2 [object DOMStringMap] undefined
+undefined
+[object HTMLImageElement] true <img width="5" height="6"> 5 6 0 true true true 0 Image
+<img> 0 true
+<img width="9" height=" 12px"> 9 12
+no new throws TypeError Failed to construct 'Image': Please use the 'new' operator, this DOM object constructor cannot be called as a function.
+the element by hand throws TypeError Failed to construct 'HTMLImageElement': Illegal constructor
+a auto auto false
+true
+false 0

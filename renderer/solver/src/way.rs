@@ -1,6 +1,7 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
 use crate::fact::Fact;
+use crate::network::Requests;
 use crate::trail::Trail;
 use renderer_base::Text;
 use renderer_heap::Root;
@@ -52,6 +53,13 @@ pub(crate) struct Way {
     /// The arms it comes from.
     pub marks: Trail<Mark>,
     pub printed: Vec<String>,
+    /// What the page did on it.
+    pub work: u64,
+    /// What it took for the example's sake, unasked: see `renderer_js::assumed`.
+    pub assumed: u64,
+    pub requests: Requests,
+    /// The last that it came to and that is not built, where it went on without it.
+    pub missed: Option<&'static str>,
 }
 
 impl Way {
@@ -99,6 +107,23 @@ impl Way {
     /// The path as a visit of the page, if it is one.
     pub fn unforced(&self) -> Option<Unforced<'_>> {
         (self.given == 0).then_some(Unforced(self))
+    }
+
+    /// The path before its first step, which is to find these texts.
+    pub fn start(&self, later: Vec<(Name, Text)>) -> Way {
+        let marks = self.marks.clone();
+        Way {
+            marks,
+            later,
+            ..Way::default()
+        }
+    }
+
+    /// Lets the worlds go that stand at its reads: what goes back there runs from the start.
+    pub fn let_go(&self) {
+        for of in &self.sources {
+            of.read.root.borrow_mut().take();
+        }
     }
 
     pub fn source(&self, name: Name) -> Option<&Source> {

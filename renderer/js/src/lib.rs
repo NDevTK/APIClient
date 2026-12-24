@@ -2,10 +2,13 @@
 #![forbid(unsafe_code)]
 
 pub mod access;
+pub mod assumed;
 pub mod bigint;
 pub mod builtins;
+pub mod bytes;
 pub mod call;
 pub mod convert;
+pub mod date;
 pub mod generator;
 pub mod interpret;
 pub mod iterate;
@@ -14,6 +17,7 @@ pub mod machine;
 pub mod map;
 pub mod matching;
 pub mod measure;
+pub mod modules;
 pub mod number;
 pub mod object;
 pub mod operate;
@@ -21,8 +25,10 @@ pub mod origin;
 pub mod pattern;
 pub mod property;
 pub mod proxy;
+pub mod questions;
 pub mod reads;
 pub mod realm;
+pub mod show;
 pub mod store;
 pub mod text;
 pub mod unknown;
@@ -60,11 +66,13 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<map::Map>(),
     Kind::of::<access::Lexical>(),
     Kind::of::<bigint::BigInt>(),
+    Kind::of::<bytes::Bytes>(),
+    Kind::of::<modules::Module>(),
 ];
 
-/// A heap of the records of this crate.
-pub fn heap() -> Arc<Heap> {
-    Heap::new(KINDS)
+/// A heap of the records of this crate, of so many bytes at most.
+pub fn heap(ceiling: usize) -> Arc<Heap> {
+    Heap::new(KINDS, ceiling)
 }
 
 /// Runs the world's script to its end and the jobs it left, `quantum` units of work at a time, tracing where it asks and
@@ -99,6 +107,7 @@ pub fn finish_within(
                     return Some(interpret::Rest::Gap(gap));
                 }
             }
+            interpret::Rest::Pattern(id) => pattern::make(interpreter.store, id, quantum),
             interpret::Rest::Read { text, entry } => {
                 if let Err(gap) = read(interpreter.store, world, text, entry, quantum) {
                     return Some(interpret::Rest::Gap(gap));

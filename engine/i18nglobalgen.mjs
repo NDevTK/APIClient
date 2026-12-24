@@ -35,9 +35,9 @@
  *
  * WHY THIS FETCHES WHERE esglobalgen READS A COMMITTED INDEX, WHICH IS A DIFFERENCE TO CLOSE AND NOT A STYLE.
  * esglobalgen says "No network, no npm — the corpus is the artifact", and it can, because
- * engine/specindex/ecmascript.json is committed for citegen.mjs. There is no ecma402.json, and committing one
+ * tools/specindex/ecmascript.json is committed for citegen.mjs. There is no ecma402.json, and committing one
  * is not free: citegen's audit() iterates `for (const s of SPECS)` and loads indexes BY KEY — nothing
- * enumerates engine/specindex — so an index earns a regen path only by getting a SPECS row, and a SPECS row
+ * enumerates tools/specindex — so an index earns a regen path only by getting a SPECS row, and a SPECS row
  * makes ECMA-402 a NEIGHBOUR of every indexed standard, whose §8 collides head-on with ECMAScript §8
  * "Syntax-Directed Operations". That collision has to be measured over the WHOLE corpus, which is a different
  * and larger diff. The two costs are SEPARABLE, so this one claims the name and defers the registration, and

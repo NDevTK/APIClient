@@ -7,7 +7,7 @@
 
 use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Bytes and words of a block, the largest unit.
@@ -29,6 +29,9 @@ const CHUNKS: usize = if cfg!(miri) {
 } else {
     1 << (32 - PLACE_BITS)
 };
+/// Chunks that are left for the step that runs when the arena first says it is `short`: one for each class, and as many
+/// again for what the step makes.
+const LEFT: usize = 2 * WHOLE;
 /// Units a thread takes from the arena or gives back at once.
 const BATCH: usize = if cfg!(miri) { 8 } else { 256 };
 
@@ -62,18 +65,38 @@ struct Pool {
     next: usize,
 }
 
+impl Pool {
+    /// Bytes taken from the system for units.
+    fn taken(&self) -> usize {
+        self.chunks.iter().sum::<usize>() * size_of::<Chunk>()
+    }
+}
+
 pub struct Arena {
     chunks: Box<[AtomicPtr<Chunk>]>,
     pool: Mutex<Pool>,
+    /// Bytes it takes from the system at most, and how many of them it leaves for the steps that then run.
+    ceiling: usize,
+    reserve: usize,
+    /// Bytes that `Held`s hold beside the units, which count against the ceiling like them.
+    beside: AtomicUsize,
 }
 
 impl Arena {
-    pub fn new() -> Arena {
+    pub fn new(ceiling: usize) -> Arena {
+        let reserve = (LEFT * size_of::<Chunk>()).max(ceiling / 16);
+        assert!(
+            reserve < ceiling,
+            "a heap needs a ceiling above {reserve} bytes"
+        );
         // SAFETY: an `AtomicPtr` of zeros is a null pointer.
         let chunks = unsafe { Box::new_zeroed_slice(CHUNKS).assume_init() };
         let arena = Arena {
             chunks,
             pool: Mutex::default(),
+            ceiling,
+            reserve,
+            beside: AtomicUsize::new(0),
         };
         let mut first = Vec::new();
         arena.take(WHOLE, &mut first);
@@ -160,7 +183,7 @@ impl Arena {
     /// Says what `unit`, which the caller holds alone, holds.
     #[inline]
     pub fn set_state(&self, unit: u32, state: u32) {
-        debug_assert!(self.alone(unit), "a shared unit's state is written");
+        assert!(self.alone(unit), "a shared unit's state is written");
         self.count(unit).store(state | 1, Relaxed);
     }
 
@@ -176,16 +199,31 @@ impl Arena {
     /// Lets go of one count; whether it was the last, after which the unit is the caller's to give back.
     #[inline]
     pub fn release(&self, unit: u32) -> bool {
-        debug_assert_ne!(unit, ZERO, "the zero unit is nobody's to release");
-        self.alone(unit) || self.count(unit).fetch_sub(1, AcqRel) & HOLDERS == 1
+        assert_ne!(unit, ZERO, "the zero unit is nobody's to release");
+        let count = self.count(unit);
+        if count.load(Acquire) & HOLDERS == 1 {
+            count.store(0, Relaxed);
+            return true;
+        }
+        let before = count.fetch_sub(1, AcqRel) & HOLDERS;
+        assert_ne!(before, 0, "a unit is released that nobody holds");
+        before == 1
     }
 
-    /// Puts free units of `class` into `into`, which is empty.
+    /// Puts free units of `class` into `into`, which is empty. Whether the arena is short of memory from here on.
     #[cold]
-    fn take(&self, class: usize, into: &mut Vec<u32>) {
+    fn take(&self, class: usize, into: &mut Vec<u32>) -> bool {
         let mut pool = self.pool();
+        let mut short = false;
         if pool.free[class].is_empty() {
             let layout = Layout::new::<Chunk>();
+            let taken = pool.taken() + layout.size() + self.beside.load(Relaxed);
+            assert!(
+                taken <= self.ceiling,
+                "a step made more than the {} bytes left to it: it has to rest sooner",
+                self.reserve
+            );
+            short = taken + self.reserve > self.ceiling;
             // SAFETY: the layout is not empty, and zeros are a chunk of class 0, which is written before others see it.
             let chunk = unsafe {
                 let chunk = alloc_zeroed(layout).cast::<Chunk>();
@@ -205,6 +243,21 @@ impl Arena {
         }
         let from = pool.free[class].len().saturating_sub(BATCH);
         into.extend(pool.free[class].drain(from..));
+        short
+    }
+
+    /// Whether the steps that run next have what `take` leaves to them, in whole blocks that are free or not taken yet.
+    pub fn has_room(&self) -> bool {
+        let pool = self.pool();
+        let free = pool.free[WHOLE].len() * cost(WHOLE);
+        pool.taken() + self.beside.load(Relaxed) + self.reserve <= self.ceiling + free
+    }
+
+    /// Counts `more` bytes beside the units, and `less` no more.
+    pub fn count_beside(&self, more: usize, less: usize) {
+        self.beside.fetch_add(more, Relaxed);
+        let before = self.beside.fetch_sub(less, Relaxed);
+        debug_assert!(before >= less, "bytes are given back that nobody held");
     }
 
     /// Gives back to the system every chunk none of whose units is held or in a thread's hands: for after many worlds
@@ -239,7 +292,7 @@ impl Arena {
     /// Bytes taken from the system for units.
     #[cfg(test)]
     fn taken(&self) -> usize {
-        self.pool().chunks.iter().sum::<usize>() * size_of::<Chunk>()
+        self.pool().taken()
     }
 }
 
@@ -269,6 +322,8 @@ impl Drop for Arena {
 #[derive(Default)]
 pub struct Units {
     free: [Vec<u32>; WHOLE + 1],
+    /// Whether the arena was short of memory when it last had to take some for this thread.
+    pub short: bool,
 }
 
 impl Units {
@@ -277,12 +332,14 @@ impl Units {
     pub fn take(&mut self, arena: &Arena, class: usize, state: u32) -> u32 {
         let free = &mut self.free[class];
         if free.is_empty() {
-            arena.take(class, free);
+            self.short |= arena.take(class, free);
         }
         let unit = free
             .pop()
             .expect("the arena hands out units or ends the process");
-        arena.count(unit).store(state | 1, Relaxed);
+        let count = arena.count(unit);
+        assert_eq!(count.load(Relaxed) & HOLDERS, 0, "a free unit is held");
+        count.store(state | 1, Relaxed);
         unit
     }
 
@@ -318,7 +375,7 @@ mod tests {
 
     #[test]
     fn a_chunk_goes_back_to_the_system_once_none_of_its_units_is_held() {
-        let arena = Arena::new();
+        let arena = Arena::new(1 << 30);
         let mut hands = Units::default();
         let one = arena.taken();
         let many: Vec<u32> = (0..3 * units(2))

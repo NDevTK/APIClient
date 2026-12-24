@@ -1,0 +1,87 @@
+# Google Chrome for Testing 159.0.8154.112
+true enter 2 true 2 undefined object true undefined true false [object WindowProperties] inner
+1 own true object
+P
+undefined P null
+false visible true true true true 24 1 0 [object Screen]
+[object History] 1 null auto back,constructor,forward,go,length,pushState,replaceState,scrollRestoration,state
+by hand throws TypeError Failed to construct 
+no state throws TypeError Failed to execute 
+one argument throws TypeError Failed to execute 
+2 {"a":[1]} true /a?b#c
+/p/q?r#s 1 3 true true
+{"x":1,"y":5}
+a function throws DataCloneError Failed to execute 
+another origin throws SecurityError Failed to execute 
+another in place throws SecurityError Failed to execute 
+null gives undefined
+/p/q?r#s 4
+an empty text gives undefined
+/p/q?r#s 5
+/p/q?z replaced 5
+manual
+called /p/q?z
+popstate 1 true /p/q?r#s false false true
+a job of it
+/p/q?r#s 1 5 auto
+popstate {"x":1} true /p/q?r#s false false true
+a job of it
+/p/q?r#s {"x":1}
+popstate "replaced" true /p/q?z false false true
+a job of it
+/p/q?z replaced manual
+popstate 1 true /p/q?r#s false false true
+a job of it
+/p/q?r#s
+5 /n
+/n
+popstate null true /n#h1 false false true
+set /n#h1 null 6
+a job of it
+a job
+hashchange true undefined h1 false
+the same 6
+popstate null true /n false false true
+empty /n# 7
+a job of it
+hashchange true h1  false
+popstate null true /n#a%20b%3C%C3%A9 false false true
+/n#a%20b%3C%C3%A9
+a job of it
+hashchange true  a%20b%3C%C3%A9 false
+popstate null true /n#href false false true
+/n#href 9
+popstate null true /n#assign false false true
+/n#assign 10
+popstate null true /n#replace false false true
+/n#replace 10
+a job of it
+a job of it
+a job of it
+hashchange true a%20b%3C%C3%A9 href false
+hashchange true href assign false
+hashchange true assign replace false
+popstate null true /n#window false false true
+/n#window 11
+popstate null true /n#document false false true
+/n#document 12
+popstate null true /n#document false false true
+its own 12
+a job of it
+a job of it
+a job of it
+hashchange true replace window false
+hashchange true window document false
+popstate null true /n#again false false true
+null
+a job of it
+hashchange true document again false
+popstate "kept" true /n#document false false true
+a job of it
+hashchange true again document false
+kept /n#document
+popstate null false /n#document false false true
+a job of it
+no address throws SyntaxError Failed to set the 
+no protocol throws SyntaxError Failed to set the 
+true false false true

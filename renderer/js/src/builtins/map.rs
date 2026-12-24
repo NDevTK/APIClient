@@ -1,7 +1,9 @@
 //! ECMAScript §24 Keyed Collections. A collection's own cell holds its `Map`, whose entries count on in the order they were
 //! added, so that an iterator finds its place whatever was deleted meanwhile.
 
+use crate::assumed::Assumed;
 use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, iterator, now, steps, tag};
+use crate::interpret::Interpreter;
 use crate::iterate::next_entry;
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{self, Machine, Next, Step};
@@ -13,6 +15,7 @@ use crate::property::Key;
 use crate::realm::Intrinsic::*;
 use crate::store::{HIDDEN, Name};
 use crate::text;
+use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -27,6 +30,12 @@ pub const NATIVES: &[Native] = &[
     now(MapPrototype, "set", 2, |call| {
         let value = call.argument(1);
         add(call, Class::Map, "Map.prototype.set", value)
+    }),
+    now(MapPrototype, "getOrInsert", 2, |call| {
+        get_or_insert(call, Class::Map)
+    }),
+    steps(MapPrototype, "getOrInsertComputed", 2, 1, |s| {
+        get_or_insert_computed(s, Class::Map)
     }),
     now(MapPrototype, "has", 1, |call| {
         Ok(Value::boolean(
@@ -104,6 +113,12 @@ pub const NATIVES: &[Native] = &[
     now(WeakMapPrototype, "set", 2, |call| {
         let value = call.argument(1);
         add(call, Class::WeakMap, "WeakMap.prototype.set", value)
+    }),
+    now(WeakMapPrototype, "getOrInsert", 2, |call| {
+        get_or_insert(call, Class::WeakMap)
+    }),
+    steps(WeakMapPrototype, "getOrInsertComputed", 2, 1, |s| {
+        get_or_insert_computed(s, Class::WeakMap)
     }),
     now(WeakMapPrototype, "has", 1, |call| {
         Ok(Value::boolean(
@@ -253,24 +268,45 @@ fn registry(call: &Call<'_, '_>) -> Ref<Map> {
 }
 
 /// ECMAScript §7.4 CanBeHeldWeakly ( v ).
-fn holds_weakly(interpreter: &crate::interpret::Interpreter<'_>, v: Value) -> bool {
-    use renderer_content::store::SymbolSort;
+fn holds_weakly(interpreter: &Interpreter<'_>, v: Value) -> bool {
     if let Some(symbol) = v.as_symbol() {
         return interpreter.store.symbol(Name(symbol)).sort != SymbolSort::Registered;
     }
     v.as_object().is_some()
 }
 
-impl crate::interpret::Interpreter<'_> {
+/// What the symbol is called that stands for a BigInt among the keys: this and its digits.
+const BIG: &str = "bigint ";
+
+impl Interpreter<'_> {
+    /// The value that `table_key` made a key of.
+    pub fn of_table_key(&self, mem: &mut Mem, key: Value) -> Value {
+        let Some(symbol) = key.as_symbol() else {
+            return key;
+        };
+        let symbol = self.store.symbol(Name(symbol));
+        if symbol.sort != SymbolSort::Private(None) {
+            return key;
+        }
+        let name = symbol.description.expect("the engine's own have one");
+        let name = self.store.text(name).to_string();
+        let digits = name.strip_prefix(BIG).expect("the key of a BigInt");
+        crate::bigint::of_hex(mem, digits)
+    }
+
     /// The key of a collection for a value: a text by its name in the store.
     pub fn table_key(&self, mem: &Mem, v: Value) -> Value {
         if text::is_text(v) {
             return Value::name(self.name_of(mem, v).0);
         }
         if let operate::Kind::BigInt(r) = operate::kind(v) {
-            // Equal ones are one key: its digits, behind a letter no other key has there.
+            // Equal ones are one key: a symbol that no script has, called by the digits.
             let digits = crate::bigint::text(mem, r, 16);
-            return Value::name(self.store.name(&format!("\u{0}bigint {digits}")).0);
+            let symbol = self.store.symbol_of(Symbol {
+                description: Some(self.store.name(&format!("{BIG}{digits}"))),
+                sort: SymbolSort::Private(None),
+            });
+            return Value::name(symbol.0);
         }
         map::key(v)
     }
@@ -278,7 +314,7 @@ impl crate::interpret::Interpreter<'_> {
 
 fn find(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Option<Entry>, Stop> {
     let r = call.this_of(class, method)?;
-    let v = call.known(call.argument(0))?;
+    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
     let key = call.interpreter.table_key(call.mem, v);
     Ok(Map::get(
         call.interpreter.store,
@@ -288,13 +324,77 @@ fn find(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Option<En
     ))
 }
 
+const WEAK_KEY: &str = "Invalid value used as weak map key";
+
+/// §24.1.3.8 Map.prototype.getOrInsert ( key, value ) and §24.3.3.4 WeakMap.prototype.getOrInsert ( key, value ).
+fn get_or_insert(call: &mut Call<'_, '_>, class: Class) -> Result<Value, Stop> {
+    let name = format!("{class:?}.prototype.getOrInsert");
+    if let Some(entry) = find(call, class, &name)? {
+        return Ok(entry.value);
+    }
+    let value = call.argument(1);
+    add(call, class, &name, value)?;
+    Ok(value)
+}
+
+/// §24.1.3.9 Map.prototype.getOrInsertComputed ( key, callback ) and §24.3.3.5 WeakMap.prototype.getOrInsertComputed ( key,
+/// callback ).
+fn get_or_insert_computed(s: &mut Step<'_, '_>, class: Class) -> Next {
+    let name = format!("{class:?}.prototype.getOrInsertComputed");
+    let r = s.at(THIS).as_object();
+    let Some(r) = r.filter(|r| s.mem.get(*r).is(class)) else {
+        let v = s.show(s.at(THIS));
+        let text = format!("Method {name} called on incompatible receiver {v}");
+        return s.type_error(&text);
+    };
+    need!(s.take_examples(&[A], Assumed::MapKey));
+    let mut key = s.at(A);
+    if key.as_number() == Some(0.0) {
+        key = Value::int(0);
+    }
+    let (store, map) = (s.interpreter.store, table(s.mem, r));
+    let of = s.interpreter.table_key(s.mem, key);
+    match s.stage() {
+        0 => {
+            if !operate::is_callable(s.mem, s.at(B)) {
+                return s.type_error(&format!("{name} is not a function"));
+            }
+            if class == Class::WeakMap && !holds_weakly(s.interpreter, key) {
+                return s.type_error(WEAK_KEY);
+            }
+            if let Some(entry) = Map::get(store, s.mem, map, of) {
+                return Next::Return(entry.value);
+            }
+            s.call(s.at(B), Value::UNDEFINED, &[key], OWN, 1)
+        }
+        _ => {
+            // The function may have added the key itself.
+            let value = s.at(OWN);
+            match Map::find(store, s.mem, map, of) {
+                Some(position) => {
+                    let entry = Map::entry(s.mem, map, position).expect("just found");
+                    Map::set(s.mem, map, position, value, entry.beside);
+                }
+                None => {
+                    let number = Map::number(s.mem, map);
+                    Map::add(store, s.mem, map, of, value, number);
+                }
+            }
+            Next::Return(value)
+        }
+    }
+}
+
 fn add(call: &mut Call<'_, '_>, class: Class, method: &str, value: Value) -> Result<Value, Stop> {
     let r = call.this_of(class, method)?;
-    let v = call.known(call.argument(0))?;
+    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
     let weak = matches!(class, Class::WeakMap | Class::WeakSet);
     if weak && !holds_weakly(call.interpreter, v) {
-        let v = call.interpreter.show(call.mem, v);
-        return Err(call.type_error(&format!("Invalid value used in weak collection: {v}")));
+        return Err(call.type_error(if class == Class::WeakMap {
+            WEAK_KEY
+        } else {
+            "Invalid value used in weak set"
+        }));
     }
     let key = call.interpreter.table_key(call.mem, v);
     let map = table(call.mem, r);
@@ -329,7 +429,7 @@ fn add(call: &mut Call<'_, '_>, class: Class, method: &str, value: Value) -> Res
 
 fn remove(call: &mut Call<'_, '_>, class: Class, method: &str) -> Result<Value, Stop> {
     let r = call.this_of(class, method)?;
-    let v = call.known(call.argument(0))?;
+    let v = call.known_as(call.argument(0), Assumed::MapKey)?;
     let key = call.interpreter.table_key(call.mem, v);
     let map = table(call.mem, r);
     let store = call.interpreter.store;
@@ -369,11 +469,11 @@ fn iterate(call: &mut Call<'_, '_>, class: Class, method: &str, how: i32) -> Res
 }
 
 /// The key of an entry as script has it.
-fn key_of(entry: &Entry, class: Class) -> Value {
+fn key_of(interpreter: &Interpreter<'_>, mem: &mut Mem, entry: &Entry, class: Class) -> Value {
     if class == Class::Set {
         entry.value
     } else {
-        entry.key
+        interpreter.of_table_key(mem, entry.key)
     }
 }
 
@@ -406,7 +506,7 @@ fn next(call: &mut Call<'_, '_>, class: Class) -> Result<Value, Stop> {
     let object = call.mem.edit(r);
     object.set_own_cell(1, Value::number(f64::from(position + 1)));
     object.set_own_cell(2, entry.beside);
-    let key = key_of(&entry, class);
+    let key = key_of(call.interpreter, call.mem, &entry, class);
     let value = match how.as_int().expect("what it gives") {
         iterator::KEYS => key,
         iterator::VALUES => entry.value,
@@ -441,7 +541,7 @@ fn each(s: &mut Step<'_, '_>, class: Class) -> Next {
     s.set_number(POSITION, f64::from(position + 1));
     s.set(AFTER, entry.beside);
     s.work.charge(1);
-    let key = key_of(&entry, class);
+    let key = key_of(s.interpreter, s.mem, &entry, class);
     s.call(
         s.at(A),
         s.at(B),

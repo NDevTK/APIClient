@@ -2,7 +2,7 @@
 
 Base: origin/main 5ae51dc84. How each claim was obtained:
 - **fetched**: read from bytes fetched with curl. Approved by the coordinator after net7's first draft, with its notes on AIA egress and the revocation default folded in.
-  - Chromium sources are at tag 155.0.8059.84, where these readings were taken; the port follows `engine/followed_chromium.json`, and each file's header names its tag.
+  - Chromium sources are at tag 155.0.8059.84, where these readings were taken; the port follows `tools/followed_chromium.json`, and each file's header names its tag.
   - BoringSSL sources are at b780f192ce515ed8ed358f6c0947bd7acce438b9, the boringssl_revision in that tag's DEPS. The pki/ sources likewise.
 - **crate**: read in the rustls-webpki 0.103.17 .crate from static.crates.io.
 - **inferred**: stated as inferred.
@@ -16,7 +16,7 @@ Base: origin/main 5ae51dc84. How each claim was obtained:
   - This is SSL_CTX_set_custom_verify + ssl_verify_retry as Chrome uses them (SSLClientSocketImpl::VerifyCert / HandleVerifyResult, fetched).
   - An invalid answer is CERTIFICATE_VERIFY_FAILED with certificate_unknown, after the //net error.
 - What G2 builds is the thing that answers. The coordinator's rule applies: the network process's path to the verdict has no default "valid". The switch commit asserts that every WantCertificateVerify is answered by this verifier's result.
-- engine/chrome_root_store.mjs writes the store's TLS anchors as one PEM. It drops every per-root constraint. A PEM cannot carry them, so the verifier reads root_store.textproto's data instead (section 2).
+- tools/chrome_root_store.mjs writes the store's TLS anchors as one PEM. It drops every per-root constraint. A PEM cannot carry them, so the verifier reads root_store.textproto's data instead (section 2).
 
 ## 1. CertVerifyProcBuiltin semantics to reproduce (net/cert/cert_verify_proc_builtin.cc, fetched)
 
@@ -109,7 +109,7 @@ root_store.textproto version_major 39, fetched; counts are line greps:
 - 15 enforce_anchor_expiry, 15 enforce_anchor_constraints.
 - 16 additional certs marked tls_trust_anchor.
 
-The verifier needs each anchor with everything listed above, so engine/chrome_root_store.mjs changes from writing a PEM to writing a generated Rust table, as Chrome's own build turns the textproto into chrome-root-store-inc.cc. The table holds per anchor:
+The verifier needs each anchor with everything listed above, so tools/chrome_root_store.mjs changes from writing a PEM to writing a generated Rust table, as Chrome's own build turns the textproto into chrome-root-store-inc.cc. The table holds per anchor:
 - SHA-256;
 - DER;
 - crs_root_id;
@@ -198,7 +198,7 @@ Each step is a residual at the verifier's entry until built. The entry DFAILs (d
 - **The verification time.** It is an environment value, recorded by API and call like the clock, so a replayed flow verifies at the time it first did.
 - **The CRLSet** (Chrome's component-updated CRLSet; where it comes from is in section 2). It is versioned by its sequence number. The zone holds the version a flow saw. The process gets the bytes by content digest, stored once.
 - **The CT log list and its log_list_date**: zone state the product ships, a build constant as the Chrome Root Store is. IsLogDataTimely compares the date with the recorded verification time.
-  - Where it comes from (fetched): components/certificate_transparency/data/log_list.json at the tag, version 91.11, log_list_timestamp 2026-09-20T13:35:40Z. engine/ct_known_logs_list.mjs fetches its directory pinned by tree id and writes components/certificate_transparency/data/log_list_inc.rs, as Chrome's build runs tools/make_ct_known_logs_list.py into log_list-inc.cc. The zone reads the shipped table and its timestamp.
+  - Where it comes from (fetched): components/certificate_transparency/data/log_list.json at the tag, version 91.11, log_list_timestamp 2026-09-20T13:35:40Z. tools/ct_known_logs_list.mjs fetches its directory pinned by tree id and writes components/certificate_transparency/data/log_list_inc.rs, as Chrome's build runs tools/make_ct_known_logs_list.py into log_list-inc.cc. The zone reads the shipped table and its timestamp.
   - How it is updated: by regenerating the table from a fetched log_list.json, checked with `--check`.
   - Decision: no run-time fetch of the PKI Metadata component (pki_metadata_component_installer.cc, fetched), through which Chrome replaces the list. A component update is a request the browser makes, and the unconfigured egress default sends nothing but the page's own acts.
   - So a stale shipped list answers CT_POLICY_BUILD_NOT_TIMELY, which meets CT requirements, exactly as a Chrome without component updates does. The 70-day rule shows it: the tag's list is timely until 2026-11-29T13:35:40Z.

@@ -146,7 +146,9 @@ impl<U: Unit> Parser<U> {
         };
         let strict = module || around.strict;
         let (kind, scope) = match entry {
-            Entry::Script | Entry::Function { .. } => (FunctionKind::Script, ScopeKind::Script),
+            Entry::Script | Entry::Valued | Entry::Function { .. } => {
+                (FunctionKind::Script, ScopeKind::Script)
+            }
             Entry::Module => (FunctionKind::Module, ScopeKind::Module),
             Entry::Eval(_) => (FunctionKind::Eval, ScopeKind::Eval),
         };
@@ -260,6 +262,10 @@ impl<U: Unit> Parser<U> {
 
     pub fn take_tree(&mut self) -> Tree {
         assert!(self.finished, "the text is read before its tree is taken");
+        if matches!(self.entry, Entry::Module) {
+            // One without an `await` at its top runs to its end, as a script does.
+            self.tree.functions[0].is_async = self.tree.module.top_level_await;
+        }
         std::mem::take(&mut self.tree)
     }
 

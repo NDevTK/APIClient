@@ -1,7 +1,7 @@
 //! Each breakout is put where it was made for, and the parser that reads the whole has to make its element.
 
 use renderer_base::Work;
-use renderer_dom::{Attributes, Kind, Node};
+use renderer_dom::{Attributes, Kind, Node, Tree as _, node};
 use renderer_heap::{Mem, Ref, Value, World};
 use renderer_html::{Html, Parser, Place, Rest, Start};
 use renderer_js::store::Store;
@@ -9,8 +9,8 @@ use renderer_solver::breakouts;
 
 /// A document's parser that has read the texts, and its document.
 fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<Node>) {
-    let mut world = World::new(&renderer_html::heap());
-    let document = Node::document(&mut world.mem);
+    let mut world = World::new(&renderer_html::heap(1 << 32));
+    let document = node::document(&mut world.mem, renderer_dom::Home::HTMLDocument, Ref::NONE);
     let start = Start {
         document,
         scripting: true,
@@ -26,7 +26,7 @@ fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<
     }
     let mut html = Html::new(store);
     loop {
-        match html.parse(&mut world.mem, parser, &mut Work::new(1 << 20)) {
+        match html.parse(store, &mut world.mem, parser, &mut Work::new(1 << 20)) {
             Rest::Input | Rest::Done => return (world, parser, document),
             Rest::Script(_) => Parser::script_ran(&mut world.mem, parser),
             Rest::Quantum => {}
@@ -38,15 +38,15 @@ fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<
 /// Whether an element of the tree runs the program.
 fn runs(store: &Store, mem: &Mem, root: Ref<Node>, program: &str) -> bool {
     let mut at = root;
-    while let Some((next, _)) = Node::after(mem, root, at) {
+    while let Some((next, _)) = node::after(mem, root, at) {
         at = next;
         let node = mem.get(at);
-        if !node.is(Kind::Element) {
+        if !node.is_a(Kind::Element) {
             continue;
         }
         let text = |v| renderer_js::text::whole(store, mem, v).to_string();
         let first = node.first();
-        let mut attributes = Attributes::all(mem, node.attributes());
+        let mut attributes = Attributes::all(mem, node::attributes(mem, at));
         let handler =
             attributes.find(|(name, _)| store.text(name.local()).to_string() == "onerror");
         let run = match &store.text(node.name().local()).to_string()[..] {

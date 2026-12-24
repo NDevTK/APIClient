@@ -1,0 +1,1157 @@
+:has(:has(a))	-	=	0,0,0
+:has(:is(:has(a)))	:has(:is())	& :has(:is())	0,0,0
+:has(::before)	-	=	0,0,0
+:has(a::before)	-	=	0,0,0
+:has(:is(::before))	:has(:is())	& :has(:is())	0,0,0
+:has(a,!)	-	=	0,0,0
+:has(+ a > b, ~ c)	:has(+ a > b, ~ c)	& :has(+ a > b, ~ c)	0,0,2
+:has(:host)	:has(:host)	& :has(:host)	0,1,0
+:has(&)	:has(&)	=	0,0,0
+:not(:not(a))	:not(:not(a))	& :not(:not(a))	0,0,1
+:not(:host)	:not(:host)	& :not(:host)	0,1,0
+:not(a,)	-	=	0,0,0
+:not()	-	=	0,0,0
+:is(a,,b)	:is(a, b)	& :is(a, b)	0,0,1
+:is(,)	:is()	& :is()	0,0,0
+:is(a b,!c,d)	:is(a b, d)	& :is(a b, d)	0,0,2
+:is( a , b )	:is(a, b)	& :is(a, b)	0,0,1
+:is(:is(a),:where(b))	:is(:is(a), :where(b))	& :is(:is(a), :where(b))	0,0,1
+:is(:unknown(&),b)	:is(:unknown(&), b)	=	0,1,0
+:is(& !,b)	:is(& !, b)	=	0,1,0
+:where(:foo,&)	:where(&)	=	0,0,0
+:nth-child( 2n + 1 )	:nth-child(2n+1)	& :nth-child(2n+1)	0,1,0
+:nth-child(+n)	:nth-child(n)	& :nth-child(n)	0,1,0
+:nth-child(-n+3)	:nth-child(-n+3)	& :nth-child(-n+3)	0,1,0
+:nth-child(- n)	-	=	0,0,0
+:nth-child(even)	:nth-child(2n)	& :nth-child(2n)	0,1,0
+:nth-child(ODD)	:nth-child(2n+1)	& :nth-child(2n+1)	0,1,0
+:nth-child(0n+4)	:nth-child(4)	& :nth-child(4)	0,1,0
+:nth-child(n)	:nth-child(n)	& :nth-child(n)	0,1,0
+:nth-child(-0n-0)	:nth-child(0)	& :nth-child(0)	0,1,0
+:nth-child(2n + -1)	-	=	0,0,0
+:nth-child(2n+1 of a, b)	:nth-child(2n+1 of a, b)	& :nth-child(2n+1 of a, b)	0,1,1
+:nth-child(2n+1 of a, !)	-	=	0,0,0
+:nth-child(even of :is(a) b)	:nth-child(2n of :is(a) b)	& :nth-child(2n of :is(a) b)	0,1,2
+:nth-child(2n+1of a)	-	=	0,0,0
+:nth-child(even of ::before)	:nth-child(2n of ::before)	& :nth-child(2n of ::before)	0,0,0
+:nth-child(5.0)	-	=	0,0,0
+:nth-child(+5)	:nth-child(5)	& :nth-child(5)	0,1,0
+:nth-child(+ 5)	-	=	0,0,0
+:nth-child(99999999999)	:nth-child(2147483647)	& :nth-child(2147483647)	0,1,0
+:nth-last-of-type(n-1)	:nth-last-of-type(n-1)	& :nth-last-of-type(n-1)	0,1,0
+:nth-last-of-type(n- 1)	:nth-last-of-type(n-1)	& :nth-last-of-type(n-1)	0,1,0
+:nth-last-of-type(-n- 1)	:nth-last-of-type(-n-1)	& :nth-last-of-type(-n-1)	0,1,0
+:nth-child(2n + 1 of)	-	=	0,0,0
+:lang(en, fr)	-	=	0,0,0
+:lang("en",fr)	-	=	0,0,0
+:lang(*-Latn)	-	=	0,0,0
+:lang("*-Latn")	-	=	0,0,0
+:lang('')	-	=	0,0,0
+:lang(en fr)	-	=	0,0,0
+:dir(LTR)	:dir(LTR)	& :dir(LTR)	0,1,0
+:dir(ltr rtl)	-	=	0,0,0
+:host(a b)	-	=	0,0,0
+:host(a,b)	-	=	0,0,0
+:host(::before)	-	=	0,0,0
+:host(:is(a b))	:host(:is())	& :host(:is())	0,1,0
+:host(:not(a))	:host(:not(a))	& :host(:not(a))	0,1,1
+:host( a )	:host(a)	& :host(a)	0,1,1
+:host-context(a:hover)	:host-context(a:hover)	& :host-context(a:hover)	0,2,1
+:host()	-	=	0,0,0
+::slotted(a b)	-	=	0,0,0
+::slotted(a,b)	-	=	0,0,0
+::slotted( .x:hover )	::slotted(.x:hover)	& ::slotted(.x:hover)	0,0,0
+::slotted(::before)	-	=	0,0,0
+::slotted()	-	=	0,0,0
+::slotted(:host)	::slotted(:host)	& ::slotted(:host)	0,0,0
+::part( a  b )	::part(a b)	& ::part(a b)	0,0,0
+::part()	-	=	0,0,0
+::part(1)	-	=	0,0,0
+:-webkit-any(a b)	-	=	0,0,0
+:-webkit-any(a,.b)	:-webkit-any(a, .b)	& :-webkit-any(a, .b)	0,1,0
+:-webkit-any(a,!)	-	=	0,0,0
+:-webkit-any()	-	=	0,0,0
+:-webkit-any(::before)	-	=	0,0,0
+a|b	-	=	0,0,0
+*|b	b	& b	0,0,1
+|b	|b	& |b	0,0,1
+*|*	*	& *	0,0,0
+|*	|*	& |*	0,0,0
+b|*	-	=	0,0,0
+a |b	a |b	& a |b	0,0,2
+[a|b]	-	=	0,0,0
+[*|b]	[*|b]	& [*|b]	0,1,0
+[|b]	[b]	& [b]	0,1,0
+[b]	[b]	& [b]	0,1,0
+[ b ]	[b]	& [b]	0,1,0
+[b=c]	[b="c"]	& [b="c"]	0,1,0
+[b="c d"]	[b="c d"]	& [b="c d"]	0,1,0
+[b = c i]	[b="c" i]	& [b="c" i]	0,1,0
+[b=c I]	[b="c" i]	& [b="c" i]	0,1,0
+[b=c s]	-	=	0,0,0
+[b="c"i]	[b="c" i]	& [b="c" i]	0,1,0
+[b=c x]	-	=	0,0,0
+[b~=c]	[b~="c"]	& [b~="c"]	0,1,0
+[b ~= c]	[b~="c"]	& [b~="c"]	0,1,0
+[b~ =c]	-	=	0,0,0
+[b|=c]	[b|="c"]	& [b|="c"]	0,1,0
+[*|b|=c]	[*|b|="c"]	& [*|b|="c"]	0,1,0
+[b^="c"]	[b^="c"]	& [b^="c"]	0,1,0
+[b$='c\'"']	[b$="c'\""]	& [b$="c'\""]	0,1,0
+[b*=1]	-	=	0,0,0
+[b*=""]	[b*=""]	& [b*=""]	0,1,0
+[B=C]	[b="C"]	& [b="C"]	0,1,0
+[*b]	-	=	0,0,0
+[b=c i i]	-	=	0,0,0
+a*	-	=	0,0,0
+*a	-	=	0,0,0
+**	-	=	0,0,0
+a.b#c[d]:e	-	=	0,0,0
+.b.c#d	.b.c#d	& .b.c#d	1,2,0
+.b a.c	.b a.c	& .b a.c	0,2,1
+a b>c+d~e	a b > c + d ~ e	& a b > c + d ~ e	0,0,5
+a   >   b	a > b	& a > b	0,0,2
+a >> b	-	=	0,0,0
+a || b	-	=	0,0,0
+a > > b	-	=	0,0,0
+> a	-	& > a	0,0,0
+a >	-	=	0,0,0
++	-	=	0,0,0
+a,b	a, b	& a, & b	0,0,1
+a,	-	=	0,0,1
+,a	-	=	0,0,1
+a,,b	-	=	0,0,1
+A.B#C	a.B#C	& a.B#C	1,1,1
+#1a	-	=	0,0,0
+#\31 a	#\31 a	& #\31 a	1,0,0
+.\31 a	.\31 a	& .\31 a	0,1,0
+.-1a	-	=	0,0,0
+.--a	.--a	& .--a	0,1,0
+.a\:b	.a\:b	& .a\:b	0,1,0
+.a\.b\/c	.a\.b\/c	& .a\.b\/c	0,1,0
+.é	.é	& .é	0,1,0
+.a\0	.a�	& .a�	0,1,0
+.\d800	.�	& .�	0,1,0
+.\110000	.�	& .�	0,1,0
+a:hover::before	a:hover::before	& a:hover::before	0,0,0
+a::before:hover	-	=	0,0,0
+a::before b	-	=	0,0,0
+a::before, b	a::before, b	& a::before, & b	0,0,1
+a::before::before	-	=	0,0,0
+a:before:after	-	=	0,0,0
+:BEFORE	::before	& ::before	0,0,0
+::BEFORE	::before	& ::before	0,0,0
+::-webkit-FOO	::-webkit-foo	& ::-webkit-foo	0,0,0
+::-WEBKIT-foo	::-webkit-foo	& ::-webkit-foo	0,0,0
+::-webkit-foo(a)	-	=	0,0,0
+::-moz-foo	-	=	0,0,0
+::-webkit-input-placeholder	::-webkit-input-placeholder	& ::-webkit-input-placeholder	0,0,0
+::-webkit-file-upload-button	::-webkit-file-upload-button	& ::-webkit-file-upload-button	0,0,0
+:-webkit-autofill	:-webkit-autofill	& :-webkit-autofill	0,1,0
+:-webkit-full-screen	:-webkit-full-screen	& :-webkit-full-screen	0,1,0
+:-webkit-any-link	:-webkit-any-link	& :-webkit-any-link	0,1,0
+:HOVER	:hover	& :hover	0,1,0
+:hover()	-	=	0,0,0
+: hover	-	=	0,0,0
+a :hover	a :hover	& a :hover	0,1,1
+a:hover	a:hover	& a:hover	0,1,1
+:: before	-	=	0,0,0
+:first-child(a)	-	=	0,0,0
+:scope	:scope	& :scope	0,1,0
+:scope > a	:scope > a	& :scope > a	0,1,1
+:root:scope	:root:scope	& :root:scope	0,2,0
+&	&	=	0,0,0
+&a	-	=	0,1,0
+a&	a&	=	0,0,1
+&.x	&.x	=	0,1,0
+.x&	.x&	=	0,1,0
+& a	& a	=	0,0,1
+& & 	& &	=	0,0,0
+&&	&&	=	0,0,0
+a & b	a & b	=	0,0,2
+>&	-	& > &	0,1,0
+:is(&)	:is(&)	=	0,0,0
+/**/a/**/b	-	=	0,0,0
+a/**/.b	a.b	& a.b	0,1,1
+a/**/ /**/.b	a .b	& a .b	0,1,1
+a /**/ > /**/ b	a > b	& a > b	0,0,2
+.a/**/.b	.a.b	& .a.b	0,2,0
+:/**/hover	:hover	& :hover	0,1,0
+[/**/a/**/=/**/b/**/]	[a="b"]	& [a="b"]	0,1,0
+a !	-	=	0,0,0
+a@b	-	=	0,0,0
+"a"	-	=	0,0,0
+1	-	=	0,0,0
+50%	-	=	0,0,0
+from	from	& from	0,0,1
+a:not(.b):is(.c,.d):where(.e) f	a:not(.b):is(.c, .d):where(.e) f	& a:not(.b):is(.c, .d):where(.e) f	0,2,2
+:state(a)	:state(a)	& :state(a)	0,1,0
+:state(a b)	-	=	0,0,0
+:state(--a)	:state(--a)	& :state(--a)	0,1,0
+:active-view-transition-type(a, b)	:active-view-transition-type(a, b)	& :active-view-transition-type(a, b)	0,1,0
+:active-view-transition-type(none)	:active-view-transition-type(none)	& :active-view-transition-type(none)	0,1,0
+:active-view-transition-type()	-	=	0,0,0
+::view-transition-group(a.b.c)	::view-transition-group(a.b.c)	& ::view-transition-group(a.b.c)	0,0,0
+::view-transition-group(*.b)	::view-transition-group(*.b)	& ::view-transition-group(*.b)	0,0,0
+::view-transition-group(.b)	::view-transition-group(*.b)	& ::view-transition-group(*.b)	0,0,0
+::view-transition-group(a .b)	::view-transition-group(a.b)	& ::view-transition-group(a.b)	0,0,0
+::view-transition-group( a )	::view-transition-group(a)	& ::view-transition-group(a)	0,0,0
+::view-transition-group(none)	::view-transition-group(none)	& ::view-transition-group(none)	0,0,0
+::view-transition-group(inherit)	-	=	0,0,0
+::highlight(a)	::highlight(a)	& ::highlight(a)	0,0,0
+::highlight(a b)	-	=	0,0,0
+::highlight(a) b	-	=	0,0,0
+::picker(SELECT)	::picker(select)	& ::picker(select)	0,0,0
+::picker(input)	-	=	0,0,0
+::scroll-button(up)	::scroll-button(up)	& ::scroll-button(up)	0,0,0
+::scroll-button(inline-start)	::scroll-button(inline-start)	& ::scroll-button(inline-start)	0,0,0
+::scroll-button(foo)	-	=	0,0,0
+::scroll-button(LEFT)	::scroll-button(LEFT)	& ::scroll-button(LEFT)	0,0,0
+::cue(a b)	-	=	0,0,0
+::cue(a > b, c)	-	=	0,0,0
+::cue(:hover)	::cue(:hover)	& ::cue(:hover)	0,0,0
+::cue(!)	-	=	0,0,0
+::-webkit-scrollbar:horizontal:hover	::-webkit-scrollbar:horizontal:hover	& ::-webkit-scrollbar:horizontal:hover	0,0,0
+:horizontal	:horizontal	& :horizontal	0,1,0
+::selection:window-inactive	::selection:window-inactive	& ::selection:window-inactive	0,0,0
+::selection:hover	-	=	0,0,0
+:-internal-relative-ancho	-	=	0,0,0
+:matches(a)	-	=	0,0,0
+::shadow a	-	=	0,0,0
+a /deep/ b	-	=	0,0,0
+a >>> b	-	=	0,0,0
+::cue(a,.b)	::cue(a, .b)	& ::cue(a, .b)	0,0,0
+::cue(a,!)	-	=	0,0,0
+::cue()	-	=	0,0,0
+::scroll-button(block-start)	::scroll-button(block-start)	& ::scroll-button(block-start)	0,0,0
+::scroll-button(block-end)	::scroll-button(block-end)	& ::scroll-button(block-end)	0,0,0
+::scroll-button(inline-end)	::scroll-button(inline-end)	& ::scroll-button(inline-end)	0,0,0
+::scroll-button(down)	::scroll-button(down)	& ::scroll-button(down)	0,0,0
+::scroll-button(right)	::scroll-button(right)	& ::scroll-button(right)	0,0,0
+::scroll-button(prev)	-	=	0,0,0
+::scroll-button(start)	-	=	0,0,0
+::scroll-button(end)	-	=	0,0,0
+::scroll-button(top)	-	=	0,0,0
+::scroll-button(bottom)	-	=	0,0,0
+linearGradient	lineargradient	& lineargradient	0,0,1
+[viewBox]	[viewbox]	& [viewbox]	0,1,0
+svg|a	-	=	0,0,0
+a:is(b)	a:is(b)	& a:is(b)	0,0,2
+a::before:is(b)	a::before:is()	& a::before:is()	0,0,0
+a::before:is(:hover)	a::before:is()	& a::before:is()	0,0,0
+a::before:is(:is())	a::before:is(:is())	& a::before:is(:is())	0,0,0
+::part(a):is(:hover)	::part(a):is(:hover)	& ::part(a):is(:hover)	0,0,0
+::part(a):is(:first-child)	::part(a):is()	& ::part(a):is()	0,0,0
+::part(a):not(:hover)	::part(a):not(:hover)	& ::part(a):not(:hover)	0,0,0
+::part(a):not(:hover:focus)	::part(a):not(:hover:focus)	& ::part(a):not(:hover:focus)	0,0,0
+::part(a):not(:hover, .x)	-	=	0,0,0
+::part(a):not(:is(:hover))	::part(a):not(:is(:hover))	& ::part(a):not(:is(:hover))	0,0,0
+::part(a):not(:not(:hover))	::part(a):not(:not(:hover))	& ::part(a):not(:not(:hover))	0,0,0
+::part(a):has(b)	-	=	0,0,0
+::part(a):where(:hover, a, :lang(en))	::part(a):where(:hover, :lang(en))	& ::part(a):where(:hover, :lang(en))	0,0,0
+::part(a):-webkit-any(:hover)	-	=	0,0,0
+::part(a):not(:lang(en))	::part(a):not(:lang(en))	& ::part(a):not(:lang(en))	0,0,0
+::part(a):not(:is(a))	::part(a):not(:is())	& ::part(a):not(:is())	0,0,0
+::before:not(:is(a))	::before:not(:is())	& ::before:not(:is())	0,0,0
+::before:not(:hover)	-	=	0,0,0
+::-webkit-scrollbar:not(:horizontal)	::-webkit-scrollbar:not(:horizontal)	& ::-webkit-scrollbar:not(:horizontal)	0,0,0
+::cue:is(:hover)	::cue:is(:hover)	& ::cue:is(:hover)	0,0,0
+::cue:is(:hover a)	::cue:is()	& ::cue:is()	0,0,0
+::slotted(a):is(b)	::slotted(a):is()	& ::slotted(a):is()	0,0,0
+::part(a) a	-	=	0,0,0
+::part(a), a	::part(a), a	& ::part(a), & a	0,0,1
+::part(a)::before::marker	::part(a)::before::marker	& ::part(a)::before::marker	0,0,0
+::part(a)::part(b)	-	=	0,0,0
+::slotted(a)::part(b)	-	=	0,0,0
+::slotted(a)::before	::slotted(a)::before	& ::slotted(a)::before	0,0,0
+::slotted(a)::before:hover	-	=	0,0,0
+::part(a)::before:hover	-	=	0,0,0
+::details-content::before	::details-content::before	& ::details-content::before	0,0,0
+::part(a):hover::before	::part(a):hover::before	& ::part(a):hover::before	0,0,0
+::part(a):hover:focus	::part(a):hover:focus	& ::part(a):hover:focus	0,0,0
+:host::before	:host::before	& :host::before	0,0,0
+:host(.x) ::slotted(a)	:host(.x) ::slotted(a)	& :host(.x) ::slotted(a)	0,0,0
+:host > a	:host > a	& :host > a	0,1,1
+:not(:host(a))	:not(:host(a))	& :not(:host(a))	0,1,1
+:has(:host(a))	:has(:host(a))	& :has(:host(a))	0,1,1
+:has(:not(:has(a)))	-	=	0,0,0
+:has(:nth-child(1 of :has(a)))	-	=	0,0,0
+:nth-child(1 of :has(a))	:nth-child(1 of :has(a))	& :nth-child(1 of :has(a))	0,1,1
+:nth-child(1 of :nth-child(1 of a))	:nth-child(1 of :nth-child(1 of a))	& :nth-child(1 of :nth-child(1 of a))	0,2,1
+:nth-child(1 of > a)	-	=	0,0,0
+:is(> a)	:is()	& :is()	0,0,0
+:is(& > a, > b)	:is(& > a)	=	0,0,1
+:not(> a)	-	=	0,0,0
+:not(&)	:not(&)	=	0,0,0
+:not(a b)	:not(a b)	& :not(a b)	0,0,2
+:not(::before)	-	=	0,0,0
+:has(> a, b)	:has(> a, b)	& :has(> a, b)	0,0,1
+:has(>a>b)	:has(> a > b)	& :has(> a > b)	0,0,2
+:has()	-	=	0,0,0
+:has(>)	-	=	0,0,0
+:has(:hover)	:has(:hover)	& :has(:hover)	0,1,0
+:has(* a)	:has(* a)	& :has(* a)	0,0,1
+:has(:scope)	:has(:scope)	& :has(:scope)	0,1,0
+:has(:scope > a)	:has(:scope > a)	& :has(:scope > a)	0,1,1
+:has(+&)	:has(+ &)	=	0,0,0
+:has(a::part(x))	-	=	0,0,0
+:has(:is(a::before, b))	:has(:is(b))	& :has(:is(b))	0,0,1
+:host(:has(a))	-	=	0,0,0
+:host(a:has(b c))	-	=	0,0,0
+::slotted(:is(a b))	::slotted(:is())	& ::slotted(:is())	0,0,0
+::slotted(:not(a b))	-	=	0,0,0
+::slotted(:has(a b))	-	=	0,0,0
+::slotted(a:nth-child(1 of b c))	::slotted(a:nth-child(1 of b c))	& ::slotted(a:nth-child(1 of b c))	0,0,0
+:-webkit-any(:is(a b))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(a, > b)	-	=	0,0,0
+:-webkit-any(:-webkit-any(a))	:-webkit-any(:-webkit-any(a))	& :-webkit-any(:-webkit-any(a))	0,1,0
+:is(a::before)	:is()	& :is()	0,0,0
+:is(:-webkit-any(a b), c)	:is(c)	& :is(c)	0,0,1
+:nth-child(n+0)	:nth-child(n)	& :nth-child(n)	0,1,0
+:nth-child(0n)	:nth-child(0)	& :nth-child(0)	0,1,0
+:nth-child(-n)	:nth-child(-n)	& :nth-child(-n)	0,1,0
+:nth-child(1n)	:nth-child(n)	& :nth-child(n)	0,1,0
+:nth-child(-1n+2)	:nth-child(-n+2)	& :nth-child(-n+2)	0,1,0
+:nth-child(+1n-2)	:nth-child(n-2)	& :nth-child(n-2)	0,1,0
+:nth-child(N)	:nth-child(n)	& :nth-child(n)	0,1,0
+:nth-child(-N- 5)	:nth-child(-n-5)	& :nth-child(-n-5)	0,1,0
+:nth-child(n -5)	:nth-child(n-5)	& :nth-child(n-5)	0,1,0
+:nth-child(n - 5)	:nth-child(n-5)	& :nth-child(n-5)	0,1,0
+:nth-child(n + 5)	:nth-child(n+5)	& :nth-child(n+5)	0,1,0
+:nth-child(n +5)	:nth-child(n+5)	& :nth-child(n+5)	0,1,0
+:nth-child(n 5)	-	=	0,0,0
+:nth-child(+ n)	-	=	0,0,0
+:nth-child(+/**/n)	:nth-child(n)	& :nth-child(n)	0,1,0
+:nth-child(3n--5)	-	=	0,0,0
+:nth-child(3n-a)	-	=	0,0,0
+:nth-child(3n-5a)	-	=	0,0,0
+:nth-child(3n- +5)	-	=	0,0,0
+:nth-child(2.5n)	-	=	0,0,0
+:nth-child(e\76 en)	:nth-child(2n)	& :nth-child(2n)	0,1,0
+:nth-child(1e3)	-	=	0,0,0
+:nth-child(-2147483649)	:nth-child(-2147483648)	& :nth-child(-2147483648)	0,1,0
+:nth-child(3n+99999999999)	:nth-child(3n+2147483647)	& :nth-child(3n+2147483647)	0,1,0
+:nth-child(9999999999n)	:nth-child(2147483647n)	& :nth-child(2147483647n)	0,1,0
+:nth-child(-5)	:nth-child(-5)	& :nth-child(-5)	0,1,0
+:nth-child(even OF a)	-	=	0,0,0
+:nth-child(2 of a of b)	:nth-child(2 of a of b)	& :nth-child(2 of a of b)	0,1,3
+:nth-of-type(2 of a)	-	=	0,0,0
+:nth-child(evenof a)	-	=	0,0,0
+:nth-child(n of a)	:nth-child(n of a)	& :nth-child(n of a)	0,1,1
+:nth-child(-n-2 of a)	:nth-child(-n-2 of a)	& :nth-child(-n-2 of a)	0,1,1
+:nth-child()	-	=	0,0,0
+:first-line	::first-line	& ::first-line	0,0,0
+:first-letter	::first-letter	& ::first-letter	0,0,0
+:FIRST-LETTER	::first-letter	& ::first-letter	0,0,0
+:selection	-	=	0,0,0
+:marker	-	=	0,0,0
+:lang(--a)	:lang(--a)	& :lang(--a)	0,1,0
+:lang(en-US)	:lang(en-US)	& :lang(en-US)	0,1,0
+:lang(inherit)	:lang(inherit)	& :lang(inherit)	0,1,0
+:state(inherit)	:state(inherit)	& :state(inherit)	0,1,0
+::highlight(inherit)	::highlight(inherit)	& ::highlight(inherit)	0,0,0
+::highlight(default)	::highlight(default)	& ::highlight(default)	0,0,0
+::highlight(none)	::highlight(none)	& ::highlight(none)	0,0,0
+::part(inherit)	::part(inherit)	& ::part(inherit)	0,0,0
+::part(default)	::part(default)	& ::part(default)	0,0,0
+:active-view-transition-type(a,)	-	=	0,0,0
+:active-view-transition-type(a b)	-	=	0,0,0
+:active-view-transition-type(inherit)	:active-view-transition-type(inherit)	& :active-view-transition-type(inherit)	0,1,0
+:active-view-transition-type(*)	-	=	0,0,0
+::view-transition-group(* .b)	-	=	0,0,0
+::view-transition-group(a .b .c)	::view-transition-group(a.b.c)	& ::view-transition-group(a.b.c)	0,0,0
+::view-transition-group(a. b)	-	=	0,0,0
+::view-transition-group(*.b.c.d)	::view-transition-group(*.b.c.d)	& ::view-transition-group(*.b.c.d)	0,0,0
+::view-transition-group(a,b)	-	=	0,0,0
+::view-transition-group(default)	-	=	0,0,0
+::view-transition-group(auto)	::view-transition-group(auto)	& ::view-transition-group(auto)	0,0,0
+::view-transition-group(a.none)	::view-transition-group(a.none)	& ::view-transition-group(a.none)	0,0,0
+::view-transition-group(a.inherit)	-	=	0,0,0
+::view-transition-group(a.default)	-	=	0,0,0
+::view-transition(a)	-	=	0,0,0
+:is(:unknown(&) )	:is(:unknown(&))	=	0,1,0
+:is( :unknown( & , a ) , b )	:is(:unknown( & , a ), b)	=	0,1,0
+:is(!, &a, b & )	:is(&a, b &)	=	0,1,0
+:is(a:unknown(b), c)	:is(c)	& :is(c)	0,0,1
+:is([a=], & ::before)	:is(& ::before)	=	0,1,0
+:is((&), b)	:is((&), b)	=	0,1,0
+:is(b, {&})	:is(b, {&})	=	0,1,0
+:where()	:where()	& :where()	0,0,0
+:where( )	:where()	& :where()	0,0,0
+[a="b" i ]	[a="b" i]	& [a="b" i]	0,1,0
+[a="b"I]	[a="b" i]	& [a="b" i]	0,1,0
+[a='']	[a=""]	& [a=""]	0,1,0
+[a=""]	[a=""]	& [a=""]	0,1,0
+[a="\a"]	[a="\a "]	& [a="\a "]	0,1,0
+[a="é\"\\"]	[a="é\"\\"]	& [a="é\"\\"]	0,1,0
+[a=b\ c]	[a="b c"]	& [a="b c"]	0,1,0
+[a=1]	-	=	0,0,0
+[a=-]	-	=	0,0,0
+[a=--]	[a="--"]	& [a="--"]	0,1,0
+[a ]b	-	=	0,0,0
+[a]b	-	=	0,0,0
+[a|b=c]	-	=	0,0,0
+[*|*]	-	=	0,0,0
+[|a=b i]	[a="b" i]	& [a="b" i]	0,1,0
+[* | a]	-	=	0,0,0
+[a| b]	-	=	0,0,0
+[a |b]	-	=	0,0,0
+[a|=b]	[a|="b"]	& [a|="b"]	0,1,0
+[a||=b]	-	=	0,0,0
+[xlink|href]	-	=	0,0,0
+[ID=x]	[id="x"]	& [id="x"]	0,1,0
+[type=A]	[type="A"]	& [type="A"]	0,1,0
+[xml:lang]	-	=	0,0,0
+[xml\:lang]	[xml\:lang]	& [xml\:lang]	0,1,0
+[\31 a=b]	[\31 a="b"]	& [\31 a="b"]	0,1,0
+#a#a	#a#a	& #a#a	2,0,0
+#-	-	=	0,0,0
+#--	#--	& #--	1,0,0
+#\-	#\-	& #\-	1,0,0
+#-a	#-a	& #-a	1,0,0
+#a\ b	#a\ b	& #a\ b	1,0,0
+.\ 	.\ 	& .\ 	0,1,0
+#\0	#�	& #�	1,0,0
+.\7f	.\7f 	& .\7f 	0,1,0
+.\1	.\1 	& .\1 	0,1,0
+.a\9	.a\9 	& .a\9 	0,1,0
+.\2d	.\-	& .\-	0,1,0
+.-\2d	.--	& .--	0,1,0
+.\-1	.-\31 	& .-\31 	0,1,0
+.-\31	.-\31 	& .-\31 	0,1,0
+.\_a	._a	& ._a	0,1,0
+.\aa 	.ª	& .ª	0,1,0
+.\a 	.\a 	& .\a 	0,1,0
+.\00002e\2e	.\.\.	& .\.\.	0,1,0
+*.a	.a	& .a	0,1,0
+*#a	#a	& #a	1,0,0
+*[a]	[a]	& [a]	0,1,0
+*:hover	:hover	& :hover	0,1,0
+*::before	::before	& ::before	0,0,0
+*:is(a)	:is(a)	& :is(a)	0,0,1
+*|*.a	.a	& .a	0,1,0
+|*.a	|*.a	& |*.a	0,1,0
+*|a.b	a.b	& a.b	0,1,1
+*::before:is(a)	::before:is()	& ::before:is()	0,0,0
+* > *	* > *	& * > *	0,0,0
+a *.b	a .b	& a .b	0,1,1
+:is(*)	:is(*)	& :is(*)	0,0,0
+:is(*|a)	:is(a)	& :is(a)	0,0,1
+:not(*)	:not(*)	& :not(*)	0,0,0
+:not(*|*)	:not(*)	& :not(*)	0,0,0
+:not(*.a)	:not(.a)	& :not(.a)	0,1,0
+::slotted(*)	::slotted(*)	& ::slotted(*)	0,0,0
+::slotted(*.a)	::slotted(.a)	& ::slotted(.a)	0,0,0
+:root	:root	& :root	0,1,0
+html:root	html:root	& html:root	0,1,1
+a:nth-child(2)::first-line	a:nth-child(2)::first-line	& a:nth-child(2)::first-line	0,0,0
+a:-webkit-any-link	a:-webkit-any-link	& a:-webkit-any-link	0,1,1
+::-webkit-scrollbar-thumb:hover	::-webkit-scrollbar-thumb:hover	& ::-webkit-scrollbar-thumb:hover	0,0,0
+a::-webkit-scrollbar	a::-webkit-scrollbar	& a::-webkit-scrollbar	0,0,0
+a::-webkit-a:hover::before	-	=	0,0,0
+::-webkit-a::-webkit-b	-	=	0,0,0
+::-webkit-\41	::-webkit-a	& ::-webkit-a	0,0,0
+::-webkit-	::-webkit-	& ::-webkit-	0,0,0
+::-webkit-1	::-webkit-1	& ::-webkit-1	0,0,0
+::-webkit	-	=	0,0,0
+::\62 efore	::before	& ::before	0,0,0
+:\68over	:hover	& :hover	0,1,0
+A\42	ab	& ab	0,0,1
+\61	a	& a	0,0,1
+&&a	-	=	0,1,0
+&#a	&#a	=	1,0,0
+&:hover	&:hover	=	0,1,0
+&::before	&::before	=	0,1,0
+& > a, b	& > a, b	& > a, & b	0,0,1
+a, & b	a, & b	& a, & b	0,0,1
+> a, > b	-	& > a, & > b	0,0,0
+a > &	a > &	=	0,0,1
+a &	a &	=	0,0,1
+~ a	-	& ~ a	0,0,0
++ a	-	& + a	0,0,0
+, a	-	=	0,0,1
+a b &:hover	a b &:hover	=	0,1,2
+:is(&, a) b	:is(&, a) b	=	0,0,2
+> :is(&)	-	& > :is(&)	0,1,0
+& + &	& + &	=	0,0,0
+>> a	-	=	0,0,0
+& >	-	=	0,1,0
+::before a	-	=	0,0,0
+&*	-	=	0,1,0
+*&	&	=	0,0,0
+&&&	&&&	=	0,0,0
+&:is(a)	&:is(a)	=	0,0,1
+.a & .b &	.a & .b &	=	0,2,0
+:nth-child(1 of &)	:nth-child(1 of &)	=	0,1,0
+::slotted(&)	::slotted(&)	=	0,1,0
+:host(&)	:host(&)	=	0,1,0
+:has(> &)	:has(> &)	=	0,0,0
+[a=&]	-	=	0,1,0
+[a="&"]	[a="&"]	& [a="&"]	0,1,0
+a::before &	-	=	0,1,0
+a/**/&	a&	=	0,0,1
+@a	-	=	0,0,0
+a,b,	-	=	0,0,1
+a%	-	=	0,0,0
+a$	-	=	0,0,0
+a:hover:	-	=	0,0,0
+a:	-	=	0,0,0
+a::	-	=	0,0,0
+a..b	-	=	0,0,0
+a.	-	=	0,0,0
+a#	-	=	0,0,0
+.a.b.c.d.e	.a.b.c.d.e	& .a.b.c.d.e	0,5,0
+a b c d e f	a b c d e f	& a b c d e f	0,0,6
+a:not(b,c d,e>f)	a:not(b, c d, e > f)	& a:not(b, c d, e > f)	0,0,3
+a:is(b,c d,e>f):where(g)	a:is(b, c d, e > f):where(g)	& a:is(b, c d, e > f):where(g)	0,0,3
+:is(!&)	:is(!&)	=	0,1,0
+:is(!&,b)	:is(!&, b)	=	0,1,0
+:is(! &)	:is(! &)	=	0,1,0
+:is(&!)	:is(&!)	=	0,1,0
+:is(a|b&)	:is(a|b&)	=	0,1,0
+:is(a|b &)	:is(a|b &)	=	0,1,0
+:is(& a|b)	:is(& a|b)	=	0,1,0
+:is(&::before)	:is(&::before)	=	0,1,0
+:is(&::before) b	:is(&::before) b	=	0,1,1
+:is(:unknown(&))	:is(:unknown(&))	=	0,1,0
+:is(:unknown( &))	:is(:unknown( &))	=	0,1,0
+:is(:is(a|b &))	:is(:is(a|b &))	=	0,1,0
+:is(:is(& a|b))	:is(:is(& a|b))	=	0,1,0
+:is(:is(&)::before)	:is(:is(&)::before)	=	0,1,0
+:is(:is(a,&)::before)	:is(:is(a,&)::before)	=	0,1,0
+:is(:not(a|b,&))	:is(:not(a|b,&))	=	0,1,0
+:is(:not(&,a|b))	:is(:not(&,a|b))	=	0,1,0
+:is(:not(&),a|b)	:is(:not(&))	=	0,0,0
+:is(:not(!&),b)	:is(:not(!&), b)	=	0,1,0
+:where(:has(!&),b)	:where(:has(!&), b)	=	0,0,0
+:is(! :scope)	:is(! :scope)	& :is(! :scope)	0,1,0
+:is(:scope !)	:is(:scope !)	& :is(:scope !)	0,1,0
+:is(!:scope)	:is(!:scope)	& :is(!:scope)	0,1,0
+:is(:scope::before)	:is(:scope::before)	& :is(:scope::before)	0,1,0
+:is(:scope::before,b)	:is(:scope::before, b)	& :is(:scope::before, b)	0,1,0
+:is(:unknown(:scope))	:is(:unknown(:scope))	& :is(:unknown(:scope))	0,1,0
+:is(:unknown(::scope))	:is(:unknown(::scope))	& :is(:unknown(::scope))	0,1,0
+:is(! : scope)	:is()	& :is()	0,0,0
+:is(! scope)	:is()	& :is()	0,0,0
+:is(! :SCOPE)	:is(! :SCOPE)	& :is(! :SCOPE)	0,1,0
+:is(! :hover)	:is()	& :is()	0,0,0
+:is(! :is(:scope))	:is(! :is(:scope))	& :is(! :is(:scope))	0,1,0
+:is(! :root)	:is()	& :is()	0,0,0
+:is(! :host)	:is()	& :is()	0,0,0
+:is(! :host(a))	:is()	& :is()	0,0,0
+:is(! :has(a))	:is()	& :is()	0,0,0
+:is(! :host-context(a))	:is()	& :is()	0,0,0
+:is(! :visited)	:is()	& :is()	0,0,0
+:is("&")	:is()	& :is()	0,0,0
+:is([a="&"] !)	:is()	& :is()	0,0,0
+:is({&})	:is({&})	=	0,1,0
+:is({a:&})	:is({a:&})	=	0,1,0
+:is([&])	:is([&])	=	0,1,0
+:is([:scope])	:is([:scope])	& :is([:scope])	0,1,0
+*.a:host	.a:host	& .a:host	0,2,0
+*:is(:host)	:is(:host)	& :is(:host)	0,1,0
+*:not(:host)	:not(:host)	& :not(:host)	0,1,0
+*:hover:host	:hover:host	& :hover:host	0,2,0
+*:host:hover	*:host:hover	& *:host:hover	0,2,0
+*:host-context(a)	*:host-context(a)	& *:host-context(a)	0,1,1
+*:host::before	*:host::before	& *:host::before	0,0,0
+*:-webkit-any(:host)	:-webkit-any(:host)	& :-webkit-any(:host)	0,1,0
+*|*:host	*:host	& *:host	0,1,0
+|*:host	|*:host	& |*:host	0,1,0
+*&:host	&:host	=	0,1,0
+*::slotted(a)	::slotted(a)	& ::slotted(a)	0,0,0
+*::part(a)	::part(a)	& ::part(a)	0,0,0
+*::cue	::cue	& ::cue	0,0,0
+a:is(*:host)	a:is(*:host)	& a:is(*:host)	0,1,1
+:has(*:host)	:has(*:host)	& :has(*:host)	0,1,0
+:-webkit-any(#a,b)	:-webkit-any(#a, b)	& :-webkit-any(#a, b)	0,1,0
+:-webkit-any(b)	:-webkit-any(b)	& :-webkit-any(b)	0,1,0
+:-webkit-any(#a)	:-webkit-any(#a)	& :-webkit-any(#a)	0,1,0
+:host	:host	& :host	0,1,0
+:host(#a)	:host(#a)	& :host(#a)	1,1,0
+:host-context(#a.b)	:host-context(#a.b)	& :host-context(#a.b)	1,2,0
+::slotted(#a)	::slotted(#a)	& ::slotted(#a)	0,0,0
+::slotted(a)	::slotted(a)	& ::slotted(a)	0,0,0
+:nth-child(1 of #a, b)	:nth-child(1 of #a, b)	& :nth-child(1 of #a, b)	1,1,0
+:nth-last-child(n)	:nth-last-child(n)	& :nth-last-child(n)	0,1,0
+:has(#a b)	:has(#a b)	& :has(#a b)	1,0,1
+:not(#a, b)	:not(#a, b)	& :not(#a, b)	1,0,0
+:where(#a)	:where(#a)	& :where(#a)	0,0,0
+:is(:where(#a),b)	:is(:where(#a), b)	& :is(:where(#a), b)	0,0,1
+a::before	a::before	& a::before	0,0,0
+::part(a b)	::part(a b)	& ::part(a b)	0,0,0
+::part(a)	::part(a)	& ::part(a)	0,0,0
+::cue(#a)	::cue(#a)	& ::cue(#a)	0,0,0
+::view-transition-group(*)	::view-transition-group(*)	& ::view-transition-group(*)	0,0,0
+::view-transition-group(a)	::view-transition-group(a)	& ::view-transition-group(a)	0,0,0
+*	*	& *	0,0,0
+a:lang(en)	a:lang(en)	& a:lang(en)	0,1,1
+:-webkit-any(:is(!&))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(:is(a &))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(:is(a & b))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(:is(! :scope))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(:is(a :scope))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(:is(&,a b))	:-webkit-any(:is(&))	=	0,1,0
+:host(:is(!&))	:host(:is())	& :host(:is())	0,1,0
+:host(:is(a &))	:host(:is())	& :host(:is())	0,1,0
+:host(:is(& b))	:host(:is())	& :host(:is())	0,1,0
+:host(:is(a:slotted(&)))	:host(:is())	& :host(:is())	0,1,0
+:host(:is(:unknown(&)))	:host(:is())	& :host(:is())	0,1,0
+:slotted(:is(&!))	-	=	0,1,0
+:-webkit-any(:is(a&!))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(:is(& !))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:-webkit-any(:is(& a!))	:-webkit-any(:is())	& :-webkit-any(:is())	0,1,0
+:is(& a!)	:is(& a!)	=	0,1,0
+:is(:-webkit-any(a &))	:is(:-webkit-any(a &))	=	0,1,0
+:has(:is(!&))	:has(:is(!&))	=	0,1,0
+:not(:is(!&))	:not(:is(!&))	=	0,1,0
+:is(a|b:is(a.z , .z > [x*=1] ~ &&))	:is(a|b:is(a.z , .z > [x*=1] ~ &&))	=	0,1,0
+_c[A|= "x"] ~ .x:nth-last-child(even):-webkit-autofill	_c[a|="x"] ~ .x:nth-last-child(2n):-webkit-autofill	& _c[a|="x"] ~ .x:nth-last-child(2n):-webkit-autofill	0,4,1
+\31 a[fooBar$=""] &,a|b#A:enabled,fooBar#-a+_c[-a$=""].é	-	=	1,2,2
+x.x .\-:host-context(*|a:target-current:backdrop)[\31 a="b c"]	-	=	0,0,0
+:window-inactive[a\.b = b I]	:window-inactive[a\.b="b" i]	& :window-inactive[a\.b="b" i]	0,2,0
+> :is(.\31 a+é, a\:b.x.x, div[x = b I]) ~ _c[div|= "x"]#\-[é=a]	-	& > :is(.\31 a + é, a\:b.x.x, div[x="b" i]) ~ _c[div|="x"]#\-[é="a"]	0,0,0
+*:not(*|a+&,:has(#div),_c:foo.b ~ .a)+a|b#--b	-	=	0,1,0
+.div ~ fooBar:dir(ltr)#-a:foo	-	=	0,0,0
+a\:b.--b > a|b	-	=	0,0,0
+[-a="b c"]& .--b	[-a="b c"]& .--b	=	0,2,0
+\-	\-	& \-	0,0,1
+:any-link	:any-link	& :any-link	0,1,0
+a|b:target:host-context(*#fooBar)::first-letter,.fooBar	-	=	0,1,0
+a\:b:host(.a)	a\:b:host(.a)	& a\:b:host(.a)	0,2,1
+[_c^=a i]:where(.é[\-^=a i])	[_c^="a" i]:where(.é[\-^="a" i])	& [_c^="a" i]:where(.é[\-^="a" i])	0,1,0
+:has(+ #a\.b[-a="b c"]#a\.b > :hover:visited.é>>-a[é]), #A ~ *+#--b	-	=	2,0,0
+:root > :target-current+*#A.é	:root > :target-current + #A.é	& :root > :target-current + #A.é	1,3,0
+* [a\:b*=1]	-	=	0,0,0
+a\:b:hover	a\:b:hover	& a\:b:hover	0,1,1
+& ~ [a$=""]:backdrop	-	=	0,1,0
+&:host-context([--b*=1])	-	=	0,1,0
+\- :nth-last-child(n of a):where(#é , :last-child :only-of-type).\-	\- :nth-last-child(n of a):where(#é, :last-child :only-of-type).\-	& \- :nth-last-child(n of a):where(#é, :last-child :only-of-type).\-	0,2,2
+a|b#b:active:not(:is(#x))	-	=	0,0,0
+b#--b:host(é)	b#--b:host(é)	& b#--b:host(é)	1,1,2
+a:only-of-type	a:only-of-type	& a:only-of-type	0,1,1
+.fooBar	.fooBar	& .fooBar	0,1,0
+*|a:nth-child(n+ 2) , *|a+.A:host(*._c._c):-webkit-any-link+.a\.b.--b	a:nth-child(n+2), a + .A:host(._c._c):-webkit-any-link + .a\.b.--b	& a:nth-child(n+2), & a + .A:host(._c._c):-webkit-any-link + .a\.b.--b	0,7,1
+*:host-context(b& *) > :only-of-type	-	=	0,1,0
+b[A] ._c,\31 a#é > [_c = b I]	b[a] ._c, \31 a#é > [_c="b" i]	& b[a] ._c, & \31 a#é > [_c="b" i]	1,1,1
+> .\-[\31 a^=a i]:scope	-	& > .\-[\31 a^="a" i]:scope	0,1,0
+|a:has(:nth-last-child(4n+0)+:-webkit-any-link)::picker(select)	|a:has(:nth-last-child(4n) + :-webkit-any-link)::picker(select)	& |a:has(:nth-last-child(4n) + :-webkit-any-link)::picker(select)	0,0,0
+div, x.é+.b& > .-a.fooBar:autofill	div, x.é + .b& > .-a.fooBar:autofill	& div, x.é + .b& > .-a.fooBar:autofill	0,5,1
+:past	:past	& :past	0,1,0
+:is(a.b:is(.z.z ~ \-+#x:focus:lang(en fr))[a\:b = b I]):first-line	:is(a.b:is()[a\:b="b" i])::first-line	& :is(a.b:is()[a\:b="b" i])::first-line	0,0,0
+:only-child[a|= "x"] > a\.b#\-.A::details-content , -a:last-child	:only-child[a|="x"] > a\.b#\-.A::details-content, -a:last-child	& :only-child[a|="x"] > a\.b#\-.A::details-content, & -a:last-child	0,1,1
+.-a	.-a	& .-a	0,1,0
+#b>>a\.b, *:horizontal > :first-child, |a.x+:last-child+x:enabled	-	=	0,3,2
+[b|= "x"] ~ .a\.b	[b|="x"] ~ .a\.b	& [b|="x"] ~ .a\.b	0,2,0
+:nth-last-child(n of .a+&:host-context(.z).A).x:state(x)	:nth-last-child(n of .a + &:host-context(.z).A).x:state(x)	=	0,7,0
+.\-:is(div.a\.b>:host(.é))	.\-:is(div.a\.b > :host(.é))	& .\-:is(div.a\.b > :host(.é))	0,4,1
+[a=a]	[a="a"]	& [a="a"]	0,1,0
+a[\-~=a], :focus#\31 a:not(.b.div)	a[\-~="a"], :focus#\31 a:not(.b.div)	& a[\-~="a"], & :focus#\31 a:not(.b.div)	1,3,0
+b:is(:not(:unknown(&), #-a)):host-context(A[a\:b=a])	b:is(:not(:unknown(&), #-a)):host-context(a[a\:b="a"])	=	0,3,2
+é[div="b c"].b	é[div="b c"].b	& é[div="b c"].b	0,2,1
+:nth-child(2n+)#a\.b	-	=	0,0,0
+:current.div  .div.\-.\-	:current.div .div.\-.\-	& :current.div .div.\-.\-	0,5,0
+A:HOVER#x:nth-child(even)	a:hover#x:nth-child(2n)	& a:hover#x:nth-child(2n)	1,2,1
+*|a.div	a.div	& a.div	0,1,1
+:root ~ :host-context(*).div::scroll-button(*)	:root ~ :host-context(*).div::scroll-button(*)	& :root ~ :host-context(*).div::scroll-button(*)	0,0,0
+:has(+ #a\:b) *|a:lang(en fr)	-	=	0,0,0
+> *|a:disabled:host(\-:is(div.\-)) |a.div,a\:b:lang(en fr).\-	-	=	0,0,0
+:host-context(#x) > :only-child[a\:b=a] #x, .A	:host-context(#x) > :only-child[a\:b="a"] #x, .A	& :host-context(#x) > :only-child[a\:b="a"] #x, & .A	2,3,0
+_c:host(.div ~ .\- , :checked) > #div.é.\31 a ~ fooBar.A::part(a  b)	-	=	0,0,0
+> #a\:b:part(a  b):any-link	-	=	0,0,0
+a\:b[\-] > [\-$=""] > *:checked.a,:past > a\.b#\31 a	a\:b[\-] > [\-$=""] > :checked.a, :past > a\.b#\31 a	& a\:b[\-] > [\-$=""] > :checked.a, & :past > a\.b#\31 a	1,1,1
+-a+é, div.--b+:window-inactive, [--b~=a]:only-child	-a + é, div.--b + :window-inactive, [--b~="a"]:only-child	& -a + é, & div.--b + :window-inactive, & [--b~="a"]:only-child	0,2,1
+(&) x , \-	-	=	0,1,0
+#a\:b  a\:b[x*=1]#a&	-	=	0,1,0
+a\.b:host(\-&)	a\.b:host(\-&)	=	0,1,2
+#fooBar.a:host-context(*|a:last-child)	#fooBar.a:host-context(a:last-child)	& #fooBar.a:host-context(a:last-child)	1,3,1
+-a&:only-of-type[é] > *:foo:first-child[\31 a~=a]	-	=	0,1,0
+.x::after	.x::after	& .x::after	0,0,0
+:HOVER:has(_c),.--b[div~=a]+a.div.\-:enabled |a#\-,*#-a	:hover:has(_c), .--b[div~="a"] + a.div.\-:enabled |a#\-, #-a	& :hover:has(_c), & .--b[div~="a"] + a.div.\-:enabled |a#\-, & #-a	1,5,2
+x.fooBar , :-webkit-any-link&	x.fooBar, :-webkit-any-link&	& x.fooBar, :-webkit-any-link&	0,1,1
+:active	:active	& :active	0,1,0
+[b = b I].a\.b	[b="b" i].a\.b	& [b="b" i].a\.b	0,2,0
+a\:b ~ :focus-within.--b > :hover[_c="b c"].div	a\:b ~ :focus-within.--b > :hover[_c="b c"].div	& a\:b ~ :focus-within.--b > :hover[_c="b c"].div	0,5,1
+[a\.b = b I]#\31 a&	[a\.b="b" i]#\31 a&	=	1,1,0
+.A:lang(en fr) , :-webkit-any([a\:b = b I]) , \-#fooBar	-	=	1,0,1
+a|b::first-line.--b	-	=	0,0,0
+#é	#é	& #é	1,0,0
+A:last-child	a:last-child	& a:last-child	0,1,1
+:target#-a	:target#-a	& :target#-a	1,1,0
+#b	#b	& #b	1,0,0
+\-& :visited	\-& :visited	=	0,1,1
+:past.--b:has(~ [a\.b^=a i])	:past.--b:has(~ [a\.b^="a" i])	& :past.--b:has(~ [a\.b^="a" i])	0,3,0
+#A:selection:window-inactive::before	-	=	0,0,0
+x.\- ~ [\31 a$=""]	x.\- ~ [\31 a$=""]	& x.\- ~ [\31 a$=""]	0,2,1
+a\:b.fooBar	a\:b.fooBar	& a\:b.fooBar	0,1,1
+fooBar[_c="b c"]::details-content	foobar[_c="b c"]::details-content	& foobar[_c="b c"]::details-content	0,0,0
+:-webkit-foo , [x|= "x"] ~ *|a	-	=	0,1,1
+x+b:HOVER+#_c::details-content	x + b:hover + #_c::details-content	& x + b:hover + #_c::details-content	0,0,0
+b[é].-a	b[é].-a	& b[é].-a	0,2,1
+*:only-child#_c.div	:only-child#_c.div	& :only-child#_c.div	1,2,0
+._c:host-context(b:host(.z[--b="b c"]#\31 a).div&)	._c:host-context(b:host(.z[--b="b c"]#\31 a).div&)	=	1,6,1
+> fooBar:state(x).x.fooBar	-	& > foobar:state(x).x.fooBar	0,0,0
+:-webkit-any-link x[a="b c"] .a\.b:host	:-webkit-any-link x[a="b c"] .a\.b:host	& :-webkit-any-link x[a="b c"] .a\.b:host	0,4,1
+:host(x#-a[a^=a i]:not(.z > .z))#-a.b > div&	-	=	0,1,0
+div:is(|a)	div:is(|a)	& div:is(|a)	0,0,2
+a,:open::picker(select)&::first-line	-	=	0,1,0
+.x:where(*,é#b ~ x.-a:horizontal.a,|a.--b:host-context(.-a))	.x:where(*, é#b ~ x.-a:horizontal.a, |a.--b:host-context(.-a))	& .x:where(*, é#b ~ x.-a:horizontal.a, |a.--b:host-context(.-a))	0,1,0
+\31 a:is(a|b.é.-a):target-current+:host(A#a\:b:host(:checked),*.\-)	-	=	0,0,0
+é:target-current	é:target-current	& é:target-current	0,1,1
+.\31 a::before, x>|a[a*=1]	-	=	0,0,0
+[A = b I] , b:horizontal:hover , a|b:any-link.\-._c > .a\.b.\31 a	-	=	0,2,1
+b#é	b#é	& b#é	1,0,1
+.\-  fooBar	.\- foobar	& .\- foobar	0,1,1
+:defined	:defined	& :defined	0,1,0
+#A:has(+ div.\-)::scroll-button(*)&	-	=	0,1,0
+fooBar#a\.b *:is(x>_c.x:first-child:checked |a:not(a\.b))	foobar#a\.b :is(x > _c.x:first-child:checked |a:not(a\.b))	& foobar#a\.b :is(x > _c.x:first-child:checked |a:not(a\.b))	1,3,5
+:focus .A > .A:foo, .\31 a:window-inactive.a\:b	-	=	0,3,0
+> a\.b.x ~ :only-of-type:open	-	& > a\.b.x ~ :only-of-type:open	0,0,0
+b	b	& b	0,0,1
+:enabled:host.a\:b	:enabled:host.a\:b	& :enabled:host.a\:b	0,3,0
+x:not(A).A, :not(:empty) ~ :nth-last-of-type(+n)#a\:b	x:not(a).A, :not(:empty) ~ :nth-last-of-type(n)#a\:b	& x:not(a).A, & :not(:empty) ~ :nth-last-of-type(n)#a\:b	1,2,0
+:-webkit-any(a[b$=""])+:any-link::column	:-webkit-any(a[b$=""]) + :any-link::column	& :-webkit-any(a[b$=""]) + :any-link::column	0,0,0
+.--b [x~=a] b	.--b [x~="a"] b	& .--b [x~="a"] b	0,2,1
+&::selection	&::selection	=	0,1,0
+:not(a\:b *)::first-letter:active::search-text , [A~=a] ~ -a	-	=	0,1,1
+A#fooBar	a#fooBar	& a#fooBar	1,0,1
+*|a[_c|= "x"]	a[_c|="x"]	& a[_c|="x"]	0,1,1
+x.-a.fooBar	x.-a.fooBar	& x.-a.fooBar	0,2,1
+_c:window-inactive.\-#_c ~ .div	_c:window-inactive.\-#_c ~ .div	& _c:window-inactive.\-#_c ~ .div	1,3,1
+:-webkit-any-link:-webkit-any-link a|b::search-text	-	=	0,0,0
+#a.div:first-child	#a.div:first-child	& #a.div:first-child	1,2,0
+#--b.fooBar.fooBar > :nth-last-child(0n)	#--b.fooBar.fooBar > :nth-last-child(0)	& #--b.fooBar.fooBar > :nth-last-child(0)	1,3,0
+:-webkit-any(:invalid::slotted(a)) ~ #é&	-	=	0,1,0
+a\:b	a\:b	& a\:b	0,0,1
+_c:horizontal[--b~=a]	_c:horizontal[--b~="a"]	& _c:horizontal[--b~="a"]	0,2,1
+#A	#A	& #A	1,0,0
+&:not(:active |a.é):default	&:not(:active |a.é):default	=	0,3,1
+&:host-context(x.\31 a#é:any-link):disabled > .x ~ a:active.fooBar	&:host-context(x.\31 a#é:any-link):disabled > .x ~ a:active.fooBar	=	1,7,2
+*:is(_c:enabled.é, :nth-last-child(n)+[fooBar=a])	:is(_c:enabled.é, :nth-last-child(n) + [foobar="a"])	& :is(_c:enabled.é, :nth-last-child(n) + [foobar="a"])	0,2,1
+*.é	.é	& .é	0,1,0
+:active & a|b:last-child::first-letter:where(\-)	-	=	0,1,0
+|a	|a	& |a	0,0,1
+:host([fooBar]:-webkit-foo:invalid)#\-.a\:b , (&) x	-	=	0,1,0
+.-a._c , &[\31 a = b I]	.-a._c, &[\31 a="b" i]	& .-a._c, &[\31 a="b" i]	0,2,0
+b.é.a\.b:dir(ltr)	b.é.a\.b:dir(ltr)	& b.é.a\.b:dir(ltr)	0,3,1
+\31 a.\-,*#fooBar	\31 a.\-, #fooBar	& \31 a.\-, & #fooBar	1,0,0
+:host-context(.a+.div)	-	=	0,0,0
+A[x|= "x"] > #fooBar:view-transition-group(a.b).fooBar	-	=	0,0,0
+|a:-webkit-any(#b).A	|a:-webkit-any(#b).A	& |a:-webkit-any(#b).A	0,2,1
+.A	.A	& .A	0,1,0
+b:not(#b , [a=a]+& .\- , &)#fooBar	b:not(#b, [a="a"] + & .\-, &)#fooBar	=	2,0,1
+é.div > \-.-a	é.div > \-.-a	& é.div > \-.-a	0,2,2
+A:nth-last-child(0n)	a:nth-last-child(0)	& a:nth-last-child(0)	0,1,1
+_c:nth-last-child(n+ 2)[fooBar|= "x"]::part(a  b)	_c:nth-last-child(n+2)[foobar|="x"]::part(a b)	& _c:nth-last-child(n+2)[foobar|="x"]::part(a b)	0,0,0
+:is(\-):horizontal:disabled	:is(\-):horizontal:disabled	& :is(\-):horizontal:disabled	0,2,1
+fooBar:target-current::after	foobar:target-current::after	& foobar:target-current::after	0,0,0
+[a*=1],:nth-child(4n+0).é	-	=	0,2,0
+x	x	& x	0,0,1
+#fooBar.x:hover+|a:horizontal ~ #b	#fooBar.x:hover + |a:horizontal ~ #b	& #fooBar.x:hover + |a:horizontal ~ #b	2,3,1
+.a\.b,a\:b,#_c#_c	.a\.b, a\:b, #_c#_c	& .a\.b, & a\:b, & #_c#_c	2,0,0
+:any-link > div:autofill	:any-link > div:autofill	& :any-link > div:autofill	0,2,1
+.a\:b::backdrop	.a\:b::backdrop	& .a\:b::backdrop	0,0,0
+:dir(ltr) #-a#x ~ :foo	-	=	0,0,0
+[fooBar="b c"]	[foobar="b c"]	& [foobar="b c"]	0,1,0
+|a ~ a\:b[b][a\.b~=a].A	|a ~ a\:b[b][a\.b~="a"].A	& |a ~ a\:b[b][a\.b~="a"].A	0,3,2
+a\.b#\-	a\.b#\-	& a\.b#\-	1,0,1
+* > [--b=a].x	* > [--b="a"].x	& * > [--b="a"].x	0,2,0
+.b[--b=a]:lang(en fr)	-	=	0,0,0
+:where(.\31 a)  A:active.\-	:where(.\31 a) a:active.\-	& :where(.\31 a) a:active.\-	0,2,1
+.\-.a\:b:current ~ -a#div	.\-.a\:b:current ~ -a#div	& .\-.a\:b:current ~ -a#div	1,3,1
+fooBar[--b = b I]:highlight(a)	-	=	0,0,0
+*#\31 a	#\31 a	& #\31 a	1,0,0
+> :nth-last-child(2n - 1 of |a ~ :invalid *|a&.\31 a._c), (&) x	-	=	0,1,0
+:root::after:disabled::highlight(a)	-	=	0,0,0
+[-a|= "x"] > #\-	[-a|="x"] > #\-	& [-a|="x"] > #\-	1,1,0
+:is(a\.b) ~ .div	:is(a\.b) ~ .div	& :is(a\.b) ~ .div	0,1,1
+#-a&	#-a&	=	1,0,0
+:checked::part(a)	:checked::part(a)	& :checked::part(a)	0,0,0
+.é , #é > &+#div , .a\:b:scroll-button(*)	-	=	2,0,0
+> x > a|b:is(\31 a[-a~=a]+:focus-within[\-="b c"]:autofill)+.é	-	=	0,0,0
+._c.--b.A > :host-context(#--b)::backdrop	._c.--b.A > :host-context(#--b)::backdrop	& ._c.--b.A > :host-context(#--b)::backdrop	0,0,0
+:host:-webkit-any-link	:host:-webkit-any-link	& :host:-webkit-any-link	0,2,0
+&+#fooBar	& + #fooBar	=	1,0,0
+.\31 a:scroll-button(*)	-	=	0,0,0
+a\.b:-webkit-scrollbar , é:nth-last-of-type(+n)	-	=	0,1,1
+:current+[a\.b = b I]:details-content	-	=	0,0,0
+a|b.div -a[\31 a*=1], A.x:HOVER+\-:state(x):column::-webkit-foo	-	=	0,0,0
+.A:hover,:has(é#fooBar+.x, a\:b#A, :enabled > |a+a.fooBar)	.A:hover, :has(é#fooBar + .x, a\:b#A, :enabled > |a + a.fooBar)	& .A:hover, & :has(é#fooBar + .x, a\:b#A, :enabled > |a + a.fooBar)	1,1,1
+.a\.b.fooBar , div:-webkit-any(.a.x > .é#A:focus)	-	=	0,2,0
+a|b:nth-last-of-type(odd):nth-last-of-type(3)	-	=	0,0,0
+*&.é:-webkit-any-link , :empty	&.é:-webkit-any-link, :empty	&.é:-webkit-any-link, & :empty	0,2,0
+:has(> a\.b, \31 a:host, x)	:has(> a\.b, \31 a:host, x)	& :has(> a\.b, \31 a:host, x)	0,1,1
+:open+[a$=""] ~ #b::details-content::selection	:open + [a$=""] ~ #b::details-content::selection	& :open + [a$=""] ~ #b::details-content::selection	0,0,0
+:only-of-type:-webkit-any-link	:only-of-type:-webkit-any-link	& :only-of-type:-webkit-any-link	0,2,0
+:not(x[a\.b|= "x"]) ~ *.--b#\31 a::part(a  b)	:not(x[a\.b|="x"]) ~ .--b#\31 a::part(a b)	& :not(x[a\.b|="x"]) ~ .--b#\31 a::part(a b)	0,0,0
+a\:b& > .a\.b:visited&::placeholder.-a	-	=	0,1,0
+._c[a~=a]	._c[a~="a"]	& ._c[a~="a"]	0,2,0
+div:nth-child(2n - 1).--b	div:nth-child(2n-1).--b	& div:nth-child(2n-1).--b	0,2,1
+.a\:b[b|= "x"] ~ #\-	.a\:b[b|="x"] ~ #\-	& .a\:b[b|="x"] ~ #\-	1,2,0
+:defined:selection	-	=	0,0,0
+.a\:b .--b:only-child, a[a\:b$=""]._c a|b.a\:b:lang(en fr)	-	=	0,3,0
+> é.div& a\:b[x*=1]&	-	=	0,1,0
+*|a.\-+é[b]._c	a.\- + é[b]._c	& a.\- + é[b]._c	0,3,2
+\31 a:any-link	\31 a:any-link	& \31 a:any-link	0,1,1
+.a\.b>>.b.a\.b#a\.b , #a\:b.a\.b	-	=	1,1,0
+:focus-within	:focus-within	& :focus-within	0,1,0
+&&a , .--b > #A	-	=	1,1,0
+> |a&	-	& > |a&	0,1,0
+\31 a:nth-of-type(+n) > |a:nth-last-of-type(2n+)	-	=	0,0,0
+[é*=1]#A::cue	-	=	0,0,0
+> *|a#-a	-	& > a#-a	0,0,0
+-a.-a	-a.-a	& -a.-a	0,1,1
+|a ~ [A = b I]:empty::highlight(a):default	-	=	0,0,0
+> a\.b > a	-	& > a\.b > a	0,0,0
+b& &&:lang(en fr):before,-a.-a:open+a[é~=a]:foo:only-child	-	=	0,1,0
+a	a	& a	0,0,1
+[_c~=a]	[_c~="a"]	& [_c~="a"]	0,1,0
+div.\-, |a[a = b I]:before	div.\-, |a[a="b" i]::before	& div.\-, & |a[a="b" i]::before	0,1,1
+[a\:b="b c"][a]	[a\:b="b c"][a]	& [a\:b="b c"][a]	0,2,0
+:nth-last-of-type(+n)+x.é:-webkit-foo, #-a:cue:visited	-	=	0,0,0
+a\.b:window-inactive#\-	a\.b:window-inactive#\-	& a\.b:window-inactive#\-	1,1,1
+* , div& , a[fooBar^=a i] #\31 a	*, div&, a[foobar^="a" i] #\31 a	& *, div&, & a[foobar^="a" i] #\31 a	1,1,1
+\31 a	\31 a	& \31 a	0,0,1
+#_c #b	#_c #b	& #_c #b	2,0,0
+div:is(:defined+[x] A[\-])::-webkit-foo	div:is(:defined + [x] a[\-])::-webkit-foo	& div:is(:defined + [x] a[\-])::-webkit-foo	0,0,0
+[_c="b c"]&& > \31 a	[_c="b c"]&& > \31 a	=	0,1,1
+[a\.b = b I]	[a\.b="b" i]	& [a\.b="b" i]	0,1,0
+:nth-child(2n+) ~ *,*:current .x	-	=	0,2,0
+:invalid	:invalid	& :invalid	0,1,0
+*#a+#_c	#a + #_c	& #a + #_c	2,0,0
+a.\31 a[fooBar="b c"]:past	a.\31 a[foobar="b c"]:past	& a.\31 a[foobar="b c"]:past	0,3,1
+> .a\.b[\-|= "x"][fooBar]	-	& > .a\.b[\-|="x"][foobar]	0,0,0
+a[a\:b~=a]:HOVER ~ |a:is(b > x:scope:where(*|a:checked), fooBar)	a[a\:b~="a"]:hover ~ |a:is(b > x:scope:where(a:checked), foobar)	& a[a\:b~="a"]:hover ~ |a:is(b > x:scope:where(a:checked), foobar)	0,3,4
+div&	div&	=	0,0,1
+fooBar#\31 a:checked#A .div:last-child , ._c	foobar#\31 a:checked#A .div:last-child, ._c	& foobar#\31 a:checked#A .div:last-child, & ._c	2,3,1
+:enabled:placeholder::part(a  b)	-	=	0,0,0
+.a\.b:scroll-button(*)	-	=	0,0,0
+> :-webkit-any(:any-link:host(-a.z)[x|= "x"] .a).A:not(A) > :default	-	=	0,0,0
+:open:first-child#x > #_c:focus.a , .x	:open:first-child#x > #_c:focus.a, .x	& :open:first-child#x > #_c:focus.a, & .x	2,4,0
+:scope  :where(\31 a) > ._c.-a.--b , .\31 a.\- , -a	:scope :where(\31 a) > ._c.-a.--b, .\31 a.\-, -a	& :scope :where(\31 a) > ._c.-a.--b, & .\31 a.\-, & -a	0,4,0
+#b.\-	#b.\-	& #b.\-	1,1,0
+:first-child::column::column	-	=	0,0,0
+é:where(.x#é)::slotted(.x:hover)	é:where(.x#é)::slotted(.x:hover)	& é:where(.x#é)::slotted(.x:hover)	0,0,0
+.a\.b	.a\.b	& .a\.b	0,1,0
+|a+div:nth-last-of-type(-n+3).a\.b  A , é:horizontal[\31 a = b I]	|a + div:nth-last-of-type(-n+3).a\.b a, é:horizontal[\31 a="b" i]	& |a + div:nth-last-of-type(-n+3).a\.b a, & é:horizontal[\31 a="b" i]	0,2,3
+*#_c, a.--b.-a :invalid, div	#_c, a.--b.-a :invalid, div	& #_c, & a.--b.-a :invalid, & div	1,0,0
+|a.b+div:last-child	|a.b + div:last-child	& |a.b + div:last-child	0,2,2
+:dir(ltr)::marker	:dir(ltr)::marker	& :dir(ltr)::marker	0,0,0
+.x *:target-current::after	.x :target-current::after	& .x :target-current::after	0,0,0
+> x	-	& > x	0,0,0
+.div>>é.\31 a,:has(+ &:is(b&) a\.b[x~=a].\-)	-	=	0,2,2
+> x:state(x):horizontal	-	& > x:state(x):horizontal	0,0,0
+[x$=""]::scroll-marker	[x$=""]::scroll-marker	& [x$=""]::scroll-marker	0,0,0
+.div:visited:selection	-	=	0,0,0
+#\31 a , :only-child::placeholder[fooBar="b c"]	-	=	1,0,0
+[-a=a].fooBar > &.a\.b	[-a="a"].fooBar > &.a\.b	=	0,3,0
+> &+.x+|a,& ~ a\.b:scope::part(a)	-	& > & + .x + |a, & ~ a\.b:scope::part(a)	0,1,0
+:first-child:empty.x	:first-child:empty.x	& :first-child:empty.x	0,3,0
+.A  div:host-context(:empty)&#A	.A div:host-context(:empty)&#A	=	1,3,1
+.x > [div*=1]	-	=	0,0,0
+a|b:focus-within:defined	-	=	0,0,0
+:nth-of-type(n+ 2)::file-selector-button , .x , :open	:nth-of-type(n+2)::file-selector-button, .x, :open	& :nth-of-type(n+2)::file-selector-button, & .x, & :open	0,1,0
+> b:-webkit-foo ~ [--b]+*|a[b|= "x"]:is(._c, :where(.z), \31 a)	-	=	0,0,0
+:horizontal[_c="b c"] x:open	:horizontal[_c="b c"] x:open	& :horizontal[_c="b c"] x:open	0,3,1
+a\:b:dir(ltr)#a:cue(a)::selection	-	=	0,0,0
+#a+:enabled	#a + :enabled	& #a + :enabled	1,1,0
+x._c:nth-child(0n of é.a.a\.b)	x._c:nth-child(0 of é.a.a\.b)	& x._c:nth-child(0 of é.a.a\.b)	0,4,2
+.-a,[a\:b^=a i]	.-a, [a\:b^="a" i]	& .-a, & [a\:b^="a" i]	0,1,0
+:past&	:past&	=	0,1,0
+\-:host(\-:active[a|= "x"]:focus-within):scope.A , :disabled.--b	\-:host(\-:active[a|="x"]:focus-within):scope.A, :disabled.--b	& \-:host(\-:active[a|="x"]:focus-within):scope.A, & :disabled.--b	0,6,2
+.div	.div	& .div	0,1,0
+é.\31 a > :not(.b)	é.\31 a > :not(.b)	& é.\31 a > :not(.b)	0,2,1
+:-webkit-any(:link , fooBar:window-inactive:any-link).--b#A	:-webkit-any(:link, foobar:window-inactive:any-link).--b#A	& :-webkit-any(:link, foobar:window-inactive:any-link).--b#A	1,2,0
+[a^=a i]	[a^="a" i]	& [a^="a" i]	0,1,0
+.-a ~ .a::selection , :defined+_c._c.b:any-link	.-a ~ .a::selection, :defined + _c._c.b:any-link	& .-a ~ .a::selection, & :defined + _c._c.b:any-link	0,4,1
+#a\:b :default&::after	#a\:b :default&::after	=	0,1,0
+:host-context([\31 a^=a i]) > x, a\.b	:host-context([\31 a^="a" i]) > x, a\.b	& :host-context([\31 a^="a" i]) > x, & a\.b	0,2,1
+:lang(en fr):focus ~ *.a *#\-	-	=	0,0,0
+\31 a:host(div:host(#A)):any-link.\31 a	\31 a:host(div:host(#A)):any-link.\31 a	& \31 a:host(div:host(#A)):any-link.\31 a	1,4,2
+b+*|a:search-text:root	-	=	0,0,0
+\31 a > fooBar.div._c.A+[-a]:window-inactive[A|= "x"]	\31 a > foobar.div._c.A + [-a]:window-inactive[a|="x"]	& \31 a > foobar.div._c.A + [-a]:window-inactive[a|="x"]	0,6,2
+.é , :nth-child(odd)	.é, :nth-child(2n+1)	& .é, & :nth-child(2n+1)	0,1,0
+:active.-a+-a	:active.-a + -a	& :active.-a + -a	0,2,1
+*:is([\-|= "x"].é:is(.div+a.\31 a:cue(a))+é) |a:invalid	:is([\-|="x"].é:is() + é) |a:invalid	& :is([\-|="x"].é:is() + é) |a:invalid	0,3,2
+b[\31 a|= "x"][-a|= "x"] , ::before	b[\31 a|="x"][-a|="x"], ::before	& b[\31 a|="x"][-a|="x"], & ::before	0,2,1
+fooBar	foobar	& foobar	0,0,1
+[b~=a]::-webkit-scrollbar,:nth-last-of-type(2n - 1)	[b~="a"]::-webkit-scrollbar, :nth-last-of-type(2n-1)	& [b~="a"]::-webkit-scrollbar, & :nth-last-of-type(2n-1)	0,1,0
+:visited:scroll-button(*):target::foo	-	=	0,0,0
+*:default ~ fooBar.\-	:default ~ foobar.\-	& :default ~ foobar.\-	0,2,1
+.é:host > [A = b I]	.é:host > [a="b" i]	& .é:host > [a="b" i]	0,3,0
+:defined :horizontal:part(a  b)	-	=	0,0,0
+&.-a::placeholder	&.-a::placeholder	=	0,1,0
+[_c="b c"]	[_c="b c"]	& [_c="b c"]	0,1,0
+*#a\.b::cue(a)::scroll-marker	-	=	0,0,0
+:host(-a)::first-letter:foo::picker(select), &+[é$=""] #\31 a.--b	-	=	1,2,0
+:nth-last-child(4n+0)	:nth-last-child(4n)	& :nth-last-child(4n)	0,1,0
+:is(:default)	:is(:default)	& :is(:default)	0,1,0
+*|a:nth-last-of-type(0n of .div:open #a\.b).\31 a	-	=	0,0,0
+_c.div ~ *|a._c#A	_c.div ~ a._c#A	& _c.div ~ a._c#A	1,2,2
+a#a\:b&& , &	a#a\:b&&, &	=	1,0,1
+A#a&.a\.b ~ a\:b:is(.é)#a\:b	a#a&.a\.b ~ a\:b:is(.é)#a\:b	=	2,2,2
+a\:b , &&a	-	=	0,1,0
+[a\.b^=a i] :disabled::marker::slotted(a)	-	=	0,0,0
+#\31 a ~ :has(.-a[b~=a]).--b	#\31 a ~ :has(.-a[b~="a"]).--b	& #\31 a ~ :has(.-a[b~="a"]).--b	1,3,0
+A.\-.\-:not(a|b:host-context(_c#é.z[a\:b="b c"]).A+b , #A -a[A=a])	-	=	0,0,0
+.\-+.--b&.--b [_c = b I]	.\- + .--b&.--b [_c="b" i]	=	0,4,0
+-a& > .a\.b:highlight(a), :focus	-	=	0,1,0
+\-.b	\-.b	& \-.b	0,1,1
+*.\31 a._c	.\31 a._c	& .\31 a._c	0,2,0
+é	é	& é	0,0,1
+.fooBar > :-webkit-any(:invalid.x.div) ~ a[x^=a i]::placeholder	.fooBar > :-webkit-any(:invalid.x.div) ~ a[x^="a" i]::placeholder	& .fooBar > :-webkit-any(:invalid.x.div) ~ a[x^="a" i]::placeholder	0,0,0
+:nth-last-of-type(even), *.é.a:visited	:nth-last-of-type(2n), .é.a:visited	& :nth-last-of-type(2n), & .é.a:visited	0,3,0
+:HOVER , [-a="b c"]+*:focus-within , \31 a	:hover, [-a="b c"] + :focus-within, \31 a	& :hover, & [-a="b c"] + :focus-within, & \31 a	0,2,0
+> .a\:b:horizontal#\-	-	& > .a\:b:horizontal#\-	0,0,0
+a ~ :checked	a ~ :checked	& a ~ :checked	0,1,1
+#x	#x	& #x	1,0,0
+A	a	& a	0,0,1
+:focus.a\:b&, #a\.b, .--b::selection	:focus.a\:b&, #a\.b, .--b::selection	:focus.a\:b&, & #a\.b, & .--b::selection	1,0,0
+div#a\.b	div#a\.b	& div#a\.b	1,0,1
+:current a|b.A:nth-child(2n+ of x.div:is(:current)) , :active	-	=	0,1,0
+#div[a = b I]	#div[a="b" i]	& #div[a="b" i]	1,1,0
+:has(~ x:has(&&a, [\31 a~=a].a\:b.z)  &):enabled,|a:current	-	=	0,1,1
+_c._c:host-context(b#b) a\:b.b	_c._c:host-context(b#b) a\:b.b	& _c._c:host-context(b#b) a\:b.b	1,3,3
+:nth-last-child(2n+1):nth-of-type(-n+3).é , :unknown(&)	-	=	0,3,0
+&#div:has(> |a#fooBar+a|b[_c = b I] a|b[div="b c"]) , 	-	=	0,1,0
+é:target	é:target	& é:target	0,1,1
+:-webkit-any-link+a\.b:visited[a\.b].b > .fooBar	:-webkit-any-link + a\.b:visited[a\.b].b > .fooBar	& :-webkit-any-link + a\.b:visited[a\.b].b > .fooBar	0,5,1
+div.é#b	div.é#b	& div.é#b	1,1,1
+&&a , :state(x) > *#a\:b	-	=	1,1,0
+é:has(+ -a.a\:b.x):selection::-webkit-foo, [b$=""]&	-	=	0,1,0
+#div , *|a#é , a|b	-	=	1,0,1
+A[div~=a] , -a:where(:-webkit-any-link):open , [fooBar*=1] ~ |a	-	=	0,1,1
+A:is(.\-.\-.-a > .a\:b:dir(ltr), \31 a),.-a .\-	a:is(.\-.\-.-a > .a\:b:dir(ltr), \31 a), .-a .\-	& a:is(.\-.\-.-a > .a\:b:dir(ltr), \31 a), & .-a .\-	0,5,1
+A[a\.b|= "x"]	a[a\.b|="x"]	& a[a\.b|="x"]	0,1,1
+#é .\31 a,.\31 a:nth-last-child(4n+0) ~ .\-:last-child:current	#é .\31 a, .\31 a:nth-last-child(4n) ~ .\-:last-child:current	& #é .\31 a, & .\31 a:nth-last-child(4n) ~ .\-:last-child:current	1,1,0
+*.a\.b>é#fooBar#A:dir(ltr)	.a\.b > é#fooBar#A:dir(ltr)	& .a\.b > é#fooBar#A:dir(ltr)	2,2,1
+> _c.fooBar	-	& > _c.fooBar	0,0,0
+.a _c:not(a\.b+:state(x)[--b^=a i].A).b	.a _c:not(a\.b + :state(x)[--b^="a" i].A).b	& .a _c:not(a\.b + :state(x)[--b^="a" i].A).b	0,5,2
+a|b.--b.a\.b , _c  fooBar:lang(en)	-	=	0,1,2
+*[b|= "x"].-a:only-child+*,:focus+:autofill&:enabled	[b|="x"].-a:only-child + *, :focus + :autofill&:enabled	& [b|="x"].-a:only-child + *, :focus + :autofill&:enabled	0,3,0
+[div*=1]	-	=	0,0,0
+*|a,fooBar.a\.b#b	a, foobar.a\.b#b	& a, & foobar.a\.b#b	1,1,1
+:is(.x > .A&.b)	:is(.x > .A&.b)	=	0,3,0
+> #a :is(:window-inactive[b~=a]:where(a|b#\- .--b.é))	-	& > #a :is(:window-inactive[b~="a"]:where())	0,0,0
+.x::view-transition-group(a.b)	.x::view-transition-group(a.b)	& .x::view-transition-group(a.b)	0,0,0
+.fooBar& , :is(div.a)#_c.x+[b$=""]	.fooBar&, :is(div.a)#_c.x + [b$=""]	.fooBar&, & :is(div.a)#_c.x + [b$=""]	1,3,1
+|a+_c._c	|a + _c._c	& |a + _c._c	0,1,2
+A#a\.b,::before	a#a\.b, ::before	& a#a\.b, & ::before	1,0,1
+#x > :enabled	#x > :enabled	& #x > :enabled	1,1,0
+#A+b.a\.b:current,|a > [a|= "x"] > :only-of-type	#A + b.a\.b:current, |a > [a|="x"] > :only-of-type	& #A + b.a\.b:current, & |a > [a|="x"] > :only-of-type	1,2,1
+_c.A é ~ \31 a:view-transition-group(a.b):window-inactive , :has(> -a#\-)::scroll-marker	-	=	0,0,0
+\-.a\:b.--b	\-.a\:b.--b	& \-.a\:b.--b	0,2,1
+#é+.fooBar	#é + .fooBar	& #é + .fooBar	1,1,0
+.x	.x	& .x	0,1,0
+:foo+a\.b+[A$=""]:-webkit-foo::column	-	=	0,0,0
+div:dir(ltr) > *::-webkit-foo[\-|= "x"]	-	=	0,0,0
+\31 a ~ *,a:HOVER#div	\31 a ~ *, a:hover#div	& \31 a ~ *, & a:hover#div	1,1,1
+> b:is(._c.a\.b:state(x) ~ b._c:not(*.b:lang(en))) , fooBar.\31 a::first-letter:host	-	=	0,0,0
+[é=a]	[é="a"]	& [é="a"]	0,1,0
+fooBar[--b^=a i]  .\31 a.a\.b:nth-of-type(-n+3)	foobar[--b^="a" i] .\31 a.a\.b:nth-of-type(-n+3)	& foobar[--b^="a" i] .\31 a.a\.b:nth-of-type(-n+3)	0,4,1
+:-webkit-foo ~ #x	-	=	0,0,0
+:HOVER .a\.b	:hover .a\.b	& :hover .a\.b	0,2,0
+.\- > div.fooBar.a:where(|a:nth-last-child(+n)::foo)	.\- > div.fooBar.a:where()	& .\- > div.fooBar.a:where()	0,3,1
+:lang(en):scroll-marker, #--b ~ \31 a#\- > a:open:last-child&, é > *#a #fooBar	-	=	2,2,2
+_c, \31 a:HOVER.é:last-child	_c, \31 a:hover.é:last-child	& _c, & \31 a:hover.é:last-child	0,3,1
+b.a\.b:open:where(#A:not(:past:HOVER.b+[a^=a i]#a:default):lang(en fr) ~ .a.b#\-)	b.a\.b:open:where()	& b.a\.b:open:where()	0,2,1
+.a[x=a]#fooBar,[b="b c"]:default:is(div#A:nth-child(-n+3))	.a[x="a"]#fooBar, [b="b c"]:default:is(div#A:nth-child(-n+3))	& .a[x="a"]#fooBar, & [b="b c"]:default:is(div#A:nth-child(-n+3))	1,3,1
+> #--b:checked ~ :nth-of-type(4n+0):state(x)::after	-	& > #--b:checked ~ :nth-of-type(4n):state(x)::after	0,0,0
+> :host-context(.fooBar)+.\-#A#div	-	& > :host-context(.fooBar) + .\-#A#div	0,0,0
+x#b [é|= "x"]	x#b [é|="x"]	& x#b [é|="x"]	1,1,1
+x:nth-of-type(+n of a\.b) ~ [\-].fooBar	-	=	0,0,0
+*._c , &>\31 a#A::scroll-button(*)::view-transition-group(a.b)	-	=	0,1,0
+:current	:current	& :current	0,1,0
+:host(a:current.a\.b:nth-last-child(3))	:host(a:current.a\.b:nth-last-child(3))	& :host(a:current.a\.b:nth-last-child(3))	0,4,1
+ , .\31 a	-	=	0,1,0
+:host-context(:-webkit-any([\31 a~=a])[a|= "x"] ~ :disabled)	-	=	0,0,0
+(&) x , [é=a] A:only-of-type.a\.b#div , *|a:open , :host-context(#a):only-child	-	=	1,3,1
+a\.b.\-:focus-within.\31 a > :nth-last-child(odd)::slotted(a) , \31 a.div	a\.b.\-:focus-within.\31 a > :nth-last-child(2n+1)::slotted(a), \31 a.div	& a\.b.\-:focus-within.\31 a > :nth-last-child(2n+1)::slotted(a), & \31 a.div	0,1,1
+*#A.a:selection:lang(en)	-	=	0,0,0
+:host(.--b#fooBar) > fooBar[fooBar|= "x"][a\.b=a]	:host(.--b#fooBar) > foobar[foobar|="x"][a\.b="a"]	& :host(.--b#fooBar) > foobar[foobar|="x"][a\.b="a"]	1,4,1
+:empty:nth-last-of-type(n):foo , :disabled	-	=	0,1,0
+:where(#fooBar+_c:lang(en fr):enabled),\-#x	:where(), \-#x	& :where(), & \-#x	1,0,1
+#_c:-webkit-any-link -a[A=a][\-="b c"] a	#_c:-webkit-any-link -a[a="a"][\-="b c"] a	& #_c:-webkit-any-link -a[a="a"][\-="b c"] a	1,3,2
+:current > div.\31 a _c	:current > div.\31 a _c	& :current > div.\31 a _c	0,2,2
+a[div = b I]:open,#\31 a.a	a[div="b" i]:open, #\31 a.a	& a[div="b" i]:open, & #\31 a.a	1,1,0
+:has(> *#A ~ b.fooBar:-webkit-autofill::cue(a):past) ~ .A:-webkit-foo[a*=1] #--b:marker	-	=	0,0,0
+&:root.div > *:nth-last-of-type(n+ 2 of .b+.a)	-	=	0,1,0
+:focus+:where(&):horizontal.-a, :window-inactive	:focus + :where(&):horizontal.-a, :window-inactive	:focus + :where(&):horizontal.-a, & :window-inactive	0,3,0
+\-#-a[b=a]	\-#-a[b="a"]	& \-#-a[b="a"]	1,1,1
+.fooBar,_c:any-link	.fooBar, _c:any-link	& .fooBar, & _c:any-link	0,1,1
+:is(|a:-webkit-any(a|b.b) > |a.-a[a\:b~=a])	:is()	& :is()	0,0,0
+#_c	#_c	& #_c	1,0,0
+:host(:has(:lang(en fr),::before)::-webkit-scrollbar:host(\31 a[_c$=""]))	-	=	0,0,0
+#x:only-of-type.é:marker	-	=	0,0,0
+:scope :is(*|a:not(\-#x)[-a] &[fooBar*=1])	:scope :is(*|a:not(\-#x)[-a] &[fooBar*=1])	=	0,2,0
+-a+:not(*&._c>>:focus-within), #é > [div="b c"]+.--b	-	=	1,2,0
+a\.b.a\:b.é::column:foo::-webkit-foo	-	=	0,0,0
+.\-	.\-	& .\-	0,1,0
+&[a\:b*=1]& > |a[a|= "x"] -a#-a, :state(x)  &	-	=	0,1,0
+_c:enabled	_c:enabled	& _c:enabled	0,1,1
+x:first-child:where(.--b+:only-child&) , \31 a#b[a="b c"]	x:first-child:where(.--b + :only-child&), \31 a#b[a="b c"]	x:first-child:where(.--b + :only-child&), & \31 a#b[a="b c"]	1,1,1
+#x a\:b:horizontal#-a::after:disabled	-	=	0,0,0
+:hover ~ b:host-context(&) *::backdrop	:hover ~ b:host-context(&) ::backdrop	=	0,1,0
+é:scope ~ \31 a:is(.fooBar+#é.b:nth-of-type(-n+3))	é:scope ~ \31 a:is(.fooBar + #é.b:nth-of-type(-n+3))	& é:scope ~ \31 a:is(.fooBar + #é.b:nth-of-type(-n+3))	1,4,2
+a.A::-webkit-scrollbar:hover::first-letter	-	=	0,0,0
+:host-context(&:only-child:-webkit-any-link) ~ #-a ~ a|b:host	-	=	0,1,0
+div.-a , :nth-last-child(even of .-a > a|b:host(\-.A ~ :target) > *:scope)	-	=	0,1,1
+A:root:details-content, :target-current#b &, div#a#a\:b:host-context(a|b:checked)	-	=	1,1,0
+.\31 a.é .-a,x.é	.\31 a.é .-a, x.é	& .\31 a.é .-a, & x.é	0,3,0
+:has([-a="b c"])	:has([-a="b c"])	& :has([-a="b c"])	0,1,0
+:host(a.é[é="b c"]):cue	-	=	0,0,0
+:link#div:root	:link#div:root	& :link#div:root	1,2,0
+[div~=a]+.a\:b+._c, a& ~ a.\-:view-transition-group(a.b), -a.a\:b:slotted(a)	-	=	0,3,0
+b:active:where(#-a):not(b)	b:active:where(#-a):not(b)	& b:active:where(#-a):not(b)	0,1,2
+b:first-child	b:first-child	& b:first-child	0,1,1
+*:lang(en)::part(a)	:lang(en)::part(a)	& :lang(en)::part(a)	0,0,0
+é#a #a\.b ~ [x=a]:host-context(a.\31 a+:has(#b.é)&)	-	=	0,1,0
+#--b.a\.b a\:b:disabled#--b:is(a\:b.é:checked.a\.b &,é:enabled) > x , _c:is(.a\.b#A.A)	#--b.a\.b a\:b:disabled#--b:is(a\:b.é:checked.a\.b &, é:enabled) > x, _c:is(.a\.b#A.A)	#--b.a\.b a\:b:disabled#--b:is(a\:b.é:checked.a\.b &, é:enabled) > x, & _c:is(.a\.b#A.A)	2,5,3
+:current > .-a::details-content	:current > .-a::details-content	& :current > .-a::details-content	0,0,0
+a.b:not(:only-child)	a.b:not(:only-child)	& a.b:not(:only-child)	0,2,1
+#a > _c, :host(::before, #a:-webkit-scrollbar):visited	-	=	1,0,1
+-a::view-transition-group(a.b)#--b	-	=	0,0,0
+(&) x, .x	-	=	0,1,0
+[a\:b~=a]	[a\:b~="a"]	& [a\:b~="a"]	0,1,0
+é.\31 a ~ a\.b:where(.a:past.-a , .a\.b , :hover.A#\-+*|a ~ .a\.b), &, :active	é.\31 a ~ a\.b:where(.a:past.-a, .a\.b, :hover.A#\- + a ~ .a\.b), &, :active	& é.\31 a ~ a\.b:where(.a:past.-a, .a\.b, :hover.A#\- + a ~ .a\.b), &, & :active	0,1,2
+, [fooBar*=1]:scroll-button(*)	-	=	0,0,0
+:default+é.\31 a+:is(:nth-last-of-type(2n+)#\31 a:is(a\:b.\31 a)+a|b&)#div	:default + é.\31 a + :is(:nth-last-of-type(2n+)#\31 a:is(a\:b.\31 a)+a|b&)#div	=	1,3,1
+a\:b:defined	a\:b:defined	& a\:b:defined	0,1,1
+#fooBar:nth-child(odd)	#fooBar:nth-child(2n+1)	& #fooBar:nth-child(2n+1)	1,1,0
+:autofill _c:any-link+[fooBar*=1]&, *	-	=	0,1,0
+.b	.b	& .b	0,1,0
+:checked+|a.a\:b[A$=""] [_c~=a],.div+fooBar#div::cue:lang(en fr)	-	=	0,4,1
+:is(*),x>>.a#x,:enabled :past::cue(a):window-inactive	-	=	0,0,0
+.x ~ -a:has(+ .div, .--b, #--b):part(a  b),:nth-child(odd) [b$=""]>>a\:b	-	=	0,0,0
+:focus-within > :host-context(|a[\31 a] ~ .x)::scroll-button(*)	-	=	0,0,0
+:is(*|a:active):link,.div:has(> a|b:where(*.fooBar)+.-a:is(#--b).a),div+.a\.b.é > A#b	-	=	1,2,2
+:focus-within,|a[a\.b|= "x"]:empty ~ a\:b:-webkit-autofill.a\.b:is(a[-a$=""])	:focus-within, |a[a\.b|="x"]:empty ~ a\:b:-webkit-autofill.a\.b:is(a[-a$=""])	& :focus-within, & |a[a\.b|="x"]:empty ~ a\:b:-webkit-autofill.a\.b:is(a[-a$=""])	0,5,3
+:where(,_c:target-current:nth-child(n of a) :open[--b$=""] fooBar.-a,.b#a)	:where(_c:target-current:nth-child(n of a) :open[--b$=""] foobar.-a, .b#a)	& :where(_c:target-current:nth-child(n of a) :open[--b$=""] foobar.-a, .b#a)	0,0,0
+&, .a *:not([a\:b="b c"]:root):invalid	&, .a :not([a\:b="b c"]:root):invalid	&, & .a :not([a\:b="b c"]:root):invalid	0,4,0
+fooBar.é:marker#--b	-	=	0,0,0
+#\31 a:is(a\.b , |a:where(a):horizontal:nth-last-of-type(+n)) a.A::part(a  b):scope	-	=	0,1,0
+:nth-of-type(2n+1)	:nth-of-type(2n+1)	& :nth-of-type(2n+1)	0,1,0
+[div="b c"] ~ :nth-last-of-type(+n)	[div="b c"] ~ :nth-last-of-type(n)	& [div="b c"] ~ :nth-last-of-type(n)	0,2,0
+&:defined ~ *|a#_c::column::picker(select)	-	=	0,1,0
+& ~ _c:autofill :only-child, .-a, .b:nth-last-of-type(n+ 2):not(a\:b:defined a\:b)	& ~ _c:autofill :only-child, .-a, .b:nth-last-of-type(n+2):not(a\:b:defined a\:b)	& ~ _c:autofill :only-child, & .-a, & .b:nth-last-of-type(n+2):not(a\:b:defined a\:b)	0,3,2
+fooBar._c._c& , :current ~ #div[--b=a].--b	foobar._c._c&, :current ~ #div[--b="a"].--b	foobar._c._c&, & :current ~ #div[--b="a"].--b	1,3,0
+a[-a=a]:target.div	a[-a="a"]:target.div	& a[-a="a"]:target.div	0,3,1
+#a\.b > div b[x=a]&:lang(en fr) , .a#A , [x*=1] *|a:has(*|a:active) [A$=""]	-	=	1,1,0
+A#_c:has(.b *):nth-last-of-type(-n+3) :invalid	a#_c:has(.b *):nth-last-of-type(-n+3) :invalid	& a#_c:has(.b *):nth-last-of-type(-n+3) :invalid	1,3,1
+[A^=a i] .é , é& > :open	[a^="a" i] .é, é& > :open	& [a^="a" i] .é, é& > :open	0,2,0
+fooBar > a|b.a	-	=	0,0,0
+#_c , \-.\31 a:not(#_c+-a#\31 a):focus-within	#_c, \-.\31 a:not(#_c + -a#\31 a):focus-within	& #_c, & \-.\31 a:not(#_c + -a#\31 a):focus-within	2,2,2
+#_c &[-a$=""]	#_c &[-a$=""]	=	1,1,0
+> \31 a.A::picker(select):invalid::cue , .x	-	& > \31 a.A::picker(select):invalid::cue, & .x	0,1,0
+:host-context(.é, a\:b)::details-content::scroll-marker	-	=	0,0,0
+> :scope, :target	-	& > :scope, & :target	0,1,0
+a\:b[\-|= "x"]#--b:host(.a\.b,:disabled:scroll-marker) > b , .b	-	=	0,1,0
+#a\:b	#a\:b	& #a\:b	1,0,0
+é:placeholder:-webkit-foo,._c	-	=	0,1,0
+.\- ~ :empty	.\- ~ :empty	& .\- ~ :empty	0,2,0
+*|a:first-child b:first-child	a:first-child b:first-child	& a:first-child b:first-child	0,2,2
+*.-a:empty.\-,a|b.a,|a[a^=a i] > _c.\-[a="b c"]	-	=	0,3,2
+\31 a:is(:is(x:dir(ltr) #fooBar))	\31 a:is(:is(x:dir(ltr) #fooBar))	& \31 a:is(:is(x:dir(ltr) #fooBar))	1,1,2
+> #--b > #\- ~ :nth-child(4n+0):has(~ a.fooBar), .x	-	& > #--b > #\- ~ :nth-child(4n):has(~ a.fooBar), & .x	0,1,0
+\31 a:host(:not(.--b:active .--b.\31 a)) :focus	-	=	0,0,0
+#--b > .a ~ [a\:b$=""], *|a::slotted(a)::before	#--b > .a ~ [a\:b$=""], a::slotted(a)::before	& #--b > .a ~ [a\:b$=""], & a::slotted(a)::before	1,2,0
+:disabled&&	:disabled&&	=	0,1,0
+é:disabled[\-$=""]:host(*&,:first-child) _c::details-content:foo	-	=	0,1,0
+#A._c ~ div.a\:b[a\.b~=a]:-webkit-any(.x  #a)	-	=	0,0,0
+|a.div& , [\-=a]:nth-child(-2)	|a.div&, [\-="a"]:nth-child(-2)	|a.div&, & [\-="a"]:nth-child(-2)	0,2,0
+A::cue	a::cue	& a::cue	0,0,0
+.--b::column,x:has([a\:b=a][a\:b$=""]#a\.b),:-webkit-any-link	.--b::column, x:has([a\:b="a"][a\:b$=""]#a\.b), :-webkit-any-link	& .--b::column, & x:has([a\:b="a"][a\:b$=""]#a\.b), & :-webkit-any-link	1,2,1
+|a:enabled[x~=a] ~ :foo.a.\-::selection , *|a:host(:host::foo) *#_c	-	=	0,0,0
+.fooBar > :host([\31 a=a]) > é[é$=""]	.fooBar > :host([\31 a="a"]) > é[é$=""]	& .fooBar > :host([\31 a="a"]) > é[é$=""]	0,4,1
+b:past[div^=a i] > :default :has(~ #div)	b:past[div^="a" i] > :default :has(~ #div)	& b:past[div^="a" i] > :default :has(~ #div)	1,3,1
+|a:active:first-child& a\.b#x.\31 a	|a:active:first-child& a\.b#x.\31 a	=	1,3,2
+:nth-last-child(2n+) ~ *:empty.\-:root	-	=	0,0,0
+> [b="b c"]	-	& > [b="b c"]	0,0,0
+.\31 a :where(.x:not(_c:root > :state(x),a\:b):only-of-type)	.\31 a :where(.x:not(_c:root > :state(x), a\:b):only-of-type)	& .\31 a :where(.x:not(_c:root > :state(x), a\:b):only-of-type)	0,1,0
+[a|= "x"], (&) x	-	=	0,1,0
+:target-current	:target-current	& :target-current	0,1,0
+.\- , [é^=a i]+a\.b& #a\.b	.\-, [é^="a" i] + a\.b& #a\.b	& .\-, [é^="a" i] + a\.b& #a\.b	1,1,1
+#b, a\.b	#b, a\.b	& #b, & a\.b	1,0,0
+div:hover#--b	div:hover#--b	& div:hover#--b	1,1,1
+:open,.div	:open, .div	& :open, & .div	0,1,0
+\31 a:hover::-webkit-foo:window-inactive	-	=	0,0,0
+* fooBar#é#\-.b  #x:host-context((&) x,a\:b)[--b^=a i]	-	=	0,1,0
+:horizontal , :only-of-type , a\:b > :defined[-a=a]	:horizontal, :only-of-type, a\:b > :defined[-a="a"]	& :horizontal, & :only-of-type, & a\:b > :defined[-a="a"]	0,2,1
+a\.b.b::selection	a\.b.b::selection	& a\.b.b::selection	0,0,0
+:link	:link	& :link	0,1,0
+.a\.b.fooBar:default > \-:has(+ :dir(ltr) #\31 a > [a\.b^=a i])	.a\.b.fooBar:default > \-:has(+ :dir(ltr) #\31 a > [a\.b^="a" i])	& .a\.b.fooBar:default > \-:has(+ :dir(ltr) #\31 a > [a\.b^="a" i])	1,5,1
+.A.--b:host-context(|a:where(.x)),:where(:is(a\.b ~ :foo > .x))	.A.--b:host-context(|a:where(.x)), :where(:is())	& .A.--b:host-context(|a:where(.x)), & :where(:is())	0,3,1
+& , :nth-last-child(+n):window-inactive	&, :nth-last-child(n):window-inactive	&, & :nth-last-child(n):window-inactive	0,2,0
+|a+*.b.a\.b[fooBar], \31 a	|a + .b.a\.b[foobar], \31 a	& |a + .b.a\.b[foobar], & \31 a	0,3,1
+.fooBar ~ &+\-:host-context(:enabled.div)#b	.fooBar ~ & + \-:host-context(:enabled.div)#b	=	1,4,1
+* > |a[div="b c"],\- ~ _c[é$=""]+\31 a.A,.é	* > |a[div="b c"], \- ~ _c[é$=""] + \31 a.A, .é	& * > |a[div="b c"], & \- ~ _c[é$=""] + \31 a.A, & .é	0,2,3
+-a.é	-a.é	& -a.é	0,1,1
+A[-a = b I][--b="b c"]+.-a , \31 a:scope #-a& , :last-child	a[-a="b" i][--b="b c"] + .-a, \31 a:scope #-a&, :last-child	& a[-a="b" i][--b="b c"] + .-a, \31 a:scope #-a&, & :last-child	1,1,1
+*|a#\31 a :-webkit-foo&[b = b I]	-	=	0,1,0
+a\:b.a > x#fooBar:only-of-type ~ :nth-last-of-type(n+ 2)	a\:b.a > x#fooBar:only-of-type ~ :nth-last-of-type(n+2)	& a\:b.a > x#fooBar:only-of-type ~ :nth-last-of-type(n+2)	1,3,2
+a::view-transition-group(a.b)	a::view-transition-group(a.b)	& a::view-transition-group(a.b)	0,0,0
+:not(::before,a\.b ~ -a), :focus.--b:nth-last-of-type(3)	-	=	0,3,0
+[a\:b$=""].é	[a\:b$=""].é	& [a\:b$=""].é	0,2,0
+> \31 a.div	-	& > \31 a.div	0,0,0
+:where(_c.a\.b) ~ _c:-webkit-autofill	:where(_c.a\.b) ~ _c:-webkit-autofill	& :where(_c.a\.b) ~ _c:-webkit-autofill	0,1,1
+b:link > :has(~ *.a\.b):is(*._c+\31 a._c:open):host-context(é:checked ~ #b)	-	=	0,0,0
+[-a]:host(, .a\:b),a\.b,a\.b&::after	-	=	0,1,0
+_c#--b > |a	_c#--b > |a	& _c#--b > |a	1,0,2
+#x+:only-of-type	#x + :only-of-type	& #x + :only-of-type	1,1,0
+a|b#a\.b :host-context([x=a]:not(_c&#\-::column&,*):invalid)	-	=	0,1,0
+:defined fooBar[x].-a:focus-within	:defined foobar[x].-a:focus-within	& :defined foobar[x].-a:focus-within	0,4,1
+*|a .a\.b::part(a  b),.b ._c:HOVER	a .a\.b::part(a b), .b ._c:hover	& a .a\.b::part(a b), & .b ._c:hover	0,3,0
+._c	._c	& ._c	0,1,0
+a.div[x="b c"]+.a:any-link	a.div[x="b c"] + .a:any-link	& a.div[x="b c"] + .a:any-link	0,4,1
+> #a\:b	-	& > #a\:b	0,0,0
+.--b	.--b	& .--b	0,1,0
+.a\:b,#_c > div.--b+.x	.a\:b, #_c > div.--b + .x	& .a\:b, & #_c > div.--b + .x	1,2,1
+[a\.b="b c"]._c > a\.b.\-	[a\.b="b c"]._c > a\.b.\-	& [a\.b="b c"]._c > a\.b.\-	0,3,1
+é:hover.A[a\.b|= "x"] ~ é	é:hover.A[a\.b|="x"] ~ é	& é:hover.A[a\.b|="x"] ~ é	0,3,2
+:only-of-type ~ :nth-of-type(n of [_c][-a="b c"]:is(:-webkit-any-link[--b~=a]))&.x	-	=	0,1,0
+:has(> :HOVER.-a ~ :is(_c.x:visited):empty[a\:b]+|a:invalid),	-	=	0,7,2
+#é > é._c	#é > é._c	& #é > é._c	1,1,1
+a:host+#a\:b	a:host + #a\:b	& a:host + #a\:b	1,1,1
+div ~ * #é	div ~ * #é	& div ~ * #é	1,0,1
+> div:last-child+:focus-within::part(a)::backdrop	-	& > div:last-child + :focus-within::part(a)::backdrop	0,0,0
+a\.b#div, x.-a > _c, :not(*:focus-within , &.a\:b)+&&:cue(a)	-	=	1,0,1
+.-a&	.-a&	=	0,1,0
+:first-child#a\:b:-webkit-any([a\:b$=""]+:autofill)	-	=	0,0,0
+*|a.fooBar:nth-child(+n of #é.A>&, * .fooBar#div)#a\:b	a.fooBar:nth-child(n of #é.A > &, * .fooBar#div)#a\:b	=	2,3,1
+b:checked[a\:b=a] , :has(:target:not(fooBar))&	b:checked[a\:b="a"], :has(:target:not(foobar))&	& b:checked[a\:b="a"], :has(:target:not(foobar))&	0,2,1
+*|a[\31 a^=a i] > a\:b.A	a[\31 a^="a" i] > a\:b.A	& a[\31 a^="a" i] > a\:b.A	0,2,2
+*|a:only-of-type:cue	-	=	0,0,0
+#a\.b div::search-text::foo	-	=	0,0,0
+:any-link ~ :host-context(:-webkit-foo:is(fooBar.x > a\.b).\-)	-	=	0,0,0
+A .a\.b	a .a\.b	& a .a\.b	0,1,1
+> -a:empty&[_c$=""]	-	& > -a:empty&[_c$=""]	0,1,0
+a|b,A.-a:foo ~ ._c ~ [é~=a]&,.\31 a	-	=	0,1,0
+_c&	_c&	=	0,0,1
+a|b ~ _c:host-context(:current:nth-of-type(-n+3) ~ .a):file-selector-button	-	=	0,0,0
+A+*.é > .-a	a + .é > .-a	& a + .é > .-a	0,2,1
+:-webkit-any(*[\-=a] |a#_c:first-child) A ~ *:scope:only-child	-	=	0,1,0
+.div .a+*#é::first-letter:first-child	-	=	0,0,0
+a|b:enabled+.fooBar	-	=	0,0,0
+> :autofill, .fooBar.a\.b:host(.x[\-$=""]#\-::first-line) ~ .a\:b#a\.b	-	=	0,0,0
+> .\31 a ~ \-._c	-	& > .\31 a ~ \-._c	0,0,0
+\31 a.-a#A ~ .b	\31 a.-a#A ~ .b	& \31 a.-a#A ~ .b	1,2,1
+x:only-child > \-.a\.b, \-	x:only-child > \-.a\.b, \-	& x:only-child > \-.a\.b, & \-	0,2,2
+! , [é~=a][-a*=1]	-	=	0,0,0
+:host:invalid#fooBar+é:nth-last-child(n+ 2):nth-child(3) ~ #div	:host:invalid#fooBar + é:nth-last-child(n+2):nth-child(3) ~ #div	& :host:invalid#fooBar + é:nth-last-child(n+2):nth-child(3) ~ #div	2,4,1
+é#a\:b, :link ~ [\31 a] > *|a:is(:checked > .b)	é#a\:b, :link ~ [\31 a] > a:is(:checked > .b)	& é#a\:b, & :link ~ [\31 a] > a:is(:checked > .b)	1,0,1
+a|b:nth-last-child(odd of .b:-webkit-autofill)[-a = b I] *.a\.b.a\.b	-	=	0,0,0
+b & :-webkit-any-link	b & :-webkit-any-link	=	0,1,1
+a :not(:host[a\.b$=""] , .A)+:checked	a :not(:host[a\.b$=""], .A) + :checked	& a :not(:host[a\.b$=""], .A) + :checked	0,3,1
+_c	_c	& _c	0,0,1
+:horizontal.\31 a > A	:horizontal.\31 a > a	& :horizontal.\31 a > a	0,2,1
+*|a:autofill+é:not(:hover .x  .div).a\.b&	a:autofill + é:not(:hover .x .div).a\.b&	=	0,5,2
+(&) x , div:autofill#-a , [a\.b^=a i] ~ x#-a.-a	-	=	1,2,1
+:is(:foo)	:is()	& :is()	0,0,0
+A:has(*)	a:has(*)	& a:has(*)	0,0,1
+[\-$=""].b.x::slotted(a)	[\-$=""].b.x::slotted(a)	& [\-$=""].b.x::slotted(a)	0,0,0
+[b*=1]:-webkit-autofill:host-context(div.div), :invalid:part(a  b):checked	-	=	0,0,0
+:open:link ~ :horizontal,|a:-webkit-any-link	:open:link ~ :horizontal, |a:-webkit-any-link	& :open:link ~ :horizontal, & |a:-webkit-any-link	0,3,0
+\-#--b	\-#--b	& \-#--b	1,0,1
+div[a="b c"].b#--b , :unknown(&) , a\:b::slotted(a) , *|a	-	=	1,2,1
+div.a\:b	div.a\:b	& div.a\:b	0,1,1
+:state(x) &	:state(x) &	=	0,1,0

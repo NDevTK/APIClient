@@ -1,0 +1,58 @@
+# Google Chrome for Testing 159.0.8154.112
+type=m bubbles=false cancelable=false composed=false view=null detail=0 which=1 screenX=0 screenY=0 clientX=0 clientY=0 x=0 y=0 pageX=0 pageY=0 movementX=0 movementY=0 ctrlKey=false shiftKey=false altKey=false metaKey=false button=0 buttons=0 relatedTarget=null
+type=p bubbles=false cancelable=false composed=false view=null detail=0 which=1 screenX=0 screenY=0 clientX=0 clientY=0 x=0 y=0 pageX=0 pageY=0 movementX=0 movementY=0 ctrlKey=false shiftKey=false altKey=false metaKey=false button=0 buttons=0 relatedTarget=null pointerId=0 width=1 height=1 pressure=0 tangentialPressure=0 tiltX=0 tiltY=0 twist=0 altitudeAngle=1.5707963267948966 azimuthAngle=0 pointerType= isPrimary=false persistentDeviceId=0
+type=m bubbles=true cancelable=true composed=true view=window detail=3 which=3 screenX=1 screenY=-2 clientX=3 clientY=4 x=3 y=4 pageX=3 pageY=4 movementX=1 movementY=6 ctrlKey=true shiftKey=true altKey=true metaKey=true button=2 buttons=7 relatedTarget=P
+type=p bubbles=true cancelable=true composed=true view=window detail=3 which=3 screenX=1 screenY=-2 clientX=3 clientY=4 x=3 y=4 pageX=3 pageY=4 movementX=1 movementY=6 ctrlKey=true shiftKey=true altKey=true metaKey=true button=2 buttons=7 relatedTarget=P pointerId=5 width=2.5 height=3 pressure=0.5 tangentialPressure=-0.25 tiltX=10 tiltY=20 twist=30 altitudeAngle=1.1864747974457859 azimuthAngle=1.119662363149681 pointerType=pen isPrimary=true persistentDeviceId=8
+{"tiltX":20} 20 0 1.221730476 0.000000000
+{"tiltX":20,"tiltY":30} 20 30 0.971911430 1.008312596
+{"tiltX":-20,"tiltY":30} -20 30 0.971911430 2.133280057
+{"tiltX":-20,"tiltY":-30} -20 -30 0.971911430 4.149905250
+{"tiltX":20,"tiltY":-30} 20 -30 0.971911430 5.274872711
+{"altitudeAngle":1} 33 0 1.000000000 0.000000000
+{"azimuthAngle":1} 0 0 1.570796327 1.000000000
+{"altitudeAngle":1,"azimuthAngle":2} -15 30 1.000000000 2.000000000
+{"altitudeAngle":0,"azimuthAngle":0} 90 0 0.000000000 0.000000000
+{"altitudeAngle":0.5,"azimuthAngle":4,"tiltX":1} 1 0 0.500000000 4.000000000
+{"tiltX":90,"tiltY":1} 90 1 0.000000000 0.000000000
+{"tiltX":-20,"tiltY":0} -20 0 1.221730476 3.141592654
+{"tiltX":0,"tiltY":-40} 0 -40 0.872664626 4.712388980
+{"tiltX":0,"tiltY":40} 0 40 0.872664626 1.570796327
+{"altitudeAngle":0,"azimuthAngle":3} -90 90 0.000000000 3.000000000
+{"altitudeAngle":0,"azimuthAngle":5} 90 -90 0.000000000 5.000000000
+{"altitudeAngle":1.5707963267948966,"azimuthAngle":1} 0 0 1.570796327 1.000000000
+
+Alt,AltGraph,CapsLock,Control,Fn,Meta,NumLock,ScrollLock,Shift,Symbol
+CapsLock
+one,two false false 0
+type=n bubbles=true cancelable=true composed=false view=window detail=1 which=2 screenX=2 screenY=3 clientX=4 clientY=5 x=4 y=5 pageX=4 pageY=5 movementX=0 movementY=0 ctrlKey=true shiftKey=true altKey=false metaKey=false button=1 buttons=0 relatedTarget=P
+type=o bubbles=false cancelable=false composed=false view=null detail=0 which=1 screenX=0 screenY=0 clientX=0 clientY=0 x=0 y=0 pageX=0 pageY=0 movementX=0 movementY=0 ctrlKey=false shiftKey=false altKey=false metaKey=false button=0 buttons=0 relatedTarget=null
+[object MouseEvent] true true 1 1 1 0 0
+TypeError Failed to construct 'MouseEvent': 1 argument required, but only 0 present.
+TypeError Failed to construct 'MouseEvent': The provided value is not of type 'MouseEventInit'.
+TypeError Failed to construct 'MouseEvent': Failed to read the 'view' property from 'UIEventInit': Failed to convert value to 'Window'.
+TypeError Failed to construct 'MouseEvent': Failed to read the 'relatedTarget' property from 'MouseEventInit': Failed to convert value to 'EventTarget'.
+TypeError Failed to construct 'PointerEvent': Failed to read the 'pressure' property from 'PointerEventInit': The provided float value is non-finite.
+Event Event "" false false false
+events Event "" false false false
+HTMLEvents Event "" false false false
+SVGEvents Event "" false false false
+UIEvent UIEvent "" false false false
+UIEvents UIEvent "" false false false
+MouseEvent MouseEvent "" false false false
+mouseevents MouseEvent "" false false false
+CustomEvent CustomEvent "" false false false
+MessageEvent MessageEvent "" false false false
+HashChangeEvent HashChangeEvent "" false false false
+NotSupportedError Failed to execute 'createEvent' on 'Document': The provided event type ('PointerEvent') is invalid.
+NotSupportedError Failed to execute 'createEvent' on 'Document': The provided event type ('CloseEvent') is invalid.
+NotSupportedError Failed to execute 'createEvent' on 'Document': The provided event type ('') is invalid.
+NotSupportedError Failed to execute 'createEvent' on 'Document': The provided event type ('Mouse') is invalid.
+NotSupportedError Failed to execute 'createEvent' on 'Document': The provided event type ('MutationEvent') is invalid.
+InvalidStateError Failed to execute 'dispatchEvent' on 'EventTarget': The event provided is uninitialized.
+heard false t true
+true
+heard false t false
+5 true
+1
+type=click bubbles=true cancelable=true composed=true view=window detail=0 which=1 screenX=0 screenY=0 clientX=0 clientY=0 x=0 y=0 pageX=0 pageY=0 movementX=0 movementY=0 ctrlKey=false shiftKey=false altKey=false metaKey=false button=0 buttons=0 relatedTarget=null pointerId=-1 width=1 height=1 pressure=0 tangentialPressure=0 tiltX=0 tiltY=0 twist=0 altitudeAngle=1.5707963267948966 azimuthAngle=0 pointerType= isPrimary=false persistentDeviceId=0 false PointerEvent 0
+0

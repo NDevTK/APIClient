@@ -48,6 +48,15 @@ impl ArgMask {
         }
     }
 
+    /// An argument the kernel reads as 32 bits is `value`, but for the bits of `any`.
+    pub const fn int(arg: u8, value: i32, any: i32) -> ArgMask {
+        ArgMask {
+            arg,
+            mask: !(any as u32) as u64,
+            value: value as u32 as u64,
+        }
+    }
+
     /// No bit of `bits` is set in `args[arg]`.
     pub const fn clear(arg: u8, bits: u64) -> ArgMask {
         ArgMask {

@@ -1,0 +1,434 @@
+//! What the paths of a page ask of outside, and what they get. Paths that ask the same are one request to who drives the page, and
+//! its answer is one input that each of them has at its own moment: so long after it asked as the answer took. A path goes on
+//! before an answer only where nothing that is still under way could have come first, so what a path does follows from what it
+//! was given and never from which path ran before.
+//!
+//! Residual: a request that a server leaves open holds the paths that wait for it, and their timers, until who sends it gives up:
+//! how long an answer takes is known only once it is there. The next diff has the driver say how long a request has been open, which
+//! an answer is no sooner than. It shows as a page with a long poll that rests while its timers are due.
+
+use crate::breakout::NOTHING;
+use crate::explorer::{Explorer, Here, Item, Waiting};
+use crate::trail::Trail;
+use crate::way::Way;
+use renderer_page::{Answer, Asked, Pages, Sent};
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// How the path came to be that asks. A path without either is what a visit of the page does.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct Marks {
+    /// Its texts do not give all of its answers.
+    pub forced: bool,
+    /// A source holds another text than on the visit.
+    pub pinned: bool,
+}
+
+impl Marks {
+    fn of(way: &Way) -> Marks {
+        Marks {
+            forced: way.given() > 0,
+            pinned: way.sources.iter().any(|of| of.held != of.visit),
+        }
+    }
+
+    /// Whether each of these is one of the other's: what was allowed to that path is allowed to this one.
+    fn are_of(self, other: Marks) -> bool {
+        self.forced <= other.forced && self.pinned <= other.pinned
+    }
+}
+
+/// A request for who drives the page.
+#[derive(Clone, Debug)]
+pub struct Ask {
+    pub number: u32,
+    pub marks: Marks,
+    pub sent: Rc<Sent>,
+}
+
+/// What came of one.
+#[derive(Clone, Debug)]
+pub enum Came {
+    /// Behind so many milliseconds.
+    Answer { answer: Answer, took: f64 },
+    /// It did not leave, and what the server would have said is not known: a path that waits for it does so for good.
+    ///
+    /// Residual: what the page does with an answer that nobody has is not seen. The next diff gives such a path a reply whose
+    /// parts are all unknown. It shows as a page of whose forced paths nothing behind their first request is learned.
+    Unsent,
+}
+
+struct Entry {
+    marks: Marks,
+    /// What was asked, and how many equal ones its paths had asked before.
+    sent: Rc<Sent>,
+    before: u32,
+    came: Option<Came>,
+    /// The paths that rest until it is answered, or for good where it was not sent.
+    waiting: Vec<Waiting>,
+}
+
+/// The requests that are equal, by how many equal ones their paths had asked before.
+struct Equal {
+    number: u32,
+    /// The places among `Network::entries`, more than one where a path of fewer marks asked too.
+    asked: Vec<Vec<u32>>,
+}
+
+#[derive(Default)]
+pub(crate) struct Network {
+    equal: HashMap<Rc<Sent>, Equal>,
+    entries: Vec<Entry>,
+    /// Those that who drives the page was not told of yet.
+    asks: Vec<Ask>,
+}
+
+/// A request that has no answer on its path yet.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Open {
+    /// Its number in the page.
+    id: u32,
+    /// Its place among the requests of all paths.
+    entry: u32,
+    /// When it was asked, on the path's clock.
+    at: f64,
+}
+
+/// An answer that a path was given, and when.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Given {
+    open: Open,
+    at: f64,
+}
+
+/// What a path knows of its requests.
+#[derive(Clone, Default)]
+pub(crate) struct Requests {
+    /// How many it asked of each equal one, by `Equal::number`.
+    counts: Counts,
+    open: Vec<Open>,
+    /// Those of which it knows that they did not leave.
+    unsent: Trail<Open>,
+    pub given: Trail<Given>,
+    pub count: u32,
+}
+
+/// What a path does that can do nothing before an answer comes or time passes.
+pub(crate) enum Then {
+    /// It goes on, as the page does by itself.
+    Goes,
+    /// It rests until the request at this place is answered.
+    Rests(u32),
+}
+
+impl Network {
+    /// The place of the entry for the request of a path. `asks`: one that nobody asked yet is asked.
+    fn entry(&mut self, way: &mut Way, marks: Marks, sent: Sent, asks: bool) -> Option<u32> {
+        let sent = Rc::new(sent);
+        let next = u32::try_from(self.equal.len()).expect("requests that are in memory");
+        let equal = self.equal.entry(sent.clone()).or_insert(Equal {
+            number: next,
+            asked: Vec::new(),
+        });
+        let before = way.requests.counts.get(equal.number);
+        way.requests.counts.set(equal.number, before + 1);
+        while equal.asked.len() <= before as usize {
+            equal.asked.push(Vec::new());
+        }
+        let of = &mut equal.asked[before as usize];
+        let entries = &self.entries;
+        let mine = of.iter().copied();
+        let mine = mine.filter(|at| entries[*at as usize].marks.are_of(marks));
+        let is_worse = |at: &u32| match entries[*at as usize].came {
+            Some(Came::Answer { .. }) => 0,
+            None => 1,
+            Some(Came::Unsent) => 2,
+        };
+        if let Some(found) = mine.min_by_key(is_worse) {
+            return Some(found);
+        }
+        if !asks {
+            return None;
+        }
+        let number = u32::try_from(self.entries.len()).expect("requests that are in memory");
+        of.push(number);
+        self.entries.push(Entry {
+            marks,
+            sent: sent.clone(),
+            before,
+            came: None,
+            waiting: Vec::new(),
+        });
+        self.asks.push(Ask {
+            number,
+            marks,
+            sent,
+        });
+        Some(number)
+    }
+}
+
+impl Explorer<'_> {
+    /// The requests that were made since this was asked last. Each wants [`Explorer::came`].
+    pub fn asks(&mut self) -> Vec<Ask> {
+        std::mem::take(&mut self.network.asks)
+    }
+
+    /// Says what came of a request, once of each, and lets the paths go on that wait for it.
+    pub fn came(&mut self, number: u32, came: Came) {
+        let of = &mut self.network.entries[number as usize];
+        assert!(of.came.is_none(), "request {number} was answered twice");
+        let is_answered = matches!(came, Came::Answer { .. });
+        of.came = Some(came);
+        let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
+        let waiting = std::mem::take(&mut of.waiting);
+        self.queue
+            .extend(waiting.into_iter().map(|path| Item::World(path.into())));
+        if !is_answered {
+            return;
+        }
+        // An equal one that did not leave has this answer too, on a path that has gone on to nothing behind it.
+        for other in self.network.equal[&sent].asked[before as usize].clone() {
+            let of = &mut self.network.entries[other as usize];
+            if !marks.are_of(of.marks) || !matches!(of.came, Some(Came::Unsent)) {
+                continue;
+            }
+            for mut path in std::mem::take(&mut of.waiting) {
+                path.stand.way.requests.finds(other, number);
+                self.queue.push_back(Item::World(path.into()));
+            }
+        }
+    }
+
+    /// The page asks for something. Whether the path goes on, which it does not where `asks` is off and nobody asked before.
+    pub(crate) fn asked(&mut self, here: &mut Here, asked: Asked, asks: bool) -> bool {
+        let sent = self.pages.sent(&self.world, asked);
+        if !leaves(&sent) {
+            self.pages.answer(&mut self.world, asked.id, Answer::Failed);
+            return true;
+        }
+        let marks = Marks::of(&here.way);
+        let entry = self.network.entry(&mut here.way, marks, sent, asks);
+        if let Some(entry) = entry {
+            let at = self.time();
+            here.way.requests.open.push(Open {
+                id: asked.id,
+                entry,
+                at,
+            });
+        }
+        entry.is_some()
+    }
+
+    fn time(&self) -> f64 {
+        self.world.mem.get(Pages::path(&self.world)).time
+    }
+
+    /// The page has nothing to do before so many milliseconds pass, or before an answer comes.
+    pub(crate) fn waits(&mut self, here: &mut Here, passes: Option<f64>) -> Then {
+        let now = self.time();
+        // A path that is made again gets each answer when it had it.
+        if let Some(given) = here.given_next() {
+            if passes.is_none_or(|passes| given.at <= now + passes) {
+                self.give_answer(here, given);
+            }
+            return Then::Goes;
+        }
+        if here.is_made_again() && passes.is_some() {
+            return Then::Goes;
+        }
+        let of = &mut here.way.requests;
+        let entries = &self.network.entries;
+        let mut unsent = of.unsent.clone();
+        of.open.retain(|open| {
+            let is_unsent = matches!(entries[open.entry as usize].came, Some(Came::Unsent));
+            if is_unsent {
+                unsent = unsent.with(*open);
+            }
+            !is_unsent
+        });
+        of.unsent = unsent;
+        let mut next: Option<Given> = None;
+        for open in &of.open {
+            let Some(Came::Answer { took, .. }) = &entries[open.entry as usize].came else {
+                return Then::Rests(open.entry);
+            };
+            let at = (open.at + took).max(now);
+            if next.is_none_or(|next| at < next.at) {
+                next = Some(Given { open: *open, at });
+            }
+        }
+        match (next, passes) {
+            (Some(next), passes) => {
+                if passes.is_none_or(|passes| next.at <= now + passes) {
+                    self.give_answer(here, next);
+                }
+                Then::Goes
+            }
+            (None, Some(_)) => Then::Goes,
+            (None, None) => {
+                let last = of.unsent.iter().next();
+                Then::Rests(last.expect("it waits for one of its requests").entry)
+            }
+        }
+    }
+
+    fn give_answer(&mut self, here: &mut Here, given: Given) {
+        let of = &mut here.way.requests;
+        of.open.retain(|open| open.id != given.open.id);
+        of.given = of.given.with(given);
+        of.count += 1;
+        let passes = given.at - self.time();
+        self.pages.pass(&mut self.world, passes);
+        let came = &self.network.entries[given.open.entry as usize].came;
+        let Some(Came::Answer { answer, .. }) = came else {
+            unreachable!("only an answer is given");
+        };
+        let answer = answer.clone();
+        self.pages.answer(&mut self.world, given.open.id, answer);
+    }
+
+    /// Whether the request at this place did not leave: a path that rests for it does so for good.
+    pub(crate) fn is_unsent(&self, entry: u32) -> bool {
+        matches!(
+            self.network.entries[entry as usize].came,
+            Some(Came::Unsent)
+        )
+    }
+
+    /// Lets a path rest until the request at this place is answered.
+    pub(crate) fn rest_for(&mut self, entry: u32, path: Waiting) {
+        self.network.entries[entry as usize].waiting.push(path);
+    }
+
+    /// Whether a path rests for an answer that is to come.
+    pub(crate) fn awaits(&self) -> bool {
+        let mut entries = self.network.entries.iter();
+        entries.any(|of| of.came.is_none() && !of.waiting.is_empty())
+    }
+}
+
+impl Network {
+    /// The paths that rest, those first that rest for good.
+    pub fn paths(&mut self) -> impl Iterator<Item = &mut Waiting> {
+        let (unsent, open): (Vec<_>, Vec<_>) = self
+            .entries
+            .iter_mut()
+            .partition(|of| matches!(of.came, Some(Came::Unsent)));
+        let all = unsent.into_iter().chain(open);
+        all.flat_map(|of| of.waiting.iter_mut())
+    }
+}
+
+impl Requests {
+    /// The request at the place `was` is the one at the place `is`, which was answered.
+    fn finds(&mut self, was: u32, is: u32) {
+        let (found, rest): (Vec<Open>, Vec<Open>) =
+            self.unsent.iter().partition(|open| open.entry == was);
+        let mut unsent = Trail::default();
+        for open in rest.into_iter().rev() {
+            unsent = unsent.with(open);
+        }
+        self.unsent = unsent;
+        let found = found.into_iter().map(|open| Open { entry: is, ..open });
+        self.open.extend(found);
+    }
+}
+
+/// Whether a request is one that a server answers. Fetch §4.3 "scheme fetch" gives every other scheme but a few a network error, and
+/// an address that is none has one too.
+///
+/// Residual: `data:` and `blob:` addresses, which the browser answers itself, fail with the others. The next diff has Fetch §6
+/// "data: URLs" processor. It shows as a page whose `data:` image fires `error`.
+fn leaves(sent: &Sent) -> bool {
+    debug_assert!(!NOTHING.starts_with("http"), "an attack's image fails");
+    sent.address.starts_with("http:") || sent.address.starts_with("https:")
+}
+
+/// How often each number was counted. Two paths share what they have in common, and what one counts copies as many levels as
+/// there are.
+#[derive(Clone, Default)]
+struct Counts(Option<Rc<All>>);
+
+type All = Level<Level<Level<Level<Counted>>>>;
+
+/// So many numbers, by the last of their digits.
+const WIDE: u32 = 32;
+
+#[derive(Clone, Default)]
+struct Counted([u32; WIDE as usize]);
+
+#[derive(Clone)]
+struct Level<T>([Option<Rc<T>>; WIDE as usize]);
+
+impl<T> Default for Level<T> {
+    fn default() -> Level<T> {
+        Level([const { None }; WIDE as usize])
+    }
+}
+
+/// A part of the counts, for the numbers below `MOST`.
+trait Digits: Clone + Default {
+    const MOST: u32;
+    fn get(&self, number: u32) -> u32;
+    fn set(&mut self, number: u32, is: u32);
+}
+
+impl Digits for Counted {
+    const MOST: u32 = WIDE;
+
+    fn get(&self, number: u32) -> u32 {
+        self.0[number as usize]
+    }
+
+    fn set(&mut self, number: u32, is: u32) {
+        self.0[number as usize] = is;
+    }
+}
+
+impl<T: Digits> Digits for Level<T> {
+    const MOST: u32 = WIDE * T::MOST;
+
+    fn get(&self, number: u32) -> u32 {
+        let below = self.0[(number % WIDE) as usize].as_ref();
+        below.map_or(0, |below| below.get(number / WIDE))
+    }
+
+    fn set(&mut self, number: u32, is: u32) {
+        let below = &mut self.0[(number % WIDE) as usize];
+        Rc::make_mut(below.get_or_insert_default()).set(number / WIDE, is);
+    }
+}
+
+impl Counts {
+    fn get(&self, number: u32) -> u32 {
+        self.0.as_ref().map_or(0, |all| all.get(number))
+    }
+
+    fn set(&mut self, number: u32, is: u32) {
+        assert!(number < All::MOST, "more requests than memory holds");
+        Rc::make_mut(self.0.get_or_insert_default()).set(number, is);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Counts;
+
+    #[test]
+    fn counts_are_kept_apart() {
+        let numbers = || (0..100).map(|i| i * 331);
+        let mut all = vec![Counts::default()];
+        for number in numbers() {
+            let mut next = all.last().unwrap().clone();
+            next.set(number, number + 1);
+            all.push(next);
+        }
+        for (count, counts) in all.iter().enumerate() {
+            for (i, number) in numbers().enumerate() {
+                let is = if i < count { number + 1 } else { 0 };
+                assert_eq!(counts.get(number), is);
+            }
+        }
+    }
+}

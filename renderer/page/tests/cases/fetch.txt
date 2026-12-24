@@ -1,0 +1,62 @@
+# Google Chrome for Testing 159.0.8154.112
+function 1 fetch 1 0 0 [object Headers] [object Response]
+1, again null true [["accept","text/plain"],["set-cookie","a=1"],["set-cookie","b=2"],["x-a","1, again"],["x-b","2"]] ["accept","set-cookie","set-cookie","x-a","x-b"] ["text/plain","a=1","b=2","1, again","2"] ["a=1","b=2"] a=1, b=2
+each set-cookie a=1 true true
+each set-cookie b=2 true true
+each x-a one true true
+each x-b 2 true true
+true [["a","b, c"]] [["set-cookie","a=1"],["set-cookie","b=2"],["x-a","one"],["x-b","2"]]
+a bad name throws TypeError Failed to construct 'Headers': Invalid name
+a bad value throws TypeError Failed to execute 'append' on 'Headers': Invalid value
+a value beyond bytes throws TypeError Failed to execute 'append' on 'Headers': String contains non ISO-8859-1 code point.
+a pair of three throws TypeError Failed to construct 'Headers': Invalid value
+no name throws TypeError Failed to execute 'get' on 'Headers': Invalid name
+201 true Made default "" false false [["content-type","text/plain;charset=UTF-8"],["x-y","z"]] true
+[] text/plain;charset=UTF-8 error 0 /x 302
+a low status throws RangeError Failed to construct 'Response': The status provided (100) is outside the range [200, 599].
+a body with none throws TypeError Failed to construct 'Response': Response with null body status cannot have body
+a bad reason throws TypeError Failed to construct 'Response': Invalid statusText
+a bad redirect throws RangeError Failed to execute 'redirect' on 'Response': Invalid status code
+an address that is none throws TypeError Failed to execute 'redirect' on 'Response': Failed to parse URL from http://[
+a header of an error throws TypeError Failed to execute 'append' on 'Headers': Headers are immutable
+POST /echo?0&a=%E2%82%AC#part same-origin include no-store error "" "" false [["content-type","text/plain;charset=UTF-8"],["x-one","1"]]
+GET cors same-origin default follow []
+true false POST include [["content-type","text/plain;charset=UTF-8"],["x-one","1"]]
+a used one throws TypeError Failed to construct 'Request': Cannot construct a Request with a Request object that has already been used.
+a body by GET throws TypeError Failed to construct 'Request': Request with GET/HEAD method cannot have body.
+no address throws TypeError Failed to construct 'Request': Failed to parse URL from http://[
+with a name throws TypeError Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: http://a:b@c/
+a bad method throws TypeError Failed to construct 'Request': 'a b' is not a valid HTTP method.
+TRACE throws TypeError Failed to construct 'Request': 'trace' HTTP method is unsupported.
+navigate throws TypeError Failed to construct 'Request': Cannot construct a Request with a RequestInit whose mode member is set as 'navigate'.
+a word that is none throws TypeError Failed to construct 'Request': Failed to read the 'mode' property from 'RequestInit': The provided value 'other' is not a valid enum value of type RequestMode.
+no argument throws TypeError Failed to construct 'Request': 1 argument required, but only 0 present.
+PUT without CORS throws TypeError Failed to construct 'Request': 'PUT' is unsupported in no-cors mode.
+cache alone throws TypeError Failed to construct 'Request': 'only-if-cached' can be set only with 'same-origin' mode
+patch PUT [["accept","c"]]
+no address rejects TypeError Failed to execute 'fetch' on 'Window': Failed to parse URL from http://[
+no argument rejects TypeError Failed to execute 'fetch' on 'Window': 1 argument required, but only 0 present.
+a body by GET rejects TypeError Failed to execute 'fetch' on 'Window': Request with GET/HEAD method cannot have body.
+a file that is not there gives string 404,false,basic,Not Found
+another this rejects TypeError Failed to execute 'text' on 'Response': Illegal invocation
+order a job,a timer
+GET 200 true basic /echo?5&x=1 {"method":"GET","url":"/echo?5&x=1","headers":{},"body":""}
+true application/json null false
+read again rejects TypeError Failed to execute 'text' on 'Response': body stream already read
+a copy throws TypeError Failed to execute 'clone' on 'Response': Response body is already used
+a change throws TypeError Failed to execute 'set' on 'Headers': Headers are immutable
+POST 200 true basic /echo {"method":"POST","url":"/echo","headers":{"content-type":"text/plain;charset=UTF-8","x-key":"k"},"body":"a€"}
+JSON 200 true basic /echo {"method":"PUT","url":"/echo","headers":{"content-type":"application/json"},"body":"{\"a\":[1,null]}"}
+a Request 200 true basic /echo?a {"method":"DELETE","url":"/echo?a","headers":{},"body":""}
+one with more 200 true basic /echo {"method":"POST","url":"/echo","headers":{"x-b":"2"},"body":"first"}
+an address object 200 true basic /echo?object {"method":"GET","url":"/echo?object","headers":{},"body":""}
+{"name":"aé","list":[1,2.5,"x",{"y":true}],"none":null} 4
+not JSON rejects SyntaxError Unexpected token 'p', "print("ord"... is not valid JSON
+nothing as JSON rejects SyntaxError Unexpected end of input
+a BOM gives number 1
+twice true false twice
+202 application/json {"a":1}
+what is no JSON throws TypeError Failed to execute 'json' on 'Response': The data is not JSON serializable
+aborted before rejects AbortError signal is aborted without reason
+for mine
+fast,between,slow

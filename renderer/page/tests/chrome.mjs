@@ -1,0 +1,71 @@
+// Loads each page of cases/ in real Chrome and writes what its scripts print until a while after the load event: what
+// `cargo test -p renderer-page` then expects of this crate. A page's scripts print by the line that stands for /*print*/, and a
+// request answers with the file of its name after as many milliseconds as its query says, and one for `echo` with what it was asked.
+//
+//   node renderer/page/tests/chrome.mjs <chrome> [<name>...]
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const [chrome, ...names] = process.argv.slice(2);
+const cases = fileURLToPath(new URL("cases/", import.meta.url));
+const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
+// What a document printed goes to the one that takes its place, which has the script print.js for it.
+const PRINT = `const kept = sessionStorage.getItem("printed"), lines = JSON.parse(kept || "[]"); sessionStorage.removeItem("printed");
+  let leaves = false; const keep = () => { if (leaves) { sessionStorage.setItem("printed", JSON.stringify(lines)); } };
+  window.addEventListener("pagehide", () => { leaves = true; keep(); });
+  window.print = (...values) => { lines.push(values.map(String).join(" ")); keep(); };
+  window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 1500));`;
+const TYPES = { json: "application/json", html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
+
+async function load(name) {
+  let answered;
+  const answer = new Promise(resolve => { answered = resolve; });
+  const server = createServer((request, response) => {
+    if (request.method === "POST" && request.url === "/answer") {
+      const parts = [];
+      request.on("data", part => parts.push(part)).on("end", () => { response.end(); answered(JSON.parse(Buffer.concat(parts))); });
+      return;
+    }
+    const { pathname, search } = new URL(request.url, "http://localhost");
+    if (pathname === "/echo") {
+      const parts = [];
+      return request.on("data", part => parts.push(part)).on("end", () => setTimeout(() => {
+        const headers = Object.fromEntries(Object.entries(request.headers).filter(([name]) => name.startsWith("x-") || name === "content-type").sort());
+        response.setHeader("content-type", "application/json");
+        response.end(JSON.stringify({ method: request.method, url: request.url, headers, body: Buffer.concat(parts).toString() }));
+      }, parseInt(search.slice(1)) || 0));
+    }
+    if (pathname === "/print.js") { response.setHeader("content-type", TYPES.js); return response.end(`{${PRINT}}`); }
+    const file = join(cases, pathname.slice(1));
+    setTimeout(() => {
+      if (pathname === "/favicon.ico" || !existsSync(file)) { response.statusCode = 404; return response.end(); }
+      response.setHeader("content-type", TYPES[file.split(".").pop()]);
+      response.end(readFileSync(file, "utf8").replace("/*print*/", () => `{${PRINT}}`));
+    }, Number(search.slice(1)));
+  });
+  await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const profile = mkdtempSync(join(tmpdir(), "renderer-page-"));
+  const browser = spawn(chrome, ["--headless=new", "--no-sandbox", "--no-proxy-server", "--host-resolver-rules=MAP * 127.0.0.1",
+    `--user-data-dir=${profile}`, `http://127.0.0.1:${server.address().port}/${name}.html`], { stdio: "ignore" });
+  const ended = new Promise((_, reject) => browser.on("exit", () => reject(new Error("Chrome ended without an answer"))));
+  const lines = await Promise.race([answer, ended]);
+  const exit = ended.catch(() => {});
+  browser.kill();
+  await exit;
+  server.closeAllConnections();
+  server.close();
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* Chrome still writes there. */ }
+  return lines;
+}
+
+for (const file of readdirSync(cases).filter(file => file.endsWith(".html"))) {
+  const name = file.slice(0, -5);
+  if (names.length && !names.includes(name)) continue;
+  const lines = await load(name);
+  writeFileSync(`${cases}${name}.txt`, `${[`# ${version}`, ...lines].join("\n")}\n`);
+  console.log(`${file}: ${lines.length} lines`);
+}

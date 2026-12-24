@@ -1,7 +1,6 @@
-# test262 at the commit the submodule pins: the whole corpus on the JavaScript engine under forced time travel
-# (engine/test262.mjs), in SHARDS parts, and intl402 in a document's realm (engine/test262_browser.mjs), whose Intl the browser half
-# installs. The tables are ci/<sha>/test262.md and test262-intl.md on the ci-results branch. The daily run ends at once where
-# a tested revision has the JavaScript engine main has.
+# test262, the JavaScript standard's own tests, at the commit the submodule pins, on the renderer's JavaScript engine
+# (renderer/js/examples/test262.rs). The table is ci/<sha>/test262-renderer.md on the ci-results branch, and the line of
+# each run is in the artifact. The daily run ends at once where a tested revision has the engine main has.
 name: test262
 
 on:
@@ -14,146 +13,71 @@ on:
         default: main
 
 concurrency:
-  group: test262-${{ inputs.ref || github.ref }}
+  group: test262
   cancel-in-progress: false
 
 permissions:
   contents: write   # publish_results.sh commits the table
 
-env:
-  SHARDS: 9
-
 jobs:
-  new:
+  test262:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      run: ${{ steps.ask.outputs.run }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - id: ask
+      - name: New since the last table
+        id: ask
         shell: bash
         run: |
-          bash testing/ci/once_a_day.sh test262.md engine/qjs engine/test262.mjs "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
-
-  corpus:
-    needs: new
-    if: needs.new.outputs.run == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - &revision
-        name: Revision
-        shell: bash
-        env:
-          REF: ${{ inputs.ref || github.sha }}
-        run: |
-          git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
-          git -c submodule."engine/qjs/test262".update=checkout submodule update -q --init --depth 1 engine/qjs/test262
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      # A part with errors ends red in the table job, which reads its summary; one without a summary is named there.
-      - name: Run
-        shell: bash
-        run: |
-          [ "$SHARDS" = ${{ strategy.job-total }} ]
-          . testing/ci/memory_cgroup.sh
-          mkdir -p "$RUNNER_TEMP/logs"; log="$RUNNER_TEMP/logs/${{ matrix.shard }}.log"
-          prlimit --core=1:1 node engine/test262.mjs --shard ${{ matrix.shard }}/$SHARDS > "$log" 2>&1 || true
-          tail -n 60 "$log"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: test262-${{ matrix.shard }}
-          path: ${{ runner.temp }}/logs
-          retention-days: 7
-
-  table:
-    needs: [new, corpus]
-    if: always() && needs.new.outputs.run == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - *revision
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: test262-*
-          path: ${{ runner.temp }}/logs
-          merge-multiple: true
-      - name: Table
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/result"; rc=0
-          bash testing/ci/test262_table.sh "$RUNNER_TEMP/result/test262.md" "$SHARDS" "$RUNNER_TEMP/logs" || rc=$?
-          head -c 3000 "$RUNNER_TEMP/result/test262.md"
-          bash testing/ci/publish_results.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/result"
-          exit $rc
-
-  intl:
-    needs: new
-    if: needs.new.outputs.run == 'true'
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - name: test262-intl
-            run: node engine/test262_browser.mjs engine/host/out/qjs-native-none intl402 --jobs 4
-    runs-on: ubuntu-24.04
-    timeout-minutes: 300
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+          bash testing/ci/once_a_day.sh test262-renderer.md renderer/base renderer/compile renderer/content renderer/heap \
+            renderer/js renderer/regexp unicode "$GITHUB_SHA" | tee -a "$GITHUB_OUTPUT"
       - name: Revision
+        if: steps.ask.outputs.run == 'true'
         shell: bash
         env:
           REF: ${{ inputs.ref || github.sha }}
         run: |
           git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
           git -c submodule."engine/qjs/test262".update=checkout submodule update -q --init --depth 1 engine/qjs/test262
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: actions/cache@v4
-        with:
-          path: engine/.work/obj
-          key: obj-native-262-${{ github.run_id }}
-          restore-keys: obj-native-
       - name: Build
+        if: steps.ask.outputs.run == 'true'
+        shell: bash
+        working-directory: renderer
+        run: |
+          rustup toolchain install
+          cargo build --locked --profile corpus -p renderer-js --example test262
+      # Red where a run panicked, since a page could end its renderer the same way, or where resting changed one; a failing test
+      # is a count.
+      - name: Run
+        id: corpus
+        if: steps.ask.outputs.run == 'true'
         shell: bash
         run: |
-          sudo apt-get update -qq && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq llvm lld
-          node engine/build.mjs native
-      - name: Run
+          mkdir -p "$RUNNER_TEMP/runs"; rc=0
+          renderer/target/corpus/examples/test262 engine/qjs/test262 "$RUNNER_TEMP/runs/runs.txt" -j4 \
+            > "$RUNNER_TEMP/runs/summary.txt" 2>&1 || rc=$?
+          # An eighth of it once more, another one each day, resting and forking at every step of the engine: what a run does may
+          # not depend on that.
+          renderer/target/corpus/examples/test262 engine/qjs/test262 "$RUNNER_TEMP/runs/rests.txt" -j4 --rests \
+            "$(($(date +%s) / 86400 % 8 + 1))/8" > "$RUNNER_TEMP/runs/rests-summary.txt" 2>&1 || rc=$?
+          { echo; echo "With a rest and a fork at every step:"; cat "$RUNNER_TEMP/runs/rests-summary.txt"; } >> "$RUNNER_TEMP/runs/summary.txt"
+          cat "$RUNNER_TEMP/runs/summary.txt"; echo "rc=$rc" >> "$GITHUB_OUTPUT"
+      - name: Table
+        if: steps.ask.outputs.run == 'true'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          . testing/ci/memory_cgroup.sh
-          log="$RUNNER_TEMP/log" out="$RUNNER_TEMP/result/${{ matrix.name }}.md"; mkdir -p "$RUNNER_TEMP/result"
-          t0=$(date +%s); rc=0; prlimit --core=1:1 ${{ matrix.run }} > "$log" 2>&1 || rc=$?
-          {
-            echo "# ${{ matrix.name }}"
-            echo "revision: $(git rev-parse HEAD)"
-            echo "corpus: $(git -C engine/qjs/test262 rev-parse HEAD)"
-            echo "run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
-            echo "exit: $rc"; echo "seconds: $(($(date +%s) - t0))"; echo; echo '```'
-            sed -n '/^\[test262-browser\]/,$p' "$log" | head -n 600 | cut -c1-400; echo '```'
-          } > "$out"
-          tail -n 60 "$log"
+          mkdir -p "$RUNNER_TEMP/result"
+          bash testing/ci/test262_renderer_table.sh "$RUNNER_TEMP/runs" > "$RUNNER_TEMP/result/test262-renderer.md"
+          head -c 4000 "$RUNNER_TEMP/result/test262-renderer.md"
           bash testing/ci/publish_results.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/result"
-          exit $rc
+          exit ${{ steps.corpus.outputs.rc }}
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.ask.outputs.run == 'true'
+        with:
+          name: test262-runs
+          path: ${{ runner.temp }}/runs
+          retention-days: 14

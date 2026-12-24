@@ -1,0 +1,409 @@
+//! css-style-attr-1 and cssom-1 §6.6 CSS Declaration Blocks: `style` of an element, whose declarations are the attribute's text.
+//! They are read from it again at each use, and each change writes it, so a path has no other state of them. Their order is
+//! that of the text: where Chrome 159 puts a longhand of a shorthand, or one made important, in the place of another one's, an
+//! index finds it where the text has it.
+//!
+//! Residual. Not covered: a rest within one attribute's text; and what an unknown gave of a value, which is known text once the block
+//! is written. The next diffs build: the block's reader as a record of the path, which it is made for already; and the text of a
+//! block as a join of the values' own cuts. Absence shows as: a step far longer than its work where a page sets a style of a million
+//! units; and a source that goes unnamed where a page reads its `style` attribute back.
+
+use crate::element;
+use crate::given::{Given, GivenText};
+use crate::member::{Built, attribute, does, thread, web};
+use crate::{named, platform};
+use renderer_base::hash::Seeded;
+use renderer_base::{Text, Work};
+use renderer_css::block::{Block, BlockReader, Of, ValueReader};
+use renderer_css::parser;
+use renderer_css::properties::{Property, attribute_names, is_descriptor};
+use renderer_css::token::Source;
+use renderer_css::tokenizer::Tokens;
+use renderer_css::unit::Unit;
+use renderer_dom::node::Node;
+use renderer_dom::{QName, Tree, attributes, flag};
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Names, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, C, Next, Step};
+use renderer_js::map::Map;
+use renderer_js::object::{Object, ObjectValue, Row};
+use renderer_js::property::{self, Key, Place};
+use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Name, PLAIN, Store};
+use renderer_js::text;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::task::Poll;
+
+/// The members of ElementCSSInlineStyle.
+pub const INLINE: &[Built] = &[does("style", |call| {
+    let element = call.this_node();
+    let key = platform::own_name(call.store(), "style");
+    if let Some(kept) = call.interpreter.own_name(call.mem, element, key) {
+        return Ok(kept.value);
+    }
+    let names = names_of_realm(call);
+    let state = List::default().extend(call.mem, [Value::object(element), names]);
+    let state = Row::value(Row::of(call.mem, state));
+    let r = platform::make(call.interpreter, call.mem, Home::CSSStyleDeclaration, state);
+    let r = Value::object(r);
+    platform::keep(call.interpreter, call.mem, element, key, r);
+    Ok(r)
+})];
+
+pub const MEMBERS: &[Built] = &[
+    attribute(
+        "cssText",
+        |call| {
+            let (block, store) = (this_block(call), call.interpreter.store);
+            Ok(text::of_units(call.mem, &block.css_text(store)))
+        },
+        |call| {
+            let text = text::whole(call.store(), call.mem, call.text_or_empty(0));
+            let element = element(call.mem, call.this_node());
+            let block = read(call.interpreter.store, &text, is_quirks(call.mem, element));
+            write(call.interpreter, call.mem, element, &block);
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    does("length", |call| {
+        Ok(Value::int(this_block(call).declarations.len() as i32))
+    }),
+    does("parentRule", |_| Ok(Value::NULL)),
+    attribute(
+        "cssFloat",
+        |call| {
+            let float = Property::of("float").expect("it is in the table");
+            Ok(value(call, Of::Property(float)))
+        },
+        |call| {
+            let float = Property::of("float").expect("it is in the table");
+            let (this, value) = (call.this_node(), call.text_or_empty(0));
+            set(
+                call.interpreter,
+                call.mem,
+                this,
+                Of::Property(float),
+                value,
+                false,
+            )?;
+            Ok(Value::UNDEFINED)
+        },
+    ),
+    does("item", |call| {
+        let (this, index) = (call.this_node(), call.number(0) as u32);
+        let name = item(call.interpreter, call.mem, this, index);
+        Ok(name.unwrap_or(Value::name(Name::EMPTY.0)))
+    }),
+    does("getPropertyValue", |call| {
+        Ok(match given(call) {
+            Some(of) => value(call, of),
+            None => Value::name(Name::EMPTY.0),
+        })
+    }),
+    does("getPropertyPriority", |call| {
+        let is = given(call).is_some_and(|of| this_block(call).is_important(of));
+        let text = if is { "important" } else { "" };
+        Ok(Value::name(call.store().name(text).0))
+    }),
+    does("setProperty", |call| {
+        let priority = call.text_of(2).unwrap_or(Text::from("")).to_string();
+        let important = priority.eq_ignore_ascii_case("important");
+        if let Some(of) = given(call)
+            && (important || priority.is_empty())
+        {
+            let (this, value) = (call.this_node(), call.text_or_empty(1));
+            set(call.interpreter, call.mem, this, of, value, important)?;
+        }
+        Ok(Value::UNDEFINED)
+    }),
+    does("removeProperty", |call| {
+        let Some(of) = given(call) else {
+            return Ok(Value::name(Name::EMPTY.0));
+        };
+        let old = value(call, of);
+        let this = call.this_node();
+        remove(call.interpreter, call.mem, element(call.mem, this), of);
+        Ok(old)
+    }),
+];
+
+/// The texts of style attributes that a thread read, by what they say and whether their document is in quirks mode.
+pub type Blocks = HashMap<(Text, bool), Arc<Block>, Seeded>;
+
+/// Texts kept. A page that makes more has them read again.
+const KEPT: usize = 1 << 12;
+
+/// The property that the first argument names.
+fn given(call: &Call<'_, '_>) -> Option<Of> {
+    Of::named(
+        call.store(),
+        &text::units(call.store(), call.mem, call.given(0)),
+    )
+}
+
+/// The element whose style the object is.
+fn element(mem: &Mem, r: Ref<Object>) -> Ref<Node> {
+    let state = mem.get(Row::at(platform::state(mem, r))).cells;
+    let element = state.get(mem, 0).and_then(|v| v.as_object());
+    element.expect("a style is an element's")
+}
+
+fn is_quirks(mem: &Mem, element: Ref<Node>) -> bool {
+    mem.get(mem.get(element).owner()).has(flag::QUIRKS)
+}
+
+fn name(store: &Store) -> QName {
+    QName::plain(store.name("style"))
+}
+
+fn read(store: &Store, text: &Text, quirks: bool) -> Block {
+    fn whole<U: Unit>(store: &Store, units: &[U], quirks: bool) -> Block {
+        let mut reader = BlockReader::new(quirks);
+        match reader.step(units, store, &mut Work::new(u32::MAX)) {
+            Poll::Ready(block) => block,
+            Poll::Pending => panic!("a text of 2^32 units"),
+        }
+    }
+    match text {
+        Text::Latin1(units) => whole(store, units, quirks),
+        Text::Units(units) => whole(store, units, quirks),
+    }
+}
+
+/// The declarations of the object's element.
+fn block(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Arc<Block> {
+    let (store, element) = (interpreter.store, element(mem, r));
+    let Some(value) = attributes::get(mem, element, name(store)) else {
+        return Arc::default();
+    };
+    let key = (text::whole(store, mem, value), is_quirks(mem, element));
+    let blocks = &mut thread(interpreter).styles;
+    if blocks.len() >= KEPT {
+        blocks.clear();
+    }
+    let block = blocks.entry(key);
+    block
+        .or_insert_with_key(|(text, quirks)| Arc::new(read(store, text, *quirks)))
+        .clone()
+}
+
+fn this_block(call: &mut Call<'_, '_>) -> Arc<Block> {
+    let this = call.this_node();
+    block(call.interpreter, call.mem, this)
+}
+
+fn value(call: &mut Call<'_, '_>, of: Of) -> Value {
+    let (block, store) = (this_block(call), call.interpreter.store);
+    text::of_units(call.mem, &block.text(store, of))
+}
+
+/// The name of the declaration at `index`.
+fn item(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    index: u32,
+) -> Option<Value> {
+    let block = block(interpreter, mem, r);
+    let name = match block.declarations.get(index as usize)?.of {
+        Of::Property(property) => interpreter.store.name(property.name()),
+        Of::Custom(name) => name,
+    };
+    Some(Value::name(name.0))
+}
+
+/// §6.6 "update style attribute for".
+fn write(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Node>, block: &Block) {
+    let store = interpreter.store;
+    let text = text::of_units(mem, &block.css_text(store));
+    element::change_of(interpreter, mem, element, name(store), Some(text));
+}
+
+fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, element: Ref<Node>, of: Of) {
+    let store = interpreter.store;
+    let Some(old) = attributes::get(mem, element, name(store)) else {
+        return;
+    };
+    let mut block = read(
+        store,
+        &text::whole(store, mem, old),
+        is_quirks(mem, element),
+    );
+    if block.remove(of) {
+        write(interpreter, mem, element, &block);
+    }
+}
+
+/// §6.6.1 setProperty(), behind the checks of its name and its priority: a value that is none of the property's changes nothing.
+fn set(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    of: Of,
+    value: Value,
+    important: bool,
+) -> Result<(), Stop> {
+    let (store, element) = (interpreter.store, element(mem, r));
+    let text = text::whole(store, mem, value);
+    if text.is_empty() {
+        remove(interpreter, mem, element, of);
+        return Ok(());
+    }
+    let quirks = is_quirks(mem, element);
+    let mut block = Block::clone(&block(interpreter, mem, r));
+    let sets = tokenized(&text, |text| {
+        let mut reader = ValueReader::new(of, text.trimmed(0..text.end()));
+        let mut work = Work::new(u32::MAX);
+        match reader.step(text, store, quirks, &mut block.values, &mut work) {
+            Poll::Ready(sets) => sets,
+            Poll::Pending => panic!("a text of 2^32 units"),
+        }
+    });
+    match sets {
+        Some(sets) => {
+            block.set(of, &sets, important);
+            write(interpreter, mem, element, &block);
+        }
+        None => {
+            if let Some(gap) = renderer_css::declaration::unbuilt(of, &text) {
+                return Err(Stop::Gap(gap));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Reads a text by its tokens, in one piece.
+pub fn tokenized<R>(text: &Text, read: impl FnOnce(parser::Text<'_, u16>) -> R) -> R {
+    let units: Vec<u16> = text.units().collect();
+    let mut tokens = Tokens::default();
+    let done = tokens.step(&units[..], &mut Work::new(u32::MAX));
+    assert!(done, "a text of 2^32 units");
+    read(parser::Text {
+        source: Source { units: &units[..] },
+        tokens: &tokens.list,
+    })
+}
+
+/// What a property of the object is by its name: §6.6.1's camel-cased, webkit-cased and dashed attributes. A descriptor's is there
+/// and never has a value.
+enum Named {
+    Property(Of),
+    Descriptor,
+}
+
+fn known(store: &Store, key: Key) -> Option<Named> {
+    let Key::Name(name) = key else { return None };
+    if name.is_symbol() {
+        return None;
+    }
+    let name = store.text(name).to_string();
+    if is_descriptor(&name) {
+        return Some(Named::Descriptor);
+    }
+    Property::of_attribute(&name).map(|property| Named::Property(Of::Property(property)))
+}
+
+/// [[GetOwnProperty]] of a style.
+pub fn own(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<property::Property> {
+    if let Key::Index(index) = key {
+        return item(interpreter, mem, r, index).map(|value| property::Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
+    let value = match known(interpreter.store, key)? {
+        Named::Descriptor => Value::name(Name::EMPTY.0),
+        Named::Property(of) => {
+            let block = block(interpreter, mem, r);
+            text::of_units(mem, &block.text(interpreter.store, of))
+        }
+    };
+    Some(property::Property {
+        value,
+        attributes: PLAIN,
+        place: Place::Computed,
+    })
+}
+
+pub fn count(interpreter: &mut Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> u32 {
+    block(interpreter, mem, r).declarations.len() as u32
+}
+
+/// The names of the attributes, which each style of a realm has: the map stands with the prototype.
+fn names_of_realm(call: &mut Call<'_, '_>) -> Value {
+    let above = renderer_dom::node::prototype_home(Home::CSSStyleDeclaration);
+    let above = renderer_js::realm::Realm::home(call.mem, call.interpreter.realm, above);
+    let key = platform::own_name(call.store(), "attributes");
+    if let Some(kept) = call.interpreter.own_name(call.mem, above, key) {
+        return kept.value;
+    }
+    let (store, map) = (call.interpreter.store, Map::new(call.mem));
+    for name in attribute_names() {
+        let name = Value::name(store.name(&name).0);
+        Map::add(store, call.mem, map, name, Value::HOLE, Value::HOLE);
+    }
+    let map = Value::handle::<{ renderer_js::object::tag::STATE }, _>(map);
+    platform::keep(call.interpreter, call.mem, above, key, map);
+    map
+}
+
+pub fn names(mem: &Mem, r: Ref<Object>) -> Names {
+    let state = mem.get(Row::at(platform::state(mem, r))).cells;
+    let names = state.get(mem, 1).expect("a style has its names");
+    let names = names.as_handle::<{ renderer_js::object::tag::STATE }, _>();
+    Names::Of(names.expect("a map of them"))
+}
+
+/// Web IDL §3.9.7: a script takes none of them away.
+pub fn deletes(store: &Store, key: Key) -> bool {
+    known(store, key).is_some()
+}
+
+pub fn writes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Value> {
+    known(interpreter.store, key)?;
+    let Key::Name(name) = key else { return None };
+    let number = web(interpreter.store).writes_named;
+    Some(named::function(interpreter, mem, r, name, number))
+}
+
+/// The machine of `write_named` for a style: its object, the attribute's name and the value given.
+pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
+    let name = Name(s.at(B).as_name().expect("a name"));
+    let store = s.interpreter.store;
+    if s.at(C) == Value::NULL {
+        s.set(C, Value::name(Name::EMPTY.0));
+    }
+    if s.stage() == 0 {
+        if s.at(C).as_symbol().is_some() {
+            let name = store.text(name);
+            let why = "Cannot convert a Symbol value to a string";
+            return s.type_error(&format!(
+                "Failed to set a named property '{name}' on 'CSSStyleDeclaration': {why}"
+            ));
+        }
+        return s.text_of(C, 1);
+    }
+    let (r, value) = (s.object(A), s.at(C));
+    let of = match known(store, Key::Name(name)) {
+        Some(Named::Property(of)) => of,
+        _ => return Next::Return(Value::UNDEFINED),
+    };
+    match set(s.interpreter, s.mem, r, of, value, false) {
+        Ok(()) => Next::Return(Value::UNDEFINED),
+        Err(stop) => crate::member::next(stop),
+    }
+}

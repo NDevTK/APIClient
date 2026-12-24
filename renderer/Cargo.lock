@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "cookies"
+version = "0.0.0"
+
+[[package]]
 name = "renderer-base"
 version = "0.0.0"
 
@@ -14,7 +18,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -27,11 +31,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-css"
+version = "0.0.0"
+dependencies = [
+ "renderer-base",
+ "renderer-content",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+]
+
+[[package]]
 name = "renderer-dom"
 version = "0.0.0"
 dependencies = [
+ "renderer-base",
  "renderer-content",
  "renderer-heap",
+ "renderer-idl",
  "renderer-js",
 ]
 
@@ -52,6 +70,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "renderer-idl"
+version = "0.0.0"
+
+[[package]]
 name = "renderer-js"
 version = "0.0.0"
 dependencies = [
@@ -60,6 +82,7 @@ dependencies = [
  "renderer-content",
  "renderer-heap",
  "renderer-regexp",
+ "unicode",
 ]
 
 [[package]]
@@ -72,6 +95,7 @@ dependencies = [
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+ "renderer-web",
 ]
 
 [[package]]
@@ -79,7 +103,7 @@ name = "renderer-regexp"
 version = "0.0.0"
 dependencies = [
  "renderer-base",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]
@@ -107,5 +131,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "renderer-unicode"
+name = "renderer-web"
 version = "0.0.0"
+dependencies = [
+ "cookies",
+ "renderer-base",
+ "renderer-compile",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-idl",
+ "renderer-js",
+ "url",
+]
+
+[[package]]
+name = "unicode"
+version = "0.0.0"
+
+[[package]]
+name = "url"
+version = "0.0.0"
+dependencies = [
+ "unicode",
+]

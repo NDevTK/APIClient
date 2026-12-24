@@ -67,6 +67,7 @@ pub enum PersonAct {
 pub struct ActLink {
     pub acts: Sender<PersonAct>,
     pub zone: Receiver<Waker>,
+    pub quit: std::sync::Arc<crate::quit_watch::QuitWatch>,
 }
 
 /// The person's environment as the window opened (environment.rs's lines): the page's, whose viewport is the
@@ -614,11 +615,17 @@ impl Ui {
         }
     }
 
-    /// Hands `act` to the session and wakes its loop.
-    fn act(&mut self, act: PersonAct) {
+    /// The session's waker, taken once the zone has handed it over.
+    fn zone_waker(&mut self) -> Option<&Waker> {
         if self.zone.is_none() {
             self.zone = self.acts.zone.try_recv().ok();
         }
+        self.zone.as_ref()
+    }
+
+    /// Hands `act` to the session and wakes its loop.
+    fn act(&mut self, act: PersonAct) {
+        self.zone_waker();
         // A zone that has ended takes nothing; one that has not yet handed its waker takes the act when it next
         // looks, since it reads its acts at each turn of its loop.
         if self.acts.acts.send(act).is_ok()
@@ -874,9 +881,16 @@ impl Shell for Ui {
     }
 
     /// The person's close of the window asks to close the browser, as Chrome's window close does: the session checks
-    /// whether each of the person's pages lets it unload, then closes the window, or keeps it open on their Cancel.
+    /// whether each of the person's pages lets it unload, then closes the window, or keeps it open on their Cancel. A
+    /// session that is held loses it (quit_watch.rs).
     fn closed(&mut self) {
         apiclient_sandbox::platform::raise_close_request();
+        let zone = self.zone_waker().cloned();
+        self.acts.quit.watch(move || {
+            if let Some(z) = &zone {
+                z.wake();
+            }
+        });
     }
 }
 

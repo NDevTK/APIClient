@@ -1,0 +1,374 @@
+//! DOM §2.2 Interface Event and the interfaces that inherit from it. One whose attributes are all members of the dictionary that
+//! its constructor takes has no code of its own: a member's value is the attribute's.
+
+use crate::convert;
+use crate::given::Given;
+use crate::member::{Built, NEW, attribute, does, web};
+use crate::platform;
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_idl::{Dictionary, Home, Interface, TYPES, Type, What};
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::object::{Object, ObjectValue, Row, tag};
+use renderer_js::store::Name;
+
+/// What an event is or had done to it, a bit each.
+pub mod flag {
+    pub const STOPPED: u16 = 1;
+    pub const STOPPED_NOW: u16 = 1 << 1;
+    pub const CANCELED: u16 = 1 << 2;
+    pub const PASSIVE: u16 = 1 << 3;
+    pub const COMPOSED: u16 = 1 << 4;
+    pub const DISPATCHED: u16 = 1 << 5;
+    pub const BUBBLES: u16 = 1 << 6;
+    pub const CANCELABLE: u16 = 1 << 7;
+    pub const TRUSTED: u16 = 1 << 8;
+    /// Made by createEvent() and not given a type yet: the "initialized flag" turned round.
+    pub const BARE: u16 = 1 << 9;
+}
+
+/// The values of one item of an event's path: the invocation target, the shadow-adjusted target or null, and whether the first
+/// lies in a shadow tree.
+pub const ITEM: u32 = 3;
+
+record! {
+    /// What an event object keeps.
+    pub struct Occurrence = 23 {
+        pub flags: u16,
+        pub phase: u32,
+        /// The type, a name of the store.
+        pub kind: Value,
+        pub target: Value,
+        pub current: Value,
+        /// The members of the dictionary it was made of, by `convert::fields`' order.
+        fields: Ref<Row>,
+        pub path: List<Value>,
+        /// Milliseconds since the page's time began.
+        time: f64,
+    }
+}
+
+pub fn of(mem: &Mem, r: Ref<Object>) -> Ref<Occurrence> {
+    let state = platform::state(mem, r).as_handle::<{ tag::STATE }, _>();
+    state.expect("an event has its state")
+}
+
+fn this(call: &Call<'_, '_>) -> Ref<Occurrence> {
+    let this = call.this.as_object();
+    of(
+        call.mem,
+        this.expect("`this` is checked before an algorithm runs"),
+    )
+}
+
+fn has(call: &Call<'_, '_>, flag: u16) -> Result<Value, Stop> {
+    Ok(Value::boolean(call.mem.get(this(call)).flags & flag != 0))
+}
+
+fn raise(call: &mut Call<'_, '_>, flags: u16) -> Result<Value, Stop> {
+    let this = this(call);
+    call.mem.edit(this).flags |= flags;
+    Ok(Value::UNDEFINED)
+}
+
+/// DOM §2.2 "set the canceled flag".
+pub fn cancel(mem: &mut Mem, r: Ref<Occurrence>) {
+    let flags = mem.get(r).flags;
+    if flags & flag::CANCELABLE != 0 && flags & flag::PASSIVE == 0 {
+        mem.edit(r).flags |= flag::CANCELED;
+    }
+}
+
+fn prevent(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let this = this(call);
+    cancel(call.mem, this);
+    Ok(Value::UNDEFINED)
+}
+
+fn target(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    Ok(call.mem.get(this(call)).target)
+}
+
+/// The dictionary that the constructor of an event's interface takes.
+pub fn dictionary(interface: &Interface) -> Option<&'static Dictionary> {
+    let (taken, _) = interface.constructors.first()?.get(1)?;
+    match TYPES[*taken as usize] {
+        Type::Fields(of) => Some(of),
+        _ => None,
+    }
+}
+
+/// The place of the attribute among the members of the dictionary, if its value is that member's.
+pub fn field(home: Home, name: &str) -> Option<u32> {
+    if home == Home::Event || !home.is(Home::Event) {
+        return None;
+    }
+    let mut fields = convert::fields(dictionary(home.interface())?);
+    let place = fields.position(|field| field.0 == name);
+    place.map(|place| place as u32)
+}
+
+/// Whether the interface is one of an event, whose every member is a member of its dictionary.
+pub fn is_whole(home: Home) -> bool {
+    let is_field = |name| field(home, name).is_some();
+    let members = home.interface().members;
+    home != Home::Event
+        && home.is(Home::Event)
+        && dictionary(home.interface()).is_some()
+        && members
+            .iter()
+            .all(|member| matches!(member.what, What::Attribute(..)) && is_field(member.name))
+}
+
+/// The list at this place of the dictionary, as the constructor was given it.
+pub fn list(call: &Call<'_, '_>, place: u32) -> List<Value> {
+    let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
+    let list = fields
+        .get(call.mem, place)
+        .and_then(|v| v.as_handle::<{ tag::STATE }, Row>());
+    list.map_or(List::default(), |list| call.mem.get(list).cells)
+}
+
+/// The attribute at this place of the dictionary. A list becomes a frozen array when it is first asked for.
+pub fn get(call: &mut Call<'_, '_>, place: u32) -> Value {
+    let fields = call.mem.get(call.mem.get(this(call)).fields).cells;
+    match fields.get(call.mem, place) {
+        Some(Value::HOLE) | None => Value::UNDEFINED,
+        Some(v) => {
+            let Some(list) = v.as_handle::<{ tag::STATE }, Row>() else {
+                return v;
+            };
+            let list = call.mem.get(list).cells;
+            let array = call.interpreter.array(call.mem, list);
+            let r = array.as_object().expect("an array");
+            call.interpreter.restrict(call.mem, r, true);
+            fields.set(call.mem, place, array);
+            array
+        }
+    }
+}
+
+/// Puts what an `init` method was given behind its third argument into the members of these names.
+pub fn fill(call: &mut Call<'_, '_>, home: Home, names: &[&str]) -> Result<Value, Stop> {
+    if initialize(call) {
+        let cells = call.mem.get(call.mem.get(this(call)).fields).cells;
+        for (i, name) in names.iter().enumerate() {
+            let place = field(home, name).expect("a member of its dictionary");
+            cells.set(call.mem, place, call.given(i + 3));
+        }
+    }
+    Ok(Value::UNDEFINED)
+}
+
+/// The value of a member by its name, of an event of this interface.
+pub fn member(mem: &Mem, r: Ref<Object>, home: Home, name: &str) -> Value {
+    let place = field(home, name).expect("a member of its dictionary");
+    let fields = mem.get(mem.get(of(mem, r)).fields).cells;
+    match fields.get(mem, place) {
+        Some(Value::HOLE) | None => Value::UNDEFINED,
+        Some(v) => v,
+    }
+}
+
+/// DOM §2.5 "inner event creation steps", with the type.
+fn make(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    home: Home,
+    kind: Value,
+    fields: Value,
+) -> Ref<Object> {
+    let time = interpreter.now(mem) - crate::tasks::origin(interpreter, mem);
+    let fields = Row::at(fields);
+    let mut flags = 0;
+    let of = dictionary(home.interface()).expect("an event's constructor takes a dictionary");
+    let cells = mem.get(fields).cells;
+    for (place, (name, ..)) in convert::fields(of).enumerate() {
+        let flag = match *name {
+            "bubbles" => flag::BUBBLES,
+            "cancelable" => flag::CANCELABLE,
+            "composed" => flag::COMPOSED,
+            _ => continue,
+        };
+        if cells.get(mem, place as u32) == Some(Value::TRUE) {
+            flags |= flag;
+        }
+    }
+    let (r, new) = mem.make::<Occurrence>(0);
+    (new.flags, new.kind, new.fields, new.time) = (flags, kind, fields, time);
+    (new.target, new.current) = (Value::NULL, Value::NULL);
+    let state = Value::handle::<{ tag::STATE }, _>(r);
+    platform::make(interpreter, mem, home, state)
+}
+
+/// DOM §2.5 "create an event", with its type, the flags and the members that are not as the dictionary has them.
+pub fn create(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    home: Home,
+    kind: &str,
+    flags: u16,
+    given: &[(&str, Value)],
+) -> Ref<Object> {
+    let store = interpreter.store;
+    let dictionary = dictionary(home.interface()).expect("an event's constructor takes one");
+    let mut cells = List::default();
+    for (name, to, how) in convert::fields(dictionary) {
+        let value = given.iter().find(|given| given.0 == *name);
+        let value = match value {
+            Some((_, value)) => *value,
+            None => convert::default(store, mem, *to, *how),
+        };
+        cells = cells.push(mem, value);
+    }
+    let fields = Row::value(Row::of(mem, cells));
+    let kind = Value::name(store.name(kind).0);
+    let r = make(interpreter, mem, home, kind, fields);
+    let state = of(mem, r);
+    mem.edit(state).flags |= flags | flag::TRUSTED;
+    r
+}
+
+/// DOM §4.5 "createEvent(interface)": an event of the interface that this name in lower case is one of, with no type yet, or none.
+pub fn create_bare(call: &mut Call<'_, '_>, name: &str) -> Option<Result<Ref<Object>, Stop>> {
+    const NOT_BUILT: Stop = Stop::Gap("createEvent() of an interface that is not built");
+    let home = match name {
+        "beforeunloadevent" => Home::BeforeUnloadEvent,
+        "compositionevent" => Home::CompositionEvent,
+        "customevent" => Home::CustomEvent,
+        "event" | "events" | "htmlevents" | "svgevents" => Home::Event,
+        "focusevent" => Home::FocusEvent,
+        "hashchangeevent" => Home::HashChangeEvent,
+        "keyboardevent" => Home::KeyboardEvent,
+        "messageevent" => Home::MessageEvent,
+        "mouseevent" | "mouseevents" => Home::MouseEvent,
+        "storageevent" => Home::StorageEvent,
+        "uievent" | "uievents" => Home::UIEvent,
+        // The table of the interfaces does not have these yet.
+        "devicemotionevent"
+        | "deviceorientationevent"
+        | "dragevent"
+        | "textevent"
+        | "touchevent" => return Some(Err(NOT_BUILT)),
+        _ => return None,
+    };
+    if crate::member::built(home).is_none() || dictionary(home.interface()).is_none() {
+        return Some(Err(Stop::Gap(
+            "createEvent() of an interface that is not built",
+        )));
+    }
+    let r = create(call.interpreter, call.mem, home, "", 0, &[]);
+    let state = of(call.mem, r);
+    call.mem.edit(state).flags = flag::BARE;
+    Some(Ok(r))
+}
+
+/// The constructor of every interface of an event.
+pub fn construct(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let home = web(call.interpreter.store).home(call.data());
+    let kind = Value::name(name(call, 0).0);
+    let r = make(call.interpreter, call.mem, home, kind, call.given(1));
+    platform::made(call, r)
+}
+
+fn name(call: &Call<'_, '_>, i: usize) -> Name {
+    use crate::given::GivenText;
+    call.name_of(i)
+}
+
+/// DOM §2.2 "initialize", where the event is not dispatched. The standard forgets the target too; Chrome 159 keeps it.
+fn initialize(call: &mut Call<'_, '_>) -> bool {
+    let (this, kind) = (this(call), Value::name(name(call, 0).0));
+    let given = [(1, flag::BUBBLES), (2, flag::CANCELABLE)];
+    let flags = given.map(|(i, flag)| {
+        if call.given(i) == Value::TRUE {
+            flag
+        } else {
+            0
+        }
+    });
+    let event = call.mem.edit(this);
+    if event.flags & flag::DISPATCHED != 0 {
+        return false;
+    }
+    event.flags = event.flags & flag::COMPOSED | flags[0] | flags[1];
+    event.kind = kind;
+    true
+}
+
+pub const MEMBERS: &[Built] = &[
+    does(NEW, construct),
+    does("type", |call| Ok(call.mem.get(this(call)).kind)),
+    does("target", target),
+    does("srcElement", target),
+    does("currentTarget", |call| Ok(call.mem.get(this(call)).current)),
+    // Residual: what lies in a closed shadow tree is left out for who listens outside of it. No root says yet that it is closed;
+    // attachShadow brings that, and until then every target is given.
+    does("composedPath", |call| {
+        let path = call.mem.get(this(call)).path;
+        let targets: Vec<Value> = (0..path.len())
+            .step_by(ITEM as usize)
+            .filter_map(|i| path.get(call.mem, i))
+            .collect();
+        let targets = List::default().extend(call.mem, targets);
+        Ok(call.interpreter.array(call.mem, targets))
+    }),
+    does("eventPhase", |call| {
+        Ok(Value::int(call.mem.get(this(call)).phase as i32))
+    }),
+    does("stopPropagation", |call| raise(call, flag::STOPPED)),
+    attribute(
+        "cancelBubble",
+        |call| has(call, flag::STOPPED),
+        |call| {
+            let is_set = call.given(0) == Value::TRUE;
+            raise(call, if is_set { flag::STOPPED } else { 0 })
+        },
+    ),
+    does("stopImmediatePropagation", |call| {
+        raise(call, flag::STOPPED | flag::STOPPED_NOW)
+    }),
+    does("bubbles", |call| has(call, flag::BUBBLES)),
+    does("cancelable", |call| has(call, flag::CANCELABLE)),
+    attribute(
+        "returnValue",
+        |call| {
+            let is_canceled = call.mem.get(this(call)).flags & flag::CANCELED != 0;
+            Ok(Value::boolean(!is_canceled))
+        },
+        |call| match call.given(0) {
+            Value::FALSE => prevent(call),
+            _ => Ok(Value::UNDEFINED),
+        },
+    ),
+    does("preventDefault", prevent),
+    does("defaultPrevented", |call| has(call, flag::CANCELED)),
+    does("composed", |call| has(call, flag::COMPOSED)),
+    does("isTrusted", |call| has(call, flag::TRUSTED)),
+    does("timeStamp", |call| {
+        Ok(Value::number(call.mem.get(this(call)).time))
+    }),
+    does("initEvent", |call| {
+        initialize(call);
+        Ok(Value::UNDEFINED)
+    }),
+];
+
+/// The constructor alone, for an interface whose other members are its own.
+pub const NEW_ONE: &[Built] = &[does(NEW, construct)];
+
+pub const CUSTOM: &[Built] = &[does("initCustomEvent", |call| {
+    fill(call, Home::CustomEvent, &["detail"])
+})];
+
+pub const UI: &[Built] = &[
+    does("initUIEvent", |call| {
+        fill(call, Home::UIEvent, &["view", "detail"])
+    }),
+    does("which", crate::mouse::which),
+];
+
+pub const MESSAGE: &[Built] = &[does("initMessageEvent", |call| {
+    let names = ["data", "origin", "lastEventId", "source", "ports"];
+    fill(call, Home::MessageEvent, &names)
+})];

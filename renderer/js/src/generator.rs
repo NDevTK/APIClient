@@ -71,7 +71,7 @@ impl Interpreter<'_> {
                 cells[to as usize + 1] = Value::boolean(how == RETURN);
             }
             Op::Await { to, .. } => cells[to as usize] = value,
-            Op::Generate { .. } => {}
+            Op::Generate { .. } | Op::Linked => {}
             op => unreachable!("{op:?} does not rest"),
         }
         if how == THROW {
@@ -176,8 +176,22 @@ impl Interpreter<'_> {
                 let given = [cells[at], cells[at + 1], cells[at + 3], cells[at + 4]];
                 Leave::Call(Machine::Delegate, operands(given))
             }
-            Op::Import { .. } => Leave::Rest(Rest::Gap("import(): modules")),
-            Op::ImportMeta { .. } => Leave::Rest(Rest::Gap("import.meta: modules")),
+            // Whoever links the module has its frame.
+            Op::Linked => {
+                let frame = self.put_aside(mem, stack);
+                self.leave_frame(mem, stack, frame)
+            }
+            Op::Import { a, .. } => {
+                let cells = stack.frame();
+                let (specifier, options) = (cells[a as usize], cells[a as usize + 1]);
+                let from = self.loaded_as(mem, cells[cell::FUNCTION as usize]);
+                Leave::Call(Machine::Import, operands([from, specifier, options]))
+            }
+            Op::ImportMeta { to } => {
+                let meta = self.meta(mem, stack.frame()[cell::FUNCTION as usize]);
+                stack.frame()[to as usize] = meta;
+                Leave::Frames
+            }
             op => unreachable!("{op:?} does not rest"),
         }
     }

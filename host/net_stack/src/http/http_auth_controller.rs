@@ -22,11 +22,11 @@ use super::http_response_headers::HttpResponseHeaders;
 use crate::base::auth::{AuthChallengeInfo, AuthCredentials};
 use crate::base::net_errors::*;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::url_util::get_identity_from_url;
 use crate::cert::x509_certificate::X509Certificate;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 /// ServerCertMatches: the same leaf, or both absent.
 fn server_cert_matches(
@@ -57,7 +57,7 @@ enum InvalidateHandlerAction {
 /// waits, and `run_posted_tasks` runs it and returns the result MaybeGenerateAuthToken's callback would carry.
 pub struct HttpAuthController {
     target: Target,
-    auth_url: Gurl,
+    auth_url: Url,
     auth_scheme_host_port: SchemeHostPort,
     auth_path: String,
     network_anonymization_key: NetworkAnonymizationKey,
@@ -84,7 +84,7 @@ impl HttpAuthController {
     /// A controller for `target` at `auth_url`, the challenger's origin; a proxy's has the path `/`.
     pub fn new(
         target: Target,
-        auth_url: &Gurl,
+        auth_url: &Url,
         network_anonymization_key: &NetworkAnonymizationKey,
         http_auth_cache: Rc<RefCell<HttpAuthCache>>,
         http_auth_handler_factory: Rc<RefCell<dyn HttpAuthHandlerFactory>>,
@@ -94,7 +94,7 @@ impl HttpAuthController {
         debug_assert!(
             target != Target::Proxy || auth_path == "/",
             "a proxy's auth URL {} has the path /",
-            auth_url.spec()
+            auth_url
         );
         debug_assert!(auth_scheme_host_port.is_valid());
         Self {
@@ -173,7 +173,7 @@ impl HttpAuthController {
     fn select_preemptive_auth(&mut self) -> bool {
         debug_assert!(!self.have_auth());
         debug_assert!(self.identity.invalid);
-        if self.auth_url.has_username() {
+        if !self.auth_url.username().is_empty() {
             return false;
         }
         let mut cache = self.http_auth_cache.borrow_mut();
@@ -489,7 +489,7 @@ impl HttpAuthController {
         debug_assert!(self.identity.invalid);
 
         if self.target == Target::Server
-            && self.auth_url.has_username()
+            && !self.auth_url.username().is_empty()
             && !self.embedded_identity_used
         {
             self.identity.source = IdentitySource::Url;

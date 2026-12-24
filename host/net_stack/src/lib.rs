@@ -21,7 +21,6 @@ pub mod socket;
 pub mod spdy;
 pub mod ssl;
 pub mod third_party;
-pub mod url;
 pub mod url_request;
 
 #[cfg(test)]

@@ -10,7 +10,8 @@ use crate::fact::{Fact, Step, steps};
 use crate::trail::Trail;
 use crate::way::{Source, Unforced, Way};
 use renderer_base::{Text, decode};
-use renderer_heap::Value;
+use renderer_heap::{Ref, Value};
+use renderer_html::Parser;
 use renderer_js::origin::Bound;
 use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{self, Holds};
@@ -33,6 +34,11 @@ pub(crate) struct Attack {
 }
 
 impl Attack {
+    /// Lets the worlds go that are kept for it.
+    pub fn let_go(&self) {
+        self.of.way.let_go();
+    }
+
     /// With the next text for the place, this one having run nothing.
     pub fn next(self) -> Attack {
         let turn = self.turn + 1;
@@ -42,12 +48,29 @@ impl Attack {
 
 /// A text with an attacker's units where the page uses it.
 struct Use {
-    sink: &'static str,
+    sink: Sink,
     site: Rc<Site>,
     /// The path that came there, and what makes the text.
     way: Way,
     steps: Vec<Step>,
 }
+
+/// The members that make programs of a text: each gives it to a parser as markup, and of the first the scripts run too.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sink {
+    DocumentWrite,
+    InnerHtml,
+    OuterHtml,
+    InsertAdjacentHtml,
+}
+
+/// The sinks by the names of their members.
+const SINKS: [(&str, Sink); 4] = [
+    ("write", Sink::DocumentWrite),
+    ("innerHTML", Sink::InnerHtml),
+    ("outerHTML", Sink::OuterHtml),
+    ("insertAdjacentHTML", Sink::InsertAdjacentHtml),
+];
 
 /// Which use of a text it is. One that differs in any of this is another, and may be found beside it.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -66,6 +89,7 @@ pub(crate) struct Site {
 /// could meet come to it once.
 #[derive(Default)]
 pub(crate) struct Sites {
+    /// What this loses: of two cuts of one source at one call with the same callers, the first that fires is stated alone.
     fired: HashSet<Rc<Site>>,
     /// The questions that the sources were asked on each path that came with these digests of them.
     tried: HashMap<Tried, Vec<Vec<Asked>>>,
@@ -107,7 +131,7 @@ impl Sites {
 /// An attack that ran its program on a page whose every step was its own.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding {
-    pub sink: &'static str,
+    pub sink: Sink,
     /// What the attacker sets: each source by its name and the text it holds.
     pub steps: Vec<(String, String)>,
     /// Whether one of them is an address that the server was not asked for, which may answer another document there.
@@ -116,7 +140,7 @@ pub struct Finding {
 
 impl Finding {
     /// `None` where a text of the path is none that an attacker sets, or nothing was set at all.
-    fn of(store: &Store, path: &Unforced<'_>, sink: &'static str) -> Option<Finding> {
+    fn of(store: &Store, path: &Unforced<'_>, sink: Sink) -> Option<Finding> {
         let of = path.attack().filter(|of| !of.is_empty())?;
         let named = |of: &&Source| (store.text(of.name).to_string(), of.held.to_string());
         Some(Finding {
@@ -128,9 +152,9 @@ impl Finding {
 }
 
 impl Explorer<'_> {
-    /// A script writes `text` into the document. An attack on it is sought by itself; the page goes on
+    /// A script gives the parser `text` by the member `sink`. An attack on it is sought by itself; the page goes on
     /// as it would.
-    pub(crate) fn write(&mut self, here: &Here, text: Value) {
+    pub(crate) fn write(&mut self, here: &Here, sink: Name, parser: Ref<Parser>, text: Value) {
         // Where another text is not the visit's, no attack is a finding.
         //
         // Residual: what such a path would run is not said. The diff that states what a sink's attack rested on seeks it too.
@@ -156,7 +180,7 @@ impl Explorer<'_> {
         let Some(at) = first.map(|run| run.at) else {
             return;
         };
-        let (place, calls) = self.stands(text, at);
+        let (place, calls) = self.stands(parser, text, at);
         let site = Rc::new(Site {
             calls,
             place,
@@ -181,7 +205,11 @@ impl Explorer<'_> {
             number: self.attacks,
             payload: Text::from(""),
             of: Rc::new(Use {
-                sink: "document.write",
+                sink: SINKS
+                    .into_iter()
+                    .find(|(name, _)| self.store.name(name) == sink)
+                    .expect("a member that parses markup")
+                    .1,
                 site,
                 way: here.way.clone(),
                 steps,
@@ -191,12 +219,17 @@ impl Explorer<'_> {
     }
 
     /// Where the parser stands once it has read the text that a script writes up to this unit, and the calls that write it.
-    fn stands(&mut self, text: Value, at: u32) -> (renderer_html::Place, Vec<(u32, u32)>) {
+    fn stands(
+        &mut self,
+        parser: Ref<Parser>,
+        text: Value,
+        at: u32,
+    ) -> (renderer_html::Place, Vec<(u32, u32)>) {
         let other = self.world.fork();
         let mine = self.world.switch(other);
         let [from, to] = [0, at].map(Bound::Start);
         let before = text::cut_at(self.store, &mut self.world.mem, text, from, to);
-        let place = self.pages.place_behind(&mut self.world, before);
+        let place = self.pages.place_behind(&mut self.world, parser, before);
         let mut seen = HashSet::new();
         let calls = interpret::calls(&self.world.mem, &self.world.stack);
         let calls = calls.filter(|call| seen.insert(*call)).collect();
@@ -216,7 +249,12 @@ impl Explorer<'_> {
             return;
         }
         let program = format!("fired({})", attack.number);
-        let texts = breakouts(self.store, of.site.place, &program, true);
+        let texts = breakouts(
+            self.store,
+            of.site.place,
+            &program,
+            of.sink == Sink::DocumentWrite,
+        );
         let Some(payload) = texts.into_iter().nth(attack.turn) else {
             return;
         };

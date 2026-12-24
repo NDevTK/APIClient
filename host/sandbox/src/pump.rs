@@ -8,10 +8,11 @@
 //! `Pump::next_any`, which the person's stop request also wakes, so a stop is seen while every peer is silent.
 
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use crate::{Channel, Exit, Sandboxed, backend};
+use crate::{Channel, END_GRACE, Exit, Sandboxed, backend, platform};
 
 /// What the pump reports of one peer, in the order it happened.
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +23,59 @@ pub enum PeerEvent {
     Closed,
     /// The sandbox ended and is reaped; the peer's last event.
     Ended(Exit),
+}
+
+/// The most bytes a peer may have unread in the zone: the pump stops reading one that has, so its next write waits for
+/// the zone to take them, and no peer fills the zone's memory by sending what nobody asked for.
+const INBOX_MOST: usize = 4 << 20;
+
+/// What a peer sent, or what became of it, that its owner has not taken.
+pub(crate) struct Inbox {
+    events: VecDeque<PeerEvent>,
+    bytes: usize,
+    /// When the peer last said something, or was taken into the pump.
+    heard: Instant,
+}
+
+impl Default for Inbox {
+    fn default() -> Inbox {
+        Inbox {
+            events: VecDeque::new(),
+            bytes: 0,
+            heard: Instant::now(),
+        }
+    }
+}
+
+impl Inbox {
+    pub(crate) fn push(&mut self, ev: PeerEvent) {
+        if let PeerEvent::Bytes(b) = &ev {
+            self.bytes += b.len();
+        }
+        self.heard = Instant::now();
+        self.events.push_back(ev);
+    }
+
+    pub(crate) fn pop(&mut self) -> Option<PeerEvent> {
+        let ev = self.events.pop_front()?;
+        if let PeerEvent::Bytes(b) = &ev {
+            self.bytes -= b.len();
+        }
+        Some(ev)
+    }
+
+    pub(crate) fn heard(&self) -> Instant {
+        self.heard
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.events.is_empty()
+    }
+
+    /// Whether the peer is read no further until its owner takes something.
+    pub(crate) fn full(&self) -> bool {
+        self.bytes >= INBOX_MOST
+    }
 }
 
 /// What `Pump::next_any` reports.
@@ -132,6 +186,11 @@ impl Peer {
             .send(self.id, bytes, Default::default());
     }
 
+    /// How many of the frames sent the channel has not taken whole.
+    pub fn unsent(&self) -> usize {
+        self.pump.0.borrow_mut().unsent(self.id)
+    }
+
     /// Prepares the connected `socket` for this peer's program (socket.rs), whose frame then carries
     /// `HandOff::bytes`; Err where the OS could not give the program a copy.
     pub fn hand_off(&self, socket: std::net::TcpStream) -> std::io::Result<crate::socket::HandOff> {
@@ -153,6 +212,27 @@ impl Peer {
         let ev = self.pump.0.borrow_mut().next(self.id);
         self.ended = matches!(ev, PeerEvent::Ended(_));
         ev
+    }
+
+    /// `next_event` for a zone that waits for this peer alone, and None once the browser is to end and the peer said
+    /// nothing for `grace` of that. A peer that speaks has `grace` from its last word, and one that was silent until now
+    /// END_GRACE to answer what it was just asked, so silent ones do not each hold the browser for a `grace`.
+    pub fn next_event_or_close(&mut self, grace: Duration) -> Option<PeerEvent> {
+        let asked = Instant::now();
+        loop {
+            let until = platform::closing_since().map(|since| {
+                let heard = self.pump.0.borrow_mut().heard(self.id);
+                (since.max(heard) + grace).max(asked + END_GRACE)
+            });
+            let ev = self.pump.0.borrow_mut().turn_for(self.id, until);
+            if ev.is_some() {
+                self.ended = matches!(ev, Some(PeerEvent::Ended(_)));
+                return ev;
+            }
+            if until.is_some_and(|t| t <= Instant::now()) {
+                return None;
+            }
+        }
     }
 
     /// The zone ends the conversation: the channel closes and the process has `grace` to end itself

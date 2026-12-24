@@ -1,0 +1,49 @@
+# The renderer as a program: the page engine and the solver (renderer/) behind the messages (messages/), in the OS sandbox
+# (host/sandbox). A workspace of its own, so that neither host/ nor renderer/ depends on the other.
+[package]
+name = "apiclient-renderer-process"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[[bin]]
+name = "apiclient-renderer-process"
+path = "src/main.rs"
+
+[dependencies]
+apiclient-images = { path = "../host/images" }
+apiclient-messages = { path = "../messages" }
+apiclient-sandbox = { path = "../host/sandbox" }
+renderer-html = { path = "../renderer/html" }
+renderer-js = { path = "../renderer/js" }
+renderer-page = { path = "../renderer/page" }
+renderer-solver = { path = "../renderer/solver" }
+
+[dev-dependencies]
+apiclient-renderer = { path = "../host/renderer" }
+serde_json = "1.0.145"
+
+# The program in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.
+[[test]]
+name = "renderer_process"
+path = "../testing/native/renderer_process.rs"
+harness = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# A panic is a CHECK: the process ends at the violated invariant, never unwinding past it.
+[profile.release]
+panic = "abort"
+debug = "line-tables-only"
+codegen-units = 1
+lto = "fat"
+
+[profile.dev]
+debug = "line-tables-only"
+opt-level = 1
+
+[profile.dev.package."*"]
+debug = false

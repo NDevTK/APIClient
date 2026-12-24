@@ -1,9 +1,0 @@
-# The Unicode Character Database's properties and case mappings that ECMAScript names.
-[package]
-name = "renderer-unicode"
-version.workspace = true
-edition.workspace = true
-publish.workspace = true
-
-[lints]
-workspace = true

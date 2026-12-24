@@ -1,0 +1,9 @@
+# What the host and a renderer say to each other (docs/renderer-design.md §12). Both take it by path, so neither depends on the other
+# and a field that one of them lacks does not compile. It has no dependency.
+[package]
+name = "apiclient-messages"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]

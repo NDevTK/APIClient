@@ -1,0 +1,510 @@
+// Writes src/table.rs from the Web IDL files of @webref/idl: for each interface below its parent, its members with the
+// types of what they take and give, and which attributes reflect (HTML §2.6.1). What Chrome does not have of them stands in
+// lacks.txt, with its version, and is left out, and what it has beside them in chrome.idl, as far as it is built.
+//
+//   node renderer/idl/idl.mjs                    # writes the table
+//   node renderer/idl/idl.mjs --check            # compares, and writes nothing
+//   node renderer/idl/idl.mjs --ask <chrome>     # writes lacks.txt, and names what Chrome has beside the files
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ask } from "./ask.mjs";
+
+// A worktree of the repository has the packages of the checkout it belongs to.
+const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: import.meta.dirname, encoding: "utf8" });
+const packages = createRequire(existsSync(new URL("../../node_modules", import.meta.url)) ? import.meta.url : dirname(common) + "/package.json");
+const { listAll } = packages("@webref/idl");
+const { parse } = packages("webidl2");
+
+const here = name => fileURLToPath(new URL(name, import.meta.url));
+const FILE = here("src/table.rs");
+const asked = process.argv.indexOf("--ask");
+const lacks = new Set(asked < 0 ? readFileSync(here("lacks.txt"), "utf8").split("\n") : []);
+
+// One a line and in alphabetical order, so that two changes that add some meet in none. A name may have a `*`. What a file declares beside these is no type a value can have.
+const INTERFACES = `
+  AbortController
+  AbortSignal
+  AbstractRange
+  Attr
+  BeforeUnloadEvent
+  CDATASection
+  CharacterData
+  Comment
+  CompositionEvent
+  Crypto
+  CSSStyleDeclaration
+  CustomEvent
+  Document
+  DocumentFragment
+  DocumentType
+  DOMException
+  DOMImplementation
+  DOMParser
+  DOMStringMap
+  DOMTokenList
+  Element
+  ErrorEvent
+  Event
+  EventTarget
+  FocusEvent
+  HashChangeEvent
+  Headers
+  History
+  HTML*Element
+  HTMLAllCollection
+  HTMLCollection
+  HTMLDocument
+  HTMLFormControlsCollection
+  HTMLOptionsCollection
+  IdleDeadline
+  InputEvent
+  KeyboardEvent
+  Location
+  MathMLElement
+  MediaQueryList
+  MediaQueryListEvent
+  MessageChannel
+  MessageEvent
+  MessagePort
+  MouseEvent
+  MutationObserver
+  MutationRecord
+  NamedNodeMap
+  Navigator
+  Node
+  NodeFilter
+  NodeIterator
+  NodeList
+  PageTransitionEvent
+  Performance
+  PerformanceEntry
+  PerformanceMark
+  PerformanceMeasure
+  PerformanceObserver
+  PerformanceObserverEntryList
+  PerformanceTiming
+  PointerEvent
+  PopStateEvent
+  ProcessingInstruction
+  ProgressEvent
+  PromiseRejectionEvent
+  RadioNodeList
+  Range
+  Request
+  Response
+  Screen
+  ShadowRoot
+  StaticRange
+  Storage
+  StorageEvent
+  SubmitEvent
+  SVGElement
+  Text
+  TextDecoder
+  TextEncoder
+  ToggleEvent
+  TreeWalker
+  UIEvent
+  URL
+  URLSearchParams
+  WheelEvent
+  Window
+  XMLDocument
+  XMLSerializer
+  XPathEvaluator
+  XPathExpression
+  XPathResult
+`.trim().split(/\s+/);
+
+// HTML §2.3.3 Keywords and enumerated attributes, and which IDL attributes are "limited to only known values": the standard
+// says both in its text alone. [keywords, missing value default, invalid value default, the state of the empty string], where a
+// keyword written a=b is b's state too. As null: no keyword to give.
+const CORS = ["anonymous use-credentials", null, "anonymous", "anonymous"]; // §2.5.4
+const LAZY = ["lazy eager", "eager", "eager"]; // §2.5.7
+const LAZY_IN_CHROME = ["lazy eager", "auto", "auto"]; // of img and iframe in Chrome 159: web/tests/cases/reflect.txt
+const PRIORITY = ["high low auto", "auto", "auto"]; // §2.5.8
+const REFERRER = // §2.5.5
+  ["no-referrer no-referrer-when-downgrade same-origin origin strict-origin origin-when-cross-origin strict-origin-when-cross-origin unsafe-url", "", ""];
+const ENCTYPE = "application/x-www-form-urlencoded multipart/form-data text/plain";
+const KNOWN = {
+  "HTMLElement.dir": ["ltr rtl auto"], // §3.2.6.4
+  "HTMLElement.popover": ["auto manual hint", null, "manual", "auto"], // §6.12
+  "ElementContentEditable.enterKeyHint": ["enter done go next previous search send"], // §6.8.10
+  "ElementContentEditable.inputMode": ["none text tel url email numeric decimal search"], // §6.8.9
+  // §4.2.4 has every destination a preload can have; Chrome 159 knows these alone (web/tests/cases/reflect.txt).
+  "HTMLLinkElement.as": ["fetch font image script style track"],
+  "HTMLLinkElement.crossOrigin": CORS,
+  "HTMLLinkElement.fetchPriority": PRIORITY,
+  "HTMLLinkElement.referrerPolicy": REFERRER,
+  "HTMLAnchorElement.referrerPolicy": REFERRER, // §4.6.3
+  "HTMLAreaElement.referrerPolicy": REFERRER,
+  "HTMLImageElement.crossOrigin": CORS, // §4.8.3
+  "HTMLImageElement.decoding": ["sync async auto", "auto", "auto"],
+  "HTMLImageElement.fetchPriority": PRIORITY,
+  "HTMLImageElement.loading": LAZY_IN_CHROME,
+  "HTMLImageElement.referrerPolicy": REFERRER,
+  "HTMLIFrameElement.loading": LAZY_IN_CHROME, // §4.8.5
+  "HTMLIFrameElement.referrerPolicy": REFERRER,
+  "HTMLTrackElement.kind": ["subtitles captions descriptions chapters metadata", "subtitles", "metadata"], // §4.8.10
+  "HTMLMediaElement.crossOrigin": CORS, // §4.8.11.2
+  "HTMLMediaElement.loading": LAZY,
+  "HTMLMediaElement.preload": ["auto none metadata", "metadata", "metadata", "auto"], // §4.8.11.5
+  "HTMLTableCellElement.scope": ["row col rowgroup colgroup"], // §4.9.10
+  "HTMLFormElement.autocomplete": ["on off", "on", "on"], // §4.10.3
+  "HTMLFormElement.method": ["get post dialog", "get", "get"], // §4.10.19.6
+  "HTMLFormElement.enctype": [ENCTYPE, ENCTYPE.split(" ")[0], ENCTYPE.split(" ")[0]],
+  "HTMLFormElement.encoding": [ENCTYPE, ENCTYPE.split(" ")[0], ENCTYPE.split(" ")[0], undefined, "enctype"],
+  "HTMLInputElement.formMethod": ["get post dialog", null, "get"],
+  "HTMLButtonElement.formMethod": ["get post dialog", null, "get"],
+  "HTMLInputElement.formEnctype": [ENCTYPE, null, ENCTYPE.split(" ")[0]],
+  "HTMLButtonElement.formEnctype": [ENCTYPE, null, ENCTYPE.split(" ")[0]],
+  "HTMLInputElement.type": // §4.10.5
+    ["hidden text search tel url email password date month week time datetime-local number range color checkbox radio file submit image reset button", "text", "text"],
+  "HTMLInputElement.colorSpace": ["limited-srgb display-p3", "limited-srgb", "limited-srgb"], // §4.10.5.1.14
+  "PopoverTargetAttributes.popoverTargetAction": ["toggle show hide", "toggle", "toggle"], // §6.12.1
+  "HTMLScriptElement.crossOrigin": CORS, // §4.12.1
+  "HTMLScriptElement.fetchPriority": PRIORITY,
+  "HTMLScriptElement.referrerPolicy": REFERRER,
+  "HTMLTemplateElement.shadowRootMode": ["open closed"], // §4.12.3
+  "HTMLTemplateElement.shadowRootSlotAssignment": ["named manual", "named", "named"],
+};
+
+// What HTML's text says of a reflecting attribute beside its IDL: "limited to only positive numbers and has a default value of 20".
+const SAYS = { "HTMLInputElement.size": "[ReflectPositive, ReflectDefault=20]" }; // §4.10.5.3.3
+
+// Types that Chrome 159 gives an attribute in the place of the file's (web/tests/cases/reflect.txt).
+const TYPES = {
+  "HTMLScriptElement.referrerPolicy": "DOMString?",
+  // Chrome 159 has no CSSStyleProperties: its members are those of the interface above it.
+  "ElementCSSInlineStyle.style": "CSSStyleDeclaration",
+};
+
+const known = new Set();
+const all = [];
+for (const [file, idl] of Object.entries(await listAll()).sort(([a], [b]) => (a < b ? -1 : 1))) {
+  for (const node of await idl.parse()) all.push({ ...pick(node), file, node });
+}
+for (const node of parse(readFileSync(here("chrome.idl"), "utf8"))) all.push({ ...pick(node), file: "chrome", node });
+function pick(node) {
+  return { type: node.type, name: node.name, partial: node.partial };
+}
+const wanted = new RegExp(`^(${INTERFACES.map(name => name.replace("*", ".*")).join("|")})$`);
+
+const attribute = (of, name) => of.extAttrs.find(attribute => attribute.name === name);
+const isOnWindow = node => {
+  const exposed = attribute(node, "Exposed");
+  if (!exposed) return false;
+  return exposed.rhs.type === "*" || [exposed.rhs.value].flat().some(value => (value.value ?? value) === "Window");
+};
+const declared = (type, name) => all.filter(node => node.type === type && node.name === name).map(({ node }) => node);
+
+// Interfaces, a parent before what has it.
+const homes = [];
+function place(name) {
+  if (homes.some(home => home.name === name)) return;
+  const node = [...declared("interface", name), ...declared("callback interface", name)].find(node => !node.partial);
+  if (!node) throw new Error(`no file declares the interface ${name}`);
+  if (node.inheritance) place(node.inheritance);
+  homes.push(node);
+}
+const names = all
+  .filter(({ type, partial, name, node }) => type.endsWith("interface") && !partial && wanted.test(name) && isOnWindow(node))
+  .map(({ name }) => name)
+  .filter(name => !lacks.has(name));
+for (const name of INTERFACES) names.filter(found => new RegExp(`^${name.replace("*", ".*")}$`).test(found)).sort().forEach(place);
+const isHome = name => homes.some(home => home.name === name);
+
+const quote = text => JSON.stringify(text);
+const list = (of, items) => (items.length ? `&[${items.join(", ")}]` : "&[]");
+
+const INTEGERS = { byte: [8, true], octet: [8, false], short: [16, true], "unsigned short": [16, false], long: [32, true],
+  "unsigned long": [32, false], "long long": [64, true], "unsigned long long": [64, false] };
+const BUFFERS = /^(ArrayBuffer|SharedArrayBuffer|DataView|(Int|Uint|Float|BigInt|BigUint)\d+(Clamped)?Array)$/;
+const dictionaries = new Map();
+// Every type once, by how it is written: what a member takes names its number, which a conversion that rests can keep.
+const types = new Map();
+const typeNumber = (of, attributes) => {
+  const written = typeOf(of, attributes);
+  if (!types.has(written)) types.set(written, types.size);
+  return types.get(written);
+};
+
+const orNull = (of, nullable) => ({ extAttrs: of.extAttrs, idlType: of.idlType, generic: of.generic, union: of.union, nullable });
+
+// Web IDL §2.13.32 "flattened member types", where a member that may be null still says so.
+function flattened(of) {
+  return of.idlType.flatMap(type => {
+    const named = !type.union && !type.generic && all.find(node => node.name === type.idlType && !node.partial);
+    const is = named?.type === "typedef" ? named.node.idlType : type;
+    if (!is.union) return [type];
+    return flattened(is).map(member => orNull(member, member.nullable || is.nullable || type.nullable));
+  });
+}
+
+// The type as Rust writes it, with the numbers of those inside it. Extended attributes may stand at the type or at what has it.
+function typeOf(of, attributes = []) {
+  attributes = [...attributes, ...of.extAttrs];
+  if (of.nullable) return `Nullable(${typeNumber(orNull(of, false), attributes)})`;
+  if (of.union) {
+    const members = flattened(of);
+    const union = `Union(${list("u16", members.map(type => typeNumber(orNull(type, false))))})`;
+    if (!members.some(type => type.nullable)) return union;
+    if (!types.has(union)) types.set(union, types.size);
+    return `Nullable(${types.get(union)})`;
+  }
+  const has = name => attributes.some(attribute => attribute.name === name);
+  if (of.generic) {
+    const inner = of.idlType.map(type => typeNumber(type));
+    const names = { sequence: "Sequence", async_sequence: "AsyncSequence", FrozenArray: "Frozen", ObservableArray: "Observable", Promise: "Promise", record: "Record" };
+    if (!names[of.generic]) throw new Error(`the type ${of.generic}`);
+    return `${names[of.generic]}(${inner.join(", ")})`;
+  }
+  const name = of.idlType;
+  if (INTEGERS[name]) {
+    const how = has("EnforceRange") ? "Enforced" : has("Clamp") ? "Clamped" : "Wrapped";
+    return `Integer(${INTEGERS[name].join(", ")}, ${how})`;
+  }
+  switch (name) {
+    case "any": return "Any";
+    case "undefined": return "Undefined";
+    case "boolean": return "Boolean";
+    case "object": return "Object";
+    case "symbol": return "Symbol";
+    case "bigint": return "BigInt";
+    case "double": case "float": return `Double(${name === "float"}, false)`;
+    case "unrestricted double": case "unrestricted float": return `Double(${name.endsWith("float")}, true)`;
+    case "DOMString": case "CSSOMString": return has("LegacyNullToEmptyString") ? "Text(NullIsEmpty)" : "Text(Plain)";
+    case "USVString": return "Text(Scalar)";
+    case "ByteString": return "Text(Bytes)";
+    case "WindowProxy": return "Window";
+  }
+  if (BUFFERS.test(name)) return `Buffer(${quote(name)})`;
+  if (isHome(name)) return `Is(Home::${name})`;
+  const found = all.find(node => node.name === name && !node.partial);
+  if (!found) throw new Error(`no file declares the type ${name}`);
+  const { type, node } = found;
+  switch (type) {
+    case "typedef": return typeOf(node.idlType, attributes);
+    case "enum": return `Enumeration(${quote(name)}, ${list("&str", node.values.map(value => quote(value.value)))})`;
+    case "callback": return attribute(node, "LegacyTreatNonObjectAsNull") ? "Handler" : "Callback";
+    case "callback interface": return `CallbackInterface(${quote(node.members.find(member => member.type === "operation").name)})`;
+    case "interface": return `Unbuilt(${quote(name)})`;
+    case "dictionary": return `Fields(&${dictionaryOf(node)})`;
+  }
+  throw new Error(`the type ${name} is a ${type}`);
+}
+
+// Rust's name of a dictionary, which is written once and may lead back to itself.
+function dictionaryOf(node) {
+  const constant = node.name.replace(/([a-z])([A-Z])/g, "$1_$2").toUpperCase();
+  if (dictionaries.has(constant)) return constant;
+  dictionaries.set(constant, "");
+  const parent = node.inheritance ? `Some(&${dictionaryOf(declared("dictionary", node.inheritance).find(node => !node.partial))})` : "None";
+  const members = declared("dictionary", node.name).flatMap(node => node.members).sort((a, b) => (a.name < b.name ? -1 : 1));
+  const rows = members.map(member => {
+    const given = member.required ? "Required" : defaultOf(member);
+    return `    (${quote(member.name)}, ${typeNumber(member.idlType, member.extAttrs)}, ${given}),\n`;
+  });
+  dictionaries.set(constant, `static ${constant}: Dictionary = Dictionary { name: ${quote(node.name)}, parent: ${parent}, members: &[\n${rows.join("")}] };\n`);
+  return constant;
+}
+
+function defaultOf(of) {
+  if (!of.default) return "Optional";
+  const { type, value, negative } = of.default;
+  switch (type) {
+    case "null": return "Default(Literal::Null)";
+    case "boolean": return `Default(Literal::Boolean(${value}))`;
+    case "string": return `Default(Literal::Text(${quote(value)}))`;
+    case "number": return `Default(Literal::Number(${number(value)}))`;
+    case "Infinity": return `Default(Literal::Number(f64::${negative ? "NEG_" : ""}INFINITY))`;
+    case "NaN": return "Default(Literal::Number(f64::NAN))";
+    case "dictionary": return "Default(Literal::Empty)";
+    case "sequence": return "Default(Literal::Empty)";
+  }
+  throw new Error(`a default of the type ${type}`);
+}
+const number = text => (Number.isInteger(Number(text)) ? Number(text).toFixed(1) : String(Number(text)));
+
+const argumentsOf = operation => list("Argument", operation.arguments.map(argument => {
+  const given = argument.variadic ? "Rest" : argument.optional ? defaultOf(argument) : "Required";
+  return `(${typeNumber(argument.idlType, argument.extAttrs)}, ${given})`;
+}));
+
+// How an attribute reflects: HTML §2.6.1 Reflecting content attributes in IDL attributes.
+function reflects(home, member) {
+  const says = SAYS[`${home}.${member.name}`];
+  const extAttrs = says ? parse(`${says} interface X {};`)[0].extAttrs : [];
+  const has = name => attribute(member, name) ?? attribute({ extAttrs }, name);
+  const plain = has("Reflect") ?? has("ReflectSetter") ?? has("ReflectURL") ?? has("ReflectNonNegative") ?? has("ReflectPositive")
+    ?? has("ReflectPositiveWithFallback");
+  const states = KNOWN[`${home}.${member.name}`];
+  if (states) known.add(`${home}.${member.name}`);
+  if (!plain && !states) return "None";
+  const content = plain?.rhs?.value ?? states?.[4] ?? member.name.toLowerCase();
+  const name = quote(typeof content === "string" && content.startsWith('"') ? JSON.parse(content) : content);
+  const { nullable, idlType, generic } = member.idlType;
+  const byDefault = has("ReflectDefault")?.rhs.value;
+  let how;
+  if (states) {
+    const [keywords, missing, invalid, empty] = states;
+    const state = of => (of === undefined || of === null ? "None" : `Some(${quote(of)})`);
+    const words = keywords.split(" ").map(quote);
+    if (invalid === "") words.unshift('""');
+    how = `Known(&Known { words: ${list("", words)}, missing: ${state(missing)}, invalid: ${state(invalid)}, empty: ${state(empty ?? invalid)} }, ${nullable})`;
+  } else if (generic === "FrozenArray") how = "Elements";
+  else if (idlType === "Element" || isHome(idlType) && idlType.endsWith("Element")) how = "Element";
+  else if (idlType === "DOMTokenList") how = "Tokens";
+  else if (has("ReflectURL")) how = "Url";
+  else if (idlType === "boolean") how = "Boolean";
+  else if (idlType === "long") how = `Long { only_natural: ${!!has("ReflectNonNegative")}, default: ${byDefault ?? (has("ReflectNonNegative") ? -1 : 0)} }`;
+  else if (idlType === "unsigned long") {
+    const range = has("ReflectRange")?.rhs.value.map(value => value.value);
+    const positive = has("ReflectPositive") ? "Only" : has("ReflectPositiveWithFallback") ? "Fallback" : "No";
+    const least = range?.[0] ?? (positive === "No" ? 0 : 1);
+    how = `Unsigned { positive: Positive::${positive}, clamped: ${!!range}, least: ${least}, most: ${range?.[1] ?? 2147483647}, default: ${byDefault ?? least} }`;
+  } else if (idlType === "double") how = `Double { only_positive: ${!!has("ReflectPositive")}, default: ${number(byDefault ?? 0)} }`;
+  else if (nullable) how = "MaybeText";
+  else how = "Text";
+  return `Some(Reflect { content: ${name}, how: How::${how}, reads: ${!has("ReflectSetter")} })`;
+}
+
+const FLAGS = { CEReactions: "REACTIONS", Unscopable: "UNSCOPABLE", LegacyUnforgeable: "UNFORGEABLE", LegacyLenientThis: "LENIENT_THIS",
+  SameObject: "SAME_OBJECT", NewObject: "NEW_OBJECT", SecureContext: "SECURE" };
+function flags(home, member) {
+  const found = Object.keys(FLAGS).filter(name => attribute(member, name)).map(name => `flag::${FLAGS[name]}`);
+  if (member.special === "static") found.push("flag::STATIC");
+  if (home && attribute(home, "SecureContext") && !found.includes("flag::SECURE")) found.push("flag::SECURE");
+  return found.join(" | ") || "0";
+}
+
+const rows = [];
+const declaredOf = new Map();
+for (const home of homes) {
+  const parts = [...declared("interface", home.name), ...declared("callback interface", home.name)];
+  const mixed = all.filter(({ type, node }) => type === "includes" && node.target === home.name).map(({ node }) => node.includes);
+  for (const mixin of new Set(mixed)) parts.push(...declared("interface mixin", mixin));
+  const constants = [], members = new Map(), constructors = [];
+  const put = (key, value) => {
+    if (members.has(key)) throw new Error(`${home.name}.${key} is declared twice`);
+    members.set(key, value);
+  };
+  const indexed = [];
+  for (const part of parts) {
+    if (attribute(part, "Exposed") && !isOnWindow(part)) continue;
+    for (const member of part.members) {
+      if (attribute(member, "Exposed") && !isOnWindow(member)) continue;
+      if (asked < 0 && lacks.has(`${home.name}.${member.name}`)) continue;
+      const bits = flags(part.partial || part.type === "interface mixin" ? part : null, member);
+      switch (member.type) {
+        case "const": constants.push(`(${quote(member.name)}, ${number(member.value.value)})`); break;
+        case "constructor": constructors.push(argumentsOf(member)); break;
+        case "attribute": {
+          const type = TYPES[`${home.name}.${member.name}`];
+          if (type) member.idlType = parse(`interface X { attribute ${type} x; };`)[0].members[0].idlType;
+          const forwards = attribute(member, "PutForwards");
+          const set = forwards ? `Forwards(${quote(forwards.rhs.value)})` : attribute(member, "Replaceable") ? "Replaces"
+            : attribute(member, "LegacyLenientSetter") ? "Nothing" : member.readonly ? "Never" : "Yes";
+          put(member.name, `Member { name: ${quote(member.name)}, flags: ${bits}, what: Attribute(&[(${typeNumber(member.idlType, member.extAttrs)}, Required)], ${set}, ${reflects(part.name, member)}) }`);
+          if (member.special === "stringifier") indexed.push(`stringifier: Some(${quote(member.name)})`);
+          break;
+        }
+        case "operation": {
+          if (["getter", "setter", "deleter"].includes(member.special)) {
+            const by = member.arguments[0].idlType.idlType === "DOMString" ? "named" : "indexed";
+            indexed.push(`${by}_${member.special}: true`);
+          }
+          if (member.special === "stringifier" && !member.name) { indexed.push(`stringifier: Some("")`); break; }
+          if (!member.name) break;
+          const signature = `Signature { takes: ${argumentsOf(member)}, gives: ${typeNumber(member.idlType)} }`;
+          // One that is static is another than one of the same name that is not, as Response's `json`.
+          const key = member.special === "static" && members.has(member.name) || members.get(member.name)?.isStatic ? ` ${member.name}` : member.name;
+          const old = members.get(key);
+          if (old?.signatures && old.isStatic === (member.special === "static")) old.signatures.push(signature);
+          else put(key, { bits, signatures: [signature], isStatic: member.special === "static" });
+          break;
+        }
+        case "iterable":
+          indexed.push(`iterable: Some(${list("u16", member.idlType.map(type => typeNumber(type)))})`);
+          break;
+        default: throw new Error(`${home.name} has a ${member.type}`);
+      }
+    }
+  }
+  if (attribute(home, "LegacyOverrideBuiltIns")) indexed.push("overrides: true");
+  if (attribute(home, "LegacyUnenumerableNamedProperties")) indexed.push("names_hidden: true");
+  declaredOf.set(home.name, [...[...members.keys()].map(name => name.trim()), ...constants.map(row => JSON.parse(row.slice(1, row.indexOf(","))))]);
+  const factory = attribute(home, "LegacyFactoryFunction");
+  const made = factory ? `Some((${quote(factory.rhs.value)}, ${argumentsOf(factory)}))` : "None";
+  const text = [...members].map(([name, member]) => typeof member === "string" ? member
+    : `Member { name: ${quote(name.trim())}, flags: ${member.bits}, what: Operation(${list("Signature", member.signatures)}) }`);
+  rows.push(`Interface {
+    name: ${quote(home.name)}, parent: ${home.inheritance ? `Some(Home::${home.inheritance})` : "None"}, is_callback: ${home.type === "callback interface"},
+    constructors: ${list("", constructors)}, factory: ${made},
+    constants: ${list("", constants)},
+    special: Special { ${[...new Set(indexed), "..Special::NONE"].join(", ")} },
+    members: &[\n${text.map(row => `        ${row},\n`).join("")}    ],
+}`);
+}
+for (const name of Object.keys(KNOWN)) if (!known.has(name) && !lacks.has(name)) throw new Error(`no interface has the enumerated attribute ${name}`);
+
+if (asked >= 0) {
+  const answer = await ask(process.argv[asked + 1], `
+    const names = of => Reflect.ownKeys(of).filter(name => typeof name === "string");
+    return ${JSON.stringify(homes.map(home => home.name))}.map(name => {
+      if (!(name in window)) return null;
+      const instance = { Window: window, Location: location, Document: document }[name];
+      const event = window[name].prototype instanceof Event || name === "Event";
+      return [window[name].prototype, instance, event && new Event("x")].filter(Boolean).flatMap(names)
+        .concat(names(window[name]).filter(name => !["length", "name", "prototype", "arguments", "caller"].includes(name)));
+    });`);
+  const missing = [];
+  homes.forEach((home, i) => {
+    if (!answer[i]) return missing.push(home.name);
+    const has = new Set(answer[i]), here = declaredOf.get(home.name);
+    missing.push(...here.filter(name => !has.has(name)).map(name => `${home.name}.${name}`));
+    const more = answer[i].filter(name => !here.includes(name) && name !== "constructor");
+    if (more.length && home.name !== "Window") console.log(`${home.name} has beside the files: ${[...new Set(more)].join(" ")}`);
+  });
+  const version = execFileSync(process.argv[asked + 1], ["--version"], { encoding: "utf8" }).trim();
+  writeFileSync(here("lacks.txt"), `# What ${version} lacks of the Web IDL files: written by idl.mjs --ask.\n${missing.join("\n")}\n`);
+  console.log(`Chrome lacks ${missing.length} interfaces and members`);
+  process.exit(0);
+}
+
+const written = `//! Written by idl.mjs from the Web IDL files of @webref/idl ${JSON.parse(readFileSync(new URL("../../package.json", import.meta.url))).devDependencies["@webref/idl"]}: not to be changed by hand.
+
+#[rustfmt::skip]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u16)]
+pub enum Home {
+${homes.map(home => `    ${home.name},\n`).join("")}}
+
+#[rustfmt::skip]
+pub const HOMES: [Home; ${homes.length}] = [
+${homes.map(home => `    Home::${home.name},\n`).join("")}];
+
+#[rustfmt::skip]
+mod rows {
+use super::Home;
+use crate::{*, Given::*, Set::*, TextKind::*, Integers::*, Type::*, What::*};
+
+${[...dictionaries.values()].join("")}
+pub static TYPES: [Type; ${types.size}] = [
+${[...types.keys()].map(type => `    ${type},\n`).join("")}];
+
+pub static INTERFACES: [Interface; ${homes.length}] = [
+${rows.join(",\n")}];
+}
+pub use rows::{INTERFACES, TYPES};
+`;
+if (process.argv.includes("--check")) {
+  const same = existsSync(FILE) && readFileSync(FILE, "utf8") === written;
+  console.log(same ? "src/table.rs is what the Web IDL files say" : "src/table.rs is not what the Web IDL files say: run idl.mjs");
+  process.exit(same ? 0 : 1);
+}
+writeFileSync(FILE, written);
+console.log(`${homes.length} interfaces, ${dictionaries.size} dictionaries, ${types.size} types, ${written.length} bytes`);

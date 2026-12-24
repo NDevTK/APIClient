@@ -1,0 +1,92 @@
+# Google Chrome for Testing 159.0.8154.112
+a('1' p('2') !c '3') b(i u)
+append its own parent throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': The new child element contains the parent.
+insert before no child throws NotFoundError Failed to execute 'insertBefore' on 'Node': The node before which the new node is to be inserted is not a child of this node.
+insert before itself gives '3'
+a('1' p('2') !c '3')
+insert before the first gives u
+a(u '1' p('2') !c '3') b(i)
+append what is there gives u
+a('1' p('2') !c '3' u)
+into a text throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': This node type does not support this method.
+a document into an element throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': Nodes of type '#document' may not be inserted inside nodes of type 'DIV'.
+a doctype into an element throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': Nodes of type 'x' may not be inserted inside nodes of type 'DIV'.
+replace gives '1'
+a(b(i) p('2') !c '3' u)
+replace no child throws NotFoundError Failed to execute 'replaceChild' on 'Node': The node to be replaced is not a child of this node.
+replace with its next gives b
+a(p('2') !c '3' u)
+replace with itself gives p
+a(p('2') !c '3' u)
+remove no child throws NotFoundError Failed to execute 'removeChild' on 'Node': The node to be removed is not a child of this node.
+remove gives p
+a(!c '3' u)
+a fragment gives #document-fragment
+a(!c '3' 'x' bold 'y' u) #document-fragment
+the fragment again gives #document-fragment
+prepend gives undefined
+a('0' q !c '3' 'x' bold 'y' u)
+append nothing gives undefined
+8
+before gives undefined
+a('0' 'n' q 'm' !c '3' 'x' bold 'y' u)
+after gives undefined
+a('0' u 'z' 'n' q 'm' !c '3' 'x' bold 'y')
+replaceWith gives undefined
+a(u '0' 'z' 'n' q 'm' !c '3' 'x' bold 'y')
+replaceWith nothing gives undefined
+a('0' 'z' 'n' q 'm' !c '3' 'x' bold 'y')
+replaceChildren gives undefined
+a('y' 'end' 'null' 'undefined' '5')
+remove() gives undefined
+a('end' 'null' 'undefined' '5')
+a('endnullundefined5s' em('tu')) 2 1
+a a('endnullundefined5s' em('tu')) true false false
+a text into the document throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': Nodes of type '#text' may not be inserted inside nodes of type '#document'.
+the element gives h
+a second element throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': Only one element on document allowed.
+a doctype behind it throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': Can't insert a doctype after the root element.
+a doctype before it gives html
+an element before the doctype throws HierarchyRequestError Failed to execute 'replaceChild' on 'Node': Only one element on document allowed.
+#document(html h) true html p s html null null
+a comment before all gives !k
+replace the element gives h
+#document(!k html g) h
+two elements in a fragment throws HierarchyRequestError Failed to execute 'appendChild' on 'Node': Only one element on document allowed.
+0 true 20 true 20 true 20 true 20 true true #document false
+10 false 0 true 20 true 20 true 20 true true #document true
+10 false 10 false 0 true 20 true 4 false true #document true
+10 false 10 false 10 false 0 true 4 false true #document true
+10 false 10 false 2 false 2 false 0 true true #document true
+33 false 33 false 33 false 33 false 33 false false B true
+true true true null null
+#document(!k html g(head other))
+no body throws HierarchyRequestError Failed to set the 'body' property on 'Document': The new body element is of type 'P'. It must be either a 'BODY' or 'FRAMESET' element.
+null for a body throws HierarchyRequestError Failed to set the 'body' property on 'Document': The 1st argument provided is either null, or an invalid HTMLElement object.
+true true 2 true true null false body
+true  null one null
+p1('<b>')
+p1
+p1
+p2('two') p2 p2('two')
+import a document throws NotSupportedError Failed to execute 'importNode' on 'Document': The node provided is a document, which may not be imported.
+adopt a document throws NotSupportedError Failed to execute 'adoptNode' on 'Document': The node provided is of type '#document', which may not be adopted.
+#document(html HTML(HEAD(TITLE('title')) BODY)) CSS1Compat
+true null true true
+true true
+"a title" "  a \n\t title\f " 14
+a%20title%20%A0%20more %20%20a%20%0A%09%20title%0C%20%A0%20more%20
+"new one" 1 " new  one "
+0 true
+null
+true 0
+<title>again</title>
+true <html><body></body></html>
+in the body
+<p><title>x</title><title>second</title></p>
+true 0
+drawn http://www.w3.org/2000/svg title drawn
+http://www.w3.org/1999/xhtml title ,http://www.w3.org/2000/svg title over over
+true 0
+of another
+of another

@@ -1,6 +1,7 @@
 //! What the interpreter's instructions do where their short way in the loop does not lead: properties, names, members of
 //! literals and classes. Each gives a value, or says why the instruction leaves the loop.
 
+use crate::assumed::Assumed;
 use crate::call::{Args, Invoke};
 use crate::convert::{self, Unary};
 use crate::interpret::{Interpreter, Leave, Rest};
@@ -26,6 +27,28 @@ record! {
         constant: u16,
         index: u32,
         home: Ref<Environment>,
+    }
+}
+
+impl Lexical {
+    /// Of a binding that another module exports, for the cell of the name that imports it.
+    pub fn of(mem: &mut Mem, home: Ref<Environment>, index: u16) -> Value {
+        let (r, new) = mem.make::<Lexical>(0);
+        (new.constant, new.index, new.home) = (1, index.into(), home);
+        Value::handle::<{ tag::STATE }, _>(r)
+    }
+}
+
+/// What the cell of an imported name says: the value of the binding, or a hole where it has none yet. A module's namespace is
+/// the cell's own value.
+#[inline]
+pub fn imported(mem: &Mem, cell: Value) -> Value {
+    match cell.as_handle::<{ tag::STATE }, Lexical>() {
+        Some(r) => {
+            let of = mem.get(r);
+            Environment::get(mem, of.home, of.index as u16)
+        }
+        None => cell,
     }
 }
 
@@ -303,6 +326,27 @@ impl Interpreter<'_> {
             return Err(Leave::Call(Machine::GetValue, operands([from, key])));
         }
         let known = unknown::example(mem, from).zip(unknown::example(mem, key));
+        if known.is_some_and(|known| text::is_text(known.0))
+            && let Some(at) = unknown::known(mem, key).and_then(Value::as_int)
+            && at >= 0
+        {
+            // ECMAScript §10.4.3.5 StringGetOwnProperty ( S, P ): a unit, or nothing behind the end.
+            return Err(Leave::Call(
+                Machine::UnitOf,
+                operands([from, Value::int(at)]),
+            ));
+        }
+        if let (Some(_), Some((_, example))) = (from.as_object(), known)
+            && text::is_text(example)
+        {
+            return Err(Leave::Call(Machine::MemberOf, operands([from, key])));
+        }
+        Ok(self.item_by_example(mem, from, key))
+    }
+
+    /// `from[key]` of the examples, as an unknown made of the two.
+    pub fn item_by_example(&mut self, mem: &mut Mem, from: Value, key: Value) -> Value {
+        let known = unknown::example(mem, from).zip(unknown::example(mem, key));
         let known = known.filter(|(from, key)| {
             *from != Value::UNDEFINED
                 && *from != Value::NULL
@@ -316,7 +360,7 @@ impl Interpreter<'_> {
                 Got::Getter(_) | Got::Proxy(_) => Value::HOLE,
             }
         });
-        Ok(unknown::derived(mem, &[from, key], example))
+        unknown::derived(mem, &[from, key], example)
     }
 
     #[inline(never)]
@@ -535,9 +579,9 @@ impl Interpreter<'_> {
         value: Value,
         member: Member,
     ) -> Slow<()> {
-        if as_unknown(key).is_some() {
-            return gap("a member of a literal or a class whose key is unknown");
-        }
+        let Some(key) = Assumed::Member.of(mem, self.path, key) else {
+            return gap(Assumed::Member.words());
+        };
         let r = object
             .as_object()
             .expect("a literal, a class or an instance");
@@ -610,7 +654,7 @@ impl Interpreter<'_> {
         };
         if let Some(prefix) = prefix {
             let prefix = Value::name(self.store.name(prefix).0);
-            name = text::join(self.store, mem, prefix, name);
+            name = text::join(self.store, mem, prefix, name).unwrap_or(name);
         }
         self.define_own(mem, r, Key::Name(Name::NAME), name, CONFIGURABLE);
     }
@@ -833,13 +877,6 @@ impl Interpreter<'_> {
         self.restrict(mem, r, true);
         Map::add(self.store, mem, map, key, object, Value::HOLE);
         object
-    }
-}
-
-impl Interpreter<'_> {
-    /// ECMAScript §22.2.4.1 RegExp ( pattern, flags ) of a literal.
-    pub fn regexp_literal(&mut self, _: &mut Mem, _: u32, _: u32) -> Slow<Value> {
-        gap("a regular expression: the RegExp object on the store's patterns")
     }
 }
 

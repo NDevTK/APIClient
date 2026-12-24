@@ -210,6 +210,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         }
         Question::Nullish(_) => return Said::Nothing,
         Question::Match(_, _, 1..) => return Said::Untold,
+        Question::Json(v) => return about(v, Test::Json),
         // A text that has a decoding: the stage that decodes holds that by itself, whatever the decoding is.
         Question::Match(pattern, v, 0) if yes && pattern == reads::spells(store) => {
             let any = Test::Length {

@@ -1,0 +1,8 @@
+// What Chrome 159 has of the interfaces in idl.mjs and no standard declares. A member is added when it is built.
+
+[Exposed=Window]
+interface HTMLDocument : Document {};
+
+partial interface CSSStyleDeclaration {
+  [CEReactions] attribute [LegacyNullToEmptyString] CSSOMString cssFloat;
+};

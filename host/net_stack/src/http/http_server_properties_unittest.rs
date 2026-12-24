@@ -23,14 +23,14 @@ use crate::base::network_anonymization_key::{
     NetworkAnonymizationKey, ScopedPartitionConnectionsByNetworkIsolationKey,
 };
 use crate::base::privacy_mode::PrivacyMode;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::single_thread_task_runner::SingleThreadTaskRunner;
 use crate::base::time::{Clock, Time, TimeDelta, TimeTicks};
 use crate::quic::quic_context::default_supported_quic_versions;
 use crate::quiche::quic::core::quic_bandwidth::QuicBandwidth;
 use crate::quiche::quic::core::quic_server_id::QuicServerId;
 use crate::ssl::ssl_config::{NextProto, SslConfig};
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 /// kBrokenAlternativeProtocolDelaySecs: the backoff's first delays, in seconds.
 const BROKEN_ALTERNATIVE_PROTOCOL_DELAY_SECS: [i64; 10] = [
@@ -246,7 +246,8 @@ fn set_supports_spdy() {
     // A port equal to the scheme's default drops out of Serialize().
     let http_google_server = shp("http", "www.google.com", 443);
     let https_photos_server = shp("https", "photos.google.com", 443);
-    let valid_google_server = SchemeHostPort::from_url(&Gurl::new("https://www.google.com"));
+    let valid_google_server =
+        SchemeHostPort::from_url(&Url::parse("https://www.google.com", None).expect("an address"));
 
     t.impl_.set_supports_spdy(&https_www_server, &nak(), true);
     t.impl_.set_supports_spdy(&http_photo_server, &nak(), true);

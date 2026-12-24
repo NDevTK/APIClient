@@ -4,6 +4,7 @@
 # reader fetches that branch instead of the run's logs; a package result names its artifact's download address,
 # and a smoke result says whether that package ran a real seed on its own platform's runner.
 name: host-matrix
+run-name: "host-matrix ${{ inputs.lane }} ${{ inputs.ref }}"
 
 on:
   workflow_dispatch:
@@ -12,6 +13,14 @@ on:
         description: "Revision to test (branch, tag or SHA)"
         required: true
         default: main
+      lane:
+        description: "Whose run this is (engine/ghtest.mjs)"
+        default: person
+      part:
+        description: "all, or the sandbox's own checks on the three systems alone"
+        type: choice
+        options: [all, sandbox]
+        default: all
 
 permissions:
   contents: read
@@ -24,6 +33,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
+    env:
+      RESULT: ${{ inputs.part == 'sandbox' && 'sandbox-' || '' }}${{ matrix.os }}
     steps:
       # actions/checkout takes no abbreviated SHA, so the dispatched ref is checked out with full history and
       # git resolves the input, whatever its spelling.
@@ -47,22 +58,23 @@ jobs:
         run: sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb
       - name: Matrix
         shell: bash
-        run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md"
+        run: bash testing/ci/host_matrix.sh "$RUNNER_TEMP/result/$RESULT.md" "${{ inputs.part }}"
       - name: Record a job that ended before its script wrote a result
         if: failure()
         shell: bash
-        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/${{ matrix.os }}.md" "${{ inputs.ref }}"
+        run: bash testing/ci/ended_early.sh "$RUNNER_TEMP/result/$RESULT.md" "${{ inputs.ref }}"
       - name: Keep the result
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: result-${{ matrix.os }}
-          path: ${{ runner.temp }}/result/${{ matrix.os }}.md
+          name: result-${{ env.RESULT }}
+          path: ${{ runner.temp }}/result/${{ env.RESULT }}.md
           if-no-files-found: error
 
   # host/net_stack's fuzz targets over their checked-in corpora, each for a bounded time (testing/ci/fuzz_smoke.sh),
   # and its crypto primitives on the pinned Wycheproof and ACVP vectors (testing/net_stack_vectors.sh, gate G3).
   fuzz:
+    if: inputs.part == 'all'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -101,6 +113,7 @@ jobs:
   # `node engine/build.mjs release native-host` (testing/ci/build_linux.sh). Ubuntu 24.04's clang is 18, the
   # version README.md names; emsdk is the release engine/provision.sh pins.
   engine:
+    if: inputs.part == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -211,7 +224,7 @@ jobs:
   # artifact apiclient-<platform>-<revision>, whose download address the package's result file states.
   package:
     needs: [engine, host]
-    if: always()
+    if: always() && inputs.part == 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -286,7 +299,7 @@ jobs:
   # and in its window, as README.md tells a person to run it.
   smoke:
     needs: package
-    if: always()
+    if: always() && inputs.part == 'all'
     strategy:
       fail-fast: false
       matrix:
@@ -349,6 +362,7 @@ jobs:
 
   # The followed Chrome measured on each runner's OS (measure-chrome.yml).
   measure:
+    if: inputs.part == 'all'
     uses: ./.github/workflows/measure-chrome.yml
     with:
       ref: ${{ inputs.ref }}

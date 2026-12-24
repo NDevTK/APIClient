@@ -1,5 +1,5 @@
 # Chrome for Testing measured on each runner's OS (testing/ci/measure_chrome.sh): the platform row
-# engine/followed_chromium.json states for that OS, and the capture the wire comparison reads. host-matrix.yml calls it
+# tools/followed_chromium.json states for that OS, and the capture the wire comparison reads. host-matrix.yml calls it
 # for the followed version and chrome-roll.yml for the next one; each publishes its result files with its own.
 name: measure-chrome
 

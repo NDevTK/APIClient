@@ -2,7 +2,7 @@
  * every exported name with Cr_z_), the inflater a WOFF table is decoded with (core/fonts/woff_decoder.c), built from the followed Chromium's own tree
  * into the object store.
  *
- * The pin is the directory's git tree id at engine/followed_chromium.json's tag (engine/chromium_dir.mjs checks
+ * The pin is the directory's git tree id at tools/followed_chromium.json's tag (tools/chromium_dir.mjs checks
  * it against the tag's listing and against the bytes fetched). The sources and defines are BUILD.gn's `zlib`
  * component on its arm for a CPU with neither x86 nor NEON optimizations, the one the shipped wasm64 engine is,
  * so the native vehicle runs the same code: the component's .c sources plus inflate.c, CPU_NO_SIMD, and
@@ -15,7 +15,7 @@ import { createHash } from "node:crypto";
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { chromiumDir, followedChromium } from "./chromium_dir.mjs";
+import { chromiumDir, followedChromium } from "../tools/chromium_dir.mjs";
 import { toolIdentity } from "./obj_store.mjs";
 
 const SELF = fileURLToPath(import.meta.url);

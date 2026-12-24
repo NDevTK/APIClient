@@ -1,0 +1,209 @@
+//! What the documents of this renderer ask of the zone, and its answers as they come.
+
+use apiclient_images::{Decode, Goal, Step};
+use apiclient_messages::{
+    Bytes, Cache, Credentials, Destination, Document, End, Filter, Mode, Redirect, Request, Str,
+    ToHost, ToRenderer, Way,
+};
+use renderer_solver::{Answer, Ask, Came, Filter as Seen, Reply, Sent};
+use std::collections::HashMap;
+
+/// A request that has no answer yet.
+struct Open {
+    document: Document,
+    /// Its number in the document's solver.
+    number: u32,
+    is_image: bool,
+    /// The answer as far as it came.
+    reply: Reply,
+}
+
+#[derive(Default)]
+pub struct Requests {
+    last: u32,
+    open: HashMap<Request, Open>,
+}
+
+impl Requests {
+    /// The messages that ask for it, or none where a message does not hold it, and then it does not leave.
+    pub fn ask(&mut self, document: Document, ask: &Ask) -> Option<Vec<ToHost>> {
+        let request = Request(self.last + 1);
+        let messages = asking(document, request, ask)?;
+        self.last += 1;
+        let open = Open {
+            document,
+            number: ask.number,
+            is_image: ask.sent.destination == "image",
+            reply: Reply::default(),
+        };
+        self.open.insert(request, open);
+        Some(messages)
+    }
+
+    /// Takes a message about a request. With its last one: whose it was, its number there, and what came of it.
+    pub fn hear(&mut self, message: ToRenderer) -> Option<(Document, u32, Came)> {
+        const OPEN: &str = "the zone answers what was asked and has no answer";
+        match message {
+            ToRenderer::Answered {
+                request,
+                address,
+                redirected,
+                filter,
+                status,
+                status_text,
+                ..
+            } => {
+                self.open.get_mut(&request).expect(OPEN).reply = Reply {
+                    url: address.to_string(),
+                    status: u16::try_from(status).expect("a status has three digits"),
+                    status_text: units(&status_text),
+                    redirected,
+                    kind: match filter {
+                        Filter::Basic => Seen::Basic,
+                        Filter::Cors => Seen::Cors,
+                        Filter::Opaque => Seen::Opaque,
+                        Filter::OpaqueRedirect => Seen::OpaqueRedirect,
+                    },
+                    ..Reply::default()
+                };
+                None
+            }
+            ToRenderer::AnswerHeader {
+                request,
+                name,
+                value,
+            } => {
+                let reply = &mut self.open.get_mut(&request).expect(OPEN).reply;
+                reply.headers.push((name.to_string(), units(&value)));
+                None
+            }
+            ToRenderer::AnswerBytes { request, bytes } => {
+                let reply = &mut self.open.get_mut(&request).expect(OPEN).reply;
+                reply.body.extend_from_slice(&bytes);
+                None
+            }
+            ToRenderer::Ended { request, end, took } => {
+                let open = self.open.remove(&request).expect(OPEN);
+                let answer = match end {
+                    End::Unsent => return Some((open.document, open.number, Came::Unsent)),
+                    End::Failed => Answer::Failed,
+                    End::Whole if open.is_image => size(open.reply.body)
+                        .map_or(Answer::Failed, |(width, height)| {
+                            Answer::Image(width, height)
+                        }),
+                    End::Whole => Answer::Reply(open.reply),
+                };
+                let took = took.into();
+                Some((open.document, open.number, Came::Answer { answer, took }))
+            }
+            message => unreachable!("{message:?} is about no request"),
+        }
+    }
+}
+
+/// Infra §4.6 "isomorphic decode".
+fn units(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| char::from(*byte)).collect()
+}
+
+/// Infra §4.6 "isomorphic encode" of a header's value, which has no greater unit.
+fn bytes(text: &str) -> Vec<u8> {
+    let byte = |c: char| u8::try_from(c).expect("a unit of a ByteString is a byte");
+    text.chars().map(byte).collect()
+}
+
+/// Residual: a request that no message holds, by an address or a header beyond its limit or a body beyond `Request::BODY`, does not
+/// leave. Shared memory that the zone makes takes its body, once a page is seen that sends one. Its document has a gap that says so.
+fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>> {
+    let Sent {
+        method,
+        address,
+        headers,
+        body,
+        mode,
+        credentials,
+        cache,
+        redirect,
+        integrity,
+        destination,
+    } = &*ask.sent;
+    let headers: Vec<_> = headers.iter().map(|of| (&of.0, bytes(&of.1))).collect();
+    let size: usize = headers.iter().map(|of| of.0.len() + of.1.len()).sum();
+    let count = body.as_ref().map_or(0, Vec::len);
+    if size > Request::HEADERS || count > Request::BODY {
+        return None;
+    }
+    let mut messages = vec![ToHost::Ask {
+        document,
+        request,
+        way: Way {
+            forced: ask.marks.forced,
+            pinned: ask.marks.pinned,
+        },
+        method: Str::new(method)?,
+        address: Str::new(address)?,
+        mode: match *mode {
+            "same-origin" => Mode::SameOrigin,
+            "no-cors" => Mode::NoCors,
+            "cors" => Mode::Cors,
+            mode => unreachable!("a page asks nothing with the mode {mode}"),
+        },
+        credentials: match *credentials {
+            "omit" => Credentials::Omit,
+            "same-origin" => Credentials::SameOrigin,
+            "include" => Credentials::Include,
+            credentials => unreachable!("no credentials mode is {credentials}"),
+        },
+        cache: match *cache {
+            "default" => Cache::Default,
+            "no-store" => Cache::NoStore,
+            "reload" => Cache::Reload,
+            "no-cache" => Cache::NoCache,
+            "force-cache" => Cache::ForceCache,
+            "only-if-cached" => Cache::OnlyIfCached,
+            cache => unreachable!("no cache mode is {cache}"),
+        },
+        redirect: match *redirect {
+            "follow" => Redirect::Follow,
+            "error" => Redirect::Error,
+            "manual" => Redirect::Manual,
+            redirect => unreachable!("no redirect mode is {redirect}"),
+        },
+        destination: match *destination {
+            "" => Destination::None,
+            "script" => Destination::Script,
+            "image" => Destination::Image,
+            destination => unreachable!("nothing is asked for a {destination}"),
+        },
+        integrity: Str::new(integrity)?,
+        headers: u32::try_from(headers.len()).ok()?,
+        bytes: body.as_ref().map(|_| count as u32),
+    }];
+    for (name, value) in headers {
+        messages.push(ToHost::AskHeader {
+            request,
+            name: Str::new(name)?,
+            value: Bytes::new(value)?,
+        });
+    }
+    for bytes in body.iter().flat_map(|body| body.chunks(ToRenderer::BODY)) {
+        let bytes = Bytes::new(bytes).expect("a chunk is no longer");
+        messages.push(ToHost::AskBytes { request, bytes });
+    }
+    Some(messages)
+}
+
+/// The size of an image, or none for bytes that are none.
+///
+/// Residual: only PNG and JPEG are read. GIF, WebP, AVIF, BMP, ICO and SVG fire `error` until the decoders of host/images have them
+/// in Rust, which is under way there.
+fn size(bytes: Vec<u8>) -> Option<(u32, u32)> {
+    let mut decode = Decode::new(bytes.into(), Goal::Header);
+    while decode.step(&mut (1 << 20), &mut []) == Step::Rest {}
+    let image = decode.image()?;
+    Some(
+        image
+            .density_corrected
+            .unwrap_or((image.width, image.height)),
+    )
+}

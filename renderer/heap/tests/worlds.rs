@@ -69,7 +69,7 @@ fn wide(v: Value) -> Option<Ref<Wide>> {
 }
 
 fn heap() -> Arc<Heap> {
-    Heap::new(&[Kind::of::<Node>(), Kind::of::<Wide>()])
+    Heap::new(&[Kind::of::<Node>(), Kind::of::<Wide>()], 1 << 32)
 }
 
 fn begin(world: &mut World) -> Model {
@@ -290,9 +290,26 @@ fn run(seed: u64, steps: usize, most: usize) {
     let mut random = Random(seed);
     let mut world = World::new(&heap);
     let mut model = begin(&mut world);
+    for _ in 0..random.below(sized(300, 20)) {
+        step(&mut world, &mut model, &mut random);
+    }
+    // The baseline of the parks, which every other world leaves here.
+    let next = world.fork();
+    let mut baseline = world.switch(next);
     let mut others: Vec<(Root, Model)> = Vec::new();
     for _ in 0..steps {
         match random.below(60) {
+            12..=13 if !others.is_empty() => {
+                let i = random.below(others.len());
+                let (root, other) = others.swap_remove(i);
+                let parked = root.park(&baseline);
+                drop(root);
+                let was = world.switch(baseline);
+                let root = world.resume(&parked);
+                baseline = world.switch(was);
+                assert!(root.park(&baseline) == parked, "a park resumed is the same");
+                others.push((root, other));
+            }
             0..=1 if others.len() < most => others.push((world.fork(), model.clone())),
             2..=7 if !others.is_empty() => {
                 let i = random.below(others.len());
@@ -322,7 +339,7 @@ fn run(seed: u64, steps: usize, most: usize) {
         model = other;
         check(&mut world, &mut model);
     }
-    drop(world);
+    drop((world, baseline));
     assert_eq!(heap.held(), empty, "units left after every world is gone");
 }
 
@@ -440,7 +457,7 @@ fields! {
 
 /// Lists against vectors, in two worlds that change them in turn, through traces and forks.
 fn lists_equal_vectors<T: Field>(seed: u64) {
-    let heap = Heap::new(&[Kind::of::<Lists>()]);
+    let heap = Heap::new(&[Kind::of::<Lists>()], 1 << 32);
     let mut random = Random(seed);
     let mut world = World::new(&heap);
     let (owner, _) = world.mem.make::<Lists>(0);
@@ -622,4 +639,37 @@ fn a_handle_of_another_world_is_not_read_as_another_kind() {
     let (r, _) = one.mem.make::<Node>(0);
     two.mem.make::<Wide>(4);
     two.mem.edit(r);
+}
+
+/// A world that makes more than the heap may take rests before a step finds none left, and goes on once another world went.
+#[test]
+fn a_heap_at_its_ceiling_says_so_between_steps() {
+    let ceiling = if cfg!(miri) { 1 << 19 } else { 1 << 26 };
+    let heap = Heap::new(&[Kind::of::<Node>(), Kind::of::<Wide>()], ceiling);
+    let mut world = World::new(&heap);
+    let build = |world: &mut World| {
+        let mut last = Value::HOLE;
+        loop {
+            let (r, node) = world.mem.make::<Node>(0);
+            node.left = last;
+            last = Value::handle::<1, _>(r);
+            world.set_anchor(r);
+            if world.mem.full() {
+                world.collect();
+                if !heap.has_room() {
+                    return;
+                }
+            }
+        }
+    };
+    build(&mut world);
+    let held = world.held();
+    assert!(
+        held * 4 > ceiling && held < ceiling,
+        "{held} of {ceiling} bytes were used"
+    );
+    let full = world.switch(World::new(&heap).fork());
+    drop(full);
+    assert!(heap.has_room(), "what a world held is free once it is gone");
+    build(&mut world);
 }

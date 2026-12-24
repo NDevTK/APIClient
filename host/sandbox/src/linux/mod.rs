@@ -52,7 +52,7 @@ fn kept(role: Role, code: bool) -> &'static [RawFd] {
     match role {
         Role::Network => &[STDERR_FD, CHANNEL_FD],
         Role::Engine | Role::Chrome if code => &[CHANNEL_FD, code_file::CODE_FD],
-        Role::Engine | Role::Chrome | Role::Fonts => &[CHANNEL_FD],
+        Role::Engine | Role::Chrome | Role::Renderer | Role::Fonts => &[CHANNEL_FD],
     }
 }
 
@@ -173,9 +173,10 @@ pub(crate) fn spawn_unconfined(spec: crate::Spec<'_>) -> Process {
 }
 
 pub(crate) fn lockdown(role: Role, read: &[&Path]) -> (UnixStream, Option<File>) {
-    let code = role != Role::Network && code_file::is_placed();
+    let code = matches!(role, Role::Engine | Role::Chrome) && code_file::is_placed();
     lockdown::lockdown(
         kept(role, code),
+        matches!(role, Role::Engine | Role::Chrome | Role::Renderer),
         &landlock::Grants {
             read,
             tcp_connect: false,

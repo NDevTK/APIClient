@@ -178,7 +178,7 @@ pub const CONSTANTS: &[ConstantOf] = &[
 ];
 
 /// The primitive value of `this`, a value or the object of one: §20.4.3.4.1 ThisSymbolValue ( value ) and its like.
-pub fn this_primitive(call: &Call<'_, '_>) -> Result<Value, Stop> {
+pub fn this_primitive(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let this = call.known(call.this)?;
     let own = this.as_object().and_then(|r| {
         let object = call.mem.get(r);

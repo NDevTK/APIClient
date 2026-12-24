@@ -1,6 +1,6 @@
 //! The sandboxed program's side: what it does first in main, before it reads a byte it did not make. In order:
 //! the descriptor table is checked to be exactly the one the spawner placed; for a program granted no file, the
-//! root becomes an empty read-only tmpfs; core dumps and ptrace attachment are refused; every capability is
+//! root becomes an empty read-only tmpfs; core dumps and ptrace attachment are refused and memory is limited; every capability is
 //! dropped and cannot be regained; Landlock, which sets no_new_privs first, confines the process to its grants. The
 //! seccomp filter comes last (`crate::Locked::seal`), once the program has made the threads and mappings it needs.
 
@@ -170,9 +170,47 @@ fn drop_capabilities(last_cap: u32) {
     );
 }
 
-/// Confines this process to `grants`, keeping exactly the descriptors `kept` (each a target the spawner
+/// The most a program may commit of private memory it can write, and never again more: SandboxLinux's
+/// GetProcessDataSizeLimit at Chromium 159.0.8154.112. A `page`'s program, as a renderer, has 8 GiB, 16 where the machine
+/// holds more than that and 32 where it holds more than 32; any other 4. The zone reads the limit
+/// (Peer::commit_room) and grants an instance less than what is left under it.
+fn limit_memory(page: bool) {
+    const GIB: u64 = 1 << 30;
+    // SAFETY: an all-zero sysinfo is a valid value of the C struct.
+    let mut machine: libc::sysinfo = unsafe { std::mem::zeroed() };
+    // SAFETY: a writable struct.
+    let r = unsafe { libc::sysinfo(&mut machine) };
+    rc(r.into(), "sysinfo");
+    let holds = machine.totalram * u64::from(machine.mem_unit);
+    let most = match (page, holds / GIB) {
+        (false, _) => 4 * GIB,
+        (true, 32..) => 32 * GIB,
+        (true, 16..) => 16 * GIB,
+        (true, _) => 8 * GIB,
+    };
+    let mut own = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: an integer resource and a live rlimit, which the first call writes.
+    unsafe {
+        rc(
+            libc::getrlimit(libc::RLIMIT_DATA, &mut own).into(),
+            "reading RLIMIT_DATA",
+        );
+        // A spawner's own lower limit stands.
+        own.rlim_cur = own.rlim_cur.min(most);
+        own.rlim_max = own.rlim_max.min(most);
+        rc(
+            libc::setrlimit(libc::RLIMIT_DATA, &own).into(),
+            "RLIMIT_DATA",
+        );
+    }
+}
+
+/// Confines this process to `grants`, a `page`'s program or another, keeping exactly the descriptors `kept` (each a target the spawner
 /// placed). Must be called first in main, while the process has one thread, so every thread inherits it.
-pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) {
+pub fn lockdown(kept: &[RawFd], page: bool, grants: &Grants<'_>) {
     assert!(
         threads() == 1,
         "lockdown runs before the process starts a thread, which would escape Landlock"
@@ -213,6 +251,7 @@ pub fn lockdown(kept: &[RawFd], grants: &Grants<'_>) {
             "PR_SET_DUMPABLE 0",
         );
     }
+    limit_memory(page);
     drop_capabilities(last_cap);
     landlock::restrict(grants);
 }

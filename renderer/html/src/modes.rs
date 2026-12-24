@@ -4,7 +4,7 @@ use crate::kinds::TEMPLATE;
 use crate::state::{Mode, State, Step, flag};
 use crate::tree::{Next, Place, Token};
 use renderer_content::store::Name;
-use renderer_dom::{Kind, Node, QName, flag as node_flag};
+use renderer_dom::{Kind, Node, QName, Tree as _, flag as node_flag, node};
 use renderer_heap::{List, Ref, Value};
 use renderer_js::text::{self, PIECE};
 
@@ -122,7 +122,7 @@ impl Step<'_> {
 
     fn set_mode_of_document(&mut self, mode: u8) {
         if !self.has(flag::KEEP_MODE) {
-            self.mem.edit(self.document).set(mode, true);
+            self.mem.edit(self.document).set_flag(mode, true);
         }
     }
 
@@ -135,17 +135,17 @@ impl Step<'_> {
             value => value,
         };
         let (public_id, system_id) = (empty(self.public), empty(self.system));
-        let node = Node::doctype(self.mem, self.document, name, public_id, system_id);
+        let node = node::doctype(self.mem, self.document, name, public_id, system_id);
         // The document has neither a doctype nor an element here, unless a script put one there.
         let mut child = self.mem.get(self.document).first();
         let mut is_first = true;
         while let Some(other) = child.some() {
             let other = self.mem.get(other);
-            is_first &= !other.is(Kind::Doctype) && !other.is(Kind::Element);
+            is_first &= !other.is_a(Kind::Doctype) && !other.is_a(Kind::Element);
             child = other.next();
         }
         if is_first {
-            Node::append(self.mem, self.document, node);
+            node::append(self.mem, self.document, node);
         }
         let begins = |list: &[&str]| {
             public
@@ -361,7 +361,7 @@ impl Step<'_> {
         let (host, name) = (self.current, self.current_name);
         let is_host = name.is_html()
             && (HOSTS.contains(&name.local()) || self.is_custom_name(name.local()))
-            && Node::shadow(self.mem, host).is_none();
+            && node::shadow(self.mem, host).is_none();
         if !is_mode || !is_host || self.open.len() < 2 {
             return false;
         }
@@ -369,10 +369,8 @@ impl Step<'_> {
         let attributes = self.html_attributes();
         let template = self.create(TEMPLATE, attributes, place.parent);
         self.push(template, TEMPLATE);
-        let document = self.mem.get(host).owner();
-        let shadow = Node::fragment(self.mem, document, QName::plain(Name::EMPTY));
-        Node::set_shadow(self.mem, host, shadow);
-        Node::set_contents(self.mem, template, shadow);
+        let shadow = node::shadow_root(self.mem, host);
+        node::set_contents(self.mem, template, shadow);
         true
     }
 
@@ -492,17 +490,18 @@ impl Step<'_> {
     }
 
     /// HTML §13.2.6.4.8 The "text" insertion mode
-    ///
-    /// Residual: a script element carries none of the marks that keep it from running twice or at all (HTML §4.12.1
-    /// "already started", "parser document"). Its record comes with the diff that prepares scripts, whose first test is a
-    /// script that innerHTML made.
     #[inline(never)]
     pub fn in_text(&mut self, token: Token) -> Next {
         let node = self.current;
         self.pop();
         self.mode = self.original;
         match token {
-            Token::Eof => Next::Again,
+            Token::Eof => {
+                if self.mem.get(node).name() == QName::html(Name::SCRIPT) {
+                    self.mem.edit(node).set_flag(node_flag::STARTED, true);
+                }
+                Next::Again
+            }
             Token::End(Name::SCRIPT) => {
                 self.stop_for_script(node);
                 Next::Done
@@ -993,6 +992,12 @@ impl Step<'_> {
         self.mode = Mode::InBody;
     }
 
+    /// The document whose mode the parser goes by: in a fragment that of its context, though it go into a template's contents.
+    pub fn mode_document(&self) -> Ref<Node> {
+        let context = self.context.some();
+        context.map_or(self.document, |context| self.mem.get(context).owner())
+    }
+
     /// HTML §13.4 Parsing HTML fragments, from the step that sets the tokenizer's state on. The node that stands for the html
     /// element is a fragment that goes by its name, so what the parser makes need not be moved into one.
     pub fn begin_fragment(&mut self) {
@@ -1011,7 +1016,7 @@ impl Step<'_> {
         }
         let html = QName::html(Name::HTML);
         let document = self.document;
-        self.root = Node::fragment(self.mem, document, html);
+        self.root = node::fragment(self.mem, document, html);
         self.push(self.root, html);
         if name == TEMPLATE {
             self.template_modes = self.template_modes.push(self.mem, Mode::InTemplate as u8);
@@ -1040,16 +1045,15 @@ impl Step<'_> {
 
     pub fn add_attributes(&mut self, node: Ref<Node>) {
         // The root of a fragment is no element, and nobody sees it.
-        if !self.mem.get(node).is(Kind::Element) {
+        if !self.mem.get(node).is_a(Kind::Element) {
             return;
         }
         let pairs: Vec<Value> = self.token_values().collect();
         for pair in pairs.chunks_exact(2) {
             let name = QName::of_value(pair[0]).expect("a name stands before its value");
-            let old = self.mem.get(node).attributes();
+            let old = node::attributes(self.mem, node);
             if renderer_dom::Attributes::find(self.mem, old, name).is_none() {
-                let new = renderer_dom::Attributes::with(self.mem, old, name, pair[1]);
-                Node::set_attributes(self.mem, node, new);
+                renderer_dom::attributes::set(self.store, self.mem, node, name, pair[1]);
             }
         }
     }

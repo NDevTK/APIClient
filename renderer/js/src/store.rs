@@ -1,7 +1,7 @@
 //! The store of an instance as the JavaScript engine needs it: the names and code of renderer-content, and the shapes of
 //! objects, which are contents too.
 
-use crate::builtins;
+use crate::builtins::Tables;
 use crate::pattern::Patterns;
 use renderer_base::{Numbered, Shelf};
 use renderer_content::store as content;
@@ -44,17 +44,35 @@ pub struct Shape {
     index: OnceLock<Numbered<Name, (u32, u8)>>,
 }
 
+/// The first shapes of every store: that of an object with no key whose class keeps so many cells for itself.
+const ROOTS: u32 = 16;
+
+impl ShapeId {
+    #[inline(always)]
+    pub const fn root(own: u32) -> ShapeId {
+        assert!(
+            own < ROOTS,
+            "a class with more cells of its own than a root shape says"
+        );
+        ShapeId(own)
+    }
+}
+
+impl Default for Store {
+    fn default() -> Store {
+        Store::new()
+    }
+}
+
 /// Keys up to which a chain is walked.
 const WALK: u32 = 8;
 
 #[derive(Default)]
 struct Indexes {
-    roots: Numbered<u32, ShapeId>,
     shapes: Numbered<(ShapeId, Name, u8), ShapeId>,
     count: u32,
 }
 
-#[derive(Default)]
 pub struct Store {
     /// What the compiler reads and writes.
     pub content: content::Store,
@@ -63,6 +81,8 @@ pub struct Store {
     indexes: Mutex<Indexes>,
     /// The names of the built-in functions, by the function's number.
     natives: OnceLock<Box<[Name]>>,
+    /// What a realm is made of.
+    pub tables: Tables,
 }
 
 impl Deref for Store {
@@ -75,7 +95,33 @@ impl Deref for Store {
 
 impl Store {
     pub fn new() -> Store {
-        Store::default()
+        Store::with(Tables::new())
+    }
+
+    pub fn with(tables: Tables) -> Store {
+        let store = Store {
+            content: content::Store::new(),
+            shapes: Shelf::default(),
+            patterns: Patterns::default(),
+            indexes: Mutex::default(),
+            natives: OnceLock::new(),
+            tables,
+        };
+        let mut indexes = store.indexes();
+        for cells in 0..ROOTS {
+            let root = Shape {
+                before: None,
+                name: Name::EMPTY,
+                attributes: 0,
+                special: false,
+                cells,
+                keys: 0,
+                index: OnceLock::new(),
+            };
+            store.add(&mut indexes, root);
+        }
+        drop(indexes);
+        store
     }
 
     fn indexes(&self) -> MutexGuard<'_, Indexes> {
@@ -90,29 +136,7 @@ impl Store {
     /// The names of the built-in functions.
     pub fn natives(&self) -> &[Name] {
         self.natives
-            .get_or_init(|| builtins::names(&self.content).into())
-    }
-
-    /// The shape of an object with no key, whose first `inside` cells are its class's own.
-    pub fn root(&self, inside: u32) -> ShapeId {
-        let mut indexes = self.indexes();
-        if let Some(&id) = indexes.roots.get(&inside) {
-            return id;
-        }
-        let id = self.add(
-            &mut indexes,
-            Shape {
-                before: None,
-                name: Name::EMPTY,
-                attributes: 0,
-                special: false,
-                cells: inside,
-                keys: 0,
-                index: OnceLock::new(),
-            },
-        );
-        indexes.roots.insert(inside, id);
-        id
+            .get_or_init(|| self.tables.names(&self.content).into())
     }
 
     /// The shape `before` with the key `name` added, which it does not have.

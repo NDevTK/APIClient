@@ -834,27 +834,35 @@ mod probe {
     use std::io::{Read, Write};
     use std::os::windows::ffi::OsStrExt;
     use std::os::windows::io::AsRawHandle;
+    use std::ptr::{null, null_mut};
 
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{NtCreateDirectoryObject, NtCreateSection};
     use windows_sys::Win32::Foundation::{
-        CloseHandle, DuplicateHandle, HANDLE, INVALID_HANDLE_VALUE,
+        CloseHandle, DuplicateHandle, GENERIC_ALL, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
+        UNICODE_STRING,
     };
     use windows_sys::Win32::Security::Authorization::{
-        ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo, SE_KERNEL_OBJECT,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, EXPLICIT_ACCESS_W, GRANT_ACCESS,
+        GetSecurityInfo, NO_MULTIPLE_TRUSTEE, SE_KERNEL_OBJECT, SetEntriesInAclW, TRUSTEE_IS_GROUP,
+        TRUSTEE_IS_SID, TRUSTEE_W,
     };
     use windows_sys::Win32::Security::{
         ACCESS_ALLOWED_ACE, ACL, DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetTokenInformation,
-        SECURITY_ATTRIBUTES, TOKEN_GROUPS, TokenLogonSid,
+        PSID, SECURITY_ATTRIBUTES, SetTokenInformation, TOKEN_ADJUST_DEFAULT, TOKEN_DEFAULT_DACL,
+        TOKEN_GROUPS, TOKEN_QUERY, TokenDefaultDacl, TokenLogonSid,
     };
     use windows_sys::Win32::Storage::FileSystem::{FILE_READ_DATA, SYNCHRONIZE};
     use windows_sys::Win32::System::Memory::{
-        CreateFileMappingW, MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, VirtualAlloc,
-        VirtualFree,
+        MEM_COMMIT, MEM_RELEASE, MEM_RESERVE, PAGE_READWRITE, SEC_COMMIT, SECTION_MAP_READ,
+        VirtualAlloc, VirtualFree,
     };
     use windows_sys::Win32::System::Threading::{
         CreateEventW, EVENT_MODIFY_STATE, GetCurrentProcess, GetProcessMitigationPolicy,
-        PROCESS_MITIGATION_POLICY, ProcessDynamicCodePolicy, ProcessExtensionPointDisablePolicy,
-        ProcessFontDisablePolicy, ProcessImageLoadPolicy, ProcessSideChannelIsolationPolicy,
-        ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy, ProcessSystemCallDisablePolicy,
+        OpenProcessToken, PROCESS_MITIGATION_POLICY, ProcessDynamicCodePolicy,
+        ProcessExtensionPointDisablePolicy, ProcessFontDisablePolicy, ProcessImageLoadPolicy,
+        ProcessSideChannelIsolationPolicy, ProcessSignaturePolicy, ProcessStrictHandleCheckPolicy,
+        ProcessSystemCallDisablePolicy,
     };
 
     use super::common::{self, row};
@@ -1145,24 +1153,14 @@ mod probe {
     /// How many entries of the DACL a new thread of this process gets name its logon session. A thread, because the
     /// kernel gives an unnamed event made without a descriptor none.
     fn logon_entries() -> usize {
-        let mut logon = [0u64; 32];
-        let mut n = 0u32;
+        let logon = logon_session();
+        let sid = logon_sid(&logon);
         let mut dacl: *mut ACL = std::ptr::null_mut();
         let mut sd = std::ptr::null_mut();
         let thread = std::thread::spawn(|| {});
-        // SAFETY: GetCurrentProcessToken's pseudo-handle (-4), a buffer writable for the size passed that receives
-        // a TOKEN_GROUPS of one group, a thread's handle that its JoinHandle keeps open, and its DACL's entries,
-        // whose SIDs follow their headers and masks.
+        // SAFETY: a thread's handle that its JoinHandle keeps open, and its DACL's entries, whose SIDs follow their
+        // headers and masks.
         unsafe {
-            let r = GetTokenInformation(
-                -4isize as HANDLE,
-                TokenLogonSid,
-                logon.as_mut_ptr().cast(),
-                size_of_val(&logon) as u32,
-                &mut n,
-            );
-            assert!(r != 0, "TokenLogonSid: {}", os_error());
-            let sid = (*(logon.as_ptr() as *const TOKEN_GROUPS)).Groups[0].Sid;
             let r = GetSecurityInfo(
                 thread.as_raw_handle() as HANDLE,
                 SE_KERNEL_OBJECT,
@@ -1185,9 +1183,10 @@ mod probe {
         }
     }
 
-    /// Opens a handle to each object the handle closer closes, as the system DLLs that keep one do, and leaks it.
-    /// Answers each open's OS error, 0 for success.
-    fn open_closed_objects() -> [i32; 3] {
+    /// Opens and leaks a handle to each object the handle closer closes, by its type and name. The devices are the
+    /// system's; the section is this process's own, in a directory nothing names, so a machine whose shell never made
+    /// the session's has one too. Answers what each open answered, 0 for success.
+    fn open_closed_objects() -> String {
         use std::os::windows::fs::OpenOptionsExt;
         use std::os::windows::io::IntoRawHandle;
         let device = |name: &str| match std::fs::OpenOptions::new()
@@ -1200,20 +1199,113 @@ mod probe {
             }
             Err(e) => e.raw_os_error().unwrap_or(-1),
         };
-        let name = wide("windows_shell_global_counters");
-        // SAFETY: a named section of the paging file; the handle is kept for the process.
-        let section = unsafe {
-            CreateFileMappingW(
-                INVALID_HANDLE_VALUE,
-                std::ptr::null(),
+        let mut text: Vec<u16> = "windows_shell_global_counters".encode_utf16().collect();
+        let bytes = size_of_val(text.as_slice()) as u16;
+        let name = UNICODE_STRING {
+            Length: bytes,
+            MaximumLength: bytes,
+            Buffer: text.as_mut_ptr(),
+        };
+        let mut directory = std::ptr::null_mut();
+        let mut section = std::ptr::null_mut();
+        let object = |root: HANDLE, name: *const UNICODE_STRING| OBJECT_ATTRIBUTES {
+            Length: size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: root,
+            ObjectName: name,
+            ..Default::default()
+        };
+        // SAFETY: writable handle slots, attributes whose name is live for the calls, and a section of the paging
+        // file; both handles are kept for the process.
+        let counters = unsafe {
+            let made =
+                NtCreateDirectoryObject(&mut directory, GENERIC_ALL, &object(null_mut(), null()));
+            assert!(made >= 0, "an unnamed directory: NTSTATUS {made:#x}");
+            NtCreateSection(
+                &mut section,
+                SECTION_MAP_READ,
+                &object(directory, &name),
+                &4096,
                 PAGE_READWRITE,
-                0,
-                4096,
-                name.as_ptr(),
+                SEC_COMMIT,
+                null_mut(),
             )
         };
-        let counters = if section.is_null() { os_error() } else { 0 };
-        [device("DeviceApi"), device("KsecDD"), counters]
+        // The bare DeviceApi answers ERROR_INVALID_PARAMETER; a handle to its CMApi is named `\Device\DeviceApi`.
+        format!(
+            "DeviceApi={} KsecDD={} counters={counters:#x}",
+            device(r"DeviceApi\CMApi"),
+            device("KsecDD"),
+        )
+    }
+
+    /// Gives this process's own objects an entry for its logon session, as an interactive session's tokens give them
+    /// and a service's do not: what the engine role's token is made from, and its lockdown takes out again.
+    fn grant_logon_session() {
+        let (mut own, mut acl) = (null_mut(), null_mut());
+        let logon = logon_session();
+        let mut old = [0u64; 512];
+        let mut n = 0;
+        // SAFETY: a writable handle slot; buffers writable for the sizes passed, the second receiving a
+        // TOKEN_DEFAULT_DACL and the ACL it names; a trustee whose SID lives in `logon`; and a list LocalAlloc made,
+        // freed once the token holds a copy.
+        unsafe {
+            let access = TOKEN_QUERY | TOKEN_ADJUST_DEFAULT;
+            let r = OpenProcessToken(GetCurrentProcess(), access, &mut own);
+            assert!(r != 0, "this process's token: {}", os_error());
+            let size = size_of_val(&old) as u32;
+            let r =
+                GetTokenInformation(own, TokenDefaultDacl, old.as_mut_ptr().cast(), size, &mut n);
+            assert!(r != 0, "the default DACL: {}", os_error());
+            let entry = EXPLICIT_ACCESS_W {
+                grfAccessPermissions: GENERIC_ALL,
+                grfAccessMode: GRANT_ACCESS,
+                grfInheritance: 0,
+                Trustee: TRUSTEE_W {
+                    pMultipleTrustee: null_mut(),
+                    MultipleTrusteeOperation: NO_MULTIPLE_TRUSTEE,
+                    TrusteeForm: TRUSTEE_IS_SID,
+                    TrusteeType: TRUSTEE_IS_GROUP,
+                    ptstrName: logon_sid(&logon).cast(),
+                },
+            };
+            let old = (*(old.as_ptr() as *const TOKEN_DEFAULT_DACL)).DefaultDacl;
+            let r = SetEntriesInAclW(1, &entry, old, &mut acl);
+            assert!(r == 0, "the default DACL with the logon session: {r}");
+            let new = TOKEN_DEFAULT_DACL { DefaultDacl: acl };
+            let size = size_of::<TOKEN_DEFAULT_DACL>() as u32;
+            let r = SetTokenInformation(own, TokenDefaultDacl, (&raw const new).cast(), size);
+            assert!(r != 0, "setting the default DACL: {}", os_error());
+            LocalFree(acl.cast());
+            CloseHandle(own);
+        }
+    }
+
+    /// The TOKEN_GROUPS of this process's logon session, which `logon_sid` reads. It holds a pointer into itself, so it
+    /// stays where it was written.
+    fn logon_session() -> Box<[u64; 32]> {
+        let mut logon = Box::new([0u64; 32]);
+        let mut n = 0u32;
+        // SAFETY: GetCurrentProcessToken's pseudo-handle (-4) and a buffer writable for the size passed that receives
+        // a TOKEN_GROUPS of one group.
+        let r = unsafe {
+            GetTokenInformation(
+                -4isize as HANDLE,
+                TokenLogonSid,
+                logon.as_mut_ptr().cast(),
+                size_of_val(&*logon) as u32,
+                &mut n,
+            )
+        };
+        assert!(r != 0, "TokenLogonSid: {}", os_error());
+        logon
+    }
+
+    /// The SID in a `logon_session` answer, which lives as long as it.
+    fn logon_sid(logon: &[u64; 32]) -> PSID {
+        // SAFETY: the buffer holds the TOKEN_GROUPS GetTokenInformation wrote.
+        let groups = unsafe { &*(logon.as_ptr() as *const TOKEN_GROUPS) };
+        assert!(groups.GroupCount == 1, "a token has one logon session");
+        groups.Groups[0].Sid
     }
 
     /// The mitigation policies the kernel reports of a process: the rows' names, the policy each is read from
@@ -1372,7 +1464,7 @@ mod probe {
         logon_entries();
         let read: Vec<std::path::PathBuf> = match role {
             Role::Network => vec![beside_me(planted)],
-            Role::Engine | Role::Chrome => Vec::new(),
+            Role::Engine | Role::Chrome | Role::Renderer => Vec::new(),
         };
         let read: Vec<&std::path::Path> = read.iter().map(|p| p.as_path()).collect();
         let mut locked = lockdown(role, &read);
@@ -1385,7 +1477,7 @@ mod probe {
         let _sealed = locked.seal();
         let after = act();
         let mut line = format!(
-            "opened={opened:?};ktm={ktm};logon={};commit={};dll={},{}",
+            "opened={opened};ktm={ktm};logon={};commit={};dll={},{}",
             logon_entries(),
             commit(),
             dll[0],
@@ -1457,7 +1549,7 @@ mod probe {
                 own.0,
                 fact(&engine, "logon") == "0" && own.0 > 0,
             ),
-            // DeviceApi, KsecDD and the shell's counters, each opened by the child before its lockdown.
+            // DeviceApi, KsecDD and a section named as the shell's counters, each opened by the child before its lockdown.
             row(
                 "handle closer: handles the program started with",
                 &handles,
@@ -1566,6 +1658,10 @@ mod probe {
         apiclient_check::install();
         common::enter_mode();
         let args: Vec<String> = std::env::args().collect();
+        if args.len() == 1 {
+            // Before the first spawn, whose tokens are made from this process's.
+            grant_logon_session();
+        }
         if args.len() == 3 && args[1] == "--open" {
             open_child(&args[2]);
         }

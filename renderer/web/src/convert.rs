@@ -1,0 +1,716 @@
+//! Web IDL §3.2 JavaScript type mapping: a value of script as the type a member takes. What runs no code of the page is
+//! converted at once; the rest is a machine that rests wherever the page's code runs.
+
+use crate::member::{self, web};
+use crate::platform;
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
+use renderer_js::builtins::buffer::buffer_of;
+use renderer_js::bytes::Window;
+use renderer_js::convert::{Unary, at_once};
+use renderer_js::interpret::Interpreter;
+use renderer_js::keys;
+use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
+use renderer_js::object::{Class, Object, ObjectValue, Row};
+use renderer_js::operate::{self, Fault};
+use renderer_js::property::{Got, Key};
+use renderer_js::store::{Name, Store};
+use renderer_js::text;
+use renderer_js::unknown::{self, as_unknown};
+
+/// What a conversion came to without the page's code.
+pub enum Now {
+    Is(Value),
+    /// The machine has to do it.
+    Runs,
+    /// Why the value is none of the type, for a message that begins with which argument it is.
+    Wrong(String),
+    Gap(&'static str),
+}
+
+impl From<Result<Value, Fault>> for Now {
+    fn from(result: Result<Value, Fault>) -> Now {
+        match result {
+            Ok(v) => Now::Is(v),
+            Err(Fault::Object) => Now::Runs,
+            Err(Fault::Type(text) | Fault::Range(text)) => Now::Wrong(text.to_owned()),
+            Err(Fault::NoBigInt(_) | Fault::Fraction(_)) => {
+                Now::Wrong("is not of type 'bigint'.".to_owned())
+            }
+            Err(Fault::Unknown) => Now::Gap("Web IDL: a conversion of an unknown"),
+        }
+    }
+}
+
+/// Converts `v`, which the path has settled if it can.
+pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Value) -> Now {
+    let store = interpreter.store;
+    let mut of = TYPES[to as usize];
+    let is_nothing = v == Value::UNDEFINED || v == Value::NULL;
+    // The type inside, where a value has one: it may be null, and it is one of several.
+    while as_unknown(v).is_none() {
+        of = TYPES[usize::from(match of {
+            Type::Nullable(_) if is_nothing => return Now::Is(Value::NULL),
+            Type::Nullable(inner) => inner,
+            Type::Union(members) => match pick(store, mem, members, v) {
+                Picked::Is(member) => member,
+                Picked::Null => return Now::Is(Value::NULL),
+                Picked::Iterates => return Now::Runs,
+                Picked::None => {
+                    let is_view = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(_));
+                    let is_whole = |of: &TypeId| {
+                        matches!(TYPES[usize::from(*of)], Type::Buffer("ArrayBuffer"))
+                    };
+                    let what = if members.iter().any(is_whole) {
+                        "type 'ArrayBuffer'"
+                    } else if members.len() > 2 && members.iter().all(is_view) {
+                        "type 'ArrayBufferView'"
+                    } else {
+                        "a type that is taken here"
+                    };
+                    return Now::Wrong(format!("is not of {what}."));
+                }
+            },
+            _ => break,
+        })];
+    }
+    if as_unknown(v).is_some() {
+        return of_unknown(store, mem, of, v);
+    }
+    let wrong = |name: &str| Now::Wrong(format!("is not of type '{name}'."));
+    match of {
+        Type::Any => Now::Is(v),
+        Type::Undefined => Now::Is(Value::UNDEFINED),
+        Type::Boolean => Now::Is(Value::boolean(operate::truthy(store, mem, v))),
+        Type::Integer(bits, signed, how) => match at_once(store, mem, Unary::Number, v) {
+            Ok(v) => integer(v.as_number().expect("a number"), bits, signed, how),
+            other => other.into(),
+        },
+        Type::Double(single, free) => match at_once(store, mem, Unary::Number, v) {
+            Ok(v) => {
+                let v = v.as_number().expect("a number");
+                let v = if single { f64::from(v as f32) } else { v };
+                if free || v.is_finite() {
+                    Now::Is(Value::number(v))
+                } else {
+                    let kind = if single { "float" } else { "double" };
+                    Now::Wrong(format!("The provided {kind} value is non-finite."))
+                }
+            }
+            other => other.into(),
+        },
+        Type::Text(TextKind::NullIsEmpty) if v == Value::NULL => {
+            Now::Is(Value::name(Name::EMPTY.0))
+        }
+        Type::Text(kind) => match at_once(store, mem, Unary::Text, v) {
+            Ok(v) => of_text(store, mem, kind, v),
+            other => other.into(),
+        },
+        Type::Symbol if v.as_symbol().is_some() => Now::Is(v),
+        Type::Object if v.as_object().is_some() => Now::Is(v),
+        Type::Is(home) if home.interface().is_callback => match v.as_object() {
+            Some(_) => Now::Is(v),
+            None => wrong("Object"),
+        },
+        Type::Is(home) => match v.as_object() {
+            Some(r) if platform::implements(store, mem, r, home) => Now::Is(v),
+            _ => wrong(home.interface().name),
+        },
+        Type::Window => match v.as_object() {
+            Some(r) if platform::implements(store, mem, r, renderer_idl::Home::Window) => {
+                Now::Is(v)
+            }
+            _ => wrong("Window"),
+        },
+        Type::Buffer(name) if is_buffer(mem, v, name) => Now::Is(v),
+        Type::Unbuilt(name) | Type::Buffer(name) => wrong(name),
+        Type::CallbackInterface(_) if v.as_object().is_some() => Now::Is(v),
+        Type::CallbackInterface(_) => wrong("Object"),
+        Type::Callback if operate::is_callable(mem, v) => Now::Is(v),
+        Type::Callback => Now::Wrong("is not of type 'Function'.".to_owned()),
+        Type::Handler => Now::Is(if v.as_object().is_some() {
+            v
+        } else {
+            Value::NULL
+        }),
+        Type::Enumeration(name, words) => match at_once(store, mem, Unary::Text, v) {
+            Ok(v) => of_word(store, mem, name, words, v),
+            other => other.into(),
+        },
+        Type::Fields(of) if is_nothing => Now::Is(defaults(store, mem, of)),
+        Type::Fields(_) if v.as_object().is_some() => Now::Runs,
+        Type::Fields(of) => Now::Wrong(format!("The provided value is not of type '{}'.", of.name)),
+        Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_) | Type::Record(..) => {
+            match v.as_object() {
+                Some(_) => Now::Runs,
+                None => Now::Wrong("cannot be converted to a sequence.".to_owned()),
+            }
+        }
+        Type::Nullable(_) | Type::Union(_) => unreachable!("it is one of those inside"),
+        Type::BigInt | Type::AsyncSequence(_) | Type::Promise(_) => {
+            Now::Gap("Web IDL: a bigint, an async sequence or a promise as an argument")
+        }
+        Type::Symbol | Type::Object => wrong("object"),
+    }
+}
+
+/// Web IDL §3.2.25 Buffer source types: whether the value is one of this name.
+fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
+    if name == "ArrayBuffer" {
+        return buffer_of(mem, v).is_some();
+    }
+    let is_view =
+        |r: &Ref<Object>| matches!(mem.get(*r).class(), Class::TypedArray | Class::DataView);
+    let Some(r) = v.as_object().filter(is_view) else {
+        return false;
+    };
+    let of = match mem.get(r).class() {
+        Class::DataView => "DataView",
+        _ => Window::of(mem, r).element.name(),
+    };
+    name == "ArrayBufferView" || name == of
+}
+
+/// An unknown as a type that keeps it. As a text it is the text of the unknown, with the example's units, each of which says where
+/// it came from, so that a text of the DOM is always one.
+///
+/// Residual: beside a text only `any` is taken. The diff that asks (`Next::Ask`) for a truth or a number has their arms here;
+/// until then such an argument ends its path by this name.
+fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
+    if let Some(known) = unknown::known(mem, v) {
+        unreachable!(
+            "the path settled {v:?} to be {known:?}, which a function is given in its place"
+        );
+    }
+    let mut of = of;
+    loop {
+        of = match of {
+            Type::Any | Type::Callback | Type::Handler => return Now::Is(v),
+            Type::Text(_) => break,
+            Type::Nullable(inner) => TYPES[inner as usize],
+            Type::Union(members) => {
+                let mut members = members.iter().map(|member| TYPES[*member as usize]);
+                let text = members.find(|member| matches!(member, Type::Text(_)));
+                text.unwrap_or(Type::Undefined)
+            }
+            _ => return Now::Gap("Web IDL: an unknown as an argument that is no text"),
+        }
+    }
+    let example = unknown::example(mem, v).unwrap_or(Value::HOLE);
+    if text::is_text(example) {
+        let of = as_unknown(v).expect("an unknown");
+        return Now::Is(text::part(store, mem, of, example));
+    }
+    match at_once(store, mem, Unary::Text, example) {
+        Ok(units) if units != Value::HOLE => {
+            let text = unknown::as_text(store, mem, v, units);
+            Now::Is(unknown::example(mem, text).expect("it has these units"))
+        }
+        _ => Now::Gap("Web IDL: an unknown without an example as a text"),
+    }
+}
+
+/// A text of the DOM as script gets it: the counterpart of `of_unknown`. One with units from outside is an unknown whose example
+/// it is, so that what the script asks of it is asked of the path. The whole text of an unknown is that one again, of which the
+/// path knows what it was asked before.
+pub fn given_back(store: &Store, mem: &mut Mem, v: Value) -> Value {
+    match text::is_text(v) {
+        true => unknown::whole(store, mem, v),
+        false => v,
+    }
+}
+
+/// Web IDL §3.2.4.9 ConvertToInt ( V, bitLength, signedness ).
+fn integer(v: f64, bits: u8, signed: bool, how: Integers) -> Now {
+    let (least, most) = match (bits, signed) {
+        (64, true) => (-9007199254740991.0, 9007199254740991.0),
+        (64, false) => (0.0, 9007199254740991.0),
+        (_, true) => (
+            -(2f64.powi(i32::from(bits) - 1)),
+            2f64.powi(i32::from(bits) - 1) - 1.0,
+        ),
+        (_, false) => (0.0, 2f64.powi(i32::from(bits)) - 1.0),
+    };
+    let v = match how {
+        Integers::Enforced => {
+            if !v.is_finite() {
+                return Now::Wrong("Value is not a finite number.".to_owned());
+            }
+            let v = v.trunc();
+            if v < least || v > most {
+                return Now::Wrong("Value is outside the range of the type.".to_owned());
+            }
+            v
+        }
+        Integers::Clamped if v.is_nan() => 0.0,
+        Integers::Clamped => v.clamp(least, most).round_ties_even(),
+        Integers::Wrapped if !v.is_finite() => 0.0,
+        Integers::Wrapped => {
+            let size = 2f64.powi(i32::from(bits));
+            let v = v.trunc() % size;
+            let v = if v < 0.0 { v + size } else { v };
+            if signed && v >= size / 2.0 {
+                v - size
+            } else {
+                v
+            }
+        }
+    };
+    Now::Is(Value::number(v + 0.0))
+}
+
+fn of_text(store: &Store, mem: &mut Mem, kind: TextKind, v: Value) -> Now {
+    match kind {
+        TextKind::Plain | TextKind::NullIsEmpty => Now::Is(v),
+        TextKind::Bytes => {
+            if text::units(store, mem, v).iter().any(|unit| *unit > 0xFF) {
+                return Now::Wrong("String contains non ISO-8859-1 code point.".to_owned());
+            }
+            Now::Is(v)
+        }
+        TextKind::Scalar => {
+            let units = text::units(store, mem, v);
+            let is_lone = |c: &Result<char, _>| c.is_err();
+            if !char::decode_utf16(units.iter().copied()).any(|c| is_lone(&c)) {
+                return Now::Is(v);
+            }
+            let mut whole = Vec::with_capacity(units.len());
+            for c in char::decode_utf16(units) {
+                let c = c.unwrap_or(char::REPLACEMENT_CHARACTER);
+                whole.extend_from_slice(c.encode_utf16(&mut [0; 2]));
+            }
+            Now::Is(text::of_units(mem, &whole))
+        }
+    }
+}
+
+fn of_word(store: &Store, mem: &Mem, name: &str, words: &[&str], v: Value) -> Now {
+    let whole = text::whole(store, mem, v).to_string();
+    match words.iter().find(|word| **word == whole) {
+        Some(word) => Now::Is(Value::name(store.name(word).0)),
+        None => Now::Wrong(format!(
+            "The provided value '{whole}' is not a valid enum value of type {name}."
+        )),
+    }
+}
+
+enum Picked {
+    Is(TypeId),
+    Null,
+    /// It is a sequence if the object has an iterator, which asks the page.
+    Iterates,
+    None,
+}
+
+/// Web IDL §3.2.25 Union types: which of the types a value is, by its own.
+fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
+    let find = |is: &dyn Fn(Type) -> bool| {
+        let found = of.iter().copied().find(|of| is(TYPES[*of as usize]));
+        found.map(Picked::Is)
+    };
+    let is_text = |of: Type| matches!(of, Type::Text(_) | Type::Enumeration(..));
+    let is_number = |of: Type| matches!(of, Type::Integer(..) | Type::Double(..));
+    let is_nothing = v == Value::UNDEFINED || v == Value::NULL;
+    if is_nothing && find(&|of| matches!(of, Type::Nullable(_))).is_some() {
+        return Picked::Null;
+    }
+    if is_nothing && let Some(picked) = find(&|of| matches!(of, Type::Fields(_) | Type::Undefined))
+    {
+        return picked;
+    }
+    if let Some(r) = v.as_object() {
+        let is_of = |of: Type| match of {
+            Type::Is(home) => platform::implements(store, mem, r, home),
+            Type::Window => platform::implements(store, mem, r, renderer_idl::Home::Window),
+            Type::Object => true,
+            Type::Buffer(name) => is_buffer(mem, v, name),
+            Type::Callback | Type::Handler => mem.get(r).is_callable(),
+            _ => false,
+        };
+        if let Some(picked) = find(&is_of) {
+            return picked;
+        }
+        if find(&|of| matches!(of, Type::Sequence(_) | Type::Frozen(_))).is_some() {
+            return Picked::Iterates;
+        }
+        let is_plain = |of: Type| {
+            matches!(
+                of,
+                Type::Fields(_) | Type::Record(..) | Type::CallbackInterface(_)
+            )
+        };
+        if let Some(picked) = find(&is_plain) {
+            return picked;
+        }
+    }
+    let first = if v == Value::TRUE || v == Value::FALSE {
+        find(&|of| matches!(of, Type::Boolean))
+    } else if v.as_number().is_some() {
+        find(&is_number)
+    } else {
+        None
+    };
+    let last = first
+        .or_else(|| find(&is_text))
+        .or_else(|| find(&is_number))
+        .or_else(|| find(&|of| matches!(of, Type::Boolean | Type::Any)));
+    last.unwrap_or(Picked::None)
+}
+
+/// Which of these types a value is taken for, by its place: `pick`, for the argument that tells overloads apart. An object without an
+/// iterator is no sequence.
+pub fn pick_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    of: &[TypeId],
+    v: Value,
+) -> Option<usize> {
+    let at = |id| of.iter().position(|of| *of == id);
+    let is = |is: &dyn Fn(Type) -> bool| of.iter().position(|of| is(TYPES[*of as usize]));
+    match pick(interpreter.store, mem, of, v) {
+        Picked::Is(id) => at(id),
+        Picked::Null => is(&|of| matches!(of, Type::Nullable(_))),
+        Picked::Iterates => {
+            let r = v.as_object().expect("only an object iterates");
+            let key = Key::Name(Name::ITERATOR);
+            let is_iterable = !matches!(interpreter.get(mem, r, key), Got::Absent);
+            let list = is(&|of| matches!(of, Type::Sequence(_) | Type::Frozen(_)));
+            let plain = is(&|of| matches!(of, Type::Fields(_)));
+            if is_iterable { list } else { plain.or(list) }
+        }
+        Picked::None => None,
+    }
+}
+
+/// The members of a dictionary, those of what it inherits from first, as a converted one holds them in a `Row`.
+pub fn fields(
+    of: &'static Dictionary,
+) -> impl Iterator<Item = &'static (&'static str, TypeId, Given)> {
+    let mut chain = vec![of];
+    while let Some(parent) = chain.last().and_then(|of| of.parent) {
+        chain.push(parent);
+    }
+    chain.into_iter().rev().flat_map(|of| of.members)
+}
+
+/// The value a member has that was not given, or a hole for none.
+pub fn default(store: &Store, mem: &mut Mem, to: TypeId, given: Given) -> Value {
+    let Given::Default(literal) = given else {
+        return Value::HOLE;
+    };
+    match literal {
+        Literal::Null => Value::NULL,
+        Literal::Boolean(v) => Value::boolean(v),
+        Literal::Number(v) => Value::number(v),
+        Literal::Text(v) => Value::name(store.name(v).0),
+        Literal::Empty => match dictionary_of(to) {
+            Some(of) => defaults(store, mem, of),
+            None => Row::value(Row::of(mem, List::default())),
+        },
+    }
+}
+
+/// The dictionary that `{}` stands for in a type.
+fn dictionary_of(to: TypeId) -> Option<&'static Dictionary> {
+    match TYPES[to as usize] {
+        Type::Fields(of) => Some(of),
+        Type::Union(members) => members
+            .iter()
+            .find_map(|member| match TYPES[*member as usize] {
+                Type::Fields(of) => Some(of),
+                _ => None,
+            }),
+        _ => None,
+    }
+}
+
+/// A dictionary of which nothing was given.
+fn defaults(store: &Store, mem: &mut Mem, of: &'static Dictionary) -> Value {
+    let mut cells = List::default();
+    for (_, to, given) in fields(of) {
+        let v = default(store, mem, *to, *given);
+        cells = cells.push(mem, v);
+    }
+    Row::value(Row::of(mem, cells))
+}
+
+/// Converts the first cell to the type of the number in the second, for what the number in the third says (`Context`).
+pub fn convert(s: &mut Step<'_, '_>) -> Next {
+    const OUT: usize = OWN;
+    const NOW: usize = OWN + 1;
+    const AT: usize = OWN + 2;
+    const ITERATOR: usize = OWN + 3;
+    const NEXT: usize = OWN + 4;
+    /// Whether a key of a record became another as a text, which may be one that is there.
+    const REMADE: usize = OWN + 5;
+    let to = s.number(B) as TypeId;
+    let stage = s.stage();
+    if stage == 0 {
+        let v = s.at(A);
+        return match now(s.interpreter, s.mem, to, v) {
+            Now::Is(v) => Next::Return(v),
+            Now::Wrong(why) => wrong(s, &why),
+            Now::Gap(gap) => Next::Gap(gap),
+            Now::Runs => s.to(1),
+        };
+    }
+    let of = TYPES[to as usize];
+    match of {
+        Type::Nullable(inner) => become_type(s, inner),
+        Type::Text(_) | Type::Enumeration(..) => match stage {
+            1 => s.convert(Unary::Text, A, 0),
+            _ => unreachable!("a text is converted by the first stage"),
+        },
+        Type::Integer(..) | Type::Double(..) => s.convert(Unary::Number, A, 0),
+        // §3.2.17 Dictionary types.
+        Type::Fields(of) => match stage {
+            1 => {
+                let out = Row::value(Row::of(s.mem, List::default()));
+                s.set(OUT, out);
+                s.set_number(AT, 0.0);
+                s.to(2)
+            }
+            2 => {
+                let Some((name, ..)) = fields(of).nth(s.number(AT) as usize) else {
+                    return Next::Return(s.at(OUT));
+                };
+                let (from, name) = (s.at(A), s.store().name(name));
+                s.get_name(from, name, NOW, 3)
+            }
+            3 => {
+                let (name, to, given) = *fields(of)
+                    .nth(s.number(AT) as usize)
+                    .expect("read just now");
+                let v = s.at(NOW);
+                let failed = |s: &mut Step<'_, '_>, why: &str| {
+                    // Chrome names the dictionary that has the member itself.
+                    let has = |of: &&Dictionary| of.members.iter().any(|own| own.0 == name);
+                    let of = std::iter::successors(Some(of), |of| of.parent).find(has);
+                    let of = of.expect("one of them has it").name;
+                    wrong(
+                        s,
+                        &format!("Failed to read the '{name}' property from '{of}': {why}"),
+                    )
+                };
+                if v != Value::UNDEFINED {
+                    return match now(s.interpreter, s.mem, to, v) {
+                        Now::Is(v) => s.give(NOW, v, 4),
+                        Now::Gap(gap) => Next::Gap(gap),
+                        Now::Wrong(why) => match why.strip_prefix("is not of type ") {
+                            Some(which) => {
+                                failed(s, &format!("Failed to convert value to {which}"))
+                            }
+                            None => failed(s, &why),
+                        },
+                        Now::Runs => {
+                            let machine = web(s.interpreter.store).convert;
+                            s.run(machine, [v, Value::int(to.into()), s.at(C)], NOW, 4)
+                        }
+                    };
+                }
+                if given == Given::Required {
+                    return failed(s, "Required member is undefined.");
+                }
+                let store = s.interpreter.store;
+                let v = default(store, s.mem, to, given);
+                s.give(NOW, v, 4)
+            }
+            _ => {
+                let (out, v) = (s.row(OUT), s.frame[NOW]);
+                Row::push(s.mem, out, v);
+                s.set_number(AT, s.number(AT) + 1.0);
+                s.to(2)
+            }
+        },
+        // §3.2.18 Sequences: "create a sequence from an iterable", and the arrays that are made of them.
+        Type::Sequence(inner) | Type::Frozen(inner) | Type::Observable(inner) => match stage {
+            1 => {
+                let out = Row::value(Row::of(s.mem, List::default()));
+                s.set(OUT, out);
+                s.run(Machine::GetIterator, [s.at(A), Value::FALSE], ITERATOR, 2)
+            }
+            2 => s.get_name(s.at(ITERATOR), Name::NEXT, NEXT, 3),
+            3 => s.run(Machine::StepIterator, [s.at(ITERATOR), s.at(NEXT)], NOW, 4),
+            4 => {
+                let v = s.at(NOW);
+                if v == Value::HOLE {
+                    return Next::Return(s.at(OUT));
+                }
+                if let Now::Wrong(why) = now(s.interpreter, s.mem, inner, v) {
+                    // It is no argument, which a message would count.
+                    return match why.strip_prefix("is not of type ") {
+                        Some(which) => wrong(s, &format!("Failed to convert value to {which}")),
+                        None => match why.starts_with(char::is_lowercase) {
+                            true => wrong(s, &format!("The provided value {why}")),
+                            false => wrong(s, &why),
+                        },
+                    };
+                }
+                let machine = web(s.interpreter.store).convert;
+                s.run(machine, [v, Value::int(inner.into()), s.at(C)], NOW, 5)
+            }
+            _ => {
+                let (out, v) = (s.row(OUT), s.frame[NOW]);
+                Row::push(s.mem, out, v);
+                s.work.charge(1);
+                s.to(3)
+            }
+        },
+        // §3.2.23 Records: a `Row` of the keys and the values by turns.
+        Type::Record(names, inner) => match stage {
+            1 => {
+                let out = Row::value(Row::of(s.mem, List::default()));
+                s.set(OUT, out);
+                s.set_number(AT, 0.0);
+                let flags = keys::ALL | keys::VISIBLE;
+                s.run(
+                    Machine::Keys,
+                    [s.at(A), Value::int(flags.into())],
+                    ITERATOR,
+                    2,
+                )
+            }
+            2 => {
+                let keys = s.mem.get(s.row(ITERATOR)).cells;
+                let Some(key) = keys.get(s.mem, s.number(AT) as u32) else {
+                    return Next::Return(s.at(OUT));
+                };
+                let (from, key) = (s.at(A), Key::from_kept(key));
+                let name = key.value(s.mem);
+                match now(s.interpreter, s.mem, names, name) {
+                    Now::Is(made) => {
+                        s.set(NEXT, made);
+                        if made != name {
+                            s.set(REMADE, Value::TRUE);
+                        }
+                    }
+                    Now::Wrong(why) => return wrong(s, &why),
+                    Now::Runs | Now::Gap(_) => unreachable!("a key is a text or a symbol"),
+                }
+                s.get(from, key, NOW, 3)
+            }
+            3 => {
+                let machine = web(s.interpreter.store).convert;
+                s.run(
+                    machine,
+                    [s.at(NOW), Value::int(inner.into()), s.at(C)],
+                    NOW,
+                    4,
+                )
+            }
+            _ => {
+                let (out, key, v) = (s.row(OUT), s.frame[NEXT], s.frame[NOW]);
+                // Residual: once a key was remade each looks at all before it. The diff that finds names by a map ends that; until
+                // then a record of thousands of texts, one with a lone surrogate, is converted in steps that grow.
+                let cells = s.mem.get(out).cells;
+                let store = s.interpreter.store;
+                let is_same = |i: &u32| {
+                    let of = cells.get(s.mem, *i).expect("inside of the list");
+                    operate::strictly_equal(store, s.mem, of, key)
+                };
+                let may_be_there = s.at(REMADE) == Value::TRUE;
+                let mut places = (0..cells.len()).step_by(2).filter(|_| may_be_there);
+                let same = places.find(is_same);
+                match same {
+                    Some(at) => cells.set(s.mem, at + 1, v),
+                    None => {
+                        Row::push(s.mem, out, key);
+                        Row::push(s.mem, out, v);
+                    }
+                }
+                s.set_number(AT, s.number(AT) + 1.0);
+                s.to(2)
+            }
+        },
+        Type::Union(members) => match stage {
+            1 => {
+                let v = s.at(A);
+                match pick(s.interpreter.store, s.mem, members, v) {
+                    Picked::Iterates => s.get_name(v, Name::ITERATOR, NOW, 2),
+                    Picked::Is(member) => become_type(s, member),
+                    Picked::Null | Picked::None => unreachable!("found at once"),
+                }
+            }
+            _ => {
+                let method = s.at(NOW);
+                let iterates = !matches!(method, Value::UNDEFINED | Value::NULL);
+                if iterates && !operate::is_callable(s.mem, method) {
+                    return wrong(s, "@@iterator must be a callable.");
+                }
+                let fits = |of: &&TypeId| match TYPES[**of as usize] {
+                    Type::Sequence(_) | Type::Frozen(_) => iterates,
+                    Type::Fields(_) | Type::Record(..) | Type::Text(_) => !iterates,
+                    _ => false,
+                };
+                match members.iter().find(fits) {
+                    Some(member) => become_type(s, *member),
+                    None => wrong(s, "is not of a type that is taken here."),
+                }
+            }
+        },
+        _ => unreachable!("a type that is converted at once"),
+    }
+}
+
+/// Goes on as the conversion to another type.
+fn become_type(s: &mut Step<'_, '_>, to: TypeId) -> Next {
+    s.set_number(B, f64::from(to));
+    s.to(0)
+}
+
+/// The throw of a value that is none of the type.
+fn wrong(s: &mut Step<'_, '_>, why: &str) -> Next {
+    let of = s.number(C) as i32;
+    let text = web(s.interpreter.store).message(of, why);
+    s.type_error(&text)
+}
+
+/// Converts what a member is called with in the order of its arguments, and then runs it. The function, `this`, a `Row` of
+/// what was given, and new.target. What is converted lies in a `Row` of the machine's own.
+pub fn arguments(s: &mut Step<'_, '_>) -> Next {
+    const OUT: usize = OWN;
+    const NOW: usize = OWN + 1;
+    let callee = s.object(A);
+    let number = web(s.interpreter.store).number_of(s.interpreter.store, s.mem, callee);
+    let given = s.mem.get(s.row(C)).cells;
+    if s.stage() == 0 {
+        let out = Row::value(Row::of(s.mem, List::default()));
+        s.set(OUT, out);
+        return s.to(1);
+    }
+    let out = s.row(OUT);
+    if s.stage() == 2 {
+        let v = s.frame[NOW];
+        Row::push(s.mem, out, v);
+        return s.to(1);
+    }
+    let at = s.mem.get(out).cells.len();
+    let all: Vec<Value> = (0..given.len())
+        .filter_map(|i| given.get(s.mem, i))
+        .collect();
+    let takes = member::takes(s.interpreter, s.mem, number, &all);
+    let Some((to, how)) = member::taken(takes, at, given.len()) else {
+        let all = s.mem.get(out).cells;
+        let all: Vec<Value> = (0..at).filter_map(|i| all.get(s.mem, i)).collect();
+        let (this, new_target) = (s.at(B), s.at(D));
+        return member::perform(s, number, callee, this, &all, new_target);
+    };
+    let v = given.get(s.mem, at).unwrap_or(Value::UNDEFINED);
+    if v == Value::UNDEFINED && how != Given::Required && how != Given::Rest {
+        let store = s.interpreter.store;
+        let v = default(store, s.mem, to, how);
+        return s.give(NOW, v, 2);
+    }
+    let context = member::context(number, at);
+    let machine = web(s.interpreter.store).convert;
+    s.run(
+        machine,
+        [v, Value::int(to.into()), Value::int(context)],
+        NOW,
+        2,
+    )
+}
+
+pub fn is_enumeration(to: TypeId) -> bool {
+    matches!(TYPES[to as usize], Type::Enumeration(..))
+}

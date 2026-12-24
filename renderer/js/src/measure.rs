@@ -7,6 +7,7 @@
 use crate::object::tag;
 use crate::operate;
 use crate::origin::{self, ALL, Bound, Cutting, Places, Split, Step};
+use crate::pattern;
 use crate::store::Store;
 use crate::text;
 use crate::unknown::{self, Holds, Made, Question, Unknown, as_unknown, example, known};
@@ -90,7 +91,7 @@ pub fn behind(mem: &Mem, question: Question) -> Option<(Question, bool)> {
     let (compare, a, b) = match question {
         Question::Truth(v) => (Compare::StrictNotEqual, v, Value::int(0)),
         Question::Compare(compare, a, b) => (compare, a, b),
-        Question::Nullish(_) | Question::Match(..) => return None,
+        Question::Nullish(_) | Question::Match(..) | Question::Json(_) => return None,
     };
     let (compare, of, k) = match (measured(mem, a), measured(mem, b)) {
         (Some(of), None) => (compare, of, known(mem, b)?),
@@ -175,6 +176,29 @@ pub fn before_cut(store: &Store, mem: &Mem, of: Value, v: Value) -> Option<Quest
         .then_some(question)
 }
 
+/// What has to be asked before `substring` cuts between two places, behind another unit each: which of the units comes first.
+/// The answer is yes where that is the one of `to`.
+pub fn before_order(store: &Store, mem: &Mem, of: Value, places: [Value; 2]) -> Option<Question> {
+    let [from, to] = places.map(|v| place(store, mem, of, v, Negative::Zero));
+    let question = order(store, of, from?, to?)?;
+    unknown::fixed(store, mem, question)
+        .is_none()
+        .then_some(question)
+}
+
+fn order(store: &Store, of: Value, from: Place, to: Place) -> Option<Question> {
+    // With one unit more at most, what is behind the first is still not behind the second.
+    let (Place::Behind { unit: a, by: 0 | 1 }, Place::Behind { unit: b, by: 0 | 1 }) = (from, to)
+    else {
+        return None;
+    };
+    if a == b {
+        return None;
+    }
+    let first = format!("^[^\\u{a:04x}\\u{b:04x}]*\\u{b:04x}");
+    Some(Question::Match(pattern::ready(store, &first, ""), of, 0))
+}
+
 /// A place as an argument gives it.
 #[derive(Clone, Copy)]
 enum Place {
@@ -209,6 +233,7 @@ fn place(store: &Store, mem: &Mem, of: Value, v: Value, negative: Negative) -> O
         // A text has fewer units than an `u32` counts.
         let v = if v.is_nan() { 0.0 } else { v.trunc() };
         match negative {
+            _ if v >= f64::from(u32::MAX) => Bound::End(0),
             _ if v >= 0.0 => Bound::Start(v as u32),
             Negative::FromEnd => Bound::End(-v as u32),
             Negative::Zero => Bound::Start(0),
@@ -266,16 +291,34 @@ pub fn cut(
     let end = |place: Place| matches!(place, Place::Counted(Bound::End(0)));
     if negative == Negative::Zero && !start(from) && !end(to) {
         // §22.1.3.25 step 8 and 9: from the lesser to the greater, whichever that is.
-        if from.before(&units) > to.before(&units) {
+        let turned = match (from, to) {
+            (Place::Counted(Bound::Start(a)), Place::Counted(Bound::Start(b))) => Some(a > b),
+            (Place::Behind { unit: a, by: first }, Place::Behind { unit: b, by: last })
+                if a == b =>
+            {
+                Some(first > last)
+            }
+            _ if start(to) || end(from) => Some(true),
+            _ => order(store, of, from, to).and_then(|asks| unknown::fixed(store, mem, asks)),
+        };
+        if turned.unwrap_or(from.before(&units) > to.before(&units)) {
             (from, to) = (to, from);
         }
-        if !matches!((from, to), (Place::Counted(Bound::Start(a)), Place::Counted(Bound::Start(b))) if a <= b)
-        {
-            // Which one that is, another text may say otherwise.
+        if turned.is_none() {
+            // Another text may have them the other way round.
             (from, to) = (at_hand(from), at_hand(to));
         }
     }
-    if let Place::Behind { by: 2.., .. } = to {
+    // Both behind one place of the text: counted from there.
+    let behind = match (from, to) {
+        (Place::Behind { unit: a, by: first }, Place::Behind { unit: b, by: last })
+            if a == b && first <= last =>
+        {
+            Some((a, first, last))
+        }
+        _ => None,
+    };
+    if let (Place::Behind { by: 2.., .. }, None) = (to, behind) {
         to = at_hand(to);
     }
     if matches!(from, Place::Counted(Bound::End(1..))) && !matches!(to, Place::Counted(_)) {
@@ -289,6 +332,15 @@ pub fn cut(
     // The end first: that moves no place counted from the start.
     let mut cuts = Vec::new();
     match (from, to) {
+        _ if let Some((unit, first, last)) = behind => {
+            cuts.push(Cutting::Split(Split {
+                unit,
+                from: 1,
+                to: ALL,
+            }));
+            let [first, last] = [first, last].map(Bound::Start);
+            cuts.push(Cutting::Places(Places::between(first, last)));
+        }
         (Place::Counted(from), Place::Counted(to)) => {
             cuts.push(Cutting::Places(Places::between(from, to)));
         }

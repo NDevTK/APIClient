@@ -14,8 +14,8 @@ use apiclient_net_stack::http::http_connection_info::HttpConnectionInfo;
 use apiclient_net_stack::http::http_request_headers::HttpRequestHeaders;
 use apiclient_net_stack::http::http_request_info::HttpRequestInfo;
 use apiclient_net_stack::socket::transport_client_socket_pool::Pool;
-use apiclient_net_stack::url::gurl::Gurl;
 use apiclient_net_stack::url_request::url_request_http_job::{Response, UrlRequestHttpJob};
+use url::Url;
 
 /// The request the transaction sends: the zone's fields, and the body as an in-memory element, as the network
 /// service reads a body of bytes (url_loader_util.cc's CreateUploadDataStream).
@@ -32,7 +32,7 @@ fn request_info(request: &Request, privacy_mode: PrivacyMode) -> HttpRequestInfo
         stream
     });
     HttpRequestInfo {
-        url: Gurl::new(&request.url),
+        url: Url::parse(&request.url, None).expect("the zone sends an address that it parsed"),
         method: request.method.as_bytes().to_vec(),
         extra_headers,
         upload_data_stream,
@@ -146,7 +146,7 @@ mod tests {
             priority_incremental: true,
         };
         let info = request_info(&request, PrivacyMode::Enabled);
-        assert_eq!(info.url.spec(), "https://example.test/a");
+        assert_eq!(info.url.as_str(), "https://example.test/a");
         assert_eq!(info.method, b"POST");
         assert_eq!(
             info.extra_headers.get_header(b"User-Agent"),

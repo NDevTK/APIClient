@@ -1,6 +1,6 @@
 //! ECMAScript §27.2 Promise Objects, and the jobs they make.
 
-use crate::builtins::{Call, ConstantOf, Native, Role, Stop, now, steps, tag, tail};
+use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag, tail};
 use crate::call::{Args, is_constructor};
 use crate::generator::{self, NEXT, RETURN, THROW};
 use crate::interpret::Interpreter;
@@ -11,7 +11,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate;
 use crate::property::Key;
 use crate::realm::Intrinsic::{self, *};
-use crate::store::{Name, PLAIN};
+use crate::store::{CONFIGURABLE, Name, PLAIN};
 use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -94,6 +94,39 @@ pub const NATIVES: &[Native] = &[
         Ok(call.interpreter.iterator_result(call.mem, value, done))
     })
     .role(Role::Loose),
+    steps(Global, "module fulfilled", 0, 0, |s| {
+        let module = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::FinishModule, [module])
+    })
+    .role(Role::Loose),
+    steps(Global, "module rejected", 1, 0, |s| {
+        let module = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::FailModule, [module, s.at(A)])
+    })
+    .role(Role::Loose),
+    steps(Global, "import fulfilled", 0, 0, |s| {
+        let of = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::SettleImport, [of])
+    })
+    .role(Role::Loose),
+    steps(Global, "import rejected", 1, 0, |s| {
+        let of = s.mem.get(s.object(CALLEE)).own_cell(1);
+        s.run_last(Machine::SettleImport, [of, s.at(A)])
+    })
+    .role(Role::Loose),
+    // The getter of a namespace's property whose binding has no value yet.
+    steps(Global, "early", 0, 0, |s| {
+        let name = s.mem.get(s.object(CALLEE)).own_cell(1);
+        // Chrome 159's words, whose namespaces are read through the binding layer's getters.
+        let name = s.interpreter.show(s.mem, name);
+        let text = format!(
+            "Failed to read the '{name}' property from 'Module': Cannot access '{name}' before initialization"
+        );
+        let of = Intrinsic::ReferenceErrorPrototype;
+        let error = s.interpreter.error(s.mem, of, &text);
+        Next::Throw(error)
+    })
+    .role(Role::Loose),
     steps(Global, "close iterator", 1, 1, |s| match s.stage() {
         0 => {
             let with = s.mem.get(s.object(CALLEE)).own_cell(1);
@@ -106,6 +139,31 @@ pub const NATIVES: &[Native] = &[
 
 pub const CONSTANTS: &[ConstantOf] = &[
     tag(PromisePrototype, "Promise"),
+    // §27.3.3.1 and §27.5.1.1, and those of §27.4.3.1 and §27.6.1.1: each pair has the other.
+    (
+        GeneratorPrototype,
+        "constructor",
+        Constant::Object(GeneratorFunctionPrototype),
+        CONFIGURABLE,
+    ),
+    (
+        AsyncGeneratorPrototype,
+        "constructor",
+        Constant::Object(AsyncGeneratorFunctionPrototype),
+        CONFIGURABLE,
+    ),
+    (
+        GeneratorFunctionPrototype,
+        "prototype",
+        Constant::Object(GeneratorPrototype),
+        CONFIGURABLE,
+    ),
+    (
+        AsyncGeneratorFunctionPrototype,
+        "prototype",
+        Constant::Object(AsyncGeneratorPrototype),
+        CONFIGURABLE,
+    ),
     tag(GeneratorPrototype, "Generator"),
     tag(GeneratorFunctionPrototype, "GeneratorFunction"),
     tag(AsyncFunctionPrototype, "AsyncFunction"),
@@ -137,12 +195,28 @@ pub enum Reaction {
 /// The kinds of a job, which its `Row` begins with.
 const REACTS: i32 = 0;
 const RESOLVES: i32 = 1;
+/// It calls a function: HTML §8.1.7.2 "queue a microtask" by script.
+const CALLS: i32 = 2;
+/// A microtask that is a machine.
+const RUNS: i32 = 3;
 
 pub fn is_promise(mem: &Mem, v: Value) -> bool {
     v.as_object().is_some_and(|r| mem.get(r).is(Class::Promise))
 }
 
+fn job_of(mem: &mut Mem, job: &[Value]) -> Value {
+    let list = List::default().extend(mem, job.iter().copied());
+    Row::value(Row::of(mem, list))
+}
+
 impl Interpreter<'_> {
+    /// HTML §8.1.7.2 "queue a microtask", for who has no interpreter at hand: the path's queue, and a job that runs the machine, to
+    /// be pushed to it as often as it shall run.
+    pub fn microtask(&self, mem: &mut Mem, machine: Machine) -> (Ref<Row>, Value) {
+        let job = job_of(mem, &[Value::int(RUNS), Value::int(machine.number())]);
+        (mem.get(self.path).jobs, job)
+    }
+
     /// A new promise of the realm's own class, pending.
     pub fn new_promise(&self, mem: &mut Mem) -> Value {
         let above = self.intrinsic(mem, PromisePrototype);
@@ -161,10 +235,14 @@ impl Interpreter<'_> {
 
     /// ECMAScript §9.5.5 HostEnqueuePromiseJob ( job, realm ).
     fn enqueue(&self, mem: &mut Mem, job: &[Value]) {
-        let list = List::default().extend(mem, job.iter().copied());
-        let job = Row::value(Row::of(mem, list));
+        let job = job_of(mem, job);
         let jobs = mem.get(self.path).jobs;
         Row::push(mem, jobs, job);
+    }
+
+    /// HTML §8.1.7.2 "queue a microtask" that calls the function.
+    pub fn queue_microtask(&self, mem: &mut Mem, callback: Value) {
+        self.enqueue(mem, &[Value::int(CALLS), callback]);
     }
 
     /// ECMAScript §27.2.1.4 FulfillPromise ( promise, value ) and §27.2.1.7 RejectPromise ( promise, reason ).
@@ -298,6 +376,11 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
     const REJECT: usize = OWN + 1;
     let resolves = s.at(A) == Value::int(RESOLVES);
     match s.stage() {
+        0 if s.at(A) == Value::int(CALLS) => tail(s.at(B), Value::UNDEFINED, Args::NONE),
+        0 if s.at(A) == Value::int(RUNS) => {
+            let machine = s.at(B).as_int().expect("a machine's number");
+            s.run_last(Machine::of(machine), [])
+        }
         0 if resolves => {
             let promise = s.at(B);
             let [resolve, reject] = s.interpreter.resolving(s.mem, promise);

@@ -103,14 +103,17 @@ rmSync(dir, { recursive: true, force: true });
 const lost = err.split('\n').filter((l) => l.includes('@INSTANCEGONE') || l.includes('@E ')).map((l) => l.slice(0, 400));
 // The person's page, the solver of each of the two pages, and one that is written down as its page is come back to.
 const MOST = 4;
-const [first, last] = [seen[0]?.largest, Math.max(...seen.slice(-4).map((v) => v.largest))];
+// How large a solver is at one visit is how far it came by then, a few times the smallest, so the halves of the session are
+// compared and no visit by itself.
+const mean = (visits) => Math.round(visits.reduce((sum, v) => sum + v.largest, 0) / visits.length);
+const half = seen.length >> 1, [early, late] = [mean(seen.slice(0, half)), mean(seen.slice(half))];
 const again = [...err.matchAll(/^\[host\] @RESIDUE .*\n/gm)].length;
 const rows = [
   [`${VISITS} pages are shown, answer a press and end once left`, seen.length === VISITS && seen.every((v) => v.ok), `${seen.length}`],
   ['each page tells of its hiding once', count('hides') === seen.length && count('hidden') === seen.length,
    `${count('hides')} pagehide, ${count('hidden')} visibilitychange`],
   [`at most ${MOST} engine processes at any visit`, seen.every((v) => v.engines <= MOST), `${seen.map((v) => v.engines).join(' ')}`],
-  ['the largest is no larger at the last four visits than half as much again as at the first', last <= first * 1.5, `${first}, then ${last} MiB`],
+  ['the largest is on average no more than a quarter larger in the later half of the visits', late <= early * 1.25, `${early}, then ${late} MiB`],
   ['a page come back to goes on with its own frontier', again > 0, `${again} resumed`],
   ['the session ends with status 0 and loses no instance', code === '0' && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`],
 ];

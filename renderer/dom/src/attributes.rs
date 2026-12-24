@@ -1,8 +1,11 @@
 //! DOM §4.9.1 Interface NamedNodeMap: an element's attribute list, as one record of names and values.
 
 use crate::name::QName;
+use crate::node::{self, Node, Tree};
+use crate::observe;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::object::Row;
+use renderer_js::store::Store;
 
 /// Attributes a record holds itself: more are in the list its one cell names.
 const DIRECT: usize = 15;
@@ -97,10 +100,73 @@ impl Attributes {
 
     /// The attributes with `name` added at their end.
     pub fn with(mem: &mut Mem, r: Ref<Attributes>, name: QName, value: Value) -> Ref<Attributes> {
-        let pairs: Vec<Value> = Self::all(mem, r)
-            .flat_map(|(name, value)| [name.value(), value])
-            .chain([name.value(), value])
-            .collect();
+        let mut pairs = Self::pairs(mem, r);
+        pairs.extend([name.value(), value]);
         Self::of(mem, &pairs, List::default(), false)
     }
+
+    /// The place of the attribute `name`.
+    pub fn place(mem: &Mem, r: Ref<Attributes>, name: QName) -> Option<u32> {
+        (0..Self::len(mem, r)).find(|i| Self::get(mem, r, *i).is_some_and(|a| a.0 == name))
+    }
+
+    /// The attributes with the value of the one at `at` replaced: these themselves where no one else holds them.
+    pub fn changed(mem: &mut Mem, r: Ref<Attributes>, at: u32, value: Value) -> Ref<Attributes> {
+        let of = mem.get(r);
+        assert!(at < of.count, "a write past an element's attributes");
+        if of.shared != 0 {
+            let mut pairs = Self::pairs(mem, r);
+            pairs[at as usize * 2 + 1] = value;
+            return Self::of(mem, &pairs, List::default(), false);
+        }
+        let at = at * 2 + 1;
+        if of.count as usize <= DIRECT {
+            mem.edit(r).row[at as usize] = value;
+        } else {
+            let all = mem.get(Row::at(of.row[0])).cells;
+            all.set(mem, at, value);
+        }
+        r
+    }
+
+    /// The attributes without the one at `at`.
+    pub fn without(mem: &mut Mem, r: Ref<Attributes>, at: u32) -> Ref<Attributes> {
+        let mut pairs = Self::pairs(mem, r);
+        pairs.drain(at as usize * 2..at as usize * 2 + 2);
+        Self::of(mem, &pairs, List::default(), false)
+    }
+
+    fn pairs(mem: &Mem, r: Ref<Attributes>) -> Vec<Value> {
+        let all = Self::all(mem, r);
+        all.flat_map(|(name, value)| [name.value(), value])
+            .collect()
+    }
+}
+
+/// DOM §4.9 "set an attribute value" of an element, by a name whose prefix follows from its namespace.
+pub fn set(store: &Store, mem: &mut Mem, element: Ref<Node>, name: QName, value: Value) {
+    node::note_name(store, mem, mem.get(element).owner(), name, value);
+    let old = node::attributes(mem, element);
+    let was = Attributes::find(mem, old, name).unwrap_or(Value::HOLE);
+    observe::changes(mem, element, Some(name), was);
+    let new = match Attributes::place(mem, old, name) {
+        Some(at) => Attributes::changed(mem, old, at, value),
+        None => Attributes::with(mem, old, name, value),
+    };
+    node::set_attributes(mem, element, new);
+}
+
+/// DOM §4.9 "remove an attribute by namespace and local name": what it was, if the element had it.
+pub fn remove(mem: &mut Mem, element: Ref<Node>, name: QName) -> Option<Value> {
+    let old = node::attributes(mem, element);
+    let at = Attributes::place(mem, old, name)?;
+    let value = Attributes::get(mem, old, at).map(|attribute| attribute.1);
+    observe::changes(mem, element, Some(name), value.unwrap_or(Value::HOLE));
+    let new = Attributes::without(mem, old, at);
+    node::set_attributes(mem, element, new);
+    value
+}
+
+pub fn get(mem: &Mem, element: Ref<Node>, name: QName) -> Option<Value> {
+    Attributes::find(mem, node::attributes(mem, element), name)
 }

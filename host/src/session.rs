@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use apiclient_zone::egress_url::origin_serialization;
 use fetch_metadata::{Mode, Origin};
 use sha2::{Digest, Sha256};
 use url::Url;
@@ -897,8 +898,8 @@ struct LeftPage {
 struct PageView {
     /// The window's sink for the person's world's pictures: None while it has none to show, as a crashed tab.
     show: Box<dyn FnMut(Option<Picture>)>,
-    /// Closes the window; None once it did (close_window).
-    close: Option<Box<dyn FnOnce()>>,
+    /// What closes the window (close_window), and closed it already where the session was held.
+    quit: std::sync::Arc<crate::quit_watch::QuitWatch>,
     raise: Box<dyn Fn()>,
     /// The window's pointer over the page: the sink, the cursor of each document under it, and the one it has.
     dress: Box<dyn Fn(Cursor)>,
@@ -1161,8 +1162,8 @@ struct Presses {
 pub struct WindowSinks {
     /// Shows a picture of the person's world, or none while it has none (a crashed tab).
     pub show: Box<dyn FnMut(Option<Picture>)>,
-    /// Closes the window, asked once, as the session begins to stop.
-    pub close: Box<dyn FnOnce()>,
+    /// What closes the window, as the session begins to stop or where it is held.
+    pub quit: std::sync::Arc<crate::quit_watch::QuitWatch>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn()>,
     /// What the pointer looks like over the page.
@@ -2614,6 +2615,15 @@ impl Session {
     /// of the person's world is asked in turn, and a session with no window, or with no such instance, stops at
     /// once. One arriving while a quit is checked or committed asks nothing more, as Chromium's quit does.
     fn take_close_requests(&mut self) {
+        let held = self.view.as_ref().is_some_and(|v| v.quit.is_held());
+        if held && !apiclient_sandbox::platform::session_ending() {
+            // The window went while the session was held, so no page is asked, as one is not that does not answer.
+            if self.quit != Quit::Committed {
+                eprintln!("[host] @QUITCOMMITTED {{\"held\":true}}");
+                self.quit = Quit::Committed;
+            }
+            return;
+        }
         let n = apiclient_sandbox::platform::close_requests();
         if n == self.closes_taken {
             return;
@@ -2677,6 +2687,7 @@ impl Session {
                 serde_json::json!({"instance": at.0, "why": "canceled-by-beforeunload"})
             );
             self.quit = Quit::Idle;
+            apiclient_sandbox::platform::withdraw_close_requests();
         } else {
             self.quit_next();
         }
@@ -2793,7 +2804,7 @@ impl Session {
         );
         self.view = Some(PageView {
             show: window.show,
-            close: Some(window.close),
+            quit: window.quit,
             raise: window.raise,
             dress: window.dress,
             cursors: BTreeMap::new(),
@@ -3049,8 +3060,8 @@ impl Session {
             *root = Some(id);
             process.tap_console();
         }
-        let url = Url::parse(&seated.record.url)
-            .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
+        let url = Url::parse(&seated.record.url, None)
+            .expect("the seated document's URL is one the zone parsed");
         // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
         let group = self.reg.new_group(role);
         self.random.page(group, secret);
@@ -3508,8 +3519,8 @@ impl Session {
     /// continued), and what the session still does, the pages' unloading and the solver's parks, needs no window.
     /// Chrome 159.0.8154.112 hides its window at the same point (browser_view.cc's OnWindowCloseRequested).
     fn close_window(&mut self) {
-        if let Some(close) = self.view.as_mut().and_then(|v| v.close.take()) {
-            close();
+        if let Some(v) = &self.view {
+            v.quit.close();
         }
     }
 
@@ -3803,13 +3814,20 @@ impl Session {
                 .chain(self.exit_sends.filter(|&t| t > Instant::now()))
                 .chain(self.busy_due())
                 .min();
-            let next = self.pump.next_any(due).unwrap_or_else(|| {
-                assert!(
-                    out.is_empty() && self.view.is_some(),
-                    "a step or a send that is out is a peer the pump holds"
-                );
-                self.pump.next_wake()
-            });
+            let quit = self.view.as_ref().map(|v| v.quit.clone());
+            let wait = || {
+                self.pump.next_any(due).unwrap_or_else(|| {
+                    assert!(
+                        out.is_empty() && self.view.is_some(),
+                        "a step or a send that is out is a peer the pump holds"
+                    );
+                    self.pump.next_wake()
+                })
+            };
+            let next = match quit {
+                Some(q) => q.resting(wait),
+                None => wait(),
+            };
             let (peer, ev) = match next {
                 // The person's stop, while every instance's step and the network's sends may be out: the loop's
                 // head wakes the resting instances, and each instance parks at its next step.
@@ -5069,7 +5087,7 @@ impl Session {
             self.instances[i].observed,
             "a history.load from an instance no window presents".to_owned(),
         )?;
-        let parsed = Url::parse(url).expect("notice.rs judged the URL");
+        let parsed = Url::parse(url, None).expect("notice.rs judged the URL");
         let of_the_instance = self.reg.origin(at).map(serialized_origin)
             == Some(serialized_origin(&origin_of_url(&parsed)));
         refuse_unless(
@@ -5485,7 +5503,8 @@ impl Session {
         if self.stopping() {
             self.waiting_trunks.clear();
         }
-        if self.park_lock_owed.is_some() {
+        // While the browser may be about to end, none is started; a page may still keep it.
+        if self.park_lock_owed.is_some() || apiclient_sandbox::platform::closing() {
             return Ok(());
         }
         for t in std::mem::take(&mut self.waiting_trunks) {
@@ -7299,9 +7318,7 @@ impl Session {
     /// asks what this request answered.
     fn route_seed(&mut self, i: usize, r: RouteSeed) {
         let address = r.address.to_string();
-        let claim = r
-            .finding
-            .map(|f| (r.address.origin().ascii_serialization(), f));
+        let claim = r.finding.map(|f| (origin_serialization(&r.address), f));
         if let Some(c) = &claim
             && self.claims.insert(c.clone(), false).is_some()
         {
@@ -7359,7 +7376,7 @@ impl Session {
         let zone = &self.zone;
         let held = |page: &str| zone.navigation(page).is_some_and(|n| n.person.is_some());
         for p in self.store.chains.proposals(held) {
-            let url = Url::parse(&p.writer).expect("a page the zone loaded has a URL");
+            let url = Url::parse(&p.writer, None).expect("a page the zone loaded has a URL");
             let from = self
                 .instances
                 .iter()
@@ -8279,8 +8296,8 @@ impl Session {
         else {
             return Ok(());
         };
-        let u = Url::parse(&url)
-            .unwrap_or_else(|e| panic!("the child's URL {url:?} is not a URL: {e}"));
+        let u = Url::parse(&url, None)
+            .unwrap_or_else(|| panic!("the child's URL {url:?} is not a URL"));
         let group = self
             .reg
             .group(at)
@@ -8390,8 +8407,8 @@ impl Session {
         else {
             return Ok(());
         };
-        let u = Url::parse(&url)
-            .unwrap_or_else(|e| panic!("the top-level URL {url:?} is not a URL: {e}"));
+        let u = Url::parse(&url, None)
+            .unwrap_or_else(|| panic!("the top-level URL {url:?} is not a URL"));
         // A top-level document's top-level creation URL is its own.
         let secure = secure_context(&url);
         let (origin, cluster) =
@@ -8981,12 +8998,13 @@ fn fold_parked(
 /// `store` as refused rows, each keyed by the zone's order of its first refusal.
 fn fold_refused(store: &mut RecordStore, zone: &ZoneFetch, seen: &mut u64) {
     for (seq, s) in zone.refused_since(*seen) {
-        let url = Url::parse(&s.url).expect("the zone's egress decision parsed the URL it refused");
+        let url =
+            Url::parse(&s.url, None).expect("the zone's egress decision parsed the URL it refused");
         store.refused(RefusedRow {
             seq,
             method: s.method.clone(),
             url: s.url.clone(),
-            origin: url.origin().ascii_serialization(),
+            origin: origin_serialization(&url),
             signal: s.signal.to_owned(),
             value: s.value.to_owned(),
             sightings: s.sightings,
@@ -9259,9 +9277,9 @@ mod tests {
     #[test]
     fn dishonest_container_policy() {
         use crate::registry::{InstanceId, Registry};
-        let u = Url::parse("https://a.test/").unwrap();
+        let u = Url::parse("https://a.test/", None).unwrap();
         let a = crate::fetch::origin_of_url(&u);
-        let b = crate::fetch::origin_of_url(&Url::parse("https://b.test/").unwrap());
+        let b = crate::fetch::origin_of_url(&Url::parse("https://b.test/", None).unwrap());
         let pp = |v: &'static [u8]| [(&b"Permissions-Policy"[..], v)];
         let inherited = InheritedPolicy::parse(
             "autoplay=Enabled;cross-origin-isolated=Disabled;focus-without-user-activation=Enabled;\

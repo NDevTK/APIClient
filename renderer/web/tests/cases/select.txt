@@ -1,0 +1,116 @@
+# Google Chrome for Testing 159.0.8154.112
+true b null
+html,body,a,p,b,span,l,li,li,li,form,i1,i2,i3,i4,s,o1,o2,t,o 44
+p => p,b true
+.x => a,p,li true
+#a .x => p true
+#a > p + p => b true
+li:nth-child(2) => li true
+li:last-child, #a => a,li true
+li:not(.x) => li,li true
+div:has(span) => a true
+[class~=y] => a,span true
+:root => html true
+:scope => html true
+:scope > body => body true
+html > body > :first-child => a true
+::before =>  true
+p::before, #b => b true
+:host =>  true
+& => html true
+& > body => body true
+#a, #a, div => a,ce true
+input:checked => i1,r3 true
+:checked => i1,o2,o4,r3 true
+:disabled => i2,o3,fieldset,b2 true
+:enabled => i1,i3,i4,s,o1,o2,t,o4,o5,ta,b1,b3,r1,r2,r3 true
+:required => i4 true
+:optional => i1,i2,i3,s,t,ta,b1,b2,b3,r1,r2,r3 true
+:read-only => html,body,a,p,b,span,l,li,li,li,form,i1,i2,i4,s,o1,o2,t,o3,o4,o5,fieldset,legend,b1,b2,b3,h1,h2,d,e,p1,p2,c1,r1,r2,r3,v true
+:read-write => i3,ta,ce,ci true
+:placeholder-shown => i3 true
+:link => h1,sa true
+:any-link => h1,sa true
+:visited =>  true
+:hover =>  true
+:focus =>  true
+:active =>  true
+:target =>  true
+:default => i1,o2,b1,r3 true
+:indeterminate => p1,r1,r2 true
+:defined => html,body,a,p,b,span,l,li,li,li,form,i1,i2,i3,i4,s,o1,o2,t,o3,o4,o5,ta,fieldset,legend,b1,b2,b3,h1,h2,d,e,p1,p2,r1,r2,r3,v,ce,ci,g,lg,sa true
+:not(:defined) => c1 true
+[open] => d true
+:open => d true
+:empty => span,i1,i2,i3,i4,ta,b1,b2,b3,d,e,p1,p2,c1,r1,r2,r3,v,ci,lg,sa true
+:paused => v true
+:playing =>  true
+:muted =>  true
+linearGradient => lg true
+lineargradient => lg true
+[viewbox] => g true
+svg a => sa true
+:modal =>  true
+:popover-open =>  true
+:fullscreen =>  true
+:-webkit-autofill =>  true
+:autofill =>  true
+:-webkit-any-link => h1,sa true
+::-webkit-foo =>  true
+:first-child:last-child => html,body,span,b1,ci true
+*|p => p,b true
+|p =>  true
+"" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': The provided selector is empty. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': The provided selector is empty. true
+" " SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': ' ' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': ' ' is not a valid selector. true
+"1" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '1' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '1' is not a valid selector. true
+"#1" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '#1' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '#1' is not a valid selector. true
+"." SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '.' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '.' is not a valid selector. true
+"a," SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': 'a,' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': 'a,' is not a valid selector. true
+",a" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': ',a' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': ',a' is not a valid selector. true
+"> a" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '> a' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '> a' is not a valid selector. true
+"a >" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': 'a >' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': 'a >' is not a valid selector. true
+"a:foo" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': 'a:foo' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': 'a:foo' is not a valid selector. true
+":not()" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': ':not()' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': ':not()' is not a valid selector. true
+"[a"  | undefined
+"[a=]" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '[a=]' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '[a=]' is not a valid selector. true
+"[a=b"  | undefined
+"a|b" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': 'a|b' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': 'a|b' is not a valid selector. true
+"p::foo" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': 'p::foo' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': 'p::foo' is not a valid selector. true
+"a{}" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': 'a{}' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': 'a{}' is not a valid selector. true
+"\"" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '"' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '"' is not a valid selector. true
+"a b\n"  | undefined
+"#a:has(" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '#a:has(' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '#a:has(' is not a valid selector. true
+":is()"  | undefined
+":is(!)"  | undefined
+"a\\"  | undefined
+"!" SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '!' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '!' is not a valid selector. true
+null  | undefined
+undefined  | undefined
+1 SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '1' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '1' is not a valid selector. true
+{} SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': '[object Object]' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': '[object Object]' is not a valid selector. true
+[] SyntaxError 12 Failed to execute 'querySelectorAll' on 'Document': The provided selector is empty. true | SyntaxError 12 Failed to execute 'querySelector' on 'Document': The provided selector is empty. true
+["p","li"] p,b,li,li,li | p
+TypeError undefined Failed to execute 'querySelector' on 'Document': 1 argument required, but only 0 present. false TypeError undefined Failed to execute 'querySelector' on 'Document': Cannot convert a Symbol value to a string false
+b undefined undefined undefined false
+p,b p,b p,b 
+p,b  span null
+true true true false true true
+SyntaxError 12 Failed to execute 'matches' on 'Element': The provided selector is empty. true | SyntaxError 12 Failed to execute 'matches' on 'Element': '!' is not a valid selector. true | SyntaxError 12 Failed to execute 'closest' on 'Element': 'p,' is not a valid selector. true | SyntaxError 12 Failed to execute 'webkitMatchesSelector' on 'Element': '!' is not a valid selector. true
+a true a true null b
+body null a
+true 2 true undefined null 0,1
+2 3 false
+2 true true true false false 
+span null
+2 b 0 0
+0 0 1 0
+[object HTMLParagraphElement] 0 0 0
+SyntaxError 12 Failed to execute 'querySelector' on 'DocumentFragment': '!' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelectorAll' on 'Element': '!' is not a valid selector. true | SyntaxError 12 Failed to execute 'querySelector' on 'Element': The provided selector is empty. true
+1 0 1 0
+1 0 1 0 1
+0 0 true
+querySelector 1 true true false
+querySelectorAll 1 true true false
+matches 1 false false false
+closest 1 false false false
+webkitMatchesSelector 1 false false false

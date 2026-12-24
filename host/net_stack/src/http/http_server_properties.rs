@@ -15,6 +15,7 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::{Rc, Weak};
+use url::Host;
 
 use super::alternative_service::{
     AlternativeService, AlternativeServiceInfo, AlternativeServiceInfoVector,
@@ -29,6 +30,7 @@ use crate::base::ip_address::IpAddress;
 use crate::base::lru_cache::LruCache;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
 use crate::base::privacy_mode::PrivacyMode;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::single_thread_task_runner::{OnceClosure, SingleThreadTaskRunner};
 use crate::base::string_number_conversions::string_to_int;
 use crate::base::string_split::{SplitResult, WhitespaceHandling, split_string_piece};
@@ -39,9 +41,6 @@ use crate::quiche::quic::core::quic_bandwidth::QuicBandwidth;
 use crate::quiche::quic::core::quic_server_id::QuicServerId;
 use crate::quiche::quic::core::quic_versions::ParsedQuicVersion;
 use crate::ssl::ssl_config::{NextProto, SslConfig};
-use crate::url::scheme_host_port::SchemeHostPort;
-use crate::url::url_canon_ip::CanonHostInfo;
-use crate::url::url_constants::{HTTP_SCHEME, HTTPS_SCHEME, WS_SCHEME, WSS_SCHEME};
 
 /// kMaxRecentlyBrokenAlternativeServiceEntries.
 pub const MAX_RECENTLY_BROKEN_ALTERNATIVE_SERVICE_ENTRIES: usize = 200;
@@ -108,7 +107,7 @@ impl ServerInfoMapKey {
         use_network_anonymization_key: bool,
     ) -> Self {
         debug_assert!(
-            server.scheme() != WS_SCHEME && server.scheme() != WSS_SCHEME,
+            server.scheme() != "ws" && server.scheme() != "wss",
             "{server:?} is normalized before it keys server info"
         );
         Self {
@@ -161,23 +160,15 @@ pub type QuicServerInfoMap = LruCache<QuicServerInfoMapKey, String>;
 /// NormalizeSchemeHostPort: ws and wss share http's and https's properties.
 fn normalize_scheme_host_port(scheme_host_port: &SchemeHostPort) -> SchemeHostPort {
     match scheme_host_port.scheme() {
-        WSS_SCHEME => SchemeHostPort::new(
-            HTTPS_SCHEME,
-            scheme_host_port.host(),
-            scheme_host_port.port(),
-        ),
-        WS_SCHEME => SchemeHostPort::new(
-            HTTP_SCHEME,
-            scheme_host_port.host(),
-            scheme_host_port.port(),
-        ),
+        "wss" => SchemeHostPort::new("https", scheme_host_port.host(), scheme_host_port.port()),
+        "ws" => SchemeHostPort::new("http", scheme_host_port.host(), scheme_host_port.port()),
         _ => scheme_host_port.clone(),
     }
 }
 
 fn debug_assert_normalized(server: &SchemeHostPort) {
     debug_assert!(
-        server.scheme() != WS_SCHEME && server.scheme() != WSS_SCHEME,
+        server.scheme() != "ws" && server.scheme() != "wss",
         "{server:?} was normalized"
     );
 }
@@ -312,7 +303,7 @@ impl State {
         network_anonymization_key: &NetworkAnonymizationKey,
     ) -> bool {
         assert!(
-            server.scheme() == HTTP_SCHEME || server.scheme() == HTTPS_SCHEME,
+            server.scheme() == "http" || server.scheme() == "https",
             "HTTP/2 support is asked of {server:?}"
         );
         if server.host().is_empty() {
@@ -398,7 +389,7 @@ impl State {
         }
 
         if self.try_quic_by_default
-            && origin.scheme() == HTTPS_SCHEME
+            && origin.scheme() == "https"
             && origin.port() != 0
             && !origin.host().is_empty()
         {
@@ -519,11 +510,10 @@ impl State {
         }
 
         // A host under a canonical suffix becomes the suffix's canonical host.
-        if origin.scheme() == HTTPS_SCHEME
+        if origin.scheme() == "https"
             && let Some(canonical_suffix) = get_canonical_suffix(origin.host())
         {
-            let canonical_server =
-                SchemeHostPort::new(HTTPS_SCHEME, canonical_suffix, origin.port());
+            let canonical_server = SchemeHostPort::new("https", canonical_suffix, origin.port());
             let canonical_key =
                 self.create_server_info_key(&canonical_server, network_anonymization_key);
             self.canonical_alt_svc_map
@@ -582,7 +572,7 @@ impl State {
 
     /// GetKnownAltSvcHost: an https server's QUIC hint, exact or by the longest wildcard suffix it ends with.
     fn get_known_alt_svc_host(&self, server: &SchemeHostPort) -> Option<AlternativeService> {
-        if server.scheme() != HTTPS_SCHEME {
+        if server.scheme() != "https" {
             return None;
         }
         if let Some(known) = self.known_alternative_service_map.get(server) {
@@ -603,11 +593,11 @@ impl State {
         server: &SchemeHostPort,
         network_anonymization_key: &NetworkAnonymizationKey,
     ) -> Option<&SchemeHostPort> {
-        if server.scheme() != HTTPS_SCHEME {
+        if server.scheme() != "https" {
             return None;
         }
         let canonical_suffix = get_canonical_suffix(server.host())?;
-        let canonical_server = SchemeHostPort::new(HTTPS_SCHEME, canonical_suffix, server.port());
+        let canonical_server = SchemeHostPort::new("https", canonical_suffix, server.port());
         self.canonical_alt_svc_map
             .get(&self.create_server_info_key(&canonical_server, network_anonymization_key))
     }
@@ -630,13 +620,13 @@ impl State {
         server: &SchemeHostPort,
         network_anonymization_key: &NetworkAnonymizationKey,
     ) {
-        if server.scheme() != HTTPS_SCHEME {
+        if server.scheme() != "https" {
             return;
         }
         let Some(canonical_suffix) = get_canonical_suffix(server.host()) else {
             return;
         };
-        let canonical_server = SchemeHostPort::new(HTTPS_SCHEME, canonical_suffix, server.port());
+        let canonical_server = SchemeHostPort::new("https", canonical_suffix, server.port());
         let canonical_key =
             self.create_server_info_key(&canonical_server, network_anonymization_key);
         self.canonical_alt_svc_map.remove(&canonical_key);
@@ -701,17 +691,14 @@ impl State {
         alternate_port_string: &str,
         is_suffix: bool,
     ) {
-        let mut host_info = CanonHostInfo::default();
-        let Ok(canon_host) = String::from_utf8(canonicalize_host(host.as_bytes(), &mut host_info))
-        else {
-            return;
-        };
+        let host = canonicalize_host(host.as_bytes());
+        let canon_host = host.as_ref().map_or_else(String::new, Host::to_string);
         if is_suffix {
             // A suffix starts with a dot, so "evil-example.com" does not match "example.com".
             if !canon_host.starts_with('.') {
                 return;
             }
-        } else if !host_info.is_ip_address()
+        } else if host.and_then(|host| host.ip()).is_none()
             && !is_canonicalized_host_compliant(canon_host.as_bytes())
         {
             return;
@@ -738,7 +725,7 @@ impl State {
         is_suffix: bool,
     ) {
         if !is_suffix {
-            let quic_server = SchemeHostPort::new(HTTPS_SCHEME, canon_host, port);
+            let quic_server = SchemeHostPort::new("https", canon_host, port);
             let alternative_service =
                 AlternativeService::new(Some(NextProto::Quic), canon_host, alternate_port);
             self.known_alternative_service_map
@@ -941,7 +928,7 @@ impl HttpServerProperties {
         if server.host().is_empty() {
             return false;
         }
-        if (server.scheme() == HTTP_SCHEME || server.scheme() == HTTPS_SCHEME)
+        if (server.scheme() == "http" || server.scheme() == "https")
             && self.get_supports_spdy(server, network_anonymization_key)
         {
             return true;
@@ -970,7 +957,7 @@ impl HttpServerProperties {
         supports_spdy: bool,
     ) {
         assert!(
-            server.scheme() == HTTP_SCHEME || server.scheme() == HTTPS_SCHEME,
+            server.scheme() == "http" || server.scheme() == "https",
             "HTTP/2 support is set for {server:?}"
         );
         if server.host().is_empty() {
@@ -1412,12 +1399,12 @@ impl HttpServerProperties {
             .server_info_map
             .iter()
             .filter(|(key, info)| {
-                info.alternative_services.is_some() && key.server.scheme() == HTTPS_SCHEME
+                info.alternative_services.is_some() && key.server.scheme() == "https"
             })
             .filter_map(|(key, _)| {
                 let canonical_suffix = get_canonical_suffix(key.server.host())?;
                 let canonical_key = state.create_server_info_key(
-                    &SchemeHostPort::new(HTTPS_SCHEME, canonical_suffix, CANONICAL_PORT),
+                    &SchemeHostPort::new("https", canonical_suffix, CANONICAL_PORT),
                     &key.network_anonymization_key,
                 );
                 Some((canonical_key, key.server.clone()))

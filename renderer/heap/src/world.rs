@@ -5,10 +5,12 @@ use crate::arena::Arena;
 use crate::collect::collect;
 use crate::list::{Plain, Row};
 use crate::mem::{Mem, PLACES, RUN_PLAIN, YOUNG};
+use crate::park;
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
 use crate::value::Value;
+use std::mem::ManuallyDrop;
 use std::sync::Arc;
 
 /// The store of an instance's worlds, and the record types they are made of.
@@ -18,8 +20,8 @@ pub struct Heap {
 }
 
 impl Heap {
-    /// A heap of the record types `kinds`, which are all it can hold.
-    pub fn new(kinds: &[Kind]) -> Arc<Heap> {
+    /// A heap of the record types `kinds`, which are all it can hold, in at most `ceiling` bytes of the system's memory.
+    pub fn new(kinds: &[Kind], ceiling: usize) -> Arc<Heap> {
         let mut all = [None; 256];
         for kind in kinds
             .iter()
@@ -36,7 +38,7 @@ impl Heap {
             }
         }
         Arc::new(Heap {
-            arena: Arena::new(),
+            arena: Arena::new(ceiling),
             kinds: all,
         })
     }
@@ -46,10 +48,51 @@ impl Heap {
         self.arena.used()
     }
 
+    /// Whether there is memory for another step of each world that runs. Where there is none after `Mem::full` made a world
+    /// rest and `World::collect` traced it, worlds have to go before any goes on, or the instance ends and says so.
+    pub fn has_room(&self) -> bool {
+        self.arena.has_room()
+    }
+
     /// Gives memory nobody uses back to the system. Without it the heap keeps what it once took for what it needs next:
     /// the scheduler asks for it after it dropped or parked many worlds at once.
     pub fn trim(&self) {
         self.arena.trim();
+    }
+}
+
+/// Bytes held outside of the blocks and counted against the heap's ceiling, until it is dropped: what is derived from a world's
+/// records has one for each piece of its memory.
+pub struct Held {
+    heap: Arc<Heap>,
+    bytes: usize,
+}
+
+impl Held {
+    pub fn new(heap: &Arc<Heap>, bytes: usize) -> Held {
+        heap.arena.count_beside(bytes, 0);
+        Held {
+            heap: heap.clone(),
+            bytes,
+        }
+    }
+
+    pub fn heap(&self) -> &Arc<Heap> {
+        &self.heap
+    }
+
+    /// The piece has another size now.
+    pub fn resize(&mut self, bytes: usize) {
+        if self.bytes != bytes {
+            self.heap.arena.count_beside(bytes, self.bytes);
+            self.bytes = bytes;
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.heap.arena.count_beside(0, self.bytes);
     }
 }
 
@@ -59,15 +102,15 @@ struct Parted {
     at: u64,
     /// Blocks kept between the fork before and this one.
     kept: u32,
-    before: Option<Arc<Parted>>,
+    /// Dropped by `Parted::drop` alone: a chain is as long as the page made it.
+    before: ManuallyDrop<Option<Arc<Parted>>>,
 }
 
 impl Drop for Parted {
     fn drop(&mut self) {
-        // A chain is as long as the page made it, so it is dropped in a loop.
         let mut before = self.before.take();
-        while let Some(mut parted) = before.and_then(Arc::into_inner) {
-            before = parted.before.take();
+        while let Some(parted) = before.and_then(Arc::into_inner) {
+            before = ManuallyDrop::new(parted).before.take();
         }
     }
 }
@@ -119,6 +162,31 @@ pub struct Root {
 impl Root {
     pub(crate) fn tables(&self) -> [&Table; 2] {
         [&self.records, &self.stack]
+    }
+}
+
+impl Root {
+    /// The world as bytes, on the baseline: the world it is resumed on, of the same heap and here still. What the two share is
+    /// not written, so a park costs what the world wrote since it left the baseline.
+    pub fn park(&self, baseline: &Root) -> Vec<u8> {
+        assert!(
+            Arc::ptr_eq(&self.heap, &baseline.heap),
+            "a world of another heap"
+        );
+        let (arena, rest) = (&self.heap.arena, &self.rest);
+        let mut out = Vec::new();
+        park::begin(&mut out);
+        let words = [
+            baseline.rest.next,
+            rest.next,
+            rest.stood.base,
+            rest.stood.top,
+            rest.anchor,
+        ];
+        words.into_iter().for_each(|word| park::put(&mut out, word));
+        park::write(arena, &baseline.records, &self.records, &mut out);
+        park::write(arena, &baseline.stack, &self.stack, &mut out);
+        out
     }
 }
 
@@ -296,7 +364,7 @@ impl World {
         let parted = Arc::new(Parted {
             at: self.mem.next,
             kept: std::mem::take(&mut self.kept),
-            before: self.parted.take(),
+            before: ManuallyDrop::new(self.parted.take()),
         });
         self.parted = Some(parted.clone());
         let arena = &self.mem.heap.arena;
@@ -314,6 +382,23 @@ impl World {
                 turn: None,
             },
         }
+    }
+
+    /// The world of a park whose baseline is the world that runs.
+    pub fn resume(&mut self, parked: &[u8]) -> Root {
+        let mut from = park::Words(parked);
+        park::check(&mut from);
+        assert_eq!(from.next(), self.mem.next, "a park of another baseline");
+        let mut root = self.fork();
+        let heap = self.mem.heap.clone();
+        let (arena, units) = (&heap.arena, &mut self.mem.units);
+        let [next, base, top, anchor] = [(); 4].map(|()| from.next());
+        let kept = park::read(arena, units, &mut root.records, &mut from);
+        park::read(arena, units, &mut root.stack, &mut from);
+        assert!(from.0.is_empty(), "a park ends with its last block");
+        let rest = &mut root.rest;
+        (rest.next, rest.stood, rest.anchor, rest.kept) = (next, Stood { base, top }, anchor, kept);
+        root
     }
 
     /// Runs `root` from here on. Returns the world that ran.

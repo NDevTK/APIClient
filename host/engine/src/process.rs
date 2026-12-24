@@ -22,8 +22,8 @@ use super::ahead::{Ahead, FrameMark};
 use super::engine_process::switch_of;
 use super::instance::HOST_HEADROOM_BYTES;
 use super::protocol::{
-    AnswerType, Call, Event, IDENTITY, PersonKey, PersonPointer, PersonWheel, Picture,
-    frames_from_engine,
+    AnswerType, BYTES_MOST, Call, Event, IDENTITY, PersonKey, PersonPointer, PersonWheel, Picture,
+    frames_from_engine, take_from_engine,
 };
 use super::spill_store::{DiskTier, SpillStore, Standing};
 
@@ -50,6 +50,10 @@ impl Default for Limits {
         }
     }
 }
+
+/// How long a process the zone waits for in place may say nothing once the host ends, past the seconds an honest one's
+/// longest such answer takes on a loaded machine, so no process keeps the person from quitting.
+const CLOSE_GRACE: Duration = Duration::from_secs(10);
 
 /// Why an engine process can answer nothing more: it broke the protocol or ended. The process is gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,7 +377,13 @@ impl EngineProcess {
                 .peer
                 .as_mut()
                 .expect("a process that has not failed has its peer")
-                .next_event();
+                .next_event_or_close(CLOSE_GRACE);
+            let Some(ev) = ev else {
+                let why = format!(
+                    "the engine process said nothing for {CLOSE_GRACE:?} of the browser's end"
+                );
+                return Err(self.fail(why, Duration::ZERO));
+            };
             self.absorb(ev)?;
         }
     }
@@ -409,7 +419,7 @@ impl EngineProcess {
         let want = self
             .owed
             .expect("an answer is taken only while one is owed");
-        while let Some(frame) = self.frames.take() {
+        while let Some(frame) = take_from_engine(&mut self.frames, want) {
             let event = frame
                 .map_err(|m| format!("the engine process sent a malformed frame: {}", m.0))
                 .and_then(|p| {
@@ -417,6 +427,21 @@ impl EngineProcess {
                         format!("the engine process sent a malformed message: {}", m.0)
                     })
                 });
+            // The process waits for each such answer before it asks again, so the zone queues one at a time for it. The one
+            // more is the last piece of an answer whose write the system has not reported done.
+            let asks = matches!(
+                event,
+                Ok(Event::SpillWrite(_)
+                    | Event::SpillRead { .. }
+                    | Event::RoomWant(_)
+                    | Event::FontAsk(_)
+                    | Event::FontRead(_))
+            );
+            let unsent = self.peer.as_ref().map_or(0, Peer::unsent);
+            if asks && unsent > 1 {
+                let why = "the engine process asked again before it took its last answer";
+                return Err(self.fail(why.to_owned(), Duration::ZERO));
+            }
             match event {
                 Err(why) => return Err(self.fail(why, Duration::ZERO)),
                 Ok(Event::Output { stream, bytes }) => {
@@ -922,11 +947,22 @@ impl EngineProcess {
 
     /// qjs_novelty_take: every page of the identities the instance filed since the last take, each a set text.
     pub fn qjs_novelty_taken(&mut self) -> Result<Vec<Vec<u8>>, EngineFailure> {
+        self.pages(|| Call::NoveltyTake)
+    }
+
+    /// The answers to `call` until an empty one. Together they are held to what one answer is.
+    fn pages(&mut self, call: impl Fn() -> Call) -> Result<Vec<Vec<u8>>, EngineFailure> {
         let mut pages = Vec::new();
+        let mut held = 0;
         loop {
-            let page = self.bytes_call(Call::NoveltyTake)?;
+            let page = self.bytes_call(call())?;
             if page.is_empty() {
                 return Ok(pages);
+            }
+            held += page.len() as u64;
+            if held > BYTES_MOST {
+                let why = format!("the engine process answered {held} bytes of pages, and no end");
+                return Err(self.fail(why, Duration::ZERO));
             }
             pages.push(page);
         }
@@ -939,14 +975,7 @@ impl EngineProcess {
 
     /// qjs_record_take: every page of the surface rows that changed since the last take.
     pub fn qjs_records_taken(&mut self) -> Result<Vec<Vec<u8>>, EngineFailure> {
-        let mut pages = Vec::new();
-        loop {
-            let page = self.bytes_call(Call::RecordTake)?;
-            if page.is_empty() {
-                return Ok(pages);
-            }
-            pages.push(page);
-        }
+        self.pages(|| Call::RecordTake)
     }
 
     /// qjs_surface: the result document's surface rows, every page read.
@@ -965,13 +994,10 @@ impl EngineProcess {
 
     /// The pages qjs_result_next answers after a document's first, appended to `doc`.
     fn pages_after(&mut self, doc: &mut Vec<u8>) -> Result<(), EngineFailure> {
-        loop {
-            let page = self.bytes_call(Call::ResultNext)?;
-            if page.is_empty() {
-                return Ok(());
-            }
+        for page in self.pages(|| Call::ResultNext)? {
             doc.extend_from_slice(&page);
         }
+        Ok(())
     }
 
     pub fn qjs_request_paint_every_world(&mut self) -> Result<(), EngineFailure> {

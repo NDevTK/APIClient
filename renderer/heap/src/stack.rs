@@ -227,6 +227,7 @@ impl Stack {
             set_entry(arena, at, unit);
         }
         self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
+        mem.heed();
         unit
     }
 

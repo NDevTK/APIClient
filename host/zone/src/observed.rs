@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::egress_url::origin_serialization;
 use apiclient_view::body::{Composed, NodeValue};
 use apiclient_view::endpoint::{
     Basis, GroupKey, ObservedRequest, ObservedRow, Outcome, Part, RequestKind,
@@ -221,12 +222,13 @@ pub fn read(x: &Exchange, splits: &Splits) -> Vec<SentTo> {
         .find(|(n, _)| n.eq_ignore_ascii_case("content-type"));
     let body = x.body.as_ref().filter(|b| !b.is_empty());
     let body = body.map(|b| sent_body::read(mime.map(|(_, v)| v.as_str()), b));
-    let url = Url::parse(&x.url).expect("an exchange's URL is one the zone's parser serialized");
+    let url =
+        Url::parse(&x.url, None).expect("an exchange's URL is one the zone's parser serialized");
     let path = url.path();
     let file = kind_of(x) == RequestKind::Asset;
     let (template, mut values) = template::of(path.strip_prefix('/').unwrap_or(path), file);
     let mut key = GroupKey {
-        origin: url.origin().ascii_serialization(),
+        origin: origin_serialization(&url),
         method: x.method.clone(),
         template,
         operation: None,

@@ -50,7 +50,7 @@ function fetchedOf(file, fetched) {
   return at;
 }
 
-/* Every .idl under third_party/blink/renderer at the followed Chromium's tag (engine/followed_chromium.json),
+/* Every .idl under third_party/blink/renderer at the followed Chromium's tag (tools/followed_chromium.json),
    from gitiles, into <dir>/idl/<path>, with <dir>/manifest.json naming the tag, the tree id and the count. */
 function fetchBlink(dir) {
   const tag = JSON.parse(readFileSync(join(ROOT, 'engine', 'followed_chromium.json'), 'utf8')).fullVersion;
