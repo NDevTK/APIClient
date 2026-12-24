@@ -9,6 +9,7 @@ use crate::platform;
 use crate::tasks::{self, Loop};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Node};
+use renderer_dom::observe::Watch;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -31,6 +32,8 @@ record! {
         pub event: Value,
         /// HTML §8.1.7 "event loop", what of it is this window's.
         pub tasks: Ref<Loop>,
+        /// DOM §4.3 Mutation observers, once a script made one.
+        pub watch: Ref<Watch>,
         /// The body element whose event handlers for the window it has.
         pub body: Ref<Node>,
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.

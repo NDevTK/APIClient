@@ -5,10 +5,11 @@
 use crate::attributes::Attributes;
 use crate::interface::element_interface;
 use crate::name::QName;
+use crate::observe::{self, Watch};
 use renderer_content::store::{Name, Store};
-use renderer_heap::{Mem, Ref, Value, record};
+use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
-use renderer_js::object::{self, Class, ObjectValue, tag};
+use renderer_js::object::{self, Class, ObjectValue, Row, tag};
 use renderer_js::realm::{self, Realm};
 use renderer_js::store::ShapeId;
 
@@ -55,12 +56,14 @@ record! {
     pub struct Changes = 19 {
         gap: u16,
         count: u32,
+        /// Who observes nodes of the document, or none.
+        watch: Ref<Watch>,
         row: [Value],
     }
 }
 
 /// Changes a document remembers: the record fills its block, so a world copies one block for them however many it makes.
-const REMEMBERED: usize = 31;
+const REMEMBERED: usize = 30;
 
 /// DOM §4.4 Interface Node, nodeType.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -548,8 +551,11 @@ pub fn set_origin(mem: &mut Mem, r: Ref<Node>, origin: Value) {
     extra_mut(mem, r).origin = origin;
 }
 
-/// Gives a node another document, which "adopt" does to all of a tree.
+/// Gives a node another document, which "adopt" does to all of a tree. Who observes it goes with it.
 pub fn set_owner(mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) {
+    if let Some(watch) = observe::watch(mem, r).some() {
+        Changes::set_watch(mem, document, watch);
+    }
     mem.edit(r)
         .set_own_cell(cell::DOCUMENT, Value::object(document));
 }
@@ -574,6 +580,8 @@ pub fn children(mem: &Mem, r: Ref<Node>) -> impl Iterator<Item = Ref<Node>> + '_
 
 /// DOM §4.10 "replace data" of all of the node's data, which the caller made of the old.
 pub fn set_data(mem: &mut Mem, r: Ref<Node>, data: Value) {
+    let old = mem.get(r).data();
+    observe::changes(mem, r, None, old);
     mem.edit(r).set_own_cell(cell::DATA, data);
     Changes::note(mem, r);
 }
@@ -581,10 +589,11 @@ pub fn set_data(mem: &mut Mem, r: Ref<Node>, data: Value) {
 /// DOM §4.2.3 "insert", of a node without a parent, before `before`, a child of `parent`, or behind the last.
 pub fn insert(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>, before: Ref<Node>) {
     link(mem, parent, node, before);
+    observe::added(mem, parent, node);
     Changes::note(mem, parent);
 }
 
-/// `insert` for who notes the change: a step that inserts many nodes into one parent notes it once.
+/// `insert` for who notes the change and tells it: a step that inserts many nodes into one parent does it once.
 #[inline]
 pub fn link(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>, before: Ref<Node>) {
     debug_assert!(
@@ -630,6 +639,20 @@ pub fn append(mem: &mut Mem, parent: Ref<Node>, node: Ref<Node>) {
 
 /// DOM §4.2.3 "remove": takes the node from its parent.
 pub fn remove(mem: &mut Mem, r: Ref<Node>) {
+    let of = mem.get(r);
+    let (parent, around) = (of.parent(), [of.previous(), of.next()]);
+    unlink(mem, r);
+    if observe::is_on(mem, parent) {
+        let removed = List::default().extend(mem, [Value::object(r)]);
+        let removed = Row::of(mem, removed);
+        observe::tree(mem, parent, [Ref::NONE, removed], around);
+    }
+}
+
+/// `remove` with "suppressObservers", for who tells the change.
+pub fn unlink(mem: &mut Mem, r: Ref<Node>) {
+    let parent = mem.get(r).parent();
+    observe::leaves(mem, r, parent);
     let old = mem.edit(r);
     let (parent, previous, next) = (old.parent(), old.previous(), old.next());
     for link in [cell::PARENT, cell::PREVIOUS, cell::NEXT] {
@@ -699,6 +722,16 @@ pub fn inclusive_after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<Ref<
 impl Changes {
     fn of(mem: &Mem, document: Ref<Node>) -> Ref<Changes> {
         state(mem.get(document).own_cell(cell::CHANGES))
+    }
+
+    /// See [`observe::watch`].
+    pub fn watch(mem: &Mem, document: Ref<Node>) -> Ref<Watch> {
+        mem.get(Changes::of(mem, document)).watch
+    }
+
+    pub fn set_watch(mem: &mut Mem, document: Ref<Node>, watch: Ref<Watch>) {
+        let changes = Changes::of(mem, document);
+        mem.edit(changes).watch = watch;
     }
 
     /// Notes that the children, the attributes or the text of `r` changed.

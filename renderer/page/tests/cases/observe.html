@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<script>/*print*/</script>
+<script>
+function named(node) { return node && node.nodeName + (node.data === undefined ? "" : JSON.stringify(node.data)); }
+function said(records) { return records.map(function (r) { return [r.type, named(r.target), r.attributeName, JSON.stringify(r.oldValue), "+" + Array.from(r.addedNodes, named), "-" + Array.from(r.removedNodes, named), named(r.previousSibling), named(r.nextSibling)].join(" "); }).join("; "); }
+var all = { childList: true, subtree: true, attributes: true, attributeOldValue: true, characterData: true, characterDataOldValue: true };
+addEventListener("error", function (event) { print("reported", event.message); });
+var first = document.createElement("a"), order = [];
+new MutationObserver(function (records, observer) { print("one of", records.length, this === observer, Array.isArray(records), said(records)); first.id = "again"; observer.disconnect(); }).observe(first, all);
+new MutationObserver(function (records) { print("a second", said(records)); if (records.length > 1) { throw "from a callback"; } }).observe(first, all);
+Promise.resolve().then(function () { print("a job before"); }); first.id = "1"; Promise.resolve().then(function () { print("a job behind"); }); first.title = "2"; print("the script's end");
+</script>
+<script>
+// How often a parser rests is its own affair: what it did is told when the next script begins.
+var heard = [], parsed = new MutationObserver(function (records) { heard.push(said(records)); });
+function tell() { heard.push(said(parsed.takeRecords())); print("heard", heard.filter(Boolean).join("; ")); heard = []; }
+parsed.observe(document.documentElement, all);
+</script><p id="p">x<b>y</b></p>
+<script>tell(); document.write("a"); document.write("b<i>c"); document.write("d<table>e<tr>"); document.write("</table><b><u>f</b>g</u>"); print("written"); tell();</script>
+<script>tell(); parsed.disconnect(); var gone = document.getElementById("p"); parsed.observe(gone, { childList: true, subtree: true }); var inner = gone.lastChild; inner.remove(); inner.append("late"); setTimeout(function () { inner.append("too late"); gone.append("last"); setTimeout(tell, 0); }, 0);</script>

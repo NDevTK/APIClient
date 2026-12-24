@@ -22,6 +22,7 @@ pub mod markup;
 pub mod member;
 pub mod named;
 pub mod node;
+pub mod observer;
 pub mod parent;
 pub mod performance;
 pub mod platform;
@@ -89,6 +90,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::PerformanceMark, &[performance::MARK]),
     (Home::PerformanceMeasure, &[performance::MEASURE]),
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
+    (Home::MutationObserver, &[observer::MEMBERS]),
+    (Home::MutationRecord, &[observer::RECORD]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
     (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),

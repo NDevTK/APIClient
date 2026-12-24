@@ -182,6 +182,11 @@ fn inserted_scripts_run_in_the_order_of_chrome() {
 }
 
 #[test]
+fn observers_hear_scripts_and_the_parser_as_in_chrome() {
+    check("observe");
+}
+
+#[test]
 fn a_written_script_from_outside_holds_the_parser_up() {
     check("write");
 }

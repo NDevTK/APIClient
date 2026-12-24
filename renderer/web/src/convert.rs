@@ -108,7 +108,7 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         Type::CallbackInterface(_) if v.as_object().is_some() => Now::Is(v),
         Type::CallbackInterface(_) => wrong("Object"),
         Type::Callback if operate::is_callable(mem, v) => Now::Is(v),
-        Type::Callback => Now::Wrong("is not a function.".to_owned()),
+        Type::Callback => Now::Wrong("is not of type 'Function'.".to_owned()),
         Type::Handler => Now::Is(if v.as_object().is_some() {
             v
         } else {

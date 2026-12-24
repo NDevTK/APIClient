@@ -43,9 +43,13 @@ pub fn key(v: Value) -> Value {
     }
 }
 
+/// The store that says what the names among the keys are, or none for a map that has no name.
+type Names<'a> = Option<&'a Store>;
+
 /// From what the key is, and for a name from what it says: never from a number of the store.
-fn hash(store: &Store, key: Value) -> u32 {
+fn hash(store: Names<'_>, key: Value) -> u32 {
     if let Some(name) = key.as_name().or(key.as_symbol()) {
+        let store = store.expect("the store, for a map with a name among its keys");
         return store.hash(Name(name));
     }
     let mut hasher = NumberHasher::default();
@@ -80,13 +84,18 @@ impl Map {
     }
 
     /// The position of a key.
-    pub fn find(store: &Store, mem: &Mem, r: Ref<Map>, key: Value) -> Option<u32> {
+    pub fn find<'a>(
+        store: impl Into<Names<'a>>,
+        mem: &Mem,
+        r: Ref<Map>,
+        key: Value,
+    ) -> Option<u32> {
         let (entries, index) = (mem.get(r).entries, mem.get(r).index);
         if index.is_empty() {
             return (0..entries.len() / EACH).find(|i| entries.get(mem, i * EACH) == Some(key));
         }
         let mask = index.len() - 1;
-        let mut at = hash(store, key) & mask;
+        let mut at = hash(store.into(), key) & mask;
         loop {
             match index.get(mem, at).unwrap_or_default() {
                 0 => return None,
@@ -101,7 +110,12 @@ impl Map {
         }
     }
 
-    pub fn get(store: &Store, mem: &Mem, r: Ref<Map>, key: Value) -> Option<Entry> {
+    pub fn get<'a>(
+        store: impl Into<Names<'a>>,
+        mem: &Mem,
+        r: Ref<Map>,
+        key: Value,
+    ) -> Option<Entry> {
         Map::entry(mem, r, Map::find(store, mem, r, key)?)
     }
 
@@ -112,14 +126,15 @@ impl Map {
     }
 
     /// Adds a key that the map does not have, and answers its position.
-    pub fn add(
-        store: &Store,
+    pub fn add<'a>(
+        store: impl Into<Names<'a>>,
         mem: &mut Mem,
         r: Ref<Map>,
         key: Value,
         value: Value,
         beside: Value,
     ) -> u32 {
+        let store = store.into();
         let mut entries = mem.get(r).entries;
         let position = entries.len() / EACH;
         for v in [key, value, beside] {
@@ -141,7 +156,7 @@ impl Map {
         position
     }
 
-    fn note(store: &Store, mem: &mut Mem, index: List<u32>, key: Value, position: u32) {
+    fn note(store: Names<'_>, mem: &mut Mem, index: List<u32>, key: Value, position: u32) {
         let mask = index.len() - 1;
         let mut at = hash(store, key) & mask;
         while !matches!(index.get(mem, at), Some(0 | GONE)) {
@@ -152,7 +167,7 @@ impl Map {
 
     /// Takes the holes out and makes an index of the entries that stand. It costs their number, which as many additions
     /// have paid for.
-    fn rebuild(store: &Store, mem: &mut Mem, r: Ref<Map>) {
+    fn rebuild(store: Names<'_>, mem: &mut Mem, r: Ref<Map>) {
         let map = mem.get(r);
         let (count, end, old) = (map.count, map.end(), map.entries);
         let places = ((count + 1) * 2).next_power_of_two().max(16);
@@ -178,13 +193,13 @@ impl Map {
     }
 
     /// Takes the entry at a position out. The positions of the others stay until the next addition.
-    pub fn remove(store: &Store, mem: &mut Mem, r: Ref<Map>, position: u32) {
+    pub fn remove<'a>(store: impl Into<Names<'a>>, mem: &mut Mem, r: Ref<Map>, position: u32) {
         let (entries, index) = (mem.get(r).entries, mem.get(r).index);
         let key = entries.get(mem, position * EACH).unwrap_or_default();
         debug_assert!(key != Value::HOLE, "an entry is taken out once");
         if !index.is_empty() {
             let mask = index.len() - 1;
-            let mut at = hash(store, key) & mask;
+            let mut at = hash(store.into(), key) & mask;
             while index.get(mem, at) != Some(position + 1) {
                 at = (at + 1) & mask;
             }
@@ -199,7 +214,7 @@ impl Map {
     /// Has every entry stand at its number among those that do, which costs their number if one was taken out.
     pub fn compact(store: &Store, mem: &mut Mem, r: Ref<Map>) {
         if mem.get(r).count < mem.get(r).end() {
-            Map::rebuild(store, mem, r);
+            Map::rebuild(Some(store), mem, r);
         }
     }
 

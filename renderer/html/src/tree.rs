@@ -7,7 +7,7 @@ use crate::state::{Mode, Step, flag};
 use crate::unit::{LF, REPLACEMENT, Unit, is_space};
 use renderer_content::store::Name;
 use renderer_dom::{
-    Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node,
+    Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node, observe,
 };
 use renderer_heap::{List, Ref, Value};
 use renderer_js::object::ObjectValue;
@@ -397,6 +397,7 @@ impl Step<'_> {
     fn link(&mut self, node: Ref<Node>, place: Place) {
         self.mem.lives(PLACES);
         node::link(self.mem, place.parent, node, place.before);
+        observe::added(self.mem, place.parent, node);
         if !self.began.is_before(place.parent) {
             Changes::note(self.mem, place.parent);
         }

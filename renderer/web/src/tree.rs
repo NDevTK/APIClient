@@ -6,7 +6,7 @@ use crate::node::name_of;
 use crate::script::{self, Prepared};
 use crate::window;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, Tree};
+use renderer_dom::{Kind, Tree, observe};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
 use renderer_js::object::{Class, ObjectValue, Row};
@@ -171,6 +171,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
     /// The scripts to prepare, and how many of the nodes inserted, or of the scripts, are done.
     const SCRIPTS: usize = OWN + 3;
     const PLACE: usize = OWN + 4;
+    /// Until then a `Row` of the children of the parent that went, if anyone may ask for them.
+    const REMOVED: usize = SCRIPTS;
     let (new, parent) = (node::of_value(s.at(A)), s.object(B));
     let given = s.at(MODE).as_int().expect("what to do");
     let (mode, context) = (given & 0xF, given >> 4);
@@ -184,6 +186,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             }
             let added = Row::value(Row::of(s.mem, List::default()));
             s.set(ADDED, added);
+            let removed = Row::value(Row::of(s.mem, List::default()));
+            s.set(REMOVED, removed);
             s.set(AT, Value::object(parent));
             s.to(1)
         }
@@ -230,16 +234,21 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 before = s.mem.get(new).next();
             }
             s.set(C, node::value(before));
+            // As Chrome 159 has it, a new node leaves its place before the old one does: replacing a child with itself or with
+            // its sibling is two changes.
+            if is(Mode::Replace) && !s.mem.get(new).parent().is_none() {
+                remove(s.mem, new);
+            }
             if is(Mode::Replace) && child != new {
-                remove(s.mem, child);
+                leave(s.mem, child, s.row(REMOVED));
             }
             s.to(4)
         }
         // "Replace all": the children go first.
         3 => {
             for _ in 0..PIECE {
-                match s.mem.get(parent).last().some() {
-                    Some(last) => remove(s.mem, last),
+                match s.mem.get(parent).first().some() {
+                    Some(first) => leave(s.mem, first, s.row(REMOVED)),
                     None => {
                         s.set(C, Value::HOLE);
                         return s.to(4);
@@ -263,7 +272,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let Some(next) = next.some() else {
                 return s.to(6);
             };
-            if !s.mem.get(next).parent().is_none() {
+            if s.mem.get(next).parent() == new && !new.is_none() {
+                node::unlink(s.mem, next);
+            } else if !s.mem.get(next).parent().is_none() {
                 remove(s.mem, next);
             }
             let added = s.row(ADDED);
@@ -283,6 +294,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             s.to(4)
         }
         6 => {
+            tell(s.mem, new, (parent, child), s.row(ADDED), s.row(REMOVED));
             node::Changes::note(s.mem, parent);
             let is_ours = s.mem.get(parent).owner() == window::document(s.interpreter, s.mem);
             if s.at(CONNECTED) != Value::TRUE || !is_ours {
@@ -388,6 +400,43 @@ pub fn adopt(
     }
     s.work.charge(PIECE as u64);
     Some(at)
+}
+
+/// Takes a child from its parent with "suppressObservers", and puts it in the row for who tells it, if anyone may ask.
+fn leave(mem: &mut Mem, r: Ref<Node>, removed: Ref<Row>) {
+    if observe::is_on(mem, mem.get(r).parent()) {
+        Row::push(mem, removed, Value::object(r));
+    }
+    node::unlink(mem, r);
+}
+
+/// The tree mutation records of a node, or of what a fragment had, that went into a parent before a child for what was removed.
+fn tell(
+    mem: &mut Mem,
+    new: Ref<Node>,
+    (parent, before): (Ref<Node>, Ref<Node>),
+    added: Ref<Row>,
+    removed: Ref<Row>,
+) {
+    if new
+        .some()
+        .is_some_and(|new| mem.get(new).is_a(Kind::Fragment))
+    {
+        observe::tree(mem, new, [Ref::NONE, added], [Ref::NONE; 2]);
+    }
+    if !observe::is_on(mem, parent) {
+        return;
+    }
+    let all = mem.get(added).cells;
+    let first = match all.get(mem, 0) {
+        Some(first) => node::of_value(first),
+        None => before,
+    };
+    let previous = match first.some() {
+        Some(first) => mem.get(first).previous(),
+        None => mem.get(parent).last(),
+    };
+    observe::tree(mem, parent, [added, removed], [previous, before]);
 }
 
 /// "Remove" a node that has a parent.

@@ -142,6 +142,8 @@ pub struct Web {
     /// Those of `clone` and `channel`.
     pub clone: Machine,
     pub deliver: Machine,
+    /// `observer::notify`.
+    pub notify: Machine,
     /// `forward`.
     forward: Machine,
     /// Those of `storage`, and the numbers of the functions that begin them.
@@ -593,6 +595,7 @@ pub fn tables() -> Tables {
     let promised = machine(&mut tables, "promised", 1, promised);
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let forward = machine(&mut tables, "forward", 1, forward);
     let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
     let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
@@ -674,6 +677,7 @@ pub fn tables() -> Tables {
         promised,
         clone,
         deliver,
+        notify,
         forward,
         read_named,
         write_named,

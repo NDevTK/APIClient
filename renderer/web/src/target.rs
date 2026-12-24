@@ -665,8 +665,8 @@ fn print(s: &mut Step<'_, '_>, known: &str) {
 
 /// HTML §8.1.7.3 "perform a microtask checkpoint".
 ///
-/// Residual: "notify about rejected promises" and the end of a mutation observer's records. The first comes with the diff that
-/// keeps the promises that nobody handled, the second with MutationObserver; until then neither is heard.
+/// Residual: "notify about rejected promises", which comes with the diff that keeps the promises that nobody handled; until then a
+/// page's `unhandledrejection` is not heard.
 pub fn checkpoint(s: &mut Step<'_, '_>) -> Next {
     const GOT: usize = OWN;
     const THREW: i32 = 1;

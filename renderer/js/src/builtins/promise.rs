@@ -197,12 +197,26 @@ const REACTS: i32 = 0;
 const RESOLVES: i32 = 1;
 /// It calls a function: HTML §8.1.7.2 "queue a microtask" by script.
 const CALLS: i32 = 2;
+/// A microtask that is a machine.
+const RUNS: i32 = 3;
 
 pub fn is_promise(mem: &Mem, v: Value) -> bool {
     v.as_object().is_some_and(|r| mem.get(r).is(Class::Promise))
 }
 
+fn job_of(mem: &mut Mem, job: &[Value]) -> Value {
+    let list = List::default().extend(mem, job.iter().copied());
+    Row::value(Row::of(mem, list))
+}
+
 impl Interpreter<'_> {
+    /// HTML §8.1.7.2 "queue a microtask", for who has no interpreter at hand: the path's queue, and a job that runs the machine, to
+    /// be pushed to it as often as it shall run.
+    pub fn microtask(&self, mem: &mut Mem, machine: Machine) -> (Ref<Row>, Value) {
+        let job = job_of(mem, &[Value::int(RUNS), Value::int(machine.number())]);
+        (mem.get(self.path).jobs, job)
+    }
+
     /// A new promise of the realm's own class, pending.
     pub fn new_promise(&self, mem: &mut Mem) -> Value {
         let above = self.intrinsic(mem, PromisePrototype);
@@ -221,8 +235,7 @@ impl Interpreter<'_> {
 
     /// ECMAScript §9.5.5 HostEnqueuePromiseJob ( job, realm ).
     fn enqueue(&self, mem: &mut Mem, job: &[Value]) {
-        let list = List::default().extend(mem, job.iter().copied());
-        let job = Row::value(Row::of(mem, list));
+        let job = job_of(mem, job);
         let jobs = mem.get(self.path).jobs;
         Row::push(mem, jobs, job);
     }
@@ -364,6 +377,10 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
     let resolves = s.at(A) == Value::int(RESOLVES);
     match s.stage() {
         0 if s.at(A) == Value::int(CALLS) => tail(s.at(B), Value::UNDEFINED, Args::NONE),
+        0 if s.at(A) == Value::int(RUNS) => {
+            let machine = s.at(B).as_int().expect("a machine's number");
+            s.run_last(Machine::of(machine), [])
+        }
         0 if resolves => {
             let promise = s.at(B);
             let [resolve, reject] = s.interpreter.resolving(s.mem, promise);

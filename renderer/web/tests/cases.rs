@@ -190,6 +190,11 @@ fn tokens_and_copies_are_those_of_chrome() {
 }
 
 #[test]
+fn changes_are_heard_as_in_chrome() {
+    check("observer");
+}
+
+#[test]
 fn times_are_marked_and_measured_as_in_chrome() {
     check("timing");
 }
