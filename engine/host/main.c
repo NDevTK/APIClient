@@ -2419,8 +2419,7 @@ QJS_EXPORT unsigned qjs_paint_bytes(void)
 
 /* Whether the world `qjs_paint` last read had a painted frame: 0 is a world no rendering opportunity painted (the
    image is NULL), 1 a frame, whose region may still be empty. Two facts a NULL image cannot separate. Its reader
-   is test_forced.c's `abi_paint`, which says which of the two an empty image is; testing/render_raster.mjs does
-   not ask it. */
+   is test_forced.c's `abi_paint`, which says which of the two an empty image is. */
 QJS_EXPORT int qjs_paint_framed(void)
 {
     DCHECK(g_painted, "whether a frame was painted was asked before qjs_paint read one — the pair is ordered as "
@@ -3219,7 +3218,7 @@ QJS_EXPORT void qjs_request_paint_every_world(void)
 /* The answers, drained: one `<world><TAB><json>` record per timeline that ran the program, newline separated, ""
    when there are none. This file owns the pointer, as for qjs_result. It is not part of `qjs_result`: the result
    document is the product's findings, and an instrument's artifact folded into it would be a measurement posing as
-   a finding (testing/render_diff.js refuses the same). */
+   a finding. */
 QJS_EXPORT const char *qjs_dumps(void)
 {
     DCHECK(g_begun, "the dump register was read from an engine that never ran");
