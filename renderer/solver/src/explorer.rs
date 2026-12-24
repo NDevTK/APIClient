@@ -5,8 +5,9 @@
 //! each time, and no fact says that none leads there.
 //! That order is a placeholder for the scheduler's (docs/spec/scheduler.md).
 
+use crate::act::Next;
 use crate::attack::{Attack, Finding, Sites};
-use crate::fact::{Fact, Held, Learned, Said, Step, said};
+use crate::fact::{Fact, Held, Learned, Said, Step, Wanted, said};
 use crate::network::{Given, Left, Marks, Network, Then};
 use crate::plan::Plan;
 use crate::record::{Record, Sighting};
@@ -110,6 +111,16 @@ impl Aim {
         }
     }
 
+    /// Whether the text that was found answers the question of the aim by itself, where the page asks this one in its place or none: JSON
+    /// with the value that was sought there, of which the page need not ask what it is.
+    fn is_answered_without(&self, asks: Option<&Learned>) -> bool {
+        let Some(Learned::Value(sought)) = self.first.as_ref().map(|first| &first.2) else {
+            return false;
+        };
+        let is_it = |of: &Wanted| of.held.name == sought.held.name && of.what == sought.what;
+        !matches!(asks, Some(Learned::Value(of)) if is_it(of))
+    }
+
     fn has_tried(&self, source: Name, text: &Text) -> bool {
         self.tried
             .iter()
@@ -139,6 +150,16 @@ pub(crate) enum Item {
     /// Its next text is to be sought.
     Attack(Box<Attack>),
 }
+
+/// Those of them that a click causes.
+const CLICKS: [&str; 6] = [
+    "click",
+    "mousedown",
+    "mouseup",
+    "pointerdown",
+    "pointerup",
+    "submit",
+];
 
 /// The events that nothing but a person causes.
 const ACTS: [&str; 34] = [
@@ -258,6 +279,8 @@ pub struct Explorer<'s> {
     had_later: bool,
     /// Whether a message was posted to the page.
     pub(crate) has_posted: bool,
+    /// Whether the person clicked.
+    pub(crate) has_clicked: bool,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
     pub ended: Vec<End>,
@@ -339,6 +362,7 @@ impl<'s> Explorer<'s> {
             later: VecDeque::new(),
             had_later: false,
             has_posted: false,
+            has_clicked: false,
             outside: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
@@ -388,7 +412,8 @@ impl<'s> Explorer<'s> {
                 let what = "a message of another page was not sent";
                 return (!self.has_posted).then(|| what.to_owned());
             }
-            let is_persons = ACTS.contains(&&kind[..]);
+            let is_click = self.has_clicked && CLICKS.contains(&&kind[..]);
+            let is_persons = !is_click && ACTS.contains(&&kind[..]);
             is_persons.then(|| format!("an act of the person was not done: {kind}"))
         });
         let mut events: Vec<String> = events.collect();
@@ -575,18 +600,11 @@ impl<'s> Explorer<'s> {
         let stand = self.back(&of, source, held);
         let from = aim.question.saturating_add(1);
         let others = of.places(from);
-        // The question is asked of a value that is none of its kind. Of one that is, the page does what it does.
-        let asks = aim.first.as_ref().map(|first| &first.2);
-        let is_there = matches!(asks, Some(Learned::Value(of)) if of.makes_container());
-        if is_there {
-            self.counts.solved += 1;
-            aim.mark.set(true);
-        }
         self.queue.push_back(Item::World(Box::new(Waiting {
             stand,
             from,
             others,
-            aim: (!is_there).then_some(aim),
+            aim: Some(aim),
         })));
     }
 
@@ -713,7 +731,7 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
-                Rest::Done if self.acts(&mut here) => {}
+                Rest::Done if self.acts(&mut here) == Next::Done => {}
                 _ => break false,
             }
         };
@@ -920,18 +938,26 @@ impl<'s> Explorer<'s> {
                 Rest::Waits { time, .. } => {
                     if let Then::Rests(entry) = self.waits(&mut here, time) {
                         // One that rests for good stands as one that has nothing left.
-                        if self.is_unsent(entry) && self.acts(&mut here) {
-                            continue;
+                        let next = match self.is_unsent(entry) {
+                            true => self.acts(&mut here),
+                            false => Next::Nothing,
+                        };
+                        match next {
+                            Next::Nothing => return self.pause(here, entry),
+                            Next::Done => {}
+                            Next::Lost => return self.loses(here),
                         }
-                        return self.pause(here, entry);
                     }
                 }
                 Rest::Missed(what) => here.way.missed = Some(what),
-                Rest::Done if self.acts(&mut here) => {}
-                Rest::Done => {
-                    self.invites(&here);
-                    break Pages::thrown(&self.world);
-                }
+                Rest::Done => match self.acts(&mut here) {
+                    Next::Done => {}
+                    Next::Lost => return self.loses(here),
+                    Next::Nothing => {
+                        self.invites(&here);
+                        break Pages::thrown(&self.world);
+                    }
+                },
                 rest => unreachable!("a page whose document was given whole rests for {rest:?}"),
             }
         };
@@ -940,6 +966,25 @@ impl<'s> Explorer<'s> {
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         here.way.missed = gap.or(here.way.missed);
         self.end(&here, thrown, false);
+        self.ends(&mut here);
+    }
+
+    /// The path does not come to what it is there for: it is none.
+    fn loses(&mut self, here: Here) {
+        drop(self.leave());
+        self.miss(here.aim);
+    }
+
+    /// The path ended. One whose page asks nothing any more, for the text of its aim says it, was where that should lead.
+    fn ends(&mut self, here: &mut Here) {
+        let is_there = |aim: &Aim| {
+            let is_next = here.way.questions() == aim.question;
+            is_next && here.way.answered(&aim.before) && aim.is_answered_without(None)
+        };
+        if let Some(aim) = here.aim.take_if(|aim| is_there(aim)) {
+            self.counts.solved += 1;
+            aim.mark.set(true);
+        }
         self.miss(here.aim.take());
     }
 
@@ -960,7 +1005,7 @@ impl<'s> Explorer<'s> {
         if self.is_unsent(entry) {
             self.invites(&here);
             self.end(&here, thrown, true);
-            self.miss(here.aim.take());
+            self.ends(&mut here);
         }
         let stand = Stand {
             replay: here.replay.take(),
@@ -1133,7 +1178,13 @@ impl<'s> Explorer<'s> {
         if here.aim.as_ref().is_some_and(|aim| aim.question == number) {
             let mut aim = here.aim.take().expect("just seen");
             let came = here.way.answered(&aim.before);
-            if came && likely == Some(aim.answer) {
+            let asks = mine.as_ref().or(other.as_ref());
+            if came && aim.is_answered_without(asks) {
+                self.counts.solved += 1;
+                aim.mark.set(true);
+                // This one is another question, and nobody's yet.
+                here.from = here.from.min(number);
+            } else if came && likely == Some(aim.answer) {
                 self.counts.solved += 1;
                 aim.mark.set(true);
             } else {

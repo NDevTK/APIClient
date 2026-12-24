@@ -62,6 +62,7 @@ pub mod node;
 pub mod observer;
 pub mod parent;
 pub mod performance;
+pub mod person;
 pub mod platform;
 pub mod plugins;
 pub mod reflect;

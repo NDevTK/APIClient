@@ -13,6 +13,7 @@ use renderer_html::{Parser, Place, Start};
 use renderer_js::interpret::{self, Interpreter};
 use renderer_js::machine::{self, Machine, operands};
 use renderer_js::object::{ObjectValue, tag};
+use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
 use renderer_js::unknown::{Path, example};
@@ -26,8 +27,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit};
 use renderer_web::{
-    body, channel, custom_elements, document, element, exchange, history, javascript, markup,
-    rendering, reopen, scan, visit, window,
+    body, custom_elements, document, element, exchange, history, javascript, markup, person,
+    rendering, reopen, scan, target, visit, window,
 };
 use std::sync::Arc;
 
@@ -390,7 +391,38 @@ impl<'s> Pages<'s> {
     /// Whether the page listens for messages of others.
     pub fn hears_messages(&mut self, world: &mut World) -> bool {
         self.interpreter.stand(&world.mem, Self::path(world));
-        channel::hears(&mut self.interpreter, &mut world.mem)
+        let global = self.interpreter.intrinsic(&world.mem, Intrinsic::Global);
+        let kind = self.store.name("message");
+        target::has(&mut self.interpreter, &mut world.mem, global, kind)
+    }
+
+    /// The elements that a click of the person does something at: where each stands, and a selector for it.
+    pub fn takes_clicks(&mut self, world: &mut World) -> Vec<(Vec<u32>, String)> {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let all = person::takes_clicks(&mut self.interpreter, &mut world.mem);
+        let of = |r| {
+            let selector = person::selector(self.store, &world.mem, r);
+            (person::place(&world.mem, r), selector)
+        };
+        all.into_iter().map(of).collect()
+    }
+
+    /// The person clicks the element there. Whether one stands there.
+    pub fn click(&mut self, world: &mut World, place: &[u32]) -> bool {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let document = window::document(&self.interpreter, &world.mem);
+        let Some(r) = person::at_place(&world.mem, document, place) else {
+            return false;
+        };
+        let machine = web(self.store).clicked;
+        tasks::queue(
+            &self.interpreter,
+            &mut world.mem,
+            machine,
+            [Value::object(r)],
+        );
+        self.waits_again(world);
+        true
     }
 
     /// The texts of what the page asks for, which say where their units came from.

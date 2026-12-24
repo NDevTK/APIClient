@@ -203,10 +203,15 @@ impl Way {
         (self.given == 0).then_some(Unforced(self))
     }
 
+    /// Whether somebody outside does something to the page on it.
+    pub fn has_acts(&self) -> bool {
+        !self.acts.is_empty() || !self.due.is_empty()
+    }
+
     /// All that is done to the page on the path, from the first act on or behind so many.
     pub fn all_acts(&self, behind: usize) -> Vec<Act> {
         let all = self.acts.iter().chain(&self.due);
-        all.skip(behind).copied().collect()
+        all.skip(behind).cloned().collect()
     }
 
     /// The path before its first step, which is to find these texts, and is due the acts of `self`.

@@ -954,6 +954,20 @@ fn an_address_made_of_an_unknown_is_solved() {
     );
 }
 
+/// A value that is another than the page asked for answers that by itself: the next that it asks, or the end, is a path of its own.
+#[test]
+fn a_text_that_answers_unasked_is_a_path() {
+    leads(
+        "var v = JSON.parse(unknown('h', '{}')).a;
+        if (v === undefined) print('none'); else if (v === null) print('null'); else print('some');",
+        &[("", ""), (r#"{"a":null}"#, "null"), (r#"{"a":{}}"#, "some"), ("{}", "none")],
+    );
+    leads(
+        "var v = JSON.parse(unknown('h', '{}')); print(Array.isArray(v.a) ? 'list' : 'other');",
+        &[("", ""), (r#"{"a":[null]}"#, "list"), ("{}", "other")],
+    );
+}
+
 /// JSON that was computed has no text of a source behind its values: what is asked of them is given, and nothing is sought.
 #[test]
 fn a_value_of_computed_json_is_asked() {

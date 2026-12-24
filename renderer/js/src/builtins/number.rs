@@ -142,6 +142,9 @@ pub const NATIVES: &[Native] = &[
     })
     .takes(To::Any, &[To::Text]),
     // §B.2.1.2 unescape ( string ).
+    //
+    // Residual: what it makes of `%u` and a character that decodeURIComponent reads as one of several escapes is not known to come from the
+    // text. The diff that gives a text its own decoding for this ends that; until then no attack goes through one.
     now(Global, "unescape", 1, |call| {
         let units = text::units(call.interpreter.store, call.mem, call.argument(0));
         let hex = |from: usize, count: usize| -> Option<u16> {
@@ -162,6 +165,13 @@ pub const NATIVES: &[Native] = &[
             let (v, count) = found.unwrap_or((unit, 1));
             out.push(v);
             at += count;
+        }
+        let (store, given) = (call.interpreter.store, call.argument(0));
+        if text::has_parts(store, call.mem, given)
+            && let Some(same) = text::decode(store, call.mem, given, false)
+            && text::units(store, call.mem, same) == out
+        {
+            return Ok(same);
         }
         Ok(text::of_units(call.mem, &out))
     })

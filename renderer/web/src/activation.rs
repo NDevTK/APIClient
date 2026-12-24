@@ -116,6 +116,26 @@ fn does(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>, target: Ref<Node
     }
 }
 
+/// What a click of the person on an element is good for.
+pub struct Use {
+    /// Whether it follows a link whose address is from outside, or submits a form.
+    pub sends: bool,
+    /// Whether it does anything by itself, or is a control: a person would click it.
+    pub is_used: bool,
+}
+
+pub fn use_of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Node>) -> Use {
+    let store: &Store = interpreter.store;
+    let does = does(interpreter, mem, r, r);
+    let sends = match does {
+        Some(Does::Goes(address)) => text::has_parts(store, mem, address),
+        Some(Does::Submits(_)) => true,
+        _ => false,
+    };
+    let is_used = does.is_some() || is_interactive(States { store, mem }, r);
+    Use { sends, is_used }
+}
+
 /// HTML §3.2.5.2.7 Interactive content.
 fn is_interactive(states: States<'_>, r: Ref<Node>) -> bool {
     const ALWAYS: [&str; 7] = [

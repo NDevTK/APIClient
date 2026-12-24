@@ -500,11 +500,15 @@ impl Explorer<'_> {
         let of = path.attack().filter(|of| !of.is_empty())?;
         let named = |of: &&Source| (self.store.text(of.name).to_string(), of.held.to_string());
         let set: Vec<(String, String)> = of.iter().map(named).collect();
-        let name = set.iter().find(|(source, _)| source == "window.name");
+        let held = |name: &str| {
+            let of = set.iter().find(|(source, _)| source == name);
+            of.map(|(_, text)| text.clone())
+        };
         let mut steps: Vec<step::Step> = path.served().to_vec();
         steps.push(step::Step::Open {
             address: opened(&self.address, &set),
-            name: name.map(|(_, text)| text.clone()),
+            name: held("window.name"),
+            referrer: held("document.referrer"),
         });
         steps.extend(path.acts(self.store));
         Some(Finding {

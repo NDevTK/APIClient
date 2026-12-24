@@ -7,7 +7,7 @@ use crate::given::Given;
 use crate::handler;
 use crate::member::{Act, Built, NEW, does, steps, web};
 use crate::platform;
-use crate::target::{self, OUTSIDE};
+use crate::target::OUTSIDE;
 use crate::tasks;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -163,17 +163,6 @@ pub fn from_outside(s: &mut Step<'_, '_>) -> Next {
             s.run_last(web(s.interpreter.store).dispatch, given)
         }
     }
-}
-
-/// Whether the window has a listener of messages.
-pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> bool {
-    let (global, kind) = (
-        interpreter.intrinsic(mem, Intrinsic::Global),
-        interpreter.store.name("message"),
-    );
-    let list = target::heard(interpreter, mem, global, kind);
-    let kind = Value::name(kind.0);
-    list.is_some_and(|list| target::all(mem, list).any(|r| mem.get(r).kind == kind))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

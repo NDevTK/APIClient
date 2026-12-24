@@ -199,6 +199,7 @@ pub struct Web {
     pub clone: Machine,
     pub deliver: Machine,
     pub message: Machine,
+    pub clicked: Machine,
     /// `observer::notify` and `timeline::notify`.
     pub notify: Machine,
     pub observe: Machine,
@@ -730,6 +731,7 @@ pub fn tables() -> Tables {
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let message = machine(&mut tables, "message", 2, crate::channel::from_outside);
+    let clicked = machine(&mut tables, "clicked", 1, crate::person::click);
     let notify = machine(&mut tables, "notify", 5, crate::observer::notify);
     let arrived = machine(&mut tables, "arrived", 1, module::arrived);
     let import_map = machine(&mut tables, "import_map", 4, crate::import_map::register);
@@ -918,6 +920,7 @@ pub fn tables() -> Tables {
         clone,
         deliver,
         message,
+        clicked,
         notify,
         observe,
         arrived,
