@@ -4251,7 +4251,7 @@ static bool lb_inline_fragments_ask(lxb_dom_element_t *el, bool boxes, lxb_dom_e
     LbContext ctx;
     lxb_dom_element_t *style;
     CssPx lead, trail;
-    CssPx before = css_px(0.0), after = css_px(0.0), drop = css_px(0.0), extent = css_px(0.0);
+    CssPx before = css_px(0.0), after = css_px(0.0), drop = css_px(0.0), extent = css_px(0.0), across;
     /* §10.8.1's split of this box's margin box at its own baseline, zero for a box the section gives no
        baseline, so the atomic composition below is one arithmetic over both shapes. */
     CssPx below = css_px(0.0);
@@ -4323,7 +4323,7 @@ static bool lb_inline_fragments_ask(lxb_dom_element_t *el, bool boxes, lxb_dom_e
            "Inline replaced elements, block-level replaced elements in normal flow, 'inline-block' replaced
            elements in normal flow and floating replaced elements" for a replaced box, §10.6.6 "Complicated
            cases"' redirection to §10.6.7 for a non-replaced `inline-block`, through core/layout/used_value.h). */
-        if (!lb_atomic_ask(el)) {
+        if (!lb_atomic_ask(el) || !used_value_border_edge_ask(el, false, &across)) {
             layout_job_scratch_free(ctx.box);
             return false;
         }
@@ -4462,7 +4462,7 @@ static bool lb_inline_fragments_ask(lxb_dom_element_t *el, bool boxes, lxb_dom_e
                        elements in normal flow", or §10.3.10's delegation to §10.3.2) is not its question: both
                        sides read used_value.h, so it tests that the item and the margins describe one element. */
                     DCHECK(lb_close(css_px_sub(frags[nf].inline_end, frags[nf].inline_start).px,
-                                    used_value_border_edge_px(el, false).px),
+                                    across.px),
                            "an ATOMIC INLINE-LEVEL box's fragment is a different width along the line than CSS 2.1 "
                            "§10.3's used BORDER EDGE for it — §10.3.2 \"Inline, replaced elements\" for a replaced "
                            "box, §10.3.9 \"'Inline-block', non-replaced elements in normal flow\" for a "
