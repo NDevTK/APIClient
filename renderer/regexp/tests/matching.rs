@@ -207,7 +207,9 @@ fn a_copy_goes_on_by_itself() {
     let mut before = 0;
     while first.step(&program, &text, &mut Work::new(1)) == Outcome::More {
         before += 1;
-        let mut copy = first.clone();
+        // As a world's record keeps it, and brought back.
+        let (words, numbers) = first.clone().into_parts();
+        let mut copy = Match::from_parts(words, numbers);
         assert_eq!(
             copy.step(&program, &text, &mut Work::new(1 << 30)),
             Outcome::Found

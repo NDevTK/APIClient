@@ -19,6 +19,6 @@ mod tree;
 pub use compiler::{Compiler, Step};
 pub use error::{Reason, SyntaxError};
 pub use flags::Flags;
-pub use matcher::{Match, Outcome, Words};
+pub use matcher::{Match, Outcome, PARTS, Units, Words};
 pub use program::{Instruction, Program};
 pub use set::Set;

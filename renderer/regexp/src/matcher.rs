@@ -60,6 +60,9 @@ pub enum Outcome {
     None,
 }
 
+/// The numbers of a match beside its list.
+pub const PARTS: usize = 7;
+
 /// A register that was never written.
 const UNSET: u32 = u32::MAX;
 
@@ -107,8 +110,8 @@ enum Stage {
     Ended(Outcome),
 }
 
-/// The units of a text in one of its forms.
-trait Units: Copy {
+/// A text's units, fewer than 2^32 - 1.
+pub trait Units: Copy {
     fn length(self) -> u32;
     fn unit(self, at: u32) -> u32;
 }
@@ -216,6 +219,46 @@ impl<W: Words> Match<W> {
         }
     }
 
+    /// The list and the numbers a match rests as: what a record of the world's holds between two steps.
+    pub fn into_parts(self) -> (W, [u32; PARTS]) {
+        let stage = match self.stage {
+            Stage::Registers => 0,
+            Stage::Seek => 1,
+            Stage::Run => 2,
+            Stage::Fail => 3,
+            Stage::Ended(Outcome::Found) => 4,
+            Stage::Ended(_) => 5,
+        };
+        let numbers = [
+            self.start, self.at, self.next, self.done, self.kept, self.look, stage,
+        ];
+        (self.words, numbers)
+    }
+
+    /// The match that rested as these parts. The numbers are another match's or none's only by a fault of the caller's.
+    pub fn from_parts(words: W, numbers: [u32; PARTS]) -> Match<W> {
+        let [start, at, next, done, kept, look, stage] = numbers;
+        let stage = match stage {
+            0 => Stage::Registers,
+            1 => Stage::Seek,
+            2 => Stage::Run,
+            3 => Stage::Fail,
+            4 => Stage::Ended(Outcome::Found),
+            5 => Stage::Ended(Outcome::None),
+            _ => panic!("a match rests in stage {stage}, which there is none of"),
+        };
+        Match {
+            words,
+            start,
+            at,
+            next,
+            done,
+            kept,
+            look,
+            stage,
+        }
+    }
+
     /// Where the group begins and ends once the pattern is found, 0 being the whole match; `None` where it matched nothing.
     pub fn group(&self, group: u32) -> Option<(u32, u32)> {
         debug_assert_eq!(
@@ -233,25 +276,16 @@ impl<W: Words> Match<W> {
             text.len() < UNSET as usize,
             "a text of 2^32 units, longer than any String"
         );
-        let code_points = program.flags.code_points();
         match text {
-            Text::Latin1(bytes) => self.run(
-                program,
-                Reader {
-                    text: &bytes[..],
-                    code_points,
-                },
-                work,
-            ),
-            Text::Units(units) => self.run(
-                program,
-                Reader {
-                    text: &units[..],
-                    code_points,
-                },
-                work,
-            ),
+            Text::Latin1(bytes) => self.step_on(program, &bytes[..], work),
+            Text::Units(units) => self.step_on(program, &units[..], work),
         }
+    }
+
+    /// As [`Match::step`], on a text that lies elsewhere.
+    pub fn step_on(&mut self, program: &Program, text: impl Units, work: &mut Work) -> Outcome {
+        let code_points = program.flags.code_points();
+        self.run(program, Reader { text, code_points }, work)
     }
 
     fn capture(&self, group: u32) -> (u32, u32) {
