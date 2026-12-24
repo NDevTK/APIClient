@@ -2,6 +2,7 @@
 
 use crate::address;
 use crate::attr;
+use crate::character_data::set_whole;
 use crate::collection::{self, Filter};
 use crate::convert::given_back;
 use crate::element;
@@ -15,7 +16,7 @@ use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Attributes, Kind, QName, Space, Tree, attributes, flag};
+use renderer_dom::{Attributes, Kind, QName, Space, Tree, attributes, flag, ranges};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::machine::{B, Next, OWN, Step};
@@ -109,7 +110,7 @@ pub const MEMBERS: &[Built] = &[
         let this = call.this_node();
         let value = call.text_or_empty(0);
         if node::has_data(call.mem.get(this)) {
-            node::set_data(call.mem, this, value);
+            set_whole(call.interpreter.store, call.mem, this, value);
         } else if call.mem.get(this).is_a(Kind::Attribute) {
             attr::set_value(call.interpreter, call.mem, this, value);
         }
@@ -306,7 +307,7 @@ pub fn set_text_content(s: &mut Step<'_, '_>) -> Next {
             Next::Return(Value::UNDEFINED)
         }
         _ => {
-            node::set_data(s.mem, this, value);
+            set_whole(s.interpreter.store, s.mem, this, value);
             Next::Return(Value::UNDEFINED)
         }
     }
@@ -340,6 +341,7 @@ fn normalize(s: &mut Step<'_, '_>) -> Next {
                 let old = s.mem.get(before).data();
                 let joined = need!(s.join(old, data));
                 node::set_data(s.mem, before, joined);
+                ranges::joined(s.mem, next, before, text::len(store, s.mem, old));
                 tree::remove(s.interpreter.store, s.mem, next);
             }
             _ => at = next,
@@ -495,7 +497,7 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
 }
 
 /// `clone_one`, and what the new element does for its attributes.
-fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
+pub fn cloned(s: &mut Step<'_, '_>, of: Ref<Node>, document: Ref<Node>) -> Ref<Node> {
     let new = clone_one(s.interpreter.store, s.mem, of, document);
     element::made(s.interpreter, s.mem, new);
     if s.mem.get(of).is_a(Kind::Element) {

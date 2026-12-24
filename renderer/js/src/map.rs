@@ -220,6 +220,13 @@ impl Map {
     }
 
     /// Has every entry stand at its number among those that do, which costs their number if one was taken out.
+    /// The keys as they are now, in their order.
+    pub fn keys(mem: &Mem, r: Ref<Map>) -> Vec<Value> {
+        let all = 0..mem.get(r).end();
+        all.filter_map(|at| Map::entry(mem, r, at).map(|entry| entry.key))
+            .collect()
+    }
+
     pub fn compact(store: &Store, mem: &mut Mem, r: Ref<Map>) {
         if mem.get(r).count < mem.get(r).end() {
             Map::rebuild(Some(store), mem, r);

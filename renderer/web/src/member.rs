@@ -188,6 +188,12 @@ pub struct Web {
     pub framed: Machine,
     pub show: Machine,
     pub removes: Machine,
+    /// Those of `range`, and cloneNode().
+    pub range_contents: Machine,
+    pub range_insert: Machine,
+    pub clone_node: Machine,
+    /// `selection::tell`.
+    pub selection_changed: Machine,
     pub streams: Machine,
     pub settings: Machine,
     pub idle: Machine,
@@ -800,6 +806,12 @@ pub fn tables() -> Tables {
     let framed = machine(&mut tables, "framed", 1, crate::focus::framed);
     let show = machine(&mut tables, "show", 2, crate::view::show);
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
+    let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
+    let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let clone_node = machine(&mut tables, "clone_node", 3, |s| {
+        crate::node::clone(s, false)
+    });
+    let selection_changed = machine(&mut tables, "selection_changed", 0, crate::selection::tell);
     let settled = machine(&mut tables, "settled", 1, custom_elements::settled);
     let sizes = crate::streams::sizes(&mut tables);
     for interface in INTERFACES {
@@ -911,6 +923,10 @@ pub fn tables() -> Tables {
         framed,
         show,
         removes,
+        range_contents,
+        range_insert,
+        clone_node,
+        selection_changed,
         streams,
         settings,
         idle,

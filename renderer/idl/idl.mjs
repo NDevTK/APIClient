@@ -132,7 +132,8 @@ const INTERFACES = `
   Node
   NodeFilter
   NodeIterator
-  NodeList
+    NodeList
+  NodeRange
   PageTransitionEvent
   Performance
   PerformanceEntry
@@ -167,6 +168,7 @@ const INTERFACES = `
   Screen
   ScreenOrientation
   SecurityPolicyViolationEvent
+  Selection
   ShadowRoot
   StaticRange
   Storage
@@ -277,7 +279,7 @@ const TYPES = {
 };
 
 // The interface that Chrome 159 has above one, where it is not the file's.
-const PARENTS = { CSSStyleRule: "CSSRule" };
+const PARENTS = { CSSStyleRule: "CSSRule", Range: "NodeRange", StaticRange: "NodeRange" };
 const parentOf = node => PARENTS[node.name] ?? node.inheritance;
 
 const known = new Set();

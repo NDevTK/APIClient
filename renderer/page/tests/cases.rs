@@ -317,6 +317,16 @@ fn global_attributes_are_read_as_in_chrome() {
 }
 
 #[test]
+fn ranges_live_as_in_chrome() {
+    check("ranges");
+}
+
+#[test]
+fn a_selection_is_that_of_chrome() {
+    check("selection");
+}
+
+#[test]
 fn the_focus_moves_as_in_chrome() {
     check("focus");
 }

@@ -10,6 +10,7 @@ pub mod iterators;
 pub mod name;
 pub mod node;
 pub mod observe;
+pub mod ranges;
 pub mod shadow;
 
 pub use attributes::Attributes;

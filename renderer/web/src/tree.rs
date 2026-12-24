@@ -45,7 +45,7 @@ pub enum Mode {
 }
 
 /// The name of the DOMException and why.
-type Refusal = (&'static str, String);
+pub type Refusal = (&'static str, String);
 
 const HIERARCHY: &str = "HierarchyRequestError";
 
@@ -224,6 +224,27 @@ pub fn remove_for(call: &mut Call<'_, '_>, r: Ref<Node>, result: Value) -> Resul
     }
     remove(store, call.mem, r);
     Ok(result)
+}
+
+/// "Ensure pre-insert validity" of a node before a child of a parent, in one step.
+pub fn refusal(
+    store: &Store,
+    mem: &Mem,
+    new: Ref<Node>,
+    parent: Ref<Node>,
+    before: Ref<Node>,
+) -> Option<Refusal> {
+    let of = mem.get(parent);
+    if !of.has_children() {
+        let why = "This node type does not support this method.";
+        return Some((HIERARCHY, why.to_owned()));
+    }
+    let up = |r: &Ref<Node>| above(mem, *r, true).some();
+    if std::iter::successors(Some(parent), up).any(|r| r == new) {
+        let why = "The new child element contains the parent.";
+        return Some((HIERARCHY, why.to_owned()));
+    }
+    check(store, mem, new, parent, before, None, |_| false).err()
 }
 
 /// The value of a node, or null.
