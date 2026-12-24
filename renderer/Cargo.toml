@@ -39,6 +39,15 @@ debug = "line-tables-only"
 codegen-units = 1
 lto = "fat"
 
+# For a corpus (js/examples/test262.rs): fast, with every assert, and a panic ends one test and not the run.
+[profile.corpus]
+inherits = "release"
+debug-assertions = true
+overflow-checks = true
+panic = "unwind"
+lto = "thin"
+codegen-units = 4
+
 [profile.dev]
 debug = "line-tables-only"
 opt-level = 1
