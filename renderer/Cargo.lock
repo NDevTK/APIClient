@@ -38,6 +38,7 @@ dependencies = [
  "renderer-compile",
  "renderer-content",
  "renderer-heap",
+ "renderer-regexp",
 ]
 
 [[package]]

@@ -18,7 +18,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 | `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
-| `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap` |
+| `js` | objects, shapes, unknowns, the interpreter | `base`, `content`, `heap`, `regexp` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `solver` | which worlds run next, and the texts that lead them where a page's questions ask | `base`, `heap`, `content`, `js`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |

@@ -283,7 +283,8 @@ impl Matcher {
         self.bounds(capture(space, group))
     }
 
-    fn bounds(&self, (begin, end): (u32, u32)) -> Option<(u32, u32)> {
+    /// The same from the group's two words, which stand at twice its number in the space.
+    pub fn bounds(&self, (begin, end): (u32, u32)) -> Option<(u32, u32)> {
         debug_assert_eq!(
             self.stage,
             Stage::Ended(Outcome::Found),

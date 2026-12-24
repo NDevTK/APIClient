@@ -3,6 +3,7 @@
 
 pub mod interpret;
 pub mod machine;
+pub mod matching;
 pub mod object;
 pub mod operate;
 pub mod store;
@@ -31,6 +32,7 @@ pub fn heap() -> Arc<Heap> {
         Kind::of::<text::Cut>(),
         Kind::of::<text::Part>(),
         Kind::of::<text::Laying>(),
+        Kind::of::<matching::Matching>(),
     ])
 }
 

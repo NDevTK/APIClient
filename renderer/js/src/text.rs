@@ -414,6 +414,62 @@ pub fn read(store: &Store, mem: &Mem, v: Value, start: u32, into: &mut [u16]) {
     own_units(store, mem, whole, into);
 }
 
+/// The units of a short text or of one that was laid flat, for a step that reads them here and there.
+pub enum View<'s> {
+    Short([u16; PIECE]),
+    Latin1(&'s [u8]),
+    Units(&'s [u16]),
+    /// From this unit of a flat text on.
+    Flat(Ref<Flat>, u32),
+}
+
+pub fn view<'s>(store: &'s Store, mem: &Mem, v: Value) -> View<'s> {
+    let len = len(store, mem, v);
+    if len as usize <= PIECE {
+        let mut units = [0; PIECE];
+        read(store, mem, v, 0, &mut units[..len as usize]);
+        return View::Short(units);
+    }
+    let mut whole = Piece {
+        of: v,
+        start: 0,
+        len,
+    };
+    while let Some((one, two)) = whole.apart(store, mem) {
+        assert!(two.is_none(), "a long text in pieces is laid flat first");
+        whole = one;
+    }
+    let from = whole.start as usize..(whole.start + len) as usize;
+    match form(mem, whole.of) {
+        Form::Name(name) => match store.text(name) {
+            Text::Latin1(bytes) => View::Latin1(&bytes[from]),
+            Text::Units(units) => View::Units(&units[from]),
+        },
+        Form::Flat(r) => View::Flat(r, whole.start),
+        form => unreachable!("{form:?} is no long text's"),
+    }
+}
+
+impl View<'_> {
+    #[inline]
+    pub fn unit(&self, mem: &Mem, at: u32) -> u16 {
+        match self {
+            View::Short(units) => units[at as usize],
+            View::Latin1(bytes) => bytes[at as usize].into(),
+            View::Units(units) => units[at as usize],
+            View::Flat(r, start) => {
+                let flat = mem.get(*r);
+                let unit = if flat.wide != 0 {
+                    flat.units.get(mem, start + at)
+                } else {
+                    flat.latin1.get(mem, start + at).map(u16::from)
+                };
+                unit.expect("a unit inside the text")
+            }
+        }
+    }
+}
+
 fn read_pieces(store: &Store, mem: &Mem, whole: Piece, into: &mut [u16]) {
     let mut left = vec![whole];
     let mut at = 0;
