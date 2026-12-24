@@ -11,9 +11,11 @@ pub mod form;
 mod host;
 mod parser;
 pub mod percent;
+mod places;
 mod record;
 
 pub use host::Host;
+pub use places::{Placed, places};
 
 use parser::Parser;
 use record::{Path, Record};
