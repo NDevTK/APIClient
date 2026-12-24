@@ -7,7 +7,7 @@
 
 use crate::attack::{Attack, Finding, Sites};
 use crate::fact::{Fact, Said, Step, said};
-use crate::network::{Given, Network, Then};
+use crate::network::{Given, Left, Marks, Network, Then};
 use crate::plan::Plan;
 use crate::record::{Record, Sighting};
 use crate::recorder::Recorder;
@@ -23,7 +23,7 @@ use renderer_js::store::{Name, Store};
 use renderer_js::unknown::{Holds, Question};
 use renderer_js::{machine, pattern, text};
 use renderer_page::source::source as source_of;
-use renderer_page::{Pages, Rest};
+use renderer_page::{Happened, Pages, Rest, Visit};
 use renderer_regexp::{Match, Outcome, Program};
 use renderer_string_domain::{Alphabet, Answer, Search, Test};
 use std::cell::RefCell;
@@ -192,13 +192,17 @@ pub struct Explorer<'s> {
     pub records: Vec<Record>,
     /// Other values that a record's sources held on a path that made it too.
     pub sightings: Vec<Sighting>,
+    /// What the page did, and where it went, on the path that is the visit: the one of neither of `Marks`, as it goes the first
+    /// time. Who shows the page takes them out.
+    pub happened: Vec<Happened>,
+    pub left: Vec<Left>,
     pub(crate) recorder: Recorder,
 }
 
 impl<'s> Explorer<'s> {
-    /// Explores a document whose sources hold these texts on the visit.
-    pub fn new(store: &'s Store, markup: &str, sources: &[(&str, &str)]) -> Explorer<'s> {
-        Explorer::within(1 << 32, store, markup, sources)
+    /// Explores a document that finds this on the visit.
+    pub fn new(store: &'s Store, markup: &str, visit: &Visit<'_>) -> Explorer<'s> {
+        Explorer::within(1 << 32, store, markup, visit)
     }
 
     /// The same with worlds of so many bytes at most, all together.
@@ -206,7 +210,7 @@ impl<'s> Explorer<'s> {
         ceiling: usize,
         store: &'s Store,
         markup: &str,
-        sources: &[(&str, &str)],
+        visit: &Visit<'_>,
     ) -> Explorer<'s> {
         let mut pages = Pages::new(store);
         pages.interpreter.asks_sources = true;
@@ -214,7 +218,7 @@ impl<'s> Explorer<'s> {
         let heap = renderer_page::heap(ceiling);
         let mut world = World::new(&heap);
         let empty = world.fork();
-        pages.open(&mut world, sources);
+        pages.open(&mut world, visit);
         let parser = Pages::parser(&world);
         let markup = Value::name(store.name(markup).0);
         Parser::feed(&mut world.mem, parser, markup);
@@ -244,6 +248,8 @@ impl<'s> Explorer<'s> {
             network: Network::default(),
             records: Vec::new(),
             sightings: Vec::new(),
+            happened: Vec::new(),
+            left: Vec::new(),
             recorder: Recorder::default(),
         }
     }
@@ -485,7 +491,11 @@ impl<'s> Explorer<'s> {
                     let path = Pages::path(&self.world);
                     self.world.mem.edit(path).answer(answer);
                 }
-                Rest::Write { .. } | Rest::Goes { .. } | Rest::Fired(_) | Rest::Missed(_) => {}
+                Rest::Write { .. }
+                | Rest::Goes { .. }
+                | Rest::Leaves(_)
+                | Rest::Fired(_)
+                | Rest::Missed(_) => {}
                 Rest::Ask(asked) => {
                     if !self.asked(&mut here, asked, false) {
                         break false;
@@ -578,7 +588,12 @@ impl<'s> Explorer<'s> {
         let mut gap = None;
         let mut counted = 0;
         let thrown = loop {
+            let is_visit = Marks::of(&here.way) == Marks::default() && !here.is_made_again();
+            self.pages.notes = is_visit;
             let rest = self.pages.run(&mut self.world, work);
+            if is_visit {
+                self.happened.extend(self.pages.happened(&mut self.world));
+            }
             here.way.work += work.charged() - counted;
             counted = work.charged();
             match rest {
@@ -643,6 +658,7 @@ impl<'s> Explorer<'s> {
                 Rest::Ask(asked) => {
                     self.asked(&mut here, asked, true);
                 }
+                Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
                 Rest::Waits { time, .. } => {
                     if let Then::Rests(entry) = self.waits(&mut here, time) {
                         return self.pause(here, entry);

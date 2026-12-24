@@ -1,7 +1,7 @@
 //! What is said of the requests that a page's paths make.
 
 use renderer_solver::record::{At, Body, Kept, Need, Record, Runs, What};
-use renderer_solver::{Answer, Came, Explorer, Reply, Waits};
+use renderer_solver::{Answer, Came, Explorer, Reply, Visit, Waits};
 use std::fmt::Write;
 
 const ADDRESS: &str = "https://a.test/p/";
@@ -66,7 +66,7 @@ fn records(script: &str, reply: &str) -> (Vec<Record>, Vec<String>) {
 fn records_of(script: &str, reply: &str, visit: &[(&str, &str)]) -> (Vec<Record>, Vec<String>) {
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{script}</script>");
-    let mut explorer = Explorer::new(&store, &markup, visit);
+    let mut explorer = Explorer::new(&store, &markup, &Visit::of(visit));
     for _ in 0..100_000 {
         let waits = explorer.turn(1000);
         let asks = explorer.asks();

@@ -10,6 +10,7 @@ use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
 use crate::platform;
 use crate::request::{self, Request};
+use crate::visit::{self, Happened};
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -64,6 +65,8 @@ record! {
         pub modules: Ref<Map>,
         /// HTML §8.1.5.3 "import map", once there is one or a specifier was resolved.
         pub import_map: Ref<ImportMap>,
+                /// Where scripts go that ask for no address, as `leave` has them, and nobody was told yet.
+        leaves: List<Value>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
         pub deferred: List<Value>,
         pub ordered: List<Value>,
@@ -606,6 +609,26 @@ pub fn fire(s: &mut Step<'_, '_>) -> Next {
     s.run_last(web(s.interpreter.store).dispatch, given)
 }
 
+/// The page goes so many entries on in the session history, to one of another document, or loads its own again where it is none.
+pub fn leave(interpreter: &Interpreter<'_>, mem: &mut Mem, delta: i32) {
+    let r = of(interpreter, mem);
+    let leaves = mem.get(r).leaves.push(mem, Value::int(delta));
+    mem.edit(r).leaves = leaves;
+}
+
+/// The first of those that nobody was told of, which now is.
+pub fn left(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<i32> {
+    let r = of(interpreter, mem);
+    let leaves = mem.get(r).leaves;
+    let first = leaves.get(mem, 0)?;
+    let rest: Vec<Value> = (1..leaves.len())
+        .filter_map(|i| leaves.get(mem, i))
+        .collect();
+    let rest = List::default().extend(mem, rest);
+    mem.edit(r).leaves = rest;
+    first.as_int()
+}
+
 /// The next request that nobody was told of, which now is.
 pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Request>> {
     let r = of(interpreter, mem);
@@ -646,6 +669,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
         }
         2 => {
             came(s, LOAD + 1);
+            visit::happened(s.interpreter, || Happened::Loaded);
             let given = [("persisted", Value::FALSE)];
             let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
             let home = Home::PageTransitionEvent;
@@ -660,6 +684,7 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
 pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         came(s, LOADED + 1);
+        visit::happened(s.interpreter, || Happened::ContentLoaded);
         return Next::Return(Value::UNDEFINED);
     }
     came(s, LOADED);

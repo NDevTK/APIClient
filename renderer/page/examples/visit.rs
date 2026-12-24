@@ -7,7 +7,7 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
-use renderer_page::{Answer, Pages, Reply, Rest};
+use renderer_page::{Answer, Pages, Reply, Rest, Visit};
 
 fn main() {
     let mut given = std::env::args().skip(1);
@@ -31,7 +31,7 @@ fn main() {
     pages.prints_errors = true;
     let heap = renderer_page::heap(1 << 31);
     let mut world = World::new(&heap);
-    pages.open(&mut world, &sources);
+    pages.open(&mut world, &Visit::of(&sources));
     let parser = Pages::parser(&world);
     let markup = store.name(&String::from_utf8_lossy(&markup));
     Parser::feed(&mut world.mem, parser, Value::name(markup.0));
@@ -65,7 +65,7 @@ fn main() {
                 None
             }
             Rest::Script(rest) => panic!("a page without questions rests at {rest:?}"),
-            Rest::Write { .. } | Rest::Goes { .. } | Rest::Fired(_) => None,
+            Rest::Write { .. } | Rest::Goes { .. } | Rest::Leaves(_) | Rest::Fired(_) => None,
             Rest::Ask(asked) => {
                 let address = pages.sent(&world, asked).address;
                 let answer = match files.iter().find(|file| file.0 == address) {

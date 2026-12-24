@@ -1,7 +1,7 @@
 //! What the paths of a page ask for, and when the answers come: a page is driven with a server that is a function, whose answers
 //! take a time that it says, and what each path printed is compared.
 
-use renderer_solver::{Answer, Ask, Came, Explorer, Reply, Waits};
+use renderer_solver::{Answer, Ask, Came, Explorer, Happened, Left, Reply, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -40,7 +40,7 @@ fn run(source: &str, server: Server, late: bool, ceiling: usize) -> Run {
     let store = renderer_page::store();
     let markup = format!("<!doctype html><script>{source}</script>");
     let visit = [("location.href", ADDRESS), ("window.name", "")];
-    let mut explorer = Explorer::within(ceiling, &store, &markup, &visit);
+    let mut explorer = Explorer::within(ceiling, &store, &markup, &Visit::of(&visit));
     let (mut open, mut asked) = (Vec::new(), Vec::new());
     let mut turns = 0;
     loop {
@@ -174,4 +174,36 @@ fn header_names_are_sent_as_they_were_written() {
         echo(ask)
     };
     check(source, says, &[&[]], &["a", "b"]);
+}
+
+/// What a page does on the visit's own path is said once, and nothing of what it does on the others.
+#[test]
+fn the_visit_alone_says_what_it_does() {
+    let store = renderer_page::store();
+    let markup = "<title>t</title><script>if (name === 'admin') { localStorage.admin = 1; document.cookie = 'admin=1'; location = 'admin'; }
+        for (var i = 0; i < 300; i++) { localStorage.i = i; } if (name.length > 3) { localStorage.long = 1; } location = 'next';</script>";
+    let visit = [("location.href", ADDRESS), ("window.name", "")];
+    let mut explorer = Explorer::new(&store, markup, &Visit::of(&visit));
+    let mut turns = 0;
+    while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
+        turns += 1;
+        assert!(turns < 10_000, "it ends");
+    }
+    let stored =
+        |of: &&Happened| matches!(of, Happened::Stored { key: Some(key), .. } if key == "i");
+    let others = explorer.happened.iter().filter(|of| !stored(of));
+    let others: Vec<&Happened> = others.collect();
+    let title = Happened::Title("t".to_owned());
+    assert_eq!(
+        others,
+        [&title, &Happened::ContentLoaded, &Happened::Loaded]
+    );
+    assert_eq!(explorer.happened.iter().filter(stored).count(), 300);
+    let left = explorer.left.iter().map(|left| match left {
+        Left::To { sent, .. } => sent.address.trim_start_matches(ADDRESS),
+        left => panic!("{left:?}"),
+    });
+    assert_eq!(left.collect::<Vec<_>>(), ["next"]);
+    // The others are records, which say how their paths came to be.
+    assert_eq!(explorer.records.len(), 2);
 }

@@ -6,7 +6,7 @@ use apiclient_messages::{
 use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
-use renderer_solver::{Ask, Came, Explorer};
+use renderer_solver::{Ask, Came, Explorer, Visit};
 use std::collections::HashSet;
 
 enum State<'s> {
@@ -85,7 +85,7 @@ impl<'s> Document<'s> {
                 .iter()
                 .map(|(name, text)| (*name, &text[..]))
                 .collect();
-            let explorer = Explorer::new(store, markup, &sources);
+            let explorer = Explorer::new(store, markup, &Visit::of(&sources));
             self.state = State::Solving(Box::new(explorer));
             self.runs = true;
         }

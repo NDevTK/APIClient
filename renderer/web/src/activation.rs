@@ -3,8 +3,9 @@
 use crate::address::{self, Resolved};
 use crate::event;
 use crate::history;
-use crate::member::{Built, steps, thread, web};
+use crate::member::{Built, steps, web};
 use crate::mouse;
+use crate::request::Aim;
 use crate::state;
 use crate::window;
 use renderer_dom::node::{Node, flag};
@@ -89,28 +90,54 @@ pub fn activate(s: &mut Step<'_, '_>) -> Next {
     if s.mem.get(this).owner() != document || !is_free {
         return Next::Return(Value::UNDEFINED);
     }
-    if is_elsewhere || !is_here(s, this) {
-        let missed = &mut thread(s.interpreter).missed;
-        missed.push("a navigation of another window");
-        return Next::Return(Value::UNDEFINED);
-    }
+
     if s.stage() == 0 && text::has_parts(store, s.mem, href) {
         return history::tell_host(s, "href", href, OWN, 1);
     }
     let Resolved::Is(to) = address::resolve(s.interpreter, s.mem, document, href) else {
         return Next::Return(Value::UNDEFINED);
     };
-    history::follow(s, to)
+    let mut aim = aim_of(s, this);
+    if is_elsewhere {
+        (aim.window, aim.is_alone) = ("_blank".to_owned(), true);
+    }
+    history::follow(s, to, aim)
 }
 
-/// Whether the link's target is the window itself: §4.2.3 "get an element's target" and §7.3.1.7 "choose a navigable".
-fn is_here(s: &Step<'_, '_>, link: Ref<Node>) -> bool {
+/// What a link, an area or a form says of its navigation: §4.2.3 "get an element's target", §7.3.1.7 "choose a navigable",
+/// §4.6.5 "get an element's noopener", §4.6.7.13 and §4.6.7.14, the link types `noopener` and `noreferrer`.
+///
+/// Residual: `_parent` and `_top` are the window itself, since a document is the only one of its window until iframes have theirs.
+pub fn aim_of(s: &Step<'_, '_>, r: Ref<Node>) -> Aim {
     let store: &Store = s.interpreter.store;
-    let target = QName::plain(store.name("target"));
-    let of = |r| attributes::get(s.mem, r, target);
-    let given = of(link).or_else(|| address::target_of(store, s.mem, s.mem.get(link).owner()));
-    let given = given.map(|v| text::whole(store, s.mem, v).to_string());
-    let given = given.unwrap_or_default();
-    let is_self = ["", "_self", "_parent", "_top"].contains(&&given.to_ascii_lowercase()[..]);
-    is_self || given == window::target_name(s.interpreter, s.mem)
+    let get = |r, name| {
+        let v = attributes::get(s.mem, r, QName::plain(store.name(name)))?;
+        Some(text::whole(store, s.mem, v).to_string())
+    };
+    let base = || address::target_of(store, s.mem, s.mem.get(r).owner());
+    let base = || base().map(|v| text::whole(store, s.mem, v).to_string());
+    let mut window = get(r, "target").or_else(base).unwrap_or_default();
+    // A name that a line break and `<` stand in is one that ran out of its quotes.
+    let is_dangling = window.contains(['\n', '\t']) && window.contains('<');
+    let lowered = window.to_ascii_lowercase();
+    if is_dangling || lowered == "_blank" {
+        "_blank".clone_into(&mut window);
+    } else if ["_self", "_parent", "_top"].contains(&&lowered[..])
+        || window == window::target_name(s.interpreter, s.mem)
+    {
+        window.clear();
+    }
+    let rel = get(r, "rel").unwrap_or_default().to_ascii_lowercase();
+    let has = |word: &str| rel.split_ascii_whitespace().any(|of| of == word);
+    let policy = match has("noreferrer") {
+        true => "no-referrer".to_owned(),
+        false => get(r, "referrerpolicy").unwrap_or_default(),
+    };
+    Aim {
+        replaces: false,
+        is_alone: has("noopener") || has("noreferrer") || window == "_blank" && !has("opener"),
+        window,
+        policy,
+        download: get(r, "download"),
+    }
 }

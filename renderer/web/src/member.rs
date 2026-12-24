@@ -4,6 +4,7 @@
 use crate::convert::{self, Now};
 use crate::select::Queries;
 use crate::style::Blocks;
+use crate::visit::Happened;
 use crate::{
     BUILT, collection, event, handler, iterable, module, named, platform, reflect, script,
     search_params, storage, tasks, url_record,
@@ -159,6 +160,8 @@ pub struct Web {
     pub javascript: Machine,
     pub activate: Machine,
     pub restore: Machine,
+    /// That of `kept`.
+    pub keep: Machine,
     pub reset: Machine,
     pub exchange: Machine,
     pub extract: Machine,
@@ -188,6 +191,9 @@ pub struct Thread {
     pub threw: Vec<String>,
     /// What a page came to that is not built and that it can go on without, until who runs it is told.
     pub missed: Vec<&'static str>,
+    /// Whether what a page did is noted for who runs it, and what was since that one took it: see `visit`.
+    pub notes: bool,
+    pub happened: Vec<Happened>,
     pub html: Html,
     /// The key under which an object keeps its listeners.
     pub listeners: Name,
@@ -640,9 +646,10 @@ pub fn tables() -> Tables {
     });
     let reset = machine(&mut tables, "reset", 1, crate::forms::reset);
     let restore = machine(&mut tables, "restore", 1, crate::history::restore);
+    let keep = machine(&mut tables, "keep", 4, crate::kept::write);
     let run_module = machine(&mut tables, "run_module", 1, module::run);
     let observe = machine(&mut tables, "observe", 3, crate::timeline::notify);
-    let traverse = machine(&mut tables, "traverse", 2, crate::history::traverse);
+    let traverse = machine(&mut tables, "traverse", 3, crate::history::traverse);
     let forward = machine(&mut tables, "forward", 1, forward);
     let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
     let write_named = machine(&mut tables, "write_named", 0, named::writes_name);
@@ -760,6 +767,7 @@ pub fn tables() -> Tables {
         javascript,
         activate,
         restore,
+        keep,
         reset,
         exchange,
         extract,
@@ -780,6 +788,8 @@ pub fn tables() -> Tables {
             prints_errors: false,
             threw: Vec::new(),
             missed: Vec::new(),
+            notes: false,
+            happened: Vec::new(),
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),

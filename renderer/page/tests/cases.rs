@@ -4,7 +4,7 @@ use renderer_base::{Text, Work};
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Answer, Asked, Pages, Reply, Rest, Sent, Use};
+use renderer_page::{Answer, Asked, Pages, Reply, Rest, Sent, Use, Visit};
 use std::path::{Path, PathBuf};
 
 fn file(name: &str) -> PathBuf {
@@ -83,7 +83,7 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
-    pages.open(&mut world, &sources);
+    pages.open(&mut world, &Visit::of(&sources));
     let next = world.fork();
     let mut opened = world.switch(next);
     let parser = Pages::parser(&world);

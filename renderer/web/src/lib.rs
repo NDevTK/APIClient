@@ -30,6 +30,7 @@ pub mod history;
 pub mod import_map;
 pub mod iterable;
 pub mod javascript;
+pub mod kept;
 pub mod markup;
 pub mod media;
 pub mod member;
@@ -59,10 +60,11 @@ pub mod traversal;
 pub mod tree;
 pub mod url;
 pub mod url_record;
+pub mod visit;
 pub mod window;
 
 pub use member::tables;
-pub use window::open;
+pub use visit::open;
 
 use member::Built;
 use renderer_heap::Kind;

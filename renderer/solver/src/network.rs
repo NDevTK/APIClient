@@ -11,7 +11,7 @@ use crate::breakout::NOTHING;
 use crate::explorer::{Explorer, Here, Item, Waiting};
 use crate::trail::Trail;
 use crate::way::Way;
-use renderer_page::{Answer, Asked, Pages, Sent};
+use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Sent};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -56,6 +56,14 @@ pub enum Came {
     /// Residual: what the page does with an answer that nobody has is not seen. The next diff gives such a path a reply whose
     /// parts are all unknown. It shows as a page of whose forced paths nothing behind their first request is learned.
     Unsent,
+}
+
+/// Where the visit goes from the page, as [`Leaves`] says it.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Left {
+    To { sent: Box<Sent>, aim: Aim },
+    Reload,
+    Go(i32),
 }
 
 struct Entry {
@@ -222,6 +230,28 @@ impl Explorer<'_> {
             });
         }
         entry.is_some()
+    }
+
+    /// The page goes to another document. The path goes on as long as it has work, as a page does until the other one is there.
+    pub(crate) fn leaves(&mut self, here: &mut Here, to: Leaves, is_visit: bool) {
+        let left = match to {
+            Leaves::To(asked) => {
+                let sent = self.pages.sent(&self.world, asked);
+                if leaves(&sent) && !here.is_made_again() {
+                    self.assumes(here);
+                    self.record(here, asked, None);
+                }
+                Left::To {
+                    sent: Box::new(sent),
+                    aim: self.pages.aim(&self.world, asked),
+                }
+            }
+            Leaves::Reload => Left::Reload,
+            Leaves::Go(delta) => Left::Go(delta),
+        };
+        if is_visit {
+            self.left.push(left);
+        }
     }
 
     fn time(&self) -> f64 {

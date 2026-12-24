@@ -8,6 +8,7 @@ use renderer_js::machine;
 use renderer_js::store::Store;
 use renderer_web::cookie;
 use renderer_web::storage::{self, Kind};
+use renderer_web::visit::Visit;
 use std::path::Path;
 
 fn run(source: &str, at: &[(&str, &str)], quantum: u32) -> Vec<String> {
@@ -36,7 +37,7 @@ fn run_with(
     interpreter.start = 1e12;
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
-    renderer_web::open(&mut interpreter, &mut world.mem, at);
+    renderer_web::open(&mut interpreter, &mut world.mem, &Visit::of(at));
     before(&mut interpreter, &mut world);
     let code = compiler::compile(&store, source).expect("a script that is read");
     interpreter.enter(&mut world.mem, &mut world.stack, path, code);

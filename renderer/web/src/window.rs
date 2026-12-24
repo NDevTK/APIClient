@@ -295,7 +295,8 @@ pub fn visited_value(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Va
 pub fn target_name(interpreter: &Interpreter<'_>, mem: &Mem) -> String {
     let held = mem.get(window(interpreter, mem)).held;
     let given = held.get(mem, SOURCES.len() as u32);
-    match given.and_then(|given| example(mem, given)) {
+    let given = given.and_then(|given| example(mem, given));
+    match given.filter(|given| text::is_text(*given)) {
         Some(given) => text::whole(interpreter.store, mem, given).to_string(),
         None => visited(interpreter, mem, "window.name"),
     }

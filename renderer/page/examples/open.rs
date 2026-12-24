@@ -1,7 +1,7 @@
 //! What a page costs before its first byte: the store of the engine's names once a process, and its realm once a page.
 
 use renderer_heap::World;
-use renderer_page::Pages;
+use renderer_page::{Pages, Visit};
 
 /// Milliseconds the process ran on a processor.
 fn processor() -> f64 {
@@ -23,7 +23,7 @@ fn main() {
     let heap = renderer_page::heap(1 << 32);
     let mut pages = Pages::new(&store);
     let mut world = World::new(&heap);
-    pages.open(&mut world, &[]);
+    pages.open(&mut world, &Visit::of(&[]));
     world.collect_all();
     println!("{} KB held", world.held() / 1024);
     let (begin, count) = (processor(), 100_000);
@@ -35,7 +35,7 @@ fn main() {
     drop(world);
     let (begin, count) = (processor(), 1000);
     for _ in 0..count {
-        pages.open(&mut World::new(&heap), &[]);
+        pages.open(&mut World::new(&heap), &Visit::of(&[]));
     }
     let each = (processor() - begin) / f64::from(count);
     println!("{each:.3} ms for a page");

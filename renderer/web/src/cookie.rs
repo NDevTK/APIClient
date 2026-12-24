@@ -11,6 +11,7 @@
 
 use crate::given::Given;
 use crate::member::{Act, Built};
+use crate::visit::{self, Happened};
 use crate::window;
 use cookies::{Host, Source, Uri, path_match};
 use renderer_base::Text;
@@ -237,6 +238,8 @@ fn write(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     if !is_ours {
         return Ok(Value::UNDEFINED);
     }
+    let said = text::whole(call.interpreter.store, call.mem, given);
+    visit::happened(call.interpreter, || Happened::Cookie(said.to_string()));
     let (interpreter, mem) = (&*call.interpreter, &mut *call.mem);
     let Some(mut row) = received(interpreter, mem, given) else {
         return Ok(Value::UNDEFINED);

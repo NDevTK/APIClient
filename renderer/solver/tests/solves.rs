@@ -7,7 +7,7 @@ use renderer_html::Parser;
 use renderer_js::interpret::Rest as Script;
 use renderer_js::machine;
 use renderer_js::store::Store;
-use renderer_page::{Pages, Rest};
+use renderer_page::{Pages, Rest, Visit};
 use renderer_solver::{Counts, End, Explorer, NO_ROOM, Waits};
 
 const VISIT: [(&str, &str); 1] = [("location.href", "https://a.test/")];
@@ -19,7 +19,7 @@ fn document(source: &str) -> String {
 
 fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
     let store = renderer_page::store();
-    let mut explorer = Explorer::new(&store, &document(source), &VISIT);
+    let mut explorer = Explorer::new(&store, &document(source), &Visit::of(&VISIT));
     // A text has any number of pieces, so a script that splits one has paths without end.
     let most = if source.contains("split") {
         400
@@ -44,7 +44,7 @@ impl<'s> Page<'s> {
         let mut world = World::new(&renderer_page::heap(1 << 32));
         let mut pages = Pages::new(store);
         pages.interpreter.asks_sources = true;
-        pages.open(&mut world, &VISIT);
+        pages.open(&mut world, &Visit::of(&VISIT));
         let parser = Pages::parser(&world);
         let markup = Value::name(store.name(&document(source)).0);
         Parser::feed(&mut world.mem, parser, markup);
@@ -831,7 +831,7 @@ fn worlds_that_have_no_room_are_made_again() {
     );
     let ends = |ceiling| {
         let store = renderer_page::store();
-        let mut explorer = Explorer::within(ceiling, &store, &document(&source), &[]);
+        let mut explorer = Explorer::within(ceiling, &store, &document(&source), &Visit::of(&[]));
         let mut turns = 0;
         while explorer.turn(1000) == Waits::New {
             turns += 1;
@@ -856,7 +856,7 @@ fn a_path_that_takes_all_memory_ends() {
     let store = renderer_page::store();
     let source = "var h = unknown('h', ''), kept = []; if (h === 'a') print('a');
         if (h !== 'b') for (;;) kept.push({ kept: kept }); else print('b');";
-    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &[]);
+    let mut explorer = Explorer::within(1 << 26, &store, &document(source), &Visit::of(&[]));
     while explorer.turn(1000) != Waits::Nothing {}
     let ends = explorer.ended.iter();
     let mut ends: Vec<_> = ends
