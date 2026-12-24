@@ -65,7 +65,8 @@ bool css_computed_style_find(lxb_dom_element_t *el, CssPropertyId id, CssCompute
 /* Inside a hold: answers true and writes `*out` when `el`'s record holds `id`; a text arm is borrowed until the
    record is released. False marks the pair as being derived, and its one caller derives it and reports it
    with `answer` with no return between the two, which takes ownership of what the value owns; asking a pair already
-   being derived is a derivation that depends on itself, and crashes. */
+   being derived is a derivation that depends on itself, and crashes. A record holds one value for each property in every
+   build: of two answers the first stands. */
 bool css_computed_style_ask(lxb_dom_element_t *el, CssPropertyId id, CssComputedValue *out);
 void css_computed_style_answer(lxb_dom_element_t *el, CssPropertyId id, const CssComputedValue *v);
 

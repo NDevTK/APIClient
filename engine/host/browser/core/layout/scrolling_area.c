@@ -901,7 +901,7 @@ static void sa_walk_element(ScrollingAreaWalk *w, lxb_dom_element_t *el, bool ve
 lxb_dom_element_t *scrolling_area_principal_writing_mode_element(lxb_dom_node_t *doc)
 {
     lxb_dom_node_t *root = document_document_element_of(doc);
-    lxb_dom_node_t *body = document_body_of(doc);
+    lxb_dom_node_t *body = root != NULL ? containment_propagating_body(doc) : NULL;
     char rbuf[160];
 
     /* THE COMPOUND CONDITION MERGES TWO STATES AND THE SUBJECT IS WHAT TELLS THEM APART — a document with NO
@@ -913,15 +913,8 @@ lxb_dom_element_t *scrolling_area_principal_writing_mode_element(lxb_dom_node_t 
            "`scrolling_area_viewport_ending_edge_at_higher_coordinate`, the one caller, answers that document "
            "before it asks",
            box_subject_node(root, rbuf, sizeof rbuf));
-    /* "…a body child element whose display value is not none". `document_body_of` is HTML §3.1.7's body
-       element, which is already the FIRST `body` or `frameset` child of the root; the display half is
-       core/dom/element_view.h's one predicate, which reads the computed `display` of the element and of its
-       ancestors and is the same question §8's clause asks. */
-    /* css-contain-2 §2 disables the body's propagation "to the initial containing block, the viewport, or the
-       canvas background" when containment is active on `html` or `body`. */
-    if (body != NULL && element_view_has_box(body) && !containment_disables_body_propagation(doc))
-        return lxb_dom_interface_element(body);
-    return lxb_dom_interface_element(root);
+    /* "…a body child element whose display value is not none", unless css-contain-2 §2 disables its propagation. */
+    return lxb_dom_interface_element(body != NULL ? body : root);
 }
 
 bool scrolling_area_viewport_ending_edge_ask(lxb_dom_node_t *doc)
@@ -934,7 +927,7 @@ bool scrolling_area_viewport_ending_edge_ask(lxb_dom_node_t *doc)
     body = document_body_of(doc);
     if (root == NULL) return true;
     if (root->type == LXB_DOM_NODE_TYPE_ELEMENT && !cssom_style_ask(lxb_dom_interface_element(root))) return false;
-    return body == NULL || element_view_box_tests_ask(body);
+    return body == NULL || containment_root_disables_body_propagation(doc) || element_view_box_tests_ask(body);
 }
 
 bool scrolling_area_viewport_ending_edge_at_higher_coordinate(lxb_dom_node_t *doc, bool vertical)

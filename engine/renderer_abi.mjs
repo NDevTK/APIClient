@@ -56,9 +56,10 @@ function glueArity(entry) {
    a `bytes` value is the caller's (pointer, length) pair, since only the caller knows what it wrote into linear
    memory, and a `string` value is minted with `cs`, the driver's string-to-pointer mint into its module. */
 /* The environment a driver of the raw ABI states before qjs_init (engine/host/main.c's qjs_adopt_environment): the
-   platform, which the engine never draws for itself; the rest it draws. */
+   platform and the random key, which the engine never draws for itself; the rest it draws. The key is a fixed one, so
+   two runs of a document draw the same values. */
 export function adoptEnvironment(M) {
-  const refused = M.ccall('qjs_adopt_environment', 'string', ['string'], ['platform 0 linux-x86_64\n']);
+  const refused = M.ccall('qjs_adopt_environment', 'string', ['string'], [`platform 0 linux-x86_64\nrandom-key 0 ${'5a'.repeat(32)}\n`]);
   if (refused !== '') throw new Error(`renderer_abi.mjs: the engine refused the environment this states: ${refused}`);
 }
 
