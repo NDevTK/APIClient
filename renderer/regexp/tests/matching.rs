@@ -15,7 +15,7 @@ type Groups = Vec<Option<(u32, u32)>>;
 
 /// The bounds of the match and of each group, searched from `at` on, and what the search is charged.
 fn search(program: &Program, text: &Text, at: u32, quantum: u32) -> (Option<Groups>, u64) {
-    let mut search = Match::new(Vec::new(), at);
+    let mut search = Match::new(at);
     let mut charged = 0;
     loop {
         let mut work = Work::new(quantum);
@@ -203,13 +203,11 @@ fn a_search_begins_where_it_is_told() {
 fn a_copy_goes_on_by_itself() {
     let (program, text) = (compile("(?:(a+)(b+)?)+c", ""), Text::from("aabaabbac"));
     let whole = search(&program, &text, 0, 1 << 30);
-    let mut first = Match::new(Vec::new(), 0);
+    let mut first = Match::new(0);
     let mut before = 0;
     while first.step(&program, &text, &mut Work::new(1)) == Outcome::More {
         before += 1;
-        // As a world's record keeps it, and brought back.
-        let (words, numbers) = first.clone().into_parts();
-        let mut copy = Match::from_parts(words, numbers);
+        let mut copy = first.clone();
         assert_eq!(
             copy.step(&program, &text, &mut Work::new(1 << 30)),
             Outcome::Found

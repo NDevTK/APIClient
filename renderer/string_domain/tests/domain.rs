@@ -83,7 +83,7 @@ fn real(test: &Test, text: &[u16]) -> bool {
         }
         Test::Number { .. } | Test::Json => unreachable!("these have tests of their own"),
         Test::Pattern(program) => {
-            let mut search = Match::new(Vec::new(), 0);
+            let mut search = Match::new(0);
             search.step(program, &Text::from_units(text), &mut Work::new(1 << 30)) == Outcome::Found
         }
     }

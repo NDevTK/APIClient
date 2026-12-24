@@ -32,7 +32,7 @@ fn search(
     quantum: u32,
     most: u64,
 ) -> Option<(String, u64)> {
-    let mut search = Match::new(Vec::new(), at);
+    let mut search = Match::new(at);
     let mut charged = 0;
     loop {
         let mut work = Work::new(quantum);
