@@ -3,7 +3,7 @@
  * is in it and what is above it from the last frame painted whole (core/paint/kept_paint.h). A dev build paints some of those frames
  * whole all the same and compares their pixels: over a box that moves, a turned one with a fixed and a sticky box in it, one in an
  * opacity group, an svg, one that is given a transform and loses it over what covers it, one that goes past the edge of a box with a
- * scroll bar and one past the page's end, whose frames are painted whole.
+ * scroll bar and one past the page's end, whose frames are painted whole, with the page scrolled in between.
  * What reads a transform from outside is asked in each frame: the boxes' places, the hit test, the fixed and the sticky box, how far
  * the box and the window scroll and an IntersectionObserver. The sums are those of Chrome 159.0.8154.112. One of test_forced.c's
  * exploring documents (its TF_DOCS table), run as the person's world with its frames shown. */
@@ -37,15 +37,15 @@ static const char HTML_PLANEPATCH[] =
     "new IntersectionObserver(function (l) { l.forEach(function (x) { seen += x.isIntersecting ? 1 : 0 }) }, { root: $('io') })"
     " .observe($('o'));"
     "function at(id) { return $(id).getBoundingClientRect() }"
-    "function step() { var i = n % 8, h; if (n === 56) { fetch('/api/planepatch?v=' + all.map(Math.round).join('_') + '&io=' + seen);"
-    " return }"
+    "function step() { var i = n % 8, h; if (n % 24 === 23) scrollTo(0, n === 23 ? 20 : 0);"
+    "if (n === 56) { fetch('/api/planepatch?v=' + all.map(Math.round).join('_') + '&io=' + seen); return }"
     "if (i < 5) A[i].currentTime = n; else if (i === 5) $('s').style.transform = n % 16 < 8 ? 'translate(' + n + 'px, 5px)' : '';"
     "else if (i === 6) W.currentTime = n % 16 < 8 ? 100 : 0; else { O.currentTime = n % 16 < 8 ? 100 : 0;"
     " E.currentTime = n > 40 ? 100 : 0 } n++;"
     "all[0] += at('m').left; h = document.elementFromPoint(at('m').left + 5, 10); all[1] += h && h.id === 'm' ? 1 : 0;"
     "all[2] += Math.round(at('f').left) + Math.round(at('f').top); all[3] += Math.round(at('t').left) + Math.round(at('t').top);"
     "all[4] += $('x').clientWidth; all[5] += $('x').scrollHeight; all[6] += document.documentElement.scrollHeight;"
-    "all[7] += Math.round(at('g').width) + Math.round(at('vg').left); requestAnimationFrame(step) }"
+    "all[7] += Math.round(at('g').width) + Math.round(at('v').left); requestAnimationFrame(step) }"
     "$('r').scrollTop = 40; onload = function () { requestAnimationFrame(step) };"
     "</script>" TF_CANVAS_INK "</body></html>";
 
