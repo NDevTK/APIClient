@@ -2,7 +2,7 @@
  * transform at a time is written, by an animation or by script, and update the rendering step 22 takes every mark but the box's, what
  * is in it and what is above it from the last frame painted whole (core/paint/kept_paint.h). A dev build paints some of those frames
  * whole all the same and compares their pixels: over a box that moves, a turned one with a fixed and a sticky box in it, one in an
- * opacity group, an svg, one that is given a transform and loses it over what covers it, one that goes past the edge of a box with a
+ * opacity group that moves, an svg, one that is given a transform and loses it over what covers it, one that goes past the edge of a box with a
  * scroll bar and one past the page's end, whose frames are painted whole, with the page scrolled in between.
  * What reads a transform from outside is asked in each frame: the boxes' places, the hit test, the fixed and the sticky box, how far
  * the box and the window scroll and an IntersectionObserver. The sums are those of Chrome 159.0.8154.112. One of test_forced.c's
@@ -21,9 +21,9 @@ static const char HTML_PLANEPATCH[] =
     "background: #00aa00 } #op { opacity: .5; width: 200px } #g { background: #000088 } #s { background: #880088 }"
     "#c { margin-top: -20px; width: 100px; height: 30px; background: #888800 } #x { width: 200px; height: 60px; overflow: auto;"
     "background: #eeeeff } #w { background: #008888; width: 30px } #io { height: 60px; width: 100px; overflow: hidden }"
-    "#o { background: #444444 } svg { display: block }</style></head><body>"
+    "#o { background: #444444 } svg { display: block; background: #00cccc }</style></head><body>"
     "<div id=m>m</div><div id=r><div id=f></div><div id=t></div><p>turned text</p></div><div id=op>group<div id=g>g</div></div>"
-    "<svg id=v width=60 height=30><g id=vg><rect width=40 height=20 /></g><circle cx=50 cy=15 r=8 /></svg>"
+    "<svg id=v width=60 height=30></svg>"
     "<div id=s>s</div><div id=c>covers</div><div id=x><div id=w>w</div>words that go to the edge of the box</div>"
     "<div id=io><div id=o>o</div></div><div id=e>e</div><p>the last words</p>"
     "<script>var $ = function (id) { return document.getElementById(id) }, all = [0, 0, 0, 0, 0, 0, 0, 0], seen = '', n = 0;"
@@ -31,7 +31,7 @@ static const char HTML_PLANEPATCH[] =
     " return x }"
     "var A = [an('m', 'transform', 'translateX(0px)', 'translateX(200px)'), an('r', 'rotate', '0deg', '90deg'),"
     "an('g', 'scale', '1', '3'), an('v', 'transform', 'rotate(0deg)', 'rotate(180deg)'),"
-    "an('vg', 'transform', 'translate(0px, 0px)', 'translate(20px, 10px)')],"
+    "an('op', 'translate', '0px 0px', '20px 10px')],"
     "W = an('w', 'translate', '0px 0px', '0px 200px'), O = an('o', 'translate', '0px 0px', '0px 100px'),"
     "E = an('e', 'transform', 'translateY(0px)', 'translateY(2000px)');"
     "new IntersectionObserver(function (l) { l.forEach(function (x) { seen += x.isIntersecting ? 1 : 0 }) }, { root: $('io') })"
