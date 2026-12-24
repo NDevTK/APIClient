@@ -689,7 +689,7 @@ static const char HTML_SALEWIDE[] =
    run it three times after building, so the act finds the elements built and their arms owing nothing. The `#c`
    arm inserts a module script of SALE_UNF_STMTS statements, a row whose compile spans many quanta, so the act
    finds its compile parked and the member's sale drops it unfinished (dyn_body_unref). */
-#define SALE_UNF_STMTS "400000"
+#define SALE_UNF_STMTS "1200000"
 static const char HTML_SALEUNFUNDED[] =
     "<!doctype html><html><body>"
     "<script>"
