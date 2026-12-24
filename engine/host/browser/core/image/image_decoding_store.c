@@ -8,6 +8,7 @@
 #include "core/timing/thread_work.h"
 #include "solver/metrics.h"
 #include "solver/rest_unit.h"
+#include "solver/static_guard.h"
 
 typedef struct Decoding {
     struct Decoding *next;
