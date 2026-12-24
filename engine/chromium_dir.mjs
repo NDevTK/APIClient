@@ -1,8 +1,6 @@
-/* A directory of a gitiles repository at a revision, pinned by its git tree id: an in-tree third_party library
- * of the followed Chromium (libpng, zlib), which Chromium's DEPS does not clone from a repository of its own, or a
- * directory of a repository the DEPS pins (Skia's modules/skcms). The id is checked twice: gitiles' listing of the
+/* A directory of the followed Chromium's own tree, pinned by its git tree id. The id is checked twice: gitiles' listing of the
  * parent directory at the revision must name it, and the files the `+archive` tarball holds must hash back to it
- * (git's tree object format over their blobs, modes and names), so the bytes compiled are the directory the
+ * (git's tree object format over their blobs, modes and names), so the bytes read are the directory the
  * followed Chromium builds. */
 
 import { spawnSync } from "node:child_process";
@@ -105,7 +103,7 @@ const treeOf = (files) => treeIds(files.map((f) =>
 
 /* `path` of repository `repo` (its gitiles `+` URL) at revision `rev` into `dest` (replaced), refused unless the
    revision's listing names `tree` and the archive's files hash to it. Symbolic links are written as links. */
-export function gitilesDir(repo, rev, path, tree, dest) {
+function gitilesDir(repo, rev, path, tree, dest) {
   const listed = listedTree(repo, rev, path);
   if (listed !== tree)
     throw new Error("[chromium_dir] " + repo + " at " + rev + "'s " + path + " is tree " + listed + "; the pin is " + tree);

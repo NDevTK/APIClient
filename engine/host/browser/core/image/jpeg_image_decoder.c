@@ -9,7 +9,7 @@
 #include <libjpeg_turbo.h>   /* the pinned store tree, engine/libjpeg_turbo.mjs */
 
 #include "check.h"
-#include "core/image/color_profile.h"
+#include "core/image/image_host.h"
 #include "core/image/exif_metadata.h"
 
 /* JPEGImageReader's jstate, with the buffered-image loop's three resumable library calls named apart so a repeat
@@ -49,7 +49,7 @@ struct JpegImageReader {
     uint8_t *rgba;              /* owned until taken, width*height*4 */
     size_t rgba_len;
     bool frame_begun;
-    ColorProfile *profile;      /* owned until taken, read with the header */
+    uint32_t profile;           /* image_host.h's number, ended with this until taken; read with a frame's header */
     ExifMetadata exif;          /* read with the header; no field set when the image has no Exif segment */
     char message[JMSG_LENGTH_MAX + 8];
 };
@@ -295,30 +295,20 @@ static bool jr_all_components_seen(j_decompress_ptr info)
     return true;
 }
 
-/* JPEGImageReader::Decode's colour profile: the APP2 ICC profile, kept when its data colour space suits the
+/* JPEGImageReader::Decode's colour profile: the APP2 ICC profile's conversion, 0 where its data colour space does not suit the
    image's (CMYK for CMYK and YCCK, grey or RGB for greyscale, RGB otherwise). */
-static ColorProfile *jr_profile(JpegImageReader *r)
+static uint32_t jr_profile(JpegImageReader *r)
 {
+    const J_COLOR_SPACE s = r->info.jpeg_color_space;
     JOCTET *icc = NULL;
     unsigned int len = 0;
-    ColorProfile *p;
-    ColorProfileDataSpace space;
-    bool kept;
+    uint32_t p;
 
-    if (!jpeg_read_icc_profile(&r->info, &icc, &len)) return NULL;
-    p = color_profile_from_icc(icc, len);
+    if (!jpeg_read_icc_profile(&r->info, &icc, &len)) return 0;
+    p = image_host_profile(icc, len, s == JCS_CMYK || s == JCS_YCCK ? IMAGE_HOST_CMYK
+                                     : s == JCS_GRAYSCALE ? IMAGE_HOST_GREY : IMAGE_HOST_RGB);
     free(icc);
-    if (p == NULL) return NULL;
-    space = color_profile_data_space(p);
-    switch (r->info.jpeg_color_space) {
-    case JCS_CMYK:
-    case JCS_YCCK: kept = space == COLOR_PROFILE_CMYK; break;
-    case JCS_GRAYSCALE: kept = space == COLOR_PROFILE_GRAY || space == COLOR_PROFILE_RGB; break;
-    default: kept = space == COLOR_PROFILE_RGB; break;
-    }
-    if (kept) return p;
-    color_profile_free(p);
-    return NULL;
+    return p;
 }
 
 /* SkJpegMetadataDecoderImpl::getExifMetadata: the first saved APP1 whose data begins "Exif\0" and holds more than
@@ -367,7 +357,6 @@ static ImageDecodeStatus jr_header_read(JpegImageReader *r)
             info->image_width, info->image_height);
     r->have_size = true;
     jr_exif(r);
-    r->profile = jr_profile(r);
     /* A sequential image needs no coefficient buffer; a multi-scan one shows its scans as they arrive. */
     info->buffered_image = jpeg_has_multiple_scans(info);
     if (info->buffered_image) {
@@ -375,6 +364,7 @@ static ImageDecodeStatus jr_header_read(JpegImageReader *r)
         r->num_corrupt_warnings = 0;
     }
     if (r->goal == IMAGE_DECODE_HEADER) return jr_end(r, IMAGE_DECODE_DONE);
+    r->profile = jr_profile(r);
     jr_set_parameters(r);
     r->state = JR_START;
     return IMAGE_DECODE_MORE;
@@ -500,13 +490,13 @@ const ExifMetadata *jpeg_image_reader_exif(const JpegImageReader *r)
     return r->have_size ? &r->exif : NULL;
 }
 
-ColorProfile *jpeg_image_reader_take_profile(JpegImageReader *r)
+uint32_t jpeg_image_reader_take_profile(JpegImageReader *r)
 {
-    ColorProfile *p;
+    uint32_t p;
 
     DCHECK(r != NULL, "a JPEG's colour profile was taken from nothing");
     p = r->profile;
-    r->profile = NULL;
+    r->profile = 0;
     return p;
 }
 
@@ -534,7 +524,7 @@ void jpeg_image_reader_free(JpegImageReader *r)
 {
     if (r == NULL) return;
     jpeg_destroy_decompress(&r->info);
-    color_profile_free(r->profile);
+    if (r->profile != 0) image_host_end(r->profile);
     free(r->rgba);
     free(r);
 }

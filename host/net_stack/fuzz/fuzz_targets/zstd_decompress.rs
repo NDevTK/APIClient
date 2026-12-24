@@ -14,8 +14,8 @@
 
 use std::rc::Rc;
 
-use apiclient_net_stack::third_party::zstd::ErrorCode;
-use apiclient_net_stack::third_party::zstd::decompress::zstd_decompress::{
+use apiclient_compression::zstd::ErrorCode;
+use apiclient_compression::zstd::decompress::zstd_decompress::{
     DCtx, InBuffer, OutBuffer,
 };
 

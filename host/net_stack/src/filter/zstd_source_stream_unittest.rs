@@ -20,10 +20,12 @@ use crate::base::net_errors::{
 const DEFAULT_BUFFER_SIZE: usize = 4096;
 const LARGE_BUFFER_SIZE: usize = 7168;
 
-const SOURCE_DATA: &[u8] = include_bytes!("../brotli/filter_unittests/google.txt");
+const SOURCE_DATA: &[u8] =
+    include_bytes!("../../../compression/src/brotli/filter_unittests/google.txt");
 const ENCODED: &[u8] = include_bytes!("testdata/google.zst");
 const ENCODED_WITH_DICTIONARY: &[u8] = include_bytes!("testdata/google.szst");
-const DICTIONARY: &[u8] = include_bytes!("../brotli/filter_unittests/test.dict");
+const DICTIONARY: &[u8] =
+    include_bytes!("../../../compression/src/brotli/filter_unittests/test.dict");
 
 /// TestCompletionCallback: the result its callback was run with, not yet taken.
 #[derive(Clone, Default)]

@@ -42,6 +42,17 @@ name = "apiclient-check"
 version = "0.0.0"
 
 [[package]]
+name = "apiclient-compression"
+version = "0.0.0"
+
+[[package]]
+name = "apiclient-images"
+version = "0.0.0"
+dependencies = [
+ "apiclient-compression",
+]
+
+[[package]]
 name = "apiclient-net"
 version = "0.0.0"
 dependencies = [
@@ -59,6 +70,7 @@ dependencies = [
  "aes",
  "aes-gcm",
  "apiclient-check",
+ "apiclient-compression",
  "base64",
  "chacha20poly1305",
  "ecdsa",
@@ -81,6 +93,8 @@ dependencies = [
 name = "apiclient-net-stack-fuzz"
 version = "0.0.0"
 dependencies = [
+ "apiclient-compression",
+ "apiclient-images",
  "apiclient-net",
  "apiclient-net-stack",
  "getrandom",
