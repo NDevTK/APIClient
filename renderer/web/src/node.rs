@@ -1,5 +1,6 @@
 //! DOM §4.4 Interface Node.
 
+use crate::address;
 use crate::collection::{self, Filter};
 use crate::convert::given_back;
 use crate::exception;
@@ -56,6 +57,7 @@ pub const MEMBERS: &[Built] = &[
         let this = call.this_node();
         Ok(Value::name(name_of(call.store(), call.mem, this).0))
     }),
+    steps("baseURI", 1, address::base_uri),
     steps("isConnected", 1, |s| {
         let root = need_root!(s, true);
         s.return_boolean(s.mem.get(root).is_a(Kind::Document))

@@ -1,19 +1,18 @@
 //! What a page asks of outside: Fetch §2.2.5 Requests, for scripts, images and `fetch()` alike. A request goes to who runs the
 //! page (`tasks::untold`) and waits for its answer, and what it was for goes on then.
 
+use crate::address::{self, Resolved};
 use crate::body;
 use crate::headers::{Guard, Headers};
 use crate::member::web;
 use crate::script;
 use crate::tasks;
-use crate::window;
-use renderer_base::Text;
+use renderer_dom::Tree;
 use renderer_dom::node::Node;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Row, tag};
 use renderer_js::text;
-use renderer_url::Url;
 
 record! {
     pub struct Request = 49 {
@@ -26,7 +25,7 @@ record! {
         /// The promise of `fetch()`, or a hole.
         pub promise: Value,
         pub method: Value,
-        /// The serialized URL, or what the page wrote where it has no address to resolve that against.
+        /// The serialized URL.
         pub address: Value,
         pub headers: Ref<Headers>,
         /// The object that stands for the headers, once a script asked for it.
@@ -194,38 +193,18 @@ pub enum Filter {
     OpaqueRedirect,
 }
 
-/// "Resolve" an address against that of the document, or none where it is no address.
-///
-/// Residual: the attribute `href` of a `base` element is not looked at. It comes with HTML §4.2.3 The base element; until then a page
-/// with one asks for the wrong addresses.
-/// Residual: the URL's text says nothing of where its units came from. It comes with a parser that says which units it took from
-/// where; until then what an address was made of is not learned from the request.
-pub fn resolved(interpreter: &Interpreter<'_>, mem: &Mem, address: &Text) -> Option<Url> {
-    Url::parse(address, base(interpreter, mem).as_ref())
-}
-
-fn base(interpreter: &Interpreter<'_>, mem: &Mem) -> Option<Url> {
-    let base = window::visited(interpreter, mem, "location.href");
-    Url::parse(&Text::from(&base[..]), None).filter(|base| base.scheme() != "about")
-}
-
 /// Asks for an element's address, or none where it is none.
 pub fn ask_for(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     element: Ref<Node>,
     address: Value,
     how: How,
 ) -> Option<Ref<Request>> {
-    let units = text::whole(interpreter.store, mem, address);
-    // A document of no address: who runs it knows what its addresses mean.
-    let address = match base(interpreter, mem) {
-        None => address,
-        Some(base) => {
-            let url = Url::parse(&units, Some(&base))?;
-            text::of_str(mem, &url.href())
-        }
+    let document = mem.get(element).owner();
+    let Resolved::Is(address) = address::resolve(interpreter, mem, document, address) else {
+        return None;
     };
     let r = Request::new(interpreter, mem, address, how);
     let new = mem.edit(r);

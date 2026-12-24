@@ -11,7 +11,7 @@ use renderer_js::object::{ObjectValue, Row, tag};
 
 record! {
     /// What DOM §4.3 gives an agent, of which there is one a window.
-    pub struct Watch = 55 {
+    pub struct Watch = 60 {
         /// "Mutation observer microtask queued".
         is_queued: u16,
         /// "Mutation observer counter".
@@ -30,7 +30,7 @@ record! {
 
 record! {
     /// DOM §4.3.1 Interface MutationObserver.
-    pub struct Observer = 56 {
+    pub struct Observer = 61 {
         /// Whether it is pending.
         is_pending: u16,
         /// "Creation index".
@@ -47,7 +47,7 @@ record! {
 
 record! {
     /// A "registered observer".
-    pub struct Registered = 57 {
+    pub struct Registered = 62 {
         options: u16,
         gap: u32,
         observer: Ref<Observer>,

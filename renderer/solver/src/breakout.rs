@@ -12,8 +12,8 @@ const TEXTS: [&str; 9] = [
     "title", "textarea", "style", "xmp", "iframe", "noembed", "noframes", "noscript", "script",
 ];
 
-/// The address of an image that no server has.
-pub const NOTHING: &str = "x";
+/// The address of an image that no server has, whatever base it is resolved against.
+pub const NOTHING: &str = "x:";
 
 /// What goes into the markup, the likeliest first. `program` has no white space, quote or `>` in it. `scripts`: a script element
 /// that the markup makes runs, as one that `document.write` wrote does and one that `innerHTML` made does not.

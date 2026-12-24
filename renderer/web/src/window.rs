@@ -125,7 +125,7 @@ fn global(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
 }
 
 /// Reads a source, the first time on a path by asking for it.
-fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
+pub fn read<const SOURCE: usize>(s: &mut Step<'_, '_>) -> Next {
     let window = window(s.interpreter, s.mem);
     let (held, place) = (s.mem.get(window).held, (SOURCES.len() + SOURCE) as u32);
     if s.stage() == 0 {
@@ -166,6 +166,8 @@ pub fn open(
         held.set(mem, (SOURCES.len() + i) as u32, Value::HOLE);
     }
     held = held.cut(mem, SOURCES.len() as u32 * 2);
+    let address = held.get(mem, 1).expect("a text for each source");
+    node::set_address(mem, document, address);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let tasks = tasks::new(mem);
     let (state, new) = mem.make::<Window>(0);

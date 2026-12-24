@@ -56,8 +56,8 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
     let mut world = World::new(&renderer_page::heap(1 << 32));
     let origin = "http://127.0.0.1";
     let address = format!("{origin}/{name}.html");
-    let at = [("location.origin", origin), ("location.href", &address[..])];
-    pages.open(&mut world, &at);
+    let sources = [("location.href", &address[..]), ("location.origin", origin)];
+    pages.open(&mut world, &sources);
     let parser = Pages::parser(&world);
     let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
     Parser::feed(&mut world.mem, parser, markup);
@@ -106,8 +106,9 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
                 open.iter_mut().for_each(|open| open.0 -= passes);
                 if first == Some(passes) {
                     let (_, asked, sent) = open.remove(0);
-                    let address = sent.address.strip_prefix(origin).expect("of this server");
-                    let address = address[1..]
+                    // No other server answers: its addresses are the names of no file.
+                    let address = sent.address.strip_prefix(origin);
+                    let address = address.unwrap_or("/of another server")[1..]
                         .split('#')
                         .next()
                         .expect("a first part")
@@ -179,6 +180,11 @@ fn what_a_page_fetches_is_what_chrome_gives_it() {
 #[test]
 fn inserted_scripts_run_in_the_order_of_chrome() {
     check("inserted");
+}
+
+#[test]
+fn addresses_are_resolved_as_in_chrome() {
+    check("addresses");
 }
 
 #[test]

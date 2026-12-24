@@ -1,5 +1,6 @@
 //! DOM §4.5 Interface Document and §4.5.1 Interface DOMImplementation, and what HTML §3.1 adds to a document's tree.
 
+use crate::address;
 use crate::collection::{self, Filter, of_document};
 use crate::element::{
     by_class_name, by_tag_name, by_tag_name_ns, extract, is_element_name, lowered,
@@ -47,6 +48,8 @@ pub const MEMBERS: &[Built] = &[
         platform::keep(call.interpreter, call.mem, this, key, r);
         Ok(r)
     }),
+    steps("URL", 1, address::url),
+    steps("documentURI", 1, address::url),
     does("compatMode", |call| {
         let quirks = call.mem.get(call.this_node()).has(flag::QUIRKS);
         Ok(name(call, if quirks { "BackCompat" } else { "CSS1Compat" }))

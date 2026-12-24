@@ -6,6 +6,7 @@
 //! until those classes are built, and a page that reads a reply in pieces finds no `body`.
 //! Residual: a reply is what came on the visit and not a source of its own: no path asks what the page does with another one.
 
+use crate::address::{self, Resolved};
 use crate::fetch;
 use crate::given::{Given, GivenText};
 use crate::headers::{self, Guard, Headers};
@@ -13,6 +14,7 @@ use crate::member::{Built, NEW, does, steps, type_error, web};
 use crate::platform;
 use crate::request::{Filter, Reply, Request};
 use crate::tasks;
+use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_html::Decoder;
 use renderer_idl::Home;
@@ -342,7 +344,9 @@ pub const RESPONSE: &[Built] = &[
     }),
     does("redirect", |call| {
         let address = call.text_of(0).expect("a USVString");
-        let Some(url) = crate::request::resolved(call.interpreter, call.mem, &address) else {
+        let (document, given) = (window::document(call.interpreter, call.mem), call.given(0));
+        let found = address::resolve(call.interpreter, call.mem, document, given);
+        let Resolved::Is(place) = found else {
             return Err(type_error(
                 call,
                 &format!("Failed to parse URL from {address}"),
@@ -357,7 +361,6 @@ pub const RESPONSE: &[Built] = &[
         }
         let store = call.interpreter.store;
         let name = Value::name(store.name("location").0);
-        let place = text::of_str(call.mem, &url.href());
         let list = List::default().extend(call.mem, [name, place]);
         let headers = Headers::new(call.mem, Guard::Immutable, list);
         let empty = Value::name(Name::EMPTY.0);

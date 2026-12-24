@@ -1,0 +1,17 @@
+<!DOCTYPE html><meta charset=utf-8>
+<script>/*print*/</script>
+<img src="image.svg?0"><script src="./order.js?0"></script>
+<script>
+// What comes from the page's own address is an unknown, which is compared and not taken apart.
+function short(text) { return text === location.href ? "the page's" : "[" + String(text).replace(/^http:\/\/127\.0\.0\.1(:\d+)?/, "O") + "]"; }
+function make(tag, attributes, document_) { var made = (document_ || document).createElement(tag); for (var name in attributes) { made.setAttribute(name, attributes[name]); } return made; }
+function show(what, of) { print(what, short(of.ownerDocument.URL), short(of.ownerDocument.documentURI), short(of.baseURI), short(of.src)); }
+var image = make("img", { src: "x y.png?\u00e9#\u00e9" }), page = document.implementation.createHTMLDocument(""), xml = document.implementation.createDocument(null, "a"), template = document.createElement("template"), copy = document.cloneNode(false);
+show("the page's", image); show("a new document's", make("img", { src: "x" }, page)); template.innerHTML = "<img src=a.png><base href='http://t.example/'><img src=b.png>"; show("a template's", template.content.firstChild); show("behind its base", template.content.lastChild); show("a copy's", make("img", { src: "x" }, copy)); print(short(xml.URL), short(xml.documentElement.baseURI), short(new Document().baseURI), short(document.createTextNode("").baseURI));
+["", " ", "http://[", "//h.example/a/../b", "/a/./b", "?q", "#f", "HTTP://H.example:80/%7e", "https://h.example:443\\a", "data:text/plain,a b", "javascript:a b", "a:b", "mailto:x@y", "h ttp://a", "\n a \t"].forEach(function (src) { image = make("img", { src: src }); print(JSON.stringify(src), short(image.src), image.getAttribute("src") === src); });
+print(short(make("script", { src: "s.js" }).src), short(make("iframe", { src: "f" }).src), short(make("blockquote", { cite: "c" }).cite), short(make("video", { poster: "p" }).poster), short(make("input", { src: "i" }).src), short(document.createElement("script").src));
+image = make("img", { src: "x" }); var base = make("base", { href: "https://b.example/dir/x?y" }); document.head.append(base); show("with a base", image); print(short(base.href)); show("a new document's still", make("img", { src: "x" }, page));
+var first = document.createElement("base"); first.href = "https://c.example/"; document.head.prepend(first); show("with one before it", image); first.removeAttribute("href"); show("which has none", image);
+["http://[", "data:text/plain,1", "javascript:1", "rel/", ""].forEach(function (href) { first.setAttribute("href", href); show(JSON.stringify(href), image); print(short(first.href)); }); document.body.append(base); first.remove(); show("in the body", image); base.remove(); show("with none", image);
+page.head.append(base); show("moved with", make("img", { src: "x" }, page)); image = make("img", {}); image.onerror = function () { print("an error"); }; image.src = "http://[";
+</script>

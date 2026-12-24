@@ -45,7 +45,10 @@ record! {
         inert: Ref<Node>,
         /// See [`styled`].
         styled: u32,
-        gap: u32,
+        /// Whether a base element was ever made in it or came into it.
+        has_bases: u32,
+        /// §4.5 "URL", a hole for about:blank.
+        address: Value,
     }
 }
 
@@ -344,6 +347,9 @@ pub fn element(
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
         new.set_own_cell(cell::ATTRIBUTES, attributes);
     }
+    if name == QName::html(Name::BASE) {
+        note_base(mem, document);
+    }
     if name == QName::html(Name::TEMPLATE) {
         let inert = inert_document(mem, document);
         let contents = fragment(mem, inert, QName::plain(Name::EMPTY));
@@ -435,6 +441,28 @@ pub fn document(mem: &mut Mem, interface: Home, realm: Ref<Realm>) -> Ref<Node> 
     r
 }
 
+/// §4.5 "URL" of a document: a hole for about:blank.
+pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).address
+}
+
+pub fn set_address(mem: &mut Mem, document: Ref<Node>, address: Value) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).address = address;
+}
+
+/// Whether the document may have a base element: HTML §4.2.3.
+pub fn has_bases(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).has_bases != 0
+}
+
+fn note_base(mem: &mut Mem, document: Ref<Node>) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).has_bases = 1;
+}
+
 /// The document that the contents of a document's templates are in: HTML §4.12.3 "appropriate template contents owner document".
 pub fn inert_document(mem: &mut Mem, r: Ref<Node>) -> Ref<Node> {
     let of: Ref<State> = state(mem.get(r).own_cell(cell::STATE));
@@ -454,6 +482,7 @@ pub fn document_like(mem: &mut Mem, r: Ref<Node>) -> Ref<Node> {
     let of: Ref<State> = state(mem.get(r).own_cell(cell::STATE));
     let (interface, realm) = (document_interface(mem, r), mem.get(of).realm);
     let new = document(mem, interface, realm);
+    set_address(mem, new, address(mem, r));
     for flag in [flag::QUIRKS, flag::LIMITED_QUIRKS] {
         let is_set = mem.get(r).has(flag);
         mem.edit(new).set_flag(flag, is_set);
@@ -555,6 +584,9 @@ pub fn set_origin(mem: &mut Mem, r: Ref<Node>, origin: Value) {
 pub fn set_owner(mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) {
     if let Some(watch) = observe::watch(mem, r).some() {
         Changes::set_watch(mem, document, watch);
+    }
+    if has_bases(mem, mem.get(r).owner()) {
+        note_base(mem, document);
     }
     mem.edit(r)
         .set_own_cell(cell::DOCUMENT, Value::object(document));

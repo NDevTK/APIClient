@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod abort;
+pub mod address;
 pub mod ambient;
 pub mod body;
 pub mod channel;
@@ -108,6 +109,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NodeList, &[collection::NODE_LIST]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLImageElement, &[script::IMAGE]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),

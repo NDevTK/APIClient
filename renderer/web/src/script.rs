@@ -216,7 +216,7 @@ pub fn prepare(
 
 /// Asks for what an element names, or tells it that the address is none.
 fn ask(
-    interpreter: &Interpreter<'_>,
+    interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     purpose: Use,
     element: Ref<Node>,

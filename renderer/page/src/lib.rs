@@ -132,7 +132,8 @@ pub enum Rest {
 pub struct Asked {
     pub id: u32,
     pub purpose: Use,
-    request: Ref<Request>,
+    /// Its record, whose texts say what of them is unknown.
+    pub request: Ref<Request>,
 }
 
 /// What came of a request.

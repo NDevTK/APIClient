@@ -229,7 +229,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
             "<div id=d></div><script>var d = document.getElementById('d'),
              text = decodeURIComponent(location.hash.slice(1)); {member}</script>"
         );
-        let hash = "#%3Cimg%20src=x%20onerror=fired(1)%3E";
+        let hash = "#%3Cimg%20src=x%3A%20onerror=fired(1)%3E";
         check_at(sink, &page, &[("location.hash", hash)]);
     }
     // Where the text stands in the markup, an attribute or a comment, it is left first.
@@ -247,7 +247,7 @@ fn an_address_that_becomes_inner_html_is_a_finding() {
         ),
     ] {
         let page = format!("<p id=p></p><script>document.getElementById('p').{member}</script>");
-        let name = format!("{ends}<img src=x onerror=fired(1)>");
+        let name = format!("{ends}<img src=x: onerror=fired(1)>");
         check_at(sink, &page, &[("window.name", &name)]);
     }
 }
