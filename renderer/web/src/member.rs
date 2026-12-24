@@ -192,6 +192,8 @@ pub struct Web {
     pub range_contents: Machine,
     pub range_insert: Machine,
     pub clone_node: Machine,
+    /// `image::decode`.
+    pub decode: Machine,
     /// `selection::tell`.
     pub selection_changed: Machine,
     pub streams: Machine,
@@ -808,6 +810,7 @@ pub fn tables() -> Tables {
     let removes = machine(&mut tables, "removes", 1, crate::tree::removes);
     let range_contents = machine(&mut tables, "range_contents", 6, crate::range::whole);
     let range_insert = machine(&mut tables, "range_insert", 5, crate::range::insert);
+    let decode = machine(&mut tables, "decode", 3, crate::image::decode);
     let clone_node = machine(&mut tables, "clone_node", 3, |s| {
         crate::node::clone(s, false)
     });
@@ -926,6 +929,7 @@ pub fn tables() -> Tables {
         range_contents,
         range_insert,
         clone_node,
+        decode,
         selection_changed,
         streams,
         settings,

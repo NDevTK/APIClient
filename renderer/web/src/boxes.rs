@@ -10,7 +10,7 @@ use crate::member::thread;
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::tree::is_connected;
-use crate::{ambient, platform, rendering, script, window};
+use crate::{ambient, image, platform, rendering, script, window};
 use renderer_base::Work;
 use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::resolved::Used;
@@ -227,7 +227,7 @@ impl Source for Sized<'_> {
         if mem.get(element).name() != QName::html(Name::IMG) {
             return tree::natural(store, mem, element);
         }
-        let size = script::size_of(store, mem, element, self.request);
+        let size = image::size_of(store, mem, element, self.request);
         let size = size.unwrap_or_default();
         Natural::of(size.map(|side| Some(LayoutUnit::of(side as f32))))
     }

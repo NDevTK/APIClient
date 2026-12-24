@@ -42,6 +42,7 @@ pub mod headers;
 pub mod history;
 pub mod html_element;
 pub mod hyperlink;
+pub mod image;
 pub mod import_map;
 mod inner_text;
 pub mod intersection;
@@ -269,7 +270,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
-    (Home::HTMLImageElement, &[script::IMAGE]),
+    (Home::HTMLImageElement, &[image::MEMBERS]),
     (Home::HTMLInputElement, &[forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),

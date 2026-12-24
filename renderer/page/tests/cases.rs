@@ -317,6 +317,11 @@ fn global_attributes_are_read_as_in_chrome() {
 }
 
 #[test]
+fn an_image_keeps_its_promises() {
+    check("decode");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }
