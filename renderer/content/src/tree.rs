@@ -1,8 +1,8 @@
 //! What a text says: the parser's result and the compiler's input. Nodes are numbers into one table, children before
 //! their parents, so that a pass over a tree of any depth is a loop.
 
-use renderer_content::code::{Compare, Math};
-use renderer_content::store::Name;
+use crate::code::{Compare, Math};
+use crate::store::Name;
 use renderer_regexp::Program;
 
 /// The number of a node. Node 0 is `Node::Nothing`.

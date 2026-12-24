@@ -4,9 +4,9 @@
 use super::goal::{Goal, Make};
 use super::{Parser, STRICT_NAME, Step};
 use crate::lexer::{Token, Unit, mark};
-use crate::tree::{At, Declared, List, Node, PropertyKind};
 use renderer_base::Work;
 use renderer_content::store::{Name, Store};
+use renderer_content::tree::{At, Declared, List, Node, PropertyKind};
 
 /// A piece of an expression that has to become a pattern. `declares` is for a parameter, and without it the pattern
 /// assigns.

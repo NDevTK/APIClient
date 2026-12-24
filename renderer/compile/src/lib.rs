@@ -2,7 +2,8 @@
 #![forbid(unsafe_code)]
 
 pub mod compiler;
+mod emit;
 pub mod lexer;
 mod names;
 pub mod parser;
-pub mod tree;
+mod plan;

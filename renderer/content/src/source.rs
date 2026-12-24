@@ -1,0 +1,168 @@
+//! Texts of code that were read, each kept with its tree: a function's code is made from it at the first call, and
+//! `Function.prototype.toString` is a slice of it.
+
+use crate::store::Name;
+use crate::tree::Tree;
+use renderer_base::{Text, Work};
+use std::sync::Arc;
+
+/// What stands around the text of a direct `eval`: ECMAScript §19.2.1.1 PerformEval ( source, strictCaller, direct ).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Around {
+    pub strict: bool,
+    pub new_target: bool,
+    pub super_property: bool,
+    pub super_call: bool,
+    /// In a class's field initializer or static block, where `arguments` names nothing.
+    pub no_arguments: bool,
+    pub privates: Vec<Name>,
+}
+
+/// What a text is.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Entry {
+    Script,
+    Module,
+    /// An indirect `eval`, and with what stands around it a direct one.
+    Eval(Around),
+    /// The function expression `new Function` writes out, whose parameters end with the parenthesis at
+    /// `parameters_end`: ECMAScript §20.2.1.1.1 CreateDynamicFunction ( ctor, newTarget, kind, paramArgs, bodyArg ).
+    Function {
+        parameters_end: u32,
+    },
+}
+
+/// Where the bindings of a text live that a function other than their own names, which all its functions agree on.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// Beside each node, whether evaluating it can write a binding of the function it stands in.
+    pub writes: Vec<bool>,
+    /// Beside each binding, its cell in its scope's environment, if it lives in one.
+    pub homes: Vec<Option<u8>>,
+    /// Beside each scope, the cells of its environment, and none where it needs none.
+    pub sizes: Vec<u8>,
+}
+
+/// A text that was read.
+#[derive(Debug)]
+pub struct Source {
+    pub text: Arc<Text>,
+    pub entry: Entry,
+    pub tree: Tree,
+    pub plan: Plan,
+    /// The number of its top level's code. Those of its functions follow in the tree's order.
+    pub first_code: u32,
+}
+
+/// Units of a text looked at between two looks at the work left, and those a unit of work pays for.
+const PIECE: usize = 4096;
+const UNITS_PER_WORK: usize = 64;
+
+/// The digest a text is looked up by, computed in pieces. Two texts may share one, so what is found is compared.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Digest {
+    sum: u64,
+    at: usize,
+}
+
+impl Digest {
+    /// Goes on until the whole text is in the digest (true) or the work is done.
+    pub fn step(&mut self, text: &Text, work: &mut Work) -> bool {
+        while self.at < text.len() {
+            if work.is_done() {
+                return false;
+            }
+            let to = text.len().min(self.at + PIECE);
+            let mut add = |word: u64| {
+                self.sum = (self.sum.rotate_left(5) ^ word).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            };
+            match text {
+                Text::Latin1(units) => {
+                    for word in units[self.at..to].chunks(8) {
+                        add(word.iter().fold(0, |v, unit| v << 8 | u64::from(*unit)));
+                    }
+                }
+                Text::Units(units) => {
+                    for word in units[self.at..to].chunks(4) {
+                        add(word.iter().fold(0, |v, unit| v << 16 | u64::from(*unit)));
+                    }
+                }
+            }
+            work.charge((1 + (to - self.at) / UNITS_PER_WORK) as u64);
+            self.at = to;
+        }
+        true
+    }
+
+    /// The digest of a whole text, its length in it.
+    pub fn value(self) -> u64 {
+        (self.sum ^ self.at as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+    }
+}
+
+/// Goes on comparing two texts from the unit `at` on: whether they are equal, once that is known.
+pub fn compare(a: &Text, b: &Text, at: &mut usize, work: &mut Work) -> Option<bool> {
+    if a.len() != b.len() {
+        return Some(false);
+    }
+    while *at < a.len() {
+        if work.is_done() {
+            return None;
+        }
+        let to = a.len().min(*at + PIECE);
+        let same = match (a, b) {
+            (Text::Latin1(a), Text::Latin1(b)) => a[*at..to] == b[*at..to],
+            (Text::Units(a), Text::Units(b)) => a[*at..to] == b[*at..to],
+            // Equal texts have one form.
+            _ => false,
+        };
+        if !same {
+            return Some(false);
+        }
+        work.charge((1 + (to - *at) / UNITS_PER_WORK) as u64);
+        *at = to;
+    }
+    Some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn digest(text: &Text, units: u32) -> (u64, u32) {
+        let (mut digest, mut steps) = (Digest::default(), 1);
+        while !digest.step(text, &mut Work::new(units)) {
+            steps += 1;
+        }
+        (digest.value(), steps)
+    }
+
+    #[test]
+    fn a_digest_is_the_same_however_often_it_rests() {
+        let text = Text::from(&"a text of code; ".repeat(10_000)[..]);
+        let (whole, one) = digest(&text, 1_000_000);
+        let (rested, many) = digest(&text, 1);
+        assert_eq!((whole, one), (rested, 1));
+        assert!(many > 30, "{many} steps");
+        assert_ne!(
+            digest(&Text::from("\0"), 9).0,
+            digest(&Text::from("\0\0"), 9).0
+        );
+    }
+
+    #[test]
+    fn texts_are_equal_to_their_last_unit() {
+        let long = "x".repeat(10_000);
+        let same = |a: &str, b: &str| {
+            let (a, b, mut at) = (Text::from(a), Text::from(b), 0);
+            loop {
+                if let Some(same) = compare(&a, &b, &mut at, &mut Work::new(1)) {
+                    return same;
+                }
+            }
+        };
+        assert!(same(&long, &long));
+        assert!(!same(&format!("{long}a"), &format!("{long}b")));
+        assert!(!same("a", "aa"));
+    }
+}

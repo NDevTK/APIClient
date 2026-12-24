@@ -23,6 +23,7 @@ version = "0.0.0"
 dependencies = [
  "renderer-base",
  "renderer-heap",
+ "renderer-regexp",
 ]
 
 [[package]]

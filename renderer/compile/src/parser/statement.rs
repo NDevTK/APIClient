@@ -3,9 +3,9 @@
 use super::goal::{Ends, Goal, Make, Part, Place};
 use super::{Parser, Step};
 use crate::lexer::{SyntaxError, Token, Unit, mark};
-use crate::tree::{At, Declared, Node, ScopeKind};
 use renderer_base::Work;
 use renderer_content::store::{Name, Store};
+use renderer_content::tree::{At, Declared, Node, ScopeKind};
 
 /// A label whose statement is read.
 #[derive(Clone, Copy, Debug)]

@@ -4,9 +4,11 @@
 //! since a scope opened stands inside of it, and closing costs what the scope binds and what that settles, whatever the
 //! depth. What depends on the scopes between a binding and its identifier is answered once all are closed.
 
-use crate::tree::{At, Binding, Declared, Global, Hoist, Meaning, Node, Scope, ScopeKind, Tree};
 use renderer_base::Work;
 use renderer_content::store::Name;
+use renderer_content::tree::{
+    At, Binding, Declared, Global, Hoist, Meaning, Node, Scope, ScopeKind, Tree,
+};
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 

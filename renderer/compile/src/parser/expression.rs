@@ -1,12 +1,15 @@
 //! ECMAScript §13 Expressions.
 
 use super::goal::{Goal, Make, Part, Place};
-use super::{Cover, Entry, Parser, STRICT_NAME, Step};
+use super::{Cover, Parser, STRICT_NAME, Step};
 use crate::lexer::{SyntaxError, Token, Unit, mark};
-use crate::tree::{At, Eval, FunctionKind, List, Logical, Node, Regexp, ScopeKind, Unary};
 use renderer_base::Work;
 use renderer_content::code::{Compare, Math};
+use renderer_content::source::Entry;
 use renderer_content::store::{Name, Store};
+use renderer_content::tree::{
+    At, Eval, FunctionKind, List, Logical, Node, Regexp, ScopeKind, Unary,
+};
 use renderer_regexp::{Compiler, Reason, Step as RegexpStep};
 
 #[derive(Clone, Copy, Debug)]

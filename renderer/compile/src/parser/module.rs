@@ -3,9 +3,11 @@
 use super::goal::{Goal, Part, Place};
 use super::{Parser, Step};
 use crate::lexer::{SyntaxError, Token, Unit, mark};
-use crate::tree::{At, Declared, Export, Exported, Import, Node, Part as ModulePart, Request};
 use renderer_base::Work;
 use renderer_content::store::{Name, Store};
+use renderer_content::tree::{
+    At, Declared, Export, Exported, Import, Node, Part as ModulePart, Request,
+};
 
 /// A name in the braces of an export.
 #[derive(Clone, Debug)]
