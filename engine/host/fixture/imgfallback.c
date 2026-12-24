@@ -17,7 +17,7 @@ static void probes_imgfallback(const char *js, Probe *tab, int *n) {
         fold_row(&ok, &why, param_value_is(js, url, "v", BOXES[i]), "NOT REACHED: a missing image has not the box Chrome gives it");
     }
     {
-        const Probe rows[] = { { "image-fallback", ok, "/api/imgfall/0", SESS_EXPLORE, why } };
+        const Probe rows[] = { { "image-fallback", ok, "/api/imgfall/", SESS_EXPLORE, why } };
 
         probes_append(tab, n, rows, 1);
     }
