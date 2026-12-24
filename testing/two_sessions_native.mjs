@@ -23,12 +23,15 @@ if (!args.host || !args.engine) {
   process.exit(2);
 }
 
-// Branches over an unknown, so the solver has a frontier to park, and states each width it is given.
+// Branches over an unknown, so the solver has a frontier to park, and states each width it is given. Its ticks carry the time
+// and a random number, as a page's reports do, so no request of a later session is one the resumed solving made.
 const PAGE = `<!doctype html><title>two sessions</title>
 <style>a { position: absolute; left: 0; top: 100px; width: 400px; height: 100px }</style><a href="/linked">linked</a><script>
 const q = new URLSearchParams(location.search);
 for (const k of ['a', 'b', 'c', 'd', 'e', 'f']) if (q.get(k)) fetch('/api/' + k + '?v=' + q.get(k));
 addEventListener('resize', () => fetch('/width?w=' + innerWidth));
+let n = 0;
+setInterval(() => fetch('/tick?n=' + ++n + '&at=' + Date.now() + '&id=' + Math.random()), 500);
 fetch('/start');
 </script>`;
 const LINKED = `<!doctype html><title>linked</title><p>linked</p><script>

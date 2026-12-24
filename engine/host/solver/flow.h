@@ -2616,6 +2616,12 @@ void  flow_restored_census(FlowRestored *live, FlowRestored *gone);
 /* Members handed parked counters, and of those whose series reached the parked move count, the ones that agreed
    and the ones that left it. Lifetime. */
 void  flow_resume_stand(long *armed, long *met, long *left);
+/* The replay of the running member goes off its recorded path below its parked coordinate: an input of that path is not
+   answered as it was. No error for a residue another build or another baseline recorded (`journal.foreign`), whose requests
+   are asked again and may be refused where they were answered; asserted of any other. From here the path is its own, and
+   nothing waits for the parked coordinate any more: it stands parked where it stands now, keeping the parked path's marks,
+   which a request it makes from here on states. */
+void  flow_resume_leave(void);
 /* `f`, a candidate or a verification, ends at its next step: another run settled what it asks. One the cold tier
    rebuilt may then depart before its series reaches the parked one, which flow_resume_moot counts. */
 void  flow_settled(Flow *f);
