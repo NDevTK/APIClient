@@ -41,6 +41,13 @@ pub enum Rest {
     /// The path reads `source`, for a driver that asked for it with [`Interpreter::asks_sources`]. The read goes on with
     /// `example`, what the page itself would find there, if any, or with what [`machine::give`] puts in its place.
     Source { source: Name, example: Value },
+    /// A native function that the host has is called with this value; or with a hole, where a script has ended that the host ran on
+    /// top of it, and `threw` says whether by a throw that nothing caught. It returns what [`machine::answer`] says.
+    Host {
+        call: Name,
+        value: Value,
+        threw: bool,
+    },
 }
 
 /// Why an instruction did nothing yet, so that it runs again.
@@ -136,6 +143,19 @@ const NATIVES: &[(Home, Name, Native)] = &[
     (Home::Global, Name::UNKNOWN, |_, _, arguments| {
         let example = arguments.get(2).copied().unwrap_or(Value::HOLE);
         Answer::Run(Machine::ReadSource, [arguments[1], example, Value::HOLE])
+    }),
+    // HTML §8.4.3 document.write(), and what the program of an attack calls to say that it runs.
+    (Home::Global, Name::WRITE, |_, _, arguments| {
+        Answer::Run(
+            Machine::Host,
+            [Value::name(Name::WRITE.0), first(arguments), Value::HOLE],
+        )
+    }),
+    (Home::Global, Name::FIRED, |_, _, arguments| {
+        Answer::Run(
+            Machine::Host,
+            [Value::name(Name::FIRED.0), first(arguments), Value::HOLE],
+        )
     }),
     // ECMAScript §22.1.3.3 String.prototype.charCodeAt ( pos ).
     (
@@ -236,6 +256,10 @@ fn stands(store: &Store, mem: &Mem, arguments: &[Value], how: fn(&str, &str) -> 
     how(&text(arguments[0]), &text(arguments[1]))
 }
 
+fn first(arguments: &[Value]) -> Value {
+    arguments.get(1).copied().unwrap_or(Value::UNDEFINED)
+}
+
 /// ECMAScript §7.1.5 ToIntegerOrInfinity ( argument ), or `otherwise` for an argument not given.
 fn position(v: Option<&Value>, otherwise: u32) -> f64 {
     match v {
@@ -330,7 +354,8 @@ impl<'s> Interpreter<'s> {
             .unwrap_or(Value::UNDEFINED)
     }
 
-    /// Puts the frame of the script `code` on an empty stack, where `run` finds it.
+    /// Puts the frame of the script `code` on the stack, where `run` finds it: an empty one, or one with a function of the host
+    /// on top, which goes on behind the script.
     pub fn enter(&self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>, code: u32) {
         let realm = mem.get(path).realm;
         let function = self.closure(mem, realm, code, Ref::NONE);
@@ -590,6 +615,11 @@ impl<'s> Interpreter<'s> {
     fn unwind(&self, mem: &mut Mem, stack: &mut Stack, value: Value) -> bool {
         loop {
             let frame = stack.frame();
+            if machine::is_host(frame) {
+                // A script that the host ran on top of its function: what it throws is reported and goes no further.
+                frame[machine::cell::RESULT as usize] = Value::HOLE;
+                return true;
+            }
             if frame[machine::cell::MACHINE as usize].as_int().is_none() {
                 let code = self.store.code(running(mem, frame));
                 let at = resting(frame) as u32 - 1;
@@ -649,6 +679,10 @@ impl<'s> Interpreter<'s> {
                         });
                     }
                 },
+                Next::Host { call, value } => {
+                    let threw = stack.frame()[machine::cell::RESULT as usize] == Value::HOLE;
+                    return Leave::Rest(Rest::Host { call, value, threw });
+                }
                 Next::Source { source, example } => {
                     return Leave::Rest(Rest::Source { source, example });
                 }
@@ -1513,8 +1547,8 @@ impl<'s> Interpreter<'s> {
             };
             match machine.step(&mut step) {
                 Next::More => {}
-                Next::Source { .. } | Next::Ask(_) => {
-                    unreachable!("an example's function reads no source and no unknown")
+                Next::Source { .. } | Next::Ask(_) | Next::Host { .. } => {
+                    unreachable!("an example's function reads nothing from outside")
                 }
                 Next::Call(machine, operands) => {
                     frames.push((machine, machine::frame(machine, &operands)))
