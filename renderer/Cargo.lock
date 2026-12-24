@@ -128,12 +128,14 @@ dependencies = [
 name = "renderer-page"
 version = "0.0.0"
 dependencies = [
+ "fonts",
  "renderer-base",
  "renderer-compile",
  "renderer-dom",
  "renderer-heap",
  "renderer-html",
  "renderer-js",
+ "renderer-layout",
  "renderer-web",
 ]
 
@@ -184,6 +186,7 @@ dependencies = [
  "renderer-html",
  "renderer-idl",
  "renderer-js",
+ "renderer-layout",
  "url",
 ]
 

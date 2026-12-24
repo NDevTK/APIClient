@@ -71,10 +71,8 @@ impl<T: Eq + Hash> Ones<T> {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct BoxId(u32);
 
-/// All boxes of any tree that was made.
-///
-/// Residual. Not covered: boxes that no tree has any more, which stay as long as the whole does. The next diff builds: a second store that
-/// takes over what a document still has. Absence shows as: a page that writes another text every frame grows by a box for each.
+/// All boxes of any tree that was made. Those that no tree has any more stay as long as the whole does, so who keeps it begins another
+/// where it has grown far over the tree.
 #[derive(Default)]
 pub struct Contents {
     nodes: Vec<Arc<BoxNode>>,
@@ -83,6 +81,14 @@ pub struct Contents {
 }
 
 impl Contents {
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
     pub fn get(&self, id: BoxId) -> &Arc<BoxNode> {
         &self.nodes[id.0 as usize]
     }

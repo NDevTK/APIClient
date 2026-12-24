@@ -18,7 +18,7 @@ use renderer_dom::{Attributes, Node, QName, Tree, node};
 use renderer_heap::{Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
-use renderer_layout::flow::{Layouter, Window};
+use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
 use renderer_layout::store::Contents;
@@ -91,12 +91,11 @@ pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found
         overflow: boxes.window,
         ..Window::default()
     };
-    layouter.begin(own, window);
-    let fragment = loop {
-        if let Poll::Ready(fragment) = layouter.step(&contents, faces, &mut Work::new(piece)) {
-            break fragment;
-        }
-    };
+    let mut run = Run::new(own, window);
+    while layouter
+        .step(&mut run, &contents, faces, &mut Work::new(piece))
+        .is_pending()
+    {}
     let times = [built, begun.elapsed() - built];
     let source = RefCell::new(source);
     let style = |r: Ref<Node>| loop {
@@ -110,8 +109,9 @@ pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found
         contents: &contents,
         boxes: &boxes,
         layouter: &layouter,
-        root: fragment,
+        run: &run,
         style: &style,
+        scrolled: &|_| Default::default(),
     };
     let line = |r: Ref<Node>| {
         let all = laid.areas(r);
@@ -196,6 +196,6 @@ impl Source for Styled<'_> {
             ],
             _ => [None, None],
         };
-        Natural { size }
+        Natural::of(size)
     }
 }

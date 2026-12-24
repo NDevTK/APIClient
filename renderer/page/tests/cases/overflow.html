@@ -1,0 +1,37 @@
+<style>body{font:20px/1 Ahem;margin:8px}
+.o{width:50px;height:30px;padding:3px 5px 7px 11px;border:1px solid;margin-bottom:9px}
+.v{overflow:visible}.a{overflow:auto}.h{overflow:hidden}.c{overflow:clip}.s{overflow:scroll}
+.k{width:80px;height:60px;margin:2px 13px 17px 4px}
+</style><body>
+<img id=i src=image.svg?5><img id=j src=image.svg?5 style="width:33.4px;padding:3px;border:1px solid"><img id=none src=image.svg?5 width=21 height=22 style="display:none">
+<script>/*print*/
+const kids = { block: "<div class=k></div>", margins: "<div style='padding:1px'><div class=k></div></div>", text: "xxxxx<br>x<br>x", spaces: "xx xx xx xx ", inline: "<b style='display:inline-block' class=k></b>", rel: "<div style='position:relative;left:30px;top:50px;width:10px;height:10px;margin:3px'></div>",
+ inner: "<div style='width:20px;height:20px;overflow:visible'><div style='width:100px;height:100px;margin:5px'></div></div>", small: "<div style='width:20px;height:10px'></div>" };
+const $ = id => document.getElementById(id), d = document.documentElement, b = document.body;
+const page = () => print("page", d.scrollWidth, d.scrollHeight, d.clientWidth, d.clientHeight, d.scrollTop, "|", b.scrollWidth, b.scrollHeight, b.clientWidth, b.clientHeight, b.scrollTop, "|", scrollX, scrollY, JSON.stringify(b.getBoundingClientRect()));
+print(document.compatMode, document.scrollingElement.localName); page();
+for (const [name, kid] of Object.entries(kids)) for (const c of "vahcs") {
+  const e = document.createElement("div"); e.className = "o " + c; e.innerHTML = kid; b.append(e);
+  const css = getComputedStyle(e);
+  print(name, c, e.scrollWidth, e.scrollHeight, e.clientWidth, e.clientHeight, css.width, css.height, e.offsetHeight);
+}
+const auto = document.createElement("div"); auto.style = "overflow-x: scroll; width: 40px"; auto.innerHTML = "xxxx xx"; b.append(auto);
+print(auto.offsetHeight, auto.clientHeight, auto.scrollWidth, auto.scrollHeight, getComputedStyle(auto).height);
+const fit = document.createElement("div"); fit.style = "display: inline-block; overflow-y: scroll; height: 30px"; fit.innerHTML = "<div style='width:30px;height:50px'></div>"; b.append(fit);
+print(fit.offsetWidth, fit.clientWidth, fit.scrollWidth);
+page(); print([...b.children].map(e => e.getBoundingClientRect().bottom).join());
+d.scrollTop = 40; page(); b.scrollTop = 41; page(); d.scrollIntoView(); b.scrollTo(0, 7); page(); b.scrollBy(0, 3); page(); scrollTo(0, 0);
+b.style.overflow = "auto"; page(); d.style.overflow = "hidden"; page(); b.scrollTop = 12; page(); d.style.overflow = b.style.overflow = "";
+const big = document.createElement("div"); big.style = "height:10px;width:1500px;margin:20px 30px 40px 10px"; b.append(big);
+page(); scrollTo(1e5, 1e5); page(); scrollTo(0, 0);
+const td = document.createElement("div"); td.style = "position:relative;border:4px solid;margin:3px"; td.innerHTML = "<div style='padding:2px'><span id=s style='position:relative;border:2px solid'>x<b id=t>y</b></span></div>"; b.append(td);
+print($("t").offsetParent.id, $("t").offsetLeft, $("t").offsetTop, $("s").offsetParent === td, $("s").offsetLeft, $("s").offsetTop, $("s").clientLeft, $("s").clientWidth, $("s").offsetWidth);
+b.style.position = "relative"; b.style.border = "5px solid"; print(td.offsetLeft, td.offsetTop, big.offsetLeft, b.offsetLeft, b.offsetTop, b.clientLeft, b.clientWidth, d.clientWidth); b.style = "";
+const css = getComputedStyle($("j")); print(css.transformOrigin, css.perspectiveOrigin, css.width, css.inlineSize, css.paddingLeft, css.marginLeft, getComputedStyle($("s")).transformOrigin, getComputedStyle($("s")).width);
+const share = document.createElement("div"); share.innerHTML = "<div id=p style='height:25%'><i id=q style='display:inline-block;height:50%;width:9px'></i></div>x<i id=o style='display:inline-block;height:10%;width:9px'></i><div></div>"; b.append(share);
+print($("p").offsetHeight, $("q").offsetHeight, $("o").offsetHeight, share.offsetHeight);
+b.style.height = "300px"; print($("p").offsetHeight, $("o").offsetHeight, b.offsetHeight, d.offsetHeight); b.style = "";
+const sizes = i => print(i.id, i.width, i.height, i.naturalWidth, i.naturalHeight, i.x, i.y, i.offsetWidth, i.offsetHeight, i.complete);
+print($("none").width, $("none").height, $("none").x, new Image(5, 6).width);
+addEventListener("load", () => { for (const id of ["i", "j", "none"]) sizes($(id)); });
+</script>

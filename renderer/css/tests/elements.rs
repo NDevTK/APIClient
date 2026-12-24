@@ -90,6 +90,8 @@ fn elements_are_as_in_chrome() {
                     registered: &rules.registered,
                     is_item: false,
                     has_box: false,
+                    used: None,
+                    in_lines: false,
                 };
                 let ours = String::from_utf16_lossy(&resolved.text(name));
                 if ours != chrome {

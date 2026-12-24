@@ -100,6 +100,8 @@ pub enum Position {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Overflow {
     Visible,
+    /// What goes over the edge is cut off, and nothing scrolls it.
+    Clip,
     Hidden,
     Scroll,
     Auto,
@@ -146,6 +148,10 @@ pub struct BoxStyle {
     pub bar: LayoutUnit,
     pub ratio: Option<(Float, bool)>,
     pub align: VerticalAlign,
+    /// It is the root or its body in quirks mode, which are as high as what is around them where nothing says how high.
+    pub fills: bool,
+    /// CSS 2 §9.2.1.1: percentages in it are of the box around it.
+    pub is_anonymous: bool,
 }
 
 /// CSS 2 §10.8.1 `vertical-align`.
@@ -266,6 +272,16 @@ impl Styles {
         of.own = self.boxes.put(own);
     }
 
+    /// Quirks Mode §3.6 and §3.7, for the root and its body.
+    pub fn filling(&mut self, of: &mut Styled) {
+        let own = &of.own;
+        if own.size[1] == Size::Auto && !own.is_floating() && !own.is_out_of_flow() {
+            let mut own = BoxStyle::clone(own);
+            own.fills = true;
+            of.own = self.boxes.put(own);
+        }
+    }
+
     /// That of an anonymous box: css-display-3 §2, a block that inherits and has nothing of its own.
     pub fn anonymous(&mut self) -> One<BoxStyle> {
         self.boxes.put(BoxStyle::anonymous())
@@ -273,7 +289,7 @@ impl Styles {
 }
 
 /// The keywords of a value.
-fn words(value: &Computed) -> Vec<&'static str> {
+pub fn words(value: &Computed) -> Vec<&'static str> {
     let names = &Grammar::get().keywords;
     let of = |item: &Item| match item {
         Item::Keyword(word) | Item::Function(word, _) => Some(names.name(*word)),
@@ -282,7 +298,8 @@ fn words(value: &Computed) -> Vec<&'static str> {
     value.items().iter().filter_map(of).collect()
 }
 
-fn word(style: &Style, name: &str) -> &'static str {
+/// The first keyword of a property, or nothing.
+pub fn word(style: &Style, name: &str) -> &'static str {
     words(style.named(name)).first().copied().unwrap_or("")
 }
 
@@ -404,6 +421,7 @@ impl BoxStyle {
                 "scroll" => Overflow::Scroll,
                 "auto" => Overflow::Auto,
                 "hidden" => Overflow::Hidden,
+                "clip" => Overflow::Clip,
                 _ => Overflow::Visible,
             }),
             // As Chrome 159 has them on Linux.
@@ -413,6 +431,8 @@ impl BoxStyle {
                 _ => 15,
             }),
             ratio: ratio(own("aspect-ratio")),
+            fills: false,
+            is_anonymous: false,
             align: vertical_align(own("vertical-align")),
         }
     }
@@ -436,6 +456,8 @@ impl BoxStyle {
             overflow: [Overflow::Visible; 2],
             bar: LayoutUnit::ZERO,
             ratio: None,
+            fills: false,
+            is_anonymous: true,
             align: VerticalAlign::Baseline,
         }
     }
@@ -446,7 +468,7 @@ impl BoxStyle {
 
     /// Whether it is a scroll container.
     pub fn scrolls(&self) -> bool {
-        self.overflow[0] != Overflow::Visible
+        !matches!(self.overflow[0], Overflow::Visible | Overflow::Clip)
     }
 
     pub fn is_out_of_flow(&self) -> bool {

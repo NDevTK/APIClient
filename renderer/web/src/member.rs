@@ -6,8 +6,8 @@ use crate::select::Queries;
 use crate::style::Blocks;
 use crate::visit::Happened;
 use crate::{
-    BUILT, collection, event, handler, iterable, module, named, platform, reflect, script,
-    search_params, sheets, storage, tasks, url_record,
+    BUILT, collection, event, handler, intersection, iterable, module, named, platform, reflect,
+    rendering, resize, script, search_params, sheets, storage, tasks, url_record,
 };
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -22,6 +22,7 @@ use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, HIDDEN, Name, PLAIN, Store};
+pub use renderer_layout::lines::Faces;
 
 /// The algorithm of a member, given `this` and its arguments converted.
 #[derive(Clone, Copy)]
@@ -63,6 +64,19 @@ pub const fn steps(name: &'static str, own: u8, run: fn(&mut Step<'_, '_>) -> Ne
         name,
         does: Act::Steps(own, run),
         sets: None,
+    }
+}
+
+/// An attribute whose getter and setter are machines without cells of their own.
+pub const fn attribute_of_steps(
+    name: &'static str,
+    get: fn(&mut Step<'_, '_>) -> Next,
+    set: fn(&mut Step<'_, '_>) -> Next,
+) -> Built {
+    Built {
+        name,
+        does: Act::Steps(0, get),
+        sets: Some(Act::Steps(0, set)),
     }
 }
 
@@ -131,6 +145,11 @@ pub struct Web {
     /// Those of `tasks` and `script`.
     pub timer: Machine,
     pub frame: Machine,
+    /// What a frame does, and the task that `intersection` queues.
+    pub callbacks: Machine,
+    pub resized: Machine,
+    pub crossed: Machine,
+    pub tells: Machine,
     pub fire: Machine,
     pub becomes: Machine,
     pub content_loaded: Machine,
@@ -220,6 +239,10 @@ pub struct Thread {
     pub listeners: Name,
     /// The key under which an image keeps its request.
     pub request: Name,
+    /// The key under which an element keeps how far it is scrolled, and the document how far the window is.
+    pub scrolled: Name,
+    /// What texts are measured with: none where who runs the page gave none.
+    pub faces: Option<Box<dyn Faces + Send>>,
     pub handlers: handler::Names,
     pub queries: Queries,
     pub styles: Blocks,
@@ -639,7 +662,16 @@ pub fn tables() -> Tables {
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
     let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
     let timer = machine(&mut tables, "timer", 1, tasks::timer);
-    let frame = machine(&mut tables, "frame", 4, tasks::frame);
+    let frame = machine(&mut tables, "frame", 3, rendering::frame);
+    let callbacks = machine(&mut tables, "frame callbacks", 4, tasks::callbacks);
+    let resized = machine(&mut tables, "resize observers", 4, resize::resized);
+    let crossed = machine(&mut tables, "intersections", 0, intersection::crossed);
+    let tells = machine(
+        &mut tables,
+        "intersection observers",
+        3,
+        intersection::tells,
+    );
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
     let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
     let content_loaded = machine(&mut tables, "content_loaded", 1, tasks::content_loaded);
@@ -786,6 +818,10 @@ pub fn tables() -> Tables {
         time_out,
         timer,
         frame,
+        callbacks,
+        resized,
+        crossed,
+        tells,
         fire,
         becomes,
         content_loaded,
@@ -850,6 +886,8 @@ pub fn tables() -> Tables {
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
             request: platform::own_name(store, "request"),
+            scrolled: platform::own_name(store, "scrolled"),
+            faces: None,
             handlers: handler::Names::new(store),
             queries: Queries::default(),
             styles: Blocks::default(),

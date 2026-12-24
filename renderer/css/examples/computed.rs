@@ -50,6 +50,8 @@ fn main() {
             registered: &registry,
             is_item: false,
             has_box: false,
+            used: None,
+            in_lines: false,
         };
         let text = String::from_utf16_lossy(&resolved.text(name));
         println!("{line}\t{text}");

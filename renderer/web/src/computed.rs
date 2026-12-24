@@ -1,21 +1,21 @@
 //! cssom-1 §7.2 Extensions to the Window Interface: getComputedStyle(), whose object says at each use what the element's style is then.
 //!
-//! Residual. Not covered: what is asked of a box, which goes by the computed value and is stated as a gap; the pseudo-elements that
-//! are named by an argument; and a charge or a question for what a member of the object finds after a change, where a machine cannot
-//! rest. The next diffs build: layout; the names in `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows
+//! Residual. Not covered: a transform's matrix, the tracks of a grid, the insets of a box that is taken out of the flow, and the box of a
+//! pseudo-element, for which the computed value is said and a gap; the pseudo-elements that are named by an argument; and a charge or a question for what a member of the object finds after a change, where a machine cannot
+//! rest. The next diffs build: each of the boxes with its layout; the names in `Resolver::pseudo`; and a [[Get]] of an exotic object as a machine. Absence shows
 //! as: `width` that is `auto`, `::highlight(a)` without a style, and a page that turns a class and reads a style in a loop taking far
 //! longer than its work.
 
 use crate::given::Given;
-use crate::member::{Built, steps, thread};
+use crate::member::{Built, steps};
 use crate::select::Answers;
 use crate::sheets::{self, Styled};
 use crate::tree::is_connected;
-use crate::{platform, style, window};
+use crate::{boxes, platform, style, window};
 use renderer_base::Work;
 use renderer_css::block::Of;
 use renderer_css::pseudo::Element as Pseudo;
-use renderer_css::resolved::{self, Resolved};
+use renderer_css::resolved::{self, Resolved, Used};
 use renderer_css::style::Style;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Kind, Tree};
@@ -54,6 +54,9 @@ fn pseudo(name: &str) -> Option<Option<Pseudo>> {
     }
 }
 
+/// The work of one step, which the question paid for: see `Work::rest`.
+const PIECE: u32 = 1 << 15;
+
 /// The state of the object: the element, the names of its attributes, and the pseudo-element's text or null.
 fn get(s: &mut Step<'_, '_>) -> Next {
     let element = s.given(0).as_object().expect("an element");
@@ -73,7 +76,7 @@ fn get(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 1 {
         let styled = sheets::styled(s.interpreter, s.mem);
         let answers = Answers::new(s.interpreter.store, s.mem);
-        let style = styled.style(&answers, element, None, s.work);
+        let style = styled.style(&answers, element, None, &mut Work::new(PIECE));
         // Behind a question the styles are made again, by what the path has for an answer then.
         if let Err(question) = answers.settled() {
             s.mem.forget_derived();
@@ -81,7 +84,10 @@ fn get(s: &mut Step<'_, '_>) -> Next {
         }
         return match style {
             Poll::Ready(_) => s.to(2),
-            Poll::Pending => Next::More,
+            Poll::Pending => {
+                s.work.rest();
+                Next::More
+            }
         };
     }
     let given = s.given(1);
@@ -117,6 +123,7 @@ fn with<R>(
     interpreter: &mut Interpreter<'_>,
     mem: &mut Mem,
     of: Subject,
+    laid: Option<Option<Used>>,
     ask: impl FnOnce(&mut Asked<'_>) -> R,
 ) -> Option<R> {
     let Subject { element, pseudo } = of;
@@ -131,14 +138,12 @@ fn with<R>(
         answers: &answers,
         store: interpreter.store,
         subject: of,
+        laid,
         gap: None,
     };
     let answer = ask(&mut asked);
     if let Some(gap) = asked.gap {
-        let missed = &mut thread(interpreter).missed;
-        if !missed.contains(&gap) {
-            missed.push(gap);
-        }
+        boxes::missed(interpreter, gap);
     }
     Some(answer)
 }
@@ -148,18 +153,15 @@ struct Asked<'a> {
     answers: &'a Answers<'a>,
     store: &'a Store,
     subject: Subject,
+    /// Where the boxes of the document are made, what that of the element has.
+    laid: Option<Option<Used>>,
     /// What it asked for that is not built.
     gap: Option<&'static str>,
 }
 
 impl Asked<'_> {
     fn style_of(&self, element: Ref<Node>, pseudo: Option<Pseudo>) -> Arc<Style> {
-        loop {
-            let work = &mut Work::new(u32::MAX);
-            if let Poll::Ready(style) = self.styled.style(self.answers, element, pseudo, work) {
-                return style;
-            }
-        }
+        self.styled.whole_style(self.answers, element, pseudo)
     }
 
     fn style(&self) -> Arc<Style> {
@@ -183,18 +185,25 @@ impl Asked<'_> {
 
     fn text(&mut self, name: &str) -> Vec<u16> {
         let style = self.style();
-        let has_box = resolved::asks_for_box(name)
+        let mut has_box = resolved::asks_for_box(name)
             && style.makes_box()
             && self.around().all(|style| !style.hides());
+        let of = self.subject;
+        let (mut used, mut in_lines) = (None, false);
+        if let Some(found) = self.laid.filter(|_| has_box && of.pseudo.is_none()) {
+            (used, has_box, in_lines) = (found, found.is_some(), found.is_none());
+        }
         let resolved = Resolved {
             store: self.store,
             style: &style,
             registered: &self.styled.rules().registered,
             is_item: self.around().next().is_some_and(|style| style.blockifies),
             has_box,
+            used,
+            in_lines,
         };
         if has_box && resolved.needs_box(name) {
-            self.gap = Some("layout, for a computed style that says what an element's box is");
+            self.gap = Some("a computed style that says what an element's box has");
         }
         resolved.text(name)
     }
@@ -207,7 +216,11 @@ pub fn text(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject, 
         Of::Property(property) => property.name().to_owned(),
         Of::Custom(name) => store.text(name).to_string(),
     };
-    let units = with(interpreter, mem, subject, |asked| asked.text(&name));
+    let laid = match resolved::asks_for_box(&name) {
+        true => boxes::used(interpreter, mem, subject.element),
+        false => None,
+    };
+    let units = with(interpreter, mem, subject, laid, |asked| asked.text(&name));
     text::of_units(mem, &units.unwrap_or_default())
 }
 
@@ -215,7 +228,10 @@ pub fn text(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject, 
 pub fn count(interpreter: &mut Interpreter<'_>, mem: &mut Mem, subject: Subject) -> u32 {
     let names = resolved::names().len();
     let custom = |asked: &mut Asked<'_>| asked.style().custom().len();
-    with(interpreter, mem, subject, |asked| names + custom(asked)).unwrap_or(0) as u32
+    with(interpreter, mem, subject, None, |asked| {
+        names + custom(asked)
+    })
+    .unwrap_or(0) as u32
 }
 
 pub fn item(
@@ -225,7 +241,7 @@ pub fn item(
     index: u32,
 ) -> Option<Value> {
     let (store, index) = (interpreter.store, index as usize);
-    let name = with(interpreter, mem, subject, |asked| {
+    let name = with(interpreter, mem, subject, None, |asked| {
         let names = resolved::names();
         if let Some(name) = names.get(index) {
             return Some(store.name(name));

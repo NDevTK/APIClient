@@ -68,6 +68,17 @@ fn scripts_run_where_they_stand() {
     );
 }
 
+/// Without a font any size would be made up.
+#[test]
+fn a_page_without_a_font_is_refused_a_size() {
+    check(
+        "<body>x<script>const o = new IntersectionObserver(() => print('seen')); o.observe(document.body); try { document.body.offsetWidth } catch (e) { print(e.name, scrollY) }</script>",
+        &["NotSupportedError 0"],
+        0,
+        0,
+    );
+}
+
 /// HTML §8.4.3 document.write(): what is written is read before the call returns, and a script in it runs then.
 #[test]
 fn a_written_script_runs_before_the_write_returns() {

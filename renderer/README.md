@@ -46,7 +46,7 @@ every system. Each has its own workspace, so its tests run there:
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
 | `css` | style sheets: the tokenizer, the parser, the rules of a sheet and their selectors, the index of rules, and matching; the table of properties, their values and calculations, and declaration blocks; the cascade and computed styles, with the browser's own sheet; each a machine that rests | `base`, `content`, `dom`, `heap`, `js`, `math`, `url` |
 | `layout` | boxes from the tree and its styles, block layout and lines of text, and where the boxes of an element are; each a machine that rests | `base`, `content`, `css`, `dom`, `heap`, `js`, `unicode` |
-| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `css`, `dom`, `heap`, `html`, `idl`, `js`, `math`, `url` |
+| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `css`, `dom`, `heap`, `html`, `idl`, `js`, `layout`, `math`, `url` |
 | `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js`, `web` |
 
 A crate of its own for each part that can be tested alone.
@@ -55,7 +55,8 @@ A crate of its own for each part that can be tested alone.
 
 - **Checks.** `debug_assert!` is DCHECK, `assert!` and `panic!` are CHECK, `renderer_base::dfail!` is DFAIL.
 - **Work.** A machine has `step(&mut self, work: &mut Work)`. It does a piece, calls `work.charge(units)` for it by its input, and
-  returns with its state complete once `work.is_done()`. It never charges by what the instance happened to have made already.
+  returns with its state complete once `work.is_done()`. It never charges by what the instance happened to have made already: what
+  is derived, styles and boxes, is charged by the question that asks for it, and its making ends a turn with `work.rest()`.
 - **Text.** `Text` is Latin-1 bytes or 16-bit units, always the bytes where they suffice, so equal texts are equal bytes.
 - **Where a text came from.** For any range of its units a text of the page's gives runs: a place here and a length, the unknown,
   the place and the length in that unknown's text, and whether the units were made anew from those (decoded, case-mapped). Never

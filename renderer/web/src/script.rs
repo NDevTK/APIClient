@@ -2,24 +2,27 @@
 //! waits for the answer, and what it was for goes on then.
 
 use crate::address::{self, Resolved};
+use crate::boxes;
 use crate::element;
 use crate::given::{Given, GivenText};
 use crate::links;
-use crate::member::{Act, Built, FACTORY, attribute, does, thread, web};
+use crate::member::{Act, Built, FACTORY, attribute, does, steps, thread, web};
 use crate::module;
 use crate::platform;
 use crate::request::{self, How, Request, Use, request};
 use crate::tasks;
 use crate::tree::{PIECE, is_connected};
-use crate::window;
+use crate::{view, window};
 use renderer_dom::node::{self, Node, flag as node_flag};
 use renderer_dom::{Kind, QName, Tree, attributes};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, D, Next, OWN, Step};
+use renderer_js::need;
 use renderer_js::object::{Class, ObjectValue, Row, tag};
 use renderer_js::operate::Fault;
+use renderer_js::property;
 use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
@@ -401,28 +404,42 @@ fn image_request<'a>(call: &'a mut Call<'_, '_>) -> Option<&'a Request> {
     Some(call.mem.get(request(kept.value)))
 }
 
-/// The width or the height of the image that came, or 0.
-fn natural(call: &mut Call<'_, '_>, i: u32) -> f64 {
-    let answer = image_request(call).map(|request| request.answer);
-    let size = answer.and_then(|answer| answer.as_handle::<{ tag::STATE }, Row>());
-    let side = size.and_then(|size| call.mem.get(size).cells.get(call.mem, i));
-    side.and_then(Value::as_number).unwrap_or(0.0)
+/// The width and the height of the image that came for an element. `key`: `Thread::request`.
+pub fn size_of(store: &Store, mem: &Mem, r: Ref<Node>, key: Name) -> Option<[f64; 2]> {
+    let answer = mem.get(request(property::kept(store, mem, r, key)?)).answer;
+    let size = mem.get(answer.as_handle::<{ tag::STATE }, Row>()?).cells;
+    let side = |i| size.get(mem, i).and_then(Value::as_number);
+    Some([side(0)?, side(1)?])
 }
 
-/// HTML §4.8.3, the getters of `width` and `height`.
+/// The width or the height of the image that came, or 0.
+fn natural(call: &mut Call<'_, '_>, i: usize) -> f64 {
+    let key = thread(call.interpreter).request;
+    let size = size_of(call.interpreter.store, call.mem, call.this_node(), key);
+    size.map_or(0.0, |size| size[i])
+}
+
+/// HTML §4.8.3, the getters of `width` and `height`: those of its box, or of an image without one what the attribute says or its own.
 ///
-/// Residual: an image that is rendered has the size of its box, and `x`, `y` and `decode()` say more of it. Layout brings them; until
-/// then every image is one that is not rendered, for which Chrome gives the attribute's number, or the image's own.
-fn side(call: &mut Call<'_, '_>, name: &str, i: u32) -> Result<Value, Stop> {
-    let this = call.this_node();
-    let given = attribute_of(call.interpreter, call.mem, this, name);
-    let given = given.map(|given| trimmed(call.interpreter.store, call.mem, given));
+/// Residual. Not covered: decode(). The next diff builds: a promise that the image's answer keeps. Absence shows as: an image that a
+/// script waits for before it shows it is never shown.
+fn side(s: &mut Step<'_, '_>, name: &str, axis: usize) -> Next {
+    let r = s.this_node();
+    if boxes::has_faces(s.interpreter)
+        && let Some(side) = need!(view::image_side(s, axis))
+    {
+        return Next::Return(Value::number(side));
+    }
+    let given = attribute_of(s.interpreter, s.mem, r, name);
+    let given = given.map(|given| trimmed(s.interpreter.store, s.mem, given));
     let digits = given.map(|given| {
         let end = given.find(|c: char| !c.is_ascii_digit());
         given[..end.unwrap_or(given.len())].to_owned()
     });
     let given = digits.and_then(|digits| digits.parse::<f64>().ok());
-    Ok(Value::number(given.unwrap_or_else(|| natural(call, i))))
+    let key = thread(s.interpreter).request;
+    let own = || size_of(s.interpreter.store, s.mem, r, key).map_or(0.0, |size| size[axis]);
+    Next::Return(Value::number(given.unwrap_or_else(own)))
 }
 
 fn set_side(call: &mut Call<'_, '_>, name: &str) -> Result<Value, Stop> {
@@ -452,16 +469,18 @@ pub const IMAGE: &[Built] = &[
         }
         platform::made(call, r)
     }),
-    attribute(
-        "width",
-        |call| side(call, "width", 0),
-        |call| set_side(call, "width"),
-    ),
-    attribute(
-        "height",
-        |call| side(call, "height", 1),
-        |call| set_side(call, "height"),
-    ),
+    Built {
+        name: "width",
+        does: Act::Steps(0, |s| side(s, "width", 0)),
+        sets: Some(Act::Now(|call| set_side(call, "width"))),
+    },
+    Built {
+        name: "height",
+        does: Act::Steps(0, |s| side(s, "height", 1)),
+        sets: Some(Act::Now(|call| set_side(call, "height"))),
+    },
+    steps("x", 0, view::image_at::<0>),
+    steps("y", 0, view::image_at::<1>),
     does("naturalWidth", |call| Ok(Value::number(natural(call, 0)))),
     does("naturalHeight", |call| Ok(Value::number(natural(call, 1)))),
     does("complete", |call| {

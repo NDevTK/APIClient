@@ -8,7 +8,7 @@
 //! one element at a time takes time by its boxes for each, and a list whose markers stand inside is narrower than Chrome's.
 
 use crate::store::{BoxId, Contents, One};
-use crate::style::{BoxStyle, Collapse, Inner, Outer, Overflow, Styled, TextStyle};
+use crate::style::{BoxStyle, Collapse, Float, Inner, Outer, Overflow, Styled, TextStyle, word};
 use crate::unit::LayoutUnit;
 use renderer_base::Work;
 use renderer_content::store::Name;
@@ -17,7 +17,7 @@ use renderer_css::pseudo::Element as Pseudo;
 use renderer_css::style::Style;
 use renderer_css::value::Item as Value;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Kind, QName, Space, Tree};
+use renderer_dom::{Kind, QName, Space, Tree, flag};
 use renderer_heap::{Derived, Mem, Ref};
 use renderer_js::store::Store;
 use renderer_js::text;
@@ -46,6 +46,14 @@ pub enum Content {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 pub struct Natural {
     pub size: [Option<LayoutUnit>; 2],
+    /// Where it has one that does not follow from its size.
+    pub ratio: Option<Float>,
+}
+
+impl Natural {
+    pub fn of(size: [Option<LayoutUnit>; 2]) -> Natural {
+        Natural { size, ratio: None }
+    }
 }
 
 /// One text and what lies in it, in the order of the document.
@@ -53,6 +61,8 @@ pub struct Natural {
 pub struct Inline {
     pub units: Vec<u16>,
     pub items: Vec<Item>,
+    /// Quirks Mode §3.3 "The line height calculation quirk": a box without a text of its own does not make its line higher.
+    pub counts_texts: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
@@ -238,6 +248,9 @@ pub struct Builder {
     stack: Vec<Open>,
     begun: bool,
     root: Ref<Node>,
+    is_quirky: bool,
+    /// `Inline::counts_texts`.
+    counts_texts: bool,
 }
 
 /// The elements of HTML that show something else than what is in them.
@@ -249,6 +262,7 @@ const CONTROLS: [&str; 5] = ["input", "meter", "progress", "select", "textarea"]
 
 impl Builder {
     pub fn new(mem: &Mem, root: Ref<Node>) -> Builder {
+        let document = mem.get(mem.get(root).owner());
         Builder {
             boxes: Boxes {
                 root: None,
@@ -261,6 +275,8 @@ impl Builder {
             stack: Vec::new(),
             begun: false,
             root,
+            is_quirky: document.has(flag::QUIRKS),
+            counts_texts: document.has(flag::QUIRKS) || document.has(flag::LIMITED_QUIRKS),
         }
     }
 
@@ -319,6 +335,13 @@ impl Builder {
         Poll::Ready(())
     }
 
+    fn lines(&self, lines: Inline) -> Content {
+        Content::Lines(Inline {
+            counts_texts: self.counts_texts,
+            ..lines
+        })
+    }
+
     pub fn finish(self) -> Boxes {
         self.boxes
     }
@@ -369,6 +392,16 @@ impl Builder {
         if (self.stack.is_empty() || is_body) && self.boxes.window[0] == Overflow::Visible {
             self.boxes.window = styled.own.overflow;
             contents.styles.without_overflow(&mut styled);
+        }
+        if self.is_quirky && (self.stack.is_empty() || is_body) {
+            contents.styles.filling(&mut styled);
+        }
+        let transforms = ["transform", "translate", "rotate", "scale"];
+        let is_shown = styled.own.outer != Outer::None;
+        if is_shown && transforms.iter().any(|name| word(&style, name) != "none") {
+            self.boxes
+                .gaps
+                .insert("a transform, which moves what is in a box");
         }
         let is_inline = styled.own.outer == Outer::Inline && styled.own.inner == Inner::Flow;
         let first = source.mem().get(r).first().some();
@@ -454,7 +487,7 @@ impl Builder {
         run.put_text(&units, &styled.text, shown);
         self.boxes.shown[shown as usize].kids = std::mem::take(&mut run.shown);
         let content = if run.is_filled {
-            Content::Lines(run.lines)
+            self.lines(run.lines)
         } else {
             Content::Blocks(Vec::new())
         };
@@ -475,7 +508,7 @@ impl Builder {
             How::Fills(mut filled) => {
                 self.flush(&mut filled, open.element, contents, true);
                 let (content, kids) = match filled.run.is_lines() {
-                    true => (Content::Lines(filled.run.lines), filled.run.shown),
+                    true => (self.lines(filled.run.lines), filled.run.shown),
                     false => (Content::Blocks(filled.kids), filled.shown),
                 };
                 let count = match &content {
@@ -577,7 +610,7 @@ impl Builder {
                 filled.kids.push(contents.put(BoxNode {
                     style,
                     text: filled.styled.text.clone(),
-                    content: Content::Lines(run.lines),
+                    content: self.lines(run.lines),
                 }));
                 filled.shown.push(Some(self.boxes.shown.len() as u32));
                 self.boxes.shown.push(Shown {

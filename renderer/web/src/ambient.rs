@@ -86,7 +86,7 @@ pub const NAVIGATOR: &[Built] = &[
 
 /// CSSOM View §4 and §5: the sizes of the page's window and of the screen, in CSS pixels.
 ///
-/// Residual: a window of one size, which nothing resizes or scrolls. The message that begins a document brings the person's; until
+/// Residual: a window of one size, which nothing resizes. The message that begins a document brings the person's; until
 /// then every page is laid out for this one, and a path never takes the arm of another width.
 pub const VIEW: [u32; 2] = [1280, 720];
 const OUTER: [u32; 2] = [1280, 807];
@@ -106,10 +106,6 @@ pub const VIEWS: &[Built] = &[
     pixels::<0>("screenY"),
     pixels::<0>("screenLeft"),
     pixels::<0>("screenTop"),
-    pixels::<0>("scrollX"),
-    pixels::<0>("scrollY"),
-    pixels::<0>("pageXOffset"),
-    pixels::<0>("pageYOffset"),
     does("screen", |call| {
         platform::same(call, "screen", Home::Screen)
     }),
