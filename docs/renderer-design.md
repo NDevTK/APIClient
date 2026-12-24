@@ -254,16 +254,17 @@ bounds, because the address space around the memory is reserved. As the engine s
 
 1. The rest of JavaScript, by test262. 2. DOM, events, the event loop and Web IDL bindings, by WPT and Chrome. 3. The
 solver: constraints, domains, scheduler, journal, findings. 4. Fetch, navigation, workers and storage. 5. CSS, layout and
-paint. 6. The switch, in two steps, neither of
-which waits for a corpus or for what the C engine passes.
+paint. 6. The switch, in two steps, neither of which waits for a corpus, for what the C engine passes, or for the new engine to
+draw.
 
 **Solving first.** The solver's processes become this renderer as soon as a page's requests, its modules and the records of its API
 cross the edge (section 12). The same diff deletes what the host has for solving on the C engine, so there is one solver and no choice
 between two. What it finds less than before is listed and is work, and no reason to wait: real pages under it say what to build next.
 
-**The person's page second**, with the window's own documents (the toolbar and the panel), once it draws pages well enough to use:
-judged by looking at live and saved sites beside Chrome. That diff deletes the C engine, WebAssembly and the rest of what section 14
-lists.
+**The person's page and the end of the C engine right behind it.** The person's page runs in the renderer: it makes the visit, whose
+requests, answers, cookies and storage solving takes. It is not drawn yet, so for a while the window shows no page and no panel, and
+a run is read on the command line. The same step deletes `engine/`, WebAssembly and the rest of what section 14 lists. Frames, then
+the toolbar and the panel, come back as section 15 is built, judged by pictures of live and saved sites beside Chrome.
 
 ## 8. The C engine until then
 
@@ -279,8 +280,8 @@ page-sized input still yields at the quantum.
 
 ## 10. What leaves with the C engine
 
-`engine/` goes whole in the diff that ships the new renderer, and nothing is kept in it for later. Until then it only shrinks: what
-no workflow, landing check or build calls goes at once.
+`engine/` goes whole right behind the switch of solving (section 7), and nothing is kept in it for later. Until then it only shrinks:
+what no workflow, landing check or build calls goes at once.
 
 | In `engine/` today | At the switch |
 |---|---|

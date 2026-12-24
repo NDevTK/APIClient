@@ -3,7 +3,7 @@
 //   node testing/ci/results_site.mjs <ci-results checkout with its history> <out dir>
 //
 // It reads the result files the workflows publish, ci/<revision>/fixtures.md (testing/ci/fixture_table.sh) and
-// ci/<revision>/wpt.md (testing/ci/wpt_table.sh), ci/<revision>/test262*.md (.github/workflows/test262.yml) and ci/<revision>/<os>-latest.md (testing/ci/report.sh), and states nothing they do not hold: a revision with no file is
+// ci/<revision>/wpt.md (the C engine's last runs of the web platform tests), ci/<revision>/test262*.md (.github/workflows/test262.yml) and ci/<revision>/<os>-latest.md (testing/ci/report.sh), and states nothing they do not hold: a revision with no file is
 // absent, and a document with no row is shown as one. Every string from a result is escaped, a page's own text among them.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -180,7 +180,7 @@ input{font:inherit;padding:4px 8px;border:1px solid var(--axis);border-radius:4p
 </style></head><body>
 <h1>APIClient test results</h1><p class="soft">Read from the runs' own result files on the ci-results branch. Built ${day(new Date().toISOString())}.</p>
 <h2>Fixture documents</h2>${fixtureSection}
-<h2>Web platform tests</h2>${wptSection}
+<h2>Web platform tests, on the engine that is being replaced</h2>${wptSection}
 <h2>Test262, the JavaScript standard's tests</h2>${t262Section}
 <h2>Host on each system</h2><p class="soft">Format, lints, the workspace's tests, the sandbox probe and the wire comparison with Chrome.</p>
 <div class="scroll"><table><thead><tr><th>Revision</th><th>Linux</th><th>Windows</th><th>macOS</th></tr></thead><tbody>

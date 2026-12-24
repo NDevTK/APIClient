@@ -170,7 +170,6 @@ GitHub Actions runs them, and <https://ndevtk.github.io/APIClient/> shows the re
 |---|---|---|
 | `fixtures` | Every test document on the native engine | Each batch of changes, before it reaches `main` |
 | `test262` | The JavaScript standard's own tests, on the new engine | Once a day, when that engine changed |
-| `wpt` | The web platform tests | Daily, when `main` has moved |
 | `host-matrix` | The host on Linux, Windows and macOS, and the three packages, each run on its own system | By hand |
 | `chrome-roll` | Whether a newer major Chrome is out, and what differs | Daily |
 

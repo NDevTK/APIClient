@@ -47,7 +47,7 @@ const held = new Set(docTable(table).map((d) => d.name));
 const unknown = landing ? [] : named.filter((d) => !held.has(d.split("@")[0]));
 if (unknown.length) die(`${sha.slice(0, 9)} holds no document named ${unknown.join(" ")}; names are separated by spaces`);
 const listed = spawnSync("gh", ["api", "repos/{owner}/{repo}/actions/runs?per_page=100", "--jq",
-                                `.workflow_runs[]|select(.status!="completed" and (.path|IN(${["fixtures", "wpt", "test262", "host-matrix"].map((w) => `".github/workflows/${w}.yml"`).join(",")})))|.display_title`],
+                                `.workflow_runs[]|select(.status!="completed" and (.path|IN(${["fixtures", "test262", "host-matrix", "renderer", "host", "heap"].map((w) => `".github/workflows/${w}.yml"`).join(",")})))|.display_title`],
                          { encoding: "utf8" });
 if (listed.status !== 0) die(`the active runs were not read: ${(listed.stderr || String(listed.error)).trim()}`);
 const active = listed.stdout.split("\n").filter(Boolean);
