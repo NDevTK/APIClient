@@ -1250,7 +1250,7 @@ static char *regexp_value_name(JSContext *ctx, JSValueConst v)
    taking an arm its example contradicts with no fork, on a key naming an `ob@` or `ar@` operand. */
 static void derived_operand_name(JSContext *ctx, JSValueConst v, char **ident, char **shape)
 {
-    char *vn = JS_IsRegExp(v) ? regexp_value_name(ctx, v) : NULL;
+    char *vn = !concolic_is(v) && JS_IsRegExp(v) ? regexp_value_name(ctx, v) : NULL;
 
     if (vn) {
         const char *f[1] = { vn };

@@ -1540,7 +1540,7 @@ static JSValue js_input_set_value_as_date(JSContext *ctx, JSValueConst this_val,
        EXTERNAL INPUT LANDS HERE and is refused like any other non-Date: a concolic is an object carrying a
        string source, never a platform Date, and a TypeError for it is the same answer a browser gives that
        object — it de-taints nothing, because the assignment did not happen in either world. */
-    if (!null_value && !JS_IsDate(val))
+    if (!null_value && (JS_IsConcolic(val) || !JS_IsDate(val)))
         return JS_ThrowTypeError(ctx, "HTMLInputElement's `valueAsDate` was assigned an object that is not a "
                                       "Date");
     /* "otherwise, if the new value is null or a Date object representing the NAN TIME VALUE, then set the

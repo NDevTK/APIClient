@@ -401,7 +401,7 @@ JSValue idb_index_key_path_value(JSContext *ctx, JSValueConst index)
 
     /* A string key path converts to ITSELF — Web IDL §3.2.9 is the identity on an immutable JS string — and a
        list becomes a PLAIN Array per Web IDL §3.2.21, for the reason idb_database.h states for §4.5's keyPath. */
-    if (!JS_IsArray(path))
+    if (JS_IsConcolic(path) || !JS_IsArray(path))   /* an unknown is the string arm's */
         return path;
     n = idb_index_list_len(ctx, path);
     DCHECK(n > 0, "an index's key path is an EMPTY list — §2.5's last bullet is \"a non-empty list\", which "

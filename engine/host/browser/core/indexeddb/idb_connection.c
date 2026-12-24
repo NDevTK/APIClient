@@ -523,7 +523,7 @@ static int conn_cs_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSVa
        standard's "empty or otherwise" covers a list §2.5's validity has already refused above with a
        SyntaxError, so what reaches here is a non-empty one. */
     if (auto_increment && !JS_IsNull(key_path)) {
-        bool uninjectable = JS_IsArray(key_path);
+        bool uninjectable = !concolic_is(key_path) && JS_IsArray(key_path);
 
         if (!uninjectable && concolic_is(key_path)) {
             r = conn_key_path_empty_run(ctx, hdr, key_path, &uninjectable);
@@ -860,7 +860,7 @@ scope:
         JS_FreeValue(ctx, lv);
     }
     for (; s->i < count; s->i++) {
-        JSValue e = count == 1 && !JS_IsArray(names) ? JS_DupValue(ctx, names) : JS_GetPropertyUint32(ctx, names, s->i);
+        JSValue e = count == 1 && (JS_IsConcolic(names) || !JS_IsArray(names)) ? JS_DupValue(ctx, names) : JS_GetPropertyUint32(ctx, names, s->i);
 
         r = conn_scope_add(ctx, hdr, s, db, e);
         JS_FreeValue(ctx, e);

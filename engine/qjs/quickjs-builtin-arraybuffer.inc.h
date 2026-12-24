@@ -197,7 +197,7 @@ JSValue JS_NewArrayBuffer(JSContext *ctx, uint8_t *buf, size_t len,
                                         buf, free_func, opaque, false);
 }
 
-bool JS_IsArrayBuffer(JSValueConst obj) {
+bool (JS_IsArrayBuffer)(JSValueConst obj) {
     return JS_GetClassID(obj) == JS_CLASS_ARRAY_BUFFER;
 }
 
@@ -866,18 +866,21 @@ static void js_shared_array_buffer_mark(JSRuntime *rt, JSValueConst val, JS_Mark
         JS_MarkValue(rt, abuf->waiter_lists, mark_func);
 }
 
+/* §25.1.5.1 ArrayBuffer.isView step 1's object with a [[ViewedArrayBuffer]] internal slot. */
+static bool js_is_buffer_view(JSValueConst v)
+{
+    const JSClassID c = JS_GetClassID(v);
+
+    return is_typed_array(c) || c == JS_CLASS_DATAVIEW;
+}
+
 static JSValue js_array_buffer_isView(JSContext *ctx,
                                       JSValueConst this_val,
                                       int argc, JSValueConst *argv)
 {
-    JSObject *p;
-
-    if (js_tag_is_object_cell(JS_VALUE_GET_TAG(argv[0]))) {
-        p = JS_VALUE_GET_OBJ(argv[0]);
-        return js_bool(is_typed_array(p->class_id) ||
-                       p->class_id == JS_CLASS_DATAVIEW);
-    }
-    return JS_FALSE;
+    if (js_value_is_concolic(argv[0]))
+        return js_class_question(ctx, argv[0], "ArrayBuffer.isView", js_is_buffer_view);
+    return js_bool(js_is_buffer_view(argv[0]));
 }
 
 static const JSCFunctionListEntry js_array_buffer_funcs[] = {

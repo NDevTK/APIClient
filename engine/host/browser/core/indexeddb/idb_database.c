@@ -601,7 +601,7 @@ JSValue idb_object_store_key_path_value(JSContext *ctx, JSValueConst store)
     /* "or null if none", and a string key path converts to ITSELF — §3.2.9's DOMString-to-JS conversion is the
        identity on a string this component already holds, so there is nothing to copy: a JS string is
        immutable, which is why the note's "changing the properties of the object" is about the Array alone. */
-    if (!JS_IsArray(path))
+    if (JS_IsConcolic(path) || !JS_IsArray(path))   /* an unknown is the string arm's */
         return path;
     n = idb_list_len(ctx, path);
     DCHECK(n > 0, "an object store's key path is an EMPTY list — §2.5's last bullet is \"a non-empty list\", "
