@@ -413,7 +413,7 @@ fn bytes_say_what_of_them_is_unknown() {
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
             }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
+            Rest::Script(interpret::Rest::Read { text, entry, .. }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
             }
             rest => panic!("{rest:?}"),

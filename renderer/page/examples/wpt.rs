@@ -90,7 +90,7 @@ fn run(root: &Path, path: &str) -> Vec<String> {
             Rest::Script(Script::Pattern(id)) => {
                 renderer_js::pattern::make(&store, id, u32::MAX >> 1)
             }
-            Rest::Script(Script::Read { text, entry }) => {
+            Rest::Script(Script::Read { text, entry, .. }) => {
                 let _ = renderer_js::read(&store, &mut world, text, entry, u32::MAX >> 1);
             }
             Rest::Script(Script::Gap(what)) => {

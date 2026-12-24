@@ -67,9 +67,9 @@ impl Interpreter<'_> {
 pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     if s.stage() == 0 {
         let text = s.at(A);
-        if !need!(is_evaluated(s, text)) {
+        let Some(text) = need!(evaluated(s, text)) else {
             return Next::Return(text);
-        }
+        };
         let number = |s: &Step<'_, '_>, cell: usize| s.at(cell).as_int().expect("a number") as u32;
         let store = s.interpreter.store;
         let source = store.source_number(number(s, C));
@@ -85,16 +85,17 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     tail(Value::object(function), Value::UNDEFINED, Args::NONE)
 }
 
-/// Whether an `eval` is given a text, whose units may be from outside; any other value is what it gives. Of a value in a JSON text the
+/// The text that an `eval` is given, whose units may be from outside; any other value is what it gives. Of a value in a JSON text the
 /// path is asked which it is.
-pub fn is_evaluated(s: &mut Step<'_, '_>, v: Value) -> Result<bool, Next> {
+pub fn evaluated(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
     let is_text = Question::Is(v, Sort::Text);
     if spot::of(s.mem, v).is_some() {
         match unknown::fixed(s.interpreter.store, s.mem, is_text) {
             None => return Err(Next::Ask(is_text)),
-            Some(false) => return Ok(false),
+            Some(false) => return Ok(None),
             Some(true) => {}
         }
     }
-    s.assume(v, Assumed::Evaluated).map(text::is_text)
+    let text = s.assume(v, Assumed::Evaluated)?;
+    Ok(Some(text).filter(|v| text::is_text(*v)))
 }

@@ -42,9 +42,9 @@ pub const NATIVES: &[Native] = &[
     // §19.2.1 eval ( x ), called as any function is.
     steps(Global, "eval", 1, 0, |s| {
         let given = s.at(A);
-        match need!(environment::is_evaluated(s, given)) {
-            true => s.run_last(Machine::Evaluate, [given]),
-            false => Next::Return(given),
+        match need!(environment::evaluated(s, given)) {
+            Some(text) => s.run_last(Machine::Evaluate, [text]),
+            None => Next::Return(given),
         }
     })
     .is(Intrinsic::Eval),
