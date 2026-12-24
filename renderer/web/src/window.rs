@@ -34,6 +34,10 @@ record! {
         pub tasks: Ref<Loop>,
         /// DOM §4.3 Mutation observers, once a script made one.
         pub watch: Ref<Watch>,
+        /// Performance Timeline's "list of registered performance observer objects", and whether their task is queued.
+        pub timeline: List<Value>,
+        pub timeline_is_queued: u32,
+        gap: u32,
         /// The body element whose event handlers for the window it has.
         pub body: Ref<Node>,
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.

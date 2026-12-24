@@ -6,6 +6,7 @@ use crate::builtins::symbol::this_primitive;
 use crate::builtins::text::push_character;
 use crate::builtins::{Call, Constant, ConstantOf, Native, Now, Stop, now, quick, steps, tag};
 use crate::convert::{To, Unary};
+use crate::interpret::Interpreter;
 use crate::machine::native::{A, NEW_TARGET, OWN};
 use crate::machine::{Machine, Next, Step};
 use crate::number;
@@ -15,7 +16,7 @@ use crate::realm::Intrinsic::*;
 use crate::store::{HIDDEN, Name};
 use crate::text;
 use renderer_base::{decode, math};
-use renderer_heap::Value;
+use renderer_heap::{Mem, Value};
 
 const fn of_number(name: &'static str, run: Now) -> Native {
     now(Math, name, 1, run).takes(To::Any, &[To::Number])
@@ -25,6 +26,19 @@ macro_rules! approximate {
     ($name:literal, $of:path) => {
         of_number($name, |call| Ok(Value::number($of(call.number(0)))))
     };
+}
+
+impl Interpreter<'_> {
+    /// The next 64 bits that a page has by chance. The draws are the path's: a step of SplitMix64 (Steele, Lea and Flood, 2014)
+    /// each.
+    pub fn draw(&self, mem: &mut Mem) -> u64 {
+        let path = mem.edit(self.path);
+        path.draws = path.draws.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut v = path.draws;
+        v = (v ^ v >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        v = (v ^ v >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        v ^ v >> 31
+    }
 }
 
 pub const NATIVES: &[Native] = &[
@@ -305,19 +319,13 @@ pub const NATIVES: &[Native] = &[
         Ok(Value::number(math::pow(call.number(0), call.number(1))))
     })
     .takes(To::Any, &[To::Number, To::Number]),
-    // §21.3.2.27 Math.random ( ). The draws are the path's: a step of SplitMix64 (Steele, Lea and Flood, 2014) each, of which
-    // the upper bits are a multiple of 2^-53.
+    // §21.3.2.27 Math.random ( ): the upper bits of a draw are a multiple of 2^-53.
     //
     // Residual: a draw is a number and no unknown, so of what a page does by chance only one side is seen. The diff that lets
     // the built-ins take an unknown number names each draw as a source; until then a page that shows a part of itself to one
     // visitor in ten shows it in all of its paths or in none.
     now(Math, "random", 0, |call| {
-        let path = call.mem.edit(call.interpreter.path);
-        path.draws = path.draws.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut v = path.draws;
-        v = (v ^ v >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        v = (v ^ v >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
-        v ^= v >> 31;
+        let v = call.interpreter.draw(call.mem);
         Ok(Value::number((v >> 11) as f64 * 2f64.powi(-53)))
     }),
     of_number("round", |call| {

@@ -195,6 +195,11 @@ fn changes_are_heard_as_in_chrome() {
 }
 
 #[test]
+fn chance_is_given_as_in_chrome() {
+    check("crypto");
+}
+
+#[test]
 fn times_are_marked_and_measured_as_in_chrome() {
     check("timing");
 }

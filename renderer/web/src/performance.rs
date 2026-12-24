@@ -1,8 +1,7 @@
 //! High Resolution Time §8 The Performance interface, User Timing, and the times of a page's load as Navigation Timing has them.
 //!
 //! Residual: entries for what a page loads and paints (`navigation`, `resource`, `paint` and the like), which Chrome lists beside marks
-//! and measures, and the PerformanceObserver that hears of them. The times of a request come with the driver's answer; until then a
-//! page finds no entry of those types.
+//! and measures. The times of a request come with the driver's answer; until then a page finds no entry of those types.
 
 use crate::clone;
 use crate::exception;
@@ -10,12 +9,14 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, NEW, does, steps, to_json};
 use crate::platform;
 use crate::tasks::{self, Times};
+use crate::timeline;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{B, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row};
+use renderer_js::realm::Intrinsic;
 use renderer_js::store::Name;
 use renderer_js::text;
 
@@ -38,6 +39,13 @@ pub const PERFORMANCE: &[Built] = &[
     steps("measure", 3, measure),
     does("clearMarks", |call| clear(call, "mark")),
     does("clearMeasures", |call| clear(call, "measure")),
+    ENTRIES[0],
+    ENTRIES[1],
+    ENTRIES[2],
+];
+
+/// What Performance has in common with PerformanceObserverEntryList: each has its entries as a `Row` for its state.
+pub const ENTRIES: &[Built] = &[
     does("getEntries", |call| entries(call, |_, _| true)),
     does("getEntriesByType", |call| {
         let kind = call.name_of(0);
@@ -105,6 +113,11 @@ fn of_value(mem: &Mem, v: Value) -> [Value; 5] {
     entry(mem, v.as_object().expect("an entry is an object"))
 }
 
+fn sort(mem: &Mem, entries: &mut [Value]) {
+    let start = |v: &Value| of_value(mem, *v)[START].as_number().expect("a time");
+    entries.sort_by(|a, b| start(a).total_cmp(&start(b)));
+}
+
 /// Performance Timeline "filter buffer map by name and type": those that fit, by their start.
 fn entries(
     call: &mut Call<'_, '_>,
@@ -113,8 +126,7 @@ fn entries(
     let this = call.this.as_object().expect("checked by who calls");
     let mut found = all(call.mem, this);
     found.retain(|v| fits(call.mem, &of_value(call.mem, *v)));
-    let start = |v: &Value| of_value(call.mem, *v)[START].as_number().expect("a time");
-    found.sort_by(|a, b| start(a).total_cmp(&start(b)));
+    sort(call.mem, &mut found);
     let found = List::default().extend(call.mem, found);
     Ok(call.interpreter.array(call.mem, found))
 }
@@ -149,6 +161,19 @@ fn add(s: &mut Step<'_, '_>, made: Value) {
     let performance = s.object(B);
     let buffer = buffer(s.mem, performance);
     Row::push(s.mem, buffer, made);
+    let kind = of_value(s.mem, made)[KIND];
+    timeline::tell(s.interpreter, s.mem, made, kind);
+}
+
+/// The page's entries of a type, by their start.
+pub fn of_kind(call: &mut Call<'_, '_>, kind: Value) -> Vec<Value> {
+    let global = call.interpreter.intrinsic(call.mem, Intrinsic::Global);
+    let home = Home::Performance;
+    let performance = platform::same_of(call.interpreter, call.mem, global, "performance", home);
+    let mut all = all(call.mem, performance.as_object().expect("made as one"));
+    all.retain(|v| of_value(call.mem, *v)[KIND] == kind);
+    sort(call.mem, &mut all);
+    all
 }
 
 /// The copy of the detail in the cell, or null for none.

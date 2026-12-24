@@ -81,13 +81,24 @@ pub fn make(
 /// [SameObject]: the object of an interface that `this` has under a name, made when it is first asked for.
 pub fn same(call: &mut Call<'_, '_>, name: &str, home: Home) -> Result<Value, Stop> {
     let this = call.this.as_object().expect("checked by who calls");
-    let key = own_name(call.store(), name);
-    if let Some(kept) = call.interpreter.own_name(call.mem, this, key) {
-        return Ok(kept.value);
+    Ok(same_of(call.interpreter, call.mem, this, name, home))
+}
+
+/// `same` of another object than `this`.
+pub fn same_of(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    name: &str,
+    home: Home,
+) -> Value {
+    let key = own_name(interpreter.store, name);
+    if let Some(kept) = interpreter.own_name(mem, r, key) {
+        return kept.value;
     }
-    let made = Value::object(make(call.interpreter, call.mem, home, Value::HOLE));
-    keep(call.interpreter, call.mem, this, key, made);
-    Ok(made)
+    let made = Value::object(make(interpreter, mem, home, Value::HOLE));
+    keep(interpreter, mem, r, key, made);
+    made
 }
 
 /// What an object that is no node keeps for its interface.

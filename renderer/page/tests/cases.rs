@@ -188,6 +188,11 @@ fn addresses_are_resolved_as_in_chrome() {
 }
 
 #[test]
+fn entries_are_told_as_in_chrome() {
+    check("timeline");
+}
+
+#[test]
 fn observers_hear_scripts_and_the_parser_as_in_chrome() {
     check("observe");
 }

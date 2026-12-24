@@ -11,6 +11,7 @@ pub mod clone;
 pub mod collection;
 pub mod convert;
 pub mod cookie;
+pub mod crypto;
 pub mod document;
 pub mod element;
 pub mod event;
@@ -35,6 +36,7 @@ pub mod state;
 pub mod storage;
 pub mod target;
 pub mod tasks;
+pub mod timeline;
 pub mod tokens;
 pub mod tree;
 pub mod window;
@@ -76,7 +78,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS, storage::WINDOW, fetch::WINDOW, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
+    (Home::Window, &[window::MEMBERS, storage::WINDOW, fetch::WINDOW, tasks::TIMERS, crypto::WINDOW, ambient::WINDOW, channel::WINDOW]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessagePort, &[channel::PORT]),
@@ -93,6 +95,9 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::PerformanceTiming, &[performance::TIMING, performance::TIMING_JSON]),
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
+    (Home::PerformanceObserver, &[timeline::OBSERVER]),
+    (Home::PerformanceObserverEntryList, &[performance::ENTRIES]),
+    (Home::Crypto, &[crypto::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
     (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),

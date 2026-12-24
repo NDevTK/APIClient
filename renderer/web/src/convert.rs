@@ -3,13 +3,15 @@
 
 use crate::member::{self, web};
 use crate::platform;
-use renderer_heap::{List, Mem, Value};
+use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::{Dictionary, Given, Integers, Literal, TYPES, TextKind, Type, TypeId};
+use renderer_js::builtins::buffer::buffer_of;
+use renderer_js::bytes::Window;
 use renderer_js::convert::{Unary, at_once};
 use renderer_js::interpret::Interpreter;
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
-use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::object::{Class, Object, ObjectValue, Row, tag};
 use renderer_js::operate::{self, Fault};
 use renderer_js::property::{Got, Key};
 use renderer_js::store::{Name, Store};
@@ -55,7 +57,13 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                 Picked::Null => return Now::Is(Value::NULL),
                 Picked::Iterates => return Now::Runs,
                 Picked::None => {
-                    return Now::Wrong("is not of a type that is taken here.".to_owned());
+                    let is_view = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(_));
+                    let what = if members.len() > 2 && members.iter().all(is_view) {
+                        "type 'ArrayBufferView'"
+                    } else {
+                        "a type that is taken here"
+                    };
+                    return Now::Wrong(format!("is not of {what}."));
                 }
             },
             _ => break,
@@ -104,6 +112,7 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
             }
             _ => wrong("Window"),
         },
+        Type::Buffer(name) if is_buffer(mem, v, name) => Now::Is(v),
         Type::Unbuilt(name) | Type::Buffer(name) => wrong(name),
         Type::CallbackInterface(_) if v.as_object().is_some() => Now::Is(v),
         Type::CallbackInterface(_) => wrong("Object"),
@@ -133,6 +142,23 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         }
         Type::Symbol | Type::Object => wrong("object"),
     }
+}
+
+/// Web IDL §3.2.25 Buffer source types: whether the value is one of this name.
+fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
+    if name == "ArrayBuffer" {
+        return buffer_of(mem, v).is_some();
+    }
+    let is_view =
+        |r: &Ref<Object>| matches!(mem.get(*r).class(), Class::TypedArray | Class::DataView);
+    let Some(r) = v.as_object().filter(is_view) else {
+        return false;
+    };
+    let of = match mem.get(r).class() {
+        Class::DataView => "DataView",
+        _ => Window::of(mem, r).element.name(),
+    };
+    name == "ArrayBufferView" || name == of
 }
 
 /// An unknown as a type that keeps it. As a text it is its example, each of whose units says where it came from, so that a text of
@@ -295,6 +321,7 @@ fn pick(store: &Store, mem: &Mem, of: &[TypeId], v: Value) -> Picked {
             Type::Is(home) => platform::implements(store, mem, r, home),
             Type::Window => platform::implements(store, mem, r, renderer_idl::Home::Window),
             Type::Object => true,
+            Type::Buffer(name) => is_buffer(mem, v, name),
             Type::Callback | Type::Handler => mem.get(r).is_callable(),
             _ => false,
         };

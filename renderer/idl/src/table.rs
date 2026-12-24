@@ -154,13 +154,16 @@ pub enum Home {
     PerformanceMark,
     PerformanceMeasure,
     PerformanceTiming,
+    PerformanceObserver,
+    PerformanceObserverEntryList,
+    Crypto,
     IdleDeadline,
     MessageChannel,
     MessagePort,
 }
 
 #[rustfmt::skip]
-pub const HOMES: [Home; 153] = [
+pub const HOMES: [Home; 156] = [
     Home::EventTarget,
     Home::Event,
     Home::CustomEvent,
@@ -311,6 +314,9 @@ pub const HOMES: [Home; 153] = [
     Home::PerformanceMark,
     Home::PerformanceMeasure,
     Home::PerformanceTiming,
+    Home::PerformanceObserver,
+    Home::PerformanceObserverEntryList,
+    Home::Crypto,
     Home::IdleDeadline,
     Home::MessageChannel,
     Home::MessagePort,
@@ -732,8 +738,14 @@ static PERFORMANCE_MEASURE_OPTIONS: Dictionary = Dictionary { name: "Performance
     ("end", 494, Optional),
     ("start", 494, Optional),
 ] };
+static PERFORMANCE_OBSERVER_INIT: Dictionary = Dictionary { name: "PerformanceObserverInit", parent: None, members: &[
+    ("buffered", 3, Optional),
+    ("durationThreshold", 18, Optional),
+    ("entryTypes", 84, Optional),
+    ("type", 0, Optional),
+] };
 
-pub static TYPES: [Type; 498] = [
+pub static TYPES: [Type; 501] = [
     Text(Plain),
     CallbackInterface("handleEvent"),
     Nullable(1),
@@ -1153,7 +1165,7 @@ pub static TYPES: [Type; 498] = [
     Unbuilt("Scheduler"),
     Unbuilt("CacheStorage"),
     Unbuilt("TrustedTypePolicyFactory"),
-    Unbuilt("Crypto"),
+    Is(Home::Crypto),
     Unbuilt("DOMStringList"),
     Enumeration("ScrollRestoration", &["auto", "manual"]),
     Unbuilt("BatteryManager"),
@@ -1232,9 +1244,12 @@ pub static TYPES: [Type; 498] = [
     Fields(&PERFORMANCE_MEASURE_OPTIONS),
     Union(&[0, 495]),
     Is(Home::PerformanceMeasure),
+    Fields(&PERFORMANCE_OBSERVER_INIT),
+    Unbuilt("SubtleCrypto"),
+    Union(&[322, 323, 324, 325, 326, 327, 328, 329, 330, 331, 332, 333, 334]),
 ];
 
-pub static INTERFACES: [Interface; 153] = [
+pub static INTERFACES: [Interface; 156] = [
 Interface {
     name: "EventTarget", parent: None, is_callback: false,
     constructors: &[&[]], factory: None,
@@ -4562,6 +4577,40 @@ Interface {
         Member { name: "loadEventStart", flags: 0, what: Attribute(&[(468, Required)], Never, None) },
         Member { name: "loadEventEnd", flags: 0, what: Attribute(&[(468, Required)], Never, None) },
         Member { name: "toJSON", flags: 0, what: Operation(&[Signature { takes: &[], gives: 49 }]) },
+    ],
+},
+Interface {
+    name: "PerformanceObserver", parent: None, is_callback: false,
+    constructors: &[&[(83, Required)]], factory: None,
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "observe", flags: 0, what: Operation(&[Signature { takes: &[(498, Default(Literal::Empty))], gives: 7 }]) },
+        Member { name: "disconnect", flags: 0, what: Operation(&[Signature { takes: &[], gives: 7 }]) },
+        Member { name: "takeRecords", flags: 0, what: Operation(&[Signature { takes: &[], gives: 491 }]) },
+        Member { name: "supportedEntryTypes", flags: flag::SAME_OBJECT | flag::STATIC, what: Attribute(&[(465, Required)], Never, None) },
+    ],
+},
+Interface {
+    name: "PerformanceObserverEntryList", parent: None, is_callback: false,
+    constructors: &[], factory: None,
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "getEntries", flags: 0, what: Operation(&[Signature { takes: &[], gives: 491 }]) },
+        Member { name: "getEntriesByType", flags: 0, what: Operation(&[Signature { takes: &[(0, Required)], gives: 491 }]) },
+        Member { name: "getEntriesByName", flags: 0, what: Operation(&[Signature { takes: &[(0, Required), (0, Optional)], gives: 491 }]) },
+    ],
+},
+Interface {
+    name: "Crypto", parent: None, is_callback: false,
+    constructors: &[], factory: None,
+    constants: &[],
+    special: Special { ..Special::NONE },
+    members: &[
+        Member { name: "subtle", flags: flag::SECURE, what: Attribute(&[(499, Required)], Never, None) },
+        Member { name: "getRandomValues", flags: 0, what: Operation(&[Signature { takes: &[(500, Required)], gives: 500 }]) },
+        Member { name: "randomUUID", flags: flag::SECURE, what: Operation(&[Signature { takes: &[], gives: 0 }]) },
     ],
 },
 Interface {
