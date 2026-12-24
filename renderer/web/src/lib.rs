@@ -34,13 +34,16 @@ pub mod file_reader;
 pub mod focus;
 pub mod form_data;
 pub mod forms;
+pub mod gauges;
 pub mod geometry;
 pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod history;
+pub mod html_element;
 pub mod hyperlink;
 pub mod import_map;
+pub mod inner_text;
 pub mod intersection;
 pub mod iterable;
 pub mod javascript;
@@ -79,6 +82,7 @@ pub mod streams;
 pub mod style;
 pub mod submission;
 pub mod svg;
+pub mod tables;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
@@ -166,7 +170,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         attr::DOCUMENT,
         markup::DOCUMENT,
                         ambient::DOCUMENT,
-        browser::DOCUMENT,
+                browser::DOCUMENT,
+        html_element::DOCUMENT,
         focus::SCOPE,
         view::DOCUMENT,
         traversal::DOCUMENT,
@@ -223,7 +228,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, view::HTML]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE, activation::ELEMENT, focus::ELEMENT, html_element::HTML, html_element::NONCE, inner_text::HTML, view::HTML]),
     (Home::HTMLFieldSetElement, &[forms::FIELD_SET, validity::CONTROL]),
     (Home::HTMLFormControlsCollection, &[collection::CONTROLS]),
     (Home::HTMLFormElement, &[forms::FORM, submission::FORM, validity::FORM]),
@@ -231,12 +236,18 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLInputElement, &[forms::INPUT, validity::CONTROL]),
     (Home::HTMLLabelElement, &[forms::LABEL]),
     (Home::HTMLLegendElement, &[forms::LEGEND]),
+        (Home::HTMLMeterElement, &[gauges::METER]),
     (Home::HTMLOptionElement, &[forms::OPTION]),
     (Home::HTMLOptionsCollection, &[forms::OPTIONS]),
     (Home::HTMLOutputElement, &[forms::OUTPUT, validity::CONTROL]),
+        (Home::HTMLProgressElement, &[gauges::PROGRESS]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLSelectElement, &[forms::SELECT, validity::CONTROL]),
     (Home::HTMLSlotElement, &[shadow::SLOT]),
+        (Home::HTMLTableCellElement, &[tables::CELL]),
+    (Home::HTMLTableElement, &[tables::TABLE]),
+    (Home::HTMLTableRowElement, &[tables::ROW]),
+    (Home::HTMLTableSectionElement, &[tables::SECTION]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
     (Home::HTMLTextAreaElement, &[forms::TEXT_AREA, validity::CONTROL]),
     (Home::HTMLTitleElement, &[&[script::TEXT]]),
@@ -247,7 +258,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::IntersectionObserverEntry, &[intersection::ENTRY]),
         (Home::KeyboardEvent, &[event::NEW_ONE, keyboard::KEYBOARD]),
     (Home::Location, &[history::LOCATION]),
-    (Home::MathMLElement, &[named::DATASET, style::INLINE, focus::ELEMENT]),
+    (Home::MathMLElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE]),
     (Home::MediaQueryList, &[media::LIST]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
@@ -313,7 +324,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::SVGAnimatedRect, &[svg::ANIMATED_OBJECT]),
     (Home::SVGAnimatedString, &[svg::ANIMATED]),
     (Home::SVGAnimatedTransformList, &[svg::ANIMATED_OBJECT]),
-    (Home::SVGElement, &[named::DATASET, style::INLINE, focus::ELEMENT, svg::ELEMENT]),
+    (Home::SVGElement, &[named::DATASET, style::INLINE, focus::ELEMENT, html_element::NONCE, svg::ELEMENT]),
     (Home::SVGGraphicsElement, &[svg::GRAPHICS]),
     (Home::SVGLength, &[svg::QUANTITY]),
     (Home::SVGLengthList, &[svg::LIST]),

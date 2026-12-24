@@ -265,12 +265,14 @@ fn set_inner(s: &mut Step<'_, '_>, is_unsafe: bool) -> Next {
     tree::replace_all(s, new, target)
 }
 
+/// See `keep_around`.
+const PREVIOUS: usize = OWN + 1;
+const FOLLOWING: usize = OWN + 2;
+
 /// "Replace this with fragment within this's parent". The standard ends there; Chrome 159 then joins the texts that meet: the
 /// last new node with what follows it, and what stood before with what follows that.
 fn set_outer(s: &mut Step<'_, '_>) -> Next {
     const NEW: usize = OWN;
-    const BEFORE: usize = OWN + 1;
-    const BEHIND: usize = OWN + 2;
     let this = s.object(B);
     let parent = s.mem.get(this).parent();
     match s.stage() {
@@ -289,22 +291,30 @@ fn set_outer(s: &mut Step<'_, '_>) -> Next {
             fragment(s, "outerHTML", [context, parent], 0, NEW, false)
         }
         1 => {
-            let node = s.mem.get(this);
-            let (before, behind) = (node.previous(), node.next());
-            s.set(BEFORE, node::value(before));
-            s.set(BEHIND, node::value(behind));
+            keep_around(s, this);
             let new = s.object(NEW);
             tree::insert_then(s, new, parent, this, Mode::Replace, NEW, 2)
         }
-        _ => {
-            let behind = node::of_value(s.at(BEHIND)).some();
-            let last = behind.map_or(Ref::NONE, |behind| s.mem.get(behind).previous());
-            for at in [last, node::of_value(s.at(BEFORE))] {
-                need!(join_next(s, at));
-            }
-            Next::Return(Value::UNDEFINED)
-        }
+        _ => join_around(s),
     }
+}
+
+/// Keeps what stands before and behind a node that is replaced, in the second and the third of the machine's cells, for `join_around`.
+pub fn keep_around(s: &mut Step<'_, '_>, r: Ref<Node>) {
+    let node = s.mem.get(r);
+    let (before, behind) = (node.previous(), node.next());
+    s.set(PREVIOUS, node::value(before));
+    s.set(FOLLOWING, node::value(behind));
+}
+
+/// The end of a machine that replaced a node: the texts that meet become one.
+pub fn join_around(s: &mut Step<'_, '_>) -> Next {
+    let behind = node::of_value(s.at(FOLLOWING)).some();
+    let last = behind.map_or(Ref::NONE, |behind| s.mem.get(behind).previous());
+    for at in [last, node::of_value(s.at(PREVIOUS))] {
+        need!(join_next(s, at));
+    }
+    Next::Return(Value::UNDEFINED)
 }
 
 /// Joins a text with the one that follows it.

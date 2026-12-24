@@ -172,6 +172,15 @@ impl States<'_> {
 
     /// Whether the element is shown so that it can have the focus, by the styles of itself and of what is around it.
     fn is_shown(self, r: Ref<Node>, style: &dyn Fn(Ref<Node>) -> Arc<Style>) -> bool {
+        let own = style(r);
+        word(&own, "visibility") == "visible"
+            && word(&own, "display") != "contents"
+            && !self.ancestors(r).any(|r| self.is_one(r, &["select"]))
+            && self.is_rendered(r, style)
+    }
+
+    /// HTML §15.3 "being rendered", where the element may have no box of its own.
+    pub fn is_rendered(self, r: Ref<Node>, style: &dyn Fn(Ref<Node>) -> Arc<Style>) -> bool {
         const KEEPS: [&str; 9] = [
             "clipPath",
             "defs",
@@ -184,12 +193,7 @@ impl States<'_> {
             "filter",
         ];
         // Chrome 159 makes no box for one whatever its style says.
-        let is_silent = |r| self.is_one(r, &["noscript"]);
-        let own = style(r);
-        if is_silent(r)
-            || word(&own, "visibility") != "visible"
-            || word(&own, "display") == "contents"
-        {
+        if self.is_one(r, &["noscript"]) {
             return false;
         }
         let mut at = r;
@@ -212,7 +216,6 @@ impl States<'_> {
                 && !self.has(above, "open")
                 && !self.is_summary(at);
             if is_folded
-                || self.is_one(above, &["select"])
                 || name.space() == Space::Svg && KEEPS.contains(&&local[..])
                 || word(&style(above), "content-visibility") == "hidden"
             {

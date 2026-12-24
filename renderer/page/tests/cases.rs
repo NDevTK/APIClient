@@ -215,8 +215,8 @@ fn run(name: &str, quantum: u32, parks: bool) -> Vec<String> {
                 }
                 return pages.interpreter.printed;
             }
-            // The case prints no place of what layout does not build.
-            Rest::Missed(_) if name == "focus" => {}
+            // These print no place of what layout does not build.
+            Rest::Missed(_) if ["focus", "submits"].contains(&name) => {}
             rest => panic!("{rest:?} behind {:?}", pages.interpreter.printed.last()),
         }
         let other = world.fork();
@@ -299,6 +299,21 @@ fn a_page_finds_of_its_browser_what_it_does_in_chrome() {
 #[test]
 fn events_have_the_members_of_chrome() {
     check("events");
+}
+
+#[test]
+fn tables_and_gauges_are_those_of_chrome() {
+    check("tables");
+}
+
+#[test]
+fn an_element_says_its_text_as_in_chrome() {
+    check("inner-text");
+}
+
+#[test]
+fn global_attributes_are_read_as_in_chrome() {
+    check("html-element");
 }
 
 #[test]

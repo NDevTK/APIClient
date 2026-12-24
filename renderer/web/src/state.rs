@@ -53,6 +53,15 @@ impl States<'_> {
         String::from_utf16_lossy(&units)
     }
 
+    /// The name of an element of HTML, and empty for any other.
+    pub fn html_name(self, r: Ref<Node>) -> String {
+        let name = self.mem.get(r).name();
+        let text = name
+            .is_html()
+            .then(|| self.store.text(name.local()).to_string());
+        text.unwrap_or_default()
+    }
+
     /// Whether it is an element of HTML with one of these names.
     pub fn is_one(self, r: Ref<Node>, names: &[&str]) -> bool {
         let name = self.mem.get(r).name();
@@ -214,7 +223,7 @@ impl States<'_> {
     }
 
     /// §6.8.1 "contenteditable": whether the attribute says that the element is edited, if it says anything.
-    fn says_edited(self, r: Ref<Node>) -> Option<bool> {
+    pub fn says_edited(self, r: Ref<Node>) -> Option<bool> {
         match self.keyword(r, "contenteditable").as_str() {
             "" => self.has(r, "contenteditable").then_some(true),
             "true" | "plaintext-only" => Some(true),
@@ -226,7 +235,8 @@ impl States<'_> {
     /// Whether the nearest element that says so has it edited.
     pub fn is_edited(self, r: Ref<Node>) -> bool {
         let mut path = [r].into_iter().chain(self.ancestors(r));
-        path.find_map(|r| self.says_edited(r)).unwrap_or(false)
+        let said = path.find_map(|r| self.says_edited(r));
+        said.unwrap_or_else(|| node::is_designed(self.mem, self.mem.get(r).owner()))
     }
 
     /// §6.8.4 "editing host".

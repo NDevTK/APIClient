@@ -62,7 +62,7 @@ const OWNER: Built = does("form", |call| {
 });
 
 /// HTML §4.10.4, the labels of a control.
-const LABELS: Built = does("labels", |call| {
+pub const LABELS: Built = does("labels", |call| {
     if !states(call).is_labelable(call.this_node()) {
         return Ok(Value::NULL);
     }

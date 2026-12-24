@@ -203,6 +203,14 @@ pub fn removes(s: &mut Step<'_, '_>) -> Next {
     Next::Return(s.at(C))
 }
 
+/// The operands of `removes` for a node that has a parent and what its removal gives, for the member whose machine runs.
+pub fn removal(s: &Step<'_, '_>, r: Ref<Node>, result: Value) -> [Value; 4] {
+    let store = s.interpreter.store;
+    let context = web(store).context_of(store, s.mem, s.object(A));
+    let parent = Value::object(s.mem.get(r).parent());
+    [Value::object(r), parent, result, Value::int(context)]
+}
+
 /// remove() and removeChild() of a node that has a parent, which give `result`.
 pub fn remove_for(call: &mut Call<'_, '_>, r: Ref<Node>, result: Value) -> Result<Value, Stop> {
     let store = call.interpreter.store;

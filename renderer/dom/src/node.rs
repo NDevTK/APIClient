@@ -75,8 +75,9 @@ record! {
                 has_registry: u32,
         /// Whether a slot element was ever made in it or came into it, and whether an element with a shadow root.
         has_slots: u32,
-                has_shadows: u32,
-        gap: u32,
+                        has_shadows: u32,
+        /// HTML §6.8.2: whether its `designMode` is on.
+        is_designed: u32,
         /// HTML §6.6: see `focus`.
         focus: Ref<Focus>,
     }
@@ -557,6 +558,17 @@ pub fn address(mem: &Mem, document: Ref<Node>) -> Value {
 pub fn set_address(mem: &mut Mem, document: Ref<Node>, address: Value) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).address = address;
+}
+
+/// HTML §6.8.2 "design mode enabled".
+pub fn is_designed(mem: &Mem, document: Ref<Node>) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).is_designed != 0
+}
+
+pub fn set_designed(mem: &mut Mem, document: Ref<Node>, is_on: bool) {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).is_designed = is_on.into();
 }
 
 /// Whether the document may have a base element: HTML §4.2.3.
