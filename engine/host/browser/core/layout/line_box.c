@@ -309,11 +309,8 @@ static CssPx lb_box_shift(lxb_dom_element_t *el, LbExtent m)
    The half above is floored to a whole pixel and the rest goes below, as real Chrome splits it (Chromium
    0842759f third_party/blink/renderer/core/layout/inline/line_utils.cc's CalculateLeadingSpace): a 24px line of
    16px Liberation Serif has its baseline 17px down, not 17.5px. */
-static LbExtent lb_strut_extent(lxb_dom_element_t *el)
+static LbExtent lb_leading_extent(CssPx a, CssPx d, CssPx lh)
 {
-    CssPx a = css_font_ascent_px(el);
-    CssPx d = css_font_descent_px(el);
-    CssPx lh = css_used_line_height_px(el);
     CssPx lead = css_px_sub(lh, css_px_add(a, d));
     CssPx half = css_px_atom("Blink CalculateLeadingSpace: floor(leading / 2)", &lead, 1, floor(lead.px / 2.0));
     LbExtent out;
@@ -330,6 +327,11 @@ static LbExtent lb_strut_extent(lxb_dom_element_t *el)
            "`A + L/2` and `D + L/2` with `L = 'line-height' - AD`, so a disagreement here is one of the three "
            "operands having been read for a different element than the other two");
     return out;
+}
+
+static LbExtent lb_strut_extent(lxb_dom_element_t *el)
+{
+    return lb_leading_extent(css_font_ascent_px(el), css_font_descent_px(el), css_used_line_height_px(el));
 }
 
 /* One disjunct of the exception in CSS 2.2 §10.8.1 "Leading and half-leading"'s `inline-block` sentence, "if
@@ -826,6 +828,8 @@ typedef struct {
     size_t      shift_from;        /* this line's first entry in the fill's `LbShifts` */
     LbPending  *pend;              /* owned, kept across lines; empty between them */
     size_t      npend, pend_cap;
+    lxb_dom_element_t *faced;      /* the box and the face of the last character lb_line_walk_face took */
+    FontId      face;
 } LbLineWalk;
 
 static size_t lb_line_walk_begin(LbLineWalk *w, lxb_dom_element_t *style, TextRunLine line, const LbShifts *s)
@@ -843,6 +847,7 @@ static size_t lb_line_walk_begin(LbLineWalk *w, lxb_dom_element_t *style, TextRu
     w->exists = false;
     w->depth = 0;
     w->shift_from = s->n;
+    w->faced = NULL;
     DCHECK(w->npend == 0, "a line box's walk began with line-relative boxes of the previous line still waiting");
     return 1;
 }
@@ -1013,6 +1018,21 @@ static bool lb_line_walk_item_ask(const TextRunMeasure *m, size_t i)
            used_value_surround_ask(box, false) && used_value_surround_ask(box, true);
 }
 
+/* CSS 2.2 §10.8.1 leaves the content area of a box in several fonts open. Where its `line-height` is `normal` each of them has the
+   leading of its own metrics, as Blink's InlineBoxState::AccumulateUsedFonts has it. `box` is open and holds character `i`. */
+static void lb_line_walk_face(LbLineWalk *w, const TextRunMeasure *m, size_t i, lxb_dom_element_t *box)
+{
+    const FontId face = text_run_measure_item_face(m, i);
+    CssPx a, d, lh;
+
+    if (w->faced == box && w->face == face) return;
+    w->faced = box;
+    w->face = face;
+    if (face == css_first_available_font(box) || css_computed_line_height(box).kind != CSS_LINE_HEIGHT_NORMAL) return;
+    css_face_line_metrics(box, face, text_run_measure_item_font_size(m, i), &a, &d, &lh);
+    lb_take(w->depth > 0 ? &w->frames[w->depth - 1].m : &w->out, lb_leading_extent(a, d, lh));
+}
+
 static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts *s)
 {
     size_t i = w->i++, derived = 0;
@@ -1037,6 +1057,7 @@ static size_t lb_line_walk_item(LbLineWalk *w, const TextRunMeasure *m, LbShifts
                            lb_line_relative(box));
         derived++;
     }
+    if (kept) lb_line_walk_face(w, m, i, box);
     /* The box-edges test runs last because `lb_has_nonzero_box_edges` reads used values, which crash for box
        types this engine does not lay out; asking it of a box an earlier conjunct answered for would turn a
        measured line into an abort. */

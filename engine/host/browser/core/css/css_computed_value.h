@@ -516,6 +516,8 @@ const char *css_text_indent_keywords(CssTextIndent t);
 CssPx css_used_line_height_px(lxb_dom_element_t *el);
 CssPx css_font_ascent_px(lxb_dom_element_t *el);
 CssPx css_font_descent_px(lxb_dom_element_t *el);
+/* The A, D and `normal` line height of a face that text of `el` is drawn in at `size`. */
+void css_face_line_metrics(lxb_dom_element_t *el, FontId face, CssPx size, CssPx *ascent, CssPx *descent, CssPx *line);
 
 /* css-fonts-4 §5.2 "Matching font styles" over `el`'s computed `font-family` at its computed `font-weight`: the
    installed faces it names, in order (core/fonts/font_matching.h), and its first available font. */

@@ -1154,6 +1154,15 @@ CssPx css_font_descent_px(lxb_dom_element_t *el)
     return font_metrics_descent_px(css_cv_realm(el), css_first_available_font(el), css_font_size_px(el));
 }
 
+void css_face_line_metrics(lxb_dom_element_t *el, FontId face, CssPx size, CssPx *ascent, CssPx *descent, CssPx *line)
+{
+    JSContext *realm = css_cv_realm(el);
+
+    *ascent = font_metrics_ascent_px(realm, face, size);
+    *descent = font_metrics_descent_px(realm, face, size);
+    *line = font_metrics_normal_line_height_px(realm, face, size);
+}
+
 double css_computed_font_weight(lxb_dom_element_t *el)
 {
     char *text = css_computed_value(el, "font-weight"), *end = NULL;
