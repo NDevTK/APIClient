@@ -161,8 +161,8 @@ fn is_buffer(mem: &Mem, v: Value, name: &str) -> bool {
     name == "ArrayBufferView" || name == of
 }
 
-/// An unknown as a type that keeps it. As a text it is its example, each of whose units says where it came from, so that a text of
-/// the DOM is always one.
+/// An unknown as a type that keeps it. As a text it is the text of the unknown, with the example's units, each of which says where
+/// it came from, so that a text of the DOM is always one.
 ///
 /// Residual: beside a text only `any` is taken. The diff that asks (`Next::Ask`) for a truth or a number has their arms here;
 /// until then such an argument ends its path by this name.
@@ -187,22 +187,29 @@ fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
         }
     }
     let example = unknown::example(mem, v).unwrap_or(Value::HOLE);
-    let example = match at_once(store, mem, Unary::Text, example) {
-        Ok(example) if example != Value::HOLE => example,
-        _ => return Now::Gap("Web IDL: an unknown without an example as a text"),
-    };
-    if text::has_parts(store, mem, example) {
-        return Now::Is(example);
+    if text::is_text(example) {
+        let of = as_unknown(v).expect("an unknown");
+        return Now::Is(text::part(store, mem, of, example));
     }
-    let of = as_unknown(v).expect("an unknown");
-    Now::Is(text::part(store, mem, of, example))
+    match at_once(store, mem, Unary::Text, example) {
+        Ok(units) if units != Value::HOLE => {
+            let text = unknown::as_text(store, mem, v, units);
+            Now::Is(unknown::example(mem, text).expect("it has these units"))
+        }
+        _ => Now::Gap("Web IDL: an unknown without an example as a text"),
+    }
 }
 
 /// A text of the DOM as script gets it: the counterpart of `of_unknown`. One with units from outside is an unknown whose example
-/// it is, so that what the script asks of it is asked of the path.
+/// it is, so that what the script asks of it is asked of the path. The whole text of an unknown is that one again, of which the
+/// path knows what it was asked before.
 pub fn given_back(store: &Store, mem: &mut Mem, v: Value) -> Value {
     if !text::is_text(v) || !text::has_parts(store, mem, v) {
         return v;
+    }
+    let of = unknown::of_text(mem, v);
+    if of != v {
+        return of;
     }
     let runs = text::runs(store, mem, v, 0, text::len(store, mem, v));
     let mut of: Vec<Value> = Vec::new();

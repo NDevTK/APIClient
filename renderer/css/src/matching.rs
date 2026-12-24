@@ -15,7 +15,7 @@ use renderer_content::store::Name;
 use renderer_dom::{Attributes, Kind, Node, QName, Space, Tree, node};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::store::Store;
-use renderer_js::text;
+use renderer_js::{text, unknown};
 use std::collections::HashMap;
 use std::task::Poll;
 
@@ -31,6 +31,21 @@ pub trait Elements {
 
     /// HTML §4.13.7.2: whether the custom element has the state.
     fn has_state(&self, element: Ref<Node>, state: Name) -> bool;
+
+    /// Whether an attribute's value that came from outside passes the test, as its example does or not: each path has an answer
+    /// of its own. Nothing else is asked, and nobody who has only one path needs to answer.
+    fn passes(&self, _test: &UnknownTest<'_>, example: bool) -> bool {
+        example
+    }
+}
+
+/// A test of an unknown text.
+pub struct UnknownTest<'a> {
+    pub value: Value,
+    pub test: Test,
+    /// What it is held against. Where the case does not count it is in lower case.
+    pub other: &'a [u16],
+    pub folds: bool,
 }
 
 /// What the machine reads, the same at each step.
@@ -70,11 +85,44 @@ impl Matching<'_> {
         units.len() == name.len() && units.iter().map(|unit| fold(*unit)).eq(name.units())
     }
 
+    /// The unknown whose text an attribute's value is, or the text itself.
+    ///
+    /// Residual. Not covered: a value that markup with units from outside gave, which goes by its example. The next diff builds: the
+    /// parser's own unknown for such a value. Absence shows as: a selector whose match on such an element never forks.
+    fn told(self, value: Value) -> Value {
+        unknown::of_text(self.mem, value)
+    }
+
+    /// The units of a value, or those of the example, where they are `least` or more, and otherwise none.
+    fn units(self, told: Value, least: usize) -> Vec<u16> {
+        let v = unknown::example(self.mem, told).filter(|v| text::is_text(*v));
+        let v = v.expect("a text of the DOM");
+        if (text::len(self.store, self.mem, v) as usize) < least {
+            return Vec::new();
+        }
+        text::units(self.store, self.mem, v)
+    }
+
+    /// The answer of the path where the value is not known, which the example had.
+    fn passes(self, value: Value, test: Test, other: &[u16], folds: bool, example: bool) -> bool {
+        if unknown::known(self.mem, value).is_some() {
+            return example;
+        }
+        let test = UnknownTest {
+            value,
+            test,
+            other,
+            folds,
+        };
+        self.elements.passes(&test, example)
+    }
+
     fn has_id(self, r: Ref<Node>, id: QName, name: Name) -> bool {
         let value = Attributes::find(self.mem, node::attributes(self.mem, r), id);
         value.is_some_and(|v| {
-            text::len(self.store, self.mem, v) as usize == self.store.text(name).len()
-                && self.is_named(&text::units(self.store, self.mem, v), name)
+            let v = self.told(v);
+            let is = self.is_named(&self.units(v, self.store.text(name).len()), name);
+            self.is_or_may(v, Test::Equals, name, is)
         })
     }
 
@@ -82,11 +130,20 @@ impl Matching<'_> {
         let class = QName::plain(Name::CLASS);
         let value = Attributes::find(self.mem, node::attributes(self.mem, r), class);
         value.is_some_and(|v| {
-            text::len(self.store, self.mem, v) as usize >= self.store.text(name).len()
-                && text::units(self.store, self.mem, v)
-                    .split(|unit| is_space(*unit))
-                    .any(|word| self.is_named(word, name))
+            let v = self.told(v);
+            let units = self.units(v, self.store.text(name).len());
+            let mut words = units.split(|unit| is_space(*unit));
+            let is = words.any(|word| self.is_named(word, name));
+            self.is_or_may(v, Test::Word, name, is)
         })
+    }
+
+    fn is_or_may(self, value: Value, test: Test, name: Name, example: bool) -> bool {
+        if value.as_name().is_some() {
+            return example;
+        }
+        let units: Vec<u16> = self.store.text(name).units().collect();
+        self.passes(value, test, &units, self.quirks, example)
     }
 
     pub(crate) fn parent(self, r: Ref<Node>) -> Option<Ref<Node>> {
@@ -200,24 +257,27 @@ impl Matching<'_> {
         if of.test == Test::Exists {
             return true;
         }
-        let own = text::units(self.store, self.mem, value);
+        let value = self.told(value);
+        let own = self.units(value, 0);
         let fold = |unit: u16| if folds { lower(unit) } else { unit };
         let asked: Vec<u16> = of.value.units().map(fold).collect();
         let is = |own: &[u16]| {
             own.len() == asked.len() && own.iter().zip(&asked).all(|(a, b)| fold(*a) == *b)
         };
         let part = |from: usize| own.get(from..from + asked.len()).is_some_and(is);
-        match of.test {
+        let found = match of.test {
             Test::Exists => true,
             Test::Equals => is(&own),
-            Test::Word => !asked.is_empty() && own.split(|unit| is_space(*unit)).any(is),
             Test::Dash => part(0) && own.get(asked.len()).is_none_or(|unit| *unit == 0x2D),
-            // §6.2: an empty value is in none.
-            _ if asked.is_empty() || asked.len() > own.len() => false,
+            // §6.1, §6.2: an empty value is in none, and one with a space is no word.
+            _ if asked.is_empty() => return false,
+            Test::Word if asked.iter().any(|unit| is_space(*unit)) => return false,
+            Test::Word => own.split(|unit| is_space(*unit)).any(is),
             Test::Prefix => part(0),
-            Test::Suffix => part(own.len() - asked.len()),
-            Test::Substring => (0..=own.len() - asked.len()).any(part),
-        }
+            Test::Suffix => own.len() >= asked.len() && part(own.len() - asked.len()),
+            Test::Substring => (0..=own.len().saturating_sub(asked.len())).any(part),
+        };
+        self.passes(value, of.test, &asked, folds, found)
     }
 
     fn parts_of(self, complex: u32) -> Complex {

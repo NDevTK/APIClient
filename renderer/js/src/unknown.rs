@@ -203,6 +203,21 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
     v
 }
 
+/// The text of the unknown `v`, which is none itself, with the units that its example has as one.
+pub fn as_text(store: &Store, mem: &mut Mem, v: Value, units: Value) -> Value {
+    let text = derived(mem, &[v], Value::HOLE);
+    let r = as_unknown(text).expect("just made");
+    let part = text::part(store, mem, r, units);
+    mem.edit(r).example = part;
+    text
+}
+
+/// The unknown whose whole text `v` is, what the path knows it to be, or `v` itself.
+pub fn of_text(mem: &Mem, v: Value) -> Value {
+    let of = text::unknown_of(mem, v).map(Value::handle::<{ tag::UNKNOWN }, _>);
+    of.map_or(v, |of| known(mem, of).unwrap_or(of))
+}
+
 /// Runs `operation` on the values if the path knows them. Otherwise the result is an unknown made of them, whose example
 /// is what the operation gives on theirs, if they have some and it gives anything.
 pub fn operate<const N: usize>(
@@ -340,7 +355,7 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
 }
 
 /// The answer to `question` where the path knows its values or was asked it before.
-pub(crate) fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
+pub fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
     if let Some(known) = question.map(|v| known(mem, v)) {
         // An answer that was kept is one that did not throw, whatever the path learned of its values since.
         return Some(known.of_known(store, mem).unwrap_or(false));

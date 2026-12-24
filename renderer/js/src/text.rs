@@ -461,12 +461,29 @@ pub fn cut_name(mem: &mut Mem, of: Name, start: u32, len: u32, wide: bool) -> Va
     handle(r)
 }
 
-/// The text of the unknown `of`, whose units are those of `units`.
+/// The text of the unknown `of`, whose units are those of `units`. Where parts lie in those, they say where each came from.
 pub fn part(store: &Store, mem: &mut Mem, of: Ref<Unknown>, units: Value) -> Value {
     let len = len(store, mem, units);
     let (r, new) = mem.make::<Part>(0);
     (new.len, new.from_len, new.of, new.units) = (len, len, of, units);
     handle(r)
+}
+
+/// The units of an unknown's text that say themselves where each came from.
+fn parted(store: &Store, mem: &Mem, v: Value) -> Option<Value> {
+    let part = v.as_name().is_none().then(|| form(mem, v));
+    let Some(Form::Part(r)) = part else {
+        return None;
+    };
+    Some(mem.get(r).units).filter(|units| has_parts(store, mem, *units))
+}
+
+/// The unknown whose whole text `v` is, as `part` made it.
+pub fn unknown_of(mem: &Mem, v: Value) -> Option<Ref<Unknown>> {
+    match v.as_name().is_none().then(|| form(mem, v)) {
+        Some(Form::Part(r)) if mem.get(r).made == 0 && mem.get(r).start == 0 => Some(mem.get(r).of),
+        _ => None,
+    }
 }
 
 /// The pieces that the units from `start` on, `len` of them, lie in, the first last: one piece taken apart by a step.
@@ -786,6 +803,10 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
             });
         } else if let Form::Part(r) = form(mem, piece.of) {
             let part = mem.get(r);
+            if let Some(of) = parted(store, mem, piece.of) {
+                left.push((Piece { of, ..piece }, at));
+                continue;
+            }
             let made = part.made != 0;
             // Of units that were made, which one came from which is not known, so a run of some names all.
             let (from, from_len) = if made {
@@ -837,6 +858,10 @@ pub enum Made {
 }
 
 pub fn pieces(store: &Store, mem: &Mem, v: Value) -> Made {
+    let mut v = v;
+    while let Some(units) = parted(store, mem, v) {
+        v = units;
+    }
     if head(store, mem, v).1 & PARTS == 0 {
         return Made::Known;
     }

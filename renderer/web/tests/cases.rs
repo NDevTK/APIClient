@@ -11,7 +11,7 @@ use renderer_web::storage::{self, Kind};
 use std::path::Path;
 
 fn run(source: &str, at: &[(&str, &str)], quantum: u32) -> Vec<String> {
-    run_with(source, at, quantum, |_, _| {})
+    run_with(source, at, quantum, &[], |_, _| {})
 }
 
 /// What the script prints behind what `before` does with a new page, given `quantum` units of work at a time, with a trace and a fork that is dropped at every rest.
@@ -19,8 +19,10 @@ fn run_with(
     source: &str,
     at: &[(&str, &str)],
     quantum: u32,
+    answers: &[bool],
     before: impl FnOnce(&mut Interpreter<'_>, &mut World),
 ) -> Vec<String> {
+    let mut answers = answers.iter();
     let store = Store::with(renderer_web::tables());
     let kinds = [
         renderer_js::KINDS,
@@ -60,6 +62,10 @@ fn run_with(
                     .printed
                     .push(interpreter.show(&world.mem, error));
                 return std::mem::take(&mut interpreter.printed);
+            }
+            Rest::Fork { .. } => {
+                let answer = answers.next().expect("an answer for each question");
+                world.mem.edit(path).answer(*answer);
             }
             rest => panic!("rests for {rest:?} behind {:?}", interpreter.printed.last()),
         }
@@ -138,7 +144,7 @@ fn what_the_visit_finds_comes_from_outside() {
         print(localStorage.k, localStorage.getItem('other'), localStorage.length);
         document.cookie = 'a=mine; Path=/'; document.cookie = 'c=; Domain=a.test; Path=/; Max-Age=0';
         print(document.cookie.length, document.cookie);";
-    let found = run_with(source, &at, 1 << 20, before);
+    let found = run_with(source, &at, 1 << 20, &[], before);
     assert_eq!(
         found,
         [
@@ -147,6 +153,48 @@ fn what_the_visit_finds_comes_from_outside() {
             "12 b=22; a=mine"
         ]
     );
+}
+
+/// What the script prints on a path that answers so, where `k` of the storage is `a b` from outside.
+fn answered(source: &str, answers: &[bool]) -> Vec<String> {
+    run_with(source, &[], 1 << 20, answers, |interpreter, world| {
+        storage::fill(interpreter, &mut world.mem, Kind::Local, &[("k", "a b")]);
+    })
+}
+
+#[test]
+fn selectors_ask_what_an_unknown_attribute_holds() {
+    let source = "
+        const html = document.appendChild(document.createElement('html'));
+        const [one, two] = ['one', 'two'].map(id => html.appendChild(document.createElement('p')));
+        one.id = 'one'; two.id = 'two';
+        one.className = localStorage.getItem('k');
+        const found = document.querySelectorAll('.x, .y .z, p.b, [class^=q]');
+        print(found.length, found[0] === one, one.matches('.x'), one.matches('.b'), two.matches('.b'));";
+    // Neither `x` nor `z`, but `b`; the last call asks for `x` alone.
+    let found = answered(source, &[false, true, false]);
+    assert_eq!(found, ["1 true false true false"]);
+    // One of the two: `x`. No more is asked before `b` is.
+    let found = answered(source, &[true, true, true]);
+    assert_eq!(found, ["1 true true true false"]);
+    // `z`, which has no `.y` around it, and no `b`; but it begins with `q`.
+    let found = answered(source, &[true, false, true, false, true]);
+    assert_eq!(found, ["1 true false false false"]);
+}
+
+#[test]
+fn an_unknown_selector_is_an_id_of_the_tree() {
+    let source = "
+        const html = document.appendChild(document.createElement('html'));
+        for (const id of ['one', 'two']) html.appendChild(document.createElement('p')).id = id;
+        const found = document.querySelector(localStorage.getItem('k'));
+        print(found && found.id);";
+    // One of the tree's, but not the first.
+    assert_eq!(answered(source, &[true, false, true]), ["two"]);
+    // Another id.
+    assert_eq!(answered(source, &[false, true]), ["null"]);
+    // The example, which finds nothing either.
+    assert_eq!(answered(source, &[false, false]), ["null"]);
 }
 
 #[test]
