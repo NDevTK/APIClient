@@ -17,9 +17,11 @@ pub mod node;
 pub mod parent;
 pub mod platform;
 pub mod reflect;
+pub mod script;
 pub mod select;
 pub mod state;
 pub mod target;
+pub mod tasks;
 pub mod tree;
 pub mod window;
 
@@ -38,6 +40,9 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listeners>(),
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
+    Kind::of::<tasks::Task>(),
+    Kind::of::<tasks::Loop>(),
+    Kind::of::<script::Request>(),
 ];
 
 /// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
@@ -52,10 +57,11 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS]),
+    (Home::Window, &[window::MEMBERS, tasks::TIMERS]),
+    (Home::Performance, &[tasks::PERFORMANCE]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
-    (Home::Document, &[document::MEMBERS, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
+    (Home::Document, &[document::MEMBERS, document::LOADING, document::COLLECTIONS, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
     (Home::HTMLDocument, &[]),
     (Home::XMLDocument, &[]),
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
@@ -69,6 +75,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::NodeList, &[collection::NODE_LIST]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::DOMImplementation, &[document::IMPLEMENTATION]),
+    (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
     (Home::HTMLElement, &[]),
     (Home::HTMLUnknownElement, &[]),

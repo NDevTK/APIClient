@@ -10,6 +10,7 @@ use renderer_dom::{
     Attributes, Changes, Kind, Node, QName, Space, Tree as _, flag as node_flag, node,
 };
 use renderer_heap::{List, Ref, Value};
+use renderer_js::object::ObjectValue;
 use renderer_js::text::{self, PIECE};
 
 /// A token but for characters. A tag's attributes and the fields of a DOCTYPE are the parser's own.
@@ -49,6 +50,10 @@ const ATTRIBUTE_PLACES: usize = 5;
 
 /// Nodes made cost as much as this many instructions.
 const NODE: u64 = 16;
+
+const SCRIPT: QName = QName::html(Name::SCRIPT);
+const SVG_SCRIPT: QName = QName::svg(Name::SCRIPT);
+const IMAGE: QName = QName::html(Name::IMG);
 
 impl Step<'_> {
     /// HTML §13.2.6 "tree construction dispatcher", for a token that is no character.
@@ -660,15 +665,20 @@ impl Step<'_> {
         parent: Ref<Node>,
     ) -> Ref<Node> {
         let document = self.mem.get(parent).owner();
-        let flags = if kinds::has(name, FORMATTING) {
-            node_flag::OPEN
-        } else {
-            0
+        let flags = match name {
+            _ if kinds::has(name, FORMATTING) => node_flag::OPEN,
+            // HTML §13.2.6.4.4 The "in head" insertion mode, a start tag whose tag name is "script".
+            SCRIPT | SVG_SCRIPT if self.context.is_none() => node_flag::NOT_ASYNC,
+            SCRIPT | SVG_SCRIPT => node_flag::NOT_ASYNC | node_flag::STARTED,
+            _ => 0,
         };
         let node = node::element(self.store, self.mem, document, name, attributes, flags);
         let count = Attributes::len(self.mem, attributes);
         self.mem.lives(ATTRIBUTE_PLACES * count as usize);
         self.walked += NODE + u64::from(count) * 2;
+        if name == IMAGE && count > 0 {
+            self.images = self.images.push(self.mem, Value::object(node));
+        }
         node
     }
 

@@ -68,6 +68,10 @@ fn run(pages: &mut Pages<'_>, world: &mut World, held: &[(String, String)]) {
             Rest::Script(Script::Missing(code)) => {
                 renderer_js::make(store, code, 1 << 20).expect("built")
             }
+            Rest::Script(Script::Read { text, entry }) => {
+                renderer_js::read(store, world, text, entry, 1 << 20).expect("built")
+            }
+            Rest::Waits { .. } => {}
             Rest::Script(Script::Source { source, .. }) => {
                 let source = store.text(source).to_string();
                 let (_, text) = held

@@ -7,6 +7,7 @@ use crate::handler;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
 use crate::reflect::{is_space, lower};
+use crate::script;
 use crate::tree::{self, Mode};
 use renderer_base::Text;
 use renderer_content::store::Name;
@@ -175,6 +176,7 @@ pub fn change(call: &mut Call<'_, '_>, element: Ref<Node>, name: QName, value: O
             attributes::remove(call.mem, element, name);
         }
     }
+    script::changed(call.interpreter, call.mem, element, name, value.is_some());
     let value = value.unwrap_or(Value::NULL);
     handler::changed(call.interpreter, call.mem, element, name, value);
 }

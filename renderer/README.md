@@ -14,6 +14,7 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/idl/idl.mjs --ask <chrome>                      # which members Chrome lacks, asked anew for a new version
     node renderer/web/tests/chrome.mjs <chrome> [<case>]...       # what Chrome prints for the cases `cargo test -p renderer-web` runs
     node renderer/html/bench/compare.mjs --objects <directory> <page.html>...    # the parser's mark, against Lexbor
+    node renderer/page/tests/chrome.mjs <chrome> [<page>]...      # what Chrome prints for the pages `cargo test -p renderer-page` loads
     cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.

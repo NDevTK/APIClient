@@ -30,3 +30,6 @@ tries("insertAdjacentElement", function () { return [i1.insertAdjacentElement("b
 tries("insertAdjacentElement nowhere", function () { return i1.insertAdjacentElement("here", i2); });
 // Names that are declared.
 a.setAttributeNS("http://www.w3.org/2000/xmlns/", "xmlns:p", "of p"); print(root.lookupNamespaceURI("p"), root.lookupPrefix("of p"), root.lookupNamespaceURI(null), root.lookupNamespaceURI("xml"), root.isDefaultNamespace(HTML), s1.isDefaultNamespace(SVG), document.lookupNamespaceURI("p"), root.lookupPrefix(HTML), document.createTextNode("").lookupNamespaceURI("p"));
+// The collections of a document.
+while (document.firstChild) document.firstChild.remove(); document.append(document.createElement("html")); document.documentElement.innerHTML = "<head><script>1</script></head><body><img><form name=f></form><a name=n>1</a><a href=h>2</a><embed><script></script><a href=i name=m></a><svg><a href=k></a><script/></svg></body>";
+print(["images", "embeds", "links", "forms", "scripts", "anchors"].map(function (name) { return name + document[name].length + (document[name] === document[name]) + document[name]; }).join(" ")); var scripts = document.scripts; document.body.append(document.createElement("script")); print(scripts.length, scripts[0].text, document.links[1].name, document.forms.f === document.forms[0]); document.documentElement.remove();

@@ -162,6 +162,8 @@ pub enum Reaction {
 /// The kinds of a job, which its `Row` begins with.
 const REACTS: i32 = 0;
 const RESOLVES: i32 = 1;
+/// It calls a function: HTML §8.1.7.2 "queue a microtask" by script.
+const CALLS: i32 = 2;
 
 pub fn is_promise(mem: &Mem, v: Value) -> bool {
     v.as_object().is_some_and(|r| mem.get(r).is(Class::Promise))
@@ -190,6 +192,11 @@ impl Interpreter<'_> {
         let job = Row::value(Row::of(mem, list));
         let jobs = mem.get(self.path).jobs;
         Row::push(mem, jobs, job);
+    }
+
+    /// HTML §8.1.7.2 "queue a microtask" that calls the function.
+    pub fn queue_microtask(&self, mem: &mut Mem, callback: Value) {
+        self.enqueue(mem, &[Value::int(CALLS), callback]);
     }
 
     /// ECMAScript §27.2.1.4 FulfillPromise ( promise, value ) and §27.2.1.7 RejectPromise ( promise, reason ).
@@ -323,6 +330,7 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
     const REJECT: usize = OWN + 1;
     let resolves = s.at(A) == Value::int(RESOLVES);
     match s.stage() {
+        0 if s.at(A) == Value::int(CALLS) => tail(s.at(B), Value::UNDEFINED, Args::NONE),
         0 if resolves => {
             let promise = s.at(B);
             let [resolve, reject] = s.interpreter.resolving(s.mem, promise);

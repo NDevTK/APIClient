@@ -56,3 +56,5 @@ item without an index throws TypeError Failed to execute 'item' on 'NodeList': 1
 insertAdjacentElement gives B,U,,,4
 insertAdjacentElement nowhere throws SyntaxError Failed to execute 'insertAdjacentElement' on 'Element': The value provided ('here') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.
 of p p http://www.w3.org/1999/xhtml http://www.w3.org/XML/1998/namespace true true of p null null
+images1true[object HTMLCollection] embeds1true[object HTMLCollection] links2true[object HTMLCollection] forms1true[object HTMLCollection] scripts2true[object HTMLCollection] anchors2true[object HTMLCollection]
+3 1 m true

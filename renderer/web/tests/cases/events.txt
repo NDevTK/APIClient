@@ -85,6 +85,16 @@ string 5 undefined
 true false
 a 1
 true
+ErrorEvent Uncaught InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('') is not a valid name. InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('') is not a valid name. true false false window true
+Uncaught InvalidCharacterError: Failed to execute 'createElement' on 'Document': The tag name provided ('') is not a valid name.
+ErrorEvent Uncaught [object Object] [object Object] true false false window true
+Uncaught [object Object]
+ErrorEvent Uncaught null null true false false window true
+Uncaught null
+ErrorEvent Uncaught 1,2 1,2 true false false window true
+Uncaught 1,2
+ErrorEvent Uncaught [object HTMLDocument] [object HTMLDocument] true false false window true
+Uncaught [object HTMLDocument]
 true 
 true 
 true 

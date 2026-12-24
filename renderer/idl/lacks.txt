@@ -119,3 +119,6 @@ Navigator.canShare
 Navigator.taintEnabled
 Navigator.oscpu
 Navigator.ml
+Performance.measureUserAgentSpecificMemory
+PerformanceEntry.id
+MessagePort.onclose

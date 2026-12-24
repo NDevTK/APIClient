@@ -3,7 +3,7 @@
 
 use crate::convert::{self, Now};
 use crate::select::Queries;
-use crate::{BUILT, collection, event, handler, platform, reflect};
+use crate::{BUILT, collection, event, handler, platform, reflect, script, tasks};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -114,6 +114,14 @@ pub struct Web {
     pub checkpoint: Machine,
     pub compile: Machine,
     pub abort: Machine,
+    /// Those of `tasks` and `script`.
+    pub timer: Machine,
+    pub frame: Machine,
+    pub fire: Machine,
+    pub becomes: Machine,
+    pub content_loaded: Machine,
+    pub execute: Machine,
+    pub loaded: Machine,
     arguments: Machine,
     /// Web IDL §2.13.5.13 [LegacyUnforgeable]: beside an interface the object of a realm that has such members of it, and their
     /// names. Each new object of the interface gets them as its own.
@@ -122,9 +130,15 @@ pub struct Web {
 
 /// What an interpreter keeps for this crate.
 pub struct Thread {
+    /// Whether the text of an exception that nobody caught or canceled is printed.
+    pub prints_errors: bool,
+    /// What a page came to that is not built and that it can go on without, until who runs it is told.
+    pub missed: Vec<&'static str>,
     pub html: Html,
     /// The key under which an object keeps its listeners.
     pub listeners: Name,
+    /// The key under which an image keeps its request.
+    pub request: Name,
     pub handlers: handler::Names,
     pub queries: Queries,
 }
@@ -381,13 +395,20 @@ pub fn tables() -> Tables {
     let mut bound = Vec::new();
     let convert = machine(&mut tables, "convert", 5, convert::convert);
     let arguments = machine(&mut tables, "arguments", 2, convert::arguments);
-    let insert = machine(&mut tables, "insert", 3, crate::tree::insert);
+    let insert = machine(&mut tables, "insert", 5, crate::tree::insert);
     let parse = machine(&mut tables, "parse", 1, crate::markup::parse);
     let dispatch = machine(&mut tables, "dispatch", 6, crate::target::dispatch);
-    let report = machine(&mut tables, "report", 1, crate::target::report);
+    let report = machine(&mut tables, "report", 2, crate::target::report);
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let compile = machine(&mut tables, "compile", 1, handler::compile);
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
+    let timer = machine(&mut tables, "timer", 1, tasks::timer);
+    let frame = machine(&mut tables, "frame", 4, tasks::frame);
+    let fire = machine(&mut tables, "fire", 0, tasks::fire);
+    let becomes = machine(&mut tables, "becomes", 1, tasks::becomes);
+    let content_loaded = machine(&mut tables, "content_loaded", 0, tasks::content_loaded);
+    let execute = machine(&mut tables, "execute", 2, script::execute);
+    let loaded = machine(&mut tables, "loaded", 1, script::loaded);
     for interface in &INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -436,13 +457,23 @@ pub fn tables() -> Tables {
         checkpoint,
         compile,
         abort,
+        timer,
+        frame,
+        fire,
+        becomes,
+        content_loaded,
+        execute,
+        loaded,
         arguments,
         unforgeable,
     });
     tables.thread = |store| {
         Box::new(Thread {
+            prints_errors: false,
+            missed: Vec::new(),
             html: Html::new(store),
             listeners: platform::own_name(store, "listeners"),
+            request: platform::own_name(store, "request"),
             handlers: handler::Names::new(store),
             queries: Queries::default(),
         })

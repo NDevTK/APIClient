@@ -12,13 +12,36 @@ use renderer_js::text;
 
 /// Whether attributes that reflect this way are built.
 ///
-/// Residual: an attribute that is a URL waits for the parser of URLs, the token lists for DOMTokenList, and the elements that an
-/// attribute names for the diff that keeps them. Until then a page finds no such member.
+/// Residual: the token lists wait for DOMTokenList, and the elements that an attribute names for the diff that keeps them. Until
+/// then a page finds no such member.
 pub fn is_built(of: &Reflect) -> bool {
-    !matches!(
-        of.how,
-        How::Url | How::Tokens | How::Element | How::Elements
-    )
+    !matches!(of.how, How::Tokens | How::Element | How::Elements)
+}
+
+/// Whether URL §4.4 "URL parser" and §4.5 "URL serializing" give this text back as it is, whatever the base.
+///
+/// Residual: only the texts for which that is plain. The crate of the parser gives the answer for all; until then a path that reads
+/// another one ends by the name of the parser.
+fn is_serialized(url: &str) -> bool {
+    let rest = url.strip_prefix("https://").or(url.strip_prefix("http://"));
+    let Some((host, path)) = rest.and_then(|rest| rest.split_once('/')) else {
+        return false;
+    };
+    let last = host.rsplit('.').next().expect("a text has a last part");
+    let is_host = last.starts_with(|c: char| c.is_ascii_lowercase())
+        && !host.contains("--")
+        && !host.contains("..")
+        && !host.starts_with('.')
+        && host
+            .bytes()
+            .all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-'));
+    let (path, behind) = path.split_at(path.find(['?', '#']).unwrap_or(path.len()));
+    let plain = |c: u8| c.is_ascii_alphanumeric() || b"-._~!$&()*+,;=:@/".contains(&c);
+    let has_dots = path.split('/').any(|part| part == "." || part == "..");
+    is_host
+        && !has_dots
+        && path.bytes().all(plain)
+        && behind.bytes().all(|c| plain(c) || c == b'?' || c == b'%')
 }
 
 fn content(call: &Call<'_, '_>, of: &Reflect) -> Option<Value> {
@@ -77,7 +100,17 @@ pub fn get(call: &mut Call<'_, '_>, of: &Reflect) -> Result<Value, Stop> {
             let read = parse_float(&units(call)).filter(|v| *v > 0.0 || !only_positive);
             Value::number(read.unwrap_or(default))
         }
-        How::Url | How::Tokens | How::Element | How::Elements => {
+        How::Url => match value {
+            None => empty,
+            Some(value) => {
+                let url = text::whole(call.store(), call.mem, value).to_string();
+                if !is_serialized(&url) {
+                    return Err(Stop::Gap("the parser of URLs"));
+                }
+                value
+            }
+        },
+        How::Tokens | How::Element | How::Elements => {
             unreachable!("{} reflects in a way that is not built", of.content)
         }
     })

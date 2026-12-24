@@ -57,9 +57,11 @@ pub enum Filter {
     Classes,
     /// HTML §3.1.7 getElementsByName().
     ByName,
+    /// HTML's elements of either of two local names, that have the attribute of the list if there is one.
+    Html,
 }
 
-const FILTERS: [Filter; 8] = [
+const FILTERS: [Filter; 9] = [
     Filter::Static,
     Filter::Children,
     Filter::ChildElements,
@@ -68,6 +70,7 @@ const FILTERS: [Filter; 8] = [
     Filter::Named,
     Filter::Classes,
     Filter::ByName,
+    Filter::Html,
 ];
 
 pub const NODE_LIST: &[Built] = &[
@@ -151,11 +154,34 @@ pub fn of_classes(call: &mut Call<'_, '_>, classes: &[Name]) -> Result<Value, St
 
 /// [SameObject]: the live collection that `this` keeps under a name no script can spell.
 pub fn kept(call: &mut Call<'_, '_>, name: &str, filter: Filter) -> Result<Value, Stop> {
+    kept_of(call, name, filter, [Value::HOLE; 2], &[])
+}
+
+/// HTML §3.1.5, the collections of a document: its elements of these names that have the attribute.
+pub fn of_document(
+    call: &mut Call<'_, '_>,
+    key: &str,
+    names: [Name; 2],
+    attribute: Option<Name>,
+) -> Result<Value, Stop> {
+    let names = names.map(|name| Value::name(name.0));
+    let list: Vec<Value> = attribute.iter().map(|name| Value::name(name.0)).collect();
+    kept_of(call, key, Filter::Html, names, &list)
+}
+
+fn kept_of(
+    call: &mut Call<'_, '_>,
+    name: &str,
+    filter: Filter,
+    names: [Value; 2],
+    list: &[Value],
+) -> Result<Value, Stop> {
     let (this, key) = (call.this_node(), platform::own_name(call.store(), name));
     if let Some(kept) = call.interpreter.own_name(call.mem, this, key) {
         return Ok(kept.value);
     }
-    let made = make(call, filter, [Value::HOLE; 2], List::default());
+    let list = List::default().extend(call.mem, list.iter().copied());
+    let made = make(call, filter, names, list);
     platform::keep(call.interpreter, call.mem, this, key, made);
     Ok(made)
 }
@@ -225,6 +251,15 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
                 && value.is_some_and(|value| {
                     renderer_js::operate::strictly_equal(store, mem, value, of.names[0])
                 })
+        }
+        Filter::Html => {
+            let has = |at: Value| {
+                let name = QName::plain(Name(at.as_name().expect("an attribute's name")));
+                Attributes::find(mem, node::attributes(mem, r), name).is_some()
+            };
+            name.is_html()
+                && of.names.contains(&Value::name(name.local().0))
+                && of.list.get(mem, 0).is_none_or(has)
         }
         Filter::Static | Filter::Children => unreachable!("asked of no node"),
     }

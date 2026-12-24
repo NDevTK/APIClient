@@ -334,6 +334,7 @@ known! {
     SELECT = "select",
     SMALL = "small",
     SOURCE = "source",
+    SRC = "src",
     STRIKE = "strike",
     STRONG = "strong",
     STYLE = "style",

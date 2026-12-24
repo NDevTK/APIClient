@@ -7,6 +7,7 @@ use crate::names::Names;
 use renderer_content::store::Name;
 use renderer_dom::{Node, QName};
 use renderer_heap::{List, Mem, Moment, Ref, Value, record};
+use renderer_js::object::ObjectValue;
 use renderer_js::store::Store;
 
 macro_rules! numbered {
@@ -207,6 +208,7 @@ record! {
         context: Ref<Node>,
         root: Ref<Node>,
         table_text: Value,
+        images: List<Value>,
         template_modes: List<u8>,
         open: List<Value>,
         formatting: List<Value>,
@@ -280,6 +282,31 @@ impl Parser {
         mem.edit(r).marks = marks;
     }
 
+    /// The script that made the parser wait runs now, behind the scripts that had their turn meanwhile: what it writes goes before
+    /// the next unit of the input. `script_ran` ends it.
+    pub fn script_runs(mem: &mut Mem, r: Ref<Parser>) {
+        let (marks, ahead) = (mem.get(r).marks, mem.get(r).ahead.len());
+        let marks = marks.push(mem, ahead);
+        mem.edit(r).marks = marks;
+    }
+
+    /// Whether a script may write into the input: HTML §13.2.3.5 "insertion point", which is not undefined.
+    pub fn has_insertion_point(mem: &Mem, r: Ref<Parser>) -> bool {
+        !mem.get(r).marks.is_empty()
+    }
+
+    /// The img elements with attributes that were made since this was asked last, whose creation makes them ask for an image.
+    pub fn take_images(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
+        let tree = mem.get(r).tree;
+        let images = mem.get(tree).images;
+        if images.is_empty() {
+            return Vec::new();
+        }
+        mem.edit(tree).images = List::default();
+        let get = |i| images.get(mem, i).and_then(ObjectValue::as_object);
+        (0..images.len()).filter_map(get).collect()
+    }
+
     /// The node whose children the parser makes: the document, or HTML §13.4's root of a fragment.
     pub fn root(mem: &Mem, r: Ref<Parser>) -> Ref<Node> {
         let tree = mem.get(mem.get(r).tree);
@@ -345,6 +372,8 @@ pub(crate) struct Step<'a> {
     pub ahead: List<Value>,
     /// Texts from the decoder, of which the first `next` were taken.
     pub coming: List<Value>,
+    /// The img elements made with attributes that nobody was told of.
+    pub images: List<Value>,
     pub next: u32,
     /// HTML §13.2.3.5 "insertion point", one for each script that runs: how many texts of `ahead` lie behind it.
     pub marks: List<u32>,
@@ -429,6 +458,7 @@ impl<'a> Step<'a> {
             laying: parser.laying,
             ahead: parser.ahead,
             coming: parser.coming,
+            images: tree.images,
             next: tree.next,
             marks: parser.marks,
             mode: Mode::of(parser.mode),
@@ -499,6 +529,7 @@ impl<'a> Step<'a> {
         tree.head_element = self.head;
         tree.form = self.form;
         tree.context = self.context;
+        tree.images = self.images;
         tree.root = self.root;
         tree.table_text = self.table_text;
         tree.template_modes = self.template_modes;

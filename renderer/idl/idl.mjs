@@ -37,6 +37,7 @@ const INTERFACES = `
   XPathResult XPathExpression XPathEvaluator DOMParser XMLSerializer
   HTML*Element SVGElement MathMLElement
   Window Location History Navigator Storage
+  Performance PerformanceEntry PerformanceMark PerformanceMeasure IdleDeadline MessageChannel MessagePort
 `.trim().split(/\s+/);
 
 // HTML §2.3.3 Keywords and enumerated attributes, and which IDL attributes are "limited to only known values": the standard

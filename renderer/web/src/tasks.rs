@@ -1,0 +1,511 @@
+//! HTML §8.1.7 Event loops: the tasks of a window that wait for their turn, in the order of their time and among those of one time
+//! in the order they were queued. A task is a machine and its operands. Who runs the page takes the next (`next`), lets it end,
+//! and has the microtasks run behind it (`target::checkpoint`).
+//!
+//! Time is the path's own: it stands still while nothing asks for it, and goes on to the next task when no other is left.
+
+use crate::event;
+use crate::given::Given;
+use crate::member::{Built, attribute, does, web};
+use crate::platform;
+use crate::script::Request;
+use crate::window;
+use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_idl::Home;
+use renderer_js::builtins::{Call, Stop};
+use renderer_js::interpret::Interpreter;
+use renderer_js::machine::{A, B, Machine, Next, OPERANDS, OWN, Operands, Step, operands};
+use renderer_js::object::{ObjectValue, Row, tag};
+use renderer_js::realm::Intrinsic;
+use renderer_js::text;
+
+record! {
+    /// A task, or the next turn of a timer.
+    pub struct Task = 47 {
+        /// HTML §8.7 Timers, the "timer nesting level", and the timer's number.
+        nesting: u16,
+        id: u32,
+        /// When it is due, in the milliseconds of the path's clock, and its place among all tasks that were queued.
+        due: f64,
+        order: f64,
+        /// What a timer that repeats waits between its turns, or less than 0.
+        every: f64,
+        /// The machine's number, or a hole for a timer that was cleared.
+        machine: Value,
+        given: Ref<Row>,
+    }
+}
+
+record! {
+    /// What waits in a window.
+    pub struct Loop = 48 {
+        /// The nesting level of the timer that runs, or 0.
+        nesting: u16,
+        /// The number of the last callback for a frame.
+        frame: u32,
+        order: f64,
+        /// `Task`s as a heap: none is before the one at half its place.
+        waiting: List<Value>,
+        /// The timers by their numbers, from 1 on.
+        timers: List<Value>,
+        /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
+        frames: List<Value>,
+        /// All `Request`s that were made, by their numbers from 1 on.
+        pub requests: List<Value>,
+        /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
+        pub deferred: List<Value>,
+        pub ordered: List<Value>,
+        /// HTML §4.12.1.1 "currentScript object", or null.
+        pub script: Value,
+        /// How many requests were told to who runs the page, and how many have no answer.
+        pub told: u32,
+        pub open: u32,
+        /// How many scripts will run as soon as they can, and how many images wait: what delays the load event.
+        pub scripts: u32,
+        pub images: u32,
+        /// HTML §8.4.3 "ignore-destructive-writes counter".
+        pub keeps: u32,
+        /// HTML §3.1.3 "document readiness", a `Ready`.
+        pub ready: u32,
+    }
+}
+
+/// Milliseconds from one frame to the next, 60 times a second.
+const FRAME: f64 = 1000.0 / 60.0;
+
+/// HTML §3.1.3 "current document readiness".
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+pub enum Ready {
+    Loading = 0,
+    Interactive,
+    Complete,
+}
+
+impl Ready {
+    pub fn text(of: u32) -> &'static str {
+        ["loading", "interactive", "complete"][of as usize]
+    }
+}
+
+/// The loop of a new window.
+pub fn new(mem: &mut Mem) -> Ref<Loop> {
+    let (r, new) = mem.make::<Loop>(0);
+    new.script = Value::NULL;
+    r
+}
+
+fn task(v: Value) -> Ref<Task> {
+    v.as_handle::<{ tag::STATE }, _>().expect("a task")
+}
+
+pub fn of(interpreter: &Interpreter<'_>, mem: &Mem) -> Ref<Loop> {
+    mem.get(window::window(interpreter, mem)).tasks
+}
+
+/// Whether the task at `a` of the heap comes before the one at `b`.
+fn is_before(mem: &Mem, a: Value, b: Value) -> bool {
+    let (a, b) = (mem.get(task(a)), mem.get(task(b)));
+    (a.due, a.order) < (b.due, b.order)
+}
+
+fn push(mem: &mut Mem, r: Ref<Loop>, new: Value) {
+    let waiting = mem.get(r).waiting.push(mem, new);
+    let mut at = waiting.len() - 1;
+    while at > 0 {
+        let above = (at - 1) / 2;
+        let other = waiting.get(mem, above).expect("inside the heap");
+        if !is_before(mem, new, other) {
+            break;
+        }
+        waiting.set(mem, at, other);
+        waiting.set(mem, above, new);
+        at = above;
+    }
+    mem.edit(r).waiting = waiting;
+}
+
+fn pop(mem: &mut Mem, r: Ref<Loop>) -> Option<Value> {
+    let waiting = mem.get(r).waiting;
+    let first = waiting.get(mem, 0)?;
+    let count = waiting.len() - 1;
+    let last = waiting.get(mem, count).expect("inside the heap");
+    waiting.set(mem, 0, last);
+    let waiting = waiting.cut(mem, count);
+    let mut at = 0;
+    loop {
+        let below = [2 * at + 1, 2 * at + 2];
+        let mut least = at;
+        for place in below.into_iter().filter(|place| *place < count) {
+            let get = |i| waiting.get(mem, i).expect("inside the heap");
+            if is_before(mem, get(place), if least == at { last } else { get(least) }) {
+                least = place;
+            }
+        }
+        if least == at {
+            break;
+        }
+        let other = waiting.get(mem, least).expect("inside the heap");
+        waiting.set(mem, at, other);
+        waiting.set(mem, least, last);
+        at = least;
+    }
+    mem.edit(r).waiting = waiting;
+    Some(first)
+}
+
+fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
+    mem.get(interpreter.path).time
+}
+
+fn wait(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f64) {
+    let all = of(interpreter, mem);
+    let due = time(interpreter, mem) + delay;
+    let order = mem.get(all).order + 1.0;
+    mem.edit(all).order = order;
+    let new = mem.edit(r);
+    (new.due, new.order) = (due, order);
+    push(mem, all, Value::handle::<{ tag::STATE }, _>(r));
+}
+
+/// "Queue a global task", which runs the machine on these operands.
+pub fn queue<const N: usize>(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    machine: Machine,
+    given: [Value; N],
+) {
+    let r = make(mem, machine, given);
+    wait(interpreter, mem, r, 0.0);
+}
+
+fn make<const N: usize>(mem: &mut Mem, machine: Machine, given: [Value; N]) -> Ref<Task> {
+    let given = List::default().extend(mem, given);
+    let given = Row::of(mem, given);
+    let (r, new) = mem.make::<Task>(0);
+    (new.machine, new.given, new.every) = (Value::int(machine.number()), given, -1.0);
+    r
+}
+
+/// When the next task is due, or none if none waits.
+pub fn due(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<f64> {
+    let r = of(interpreter, mem);
+    loop {
+        let first = task(mem.get(r).waiting.get(mem, 0)?);
+        if mem.get(first).machine != Value::HOLE {
+            return Some(mem.get(first).due - time(interpreter, mem));
+        }
+        pop(mem, r);
+    }
+}
+
+/// The task whose turn it is: its machine and the operands. The clock goes on to its time.
+pub fn next(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<(Machine, Operands)> {
+    due(interpreter, mem)?;
+    let r = of(interpreter, mem);
+    let first = task(pop(mem, r).expect("a task waits"));
+    let of = mem.get(first);
+    let (machine, due, cells) = (of.machine, of.due, mem.get(of.given).cells);
+    let path = interpreter.path;
+    let now = mem.get(path).time;
+    mem.edit(path).time = now.max(due);
+    let mut given = [Value::HOLE; OPERANDS];
+    for (i, cell) in given.iter_mut().enumerate() {
+        *cell = cells.get(mem, i as u32).unwrap_or(Value::HOLE);
+    }
+    let machine = machine.as_int().expect("a machine's number");
+    Some((Machine::of(machine), given))
+}
+
+pub const TIMERS: &[Built] = &[
+    does("setTimeout", |call| start(call, false)),
+    does("setInterval", |call| start(call, true)),
+    does("clearTimeout", clear),
+    does("clearInterval", clear),
+    does("queueMicrotask", |call| {
+        let callback = call.given(0);
+        call.interpreter.queue_microtask(call.mem, callback);
+        Ok(Value::UNDEFINED)
+    }),
+    does("reportError", |call| {
+        let given = operands([call.given(0)]);
+        Err(Stop::Run(web(call.interpreter.store).report, given))
+    }),
+    does("requestAnimationFrame", |call| {
+        let callback = call.given(0);
+        let r = of(call.interpreter, call.mem);
+        let id = call.mem.get(r).frame + 1;
+        let is_first = call.mem.get(r).frames.is_empty();
+        let pair = [Value::number(f64::from(id)), callback];
+        let frames = call.mem.get(r).frames.extend(call.mem, pair);
+        let all = call.mem.edit(r);
+        (all.frame, all.frames) = (id, frames);
+        if is_first {
+            let machine = web(call.interpreter.store).frame;
+            let new = make(call.mem, machine, []);
+            let shown = time(call.interpreter, call.mem) - call.interpreter.start;
+            let delay = ((shown / FRAME).floor() + 1.0) * FRAME - shown;
+            wait(call.interpreter, call.mem, new, delay);
+        }
+        Ok(Value::number(f64::from(id)))
+    }),
+    does("cancelAnimationFrame", |call| {
+        let id = call.given(0);
+        let frames = call.mem.get(of(call.interpreter, call.mem)).frames;
+        let found = (0..frames.len())
+            .step_by(2)
+            .find(|i| frames.get(call.mem, *i) == Some(id));
+        if let Some(found) = found {
+            frames.set(call.mem, found + 1, Value::HOLE);
+        }
+        Ok(Value::UNDEFINED)
+    }),
+    attribute(
+        "performance",
+        |call| {
+            let window = window::window(call.interpreter, call.mem);
+            let kept = call.mem.get(window).performance;
+            if kept != Value::HOLE {
+                return Ok(kept);
+            }
+            let made = platform::make(call.interpreter, call.mem, Home::Performance, Value::HOLE);
+            call.mem.edit(window).performance = Value::object(made);
+            Ok(Value::object(made))
+        },
+        |_| unreachable!("it is [Replaceable]"),
+    ),
+];
+
+/// High Resolution Time §8 The Performance interface.
+pub const PERFORMANCE: &[Built] = &[
+    does("now", |call| {
+        let now = call.interpreter.now(call.mem) - call.interpreter.start;
+        Ok(Value::number(now))
+    }),
+    does("timeOrigin", |call| {
+        Ok(Value::number(call.interpreter.start))
+    }),
+];
+
+/// HTML §8.7 "timer initialization steps".
+fn start(call: &mut Call<'_, '_>, repeats: bool) -> Result<Value, Stop> {
+    let handler = call.given(0);
+    let delay = call.given(1).as_number().expect("a number was made of it");
+    let global = call.interpreter.intrinsic(call.mem, Intrinsic::Global);
+    let rest: Vec<Value> = call.arguments.iter().skip(2).copied().collect();
+    let rest = List::default().extend(call.mem, rest);
+    let rest = Row::value(Row::of(call.mem, rest));
+    let machine = web(call.interpreter.store).timer;
+    let r = make(
+        call.mem,
+        machine,
+        [Value::HOLE, handler, rest, Value::object(global)],
+    );
+    let me = Value::handle::<{ tag::STATE }, _>(r);
+    let given = call.mem.get(call.mem.get(r).given).cells;
+    given.set(call.mem, 0, me);
+    let all = of(call.interpreter, call.mem);
+    let timers = call.mem.get(all).timers.push(call.mem, me);
+    let nesting = call.mem.get(all).nesting;
+    call.mem.edit(all).timers = timers;
+    let delay = held(delay.max(0.0), nesting);
+    let new = call.mem.edit(r);
+    (new.id, new.nesting) = (timers.len(), nesting.saturating_add(1));
+    new.every = if repeats { delay } else { -1.0 };
+    let id = f64::from(new.id);
+    wait(call.interpreter, call.mem, r, delay);
+    Ok(Value::number(id))
+}
+
+/// What a timer waits that was set at this nesting level.
+fn held(delay: f64, nesting: u16) -> f64 {
+    if nesting > 5 { delay.max(4.0) } else { delay }
+}
+
+fn clear(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let id = call.given(0).as_number().expect("a number was made of it");
+    let timers = call.mem.get(of(call.interpreter, call.mem)).timers;
+    if id >= 1.0
+        && id <= f64::from(timers.len())
+        && let Some(found) = timers.get(call.mem, id as u32 - 1)
+        && found != Value::HOLE
+    {
+        call.mem.edit(task(found)).machine = Value::HOLE;
+        timers.set(call.mem, id as u32 - 1, Value::HOLE);
+    }
+    Ok(Value::UNDEFINED)
+}
+
+/// A timer's turn: the timer, its handler, a `Row` of the arguments, and the window.
+pub fn timer(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const RETURNED: i32 = 1;
+    const THREW: i32 = 2;
+    let me = task(s.at(A));
+    let all = of(s.interpreter, s.mem);
+    match s.stage() {
+        0 => {
+            let nesting = s.mem.get(me).nesting;
+            s.mem.edit(all).nesting = nesting;
+            s.catch_at(THREW);
+            let (handler, window) = (s.at(B), s.at(renderer_js::machine::D));
+            if text::is_text(handler) {
+                return s.run(Machine::Evaluate, [handler], GOT, RETURNED);
+            }
+            let given = s.mem.get(s.row(renderer_js::machine::C)).cells;
+            let given: Vec<Value> = (0..given.len())
+                .filter_map(|i| given.get(s.mem, i))
+                .collect();
+            s.call(handler, window, &given, GOT, RETURNED)
+        }
+        THREW => {
+            let thrown = s.caught();
+            s.run(web(s.interpreter.store).report, [thrown], GOT, RETURNED)
+        }
+        _ => {
+            s.mem.edit(all).nesting = 0;
+            let of = s.mem.get(me);
+            let (id, every, nesting) = (of.id, of.every, of.nesting);
+            if of.machine == Value::HOLE {
+                return Next::Return(Value::UNDEFINED);
+            }
+            if every < 0.0 {
+                let timers = s.mem.get(all).timers;
+                timers.set(s.mem, id - 1, Value::HOLE);
+                return Next::Return(Value::UNDEFINED);
+            }
+            s.mem.edit(me).nesting = nesting.saturating_add(1);
+            wait(s.interpreter, s.mem, me, held(every, nesting));
+            Next::Return(Value::UNDEFINED)
+        }
+    }
+}
+
+/// HTML §8.10 "run the animation frame callbacks".
+///
+/// Residual: the rest of HTML §8.1.7.3 "update the rendering", which comes with layout: the events of scrolling, media queries and
+/// animations, and the observers of sizes and intersections. Until then a frame is its callbacks alone.
+pub fn frame(s: &mut Step<'_, '_>) -> Next {
+    /// The callbacks that had asked when the frame began, how many had their turn, and what they are given.
+    const ALL: usize = OWN;
+    const DONE: usize = OWN + 1;
+    const NOW: usize = OWN + 2;
+    const GOT: usize = OWN + 3;
+    const TURN: i32 = 1;
+    const THREW: i32 = 2;
+    const RETURNED: i32 = 3;
+    match s.stage() {
+        0 => {
+            let r = of(s.interpreter, s.mem);
+            let frames = std::mem::take(&mut s.mem.edit(r).frames);
+            let all = Row::value(Row::of(s.mem, frames));
+            s.set(ALL, all);
+            s.set_number(DONE, 0.0);
+            let now = time(s.interpreter, s.mem) - s.interpreter.start;
+            s.set_number(NOW, now);
+            s.to(TURN)
+        }
+        TURN => {
+            s.catch_no_more();
+            let (all, done) = (s.mem.get(s.row(ALL)).cells, s.number(DONE) as u32);
+            let Some(callback) = all.get(s.mem, 2 * done + 1) else {
+                return Next::Return(Value::UNDEFINED);
+            };
+            s.set_number(DONE, f64::from(done + 1));
+            if callback == Value::HOLE {
+                return Next::More;
+            }
+            s.catch_at(THREW);
+            let now = s.at(NOW);
+            s.call(callback, Value::UNDEFINED, &[now], GOT, RETURNED)
+        }
+        THREW => {
+            let thrown = s.caught();
+            s.run(web(s.interpreter.store).report, [thrown], GOT, RETURNED)
+        }
+        _ => {
+            s.catch_no_more();
+            s.run(web(s.interpreter.store).checkpoint, [], GOT, TURN)
+        }
+    }
+}
+
+/// "Fire an event" of the type at the target in `A`: the type in `B`. A task of its own.
+pub fn fire(s: &mut Step<'_, '_>) -> Next {
+    let kind = s.at(B).as_name().expect("a type is a name");
+    let kind = s
+        .interpreter
+        .store
+        .text(renderer_js::store::Name(kind))
+        .to_string();
+    let new = event::create(s.interpreter, s.mem, Home::Event, &kind, 0, &[]);
+    let outside = Value::int(crate::target::OUTSIDE);
+    let given = [Value::object(new), s.at(A), outside];
+    s.run_last(web(s.interpreter.store).dispatch, given)
+}
+
+/// The next request that nobody was told of, which now is.
+pub fn untold(interpreter: &Interpreter<'_>, mem: &mut Mem) -> Option<Ref<Request>> {
+    let r = of(interpreter, mem);
+    let told = mem.get(r).told;
+    let next = mem.get(r).requests.get(mem, told)?;
+    mem.edit(r).told = told + 1;
+    next.as_handle::<{ tag::STATE }, _>()
+}
+
+/// HTML §13.2.7 The end, one step of it at a time: what `A` says, a `Ready`. The document gets readiness and its events.
+pub fn becomes(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    let (ready, document) = (
+        s.at(A).as_int().expect("a readiness") as u32,
+        window::document(s.interpreter, s.mem),
+    );
+    let all = of(s.interpreter, s.mem);
+    let send =
+        |s: &mut Step<'_, '_>, home, kind, flags, given: &[(&str, Value)], target, how, then| {
+            let new = event::create(s.interpreter, s.mem, home, kind, flags, given);
+            let how = Value::int(crate::target::OUTSIDE | how);
+            let dispatch = web(s.interpreter.store).dispatch;
+            s.run(dispatch, [Value::object(new), target, how], GOT, then)
+        };
+    let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
+    let is_complete = ready == Ready::Complete as u32;
+    match s.stage() {
+        0 => {
+            s.mem.edit(all).ready = ready;
+            let target = Value::object(document);
+            send(s, Home::Event, "readystatechange", 0, &[], target, 0, 1)
+        }
+        1 if is_complete => {
+            let overrides = crate::target::OVERRIDES;
+            send(s, Home::Event, "load", 0, &[], global, overrides, 2)
+        }
+        2 => {
+            let given = [("persisted", Value::FALSE)];
+            let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
+            let home = Home::PageTransitionEvent;
+            let overrides = crate::target::OVERRIDES;
+            send(s, home, "pageshow", flags, &given, global, overrides, 3)
+        }
+        _ => Next::Return(Value::UNDEFINED),
+    }
+}
+
+/// The task that fires DOMContentLoaded.
+pub fn content_loaded(s: &mut Step<'_, '_>) -> Next {
+    let document = Value::object(window::document(s.interpreter, s.mem));
+    let bubbles = event::flag::BUBBLES;
+    let new = event::create(
+        s.interpreter,
+        s.mem,
+        Home::Event,
+        "DOMContentLoaded",
+        bubbles,
+        &[],
+    );
+    let outside = Value::int(crate::target::OUTSIDE);
+    s.run_last(
+        web(s.interpreter.store).dispatch,
+        [Value::object(new), document, outside],
+    )
+}
