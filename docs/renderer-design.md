@@ -18,8 +18,9 @@ same way would keep all of that. What changes is the memory.
 - A record is named by a typed handle, `Ref<T>`: a place of eight bytes, never an address. Places lie in blocks of 256 bytes, and
   a world is the root of a persistent table of blocks. A handle has 48 bits: none is used twice, and a loop that only makes
   garbage uses up 32 bits of places in under a minute.
-- A block and a table node are both a unit of 256 bytes named by a 32-bit number, so a node holds 64 entries. For the many small
-  worlds of react.dev that is about 19 nodes a world where 32 pointers a node are 25.
+- A block and a table node are units named by a 32-bit number, so a node of 16 entries takes 64 bytes. Every fork copies the
+  nodes above what it writes: nodes of 64 entries were 30% of what react.dev's and helix's many small worlds held, of 16 they are
+  12%. A read that finds no remembered address walks one or two levels more.
 - A thread remembers the addresses of the blocks it used last, with the number of the run that found them. A switch and a fork
   only raise that number. A write that copies a block replaces its address.
 - **Fork** copies the root. **Switch** is using another root. **Write** copies the block if another world shares it, and the
@@ -91,8 +92,9 @@ traces what it alone holds and takes what it shares as alive.
 
 - New records lie in young blocks of their own, which are swept before a fork freezes them: in recordings of helix, linear and
   react.dev most records that die do so before the next fork, and most of those within a few KiB of making.
-- No handle comes back, so blocks thin out. One less than half full is stored packed, a bitmap of its live places and those
-  records in a row, which moves no handle.
+- No handle comes back, so blocks thin out. One that is not full is stored packed, a bitmap of its live places and those
+  records in a row, which moves no handle. A world packs what it wrote when it forks, or before it stands aside for long. A packed
+  block is read where it is, one read much gets a whole copy that lasts until the next switch, and a write makes it whole again.
 - Blocks are small, 256 bytes: most worlds write few records, and what a world copies grows with the block.
 
 *Open:* how much two long-lived worlds keep alive between them on a real site.
@@ -134,8 +136,19 @@ If the interpreter mark fails, the table is changed (a flat table of the running
 switch) before the plan is. First reading, 2026-12-24: 0.10 to 0.45 times the C interpreter's processor time over twelve loops
 (`renderer/js/bench`), without accessors, texts made at run time and unknowns. It is read again as each of those is built.
 Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. The table read without the remembered addresses
-took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 120 to 330 ns, refilling them
-included, and in turns of 1,024 instructions the loops ran 2 to 14% longer than in one world.
+took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 0.5 to 1 µs, refilling them
+included; half of the recorded turns do more than 500 (helix), 1,100 (react.dev) and 6,300 (linear) reads.
+
+The recordings, replayed on the heap (`renderer/heap/examples/replay.rs`, 2026-12-24; the C engine's bytes are reckoned from the
+same events and the sizes of its structures):
+
+| | worlds | a world, KB | C, a world, KB | held for each live byte |
+|---|---|---|---|---|
+| helix | 4,494 to 6,412 | 7.6 to 3.6 | 19.8 to 9.4 | 1.28 to 1.37 |
+| linear | 296 to 1,194 | 88 to 33 | 222 to 82 | 1.19 to 1.23 |
+| react.dev | 4,490 to 26,990 | 11.4 to 4.3 | 24.5 to 10.1 | 1.18 to 1.31 |
+
+The mark of 1.3 is missed by a little where thousands of worlds hold almost nothing of their own: what is over is their nodes and roots.
 
 ## 7. Order after the slice
 

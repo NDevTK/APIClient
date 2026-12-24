@@ -3,11 +3,11 @@
 //! in one row of cells, the window, and writes it to the table when the world forks, is switched out or calls past the
 //! window's end: the window is bounded, so that costs the same however deep the stack is.
 
-use crate::arena::{UNIT, VALUES, ZERO};
+use crate::arena::{BLOCK, VALUES, WHOLE, ZERO};
 use crate::mem::{Mem, PLACES};
-use crate::table::{Table, empty};
+use crate::packed;
+use crate::table::{Table, new_block};
 use crate::value::Value;
-use std::sync::atomic::Ordering;
 
 /// Cells a frame can have.
 pub const FRAME: usize = 256;
@@ -30,15 +30,16 @@ pub struct Stack {
     /// The depth above which the table holds nothing.
     high: u64,
     pub(crate) table: Table,
+    /// The least block written since the last fork, from which on blocks may be packed.
+    whole: Option<u64>,
 }
 
-/// Where a world's stack stands while no thread runs it: everything else is in its table.
+/// Where a world's stack stands while no thread runs it: the running frame. Everything else is in its table, which
+/// holds nothing past the top.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct Stood {
     pub base: u64,
     pub top: u64,
-    pub traced: u64,
-    pub high: u64,
 }
 
 impl Stack {
@@ -52,6 +53,7 @@ impl Stack {
             traced: 0,
             high: 0,
             table: Table::default(),
+            whole: None,
         }
     }
 
@@ -164,14 +166,9 @@ impl Stack {
         for (i, cell) in self.cells[..self.top].iter_mut().enumerate() {
             let depth = base + i as u64;
             let unit = self.table.find(&mem.heap.arena, depth / PLACES);
-            // SAFETY: any eight bytes of a unit are a value.
-            *cell = unsafe {
-                *mem.heap
-                    .arena
-                    .unit(unit)
-                    .cast::<Value>()
-                    .add((depth % PLACES) as usize)
-            };
+            let at = packed::at(&mem.heap.arena, unit, (depth % PLACES) as usize);
+            // SAFETY: any eight bytes of a block are a value.
+            *cell = unsafe { *at.cast::<Value>() };
         }
     }
 
@@ -182,7 +179,7 @@ impl Stack {
             let depth = self.low + at as u64;
             let offset = (depth % PLACES) as usize;
             let count = (PLACES as usize - offset).min(end - at);
-            let into = Self::own(&mut self.table, mem, depth / PLACES);
+            let into = self.own(mem, depth / PLACES);
             // SAFETY: `count` cells from `offset` on stay inside the block, which `own` made this world's alone.
             let into =
                 unsafe { std::slice::from_raw_parts_mut(into.cast::<Value>().add(offset), count) };
@@ -192,16 +189,17 @@ impl Stack {
         self.high = self.high.max(self.low + end as u64);
     }
 
-    fn own(table: &mut Table, mem: &mut Mem, block: u64) -> *mut u8 {
+    /// The bytes of `block`, whole and this world's alone.
+    fn own(&mut self, mem: &mut Mem, block: u64) -> *mut u8 {
         let arena = &mem.heap.arena;
-        let mut unit = table.own(arena, &mut mem.units, block);
+        let (mut unit, _) = self.table.own(arena, &mut mem.units, block);
         if unit == ZERO {
-            unit = empty(arena, &mut mem.units);
-            arena.state(unit).store(VALUES, Ordering::Relaxed);
+            unit = new_block(arena, &mut mem.units, VALUES);
             // SAFETY: the entry is this world's alone and nothing touched the table since.
-            unsafe { *table.entry(arena, &mut mem.units, block) = unit };
+            unsafe { *self.table.entry(arena, &mut mem.units, block) = unit };
         }
-        arena.unit(unit)
+        self.whole = Some(self.whole.map_or(block, |least| least.min(block)));
+        arena.unit(unit, WHOLE)
     }
 
     /// Writes the window to the table, which then holds the whole stack and nothing above it.
@@ -219,27 +217,36 @@ impl Stack {
             }
         }
         if !top.is_multiple_of(PLACES) {
-            let block = Self::own(&mut self.table, mem, top / PLACES);
+            let block = self.own(mem, top / PLACES);
             // SAFETY: the bytes from the top to the block's end.
             unsafe {
                 block
                     .add((top % PLACES) as usize * 8)
-                    .write_bytes(0, UNIT - (top % PLACES) as usize * 8)
+                    .write_bytes(0, BLOCK - (top % PLACES) as usize * 8)
             };
         }
         self.high = top;
         Stood {
             base: self.low + self.base as u64,
             top,
-            traced: self.traced.min(self.low + self.base as u64),
-            high: self.high,
+        }
+    }
+
+    /// Packs what was written since the last fork, for the next one to share.
+    pub(crate) fn pack(&mut self, mem: &mut Mem) {
+        let Some(least) = self.whole.take() else {
+            return;
+        };
+        for block in least..self.high.div_ceil(PLACES) {
+            self.table.pack(&mem.heap.arena, &mut mem.units, block);
         }
     }
 
     /// Takes over the stack a root holds, whose table the caller put in place.
-    pub(crate) fn stand(&mut self, mem: &Mem, at: Stood) {
-        self.high = at.high;
-        self.traced = at.traced;
+    pub(crate) fn stand(&mut self, mem: &Mem, at: Stood, traced: u64) {
+        self.high = at.top;
+        self.whole = Some(at.base / PLACES);
+        self.traced = traced.min(at.base);
         self.load(mem, at.base, at.top);
     }
 

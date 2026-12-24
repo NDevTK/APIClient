@@ -20,6 +20,7 @@ pub fn heap() -> Arc<Heap> {
         Kind::of::<object::Realm>(),
         Kind::of::<unknown::Unknown>(),
         Kind::of::<unknown::Path>(),
+        Kind::of::<unknown::Domain>(),
     ])
 }
 

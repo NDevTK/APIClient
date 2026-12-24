@@ -8,6 +8,7 @@ use crate::mem::{Mem, PLACES, RUN_BYTES};
 use crate::record::{Kind, Record, Ref};
 use crate::stack::{Stack, Stood};
 use crate::table::Table;
+use crate::value::Value;
 use std::sync::Arc;
 
 /// The store of an instance's worlds, and the record types they are made of.
@@ -39,7 +40,7 @@ impl Heap {
 
     /// Bytes of blocks and table nodes held, those a thread keeps spare included.
     pub fn held(&self) -> usize {
-        self.arena.used() * crate::arena::UNIT
+        self.arena.used()
     }
 }
 
@@ -48,7 +49,7 @@ struct Parted {
     /// The first place each side made after it.
     at: u64,
     /// Blocks kept between the fork before and this one.
-    kept: usize,
+    kept: u32,
     before: Option<Arc<Parted>>,
 }
 
@@ -62,18 +63,40 @@ impl Drop for Parted {
     }
 }
 
-/// What a root holds beside its two tables.
+/// What a trace and a fork have still to look at of what a world did in its last turns.
+#[derive(Default, PartialEq, Eq)]
+struct Turn {
+    young: u64,
+    fresh: usize,
+    unpacked: u64,
+    /// The depth of the stack below which nothing was written since the last trace.
+    traced: u64,
+    written: Vec<u64>,
+    loose: Vec<u64>,
+}
+
+impl Turn {
+    /// That of a world that did nothing since a fork at the place `next`.
+    fn none(next: u64, stood: Stood) -> Turn {
+        Turn {
+            young: next,
+            unpacked: next / PLACES,
+            traced: stood.base,
+            ..Turn::default()
+        }
+    }
+}
+
+/// What a root holds beside its two tables. Most roots are the side of a fork that has not run yet, and hold no turn.
 #[derive(Default)]
 struct Rest {
     next: u64,
-    young: u64,
-    written: Vec<u64>,
-    fresh: usize,
     stood: Stood,
     anchor: u64,
     parted: Option<Arc<Parted>>,
-    kept: usize,
-    whole: usize,
+    kept: u32,
+    whole: u32,
+    turn: Option<Box<Turn>>,
 }
 
 /// A world nobody runs.
@@ -82,6 +105,12 @@ pub struct Root {
     records: Table,
     stack: Table,
     rest: Rest,
+}
+
+impl Root {
+    pub(crate) fn tables(&self) -> [&Table; 2] {
+        [&self.records, &self.stack]
+    }
 }
 
 impl Drop for Root {
@@ -94,7 +123,7 @@ impl Drop for Root {
 }
 
 /// Blocks a world holds alone before all of them are traced for the first time.
-const WHOLE: usize = 4 * 1024;
+const WHOLE: u32 = 4 * 1024;
 
 /// A thread's place to run worlds, with the world it runs. A step is given `mem` and `stack`; only who holds the `World`
 /// can trace, so no step can have a handle in its hands while records are reclaimed.
@@ -104,8 +133,8 @@ pub struct World {
     anchor: u64,
     parted: Option<Arc<Parted>>,
     /// Blocks the traces since the last fork kept, and how many call for the next trace of all of them.
-    kept: usize,
-    whole: usize,
+    kept: u32,
+    whole: u32,
 }
 
 impl World {
@@ -120,6 +149,17 @@ impl World {
             whole: WHOLE,
         }
     }
+
+    pub(crate) fn tables(&self) -> [&Table; 2] {
+        [&self.mem.table, &self.stack.table]
+    }
+
+    pub fn heap(&self) -> &Arc<Heap> {
+        &self.mem.heap
+    }
+
+    /// Bytes a world nobody runs takes beside its blocks and nodes.
+    pub const ROOT: usize = size_of::<Root>() + size_of::<Parted>();
 
     /// Bytes of blocks and table nodes the heap holds for every world.
     pub fn held(&self) -> usize {
@@ -150,30 +190,77 @@ impl World {
 
     /// Reclaims dead records: the young ones, and every one this world alone holds when those have doubled.
     pub fn collect(&mut self) {
-        let from = self.own_from();
-        if self.kept + self.mem.fresh > self.whole {
-            self.collect_from(from);
-            return;
-        }
-        let young = self.mem.young;
-        self.kept += collect(&mut self.mem, &mut self.stack, self.anchor, young, false);
+        self.collect_holding(&|_| Vec::new());
     }
 
     /// Reclaims every dead record this world alone holds.
     pub fn collect_all(&mut self) {
         let from = self.own_from();
-        self.collect_from(from);
+        self.collect_from(from, &|_| Vec::new());
     }
 
-    fn collect_from(&mut self, from: u64) {
-        self.kept = collect(&mut self.mem, &mut self.stack, self.anchor, from, true);
-        self.whole = (self.kept * 2).max(WHOLE);
+    /// `collect`, with records that live though nothing in the world names them: for the replay of a recording that
+    /// says when a record died and not what named it. `held` is asked for them, all of them or the young ones.
+    #[doc(hidden)]
+    pub fn collect_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) {
+        let from = self.own_from();
+        if self.kept as usize + self.mem.fresh > self.whole as usize {
+            return self.collect_from(from, held);
+        }
+        let young = self.mem.young;
+        let roots = self.roots(held(false));
+        self.kept += collect(&mut self.mem, &mut self.stack, &roots, young, false);
+    }
+
+    fn collect_from(&mut self, from: u64, held: &dyn Fn(bool) -> Vec<Value>) {
+        let roots = self.roots(held(true));
+        self.kept = collect(&mut self.mem, &mut self.stack, &roots, from, true);
+        self.whole = self.kept.saturating_mul(2).max(WHOLE);
+    }
+
+    fn roots(&self, held: Vec<Value>) -> Vec<u64> {
+        let anchor = (self.anchor != 0).then_some(self.anchor);
+        anchor
+            .into_iter()
+            .chain(held.into_iter().filter_map(Value::place))
+            .collect()
     }
 
     /// Another world that stands where this one does. Neither sees what the other does from here on.
     pub fn fork(&mut self) -> Root {
-        self.collect();
+        self.fork_holding(&|_| Vec::new())
+    }
+
+    /// `fork` for a replay: see `collect_holding`.
+    #[doc(hidden)]
+    pub fn fork_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) -> Root {
+        self.collect_holding(held);
+        self.part()
+    }
+
+    /// Reclaims and packs what the world made and wrote since the last fork, before it stands aside for long. A switch
+    /// alone does not, since a world that soon runs again would unpack what it writes.
+    pub fn slim(&mut self) {
+        self.slim_holding(&|_| Vec::new());
+    }
+
+    /// `slim` for a replay: see `collect_holding`.
+    #[doc(hidden)]
+    pub fn slim_holding(&mut self, held: &dyn Fn(bool) -> Vec<Value>) {
+        self.collect_holding(held);
+        self.pack();
+    }
+
+    /// Writes the stack to its table and packs everything.
+    fn pack(&mut self) -> Stood {
         let stood = self.stack.settle(&mut self.mem);
+        self.stack.pack(&mut self.mem);
+        self.mem.pack();
+        stood
+    }
+
+    fn part(&mut self) -> Root {
+        let stood = self.pack();
         self.mem.forget();
         let parted = Arc::new(Parted {
             at: self.mem.next,
@@ -188,14 +275,12 @@ impl World {
             stack: self.stack.table.share(arena),
             rest: Rest {
                 next: self.mem.next,
-                young: self.mem.next,
-                written: Vec::new(),
-                fresh: 0,
                 stood,
                 anchor: self.anchor,
                 parted: Some(parted),
                 kept: 0,
                 whole: self.whole,
+                turn: None,
             },
         }
     }
@@ -207,34 +292,45 @@ impl World {
             "a world of another heap"
         );
         let stood = self.stack.settle(&mut self.mem);
+        let turn = Turn {
+            young: self.mem.young,
+            fresh: self.mem.fresh,
+            unpacked: self.mem.unpacked,
+            traced: self.stack.traced.min(stood.base),
+            written: std::mem::take(&mut self.mem.written),
+            loose: std::mem::take(&mut self.mem.loose),
+        };
         let was = Root {
             heap: self.mem.heap.clone(),
             records: self.mem.hand_over(),
             stack: std::mem::take(&mut self.stack.table),
             rest: Rest {
                 next: self.mem.next,
-                young: self.mem.young,
-                written: std::mem::take(&mut self.mem.written),
-                fresh: self.mem.fresh,
                 stood,
                 anchor: self.anchor,
                 parted: self.parted.take(),
                 kept: self.kept,
                 whole: self.whole,
+                turn: (turn != Turn::none(self.mem.next, stood)).then(|| Box::new(turn)),
             },
         };
         self.mem.table = std::mem::take(&mut root.records);
         self.stack.table = std::mem::take(&mut root.stack);
         let rest = std::mem::take(&mut root.rest);
+        let turn = rest
+            .turn
+            .map_or_else(|| Turn::none(rest.next, rest.stood), |turn| *turn);
         self.mem.next = rest.next;
-        self.mem.young = rest.young;
-        self.mem.written = rest.written;
-        self.mem.fresh = rest.fresh;
+        self.mem.young = turn.young;
+        self.mem.fresh = turn.fresh;
+        self.mem.unpacked = turn.unpacked;
+        self.mem.written = turn.written;
+        self.mem.loose = turn.loose;
         self.anchor = rest.anchor;
         self.parted = rest.parted;
         self.kept = rest.kept;
         self.whole = rest.whole;
-        self.stack.stand(&self.mem, rest.stood);
+        self.stack.stand(&self.mem, rest.stood, turn.traced);
         was
     }
 }
@@ -244,5 +340,19 @@ impl Drop for World {
         self.stack
             .table
             .release(&self.mem.heap.arena, &mut self.mem.units);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_root_that_has_not_run_is_small() {
+        assert_eq!(
+            size_of::<Root>(),
+            80,
+            "beside its nodes a world that waits holds only this"
+        );
     }
 }

@@ -226,6 +226,22 @@ fn a_question_nothing_settles_runs_a_world_for_each_answer() {
 }
 
 #[test]
+fn a_path_holds_to_its_answers() {
+    // Four worlds and not sixteen: below 5, from 5 to 9, from 9 on, and NaN, of which no order holds.
+    worlds(
+        "var u = unknown('n', 3), l = 0;
+        if (u < 5) l += 1; if (u < 9) l += 2; if (5 > u) l += 4; if (u >= 5) l += 8; print(l);",
+        &[&["7"], &["10"], &["0"], &["8"]],
+    );
+    worlds(
+        "var u = unknown('s', 'a'), l = 0;
+        if (u === 'b') l += 1; if (u !== 'b') l += 2; if ('b' === u) l += 4; if (u == null) l += 8; if (u != null) l += 16;
+        print(l, u);",
+        &[&["18 unknown(s) a"], &["10 unknown(s) a"], &["21 unknown(s) b"]],
+    );
+}
+
+#[test]
 fn a_loop_that_forks_each_turn_holds_only_what_lives() {
     let source = "var log = [], n = 0; while (unknown('go', 1)) { n++; log = [n]; }";
     let store = Store::new();

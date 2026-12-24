@@ -4,9 +4,11 @@
 //! shares, and nothing else in the renderer knows that a write was captured.
 
 mod arena;
+mod census;
 mod collect;
 mod list;
 mod mem;
+mod packed;
 mod record;
 #[cfg(doctest)]
 mod refused;
@@ -15,6 +17,7 @@ mod table;
 mod value;
 mod world;
 
+pub use census::Census;
 pub use list::List;
 pub use mem::Mem;
 pub use record::{Field, Head, Kind, Record, Ref, Tail};

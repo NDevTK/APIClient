@@ -2,27 +2,30 @@
 //! a small cache of the blocks used last and walks the table where it misses; a write does the same and copies what is
 //! shared first. Neither gives out a pointer that outlives the next write, and no caller sees that anything was copied.
 
-use crate::arena::{RECORDS, UNIT, Units, VALUES, WRITTEN, ZERO};
+use crate::arena::{BLOCK, BYTES, GRAIN, RECORDS, Units, VALUES, WHOLE, WRITTEN, ZERO};
+use crate::packed;
 use crate::record::{Head, PLACE, Record, Ref};
-use crate::table::{ENTRIES, Table, empty};
+use crate::table::{ENTRIES, Table, new_block};
 use crate::value::Value;
 use crate::world::Heap;
 use std::cell::UnsafeCell;
 use std::marker::PhantomData;
 use std::ptr::{self, null_mut};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
 /// Places of a block.
-pub(crate) const PLACES: u64 = (UNIT / PLACE) as u64;
+pub(crate) const PLACES: u64 = (BLOCK / PLACE) as u64;
 /// Places a world can hand out: a handle has 48 bits, 2 PiB made on one path, a floor of the machine.
 const HANDLES_END: u64 = 1 << 48;
 
 /// Blocks whose address a thread remembers.
 const WAYS: usize = 512;
-/// Bits of a remembered block's tag below its number: the lowest says that the block may be written, the rest which run
-/// of a world remembered it.
+/// Bits of a remembered block's tag below its number: that it may be written, that it is packed, and above those which
+/// run of a world remembered it.
 const RUN_BITS: u32 = 21;
+const MAY_WRITE: u64 = 1;
+const PACKED: u64 = 2;
+const ONE_RUN: u64 = 4;
 
 /// The kinds of the head of a run, above those of records.
 pub(crate) const RUN_VALUES: u8 = 255;
@@ -31,18 +34,34 @@ pub(crate) const RUN_BYTES: u8 = 254;
 /// Blocks a world makes between two traces of its young records.
 const YOUNG: usize = 2048;
 
+/// A block's bytes. In the entry of a packed one, whose address is a multiple of 16, the bits below that count the reads.
 #[derive(Clone, Copy)]
 struct Near {
     tag: u64,
     at: *mut u8,
 }
 
+/// Reads of a packed block after which it is worth a whole copy.
+const HOT: usize = 8;
+
+/// Whole copies of the packed blocks that this run of the world reads much. A copy stays where it is until the run ends,
+/// since references into it may be out; there are no more of them than blocks remembered.
+#[derive(Default)]
+struct Copies {
+    blocks: Option<Box<[Whole; WAYS]>>,
+    used: usize,
+}
+
+#[repr(align(16))]
+struct Whole([u8; BLOCK]);
+
 pub struct Mem {
     pub(crate) heap: Arc<Heap>,
     pub(crate) units: Units,
     pub(crate) table: Table,
     near: Box<UnsafeCell<[Near; WAYS]>>,
-    /// The run number above the write bit, which is set: the tag of a writable block without its number.
+    copies: UnsafeCell<Copies>,
+    /// The run number above `MAY_WRITE`: the tag of a writable block without its number.
     run: u64,
     /// The next place handed out, its address, and the places left behind it in its block. The address is null while the
     /// block may be shared.
@@ -55,6 +74,10 @@ pub struct Mem {
     /// The first place handed out since the last trace, and the blocks below it written since.
     pub(crate) young: u64,
     pub(crate) written: Vec<u64>,
+    /// What the next fork packs: blocks from the first of these on, and older ones that were copied or thinned out since
+    /// the last one.
+    pub(crate) unpacked: u64,
+    pub(crate) loose: Vec<u64>,
     /// Blocks begun since the last trace.
     pub(crate) fresh: usize,
 }
@@ -70,7 +93,8 @@ fn not_a(kind: &'static str, place: u64, found: u8) -> ! {
 /// Whether `head`, found at the place `offset` of a block, begins a record of type `T` that ends inside the block.
 #[inline(always)]
 fn sound<T: Record + ?Sized>(head: Head, offset: usize) -> bool {
-    head.kind == T::KIND && offset + T::span(head.places as usize) <= PLACES as usize
+    let places = head.places as usize;
+    head.kind == T::KIND && places >= T::FIELDS && offset + places <= PLACES as usize
 }
 
 impl Mem {
@@ -85,7 +109,8 @@ impl Mem {
                     at: null_mut(),
                 }; WAYS],
             )),
-            run: 0b11,
+            copies: UnsafeCell::default(),
+            run: ONE_RUN | MAY_WRITE,
             next: PLACES,
             at: null_mut(),
             left: 0,
@@ -93,15 +118,18 @@ impl Mem {
             leaf_block: 0,
             young: PLACES,
             written: Vec::new(),
+            unpacked: 1,
+            loose: Vec::new(),
             fresh: 0,
         }
     }
 
     /// Forgets every remembered address and every right to write in place: before the table is shared, replaced or swept.
     pub(crate) fn forget(&mut self) {
-        self.run += 2;
+        self.run += ONE_RUN;
+        self.copies.get_mut().used = 0;
         if self.run >> RUN_BITS != 0 {
-            self.run = 0b11;
+            self.run = ONE_RUN | MAY_WRITE;
             self.near.get_mut().fill(Near {
                 tag: 0,
                 at: null_mut(),
@@ -117,33 +145,59 @@ impl Mem {
         block << RUN_BITS | self.run
     }
 
-    /// The bytes of `block` for reading, valid until the next `&mut self`.
+    /// The bytes at `place` for reading, valid until the next `&mut self`: a whole record's if one begins there, and
+    /// otherwise eight.
     #[inline(always)]
-    fn read(&self, block: u64) -> *const u8 {
+    fn read(&self, place: u64) -> *const u8 {
+        let block = place / PLACES;
         // SAFETY: the cache is reached through `&self` here and in `read_far`, neither of which keeps a reference into
-        // it, and `Mem` is not `Sync`.
-        let near = unsafe { (*self.near.get())[block as usize % WAYS] };
-        if near.tag | 1 == self.tag(block) {
-            near.at
-        } else {
-            self.read_far(block)
+        // it, and `Mem` is not `Sync`. The offset is inside the block.
+        unsafe {
+            let near = (*self.near.get())[block as usize % WAYS];
+            if near.tag | MAY_WRITE == self.tag(block) {
+                near.at.add((place % PLACES) as usize * PLACE)
+            } else {
+                self.read_far(place)
+            }
         }
     }
 
     #[inline(never)]
-    fn read_far(&self, block: u64) -> *const u8 {
-        let at = self
-            .heap
-            .arena
-            .unit(self.table.find(&self.heap.arena, block));
+    fn read_far(&self, place: u64) -> *const u8 {
+        let (block, offset) = (place / PLACES, (place % PLACES) as usize);
+        let tag = self.tag(block) & !MAY_WRITE;
         // SAFETY: as in `read`.
-        unsafe {
-            (*self.near.get())[block as usize % WAYS] = Near {
-                tag: self.tag(block) & !1,
-                at,
+        let near = unsafe { &mut (*self.near.get())[block as usize % WAYS] };
+        if near.tag == tag | PACKED {
+            let reads = near.at.addr() % GRAIN;
+            // SAFETY: the count is less than the grain a unit's address is a multiple of.
+            let bytes = unsafe { near.at.sub(reads) };
+            // SAFETY: as for `near`.
+            let copies = unsafe { &mut *self.copies.get() };
+            if reads + 1 < HOT || copies.used == WAYS {
+                near.at = near.at.map_addr(|at| at - reads + (reads + 1).min(HOT));
+                return packed::in_packed(bytes, offset);
             }
+            let blocks = copies
+                .blocks
+                .get_or_insert_with(|| Box::new([const { Whole([0; BLOCK]) }; WAYS]));
+            let arena = &self.heap.arena;
+            let copy = blocks[copies.used].0.as_mut_ptr();
+            copies.used += 1;
+            packed::unpack(arena, self.table.find(arena, block), copy);
+            *near = Near { tag, at: copy };
+            // SAFETY: the offset is inside the copy.
+            return unsafe { copy.add(offset * PLACE) };
+        }
+        let arena = &self.heap.arena;
+        let unit = self.table.find(arena, block);
+        let class = arena.class(unit);
+        let at = arena.unit(unit, class);
+        *near = Near {
+            tag: if class == WHOLE { tag } else { tag | PACKED },
+            at,
         };
-        at
+        packed::at(arena, unit, offset)
     }
 
     /// The bytes of `block` as this world's alone. An absent block of the run `run` is made, of zeros; any other stays
@@ -160,10 +214,10 @@ impl Mem {
 
     #[inline(never)]
     fn write_far(&mut self, block: u64, run: Option<u64>) -> *mut u8 {
-        let mut unit = self.table.own(&self.heap.arena, &mut self.units, block);
+        let (mut unit, copied) = self.table.own(&self.heap.arena, &mut self.units, block);
         if unit == ZERO {
             let Some(run) = run else {
-                return self.heap.arena.unit(ZERO);
+                return self.heap.arena.unit(ZERO, WHOLE);
             };
             let (kind, blocks) = self.run_head(run);
             let first = run / PLACES;
@@ -172,20 +226,22 @@ impl Mem {
                 "a write to block {block} of a list whose room was reclaimed or is another world's"
             );
             let arena = &self.heap.arena;
-            unit = empty(arena, &mut self.units);
-            arena.state(unit).store(VALUES, Ordering::Relaxed);
+            unit = new_block(arena, &mut self.units, VALUES);
             // SAFETY: the entry is this world's alone and nothing touched the table since.
             unsafe { *self.table.entry(arena, &mut self.units, block) = unit };
         }
+        if copied {
+            self.loose.push(block);
+        }
         let arena = &self.heap.arena;
         if block <= self.young / PLACES {
-            let state = arena.state(unit).load(Ordering::Relaxed);
+            let state = arena.state(unit);
             if state & WRITTEN == 0 {
-                arena.state(unit).store(state | WRITTEN, Ordering::Relaxed);
+                arena.set_state(unit, state | WRITTEN);
                 self.written.push(block);
             }
         }
-        let at = arena.unit(unit);
+        let at = arena.unit(unit, WHOLE);
         let tag = self.tag(block);
         self.near.get_mut()[block as usize % WAYS] = Near { tag, at };
         at
@@ -199,7 +255,7 @@ impl Mem {
         // SAFETY: `sound` holds the record inside the block, whatever bytes stand there, and every pattern of bytes is a
         // `T` (`Field`). The block stays as it is until a `&mut self`.
         unsafe {
-            let at = self.read(place / PLACES).add(offset * PLACE);
+            let at = self.read(place);
             let head = *at.cast::<Head>();
             if !sound::<T>(head, offset) {
                 not_a(T::NAME, place, head.kind);
@@ -227,15 +283,9 @@ impl Mem {
     /// Whether `r` names a record of its type that is alive: what a memo that outlives a trace asks before it uses one.
     pub fn stands<T: Record + ?Sized>(&self, r: Ref<T>) -> bool {
         let place = r.place();
-        // SAFETY: a head is two bytes of the block.
-        unsafe {
-            (*self
-                .read(place / PLACES)
-                .add((place % PLACES) as usize * PLACE)
-                .cast::<Head>())
-            .kind
-                == T::KIND
-        }
+        // SAFETY: a head is two bytes of the eight.
+        let head = unsafe { *self.read(place).cast::<Head>() };
+        sound::<T>(head, (place % PLACES) as usize)
     }
 
     /// A new record, every field and the `tail` elements of its row zero.
@@ -272,8 +322,21 @@ impl Mem {
         let used = self.next % PLACES;
         if used != 0 && self.at.is_null() {
             let at = self.write(self.next / PLACES, None);
-            // SAFETY: `used` is less than the block's places.
-            self.at = unsafe { at.add(used as usize * PLACE) };
+            // SAFETY: a whole block of this world's alone. A packed one kept nothing of the dead records before `next`,
+            // which the next record's head has to be reached over.
+            unsafe {
+                let end = Heads::new(at)
+                    .map(|(offset, _, places)| offset + places)
+                    .last();
+                let end = end.unwrap_or(0);
+                if end < used as usize {
+                    *at.add(end * PLACE).cast::<Head>() = Head {
+                        kind: 0,
+                        places: (used as usize - end) as u8,
+                    };
+                }
+                self.at = at.add(used as usize * PLACE);
+            }
             self.left = (PLACES - used) as usize;
             if places <= self.left {
                 return;
@@ -285,14 +348,13 @@ impl Mem {
     }
 
     /// Puts a new block of zeros at the number `block`, which the world never used.
-    fn begin(&mut self, block: u64, state: u8) -> *mut u8 {
+    fn begin(&mut self, block: u64, state: u32) -> *mut u8 {
         assert!(
             (block + 1) * PLACES < HANDLES_END,
             "a path's 2^48 places are used up"
         );
         let arena = &self.heap.arena;
-        let unit = empty(arena, &mut self.units);
-        arena.state(unit).store(state, Ordering::Relaxed);
+        let unit = new_block(arena, &mut self.units, state);
         let first = block - block % ENTRIES as u64;
         if self.leaf.is_null() || self.leaf_block != first {
             self.leaf = self.table.entry(arena, &mut self.units, first);
@@ -305,7 +367,7 @@ impl Mem {
             *entry = unit;
         }
         self.fresh += 1;
-        let at = arena.unit(unit);
+        let at = arena.unit(unit, WHOLE);
         let tag = self.tag(block);
         self.near.get_mut()[block as usize % WAYS] = Near { tag, at };
         at
@@ -326,11 +388,7 @@ impl Mem {
             blocks < 1 << 40 && (first + blocks) * PLACES < HANDLES_END,
             "a run past a path's 2^48 places"
         );
-        let state = if kind == RUN_VALUES {
-            VALUES
-        } else {
-            crate::arena::BYTES
-        };
+        let state = if kind == RUN_VALUES { VALUES } else { BYTES };
         let at = self.begin(first, state);
         // SAFETY: a block holds 32 numbers of 64 bits. The head as a value is none that names a record.
         unsafe { *at.cast::<u64>() = u64::from(kind) | blocks << 8 };
@@ -344,12 +402,7 @@ impl Mem {
     #[inline(always)]
     pub(crate) fn cell(&self, place: u64) -> Value {
         // SAFETY: any eight bytes of a block are a `Value`.
-        unsafe {
-            *self
-                .read(place / PLACES)
-                .cast::<Value>()
-                .add((place % PLACES) as usize)
-        }
+        unsafe { *self.read(place).cast::<Value>() }
     }
 
     /// The value `index` places behind `first`, the first place of a run's or a row's values, to be written.
@@ -364,13 +417,24 @@ impl Mem {
     /// The kind and the size in blocks of the run whose first place behind the head is `place`; anything else where that stands no more.
     pub(crate) fn run_head(&self, place: u64) -> (u8, u64) {
         // SAFETY: as in `cell`.
-        let head = unsafe { *self.read(place / PLACES).cast::<u64>() };
+        let head = unsafe { *self.read(place - 1).cast::<u64>() };
         (head as u8, head >> 8)
+    }
+
+    /// Packs what this world made, copied or lost records of since the last fork, for the next one to share.
+    pub(crate) fn pack(&mut self) {
+        let loose = std::mem::take(&mut self.loose);
+        let made = self.unpacked..self.next.div_ceil(PLACES);
+        for block in loose.into_iter().chain(made) {
+            self.table.pack(&self.heap.arena, &mut self.units, block);
+        }
+        self.unpacked = self.next / PLACES;
+        self.forget();
     }
 
     /// Bytes of units in use, without the spare ones of this thread.
     pub(crate) fn held(&self) -> usize {
-        self.heap.held() - self.units.spare() * UNIT
+        self.heap.held() - self.units.spare()
     }
 
     /// Lets go of the table and everything the last trace knew, for a root that takes it over.
@@ -391,7 +455,7 @@ impl Drop for Mem {
 pub(crate) struct Heads<'a> {
     at: *const u8,
     place: usize,
-    of: PhantomData<&'a [u8; UNIT]>,
+    of: PhantomData<&'a [u8; BLOCK]>,
 }
 
 impl Heads<'_> {

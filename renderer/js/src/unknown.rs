@@ -7,7 +7,7 @@ use crate::object::{Realm, tag};
 use crate::operate;
 use crate::store::Name;
 use renderer_content::code::Compare;
-use renderer_heap::{Mem, Ref, Value, record};
+use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
     /// An unknown as this path knows it. Two paths that share one share the block until one of them learns something.
@@ -24,6 +24,24 @@ record! {
         /// The unknowns it was made of.
         first: Ref<Unknown>,
         second: Ref<Unknown>,
+        /// What the path has settled of it beyond `truth` and `settled`, if anything.
+        domain: Ref<Domain>,
+    }
+}
+
+record! {
+    /// What a path has settled of an unknown by the questions it asked.
+    pub struct Domain = 7 {
+        /// Whether the number it converts to may still be NaN.
+        may_be_nan: u16,
+        /// Whether the ends belong to the interval.
+        low_open: u16,
+        high_open: u16,
+        /// Where the number it converts to lies, if it is one.
+        low: f64,
+        high: f64,
+        /// Questions no other field answers: the comparison, the other value and the answer, in threes.
+        asked: List,
     }
 }
 
@@ -130,43 +148,140 @@ pub fn operate<const N: usize>(
 
 /// The answer to `question` on this path, if its values or an earlier answer fix it, or the driver just gave one, which
 /// the path then holds to.
-///
-/// Residual: an order (`<`, `>=`) and an equality denied are answered and not kept, so the same question may later get
-/// the other answer. The next diff keeps them as an interval and a list of excluded values beside `settled`; until
-/// then a page that asks `u < 5` twice shows a world in which it is both.
 #[inline(never)]
 pub fn ask(mem: &mut Mem, path: Ref<Path>, question: Question) -> Option<bool> {
     if let Some(question) = question.map(|v| known(mem, v)) {
         return Some(question.of_known());
     }
-    if let Question::Truth(v) = question {
-        let truth = mem.get(as_unknown(v)?).truth;
-        if truth != 0 {
-            return Some(truth == 2);
-        }
+    if let Some(answer) = settled(mem, question) {
+        return Some(answer);
     }
     let answer = std::mem::take(&mut mem.edit(path).answer);
     if answer == 0 {
         return None;
     }
-    let yes = answer == 2;
-    match question {
-        Question::Truth(v) => mem.edit(as_unknown(v)?).truth = answer,
-        Question::Nullish(_) => {}
-        Question::Compare(compare, a, b) => {
-            let equal = compare == Compare::StrictEqual && yes
-                || compare == Compare::StrictNotEqual && !yes;
-            let (unknown, value) = if as_unknown(a).is_some() {
-                (a, b)
-            } else {
-                (b, a)
-            };
-            if let (true, Some(value), Some(r)) = (equal, known(mem, value), as_unknown(unknown)) {
-                mem.edit(r).settled = value;
-            }
-        }
+    settle(mem, question, answer == 2);
+    Some(answer == 2)
+}
+
+/// The question with the unknown first and without a negation, whether its answer is the negated one, and the unknown.
+fn normal(mem: &Mem, question: Question) -> (Ref<Unknown>, Compare, Value, bool) {
+    let (compare, a, b) = match question {
+        Question::Truth(_) => unreachable!("an unknown's own field answers whether it is truthy"),
+        // §7.2.14 IsLooselyEqual: undefined and null are equal to themselves and each other alone.
+        Question::Nullish(v) => (Compare::Equal, v, Value::NULL),
+        Question::Compare(compare, a, b) => (compare, a, b),
+    };
+    let (compare, negated) = match compare {
+        Compare::StrictNotEqual => (Compare::StrictEqual, true),
+        Compare::NotEqual => (Compare::Equal, true),
+        compare => (compare, false),
+    };
+    if let (Some(r), None) = (as_unknown(a), known(mem, a)) {
+        return (r, compare, b, negated);
     }
-    Some(yes)
+    let turned = match compare {
+        Compare::Less => Compare::Greater,
+        Compare::LessEqual => Compare::GreaterEqual,
+        Compare::Greater => Compare::Less,
+        Compare::GreaterEqual => Compare::LessEqual,
+        same => same,
+    };
+    (
+        as_unknown(b).expect("a question of known values is answered before"),
+        turned,
+        a,
+        negated,
+    )
+}
+
+/// The number an order compares an unknown with, if the question is one that an interval answers.
+fn bound(mem: &Mem, compare: Compare, other: Value) -> Option<f64> {
+    let order = !matches!(compare, Compare::Equal | Compare::StrictEqual);
+    known(mem, other)
+        .filter(|_| order)
+        .and_then(Value::as_number)
+}
+
+/// What the path has settled already.
+///
+/// Residual: the questions in `asked` are looked through one by one, so an unknown compared with many different values
+/// costs their number at each. The diff that builds the heap's map looks them up; until then a `switch` of n cases
+/// over one unknown takes n^2 steps that nobody is charged for.
+fn settled(mem: &Mem, question: Question) -> Option<bool> {
+    if let Question::Truth(v) = question {
+        let truth = mem.get(as_unknown(v)?).truth;
+        return (truth != 0).then_some(truth == 2);
+    }
+    let (unknown, compare, other, negated) = normal(mem, question);
+    let domain = mem.get(mem.get(unknown).domain.some()?);
+    if let Some(k) = bound(mem, compare, other) {
+        let nan = domain.may_be_nan != 0;
+        let (low, high) = (domain.low, domain.high);
+        let (low_open, high_open) = (domain.low_open != 0, domain.high_open != 0);
+        let (all, none) = match compare {
+            Compare::Less => (high < k || high == k && high_open, low >= k),
+            Compare::LessEqual => (high <= k, low > k || low == k && low_open),
+            Compare::Greater => (low > k || low == k && low_open, high <= k),
+            _ => (low >= k, high < k || high == k && high_open),
+        };
+        return if none || k.is_nan() {
+            Some(false)
+        } else {
+            (all && !nan).then_some(true)
+        };
+    }
+    let asked = domain.asked;
+    let at = |i| asked.get(mem, i).expect("questions are kept in threes");
+    let same = |i: &u32| at(*i) == Value::int(compare as i32) && at(*i + 1) == other;
+    let found = (0..asked.len()).step_by(3).find(same)?;
+    Some((at(found + 2) == Value::TRUE) != negated)
+}
+
+fn settle(mem: &mut Mem, question: Question, yes: bool) {
+    if let Question::Truth(v) = question {
+        let r = as_unknown(v).expect("a question of known values is answered before");
+        mem.edit(r).truth = if yes { 2 } else { 1 };
+        return;
+    }
+    let (unknown, compare, other, negated) = normal(mem, question);
+    let yes = yes != negated;
+    if let (Compare::StrictEqual, true, Some(value)) = (compare, yes, known(mem, other)) {
+        mem.edit(unknown).settled = value;
+        return;
+    }
+    let domain = mem.get(unknown).domain.some().unwrap_or_else(|| {
+        let (r, new) = mem.make::<Domain>(0);
+        (new.may_be_nan, new.low, new.high) = (1, f64::NEG_INFINITY, f64::INFINITY);
+        mem.edit(unknown).domain = r;
+        r
+    });
+    if let Some(k) = bound(mem, compare, other) {
+        let d = mem.edit(domain);
+        if yes {
+            d.may_be_nan = 0;
+        }
+        // A denied order leaves the other side of the bound, or NaN, which `may_be_nan` keeps.
+        let (from_above, open) = match (compare, yes) {
+            (Compare::Less, true) | (Compare::GreaterEqual, false) => (true, true),
+            (Compare::LessEqual, true) | (Compare::Greater, false) => (true, false),
+            (Compare::Greater, true) | (Compare::LessEqual, false) => (false, true),
+            _ => (false, false),
+        };
+        if from_above && k <= d.high {
+            d.high_open = u16::from(open || k == d.high && d.high_open != 0);
+            d.high = k;
+        } else if !from_above && k >= d.low {
+            d.low_open = u16::from(open || k == d.low && d.low_open != 0);
+            d.low = k;
+        }
+        return;
+    }
+    let mut asked = mem.get(domain).asked;
+    for v in [Value::int(compare as i32), other, Value::boolean(yes)] {
+        asked = asked.push(mem, v);
+    }
+    mem.edit(domain).asked = asked;
 }
 
 impl Path {

@@ -162,18 +162,8 @@ pub unsafe trait Record: 'static {
 
     fn trace(&self, tracer: &mut Tracer<'_>);
 
-    /// The places a reference to a record of the size `places` covers: its size, and at least its fields.
-    #[inline(always)]
-    fn span(places: usize) -> usize {
-        let fields = Self::BASE.div_ceil(PLACE);
-        if Self::Tail::EACH == 0 {
-            fields
-        } else if fields <= 1 {
-            places
-        } else {
-            places.max(fields)
-        }
-    }
+    /// Places the fields before the row take, the least any record of the type has.
+    const FIELDS: usize = Self::BASE.div_ceil(PLACE);
 
     /// Places a record with `tail` elements in its tail takes.
     #[inline(always)]
