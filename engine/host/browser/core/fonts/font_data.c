@@ -26,6 +26,7 @@ typedef struct {
     size_t          base;     /* an instance's face in the table; its own place for a file's face, which alone has a `key` */
     int            *coords;   /* an instance's normalized position, one for each axis of the face */
     unsigned        ncoords;
+    bool            pictures; /* asked once, since HarfBuzz keeps the tables it reads for it */
 } WebFace;
 
 /* Interned by their bytes, immutable once made. A leak between worlds would show in the `webfont` document, whose arms
@@ -50,6 +51,16 @@ const OpenTypeMetrics *font_data_metrics(FontId f)
 hb_font_t *font_data_harfbuzz(FontId f)
 {
     return font_data_is_installed(f) ? harfbuzz_shaper_installed_font((InstalledFont)f) : web_face(f)->hb;
+}
+
+const uint8_t *font_data_pictures(FontId f, size_t *len, unsigned *index)
+{
+    const WebFace *w = font_data_is_installed(f) ? NULL : g_web[web_face(f)->base];
+
+    if (w == NULL || !w->pictures) return NULL;
+    *len = w->metrics.len;
+    *index = w->index;
+    return w->metrics.sfnt;
 }
 
 const char *font_data_name(FontId f)
@@ -103,6 +114,7 @@ static FontId web_face_new(const char *key, unsigned index, const uint8_t *sfnt,
     strcpy(w->key, key);
     w->index = index;
     if (open_type_metrics_read(&w->metrics, sfnt, len, index)) w->hb = harfbuzz_shaper_font_new(&w->metrics, index);
+    w->pictures = w->hb != NULL && hb_ot_color_has_png(hb_font_get_face(w->hb));
     return web_id(g_web_n - 1);
 }
 
