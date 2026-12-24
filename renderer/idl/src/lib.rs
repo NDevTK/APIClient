@@ -68,23 +68,9 @@ pub type Argument = (TypeId, Given);
 /// The place of a type in [`TYPES`].
 pub type TypeId = u16;
 
-/// That of `any`.
-pub static ANY: TypeId = {
-    let mut i = 0;
-    while !matches!(TYPES[i], Type::Any) {
-        i += 1;
-    }
-    i as TypeId
-};
-
-/// That of DOMString.
-pub static TEXT: TypeId = {
-    let mut i = 0;
-    while !matches!(TYPES[i], Type::Text(TextKind::Plain)) {
-        i += 1;
-    }
-    i as TypeId
-};
+/// Those of `any` and of DOMString.
+pub const ANY: TypeId = table::T::Any as TypeId;
+pub const TEXT: TypeId = table::T::DOMString as TypeId;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Given {

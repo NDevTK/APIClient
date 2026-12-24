@@ -642,7 +642,7 @@ pub fn tables() -> Tables {
     let encode = machine(&mut tables, "encode", 0, url_record::encode);
     let divide = machine(&mut tables, "divide", 4, search_params::divide);
     let write_form = machine(&mut tables, "write_form", 3, search_params::write);
-    for interface in &INTERFACES {
+    for interface in INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
             "DOMException" => Intrinsic::ErrorPrototype as builtins::Home,
