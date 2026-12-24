@@ -371,7 +371,10 @@ impl Interpreter<'_> {
                     Some(place) => unreachable!("a new object's accessor lies at {place:?}"),
                     None => {
                         // Web IDL §3.7.6 Attributes: those of an interface are enumerable.
-                        let shown = if native.home < HOMES { 0 } else { ENUMERABLE };
+                        // ECMAScript gives the global object no accessor: those that it has are a Window's.
+                        let is_own =
+                            native.home < HOMES && native.home != Intrinsic::Global as Home;
+                        let shown = if is_own { 0 } else { ENUMERABLE };
                         self.add(mem, home, key, accessor, CONFIGURABLE | ACCESSOR | shown);
                     }
                 }

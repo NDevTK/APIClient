@@ -559,7 +559,7 @@ pub fn is_extensible(s: &mut Step<'_, '_>) -> Next {
 pub fn prevent_extensions(s: &mut Step<'_, '_>) -> Next {
     let r = s.object(A);
     if !s.mem.get(r).is(Class::Proxy) {
-        if !Window::may_be_fixed(s.mem, r) {
+        if !Window::may_be_fixed(s.mem, r) || s.interpreter.has_names(s.mem, r) {
             return Next::Return(Value::FALSE);
         }
         s.mem.edit(r).raise(flag::FIXED);

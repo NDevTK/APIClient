@@ -35,6 +35,8 @@ record! {
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.
         held: List,
         location: Value,
+        /// Of each `storage::Kind`: a hole, its area, or the object that a script found it by.
+        pub areas: [Value; 2],
     }
 }
 
@@ -165,6 +167,7 @@ pub fn open(
     new.tasks = tasks;
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     new.event = Value::UNDEFINED;
+    new.areas = [Value::HOLE; 2];
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     platform::set(
         mem,

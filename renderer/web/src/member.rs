@@ -3,7 +3,7 @@
 
 use crate::convert::{self, Now};
 use crate::select::Queries;
-use crate::{BUILT, collection, event, handler, platform, reflect, script, tasks};
+use crate::{BUILT, collection, event, handler, platform, reflect, script, storage, tasks};
 use renderer_dom::node::{constructor_home, prototype_home};
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_html::Html;
@@ -129,6 +129,11 @@ pub struct Web {
     pub deliver: Machine,
     /// `forward`.
     forward: Machine,
+    /// Those of `storage`, and the numbers of the functions that begin them.
+    pub read_named: Machine,
+    pub write_named: Machine,
+    pub reads_named: u32,
+    pub writes_named: u32,
     arguments: Machine,
     /// Web IDL §2.13.5.13 [LegacyUnforgeable]: beside an interface the object of a realm that has such members of it, and their
     /// names. Each new object of the interface gets them as its own.
@@ -485,6 +490,16 @@ pub fn tables() -> Tables {
     let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
     let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
     let forward = machine(&mut tables, "forward", 1, forward);
+    let read_named = machine(&mut tables, "read_named", 1, storage::reads_name);
+    let write_named = machine(&mut tables, "write_named", 0, storage::writes_name);
+    let mut function = |run| {
+        let number = tables.natives.len() as u32;
+        let native = Native::of(0, "", 0, Run::Now(run)).role(Role::Loose);
+        tables.natives.push(native);
+        number
+    };
+    let reads_named = function(storage::read_named);
+    let writes_named = function(storage::write_named);
     for interface in &INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -512,8 +527,15 @@ pub fn tables() -> Tables {
     crate::ambient::console(&mut tables);
     tables.global = (Class::Platform, prototype_home(Home::Window));
     tables.exotic = Exotic {
-        own: collection::own,
+        own: |interpreter, mem, r, key| {
+            storage::own(interpreter, mem, r, key)
+                .or_else(|| collection::own(interpreter, mem, r, key))
+        },
         indices: collection::indices,
+        names: storage::names,
+        reads: storage::reads,
+        writes: storage::writes,
+        deletes: storage::deletes,
     };
     // A machine of a member has a number of its own beside that of the function that begins it.
     for of in &mut bound {
@@ -546,6 +568,10 @@ pub fn tables() -> Tables {
         clone,
         deliver,
         forward,
+        read_named,
+        write_named,
+        reads_named,
+        writes_named,
         arguments,
         unforgeable,
     });

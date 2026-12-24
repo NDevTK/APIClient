@@ -91,7 +91,27 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
                 return Next::More;
             }
             s.set(AT, Value::int(0));
-            s.to(2)
+            s.to(6)
+        }
+        // The names it gives them.
+        6 => {
+            let names = s.interpreter.store.tables.exotic.names;
+            let is_platform = s.mem.get(r).is(Class::Platform);
+            let names = is_platform.then(|| names(s.interpreter, s.mem, r));
+            let Some(map) = names.flatten() else {
+                return s.to(2);
+            };
+            let end = s.mem.get(map).end();
+            let to = end.min(at + PIECE);
+            let store = s.interpreter.store;
+            let keys: Vec<_> = (at..to)
+                .filter_map(|position| Map::entry(s.mem, map, position)?.key.as_name())
+                .map(|name| Key::of(store, Name(name)).kept())
+                .collect();
+            push(s, &keys);
+            let ended = to == end;
+            s.set(AT, Value::int(if ended { 0 } else { to as i32 }));
+            if ended { s.to(2) } else { Next::More }
         }
         2 => {
             let Some(of) = elements(s.mem, r) else {

@@ -78,6 +78,11 @@ fn check(name: &str) {
 }
 
 #[test]
+fn storage_keeps_what_it_is_given() {
+    check("storage");
+}
+
+#[test]
 fn trees_change_as_in_chrome() {
     check("tree");
 }

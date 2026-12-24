@@ -163,6 +163,8 @@ pub enum Refusal {
     Redefined,
     /// ECMAScript §10.4.5.3 [[DefineOwnProperty]] ( P, Desc ): a typed array has no such element.
     NoIndex,
+    /// A named property of the web is to be an accessor.
+    Named,
 }
 
 /// Keys past which an object that gets them by computed names keeps them in a map.
@@ -418,6 +420,11 @@ impl Interpreter<'_> {
             let ends =
                 object.is(Class::TypedArray) && typed_array::index(self.store, key).is_some();
             let above = object.prototype;
+            if object.is(Class::Platform)
+                && let Some(getter) = (self.store.tables.exotic.reads)(self, mem, at, key)
+            {
+                return Got::Getter(getter);
+            }
             if let Some(property) = self.own(mem, at, key) {
                 return got(mem, property);
             }
@@ -484,6 +491,13 @@ impl Interpreter<'_> {
         value: Value,
         receiver: Value,
     ) -> Put {
+        // Web IDL §3.9.2 [[Set]]: the named property setter, where the receiver is the object itself.
+        if mem.get(into).is(Class::Platform)
+            && receiver == Value::object(into)
+            && let Some(setter) = (self.store.tables.exotic.writes)(self, mem, into, key)
+        {
+            return Put::Setter(setter);
+        }
         let mut at = into;
         let found = loop {
             let object = mem.get(at);
@@ -785,6 +799,16 @@ impl Interpreter<'_> {
                 Put::Done
             };
         }
+        // Web IDL §3.9.3 [[DefineOwnProperty]].
+        if mem.get(r).is(Class::Platform)
+            && let Some(setter) = (self.store.tables.exotic.writes)(self, mem, r, key)
+        {
+            return if to.is_accessor() {
+                Put::Refused(Refusal::Named)
+            } else {
+                Put::Setter(setter)
+            };
+        }
         let flag = |given: Option<bool>, attribute| {
             if given == Some(true) { attribute } else { 0 }
         };
@@ -946,6 +970,9 @@ impl Interpreter<'_> {
         let Some(old) = self.own(mem, r, key) else {
             return true;
         };
+        if old.place == Place::Computed && mem.get(r).is(Class::Platform) {
+            return (self.store.tables.exotic.deletes)(self, mem, r, key);
+        }
         if !old.has(CONFIGURABLE) || matches!(old.place, Place::Length | Place::Computed) {
             return false;
         }
@@ -1029,6 +1056,12 @@ impl Interpreter<'_> {
         if frozen {
             object.raise(flag::SPECIAL | flag::SPECIAL_INDEX);
         }
+    }
+
+    /// Whether the object has named properties that script writes. Web IDL §3.9.5 [[PreventExtensions]]: it always takes more.
+    pub fn has_names(&self, mem: &Mem, r: Ref<Object>) -> bool {
+        let names = self.store.tables.exotic.names;
+        mem.get(r).is(Class::Platform) && names(self, mem, r).is_some()
     }
 
     /// Whether a key is one no script sees.
