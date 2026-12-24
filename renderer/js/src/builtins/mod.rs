@@ -24,6 +24,7 @@ pub mod error;
 pub mod function_;
 pub mod global;
 pub mod helper;
+pub mod intl;
 pub mod iterator;
 pub mod json;
 pub mod map;
@@ -173,6 +174,11 @@ impl Native {
         self
     }
 
+    pub const fn data(mut self, data: u16) -> Native {
+        self.data = data;
+        self
+    }
+
     pub const fn getter(self) -> Native {
         self.role(Role::Getter)
     }
@@ -288,6 +294,7 @@ impl Tables {
             buffer::NATIVES,
             typed_array::NATIVES,
             base64::NATIVES,
+            intl::NATIVES,
         ];
         let constants = [
             global::CONSTANTS,
@@ -306,6 +313,7 @@ impl Tables {
             date::CONSTANTS,
             buffer::CONSTANTS,
             typed_array::CONSTANTS,
+            intl::CONSTANTS,
         ];
         let made = |&(this, class, above): &(Intrinsic, Class, Intrinsic)| Made {
             class,

@@ -159,6 +159,8 @@ classes! {
     Proxy = 3,
     /// ECMAScript §21.4.6 Properties of Date Instances: the time value.
     Date = 1,
+    /// ECMA-402 §11.4 and §16.4: the service, the text of its settings, and the function that its `format` gives.
+    Intl = 3,
     /// ECMAScript §27.1.3 iterator helpers and the wrapper of Iterator.from: the iterator, its `next`, and the helper's own.
     IteratorHelper = 8,
     WrappedIterator = 2,

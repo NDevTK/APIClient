@@ -1,0 +1,701 @@
+# Google Chrome for Testing 159.0.8154.112
+ta	latn	unit				degree	short	engineering		always	auto	1	0	1			auto	1	halfExpand	auto	9995	integer 10|exponentSeparator E|exponentInteger 3|literal  |unit டிகி.
+ja	latn	currency	CNY	symbol	standard			standard		false	negative	1	2	2			auto	1	halfCeil	auto	10	currency 元|literal  |integer 10|decimal .|fraction 00
+de-AT	beng	currency	BRL	narrowSymbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	1000000000000	currency R$|literal  |integer ১|group .|integer ০০০|group .|integer ০০০|group .|integer ০০০|group .|integer ০০০
+et	latn	currency	CHF	symbol	standard			standard		always	auto	1	2	2			auto	1	halfExpand	auto	0.00026194222597405314	integer 0|decimal ,|fraction 00|literal  |currency CHF
+de-CH	latn	decimal						standard		auto	auto	1			3	5	auto	1	halfExpand	auto	100	integer 100
+sv	latn	currency	PLN	symbol	standard			standard		auto	auto	1	0	0			auto	1	halfExpand	stripIfInteger	1	integer 1|literal  |currency PLN
+ja	latn	decimal						standard		auto	auto	1	2	3	2	2	morePrecision	1	halfExpand	auto	-2	minusSign -|integer 2|decimal .|fraction 00
+hi	latn	decimal						standard		auto	exceptZero	1			3	3	auto	1	halfExpand	stripIfInteger	70705	plusSign +|integer 70|group ,|integer 700
+pa	latn	decimal						standard		false	never	1	0	3			auto	1	halfExpand	auto	-36809	integer 36809
+fr-CH	latn	decimal						standard		min2	auto	1			1	1	auto	1	halfExpand	auto	999.4999999999999	integer 1000
+fa	arabext	decimal						scientific		auto	negative	1	0	3			auto	1	halfExpand	auto	-8.01	literal ‎|minusSign −|integer ۸|decimal ٫|fraction ۰۱|exponentSeparator ×۱۰^|exponentInteger ۰
+de	arab	decimal						scientific		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	-14640442724.339664	literal ؜|minusSign -|integer ١|decimal ٫|fraction ٤٦٤|exponentSeparator اس|exponentInteger ١٠
+pt-BR	latn	unit				day	long	standard		auto	auto	5	0	3			auto	1	halfFloor	auto	0.6234063755255193	integer 00|group .|integer 000|decimal ,|fraction 623|literal  |unit dia
+en-GB	latn	decimal						standard		always	auto	1	0	3			auto	1	expand	auto	2	integer 2
+nl-BE	latn	currency	USD	code	standard			standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	0.000001234	currency USD|literal  |integer 0
+uz-Cyrl	latn	decimal						engineering		always	auto	5	2	2			auto	1	halfExpand	stripIfInteger	1	integer 00|group  |integer 001|exponentSeparator E|exponentInteger 0
+hu	latn	decimal						standard		auto	exceptZero	1	0	3			auto	1	halfExpand	auto	41253	plusSign +|integer 41|group  |integer 253
+lt	latn	unit				kilometer	narrow	compact	long	min2	exceptZero	1	0	0	1	2	morePrecision	1	halfExpand	auto	9995	plusSign +|integer 10|literal  |compact tūkstančių|literal  |unit km
+hi	arabext	decimal						scientific		auto	auto	1			2	5	auto	1	halfExpand	stripIfInteger	2	integer ۲|exponentSeparator ×۱۰^|exponentInteger ۰
+pl	latn	decimal						standard		auto	auto	1	2	4			auto	1	halfExpand	auto	0.0007237666121218354	integer 0|decimal ,|fraction 0007
+ca	latn	currency	XXX	symbol	standard			standard		auto	negative	1	2	2			auto	1	halfExpand	auto	0.000001234	integer 0|decimal ,|fraction 00|literal  |currency XXX
+zh	latn	currency	SEK	symbol	standard			standard		auto	always	1	2	2			auto	1	expand	auto	-8.87	minusSign -|currency SEK|literal  |integer 8|decimal .|fraction 87
+es	fullwide	percent						standard		auto	auto	1	0	0			auto	1	halfCeil	auto	99949999.99999999	integer ９|group .|integer ９９５|group .|integer ０００|group .|integer ０００|literal  |percentSign %
+cs	fullwide	percent						standard		always	auto	1	0	0			auto	1	halfCeil	auto	NaN	nan NaN|literal  |percentSign %
+tr	deva	currency	CNY	code	standard			standard		false	auto	1	2	2			auto	1	halfExpand	auto	-1e+21	minusSign -|currency CNY|literal  |integer १०००००००००००००००००००००|decimal ,|fraction ००
+el	latn	decimal						standard		auto	auto	1	1	2			auto	1	halfCeil	auto	3.67	integer 3|decimal ,|fraction 67
+ta	latn	currency	SAR	symbol	standard			standard		auto	negative	5	2	2			auto	1	trunc	auto	1000000	currency SAR|literal  |integer 10|group ,|integer 00|group ,|integer 000|decimal .|fraction 00
+lv	hanidec	currency	USD	symbol	standard			standard		auto	never	1	3	6			auto	1	halfExpand	auto	Infinity	infinity ∞|literal  |currency $
+de	latn	decimal						scientific		auto	auto	1	0	3			auto	1	trunc	auto	1.005	integer 1|decimal ,|fraction 005|exponentSeparator E|exponentInteger 0
+nl	latn	decimal						standard		always	exceptZero	1	0	3			auto	1	expand	auto	1	plusSign +|integer 1
+vi	latn	decimal						standard		auto	auto	1	1	2			auto	1	halfExpand	auto	78015	integer 78|group .|integer 015|decimal ,|fraction 0
+hi	latn	percent						compact	short	min2	auto	5	0	1			auto	1	halfExpand	auto	NaN	nan NaN|unit %
+ko	latn	currency	EUR	symbol	accounting			standard		auto	auto	1	3	6			auto	1	halfExpand	stripIfInteger	-100000000000	literal (|currency €|integer 100|group ,|integer 000|group ,|integer 000|group ,|integer 000|literal )
+fr-CH	beng	unit				meter-per-second	short	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-0	minusSign -|integer ০|literal  |unit m/s
+en-CA	latn	decimal						standard		auto	auto	5	0	3			auto	1	halfTrunc	auto	6454	integer 06|group ,|integer 454
+ta	latn	decimal						standard		auto	auto	1	1	1			auto	1	halfExpand	auto	3.72	integer 3|decimal .|fraction 7
+nb	latn	unit				celsius	short	standard		auto	never	2	0	3			auto	1	halfExpand	auto	-0	integer 00|literal  |unit °C
+es-MX	latn	currency	GBP	symbol	standard			standard		auto	auto	1	2	4			auto	1	ceil	auto	32232	currency GBP|literal  |integer 32|group ,|integer 232|decimal .|fraction 00
+hu	latn	currency	JPY	name	standard			standard		auto	auto	1	0	0			auto	1	halfExpand	auto	1e+21	integer 1|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|literal  |currency japán jen
+it	latn	unit				kilogram-per-meter	short	standard		auto	auto	1	3	3			auto	1	halfExpand	auto	-1000000	minusSign -|integer 1|group .|integer 000|group .|integer 000|decimal ,|fraction 000|literal  |unit kg/m
+sw	latn	currency	USD	symbol	accounting			engineering		auto	auto	1	1	3			auto	1	halfExpand	auto	7.229537470266223e-7	currency US$|literal  |integer 722|decimal .|fraction 954|exponentSeparator E|exponentMinusSign -|exponentInteger 9
+az	latn	decimal						standard		auto	negative	1			3	6	auto	1	halfExpand	auto	24.840051494538784	integer 24|decimal .|fraction 8401
+sv	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	0	integer 0
+ro	latn	unit				foot	narrow	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	0.76	integer 0|decimal ,|fraction 76|literal  |unit ft
+de-CH	latn	currency	BRL	name	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	-89966	minusSign -|integer 89|group '|integer 966|literal  |currency Brasilianische Real
+ar-EG	arab	currency	KWD	name	standard			standard		auto	auto	1	3	3			auto	1	halfExpand	auto	-2	literal ؜|minusSign -|integer ٢|decimal ٫|fraction ٠٠٠|literal  |currency دينار كويتي
+ar	latn	unit				mile-per-gallon	short	standard		auto	always	5			3	6	auto	1	halfExpand	auto	9.995	literal ‎|plusSign +|integer 00|group ,|integer 009|decimal .|fraction 995|literal  |unit ميل/غالون
+da	latn	currency	CHF	symbol	standard			standard		false	auto	1	1	2			auto	1	halfExpand	auto	10000000	integer 10000000|decimal ,|fraction 0|literal  |currency CHF
+te	latn	decimal						standard		auto	auto	2	2	2			auto	250	halfExpand	auto	-0.000001234	minusSign -|integer 00|decimal .|fraction 00
+ro	latn	currency	SEK	symbol	standard			standard		auto	auto	1	3	4	1	4	morePrecision	1	halfExpand	auto	4	integer 4|decimal ,|fraction 000|literal  |currency SEK
+uk	latn	unit				percent	short	standard		auto	auto	1			1	4	auto	1	halfExpand	auto	-18.865918274968863	minusSign -|integer 18|decimal ,|fraction 87|unit %
+en-US	latn	currency	INR	symbol	standard			standard		auto	auto	1	2	4			auto	1	halfExpand	auto	2	currency ₹|integer 2|decimal .|fraction 00
+ta	latn	decimal						standard		always	auto	1	0	3			auto	1	ceil	auto	999.4999999999999	integer 999|decimal .|fraction 5
+nb	latn	decimal						standard		false	auto	2	2	3			auto	1	halfExpand	auto	3	integer 03|decimal ,|fraction 00
+ar-EG	arab	percent						scientific		false	auto	1	2	2			auto	1	halfExpand	stripIfInteger	1.42	integer ١|decimal ٫|fraction ٤٢|exponentSeparator أس|exponentInteger ٢|percentSign ٪|literal ؜
+ko	latn	decimal						standard		min2	negative	2			3	5	auto	1	halfCeil	stripIfInteger	99949.99999999999	integer 99|group ,|integer 950
+gu	latn	decimal						standard		always	exceptZero	1	0	3			auto	1	halfExpand	stripIfInteger	404.57139955833554	plusSign +|integer 404|decimal .|fraction 571
+id	latn	currency	JPY	symbol	standard			standard		auto	auto	1	0	0			auto	1	halfTrunc	auto	-56703	minusSign -|currency JP¥|integer 56|group .|integer 703
+ro	latn	currency	XXX	symbol	standard			standard		auto	auto	1	2	2			auto	1	floor	auto	99949.99999999999	integer 99|group .|integer 949|decimal ,|fraction 99|literal  |currency XXX
+ar	latn	percent						compact	long	min2	auto	1	0	3			auto	1	halfExpand	auto	73436	integer 7|decimal .|fraction 344|literal  |compact مليون|unit ٪
+sv	latn	currency	ILS	symbol	accounting			standard		always	auto	1			4	6	auto	1	halfExpand	auto	-2	minusSign −|integer 2|decimal ,|fraction 000|literal  |currency ₪
+de	latn	currency	SAR	code	standard			standard		auto	auto	1	0	1			auto	1	halfExpand	stripIfInteger	-0	minusSign -|integer 0|literal  |currency SAR
+pl	latn	decimal						standard		auto	always	1	1	2			auto	1	halfExpand	auto	9995000	plusSign +|integer 9|group  |integer 995|group  |integer 000|decimal ,|fraction 0
+hr	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	1.08	integer 1|decimal ,|fraction 08
+fa	arabext	percent						compact	short	min2	auto	1	2	2			auto	500	halfExpand	auto	-4.65	literal ‎|minusSign −|integer ۴۶۵|decimal ٫|fraction ۰۰|unit ٪
+bn	fullwide	unit				kilometer-per-hour	short	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-9.995	minusSign -|integer ９|decimal .|fraction ９９５|literal  |unit km/h
+th	latn	decimal						standard		false	exceptZero	1	0	3			auto	1	halfExpand	auto	78447	plusSign +|integer 78447
+cs	latn	unit				day	long	standard		auto	auto	1	0	3			auto	1	halfEven	auto	1	integer 1|literal  |unit den
+mr	deva	currency	BRL	code	standard			scientific		auto	auto	1	3	3	1	4	auto	1	halfExpand	stripIfInteger	4.09	currency BRL|literal  |integer ४|decimal .|fraction ०९|exponentSeparator E|exponentInteger ०
+fr-CH	latn	currency	EUR	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	-6.12	minusSign -|integer 6|decimal .|fraction 12|literal  |currency €
+uk	fullwide	currency	BRL	symbol	standard			scientific		auto	auto	5	0	3			auto	1	halfTrunc	auto	1000000000000000	integer ００|group  |integer ００１|exponentSeparator Е|exponentInteger １５|literal  |currency BRL
+nl-BE	latn	unit				liter	short	standard		auto	always	5	0	3			auto	1	halfExpand	auto	210.6258326675743	plusSign +|integer 00|group .|integer 210|decimal ,|fraction 626|literal  |unit l
+ta	latn	currency	ILS	symbol	accounting			standard		auto	always	5	0	3			auto	1	halfExpand	auto	NaN	plusSign +|currency ₪|nan NaN
+hi	latn	decimal						standard		auto	exceptZero	1			4	7	auto	1	halfEven	auto	99949999.99999999	plusSign +|integer 9|group ,|integer 99|group ,|integer 50|group ,|integer 000
+kn	latn	decimal						standard		auto	auto	1	2	2			auto	2	halfExpand	stripIfInteger	3	integer 3
+ta	latn	decimal						standard		auto	auto	2	0	3			auto	1	halfExpand	auto	8.72	integer 08|decimal .|fraction 72
+th	latn	unit				liter	narrow	standard		min2	auto	1	0	3			auto	1	halfExpand	auto	100000	integer 100|group ,|integer 000|unit ล.
+el	latn	percent						standard		auto	auto	1	0	2			auto	1	halfExpand	stripIfInteger	-8.7	minusSign -|integer 870|percentSign %
+ta	latn	currency	PLN	symbol	standard			standard		auto	auto	1			2	3	auto	1	halfExpand	auto	-219523.22567813098	minusSign -|currency PLN|literal  |integer 2|group ,|integer 20|group ,|integer 000
+mr	deva	unit				megabyte	long	compact	long	min2	always	2	0	0	1	2	morePrecision	1	halfExpand	auto	-99.94999999999999	minusSign -|integer १००|literal  |unit मेगाबाइट
+pt-BR	latn	decimal						standard		auto	exceptZero	1	0	3			auto	1	halfExpand	auto	53.08612952940166	plusSign +|integer 53|decimal ,|fraction 086
+he	latn	decimal						standard		always	auto	1			1	3	auto	1	halfExpand	stripIfInteger	9.12	integer 9|decimal .|fraction 12
+es	latn	currency	PLN	symbol	standard			standard		auto	auto	1	3	5			auto	1	halfExpand	auto	-0	minusSign -|integer 0|decimal ,|fraction 000|literal  |currency PLN
+ar	latn	currency	INR	code	standard			compact	short	min2	auto	5			1	4	auto	1	halfExpand	stripIfInteger	0.92	literal ‏|integer 00|group ,|integer 000|decimal .|fraction 92|literal  |currency INR
+es	latn	currency	USD	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	2	integer 2|decimal ,|fraction 00|literal  |currency US$
+fr-CA	latn	unit				mile-per-gallon	narrow	engineering		always	auto	2	1	1			auto	1	halfExpand	auto	1e+21	integer 01|decimal ,|fraction 0|exponentSeparator E|exponentInteger 21|unit mi/gal
+af	latn	decimal						compact	long	min2	auto	2	0	0	1	2	morePrecision	1	trunc	auto	-1	minusSign -|integer 01
+sl	latn	decimal						standard		min2	always	5	2	2			auto	100	halfExpand	auto	0	plusSign +|integer 00|group .|integer 000|decimal ,|fraction 00
+fil	latn	decimal						scientific		false	auto	1	0	3			auto	1	halfExpand	auto	-0.00006774337433744222	minusSign -|integer 6|decimal .|fraction 774|exponentSeparator E|exponentMinusSign -|exponentInteger 5
+en-US	latn	currency	PLN	narrowSymbol	standard			standard		auto	auto	1	3	5			auto	1	halfTrunc	auto	9995	currency zł|literal  |integer 9|group ,|integer 995|decimal .|fraction 000
+fr	latn	decimal						scientific		auto	auto	1	2	2	2	2	auto	1	halfExpand	stripIfInteger	2	integer 2|exponentSeparator E|exponentInteger 0
+uz	latn	currency	GBP	narrowSymbol	standard			standard		false	auto	1	2	2			auto	1	floor	auto	10000	currency £|literal  |integer 10000|decimal .|fraction 00
+fr-CA	latn	currency	USD	narrowSymbol	standard			compact	long	always	auto	1	0	0	1	2	auto	1	halfExpand	stripIfInteger	1	integer 1|literal  |currency $
+he	latn	currency	GBP	symbol	accounting			standard		auto	auto	1	2	2			auto	1	trunc	auto	0.000001234	literal ‏|integer 0|decimal .|fraction 00|literal  ‏|currency £
+bs	latn	decimal						standard		auto	auto	1	2	2			auto	200	halfExpand	auto	9995000	integer 9|group ,|integer 995|group ,|integer 000|decimal .|fraction 00
+ja	latn	unit				byte	long	standard		auto	auto	1	2	2			auto	20	halfExpand	auto	-5.09	minusSign -|integer 5|decimal .|fraction 00|literal  |unit バイト
+th	latn	decimal						standard		auto	never	1	1	3	2	4	lessPrecision	1	halfExpand	auto	-75380	integer 75|group ,|integer 380
+it	latn	currency	EUR	name	accounting			standard		false	auto	1	2	2			auto	1	halfExpand	stripIfInteger	-0	minusSign -|integer 0|literal  |currency euro
+ko	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	10000000000	integer 10|group ,|integer 000|group ,|integer 000|group ,|integer 000
+lv	latn	decimal						standard		always	auto	1	0	3			auto	1	halfExpand	auto	1000000000	integer 1|group  |integer 000|group  |integer 000|group  |integer 000
+fi	latn	decimal						standard		auto	negative	2	3	3			auto	1	halfExpand	auto	999.4999999999999	integer 999|decimal ,|fraction 500
+ro	arab	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-4	literal ؜|minusSign -|integer ٤
+ko	latn	unit				month-per-year	short	standard		auto	auto	1	1	4	2	3	morePrecision	1	halfExpand	auto	52049	integer 52|group ,|integer 049|decimal .|fraction 0|unit 개월/년
+fa	arabext	decimal						compact	short	min2	auto	1	0	0	1	2	morePrecision	1	halfExpand	auto	1e+21	integer ۱|group ٬|integer ۰۰۰|group ٬|integer ۰۰۰|group ٬|integer ۰۰۰|literal  |compact تریلیون
+fr	latn	currency	INR	name	standard			standard		always	auto	1	2	3			auto	1	halfExpand	stripIfInteger	7.37	integer 7|decimal ,|fraction 37|literal  |currency roupies indiennes
+gu	latn	decimal						standard		auto	auto	1	0	3			auto	1	expand	auto	1	integer 1
+ca	fullwide	decimal						standard		auto	never	5	3	4			auto	1	halfExpand	auto	0	integer ００|group .|integer ０００|decimal ,|fraction ０００
+sw	fullwide	currency	EUR	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfFloor	auto	3	currency €|literal  |integer ３|decimal .|fraction ００
+pl	latn	unit				celsius	narrow	standard		min2	auto	1	0	3			auto	1	halfFloor	auto	31199	integer 31|group  |integer 199|unit °C
+sl	latn	currency	EUR	symbol	accounting			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	936497.7688528597	integer 936|group .|integer 497|decimal ,|fraction 77|literal  |currency €
+da	latn	currency	ILS	code	standard			standard		auto	auto	1			2	2	auto	1	halfExpand	auto	99.94999999999999	integer 100|literal  |currency ILS
+pt-BR	latn	percent						compact	short	min2	auto	2	0	0	1	2	morePrecision	1	halfExpand	auto	999499.9999999999	integer 100|literal  |compact mi|unit %
+hr	arabext	decimal						standard		auto	auto	1			2	5	auto	1	halfExpand	auto	9995	integer ۹|group ٬|integer ۹۹۵
+sr	latn	unit				megabyte	short	standard		auto	auto	2			4	7	auto	1	ceil	auto	-1301181591115.8918	minusSign -|integer 1|group .|integer 301|group .|integer 181|group .|integer 000|group .|integer 000|literal  |unit MB
+sw	latn	currency	SEK	narrowSymbol	accounting			standard		always	auto	1	2	2			auto	1	halfExpand	auto	10	currency kr|literal  |integer 10|decimal .|fraction 00
+it-CH	latn	currency	BRL	name	accounting			standard		always	auto	1	2	2			auto	1	halfTrunc	stripIfInteger	-99949.99999999999	minusSign -|integer 99|group '|integer 950|literal  |currency real brasiliani
+kk	latn	currency	ILS	symbol	standard			standard		always	auto	1			1	4	auto	1	halfExpand	stripIfInteger	74333	currency ₪|literal  |integer 74|group ,|integer 330
+et	latn	decimal						standard		auto	auto	1	2	2	1	4	lessPrecision	1	halfExpand	auto	-9.39	minusSign −|integer 9|decimal ,|fraction 39
+el	latn	currency	XXX	narrowSymbol	standard			standard		auto	auto	1	1	2			auto	1	halfExpand	auto	9995000	integer 9|group .|integer 995|group .|integer 000|decimal ,|fraction 0|literal  |currency XXX
+hu	latn	unit				meter-per-second	short	standard		always	negative	1	2	5			auto	1	halfCeil	auto	0.000868679711362347	integer 0|decimal ,|fraction 00087|literal  |unit m/s
+ja	latn	decimal						standard		false	auto	1	0	3			auto	1	halfExpand	stripIfInteger	3	integer 3
+ar	latn	decimal						standard		auto	never	2	0	2			auto	1	expand	auto	99949999.99999999	integer 99|group ,|integer 950|group ,|integer 000
+cs	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	1000000	integer 1|group  |integer 000|group  |integer 000
+ro	latn	unit				foot	short	compact	short	min2	never	1	3	5			auto	1	halfExpand	auto	10000	integer 10|decimal ,|fraction 000|literal  |compact K|literal  |unit ft
+pa	latn	unit				kilometer-per-hour	short	compact	long	min2	auto	1			4	4	auto	1	halfExpand	auto	75049	integer 75|decimal .|fraction 05|compact K|literal  |unit km/h
+nb	latn	currency	CHF	symbol	standard			standard		auto	auto	5	2	2			auto	1	halfExpand	auto	1000	integer 01|group  |integer 000|decimal ,|fraction 00|literal  |currency CHF
+sr-Latn	latn	decimal						compact	short	min2	negative	5	0	0	1	2	morePrecision	1	halfExpand	auto	9995000	integer 00|group .|integer 010|literal  |compact mil.
+sv	latn	currency	EUR	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	Infinity	infinity ∞|literal  |currency €
+et	latn	decimal						standard		always	never	5	0	3			auto	1	halfExpand	auto	NaN	nan NaN
+nb	latn	percent						compact	short	min2	always	1	0	0	1	2	auto	1	halfExpand	stripIfInteger	36415	plusSign +|integer 3|decimal ,|fraction 6|literal  |compact mill.|literal  |unit %
+nb	latn	currency	ILS	symbol	standard			engineering		auto	exceptZero	1	0	3			auto	1	halfEven	auto	10000000	plusSign +|integer 10|exponentSeparator E|exponentInteger 6|literal  |currency ILS
+nb	latn	percent						standard		always	auto	2	0	0			auto	1	halfEven	auto	999499.9999999999	integer 99|group  |integer 950|group  |integer 000|literal  |percentSign %
+en-GB	latn	currency	GBP	symbol	standard			standard		auto	auto	1	2	5			auto	1	halfExpand	auto	491.6396141052246	currency £|integer 491|decimal .|fraction 63961
+en-GB	latn	unit				month-per-year	long	standard		auto	auto	5			3	6	auto	1	trunc	auto	-72302.64765676111	minusSign -|integer 72|group ,|integer 302|decimal .|fraction 6|literal  |unit months per year
+pt-PT	latn	unit				degree	long	standard		auto	auto	1	0	3			auto	1	halfEven	auto	1000	integer 1000|literal  |unit graus
+fr	latn	currency	PLN	code	standard			standard		min2	auto	2	0	0			auto	1	floor	stripIfInteger	98340	integer 98|group  |integer 340|literal  |currency PLN
+th	latn	currency	BRL	code	accounting			standard		auto	auto	1	0	1	2	3	morePrecision	1	halfExpand	auto	40496	currency BRL|literal  |integer 40|group ,|integer 496
+tr	latn	decimal						standard		min2	never	2	0	3			auto	1	halfExpand	auto	-0.000002811035765334964	integer 00
+pt	latn	percent						compact	short	min2	auto	1	1	3	2	4	auto	1	halfExpand	stripIfInteger	0.0007926876049023122	integer 0|decimal ,|fraction 07927|unit %
+nl	latn	currency	KWD	narrowSymbol	standard			scientific		auto	negative	1	0	3			auto	1	ceil	auto	-0	currency KWD|literal  |integer 0|exponentSeparator E|exponentInteger 0
+fr	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfCeil	auto	-9.995	minusSign -|integer 9|decimal ,|fraction 995
+ko	latn	currency	SAR	narrowSymbol	standard			standard		auto	auto	1	3	5			auto	1	halfExpand	auto	1000000000000000	currency SAR|literal  |integer 1|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|decimal .|fraction 000
+sl	latn	decimal						standard		false	exceptZero	1	0	3			auto	1	halfExpand	auto	4	plusSign +|integer 4
+pl	latn	currency	KWD	code	standard			standard		always	auto	1	2	5			auto	1	halfExpand	auto	99949.99999999999	integer 99|group  |integer 950|decimal ,|fraction 00|literal  |currency KWD
+de	latn	unit				gigabyte-per-second	long	scientific		false	auto	1	0	2	2	3	morePrecision	1	halfExpand	auto	-10	minusSign -|integer 1|decimal ,|fraction 0|exponentSeparator E|exponentInteger 1|literal  |unit Gigabyte pro Sekunde
+en-GB	latn	decimal						standard		auto	negative	2	0	3			auto	1	trunc	auto	1000000000000000	integer 1|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000
+sv	latn	currency	XXX	symbol	standard			compact	short	false	auto	1	2	2			auto	25	halfExpand	stripIfInteger	-99949999.99999999	minusSign −|integer 100|literal  |compact mn|literal  |currency XXX
+hu	latn	decimal						standard		always	always	1	2	2			auto	1	halfExpand	stripIfInteger	0.0008391014046501368	plusSign +|integer 0
+ja	latn	unit				kilometer	short	compact	long	min2	exceptZero	5	1	4			auto	1	halfExpand	stripIfInteger	4.607358465436846	plusSign +|integer 00|group ,|integer 004|decimal .|fraction 6074|literal  |unit km
+ta	latn	currency	JPY	code	standard			standard		auto	auto	1	3	5			auto	1	halfCeil	auto	999.4999999999999	currency JPY|literal  |integer 999|decimal .|fraction 500
+cs	latn	decimal						standard		auto	negative	1			4	7	auto	1	halfTrunc	auto	1.005	integer 1|decimal ,|fraction 005
+it	arabext	currency	CHF	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfCeil	stripIfInteger	NaN	nan NaN|literal  |currency CHF
+uz	latn	percent						standard		always	auto	1	1	4			auto	1	halfExpand	auto	-14348	minusSign -|integer 1|group ,|integer 434|group ,|integer 800|decimal .|fraction 0|percentSign %
+da	latn	percent						compact	long	false	auto	1	3	5			auto	1	halfExpand	auto	1.005	integer 100|decimal ,|fraction 500|literal  |unit pct.
+fi	latn	currency	CHF	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	335.6709436047822	integer 335|decimal ,|fraction 67|literal  |currency CHF
+nb	latn	currency	XXX	name	standard			standard		auto	auto	1			4	4	auto	1	floor	auto	-99949.99999999999	minusSign −|integer 99|group  |integer 950|literal  |currency XXX
+hu	latn	decimal						standard		always	auto	1	0	3			auto	1	ceil	auto	0	integer 0
+pa	latn	currency	ILS	symbol	standard			standard		auto	auto	1			1	3	auto	1	halfFloor	stripIfInteger	1	currency ₪|literal  |integer 1
+pt-BR	latn	percent						standard		auto	auto	1	0	1			auto	1	halfTrunc	auto	-2	minusSign -|integer 200|percentSign %
+nl	latn	currency	INR	code	accounting			standard		auto	auto	2			2	5	auto	1	halfTrunc	stripIfInteger	7752414355.054498	currency INR|literal  |integer 7|group .|integer 752|group .|integer 400|group .|integer 000
+fa	arabext	decimal						standard		auto	never	1	0	3			auto	1	halfCeil	stripIfInteger	0	integer ۰
+es	latn	percent						standard		auto	always	1	2	2			auto	200	halfExpand	stripIfInteger	0.000001234	plusSign +|integer 0|literal  |percentSign %
+ca	latn	currency	PLN	symbol	standard			engineering		auto	auto	1	0	3			auto	1	halfExpand	auto	NaN	nan NaN|literal  |currency PLN
+nl	latn	decimal						standard		always	auto	1	1	2			auto	1	halfExpand	auto	0	integer 0|decimal ,|fraction 0
+ru	latn	percent						standard		false	negative	1	0	3			auto	1	floor	auto	0.003896003128029406	integer 0|decimal ,|fraction 389|literal  |percentSign %
+de-CH	latn	currency	XXX	symbol	standard			standard		auto	auto	1	1	3			auto	1	halfExpand	auto	99949999.99999999	currency XXX|literal  |integer 99|group '|integer 950|group '|integer 000|decimal .|fraction 0
+de	latn	decimal						standard		auto	negative	1			3	3	auto	1	halfCeil	stripIfInteger	10000000	integer 10|group .|integer 000|group .|integer 000
+tr	arabext	currency	KWD	name	standard			engineering		auto	auto	1			1	3	auto	1	halfExpand	stripIfInteger	1	integer ۱|exponentSeparator ×۱۰^|exponentInteger ۰|literal  |currency Kuveyt dinarı
+da	latn	currency	BRL	narrowSymbol	standard			compact	long	min2	auto	1			3	5	auto	1	halfExpand	auto	2.73	integer 2|decimal ,|fraction 73|literal  |currency R$
+ko	latn	decimal						standard		always	auto	1	0	3			auto	1	halfExpand	auto	4.56	integer 4|decimal .|fraction 56
+fr	latn	decimal						standard		auto	always	1	1	1			auto	1	halfExpand	auto	86075	plusSign +|integer 86|group  |integer 075|decimal ,|fraction 0
+bn	beng	decimal						scientific		auto	auto	2	0	3			auto	1	halfExpand	auto	99949999.99999999	integer ০৯|decimal .|fraction ৯৯৫|exponentSeparator E|exponentInteger ৭
+fi	latn	percent						standard		auto	auto	5	1	4			auto	1	ceil	auto	37407	integer 3|group  |integer 740|group  |integer 700|decimal ,|fraction 0|literal  |percentSign %
+de	beng	percent						standard		auto	auto	1	3	6			auto	1	halfExpand	auto	-18424	minusSign -|integer ১|group .|integer ৮৪২|group .|integer ৪০০|decimal ,|fraction ০০০|literal  |percentSign %
+da	latn	decimal						standard		always	auto	1	0	3			auto	1	halfExpand	auto	-687238608486.9504	minusSign -|integer 687|group .|integer 238|group .|integer 608|group .|integer 486|decimal ,|fraction 95
+pa	latn	decimal						standard		auto	never	1	0	3			auto	1	expand	auto	NaN	nan NaN
+en-GB	latn	decimal						standard		auto	auto	1	1	2			auto	1	halfExpand	auto	7.05	integer 7|decimal .|fraction 05
+uk	latn	currency	CHF	narrowSymbol	standard			standard		auto	auto	5	2	2			auto	2500	halfExpand	auto	16960946074686.945	integer 16|group  |integer 960|group  |integer 946|group  |integer 074|group  |integer 675|decimal ,|fraction 00|literal  |currency CHF
+pt	latn	percent						standard		auto	always	1	0	0			auto	1	halfExpand	auto	1.005	plusSign +|integer 101|percentSign %
+nb	latn	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	-0	minusSign −|integer 0|literal  |percentSign %
+pl	latn	decimal						scientific		auto	auto	1	0	2			auto	1	halfExpand	stripIfInteger	-2.89	minusSign -|integer 2|decimal ,|fraction 89|exponentSeparator E|exponentInteger 0
+nl	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	4	integer 4
+uk	latn	currency	BRL	symbol	accounting			standard		always	auto	1	2	2			auto	1	halfExpand	auto	-1.005	minusSign -|integer 1|decimal ,|fraction 01|literal  |currency BRL
+fr-CA	latn	unit				degree	narrow	standard		auto	auto	1	0	3			auto	1	halfTrunc	stripIfInteger	-40977745712734.76	minusSign -|integer 40|group  |integer 977|group  |integer 745|group  |integer 712|group  |integer 734|decimal ,|fraction 76|unit °
+vi	latn	decimal						standard		false	exceptZero	2	0	3			auto	1	halfEven	auto	0.000001234	integer 00
+ru	hanidec	unit				liter	long	standard		auto	auto	1			4	5	auto	1	halfExpand	auto	9995000	integer 九|group  |integer 九九五|group  |integer 〇〇〇|literal  |unit литров
+fa	latn	decimal						standard		auto	negative	1			2	5	auto	1	expand	auto	8413.83384540677	integer 8|group ,|integer 413|decimal .|fraction 9
+id	latn	unit				month-per-year	short	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	54972	integer 54|group .|integer 972|literal  |unit bln/thn
+fa	arabext	currency	BRL	symbol	standard			standard		always	always	1	0	3			auto	1	halfExpand	auto	4	literal ‎|plusSign +|literal ‎|currency R$|integer ۴
+fi	latn	unit				percent	narrow	standard		always	auto	2			1	4	auto	1	halfCeil	stripIfInteger	100000	integer 100|group  |integer 000|literal  |unit %
+es-AR	arab	unit				meter-per-second	narrow	standard		auto	auto	1	0	2			auto	1	halfExpand	auto	3	integer ٣|unit m/s
+tr	latn	unit				mile-per-gallon	narrow	standard		auto	auto	1	2	2			auto	2500	halfExpand	auto	-4	minusSign -|integer 0|decimal ,|fraction 00|literal  |unit mpg
+fr-CA	latn	percent						standard		auto	auto	1	2	4	1	4	lessPrecision	1	halfExpand	auto	1	integer 100|literal  |percentSign %
+ko	arab	currency	INR	name	standard			standard		auto	exceptZero	2	2	2			auto	25	halfExpand	auto	-7.85	literal ‏|minusSign -|integer ٠٧|decimal ٫|fraction ٧٥|literal  |currency 인도 루피
+fr	latn	currency	USD	symbol	standard			standard		auto	auto	5	2	2			auto	1	halfExpand	auto	0	integer 00|group  |integer 000|decimal ,|fraction 00|literal  |currency $US
+fa	fullwide	decimal						standard		false	exceptZero	1	0	3			auto	1	halfCeil	stripIfInteger	1.09	literal ‎|plusSign +|integer １|decimal .|fraction ０９
+ru	latn	currency	BRL	symbol	accounting			compact	short	min2	auto	1	0	0			auto	1	expand	auto	-603098657.4478447	minusSign -|integer 604|literal  |compact млн|literal  |currency R$
+th	latn	percent						scientific		false	auto	1	0	0			auto	1	halfExpand	auto	3.36	integer 3|exponentSeparator E|exponentInteger 2|percentSign %
+ja	latn	currency	BRL	symbol	standard			compact	short	min2	auto	1	0	0	1	2	auto	1	halfEven	stripIfInteger	7.3	currency R$|integer 7|decimal .|fraction 3
+bg	latn	currency	GBP	code	standard			compact	short	min2	auto	1			2	2	auto	1	halfExpand	auto	94670	integer 95|literal  |compact хил.|literal  |currency GBP
+bn	beng	decimal						standard		false	auto	5	3	5	1	3	morePrecision	1	halfExpand	auto	28973	integer ২৮৯৭৩|decimal .|fraction ০০০
+vi	arabext	decimal						standard		auto	auto	1			2	3	auto	1	halfExpand	auto	-999499.9999999999	literal ‎|minusSign -|literal ‎|integer ۹۹۹|group ٬|integer ۰۰۰
+sk	latn	decimal						standard		auto	auto	1			2	5	auto	1	halfExpand	auto	6246038125827.908	integer 6|group  |integer 246|group  |integer 000|group  |integer 000|group  |integer 000
+zh	latn	decimal						standard		false	auto	1	0	3			auto	1	halfEven	auto	9411105.68586737	integer 9411105|decimal .|fraction 686
+kn	latn	unit				kilogram-per-meter	short	standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	10000000	integer 10|group ,|integer 000|group ,|integer 000|literal  |unit ಕೆಜಿ/ಮೀ
+de-AT	arabext	currency	SEK	symbol	accounting			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	55407159193418.92	currency SEK|literal  |integer ۵۵|group .|integer ۴۰۷|group .|integer ۱۵۹|group .|integer ۱۹۳|group .|integer ۴۱۸|decimal ٫|fraction ۹۲
+ro	latn	percent						standard		auto	negative	5	0	0			auto	1	halfExpand	auto	-10000000000000	minusSign -|integer 1|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000|literal  |percentSign %
+el	fullwide	decimal						standard		min2	auto	1	0	3			auto	1	halfFloor	auto	0.0008236369797959924	integer ０|decimal ,|fraction ００１
+vi	latn	decimal						standard		auto	auto	5	0	3			auto	1	halfExpand	auto	2	integer 00|group .|integer 002
+ar	latn	currency	INR	symbol	accounting			compact	long	min2	auto	1	2	4	1	2	morePrecision	1	halfExpand	auto	0.38	literal ؜|integer 0|decimal .|fraction 38|currency ₹
+id	latn	currency	XXX	symbol	standard			standard		auto	never	1	2	2			auto	1	halfExpand	auto	57852	currency XXX|literal  |integer 57|group .|integer 852|decimal ,|fraction 00
+th	latn	decimal						standard		always	auto	1			2	5	auto	1	halfExpand	auto	999.4999999999999	integer 999|decimal .|fraction 5
+hi	latn	percent						standard		false	auto	1	2	2			auto	1	halfExpand	auto	1e+21	integer 100000000000000000000000|decimal .|fraction 00|percentSign %
+ja	latn	decimal						standard		auto	auto	2	0	3			auto	1	floor	auto	10000000000000	integer 10|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000
+tr	latn	currency	INR	symbol	standard			standard		min2	auto	1	2	2			auto	1	trunc	auto	99949.99999999999	currency ₹|integer 99|group .|integer 949|decimal ,|fraction 99
+bn	beng	currency	CHF	name	standard			standard		auto	auto	5	2	4			auto	1	halfExpand	auto	-5.68	minusSign -|integer ০০|group ,|integer ০০৫|decimal .|fraction ৬৮|literal  |currency সুইস ফ্রাঁ
+de	latn	currency	PLN	symbol	accounting			standard		min2	auto	1	2	2			auto	1	halfExpand	auto	51882	integer 51|group .|integer 882|decimal ,|fraction 00|literal  |currency PLN
+fr	latn	unit				percent	short	scientific		min2	auto	1	0	3			auto	1	halfExpand	auto	1	integer 1|exponentSeparator E|exponentInteger 0|literal  |unit %
+pt-BR	latn	currency	KWD	symbol	standard			standard		auto	auto	1	3	3	1	4	morePrecision	1	halfExpand	auto	100000000000	currency KWD|literal  |integer 100|group .|integer 000|group .|integer 000|group .|integer 000|decimal ,|fraction 000
+sw	latn	decimal						standard		auto	never	1	0	3			auto	1	floor	auto	99949.99999999999	integer 99|group ,|integer 949|decimal .|fraction 999
+pt-BR	latn	unit				foot	narrow	standard		auto	always	5			4	5	auto	1	halfFloor	auto	-2	minusSign -|integer 00|group .|integer 002|decimal ,|fraction 000|unit ′
+mr	deva	decimal						scientific		auto	always	1	0	3			auto	1	halfTrunc	auto	999499.9999999999	plusSign +|integer ९|decimal .|fraction ९९५|exponentSeparator E|exponentInteger ५
+fa	arabext	decimal						standard		auto	negative	1	3	6			auto	1	halfExpand	auto	-73784	literal ‎|minusSign −|integer ۷۳|group ٬|integer ۷۸۴|decimal ٫|fraction ۰۰۰
+ro	latn	decimal						standard		auto	always	1	3	3			auto	1	halfExpand	stripIfInteger	5204724073.410034	plusSign +|integer 5|group .|integer 204|group .|integer 724|group .|integer 073|decimal ,|fraction 410
+zh-Hant	fullwide	decimal						standard		auto	auto	1	0	3			auto	1	halfCeil	stripIfInteger	3.78	integer ３|decimal .|fraction ７８
+nb	latn	currency	SEK	symbol	standard			engineering		always	auto	5			1	3	auto	1	halfExpand	stripIfInteger	2.07	integer 00|group  |integer 002|decimal ,|fraction 07|exponentSeparator E|exponentInteger 0|literal  |currency SEK
+pa	latn	currency	ILS	symbol	standard			standard		auto	never	5	2	3			auto	1	halfExpand	stripIfInteger	Infinity	currency ₪|literal  |infinity ∞
+he	arab	unit				kilometer	long	scientific		auto	auto	1	0	3			auto	1	halfExpand	auto	1	integer ١|exponentSeparator اس|exponentInteger ٠|literal  |unit קילומטר
+nl	latn	currency	XXX	code	standard			compact	long	min2	auto	1	0	0	1	2	auto	1	halfEven	stripIfInteger	0	currency XXX|literal  |integer 0
+sv	latn	currency	KWD	symbol	accounting			standard		always	auto	1	0	0	2	3	morePrecision	1	halfExpand	auto	99.94999999999999	integer 99|decimal ,|fraction 9|literal  |currency KWD
+ar-SA	arab	currency	INR	name	accounting			engineering		auto	auto	2	0	3			auto	1	halfExpand	auto	45778	integer ٤٥|decimal ٫|fraction ٧٧٨|exponentSeparator أس|exponentInteger ٣|literal  |currency روبية هندي
+el	latn	unit				megabyte	narrow	standard		always	auto	1	2	2	1	2	morePrecision	1	halfExpand	auto	99949999.99999999	integer 99|group .|integer 950|group .|integer 000|decimal ,|fraction 00|literal  |unit MB
+de-CH	latn	unit				hour	short	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-0	minusSign -|integer 0|literal  |unit Std.
+th	latn	unit				mile-per-gallon	narrow	standard		min2	auto	1	1	3			auto	1	halfExpand	auto	0.000006814694460481406	integer 0|decimal .|fraction 0|unit mpg
+id	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	Infinity	infinity ∞
+hu	latn	currency	KWD	symbol	standard			standard		auto	auto	1	0	0			auto	1	halfTrunc	auto	41123	integer 41|group  |integer 123|literal  |currency KWD
+pt-BR	latn	decimal						engineering		always	always	1	3	6			auto	1	halfTrunc	auto	-999.4999999999999	minusSign -|integer 999|decimal ,|fraction 500|exponentSeparator E|exponentInteger 0
+lv	latn	decimal						standard		auto	negative	1	0	3			auto	1	trunc	stripIfInteger	5.62	integer 5|decimal ,|fraction 62
+de	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-1	minusSign -|integer 1
+da	latn	currency	PLN	symbol	accounting			scientific		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	-9.42	minusSign -|integer 9|decimal ,|fraction 42|exponentSeparator E|exponentInteger 0|literal  |currency PLN
+hu	latn	unit				kilometer-per-hour	short	standard		false	auto	1			3	4	auto	1	halfExpand	auto	0	integer 0|decimal ,|fraction 00|literal  |unit km/h
+ml	latn	currency	PLN	symbol	standard			standard		auto	always	1	2	2			auto	1	trunc	auto	10000	plusSign +|currency PLN|literal  |integer 10|group ,|integer 000|decimal .|fraction 00
+it	latn	decimal						standard		auto	auto	1	1	1	2	4	lessPrecision	1	halfExpand	auto	-61246	minusSign -|integer 61|group .|integer 250
+ro	latn	percent						scientific		auto	auto	1	0	0			auto	1	halfExpand	auto	-100000000000000	minusSign -|integer 1|exponentSeparator E|exponentInteger 16|literal  |percentSign %
+nl	arabext	currency	XXX	name	standard			standard		min2	auto	1	3	3			auto	1	halfExpand	auto	6.75	integer ۶|decimal ٫|fraction ۷۵۰|literal  |currency XXX
+lt	latn	percent						standard		auto	always	5	3	5			auto	1	halfExpand	auto	0	plusSign +|integer 00|group  |integer 000|decimal ,|fraction 000|literal  |percentSign %
+sv	latn	decimal						standard		auto	exceptZero	2	3	5			auto	1	halfFloor	auto	-0	integer 00|decimal ,|fraction 000
+da	latn	currency	JPY	symbol	standard			standard		auto	auto	1	0	3			auto	1	halfTrunc	auto	0.86	integer 0|decimal ,|fraction 86|literal  |currency JP¥
+it	latn	decimal						compact	long	min2	always	1	0	0	1	2	morePrecision	1	halfExpand	auto	21690	plusSign +|integer 22|literal  |compact mila
+id	latn	unit				foot	long	standard		auto	auto	1	2	2			auto	25	halfCeil	auto	6.66	integer 6|decimal ,|fraction 75|literal  |unit kaki
+id	latn	currency	EUR	symbol	standard			standard		auto	auto	1			2	2	auto	1	halfExpand	auto	10000000	currency €|integer 10|group .|integer 000|group .|integer 000
+ro	latn	percent						compact	long	min2	auto	1	2	2			auto	2500	halfExpand	auto	-7746289635542.78	minusSign -|integer 775|decimal ,|fraction 00|literal  |compact trilioane|unit %
+he	deva	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	-69933730550110.34	literal ‎|minusSign -|integer ६|group ,|integer ९९३|group ,|integer ३७३|group ,|integer ०५५|group ,|integer ०११|group ,|integer ०३४|percentSign %
+th	latn	currency	INR	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	-1.76	minusSign -|currency ₹|integer 1|decimal .|fraction 76
+hi	latn	currency	GBP	symbol	standard			standard		auto	exceptZero	1	1	1			auto	1	trunc	stripIfInteger	99949999.99999999	plusSign +|currency £|integer 9|group ,|integer 99|group ,|integer 49|group ,|integer 999|decimal .|fraction 9
+nl	latn	decimal						standard		auto	auto	1	1	2	2	4	morePrecision	1	halfExpand	auto	-0	minusSign -|integer 0|decimal ,|fraction 0
+en	latn	unit				second	narrow	standard		auto	auto	2			3	6	auto	1	halfExpand	auto	42780	integer 42|group ,|integer 780|unit s
+el	latn	percent						standard		auto	auto	1			4	6	auto	1	halfExpand	stripIfInteger	-0.09836665878538042	minusSign -|integer 9|decimal ,|fraction 83667|percentSign %
+en-GB	latn	decimal						standard		always	auto	1	2	4			auto	1	halfExpand	stripIfInteger	-100000000	minusSign -|integer 100|group ,|integer 000|group ,|integer 000
+pt-PT	fullwide	currency	BRL	symbol	standard			standard		always	auto	2			3	6	auto	1	halfExpand	auto	1000000000000	integer １|group  |integer ０００|group  |integer ０００|group  |integer ０００|group  |integer ０００|literal  |currency R$
+pl	latn	currency	BRL	symbol	standard			standard		always	always	5	3	5			auto	1	halfExpand	stripIfInteger	8.29	plusSign +|integer 00|group  |integer 008|decimal ,|fraction 290|literal  |currency R$
+de	latn	currency	SEK	symbol	standard			compact	short	min2	auto	1	0	1			auto	1	halfExpand	stripIfInteger	99949.99999999999	integer 99|group .|integer 950|literal  |currency SEK
+zh-Hant	latn	unit				celsius	short	standard		auto	auto	1	2	2			auto	2000	halfTrunc	auto	10000000000	integer 10|group ,|integer 000|group ,|integer 000|group ,|integer 000|decimal .|fraction 00|unit °C
+te	latn	decimal						scientific		auto	auto	5	0	3			auto	1	halfExpand	auto	1000000000000	integer 00|group ,|integer 001|exponentSeparator E|exponentInteger 12
+zh	latn	decimal						compact	long	min2	auto	1	0	3			auto	1	halfExpand	auto	6.85	integer 6|decimal .|fraction 85
+de	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	1	integer 1
+sv	latn	unit				kilometer	narrow	standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	NaN	nan NaN|unit km
+sr	latn	currency	CNY	narrowSymbol	standard			scientific		auto	auto	1			2	3	auto	1	halfExpand	auto	2	integer 2|decimal ,|fraction 0|exponentSeparator E|exponentInteger 0|literal  |currency ¥
+nb	latn	currency	CNY	symbol	standard			standard		auto	auto	1	2	4			auto	1	halfEven	auto	NaN	nan NaN|literal  |currency CNY
+te	latn	percent						standard		min2	auto	2	0	0			auto	1	halfExpand	auto	4565436.402335763	integer 456|group ,|integer 543|group ,|integer 640|percentSign %
+vi	latn	decimal						standard		min2	auto	2	0	3			auto	1	halfExpand	auto	100000000	integer 100|group .|integer 000|group .|integer 000
+fil	latn	currency	CHF	narrowSymbol	accounting			standard		auto	auto	1	2	2			auto	2500	halfExpand	auto	-1.86	literal (|currency CHF|literal  |integer 0|decimal .|fraction 00|literal )
+ar	latn	currency	CHF	code	accounting			engineering		auto	auto	1	2	2			auto	2	halfExpand	auto	9995000	literal ؜|integer 10|decimal .|fraction 00|exponentSeparator E|exponentInteger 6|literal  |currency CHF
+gu	latn	currency	GBP	name	standard			scientific		auto	auto	1			2	2	auto	1	halfExpand	auto	-0	minusSign -|integer 0|decimal .|fraction 0|exponentSeparator E|exponentInteger 0|literal  |currency બ્રિટિશ પાઉન્ડ
+da	latn	currency	INR	narrowSymbol	accounting			compact	short	min2	auto	1	3	3	1	4	morePrecision	1	halfExpand	auto	-6111.137641128153	minusSign -|integer 6|decimal ,|fraction 111|literal  |compact t|literal  |currency ₹
+es	latn	decimal						standard		auto	auto	1			3	4	auto	1	halfExpand	stripIfInteger	24828	integer 24|group .|integer 830
+vi	latn	decimal						standard		auto	auto	5	0	3			auto	1	halfFloor	auto	-3375643356703.2217	minusSign -|integer 3|group .|integer 375|group .|integer 643|group .|integer 356|group .|integer 703|decimal ,|fraction 222
+fr-CH	latn	currency	SAR	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	-3	minusSign -|integer 3|decimal .|fraction 00|literal  |currency SAR
+ja	latn	decimal						standard		auto	never	1	0	3			auto	1	halfExpand	auto	-97326	integer 97|group ,|integer 326
+tr	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	0	integer 0
+sv	latn	unit				foot	narrow	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	1	integer 1|unit fot
+nl	latn	currency	SEK	symbol	standard			standard		auto	always	1	2	2			auto	1	floor	auto	3.2	currency SEK|literal  |plusSign +|integer 3|decimal ,|fraction 20
+es-MX	beng	percent						standard		auto	auto	1	1	4			auto	1	halfExpand	auto	10000000000000	integer ১|group ,|integer ০০০|group ,|integer ০০০|group ,|integer ০০০|group ,|integer ০০০|group ,|integer ০০০|decimal .|fraction ০|percentSign %
+it	latn	unit				kilometer-per-hour	narrow	standard		false	auto	1			1	1	auto	1	halfExpand	auto	-93827642616.81587	minusSign -|integer 90000000000|unit km/h
+pl	latn	percent						standard		auto	auto	2			1	2	auto	1	halfTrunc	auto	913.954149466008	integer 91|group  |integer 000|percentSign %
+ko	latn	decimal						standard		auto	auto	5	0	3			auto	1	halfExpand	stripIfInteger	4.49	integer 00|group ,|integer 004|decimal .|fraction 49
+hi	latn	decimal						standard		auto	negative	1			4	7	auto	1	halfExpand	stripIfInteger	0.000001234	integer 0|decimal .|fraction 000001234
+ar	latn	decimal						standard		auto	negative	1			2	4	auto	1	expand	stripIfInteger	10000000000	integer 10|group ,|integer 000|group ,|integer 000|group ,|integer 000
+bn	beng	currency	SAR	code	standard			scientific		always	auto	2	2	2			auto	25	halfFloor	auto	9995000	integer ০১|decimal .|fraction ০০|exponentSeparator E|exponentInteger ৭|literal  |currency SAR
+th	latn	decimal						standard		always	always	1	0	3			auto	1	halfExpand	auto	-9.995	minusSign -|integer 9|decimal .|fraction 995
+ko	latn	currency	PLN	symbol	accounting			standard		auto	auto	1	1	4			auto	1	halfExpand	auto	9995000	currency PLN|literal  |integer 9|group ,|integer 995|group ,|integer 000|decimal .|fraction 0
+nb	latn	percent						standard		auto	auto	1			2	5	auto	1	halfExpand	auto	1000000	integer 100|group  |integer 000|group  |integer 000|literal  |percentSign %
+el	latn	unit				celsius	long	standard		auto	never	1	0	3			auto	1	halfExpand	auto	58452	integer 58|group .|integer 452|literal  |unit βαθμοί Κελσίου
+he	latn	currency	CHF	symbol	accounting			standard		false	auto	5	2	2			auto	1	halfExpand	auto	9.995	literal ‏|integer 00010|decimal .|fraction 00|literal  ‏|currency CHF
+nb	latn	percent						standard		auto	auto	1			1	1	auto	1	halfExpand	auto	4	integer 400|literal  |percentSign %
+mr	deva	currency	GBP	symbol	standard			standard		min2	never	1	2	4			auto	1	floor	auto	-6.43	currency £|integer ६|decimal .|fraction ४३
+th	fullwide	decimal						standard		always	auto	1	0	3	2	2	lessPrecision	1	halfExpand	auto	79834	integer ８０|group ,|integer ０００
+ro	latn	currency	KWD	symbol	standard			standard		always	auto	5	2	2			auto	2000	halfExpand	auto	100000	integer 100|group .|integer 000|decimal ,|fraction 00|literal  |currency KWD
+de	latn	unit				day	long	standard		auto	always	1	3	6			auto	1	halfExpand	auto	0.05657357424497605	plusSign +|integer 0|decimal ,|fraction 056574|literal  |unit Tage
+vi	latn	currency	EUR	code	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	-126.87931139953434	minusSign -|integer 126|decimal ,|fraction 88|literal  |currency EUR
+az	latn	currency	XXX	symbol	accounting			standard		auto	auto	1	3	3			auto	1	ceil	stripIfInteger	8214314.302895218	currency XXX|literal  |integer 8|group ,|integer 214|group ,|integer 314|decimal .|fraction 303
+zh	latn	unit				foot	narrow	compact	short	min2	auto	1	0	0	1	2	morePrecision	1	ceil	auto	-10000000	minusSign -|integer 1000|compact 万|unit ′
+ru	latn	decimal						standard		auto	never	1	1	2			auto	1	halfExpand	auto	-Infinity	infinity ∞
+sv	hanidec	percent						standard		auto	exceptZero	1	2	2			auto	25	ceil	auto	3	plusSign +|integer 三〇〇|decimal ,|fraction 〇〇|literal  |percentSign %
+pl	latn	currency	CHF	code	standard			engineering		always	always	1	2	2			auto	5	halfExpand	stripIfInteger	53781	plusSign +|integer 53|decimal ,|fraction 80|exponentSeparator E|exponentInteger 3|literal  |currency CHF
+es	latn	currency	CNY	symbol	standard			compact	long	min2	negative	1	0	0	1	2	morePrecision	1	halfExpand	auto	7.2	integer 7|decimal ,|fraction 2|literal  |currency CNY
+uz	latn	currency	SAR	symbol	standard			standard		auto	auto	1	2	5			auto	1	halfExpand	stripIfInteger	27069	currency SAR|literal  |integer 27|group ,|integer 069
+ar	deva	currency	SEK	symbol	accounting			engineering		auto	auto	1	0	3			auto	1	halfExpand	auto	-1000	literal (؜|integer १|exponentSeparator E|exponentInteger ३|literal  |currency SEK|literal )
+pl	latn	currency	USD	symbol	standard			standard		min2	auto	1	3	5			auto	1	halfExpand	auto	-9995	minusSign -|integer 9995|decimal ,|fraction 000|literal  |currency USD
+en-US	latn	percent						standard		auto	auto	5	1	1			auto	1	halfExpand	auto	-99655	minusSign -|integer 9|group ,|integer 965|group ,|integer 500|decimal .|fraction 0|percentSign %
+cs	latn	decimal						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	1e+21	integer 1|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000
+uk	latn	currency	SEK	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	100	integer 100|literal  |currency SEK
+sk	latn	decimal						standard		auto	auto	1			1	1	auto	1	floor	auto	6.72	integer 6
+ja	latn	decimal						standard		auto	negative	1	0	3			auto	1	halfExpand	auto	4	integer 4
+hi	latn	currency	BRL	symbol	accounting			compact	long	min2	auto	1	0	0	1	2	morePrecision	1	halfExpand	auto	0.000005292006155941635	currency R$|integer 0|decimal .|fraction 0000053
+nl	hanidec	decimal						scientific		auto	auto	1	0	3			auto	1	halfExpand	auto	-99949999.99999999	minusSign -|integer 九|decimal ,|fraction 九九五|exponentSeparator E|exponentInteger 七
+te	latn	decimal						standard		auto	auto	1	3	4	1	3	auto	1	trunc	stripIfInteger	10000000	integer 1|group ,|integer 00|group ,|integer 00|group ,|integer 000
+sk	latn	unit				foot	short	standard		auto	auto	1			1	4	auto	1	halfExpand	stripIfInteger	-1.94	minusSign -|integer 1|decimal ,|fraction 94|literal  |unit ft
+fr	latn	percent						standard		false	auto	1			2	5	auto	1	halfExpand	auto	NaN	nan NaN|literal  |percentSign %
+sr-Latn	latn	currency	USD	symbol	standard			standard		auto	auto	2	2	2			auto	1	halfExpand	stripIfInteger	NaN	nan NaN|literal  |currency US$
+zh-Hant	beng	percent						compact	short	min2	auto	1			4	6	auto	1	halfExpand	auto	1.92	integer ১৯২|decimal .|fraction ০|unit %
+ja	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	100	integer 100
+th	latn	decimal						compact	short	min2	never	1	0	0	1	2	morePrecision	1	halfExpand	auto	6.72	integer 6|decimal .|fraction 7
+id	latn	decimal						standard		auto	auto	1			3	3	auto	1	halfExpand	stripIfInteger	66457746.43402547	integer 66|group .|integer 500|group .|integer 000
+id	latn	percent						standard		auto	auto	1	0	0			auto	1	ceil	auto	0	integer 0|percentSign %
+fr	latn	unit				month-per-year	short	standard		always	auto	5			4	7	auto	1	halfExpand	stripIfInteger	8.32	integer 00|group  |integer 008|decimal ,|fraction 320|literal  |unit m./an
+ar-EG	fullwide	decimal						standard		auto	auto	1			4	7	auto	1	expand	stripIfInteger	59533	integer ５９|group ,|integer ５３３
+ur	latn	unit				day	short	compact	short	min2	auto	5			2	5	auto	1	expand	auto	-99.94999999999999	literal ‎|minusSign -|integer 00|group ,|integer 099|decimal .|fraction 95|literal  |unit دن
+tr	latn	currency	SEK	symbol	standard			standard		auto	auto	5	0	1			auto	1	halfExpand	auto	NaN	currency SEK|nan NaN
+pt-PT	latn	decimal						standard		always	auto	1	0	3			auto	1	halfExpand	stripIfInteger	-1000000	minusSign -|integer 1|group  |integer 000|group  |integer 000
+fa	arabext	unit				liter	short	standard		always	auto	1	0	1			auto	1	halfExpand	auto	15538	integer ۱۵|group ٬|integer ۵۳۸|unit L
+en-GB	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	-50093	minusSign -|integer 50|group ,|integer 093
+bn	beng	decimal						standard		auto	auto	1			1	3	auto	1	halfExpand	auto	-55660	minusSign -|integer ৫৫|group ,|integer ৭০০
+es	latn	currency	CHF	name	standard			standard		auto	auto	2	0	1			auto	1	halfExpand	auto	10000000000	integer 10|group .|integer 000|group .|integer 000|group .|integer 000|literal  |currency francos suizos
+am	latn	currency	USD	symbol	standard			scientific		auto	auto	1			2	4	auto	1	halfExpand	stripIfInteger	10000000000	currency US$|integer 1|exponentSeparator E|exponentInteger 10
+nb	latn	currency	SAR	symbol	standard			standard		auto	never	1	2	2			auto	1	halfExpand	stripIfInteger	NaN	nan NaN|literal  |currency SAR
+pl	latn	decimal						engineering		always	auto	1			3	6	auto	1	halfExpand	auto	3.51	integer 3|decimal ,|fraction 51|exponentSeparator E|exponentInteger 0
+he	latn	currency	JPY	symbol	standard			standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	5.47	literal ‏|integer 5|decimal .|fraction 47|literal  ‏|currency ¥
+ar	latn	decimal						scientific		false	auto	1	1	2			auto	1	halfExpand	stripIfInteger	-2	literal ‎|minusSign -|integer 2|exponentSeparator E|exponentInteger 0
+ro	deva	currency	EUR	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfTrunc	stripIfInteger	0.000001234	integer ०|literal  |currency EUR
+vi	latn	currency	PLN	symbol	standard			compact	short	min2	auto	2	0	0	1	2	morePrecision	1	halfExpand	auto	-0	minusSign -|integer 00|literal  |currency PLN
+da	latn	decimal						compact	long	min2	auto	1	2	2			auto	5	halfExpand	auto	85777	integer 85|decimal ,|fraction 80|literal  |compact tusind
+nb	latn	currency	XXX	code	accounting			compact	long	always	auto	5	0	3			auto	1	ceil	auto	99.94999999999999	currency XXX|literal  |integer 00|group  |integer 099|decimal ,|fraction 95
+sv	arabext	unit				hour	long	standard		auto	auto	1			2	4	auto	1	halfExpand	auto	7369	integer ۷|group  |integer ۳۶۹|literal  |unit timmar
+tr	latn	decimal						standard		auto	auto	1	2	2			auto	2	halfExpand	auto	3	integer 3|decimal ,|fraction 00
+sl	fullwide	decimal						standard		false	auto	1	0	3			auto	1	expand	auto	77513	integer ７７５１３
+fa	arabext	percent						standard		auto	auto	1			4	7	auto	1	expand	auto	5.46	integer ۵۴۶|decimal ٫|fraction ۰|percentSign ٪
+fr	latn	unit				second	short	standard		always	auto	1	2	5			auto	1	halfCeil	auto	100	integer 100|decimal ,|fraction 00|literal  |unit s
+pt-BR	latn	unit				percent	long	compact	short	min2	auto	1			2	3	auto	1	halfExpand	auto	1000000000000000	integer 1000|literal  |compact tri|literal  |unit por cento
+el	latn	percent						standard		always	auto	1	0	0			auto	1	halfExpand	auto	-1.005	minusSign -|integer 101|percentSign %
+fil	latn	currency	USD	symbol	standard			engineering		always	auto	1			1	1	auto	1	halfExpand	auto	0.00005875772326253355	currency $|integer 60|exponentSeparator E|exponentMinusSign -|exponentInteger 6
+fi	latn	decimal						standard		auto	auto	1			1	4	auto	1	halfExpand	auto	3.05	integer 3|decimal ,|fraction 05
+hi	latn	percent						standard		auto	exceptZero	2	0	0			auto	1	halfCeil	stripIfInteger	890798088861.6294	plusSign +|integer 8|group ,|integer 90|group ,|integer 79|group ,|integer 80|group ,|integer 88|group ,|integer 86|group ,|integer 163|percentSign %
+ru	latn	currency	JPY	symbol	standard			standard		auto	auto	1	2	3			auto	1	halfExpand	stripIfInteger	Infinity	infinity ∞|literal  |currency ¥
+sv	latn	decimal						standard		auto	auto	1			2	4	auto	1	halfExpand	auto	-100	minusSign −|integer 100
+ru	latn	unit				celsius	short	scientific		auto	auto	1	0	3			auto	1	halfCeil	stripIfInteger	2	integer 2|exponentSeparator E|exponentInteger 0|literal  |unit °C
+hi	latn	currency	EUR	symbol	accounting			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	-2	minusSign -|currency €|integer 2|decimal .|fraction 00
+nl-BE	latn	decimal						standard		auto	auto	2	0	3			auto	1	halfExpand	stripIfInteger	3064047619700.4316	integer 3|group .|integer 064|group .|integer 047|group .|integer 619|group .|integer 700|decimal ,|fraction 432
+fr-CH	latn	unit				mile-per-gallon	narrow	standard		auto	auto	2	2	2			auto	20	halfExpand	auto	89350	integer 89|group  |integer 350|decimal ,|fraction 00|unit mi/gal
+ur	latn	currency	KWD	name	standard			standard		min2	exceptZero	1	3	3			auto	1	halfExpand	auto	99949999.99999999	literal ‎|plusSign +|integer 99|group ,|integer 950|group ,|integer 000|decimal .|fraction 000|literal  |currency کویتی دینار
+pa	latn	unit				celsius	long	compact	long	false	auto	1	0	3			auto	1	halfExpand	auto	1.005	integer 1|decimal .|fraction 005|literal  |unit degrees Celsius
+nb	arabext	currency	INR	symbol	accounting			standard		always	auto	1			2	3	auto	1	halfExpand	auto	33967	currency INR|literal  |integer ۳۴|group  |integer ۰۰۰
+hu	latn	currency	CHF	narrowSymbol	standard			standard		auto	exceptZero	1			2	5	auto	1	halfExpand	auto	10000000000000	plusSign +|integer 10|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|literal  |currency CHF
+tr	latn	currency	INR	symbol	standard			standard		auto	auto	1	2	2			auto	25	halfExpand	auto	3	currency ₹|integer 3|decimal ,|fraction 00
+af	latn	decimal						standard		auto	exceptZero	1	0	3			auto	1	halfExpand	auto	999.4999999999999	plusSign +|integer 999|decimal ,|fraction 5
+sv	latn	decimal						standard		always	auto	1	2	3			auto	1	halfExpand	auto	6.89	integer 6|decimal ,|fraction 89
+hu	latn	percent						standard		auto	auto	1	1	4			auto	1	halfExpand	auto	9.995	integer 999|decimal ,|fraction 5|percentSign %
+ur	latn	unit				foot	long	standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	0.004813154309522361	integer 0|decimal .|fraction 005|literal  |unit فیٹ
+sl	latn	decimal						standard		auto	never	1			3	3	auto	1	halfExpand	auto	-99949.99999999999	integer 99|group .|integer 900
+nl-BE	latn	decimal						compact	short	min2	auto	1			4	7	auto	1	halfExpand	auto	-7.21	minusSign -|integer 7|decimal ,|fraction 210
+fa	arabext	decimal						standard		auto	auto	1			4	5	auto	1	halfExpand	stripIfInteger	9995	integer ۹|group ٬|integer ۹۹۵
+da	latn	currency	SEK	code	standard			standard		auto	auto	1	1	2	1	2	morePrecision	1	halfExpand	auto	-0	minusSign -|integer 0|decimal ,|fraction 0|literal  |currency SEK
+en-GB	hanidec	decimal						standard		auto	always	1	0	3			auto	1	halfExpand	auto	100000000000	plusSign +|integer 一〇〇|group ,|integer 〇〇〇|group ,|integer 〇〇〇|group ,|integer 〇〇〇
+th	latn	unit				gigabyte-per-second	short	standard		auto	auto	1			2	2	auto	1	halfExpand	auto	100000000000	integer 100|group ,|integer 000|group ,|integer 000|group ,|integer 000|literal  |unit GB/วิ
+th	latn	currency	ILS	symbol	accounting			standard		auto	auto	2	2	2			auto	1	halfExpand	auto	NaN	currency ₪|nan NaN
+cs	latn	currency	SAR	name	standard			standard		min2	auto	1	2	2			auto	1	halfExpand	auto	3	integer 3|decimal ,|fraction 00|literal  |currency saúdského rijálu
+uk	latn	decimal						engineering		auto	auto	1			2	5	auto	1	halfExpand	stripIfInteger	10000000000	integer 10|exponentSeparator Е|exponentInteger 9
+de-AT	latn	currency	PLN	code	standard			standard		auto	auto	5	2	3	2	2	morePrecision	1	halfExpand	auto	-1.005	minusSign -|currency PLN|literal  |integer 00|group .|integer 001|decimal ,|fraction 005
+da	latn	unit				day	short	scientific		auto	never	1	0	3			auto	1	halfExpand	stripIfInteger	0	integer 0|exponentSeparator E|exponentInteger 0|literal  |unit dage
+da	fullwide	currency	EUR	symbol	standard			standard		auto	auto	2			2	3	auto	1	halfExpand	stripIfInteger	1000000000	integer １|group .|integer ０００|group .|integer ０００|group .|integer ０００|literal  |currency €
+en	latn	currency	JPY	symbol	standard			standard		min2	auto	5			4	6	auto	1	halfExpand	auto	6.13	currency ¥|integer 00|group ,|integer 006|decimal .|fraction 130
+pl	latn	unit				gigabyte-per-second	long	standard		auto	never	1	3	4			auto	1	halfExpand	auto	4	integer 4|decimal ,|fraction 000|literal  |unit gigabajta na sekundę
+it	latn	decimal						standard		always	never	1	0	3			auto	1	halfExpand	auto	-10000000	integer 10|group .|integer 000|group .|integer 000
+en	latn	decimal						standard		auto	never	1	2	2			auto	500	halfCeil	auto	86367	integer 86|group ,|integer 365|decimal .|fraction 00
+sv	latn	currency	USD	symbol	standard			compact	short	always	negative	2			1	2	auto	1	halfExpand	stripIfInteger	5453	integer 05|decimal ,|fraction 5|literal  |compact tn|literal  |currency US$
+zh	latn	currency	XXX	symbol	standard			scientific		auto	auto	1	0	3			auto	1	ceil	auto	-1e+21	minusSign -|currency XXX|literal  |integer 1|exponentSeparator E|exponentInteger 21
+pt	latn	percent						compact	short	min2	auto	1			2	5	auto	1	halfExpand	stripIfInteger	999499.9999999999	integer 99|decimal ,|fraction 95|literal  |compact mi|unit %
+mr	deva	currency	INR	symbol	standard			scientific		auto	auto	1	1	4			auto	1	halfFloor	stripIfInteger	6264544.241130352	currency ₹|integer ६|decimal .|fraction २६४५|exponentSeparator E|exponentInteger ६
+ro	arabext	currency	KWD	symbol	accounting			scientific		auto	auto	1	0	3			auto	1	halfEven	auto	4	integer ۴|exponentSeparator ×۱۰^|exponentInteger ۰|literal  |currency KWD
+fa	arabext	currency	CNY	narrowSymbol	standard			standard		auto	auto	1	1	2			auto	1	halfExpand	auto	6.29	literal ‎|currency ¥|integer ۶|decimal ٫|fraction ۲۹
+gu	latn	decimal						standard		auto	auto	2	2	5			auto	1	halfExpand	auto	10000000	integer 1|group ,|integer 00|group ,|integer 00|group ,|integer 000|decimal .|fraction 00
+pt-BR	latn	currency	CNY	name	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	8.8	integer 8|decimal ,|fraction 80|literal  |currency Yuans chineses
+pt-BR	latn	decimal						standard		min2	negative	1	0	0			auto	1	halfExpand	stripIfInteger	-54237	minusSign -|integer 54|group .|integer 237
+el	latn	currency	CHF	name	standard			standard		always	auto	1			1	3	auto	1	halfEven	stripIfInteger	94852	integer 94|group .|integer 900|literal  |currency φράγκα Ελβετίας
+fa	arabext	currency	CHF	symbol	standard			engineering		auto	auto	1			2	2	auto	1	halfExpand	auto	0.000001234	literal ‎|currency CHF|literal  |integer ۱|decimal ٫|fraction ۲|exponentSeparator ×۱۰^|literal ‎|exponentMinusSign −|exponentInteger ۶
+ko	latn	decimal						standard		always	auto	1			2	2	auto	1	halfCeil	stripIfInteger	-1	minusSign -|integer 1
+am	latn	decimal						standard		auto	auto	5	2	3			auto	1	halfExpand	stripIfInteger	-0	minusSign -|integer 00|group ,|integer 000
+en-GB	latn	currency	XXX	name	standard			standard		always	auto	1	1	2			auto	1	halfFloor	auto	8.95	integer 8|decimal .|fraction 95|literal  |currency XXX
+bn	beng	percent						standard		auto	never	1	1	1			auto	1	halfExpand	auto	0.000001234	integer ০|decimal .|fraction ০|percentSign %
+de	latn	currency	CHF	symbol	standard			scientific		auto	auto	1	0	3			auto	1	halfExpand	auto	3	integer 3|exponentSeparator E|exponentInteger 0|literal  |currency CHF
+nl-BE	latn	decimal						standard		auto	negative	1	1	4	1	2	morePrecision	1	halfExpand	auto	0.000001234	integer 0|decimal ,|fraction 0000012
+hr	latn	percent						scientific		always	auto	1	0	1			auto	1	halfExpand	auto	-25175	minusSign −|integer 2|decimal ,|fraction 5|exponentSeparator E|exponentInteger 6|literal  |percentSign %
+en-IN	latn	currency	EUR	symbol	accounting			standard		auto	negative	1	2	2			auto	1	halfExpand	auto	6761405142.024159	currency €|integer 6|group ,|integer 761|group ,|integer 405|group ,|integer 142|decimal .|fraction 02
+zh	latn	decimal						standard		auto	never	1	0	3			auto	1	halfExpand	auto	86078	integer 86|group ,|integer 078
+nl	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	49644	integer 49|group .|integer 644
+nb	latn	currency	ILS	code	standard			standard		auto	auto	1	1	1			auto	1	halfExpand	auto	4	integer 4|decimal ,|fraction 0|literal  |currency ILS
+de	latn	currency	GBP	symbol	accounting			standard		auto	auto	1	2	2			auto	1	halfTrunc	auto	2	integer 2|decimal ,|fraction 00|literal  |currency £
+ru	latn	currency	CHF	code	standard			standard		auto	auto	1	3	5			auto	1	halfExpand	auto	96754	integer 96|group  |integer 754|decimal ,|fraction 000|literal  |currency CHF
+ja	latn	currency	GBP	symbol	standard			standard		min2	auto	1	2	2			auto	1	halfExpand	auto	79850	currency £|integer 79|group ,|integer 850|decimal .|fraction 00
+nl	latn	currency	JPY	narrowSymbol	standard			standard		auto	auto	1	0	0			auto	1	halfExpand	auto	Infinity	currency ¥|literal  |infinity ∞
+nl	latn	currency	GBP	name	accounting			standard		always	auto	5	2	2			auto	1	halfExpand	auto	-9.995	minusSign -|integer 00|group .|integer 010|decimal ,|fraction 00|literal  |currency Britse pond
+sw	latn	currency	XXX	symbol	standard			compact	short	always	auto	1	0	0	1	2	morePrecision	1	halfExpand	auto	-9.995	minusSign -|currency XXX|literal  |integer 10
+it-CH	arabext	currency	CHF	symbol	accounting			compact	short	min2	auto	2			3	3	auto	1	halfExpand	auto	1.05	currency CHF|literal  |integer ۰۱|decimal ٫|fraction ۰۵
+it	deva	currency	INR	symbol	standard			compact	short	min2	auto	1			2	5	auto	1	halfCeil	auto	1.005	integer १|decimal ,|fraction ००५|literal  |currency INR
+bn	beng	decimal						standard		auto	auto	5	3	5			auto	1	halfExpand	auto	10000000	integer ১|group ,|integer ০০|group ,|integer ০০|group ,|integer ০০০|decimal .|fraction ০০০
+it	latn	decimal						standard		auto	auto	1			2	2	auto	1	halfExpand	auto	4.37	integer 4|decimal ,|fraction 4
+pt-PT	latn	decimal						standard		min2	exceptZero	1	0	3			auto	1	halfExpand	auto	47743	plusSign +|integer 47|group  |integer 743
+de	latn	decimal						standard		auto	always	1			2	2	auto	1	ceil	auto	0	plusSign +|integer 0|decimal ,|fraction 0
+bn	beng	currency	USD	narrowSymbol	standard			scientific		false	auto	2	3	3			auto	1	trunc	auto	59248	integer ০৫|decimal .|fraction ৯২৪|exponentSeparator E|exponentInteger ৪|currency $
+ru	latn	percent						standard		auto	auto	1			1	1	auto	1	halfExpand	stripIfInteger	33215	integer 3|group  |integer 000|group  |integer 000|literal  |percentSign %
+ro	hanidec	decimal						standard		always	auto	1	0	3			auto	1	halfExpand	auto	2.0031055132858455	integer 二|decimal ,|fraction 〇〇三
+hi	latn	currency	SEK	symbol	standard			standard		min2	auto	1			3	3	auto	1	halfExpand	stripIfInteger	1000000	currency SEK|literal  |integer 10|group ,|integer 00|group ,|integer 000
+es	latn	currency	XXX	narrowSymbol	standard			standard		auto	negative	1	3	5			auto	1	expand	auto	4	integer 4|decimal ,|fraction 000|literal  |currency XXX
+vi	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	100	integer 100
+da	latn	percent						standard		auto	never	1	1	1			auto	1	halfExpand	auto	3.73	integer 373|decimal ,|fraction 0|literal  |percentSign %
+ru	latn	currency	CNY	symbol	standard			standard		auto	auto	5	1	4	1	2	lessPrecision	1	ceil	auto	1000	integer 01|group  |integer 000|literal  |currency CN¥
+da	latn	currency	INR	symbol	standard			scientific		auto	auto	1	0	3			auto	1	halfExpand	auto	-1.96	minusSign -|integer 1|decimal ,|fraction 96|exponentSeparator E|exponentInteger 0|literal  |currency ₹
+en-US	latn	percent						scientific		auto	auto	1	1	1			auto	1	halfExpand	auto	1	integer 1|decimal .|fraction 0|exponentSeparator E|exponentInteger 2|percentSign %
+mr	deva	decimal						standard		auto	auto	1			1	3	auto	1	halfExpand	auto	Infinity	infinity ∞
+th	latn	percent						standard		false	always	1	3	6			auto	1	halfExpand	auto	3	plusSign +|integer 300|decimal .|fraction 000|percentSign %
+fil	latn	decimal						standard		auto	auto	1	0	3			auto	1	ceil	stripIfInteger	67069953866.30296	integer 67|group ,|integer 069|group ,|integer 953|group ,|integer 866|decimal .|fraction 303
+uk	latn	decimal						standard		auto	always	2	2	2			auto	2500	halfExpand	auto	-1e+21	minusSign -|integer 1|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|decimal ,|fraction 00
+da	latn	currency	CHF	code	accounting			standard		auto	negative	1	2	2			auto	1	halfExpand	auto	3.58	integer 3|decimal ,|fraction 58|literal  |currency CHF
+nb	latn	unit				degree	long	standard		auto	negative	2			1	1	auto	1	halfEven	auto	8.2	integer 08|literal  |unit grader
+el	latn	unit				meter-per-second	short	standard		always	auto	1	3	5			auto	1	halfExpand	stripIfInteger	NaN	nan NaN|literal  |unit μέτρα/δευτ.
+kk	latn	unit				degree	narrow	standard		always	always	1	0	3			auto	1	halfExpand	stripIfInteger	99949999.99999999	plusSign +|integer 99|group ,|integer 950|group ,|integer 000|unit °
+pl	latn	currency	INR	symbol	standard			standard		false	always	2	2	2			auto	1	halfExpand	stripIfInteger	2.47	plusSign +|integer 02|decimal ,|fraction 47|literal  |currency INR
+pl	latn	unit				degree	long	standard		false	auto	1			1	2	auto	1	halfExpand	auto	99949.99999999999	integer 100000|literal  |unit stopni
+sv	latn	currency	CHF	name	standard			standard		auto	auto	1	2	2			auto	50	halfExpand	auto	54232	integer 54|group  |integer 232|decimal ,|fraction 00|literal  |currency schweiziska franc
+en-GB	latn	unit				liter	long	standard		auto	auto	1			4	6	auto	1	halfExpand	auto	100000	integer 100|group ,|integer 000|literal  |unit litres
+hu	latn	percent						standard		auto	exceptZero	1	0	0			auto	1	halfExpand	auto	99.94999999999999	plusSign +|integer 9995|percentSign %
+nl-BE	latn	decimal						standard		auto	exceptZero	1	0	3			auto	1	halfExpand	stripIfInteger	-0.000001234	integer 0
+ar	latn	unit				foot	short	standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	1.53	integer 1|decimal .|fraction 53|literal  |unit قدم
+ta	latn	decimal						standard		false	auto	1	1	4	2	3	auto	1	halfExpand	stripIfInteger	1.005	integer 1|decimal .|fraction 01
+uz-Cyrl	latn	percent						standard		auto	always	1	0	0			auto	1	halfExpand	auto	2.13	plusSign +|integer 213|percentSign %
+fr-CH	latn	decimal						scientific		auto	auto	1	0	3			auto	1	ceil	auto	NaN	nan NaN
+fr-CA	latn	currency	ILS	symbol	standard			standard		always	auto	1			3	3	auto	1	halfExpand	stripIfInteger	NaN	nan NaN|literal  |currency ILS
+ar-EG	arab	unit				degree	long	standard		auto	auto	5	0	3			auto	1	halfExpand	auto	58661	integer ٥٨|group ٬|integer ٦٦١|literal  |unit درجة
+de	latn	currency	USD	name	standard			scientific		auto	auto	1	2	4	1	2	morePrecision	1	halfExpand	auto	10000000000000	integer 1|decimal ,|fraction 00|exponentSeparator E|exponentInteger 13|literal  |currency US-Dollar
+nl	latn	unit				degree	short	scientific		auto	exceptZero	1	0	0			auto	1	halfExpand	auto	64336	plusSign +|integer 6|exponentSeparator E|exponentInteger 4|unit °
+es-MX	latn	currency	GBP	symbol	standard			standard		auto	negative	1	2	2			auto	1	halfExpand	stripIfInteger	4	currency GBP|literal  |integer 4
+ur	latn	unit				hour	short	standard		auto	auto	1	1	3			auto	1	halfTrunc	auto	37950	integer 37|group ,|integer 950|decimal .|fraction 0|literal  |unit گھنٹے
+cs	latn	currency	CHF	symbol	standard			engineering		auto	always	1	0	2			auto	1	halfExpand	auto	99.94999999999999	plusSign +|integer 99|decimal ,|fraction 95|exponentSeparator E|exponentInteger 0|literal  |currency CHF
+af	beng	unit				meter-per-second	short	standard		auto	negative	1	0	2	2	3	lessPrecision	1	halfEven	auto	5.76	integer ৫|decimal ,|fraction ৭৬|literal  |unit m/s.
+bn	beng	decimal						standard		auto	auto	5	0	3			auto	1	halfExpand	auto	8.21	integer ০০|group ,|integer ০০৮|decimal .|fraction ২১
+ur	latn	unit				mile-per-gallon	narrow	standard		auto	auto	1	0	3	2	3	morePrecision	1	halfExpand	auto	53649	integer 53|group ,|integer 649|literal  |unit mpg
+ur	latn	decimal						standard		auto	auto	2			2	5	auto	1	halfExpand	stripIfInteger	-3.7	literal ‎|minusSign -|integer 03|decimal .|fraction 7
+sv	latn	unit				byte	short	scientific		auto	auto	1	2	2			auto	250	floor	stripIfInteger	10000000	integer 0|exponentSeparator ×10^|exponentInteger 7|literal  |unit B
+vi	latn	percent						engineering		always	auto	2	0	0			auto	1	halfExpand	auto	0.000001234	integer 123|exponentSeparator E|exponentMinusSign -|exponentInteger 6|percentSign %
+lv	arabext	decimal						engineering		auto	always	1	0	3			auto	1	halfExpand	auto	-0	literal ‎|minusSign -|literal ‎|integer ۰|exponentSeparator ×۱۰^|exponentInteger ۰
+am	latn	currency	INR	code	standard			standard		always	auto	1			2	3	auto	1	halfExpand	auto	65133.01762752235	currency INR|literal  |integer 65|group ,|integer 100
+da	latn	decimal						standard		auto	auto	5	0	3			auto	1	floor	auto	-0	minusSign -|integer 00|group .|integer 000
+en-IN	latn	currency	KWD	symbol	standard			compact	short	min2	auto	1	2	2			auto	2500	ceil	auto	92343902238644.66	currency KWD|literal  |integer 100|decimal .|fraction 00|compact LCr
+fr	latn	unit				byte	narrow	standard		auto	auto	1	0	3			auto	1	halfTrunc	auto	1000000000000000	integer 1|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|unit o
+es	latn	unit				percent	short	standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	4.79	integer 4|decimal ,|fraction 79|literal  |unit %
+fi	latn	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	1	integer 100|literal  |percentSign %
+pt	latn	currency	CHF	symbol	standard			standard		auto	auto	1	2	2			auto	1	expand	auto	999499.9999999999	currency CHF|literal  |integer 999|group .|integer 500|decimal ,|fraction 00
+ro	beng	currency	EUR	symbol	standard			standard		always	auto	5	2	2			auto	1	halfExpand	stripIfInteger	0	integer ০০|group .|integer ০০০|literal  |currency EUR
+en-CA	latn	decimal						standard		auto	auto	1			2	2	auto	1	halfExpand	auto	43324	integer 43|group ,|integer 000
+en-US	latn	decimal						standard		false	auto	1	0	3			auto	1	halfExpand	auto	-2	minusSign -|integer 2
+lt	deva	unit				month-per-year	long	standard		auto	always	2	0	3			auto	1	halfExpand	auto	31265	plusSign +|integer ३१|group  |integer २६५|literal  |unit mėnesiai per metus
+es-AR	latn	decimal						engineering		auto	auto	5	0	3			auto	1	floor	auto	321258598.00726175	integer 00|group .|integer 321|decimal ,|fraction 258|exponentSeparator E|exponentInteger 6
+ru	latn	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	Infinity	infinity ∞|literal  |percentSign %
+pt	latn	decimal						standard		always	negative	1	0	3			auto	1	halfExpand	stripIfInteger	0.000001234	integer 0
+ar-EG	arab	unit				megabyte	long	standard		auto	negative	1	2	2			auto	10	halfExpand	auto	99949.99999999999	integer ٩٩|group ٬|integer ٩٥٠|decimal ٫|fraction ٠٠|literal  |unit ميغابايت
+ru	latn	percent						standard		auto	always	1	0	1	1	2	morePrecision	1	halfTrunc	auto	-1	minusSign -|integer 100|literal  |percentSign %
+cs	latn	unit				byte	narrow	engineering		auto	exceptZero	1	3	4			auto	1	halfExpand	auto	NaN	nan NaN|literal  |unit B
+it	latn	percent						scientific		auto	auto	1	0	0			auto	1	halfExpand	auto	4	integer 4|exponentSeparator E|exponentInteger 2|percentSign %
+de	beng	decimal						standard		auto	auto	1	0	2			auto	1	halfExpand	auto	-4.9	minusSign -|integer ৪|decimal ,|fraction ৯
+zh	latn	decimal						standard		auto	auto	1			3	3	auto	1	halfTrunc	auto	-3341	minusSign -|integer 3|group ,|integer 340
+sw	latn	unit				meter-per-second	short	standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	-47312	unit m/s|literal  |minusSign -|integer 47|group ,|integer 312
+bn	beng	currency	INR	narrowSymbol	accounting			engineering		auto	auto	1			3	4	auto	1	halfExpand	auto	-999499.9999999999	literal (|integer ৯৯৯|decimal .|fraction ৫|exponentSeparator E|exponentInteger ৩|currency ₹|literal )
+id	latn	decimal						compact	short	always	auto	1	3	5	2	4	lessPrecision	1	halfExpand	auto	3	integer 3|decimal ,|fraction 0
+id	latn	currency	BRL	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	9995000	currency R$|integer 9|group .|integer 995|group .|integer 000|decimal ,|fraction 00
+ar-SA	arab	currency	JPY	code	accounting			standard		false	auto	1	0	0			auto	1	halfExpand	auto	32066	literal ‏|integer ٣٢٠٦٦|literal  |currency JPY
+th	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfFloor	auto	999499.9999999999	integer 999|group ,|integer 500
+da	latn	unit				foot	short	standard		auto	auto	1			1	1	auto	1	halfExpand	auto	1	integer 1|literal  |unit fod
+ko	latn	unit				degree	narrow	standard		min2	auto	2	0	3			auto	1	halfExpand	stripIfInteger	3	integer 03|unit °
+id	latn	percent						standard		auto	exceptZero	1	0	0			auto	1	ceil	auto	3.21	plusSign +|integer 321|percentSign %
+zh	latn	currency	JPY	symbol	accounting			standard		always	always	1	0	1			auto	1	halfExpand	auto	100000000000	plusSign +|currency JP¥|integer 100|group ,|integer 000|group ,|integer 000|group ,|integer 000
+es	latn	currency	SAR	symbol	standard			standard		auto	exceptZero	1	3	3			auto	1	halfExpand	stripIfInteger	41245	plusSign +|integer 41|group .|integer 245|literal  |currency SAR
+nb	latn	unit				kilometer-per-hour	narrow	standard		auto	negative	1	0	3			auto	1	halfExpand	auto	4.63	integer 4|decimal ,|fraction 63|unit km/t
+it	latn	currency	EUR	symbol	accounting			standard		auto	auto	1	2	2			auto	1	floor	auto	0	integer 0|decimal ,|fraction 00|literal  |currency €
+ta	latn	currency	EUR	name	standard			standard		auto	auto	5	2	2			auto	1	halfExpand	auto	1e+21	integer 1|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 000|decimal .|fraction 00|literal  |currency யூரோக்கள்
+et	latn	currency	CNY	symbol	standard			compact	short	min2	auto	1			3	4	auto	1	halfExpand	auto	316076612.7984971	integer 316|decimal ,|fraction 1|literal  |compact mln|literal  |currency CN¥
+ar	latn	percent						standard		auto	auto	1	0	2			auto	1	halfExpand	auto	-7.16	literal ‎|minusSign -|integer 716|literal ‎|percentSign %|literal ‎
+hi	latn	unit				gigabyte-per-second	short	standard		auto	negative	1	0	3			auto	1	halfExpand	auto	3.69	integer 3|decimal .|fraction 69|literal  |unit GB/से॰
+ar-SA	arab	unit				megabyte	long	compact	long	min2	auto	1	1	1			auto	1	halfExpand	auto	2	integer ٢|decimal ٫|fraction ٠|literal  |unit ميغابايت
+en-US	latn	decimal						standard		auto	auto	1	1	4			auto	1	halfExpand	stripIfInteger	1e+21	integer 1|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000
+de-CH	latn	decimal						standard		auto	auto	5	0	3			auto	1	floor	auto	1000000000	integer 1|group '|integer 000|group '|integer 000|group '|integer 000
+tr	latn	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	-999.4999999999999	minusSign -|percentSign %|integer 99|group .|integer 950
+en	latn	decimal						engineering		auto	negative	1	0	0			auto	1	halfExpand	auto	0.43	integer 430|exponentSeparator E|exponentMinusSign -|exponentInteger 3
+ro	deva	decimal						standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	-38.96190107334405	minusSign -|integer ३८|decimal ,|fraction ९६
+lv	latn	decimal						standard		auto	auto	1	2	2			auto	20	halfExpand	auto	3	integer 3|decimal ,|fraction 00
+am	latn	currency	CNY	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	2	currency CN¥|integer 2
+hr	latn	decimal						standard		auto	auto	1	0	1			auto	1	halfExpand	stripIfInteger	99949.99999999999	integer 99|group .|integer 950
+nl-BE	latn	decimal						standard		auto	auto	1	1	1			auto	1	halfExpand	auto	-999499.9999999999	minusSign -|integer 999|group .|integer 500|decimal ,|fraction 0
+ja	latn	currency	KWD	symbol	standard			compact	short	min2	auto	1			4	5	auto	1	halfEven	auto	-2.46	minusSign -|currency KWD|literal  |integer 2|decimal .|fraction 460
+pt-BR	hanidec	percent						standard		false	auto	1			2	2	auto	1	halfExpand	stripIfInteger	-1000000000000000	minusSign -|integer 一〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇〇|percentSign %
+sv	latn	decimal						standard		min2	auto	1	0	3			auto	1	halfExpand	stripIfInteger	9.995	integer 9|decimal ,|fraction 995
+ja	latn	decimal						standard		always	auto	1	0	3			auto	1	halfExpand	auto	-1	minusSign -|integer 1
+da	latn	percent						standard		auto	auto	5	2	2			auto	1	halfExpand	stripIfInteger	4	integer 00|group .|integer 400|literal  |percentSign %
+it	latn	decimal						standard		auto	auto	1	1	2			auto	1	halfExpand	auto	6.15	integer 6|decimal ,|fraction 15
+fi	latn	decimal						standard		false	auto	1	0	3			auto	1	floor	auto	91030	integer 91030
+de-CH	latn	decimal						scientific		auto	auto	1			4	7	auto	1	halfExpand	auto	2369	integer 2|decimal .|fraction 369|exponentSeparator E|exponentInteger 3
+fa	arabext	decimal						standard		auto	auto	1			1	3	auto	1	halfFloor	auto	-Infinity	literal ‎|minusSign −|infinity ∞
+ja	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	1000000	integer 1|group ,|integer 000|group ,|integer 000
+ar	latn	currency	KWD	symbol	standard			standard		auto	auto	1	3	3			auto	1	halfExpand	auto	10000000000000	literal ‏|integer 10|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|decimal .|fraction 000|literal  |currency د.ك.|literal ‏
+vi	latn	currency	KWD	symbol	accounting			standard		auto	auto	1	3	3			auto	1	halfExpand	auto	9995000	integer 9|group .|integer 995|group .|integer 000|decimal ,|fraction 000|literal  |currency KWD
+it	latn	unit				hour	narrow	standard		auto	auto	1	1	2			auto	1	halfExpand	auto	100000000	integer 100|group .|integer 000|group .|integer 000|decimal ,|fraction 0|unit h
+es	latn	currency	CHF	symbol	standard			standard		auto	auto	1	2	2			auto	1	floor	auto	0.00006117072019260377	integer 0|decimal ,|fraction 00|literal  |currency CHF
+nb	beng	percent						standard		auto	auto	2	3	6			auto	1	ceil	auto	7.7	integer ৭৭০|decimal ,|fraction ০০০|literal  |percentSign %
+te	latn	unit				kilogram-per-meter	long	standard		auto	auto	1	1	4	1	2	auto	1	halfFloor	stripIfInteger	3	unit మీటరుకు|literal  |integer 3|literal  |unit కిలోగ్రాములు
+el	latn	currency	ILS	code	standard			standard		auto	negative	1			3	6	auto	1	halfExpand	auto	-0	integer 0|decimal ,|fraction 00|literal  |currency ILS
+uz	latn	unit				kilogram-per-meter	long	standard		auto	auto	5	2	3			auto	1	halfExpand	auto	51688	integer 51|group ,|integer 688|decimal .|fraction 00|literal  |unit kilograms per meter
+he	beng	unit				kilometer-per-hour	short	standard		auto	auto	1	2	2			auto	2500	halfExpand	auto	-0.000001234	literal ‎|minusSign -|integer ০|decimal .|fraction ০০|literal  |unit קמ״ש
+ca	latn	decimal						compact	long	always	exceptZero	5	3	5			auto	1	halfExpand	auto	9995000	plusSign +|integer 00|group .|integer 009|decimal ,|fraction 995|literal  |compact milions
+te	latn	percent						standard		false	auto	1			1	1	auto	1	halfExpand	auto	2	integer 200|percentSign %
+ar	beng	unit				second	short	standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	NaN	nan ليس رقمًا|literal  |unit ث
+sv	latn	unit				kilometer	long	compact	short	min2	auto	1	0	0	1	2	morePrecision	1	halfExpand	auto	NaN	nan NaN|literal  |unit kilometer
+sv	arab	currency	ILS	symbol	accounting			scientific		auto	negative	1			3	3	auto	1	halfExpand	stripIfInteger	-1	literal ؜|minusSign −|integer ١|exponentSeparator ×۱۰^|exponentInteger ٠|literal  |currency ₪
+hr	latn	decimal						standard		auto	auto	5	0	3			auto	1	halfExpand	stripIfInteger	58.07414907030761	integer 00|group .|integer 058|decimal ,|fraction 074
+zh	latn	percent						standard		auto	auto	1			1	1	auto	1	halfExpand	auto	1e+21	integer 100|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|percentSign %
+bn	beng	decimal						compact	long	min2	auto	1			1	2	auto	1	halfExpand	auto	-5466602707.74737	minusSign -|integer ৫৫০|literal  |compact কোটি
+ta	latn	currency	EUR	narrowSymbol	accounting			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	-0.0000197559128748253	literal (|currency €|integer 0|decimal .|fraction 00|literal )
+pa	latn	percent						standard		auto	auto	5			3	4	auto	1	halfExpand	auto	0	integer 00|group ,|integer 000|decimal .|fraction 00|percentSign %
+ta	latn	decimal						standard		auto	auto	1	1	4			auto	1	halfExpand	auto	-9995000	minusSign -|integer 99|group ,|integer 95|group ,|integer 000|decimal .|fraction 0
+uz	latn	currency	ILS	narrowSymbol	standard			standard		auto	auto	1			3	3	auto	1	halfExpand	stripIfInteger	-0	minusSign -|currency ₪|literal  |integer 0
+he	latn	decimal						standard		auto	auto	1	0	3			auto	1	ceil	auto	3	integer 3
+es	latn	percent						scientific		auto	auto	2	2	3			auto	1	halfExpand	auto	3380446170.922369	integer 03|decimal ,|fraction 38|exponentSeparator E|exponentInteger 11|literal  |percentSign %
+fi	latn	currency	EUR	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfFloor	auto	727599937235.9365	integer 727|group  |integer 599|group  |integer 937|group  |integer 235|decimal ,|fraction 94|literal  |currency €
+it-CH	latn	decimal						standard		false	negative	1	0	3			auto	1	halfExpand	auto	80382.51623511314	integer 80382|decimal .|fraction 516
+sv	latn	decimal						standard		always	always	1	0	3			auto	1	halfExpand	stripIfInteger	99949999.99999999	plusSign +|integer 99|group  |integer 950|group  |integer 000
+bn	deva	percent						standard		always	auto	1	2	2			auto	10	halfExpand	auto	-99949999.99999999	minusSign -|integer ९|group ,|integer ९९|group ,|integer ५०|group ,|integer ००|group ,|integer ०००|decimal .|fraction ००|percentSign %
+de	latn	unit				celsius	short	standard		auto	auto	1	2	5			auto	1	halfExpand	stripIfInteger	1000000000000000	integer 1|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000|literal  |unit °C
+tr	latn	percent						standard		false	auto	5			1	3	auto	1	ceil	auto	7.26	percentSign %|integer 00726
+th	latn	percent						standard		auto	auto	5	2	5			auto	1	halfExpand	auto	0.008667117380537093	integer 00|group ,|integer 000|decimal .|fraction 86671|percentSign %
+hr	latn	currency	KWD	symbol	standard			standard		auto	negative	2	3	3			auto	1	ceil	auto	99.94999999999999	integer 99|decimal ,|fraction 950|literal  |currency KWD
+id	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-7.66	minusSign -|integer 7|decimal ,|fraction 66
+lv	latn	currency	SEK	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	-3	minusSign -|integer 3|decimal ,|fraction 00|literal  |currency SEK
+pl	latn	decimal						engineering		always	negative	1	0	3			auto	1	halfExpand	stripIfInteger	3	integer 3|exponentSeparator E|exponentInteger 0
+ko	latn	decimal						standard		auto	auto	1	2	4	1	2	morePrecision	1	halfExpand	auto	84375	integer 84|group ,|integer 375|decimal .|fraction 00
+ko	latn	currency	ILS	symbol	accounting			standard		auto	auto	1			1	3	auto	1	trunc	auto	-86404	literal (|currency ₪|integer 86|group ,|integer 400|literal )
+af	latn	decimal						standard		min2	auto	1	3	3			auto	1	halfExpand	auto	-30603	minusSign -|integer 30|group  |integer 603|decimal ,|fraction 000
+he	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfCeil	auto	-0	literal ‎|minusSign -|integer 0
+fi	latn	decimal						standard		min2	auto	1	0	3			auto	1	halfExpand	auto	1503820.9967315197	integer 1|group  |integer 503|group  |integer 820|decimal ,|fraction 997
+uz-Cyrl	latn	currency	GBP	name	standard			standard		auto	auto	1	2	2			auto	1	halfCeil	stripIfInteger	-10000000000	minusSign -|integer 10|group  |integer 000|group  |integer 000|group  |integer 000|literal  |currency GBP
+th	latn	unit				byte	short	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	1.005	integer 1|decimal .|fraction 005|literal  |unit ไบต์
+pl	latn	currency	KWD	code	standard			standard		auto	auto	2	3	3			auto	1	halfExpand	stripIfInteger	1000000000000	integer 1|group  |integer 000|group  |integer 000|group  |integer 000|group  |integer 000|literal  |currency KWD
+it-CH	latn	decimal						compact	long	min2	never	1			4	4	auto	1	halfTrunc	auto	9995000	integer 9|decimal .|fraction 995|literal  |compact milioni
+zh	latn	decimal						standard		auto	auto	1			1	3	auto	1	halfExpand	auto	9995	integer 10|group ,|integer 000
+el	latn	unit				meter-per-second	short	standard		always	auto	1	0	3			auto	1	halfExpand	auto	0.0311657446436584	integer 0|decimal ,|fraction 031|literal  |unit μέτρα/δευτ.
+pl	latn	decimal						standard		auto	auto	1	0	3			auto	1	ceil	auto	-49260	minusSign -|integer 49|group  |integer 260
+te	latn	decimal						standard		auto	auto	1	3	3			auto	1	halfExpand	auto	999.4999999999999	integer 999|decimal .|fraction 500
+zh	latn	currency	INR	symbol	standard			compact	long	min2	always	1	0	0	1	2	morePrecision	1	halfExpand	auto	54.01133249979466	plusSign +|currency ₹|integer 54
+el	latn	currency	PLN	symbol	standard			scientific		min2	auto	5	2	2			auto	25	halfExpand	auto	100000000000	integer 00|group .|integer 001|decimal ,|fraction 00|exponentSeparator e|exponentInteger 11|literal  |currency PLN
+tr	latn	unit				byte	short	standard		auto	never	1	0	0			auto	1	halfExpand	auto	9995000	integer 9|group .|integer 995|group .|integer 000|literal  |unit bayt
+ru	latn	currency	PLN	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	3	integer 3|decimal ,|fraction 00|literal  |currency PLN
+ta	latn	decimal						standard		always	negative	1	2	4	2	2	morePrecision	1	halfExpand	auto	8.41	integer 8|decimal .|fraction 41
+mr	fullwide	decimal						standard		auto	auto	1	0	3			auto	1	halfFloor	stripIfInteger	-9995	minusSign -|integer ９|group ,|integer ９９５
+te	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfCeil	stripIfInteger	3	integer 3
+hr	latn	currency	CNY	symbol	standard			standard		auto	auto	5	2	2			auto	20	halfExpand	stripIfInteger	1000000000	integer 1|group .|integer 000|group .|integer 000|group .|integer 000|literal  |currency CNY
+th	latn	percent						standard		auto	auto	1			2	3	auto	1	halfExpand	auto	1.005	integer 101|percentSign %
+kn	latn	unit				mile-per-gallon	long	standard		auto	auto	2	0	3			auto	1	halfExpand	auto	-4	minusSign -|integer 04|literal  |unit ಪ್ರತಿ ಗ್ಯಾಲನ್‌ಗೆ ಮೈಲಿಗಳು
+fi	latn	currency	KWD	symbol	standard			standard		auto	never	5	3	6			auto	1	halfExpand	auto	45016	integer 45|group  |integer 016|decimal ,|fraction 000|literal  |currency KWD
+sw	latn	currency	USD	symbol	accounting			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	1	currency US$|literal  |integer 1|decimal .|fraction 00
+uk	latn	currency	CNY	symbol	standard			standard		auto	negative	1	2	2			auto	1	halfExpand	auto	3	integer 3|decimal ,|fraction 00|literal  |currency CNY
+ko	latn	currency	XXX	symbol	standard			standard		auto	never	2	2	2			auto	1	halfEven	auto	-3.17	currency XXX|literal  |integer 03|decimal .|fraction 17
+pl	hanidec	decimal						standard		auto	auto	1	3	5			auto	1	halfExpand	auto	9618341964.669525	integer 九|group  |integer 六一八|group  |integer 三四一|group  |integer 九六四|decimal ,|fraction 六六九五三
+nb	latn	currency	CHF	symbol	standard			compact	short	min2	never	2			4	7	auto	1	halfExpand	auto	-1000000000	integer 01|decimal ,|fraction 000|literal  |compact mrd.|literal  |currency CHF
+it	arabext	percent						compact	long	min2	auto	1	0	0	1	2	morePrecision	1	halfCeil	auto	0	integer ۰|unit %
+nb	latn	decimal						standard		auto	auto	1			2	3	auto	1	halfExpand	stripIfInteger	-4	minusSign −|integer 4
+hu	latn	decimal						standard		auto	auto	1	2	5	2	4	morePrecision	1	halfExpand	auto	9.995	integer 9|decimal ,|fraction 995
+he	latn	percent						standard		auto	auto	1			2	2	auto	1	halfTrunc	auto	99949.99999999999	integer 10|group ,|integer 000|group ,|integer 000|percentSign %
+el	arab	decimal						standard		auto	auto	1			4	4	auto	1	halfExpand	auto	-58978	literal ؜|minusSign -|integer ٥٨|group ٬|integer ٩٨٠
+fil	latn	decimal						standard		auto	exceptZero	1	0	3			auto	1	halfExpand	auto	9995000	plusSign +|integer 9|group ,|integer 995|group ,|integer 000
+ca	latn	currency	KWD	symbol	standard			scientific		min2	auto	1	0	3			auto	1	halfExpand	stripIfInteger	4	integer 4|exponentSeparator E|exponentInteger 0|literal  |currency KWD
+de	latn	currency	JPY	name	standard			compact	short	false	auto	1	0	2			auto	1	halfExpand	auto	999.4999999999999	integer 999|decimal ,|fraction 5|literal  |currency Japanische Yen
+sv	latn	unit				celsius	short	standard		auto	auto	2			3	5	auto	1	halfExpand	auto	-4.5	minusSign −|integer 04|decimal ,|fraction 50|literal  |unit °C
+de	latn	decimal						compact	short	min2	auto	5			4	4	auto	1	halfExpand	auto	-100000000	minusSign -|integer 00|group .|integer 100|decimal ,|fraction 0|literal  |compact Mio.
+ar	latn	currency	KWD	name	standard			engineering		auto	auto	1	0	3			auto	1	halfFloor	auto	3	integer 3|exponentSeparator E|exponentInteger 0|literal  |currency دينار كويتي
+ko	latn	percent						standard		always	auto	1	2	5			auto	1	halfExpand	auto	6.63	integer 663|decimal .|fraction 00|percentSign %
+es-AR	latn	decimal						standard		auto	exceptZero	2	0	3			auto	1	halfExpand	stripIfInteger	0.000005527861649170518	integer 00
+sv	latn	decimal						standard		min2	auto	1	0	3			auto	1	halfExpand	auto	171	integer 171
+en-GB	latn	currency	ILS	narrowSymbol	accounting			standard		auto	auto	1	2	2			auto	1	halfEven	auto	4.68	currency ₪|integer 4|decimal .|fraction 68
+az	latn	unit				degree	long	standard		auto	auto	1	2	3			auto	1	trunc	stripIfInteger	0.03106329003348947	integer 0|decimal .|fraction 031|literal  |unit degrees
+sv	latn	currency	BRL	symbol	standard			standard		auto	never	5	2	4			auto	1	halfExpand	stripIfInteger	-24209	integer 24|group  |integer 209|literal  |currency BR$
+cs	latn	unit				foot	short	standard		auto	auto	1	1	2			auto	1	halfExpand	auto	999.4999999999999	integer 999|decimal ,|fraction 5|literal  |unit ft
+lv	latn	decimal						standard		auto	auto	1			4	6	auto	1	halfExpand	stripIfInteger	9.995	integer 9|decimal ,|fraction 995
+hr	latn	decimal						standard		auto	auto	1	0	2	1	4	morePrecision	1	halfExpand	auto	-0	minusSign −|integer 0
+nl	latn	currency	CNY	narrowSymbol	accounting			standard		min2	auto	1	2	2			auto	1	floor	auto	-1	literal (|currency ¥|literal  |integer 1|decimal ,|fraction 00|literal )
+zh	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	-0.006018157771322877	minusSign -|integer 0|decimal .|fraction 006
+sv	latn	decimal						scientific		auto	auto	1			4	7	auto	1	halfExpand	stripIfInteger	-999499.9999999999	minusSign −|integer 9|decimal ,|fraction 995|exponentSeparator ×10^|exponentInteger 5
+ml	latn	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	-0	minusSign -|integer 0|percentSign %
+hu	latn	unit				foot	short	standard		auto	always	1			1	1	auto	1	halfExpand	auto	2	plusSign +|integer 2|literal  |unit láb
+sl	latn	decimal						standard		auto	auto	1	3	5			auto	1	ceil	auto	0	integer 0|decimal ,|fraction 000
+ru	fullwide	decimal						standard		auto	negative	5	0	2			auto	1	halfCeil	auto	0.13078967644833028	integer ００|group  |integer ０００|decimal ,|fraction １３
+es	latn	decimal						compact	long	min2	auto	2	0	0	1	2	morePrecision	1	halfExpand	auto	20495	integer 20|literal  |compact mil
+hr	latn	decimal						engineering		auto	negative	1	0	3			auto	1	halfExpand	auto	0	integer 0|exponentSeparator E|exponentInteger 0
+en-US	latn	currency	BRL	symbol	accounting			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	4	currency R$|integer 4|decimal .|fraction 00
+ar	latn	unit				celsius	short	standard		auto	auto	1			1	3	auto	1	halfExpand	auto	999499.9999999999	integer 999|group ,|integer 000|unit °م
+ur	latn	decimal						standard		auto	auto	1	1	4			auto	1	halfExpand	auto	0	integer 0|decimal .|fraction 0
+uz	latn	decimal						standard		auto	always	2	0	3			auto	1	halfExpand	auto	9.995	plusSign +|integer 09|decimal .|fraction 995
+en-IN	latn	currency	PLN	symbol	standard			standard		always	auto	1	3	4			auto	1	halfExpand	auto	999.4999999999999	currency PLN|literal  |integer 999|decimal .|fraction 500
+it	latn	decimal						standard		auto	never	2	0	3			auto	1	halfEven	auto	71617	integer 71|group .|integer 617
+pa	latn	unit				celsius	short	scientific		auto	auto	2	0	3			auto	1	halfExpand	auto	4	integer 04|exponentSeparator E|exponentInteger 0|unit °C
+he	latn	decimal						standard		false	auto	1	0	3			auto	1	halfExpand	auto	-1000000000000000	literal ‎|minusSign -|integer 1000000000000000
+bn	beng	currency	EUR	code	standard			standard		auto	negative	1	2	2			auto	1	expand	auto	NaN	nan NaN|currency EUR
+am	latn	currency	SEK	symbol	standard			standard		always	always	1	2	3			auto	1	halfFloor	auto	37791972444.39274	plusSign +|currency SEK|literal  |integer 37|group ,|integer 791|group ,|integer 972|group ,|integer 444|decimal .|fraction 393
+el	latn	decimal						standard		auto	exceptZero	1	0	3			auto	1	halfExpand	auto	7.96	plusSign +|integer 7|decimal ,|fraction 96
+te	latn	currency	BRL	symbol	standard			engineering		auto	auto	1	1	1			auto	1	halfExpand	auto	55753	currency R$|integer 55|decimal .|fraction 8|exponentSeparator E|exponentInteger 3
+es	latn	currency	XXX	code	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	1	integer 1|literal  |currency XXX
+es	latn	percent						standard		auto	always	1	0	0			auto	1	halfExpand	stripIfInteger	-52792	minusSign -|integer 5|group .|integer 279|group .|integer 200|literal  |percentSign %
+tr	latn	decimal						engineering		auto	auto	1			4	5	auto	1	halfExpand	auto	9.07	integer 9|decimal ,|fraction 070|exponentSeparator E|exponentInteger 0
+ta	latn	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	-6.22	minusSign -|integer 622|percentSign %
+el	latn	decimal						engineering		auto	auto	1	3	3			auto	1	halfExpand	auto	-10	minusSign -|integer 10|decimal ,|fraction 000|exponentSeparator e|exponentInteger 0
+sl	latn	decimal						engineering		auto	exceptZero	1	2	2			auto	20	trunc	auto	9995	plusSign +|integer 9|decimal ,|fraction 80|exponentSeparator e|exponentInteger 3
+bn	beng	decimal						standard		auto	auto	1			2	2	auto	1	halfExpand	auto	-999499.9999999999	minusSign -|integer ১০|group ,|integer ০০|group ,|integer ০০০
+ro	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	-1e+21	minusSign -|integer 1|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000|group .|integer 000
+ja	deva	percent						standard		auto	auto	1	0	0			auto	1	floor	auto	7.09	integer ७०९|percentSign %
+fi	latn	currency	SAR	symbol	standard			standard		auto	auto	1	1	1			auto	1	halfExpand	auto	10000000000	integer 10|group  |integer 000|group  |integer 000|group  |integer 000|decimal ,|fraction 0|literal  |currency SAR
+da	latn	unit				second	short	compact	short	min2	auto	1			2	4	auto	1	floor	stripIfInteger	-999.4999999999999	minusSign -|integer 999|decimal ,|fraction 5|literal  |unit sek.
+it-CH	latn	unit				meter-per-second	narrow	standard		auto	never	1	0	3			auto	1	halfExpand	stripIfInteger	1000000000000000	integer 1|group '|integer 000|group '|integer 000|group '|integer 000|group '|integer 000|group '|integer 000|unit m/s
+ko	latn	percent						standard		auto	auto	1	0	0			auto	1	halfExpand	auto	1.86	integer 186|percentSign %
+en-GB	latn	decimal						standard		auto	auto	1	3	6			auto	1	halfExpand	auto	49.269320629537106	integer 49|decimal .|fraction 269321
+ar	latn	unit				day	short	standard		auto	exceptZero	1	0	3			auto	1	halfExpand	auto	9.995	literal ‎|plusSign +|integer 9|decimal .|fraction 995|literal  |unit يوم
+fa	arabext	decimal						standard		auto	auto	1	2	3			auto	1	halfExpand	auto	4	integer ۴|decimal ٫|fraction ۰۰
+ro	latn	currency	USD	symbol	standard			standard		false	never	1	2	2			auto	1	halfExpand	stripIfInteger	9995	integer 9995|literal  |currency USD
+kn	fullwide	unit				byte	narrow	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-9995000	minusSign -|integer ９|group ,|integer ９９５|group ,|integer ０００|literal  |unit ಬೈ.
+lt	latn	decimal						standard		min2	auto	1	1	4			auto	1	halfExpand	stripIfInteger	4	integer 4
+ja	latn	decimal						standard		auto	auto	1	0	3			auto	1	ceil	auto	99.94999999999999	integer 99|decimal .|fraction 95
+fr	latn	currency	USD	symbol	accounting			standard		auto	auto	1	2	3			auto	1	halfExpand	stripIfInteger	52811	integer 52|group  |integer 811|literal  |currency $US
+bn	beng	decimal						scientific		auto	exceptZero	2	0	3			auto	1	halfExpand	auto	-Infinity	minusSign -|infinity ∞
+uk	latn	unit				mile-per-gallon	long	compact	long	min2	auto	1	0	1			auto	1	trunc	auto	0	integer 0|literal  |unit миль на галон
+tr	latn	percent						standard		auto	auto	1			1	3	auto	1	halfCeil	auto	9995	percentSign %|integer 1|group .|integer 000|group .|integer 000
+hu	latn	decimal						standard		auto	never	1	1	1			auto	1	halfExpand	auto	-86544895.49808204	integer 86|group  |integer 544|group  |integer 895|decimal ,|fraction 5
+ru	latn	decimal						standard		min2	negative	1	0	3			auto	1	halfExpand	auto	-0	integer 0
+uk	latn	unit				liter	narrow	standard		always	exceptZero	1	0	2			auto	1	halfCeil	auto	10000	plusSign +|integer 10|group  |integer 000|unit л
+sv	latn	decimal						standard		auto	always	1	0	3			auto	1	halfExpand	stripIfInteger	2	plusSign +|integer 2
+nl-BE	latn	currency	XXX	symbol	accounting			standard		auto	auto	5			3	4	auto	1	halfExpand	auto	-0.005573998752515763	literal (|currency XXX|literal  |integer 00|group .|integer 000|decimal ,|fraction 005574|literal )
+hr	latn	decimal						compact	long	min2	auto	1			1	4	auto	1	halfExpand	auto	0	integer 0
+th	latn	unit				byte	short	standard		auto	auto	1	0	3			auto	1	halfExpand	auto	12108	integer 12|group ,|integer 108|literal  |unit ไบต์
+he	deva	unit				gigabyte-per-second	short	standard		auto	auto	1	0	3			auto	1	halfTrunc	auto	NaN	nan NaN|literal  |unit GB/שנ׳
+id	latn	unit				kilometer-per-hour	long	standard		always	auto	1			2	2	auto	1	trunc	auto	26455	integer 26|group .|integer 000|literal  |unit kilometer per jam
+et	latn	currency	SAR	narrowSymbol	standard			standard		always	auto	1			2	2	auto	1	halfExpand	auto	-1000	minusSign −|integer 1|group  |integer 000|literal  |currency SAR
+en-ZA	latn	currency	INR	symbol	accounting			standard		auto	auto	1	2	2			auto	250	halfExpand	stripIfInteger	1000	currency ₹|integer 1|group  |integer 000
+lv	latn	decimal						standard		min2	never	1	2	2			auto	25	halfCeil	auto	6.89	integer 7|decimal ,|fraction 00
+tr	latn	currency	JPY	symbol	standard			standard		always	auto	1			1	1	auto	1	halfExpand	auto	717493321.0480958	currency ¥|integer 700|group .|integer 000|group .|integer 000
+zh	latn	currency	PLN	symbol	standard			standard		auto	auto	2	1	2			auto	1	halfExpand	auto	9126557223498.82	currency PLN|literal  |integer 9|group ,|integer 126|group ,|integer 557|group ,|integer 223|group ,|integer 498|decimal .|fraction 82
+pt-BR	latn	currency	GBP	symbol	standard			standard		auto	auto	1			1	2	auto	1	halfExpand	auto	4.16	currency £|literal  |integer 4|decimal ,|fraction 2
+fr	latn	currency	SEK	symbol	standard			standard		auto	auto	1			4	5	auto	1	halfExpand	auto	99.94999999999999	integer 99|decimal ,|fraction 95|literal  |currency SEK
+nl	latn	decimal						scientific		always	auto	1	0	3			auto	1	halfExpand	auto	0	integer 0|exponentSeparator E|exponentInteger 0
+tr	latn	decimal						compact	long	min2	always	2	1	2			auto	1	halfExpand	stripIfInteger	Infinity	plusSign +|infinity ∞
+pl	latn	currency	USD	symbol	standard			standard		auto	auto	1	1	3			auto	1	floor	auto	1	integer 1|decimal ,|fraction 0|literal  |currency USD
+fa	arabext	currency	GBP	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	stripIfInteger	0.5	literal ‎|currency £|integer ۰|decimal ٫|fraction ۵۰
+fa	fullwide	percent						standard		auto	auto	1	2	4			auto	1	halfExpand	auto	99949999.99999999	integer ９|group ,|integer ９９５|group ,|integer ０００|group ,|integer ０００|decimal .|fraction ００|percentSign %
+ro	latn	unit				byte	long	standard		always	auto	1	0	3			auto	1	halfExpand	auto	4	integer 4|literal  |unit byți
+th	latn	decimal						standard		auto	exceptZero	1			1	2	auto	1	halfExpand	auto	0	integer 0
+it	latn	percent						standard		always	auto	1	0	0			auto	1	ceil	auto	-3	minusSign -|integer 300|percentSign %
+mr	deva	percent						standard		auto	never	1	0	0			auto	1	expand	auto	-9.39	integer ९३९|percentSign %
+hi	latn	decimal						standard		auto	auto	5	0	3			auto	1	halfExpand	stripIfInteger	-1000000000000000	minusSign -|integer 1|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 00|group ,|integer 000
+nl	latn	currency	INR	narrowSymbol	standard			standard		auto	exceptZero	1	2	4			auto	1	halfCeil	auto	57465	currency ₹|literal  |plusSign +|integer 57|group .|integer 465|decimal ,|fraction 00
+fa	arabext	percent						standard		false	negative	1	0	0			auto	1	halfExpand	auto	-85841	literal ‎|minusSign −|integer ۸۵۸۴۱۰۰|percentSign ٪
+it	latn	percent						standard		auto	negative	2	2	2			auto	1	halfExpand	stripIfInteger	NaN	nan NaN|percentSign %
+ta	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfCeil	stripIfInteger	92531	integer 92|group ,|integer 531
+fr	latn	currency	SEK	narrowSymbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	1	integer 1|decimal ,|fraction 00|literal  |currency kr
+da	latn	percent						standard		auto	auto	1	1	2			auto	1	halfExpand	auto	99949999.99999999	integer 9|group .|integer 995|group .|integer 000|group .|integer 000|decimal ,|fraction 0|literal  |percentSign %
+th	latn	percent						standard		auto	negative	5	2	4	2	2	lessPrecision	1	halfExpand	auto	-4	minusSign -|integer 00|group ,|integer 400|percentSign %
+zh	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	stripIfInteger	1000000	integer 1|group ,|integer 000|group ,|integer 000
+lt	latn	currency	KWD	symbol	accounting			engineering		auto	exceptZero	1			3	4	auto	1	halfTrunc	auto	75057	plusSign +|integer 75|decimal ,|fraction 06|exponentSeparator ×10^|exponentInteger 3|literal  |currency KWD
+ar-EG	arab	currency	CNY	symbol	standard			standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-0	literal ؜|minusSign -|literal ‏|integer ٠|literal  |currency CN¥
+ca	latn	decimal						standard		auto	negative	1	2	5			auto	1	halfExpand	auto	0.005226053188089282	integer 0|decimal ,|fraction 00523
+nl	latn	decimal						scientific		auto	auto	1	1	2			auto	1	halfExpand	stripIfInteger	-2	minusSign -|integer 2|exponentSeparator E|exponentInteger 0
+fr-CA	latn	decimal						standard		min2	auto	1			4	7	auto	1	halfExpand	stripIfInteger	92522	integer 92|group  |integer 522
+uk	latn	currency	EUR	name	standard			standard		always	auto	2	2	2			auto	1	halfExpand	auto	0.95	integer 00|decimal ,|fraction 95|literal  |currency євро
+ar	latn	currency	ILS	symbol	standard			standard		auto	auto	1	2	2			auto	1	halfExpand	auto	-99.94999999999999	literal ‏‎|minusSign -|integer 99|decimal .|fraction 95|literal  |currency ₪
+nl	latn	unit				degree	narrow	standard		auto	auto	1			4	6	auto	1	halfFloor	auto	0.000001234	integer 0|decimal ,|fraction 000001234|unit °
+es	latn	currency	BRL	symbol	standard			standard		auto	auto	1	2	2			auto	200	halfExpand	stripIfInteger	999.4999999999999	integer 1000|literal  |currency BRL
+ro	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	-0	minusSign -|integer 0
+zh-Hant	latn	currency	KWD	symbol	standard			standard		false	auto	1	3	3			auto	1	halfExpand	auto	NaN	currency KWD|nan 非數值
+id	latn	percent						compact	short	min2	auto	1	0	0	1	2	morePrecision	1	expand	auto	-236264053266.49545	minusSign -|integer 24|literal  |compact T|unit %
+ru	latn	currency	USD	symbol	standard			standard		auto	auto	5	2	2			auto	1	halfFloor	auto	9995000	integer 9|group  |integer 995|group  |integer 000|decimal ,|fraction 00|literal  |currency $
+zh	latn	currency	INR	symbol	standard			standard		always	auto	1	2	2			auto	1	expand	auto	10000000000000	currency ₹|integer 10|group ,|integer 000|group ,|integer 000|group ,|integer 000|group ,|integer 000|decimal .|fraction 00
+es-AR	latn	unit				kilometer-per-hour	short	standard		auto	auto	1	1	3			auto	1	ceil	stripIfInteger	-93912	minusSign -|integer 93|group .|integer 912|literal  |unit km/h
+ta	latn	unit				month-per-year	short	standard		auto	auto	2	0	3			auto	1	expand	stripIfInteger	57757	integer 57|group ,|integer 757|literal  |unit மாத./ஆ.
+el	latn	percent						standard		always	auto	1			1	2	auto	1	trunc	auto	999.4999999999999	integer 99|group .|integer 000|percentSign %
+it	latn	currency	GBP	symbol	standard			standard		false	auto	1			4	5	auto	1	halfExpand	stripIfInteger	70186	integer 70186|literal  |currency £
+af	arabext	decimal						standard		auto	exceptZero	1			4	6	auto	1	halfExpand	auto	9.995	literal ‎|plusSign +|literal ‎|integer ۹|decimal ٫|fraction ۹۹۵
+zh	latn	currency	SAR	name	standard			engineering		auto	auto	1	3	4			auto	1	halfExpand	auto	88091970.118694	integer 88|decimal .|fraction 092|exponentSeparator E|exponentInteger 6|currency 沙特里亚尔
+cs	latn	decimal						standard		auto	auto	1	0	3			auto	1	halfExpand	auto	1	integer 1

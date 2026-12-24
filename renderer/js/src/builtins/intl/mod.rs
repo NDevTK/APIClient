@@ -1,0 +1,399 @@
+//! ECMA-402, the ECMAScript Internationalization API: §8 The Intl Object and what its objects share.
+
+pub mod date;
+pub mod number;
+pub mod plural;
+pub mod settings;
+
+use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag};
+use crate::convert::Hint;
+use crate::interpret::Interpreter;
+use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
+use crate::machine::{Machine, Next, Step};
+use crate::need;
+use crate::object::{Class, Object, ObjectValue};
+use crate::realm::Intrinsic::{self, *};
+use crate::realm::key_of;
+use crate::store::{HIDDEN, Name, PLAIN};
+use crate::text;
+use crate::unknown::known;
+use renderer_heap::{List, Mem, Ref, Value};
+use renderer_locale::number::Part;
+use renderer_locale::resolve;
+use settings::{Service, Setting, Settings};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The cells of an object of `Class::Intl`: the `Service` that it is of, the text of its `Settings`, and the function that its `format`
+/// gives, once it was asked for.
+const SERVICE: u32 = 0;
+const SETTINGS: u32 = 1;
+const FORMAT: u32 = 2;
+
+pub const NATIVES: &[Native] = &[
+    steps(Global, "intl locales", 1, 5, settings::locales).role(Role::Loose),
+    steps(Global, "intl settings", 3, 9, settings::settings).role(Role::Loose),
+    // §8.3.1 Intl.getCanonicalLocales ( locales ).
+    steps(Intl, "getCanonicalLocales", 1, 1, |s| match s.stage() {
+        0 => locales_of(s, A, OWN, 1),
+        _ => {
+            let tags = s.string(OWN);
+            listed(s, tags.lines())
+        }
+    }),
+    // §8.3.2 Intl.supportedValuesOf ( key ).
+    steps(Intl, "supportedValuesOf", 1, 0, |s| match s.stage() {
+        0 => s.convert(crate::convert::Unary::Text, A, 1),
+        _ => {
+            let key = s.string(A);
+            let name = match &key[..] {
+                "calendar" => "calendars",
+                "collation" => "collations",
+                "currency" => "currencies",
+                "numberingSystem" => "systems",
+                "timeZone" => "zones",
+                "unit" => "units",
+                _ => return s.range_error(&format!("Invalid key : {key}")),
+            };
+            listed(s, resolve::list(name))
+        }
+    }),
+    constructor("DateTimeFormat", Service::DateTimeFormat)
+        .constructor(DateTimeFormatConstructor, DateTimeFormatPrototype),
+    constructor("NumberFormat", Service::NumberFormat)
+        .constructor(NumberFormatConstructor, NumberFormatPrototype),
+    constructor("PluralRules", Service::PluralRules)
+        .constructor(PluralRulesConstructor, PluralRulesPrototype),
+    supported(DateTimeFormatConstructor, Service::DateTimeFormat),
+    supported(NumberFormatConstructor, Service::NumberFormat),
+    supported(PluralRulesConstructor, Service::PluralRules),
+    now(DateTimeFormatPrototype, "resolvedOptions", 0, resolved)
+        .data(Service::DateTimeFormat as u16),
+    now(NumberFormatPrototype, "resolvedOptions", 0, resolved).data(Service::NumberFormat as u16),
+    now(PluralRulesPrototype, "resolvedOptions", 0, resolved).data(Service::PluralRules as u16),
+    steps(DateTimeFormatPrototype, "formatToParts", 1, 1, date::parts),
+    steps(NumberFormatPrototype, "formatToParts", 1, 1, number::parts),
+    now(DateTimeFormatPrototype, "format", 0, |call| {
+        bound(call, Service::DateTimeFormat, "intl date")
+    })
+    .getter(),
+    now(NumberFormatPrototype, "format", 0, |call| {
+        bound(call, Service::NumberFormat, "intl number")
+    })
+    .getter(),
+    steps(Global, "intl date", 1, 1, date::format).role(Role::Loose),
+    steps(Global, "intl number", 1, 1, number::format).role(Role::Loose),
+    absent("Collator"),
+    absent("DisplayNames"),
+    absent("DurationFormat"),
+    absent("ListFormat"),
+    absent("Locale"),
+    absent("RelativeTimeFormat"),
+    absent("Segmenter"),
+    range(DateTimeFormatPrototype, "formatRange"),
+    range(DateTimeFormatPrototype, "formatRangeToParts"),
+    range(NumberFormatPrototype, "formatRange"),
+    range(NumberFormatPrototype, "formatRangeToParts"),
+    steps(PluralRulesPrototype, "select", 1, 1, plural::select),
+    range(PluralRulesPrototype, "selectRange"),
+];
+
+pub const CONSTANTS: &[ConstantOf] = &[
+    (Global, "Intl", Constant::Object(Intl), HIDDEN),
+    tag(Intl, "Intl"),
+    tag(DateTimeFormatPrototype, "Intl.DateTimeFormat"),
+    tag(NumberFormatPrototype, "Intl.NumberFormat"),
+    tag(PluralRulesPrototype, "Intl.PluralRules"),
+];
+
+const fn constructor(name: &'static str, service: Service) -> Native {
+    steps(Intl, name, 0, 2, construct).data(service as u16)
+}
+
+const fn supported(home: Intrinsic, service: Service) -> Native {
+    steps(home, "supportedLocalesOf", 1, 2, supported_locales).data(service as u16)
+}
+
+/// Residual: a constructor that every browser has and that is not built here. The diffs that build them, each with its `prototype`, take
+/// them out of the table one by one; until then a path that makes such an object goes on no further, for this reason.
+const fn absent(name: &'static str) -> Native {
+    now(Intl, name, 0, |_| {
+        Err(Stop::Gap("a constructor of Intl that is not built"))
+    })
+    .role(Role::Constructor(None))
+}
+
+/// Residual: no range is formatted. The diff that has the interval formats of UTS #35 Part 4 §2.6.3 and the ranges of Part 3 §3.7
+/// builds these; until then a path that asks for a range goes on no further, for this reason.
+const fn range(home: Intrinsic, name: &'static str) -> Native {
+    now(home, name, 2, |_| {
+        Err(Stop::Gap("a range of dates or numbers in a format of Intl"))
+    })
+}
+
+/// What the interpreter keeps of settings that it has seen: each follows from its text alone.
+#[derive(Default)]
+pub struct Formats {
+    numbers: HashMap<String, Arc<renderer_locale::number::NumberFormat>>,
+    dates: HashMap<String, Arc<renderer_locale::date::DateTimeFormat>>,
+    settled: HashMap<String, String>,
+}
+
+/// How many of a kind are kept.
+const KEPT: usize = 64;
+
+fn remember<T: Clone>(all: &mut HashMap<String, T>, key: &str, make: impl FnOnce() -> T) -> T {
+    if let Some(found) = all.get(key) {
+        return found.clone();
+    }
+    if all.len() == KEPT {
+        all.clear();
+    }
+    let made = make();
+    all.insert(key.to_owned(), made.clone());
+    made
+}
+
+impl Interpreter<'_> {
+    /// An object with these properties.
+    fn record(&mut self, mem: &mut Mem, of: &[(&str, Value)]) -> Value {
+        let above = mem.get(self.realm).object_prototype;
+        let r = self.object_of(mem, Class::Ordinary, above, &[]);
+        for (name, value) in of {
+            let name = key_of(self.store, name);
+            self.add_name(mem, r, name, *value, PLAIN);
+        }
+        Value::object(r)
+    }
+
+    fn texts(&mut self, mem: &mut Mem, texts: impl Iterator<Item = impl AsRef<str>>) -> Value {
+        let texts: Vec<Value> = texts.map(|text| text::of_str(mem, text.as_ref())).collect();
+        let list = List::default().extend(mem, texts);
+        self.array(mem, list)
+    }
+
+    /// What `formatToParts` gives: ECMA-402 §11.5.7 and §16.5.6.
+    fn parts(&mut self, mem: &mut Mem, parts: &[Part]) -> Value {
+        let parts: Vec<Value> = parts
+            .iter()
+            .map(|part| {
+                let (kind, value) = (text::of_str(mem, part.kind), text::of_str(mem, &part.text));
+                self.record(mem, &[("type", kind), ("value", value)])
+            })
+            .collect();
+        let list = List::default().extend(mem, parts);
+        self.array(mem, list)
+    }
+}
+
+/// The text of the parts.
+fn joined(s: &mut Step<'_, '_>, parts: &[Part]) -> Next {
+    let text: String = parts.iter().map(|part| &part.text[..]).collect();
+    s.work.charge(text.len() as u64);
+    Next::Return(text::of_str(s.mem, &text))
+}
+
+fn listed(s: &mut Step<'_, '_>, texts: impl Iterator<Item = impl AsRef<str>>) -> Next {
+    Next::Return(s.interpreter.texts(s.mem, texts))
+}
+
+fn locales_of(s: &mut Step<'_, '_>, from: usize, into: usize, then: i32) -> Next {
+    let locales = s.interpreter.loose(s.mem, "intl locales", Value::UNDEFINED);
+    let given = [s.at(from)];
+    s.call(locales, Value::UNDEFINED, &given, into, then)
+}
+
+/// Settles what is given for locales and options into the text of `Settings`.
+pub fn settle(
+    s: &mut Step<'_, '_>,
+    service: Service,
+    given: [Value; 2],
+    into: usize,
+    then: i32,
+) -> Next {
+    let settings = s
+        .interpreter
+        .loose(s.mem, "intl settings", Value::UNDEFINED);
+    let given = [given[0], given[1], service.value()];
+    s.call(settings, Value::UNDEFINED, &given, into, then)
+}
+
+/// §11.1.1 Intl.DateTimeFormat ( [ locales [ , options ] ] ), §16.1.1 Intl.NumberFormat and §17.1.1 Intl.PluralRules.
+fn construct(s: &mut Step<'_, '_>) -> Next {
+    const PROTOTYPE: usize = OWN;
+    const TEXT: usize = OWN + 1;
+    let (service, prototype) = match s.data() {
+        data if data == Service::NumberFormat as u16 => {
+            (Service::NumberFormat, NumberFormatPrototype)
+        }
+        data if data == Service::PluralRules as u16 => (Service::PluralRules, PluralRulesPrototype),
+        _ => (Service::DateTimeFormat, DateTimeFormatPrototype),
+    };
+    match s.stage() {
+        0 if s.at(NEW_TARGET) != Value::UNDEFINED => {
+            s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, PROTOTYPE, 1)
+        }
+        0 if service == Service::PluralRules => {
+            s.type_error("Constructor Intl.PluralRules requires 'new'")
+        }
+        0 => {
+            // §11.1.1.1 ChainDateTimeFormat ( dateTimeFormat, newTarget, this ).
+            let own = s.interpreter.intrinsic(s.mem, prototype);
+            if inherits(s, s.at(THIS), own) {
+                return Next::Gap("a constructor of Intl called as a method of one of its objects");
+            }
+            s.give(PROTOTYPE, Value::object(own), 1)
+        }
+        1 => {
+            let given = [s.at(A), s.at(B)];
+            settle(s, service, given, TEXT, 2)
+        }
+        _ => {
+            let default = s.interpreter.intrinsic(s.mem, prototype);
+            let above = s.at(PROTOTYPE).as_object().unwrap_or(default);
+            let own = [service.value(), s.at(TEXT), Value::UNDEFINED];
+            let r = s.interpreter.object_of(s.mem, Class::Intl, above, &own);
+            Next::Return(Value::object(r))
+        }
+    }
+}
+
+/// Whether the prototype is above a value.
+fn inherits(s: &Step<'_, '_>, v: Value, prototype: Ref<Object>) -> bool {
+    let mut at = v.as_object();
+    while let Some(r) = at {
+        at = s.mem.get(r).prototype.some();
+        if at == Some(prototype) {
+            return true;
+        }
+    }
+    false
+}
+
+/// §11.2.2 Intl.DateTimeFormat.supportedLocalesOf ( locales [ , options ] ) and the like.
+fn supported_locales(s: &mut Step<'_, '_>) -> Next {
+    const TAGS: usize = OWN;
+    const MATCHER: usize = OWN + 1;
+    match s.stage() {
+        0 => locales_of(s, A, TAGS, 1),
+        1 if s.at(B) == Value::UNDEFINED => s.to(4),
+        1 => {
+            let of = need!(s.to_object(s.at(B), "Intl"));
+            let name = key_of(s.interpreter.store, "localeMatcher");
+            s.get_name(Value::object(of), name, MATCHER, 2)
+        }
+        2 if s.at(MATCHER) == Value::UNDEFINED => s.to(4),
+        2 => s.convert(crate::convert::Unary::Text, MATCHER, 3),
+        3 => {
+            let given = s.string(MATCHER);
+            if ["lookup", "best fit"].contains(&&given[..]) {
+                return s.to(4);
+            }
+            let service = Service::of(Value::int(s.data().into())).name();
+            let text = format!(
+                "Value {given} out of range for {service}.supportedLocalesOf options property localeMatcher"
+            );
+            s.range_error(&text)
+        }
+        _ => {
+            let tags = s.string(TAGS);
+            listed(s, tags.lines().filter(|tag| resolve::is_supported(tag)))
+        }
+    }
+}
+
+/// The object of a service that a method is called on.
+fn this_of(mem: &Mem, this: Value, service: Service) -> Option<Ref<Object>> {
+    let r = known(mem, this)?.as_object()?;
+    let object = mem.get(r);
+    let is_it = object.is(Class::Intl) && object.own_cell(SERVICE) == service.value();
+    is_it.then_some(r)
+}
+
+/// What Chrome calls the method in the error of a `this` that is none of the service's.
+fn incompatible(service: Service, method: &str, shown: &str) -> String {
+    let method = match service {
+        Service::NumberFormat => "UnwrapNumberFormat".to_owned(),
+        _ => format!("{}.prototype.{method}", service.name()),
+    };
+    format!("Method {method} called on incompatible receiver {shown}")
+}
+
+/// The text of the settings of `this`.
+fn own_settings(s: &mut Step<'_, '_>, service: Service, method: &str) -> Result<String, Next> {
+    let this = s.at(THIS);
+    let Some(r) = this_of(s.mem, this, service) else {
+        let text = incompatible(service, method, &s.show(this));
+        return Err(s.type_error(&text));
+    };
+    let cell = s.mem.get(r).own_cell(SETTINGS);
+    let units = text::units(s.interpreter.store, s.mem, cell);
+    Ok(String::from_utf16_lossy(&units))
+}
+
+/// §11.3.3 get Intl.DateTimeFormat.prototype.format and §16.3.3 get Intl.NumberFormat.prototype.format.
+fn bound(call: &mut Call<'_, '_>, service: Service, name: &str) -> Result<Value, Stop> {
+    let Some(r) = this_of(call.mem, call.this, service) else {
+        let shown = call.interpreter.show(call.mem, call.this);
+        return Err(call.type_error(&incompatible(service, "format", &shown)));
+    };
+    let own = call.mem.get(r).own_cell(FORMAT);
+    if own != Value::UNDEFINED {
+        return Ok(own);
+    }
+    let format = call.interpreter.loose(call.mem, name, Value::object(r));
+    call.mem.edit(r).set_own_cell(FORMAT, format);
+    Ok(format)
+}
+
+/// The text of the settings of the object that a function of `bound` was made with.
+fn bound_settings(s: &Step<'_, '_>) -> String {
+    let callee = s.object(crate::machine::native::CALLEE);
+    let of = s.mem.get(callee).own_cell(1).as_object();
+    let cell = s.mem.get(of.expect("an object of Intl")).own_cell(SETTINGS);
+    String::from_utf16_lossy(&text::units(s.interpreter.store, s.mem, cell))
+}
+
+/// §11.3.2 Intl.DateTimeFormat.prototype.resolvedOptions ( ) and the like. A setting whose name begins with `#` is the engine's own.
+fn resolved(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let service = Service::of(Value::int(call.data().into()));
+    let Some(r) = this_of(call.mem, call.this, service) else {
+        let shown = call.interpreter.show(call.mem, call.this);
+        return Err(call.type_error(&incompatible(service, "resolvedOptions", &shown)));
+    };
+    let cell = call.mem.get(r).own_cell(SETTINGS);
+    let units = text::units(call.interpreter.store, call.mem, cell);
+    let settings = Settings::of(&String::from_utf16_lossy(&units));
+    let strips = settings.word("trailingZeroDisplay") == Some("stripIfInteger");
+    // V8 names of a PluralRules either the significant digits or those behind the point.
+    let is_short =
+        service == Service::PluralRules && settings.count("minimumSignificantDigits").is_some();
+    let mut all = Vec::new();
+    for (name, value) in settings.iter().filter(|(name, _)| !name.starts_with('#')) {
+        if is_short && name.ends_with("FractionDigits") {
+            continue;
+        }
+        if name == "roundingIncrement" && service == Service::PluralRules {
+            let forms = plural::forms(&settings);
+            all.push((
+                "pluralCategories",
+                call.interpreter.texts(call.mem, forms.into_iter()),
+            ));
+        }
+        let value = match value {
+            // V8 reads the priority from ICU's skeleton, which says none beside this.
+            Setting::Word(_) if name == "roundingPriority" && strips => call.text("auto"),
+            Setting::Word(word) => call.text(word),
+            Setting::Count(count) => Value::int(*count),
+            Setting::Truth(truth) => Value::boolean(*truth),
+        };
+        all.push((name, value));
+    }
+    Ok(call.interpreter.record(call.mem, &all))
+}
+
+/// The argument of a format as a primitive value: ECMAScript §7.1.1 ToPrimitive with the hint number.
+fn to_primitive(s: &mut Step<'_, '_>, from: usize, then: i32) -> Next {
+    let given = [s.at(from), Value::int(Hint::Number as i32)];
+    s.run(Machine::ToPrimitive, given, from, then)
+}

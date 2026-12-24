@@ -1,14 +1,18 @@
 //! ECMAScript §21.1 Number Objects, §21.2 BigInt Objects, §21.3 The Math Object, and §19.2 Function Properties of the
 //! Global Object.
 
+use crate::assumed::Assumed;
 use crate::bigint;
-use crate::builtins::symbol::this_primitive;
+use crate::builtins::symbol::{primitive_of, this_primitive};
 use crate::builtins::text::push_character;
-use crate::builtins::{Call, Constant, ConstantOf, Native, Now, Stop, now, quick, steps, tag};
+use crate::builtins::{
+    Call, Constant, ConstantOf, Native, Now, Stop, intl, now, quick, steps, tag,
+};
 use crate::convert::{To, Unary};
 use crate::interpret::Interpreter;
-use crate::machine::native::{A, NEW_TARGET, OWN};
+use crate::machine::native::{A, NEW_TARGET, OWN, THIS};
 use crate::machine::{Machine, Next, Step};
+use crate::need;
 use crate::number;
 use crate::object::{Class, ObjectValue};
 use crate::operate::{self, Kind};
@@ -185,9 +189,15 @@ pub const NATIVES: &[Native] = &[
         Ok(call.text(&fixed(v, digits as usize)))
     })
     .takes(To::Any, &[To::MaybeInteger]),
-    now(NumberPrototype, "toLocaleString", 0, |call| {
-        let (v, _) = this_and_digits(call, "toLocaleString")?;
-        Ok(call.text(&grouped(v)))
+    steps(NumberPrototype, "toLocaleString", 0, 1, |s| {
+        let this = need!(s.assume(s.at(THIS), Assumed::This));
+        let v = primitive_of(s.mem, this);
+        match v.as_number() {
+            Some(_) => intl::number::to_locale_text(s, v),
+            None => {
+                s.type_error("Number.prototype.toLocaleString requires that 'this' be a Number")
+            }
+        }
     }),
     now(NumberPrototype, "toPrecision", 1, |call| {
         let (v, digits) = this_and_digits(call, "toPrecision")?;
@@ -246,10 +256,13 @@ pub const NATIVES: &[Native] = &[
         .takes(To::Any, &[To::Index, To::BigInt]),
     now(BigIntConstructor, "asUintN", 2, |call| wrapped(call, false))
         .takes(To::Any, &[To::Index, To::BigInt]),
-    now(BigIntPrototype, "toLocaleString", 0, |call| {
-        let r = this_bigint(call, "toLocaleString")?;
-        let text = bigint::text(call.mem, r, 10);
-        Ok(call.text(&separated(&text)))
+    steps(BigIntPrototype, "toLocaleString", 0, 1, |s| {
+        let this = need!(s.assume(s.at(THIS), Assumed::This));
+        let v = primitive_of(s.mem, this);
+        match operate::kind(v) {
+            Kind::BigInt(_) => intl::number::to_locale_text(s, v),
+            _ => s.type_error("BigInt.prototype.toLocaleString requires that 'this' be a BigInt"),
+        }
     }),
     now(BigIntPrototype, "toString", 0, |call| {
         let r = this_bigint(call, "toString")?;
@@ -758,52 +771,6 @@ fn in_radix(v: f64, radix: u32) -> String {
         out.extend(behind.into_iter().map(digit));
     }
     out
-}
-
-fn separated(digits: &str) -> String {
-    let (sign, digits) = digits.strip_prefix('-').map_or(("", digits), |d| ("-", d));
-    let mut out = sign.to_owned();
-    for (i, c) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i) % 3 == 0 {
-            out.push(',');
-        }
-        out.push(c);
-    }
-    out
-}
-
-/// §21.1.3.4 Number.prototype.toLocaleString ( ) in the locale en-US, which Chrome has by default: groups of three digits,
-/// and at most three behind the point.
-fn grouped(v: f64) -> String {
-    if v.is_nan() {
-        return "NaN".to_owned();
-    }
-    if v.is_infinite() {
-        return if v > 0.0 { "∞" } else { "-∞" }.to_owned();
-    }
-    let text = to_three(v, 3);
-    let (whole, rest) = text.split_once('.').unwrap_or((&text, ""));
-    let rest = rest.trim_end_matches('0');
-    let dot = if rest.is_empty() { "" } else { "." };
-    format!("{}{dot}{rest}", separated(whole))
-}
-
-/// Rounded as ICU rounds by default, a half away from zero, from the shortest digits of the number.
-fn to_three(v: f64, count: usize) -> String {
-    let text = number::text(v.abs());
-    if text.contains('e') {
-        return format!("{v:.0}");
-    }
-    let (whole, rest) = text.split_once('.').unwrap_or((&text, ""));
-    let digits: Vec<u8> = whole
-        .bytes()
-        .chain(rest.bytes())
-        .map(|c| c - b'0')
-        .collect();
-    let (kept, more) = rounded(&digits, whole.len() + count);
-    let (whole, rest) = kept.split_at(whole.len() + usize::from(more));
-    let sign = if v.is_sign_negative() { "-" } else { "" };
-    format!("{sign}{}.{}", written(whole), written(rest))
 }
 
 /// The nearest number of 16 bits: §21.3.2.17 Math.f16round ( x ).

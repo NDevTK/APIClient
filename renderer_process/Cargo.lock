@@ -242,6 +242,7 @@ dependencies = [
  "renderer-compile",
  "renderer-content",
  "renderer-heap",
+ "renderer-locale",
  "renderer-regexp",
  "unicode",
 ]
@@ -258,6 +259,10 @@ dependencies = [
  "renderer-js",
  "unicode",
 ]
+
+[[package]]
+name = "renderer-locale"
+version = "0.0.0"
 
 [[package]]
 name = "renderer-page"
