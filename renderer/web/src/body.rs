@@ -110,6 +110,19 @@ pub fn of(v: Value) -> Ref<Response> {
     v.as_handle::<{ tag::STATE }, _>().expect("a response")
 }
 
+/// Another response that says the same, with this body.
+pub fn copy(mem: &mut Mem, r: Ref<Response>, body: Value) -> Ref<Response> {
+    let of = mem.get(r);
+    let (kind, status, url, status_text) = (of.kind, of.status, of.url, of.status_text);
+    let (headers, redirected) = (of.headers, of.redirected);
+    let headers = Headers::copy(mem, headers);
+    let (r, new) = mem.make::<Response>(0);
+    (new.kind, new.status, new.url, new.status_text) = (kind, status, url, status_text);
+    (new.headers, new.redirected, new.body) = (headers, redirected, body);
+    new.headers_object = Value::HOLE;
+    r
+}
+
 /// Its URL without the fragment.
 pub fn address(store: &Store, mem: &mut Mem, r: Ref<Response>) -> Value {
     let url = mem.get(r).url;
@@ -156,6 +169,11 @@ pub fn filtered(mem: &mut Mem, r: Ref<Response>) {
     let of = mem.edit(r);
     (of.status, of.status_text, of.url) = (0, empty, empty);
     (of.headers, of.body, of.redirected) = (headers, Value::NULL, 0);
+}
+
+/// The response that an object stands for.
+pub fn response(mem: &Mem, r: Ref<Object>) -> Ref<Response> {
+    of(platform::state(mem, r))
 }
 
 pub fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Response>) -> Ref<Object> {
@@ -327,7 +345,7 @@ impl Whose {
         }
     }
 
-    fn uses(self, mem: &mut Mem) {
+    pub fn uses(self, mem: &mut Mem) {
         match self {
             Whose::Request(r) => mem.edit(r).is_used = 1,
             Whose::Response(r) => mem.edit(r).is_used = 1,

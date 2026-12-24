@@ -11,6 +11,7 @@ pub mod blob;
 pub mod body;
 pub mod boxes;
 pub mod browser;
+pub mod caches;
 pub mod channel;
 pub mod character_data;
 pub mod clone;
@@ -151,6 +152,8 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<streams::iterate::Iter>(),
     Kind::of::<cookie::Cookies>(),
     Kind::of::<fonts::Face>(),
+    Kind::of::<caches::Kept>(),
+    Kind::of::<caches::Caches>(),
     Kind::of::<fonts::FaceSet>(),
     Kind::of::<indexed_db::records::Records>(),
     Kind::of::<indexed_db::Factory>(),
@@ -177,6 +180,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
     (Home::Blob, &[blob::BLOB]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
+    (Home::Cache, &[caches::CACHE]),
+    (Home::CacheStorage, &[caches::STORAGE]),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
@@ -441,6 +446,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         tasks::TIMERS,
         crypto::WINDOW,
         indexed_db::members::WINDOW,
+        caches::WINDOW,
         custom_elements::WINDOW,
         base64::WINDOW,
                 ambient::WINDOW,

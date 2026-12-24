@@ -352,6 +352,11 @@ fn fonts_are_ready_when_they_are_in_chrome() {
 }
 
 #[test]
+fn caches_keep_what_they_do_in_chrome() {
+    check("caches");
+}
+
+#[test]
 fn ranges_live_as_in_chrome() {
     check("ranges");
 }

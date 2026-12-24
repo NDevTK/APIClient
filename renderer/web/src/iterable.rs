@@ -70,12 +70,7 @@ pub fn members(tables: &mut Tables, home: Home) -> builtins::Home {
     let tag = TAGS.iter().find(|of| of.0 == home);
     let tag = Constant::Text(tag.expect("an interface of pairs").1);
     tables.constants.extend([
-        (
-            object,
-            "@@iterator",
-            Constant::SameAs(object, same),
-            HIDDEN,
-        ),
+        (object, "@@iterator", Constant::SameAs(object, same), HIDDEN),
         (iterator, "@@toStringTag", tag, CONFIGURABLE),
     ]);
     iterator

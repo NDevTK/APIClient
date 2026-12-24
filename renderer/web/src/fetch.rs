@@ -205,6 +205,22 @@ fn wanted(call: &mut Call<'_, '_>, input: Value, init: Value) -> Result<Ref<Requ
     Ok(r)
 }
 
+/// The request that a RequestInfo stands for, for a member that takes no init.
+pub fn named_by(s: &mut Step<'_, '_>, input: Value) -> Result<Ref<Request>, Next> {
+    let init = Row::value(Row::of(s.mem, List::default()));
+    let (this, callee) = (s.at(B), s.object(A));
+    let mut call = Call {
+        interpreter: s.interpreter,
+        mem: s.mem,
+        this,
+        arguments: &[],
+        new_target: Value::UNDEFINED,
+        callee,
+        with: Value::HOLE,
+    };
+    wanted(&mut call, input, init).map_err(crate::member::next)
+}
+
 fn this(call: &Call<'_, '_>) -> Ref<Request> {
     let this = call.this.as_object();
     let this = this.expect("`this` is checked before an algorithm runs");

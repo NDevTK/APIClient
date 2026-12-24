@@ -37,6 +37,8 @@ const INTERFACES = `
   Blob
   ByteLengthQueuingStrategy
   CDATASection
+  Cache
+  CacheStorage
   CharacterData
   CloseEvent
   CommandEvent
