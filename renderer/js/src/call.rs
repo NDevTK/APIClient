@@ -182,6 +182,10 @@ impl<'s> Interpreter<'s> {
                     }
                     call.callee = target;
                 }
+                Class::Platform if object.is_undetectable() && !call.constructs() => {
+                    call.this = call.callee;
+                    call.callee = (self.store.tables.exotic.calls)(self, mem, r);
+                }
                 Class::Proxy if object.is_callable() => {
                     let row = call.arguments.row(mem);
                     let given = [call.callee, call.this, call.new_target, row];

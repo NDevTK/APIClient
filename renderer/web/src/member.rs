@@ -973,6 +973,7 @@ pub fn tables() -> Tables {
         names: named::names,
         reads: named::reads,
         writes: named::writes,
+        calls: collection::calls,
         deletes: named::deletes,
     };
     // A machine of a member has a number of its own beside that of the function that begins it.

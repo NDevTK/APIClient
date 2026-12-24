@@ -182,6 +182,9 @@ pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option
         return Some(Names::Hidden(attr::names(interpreter.store, mem, r)));
     }
     let home = platform::interface_of(interpreter.store, mem, r);
+    if matches!(home, Some(Home::HTMLCollection | Home::HTMLAllCollection)) {
+        return Some(Names::Hidden(collection::names(interpreter.store, mem, r)));
+    }
     if let Some(home) = home.filter(|home| plugins::is_list(*home)) {
         return Some(Names::Hidden(plugins::names(interpreter.store, home)));
     }

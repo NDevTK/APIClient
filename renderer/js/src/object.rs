@@ -107,6 +107,8 @@ pub mod flag {
     pub const SPECIAL_INDEX: u8 = 8;
     /// The bits from here on are the class's own.
     pub const CLASS: u8 = 16;
+    /// Of a `Platform`: ECMAScript §B.3.6 The [[IsHTMLDDA]] Internal Slot. It can be called, as `Exotic::calls` says.
+    pub const UNDETECTABLE: u8 = CLASS;
 }
 
 macro_rules! classes {
@@ -311,11 +313,17 @@ impl Object {
         self.flags &= !flag;
     }
 
+    /// Whether it has ECMAScript §B.3.6's [[IsHTMLDDA]].
+    pub fn is_undetectable(&self) -> bool {
+        self.has(flag::UNDETECTABLE) && self.is(Class::Platform)
+    }
+
     /// ECMAScript §7.2.3 IsCallable ( argument ).
     pub fn is_callable(&self) -> bool {
         match self.class() {
             Class::Function | Class::Native | Class::Bound => true,
             Class::Proxy => self.own_cell(2) != Value::int(0),
+            Class::Platform => self.has(flag::UNDETECTABLE),
             _ => false,
         }
     }

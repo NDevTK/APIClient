@@ -13,15 +13,16 @@ use crate::platform;
 use crate::state::States;
 use crate::{forms, plugins, style, stylesheet, svg, tables, tokens};
 use renderer_content::store::Name;
-use renderer_dom::node::{self, Changes, Node};
+use renderer_dom::node::{self, Changes, Node, prototype_home};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
-use renderer_js::object::{Class, Object, ObjectValue, tag};
+use renderer_js::object::{Class, Object, ObjectValue, flag, tag};
 use renderer_js::operate;
 use renderer_js::property::{Got, Key, Place, Property};
+use renderer_js::realm::Realm;
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store, WRITABLE};
 use renderer_js::text;
 
@@ -78,9 +79,12 @@ pub enum Filter {
     Fields,
     /// HTML §4.10.4 the labels of a control.
     Labels,
+    /// HTML §2.6.4.1 all elements of a document, and those of them that go by a name.
+    Document,
+    DocumentNamed,
 }
 
-const FILTERS: [Filter; 18] = [
+const FILTERS: [Filter; 20] = [
     Filter::Static,
     Filter::Children,
     Filter::ChildElements,
@@ -99,6 +103,8 @@ const FILTERS: [Filter; 18] = [
     Filter::Radios,
     Filter::Fields,
     Filter::Labels,
+    Filter::Document,
+    Filter::DocumentNamed,
 ];
 
 pub const NODE_LIST: &[Built] = &[
@@ -122,6 +128,116 @@ pub const HTML_COLLECTION: &[Built] = &[
         Ok(crate::tree::or_null(named(store, call.mem, this, name)))
     }),
 ];
+
+/// HTML §2.6.4.1 The HTMLAllCollection interface.
+pub const HTML_ALL_COLLECTION: &[Built] = &[
+    does("length", count),
+    does("item", |call| {
+        let v = call.given(0);
+        if v == Value::HOLE {
+            return Ok(Value::NULL);
+        }
+        let key = Key::of(call.store(), call.name_of(0));
+        let found = of_all(call.interpreter, call.mem, call.this_node(), key);
+        Ok(found.unwrap_or(Value::NULL))
+    }),
+    does("namedItem", |call| {
+        let key = Key::Name(call.name_of(0));
+        let found = of_all(call.interpreter, call.mem, call.this_node(), key);
+        Ok(found.unwrap_or(Value::NULL))
+    }),
+];
+
+/// "Get the all-indexed element" or "get the all-named elements": one, or a collection of those that go by the name.
+fn of_all(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    r: Ref<Object>,
+    key: Key,
+) -> Option<Value> {
+    let store = interpreter.store;
+    let name = match key {
+        Key::Index(index) => return item(store, mem, r, index).some().map(Value::object),
+        Key::Name(Name::EMPTY) | Key::Open(_) => return None,
+        Key::Name(name) if name.is_symbol() => return None,
+        Key::Name(name) => name,
+    };
+    let (root, names) = (root_of(mem, r), [Value::name(name.0), Value::HOLE]);
+    let all = make_of(
+        interpreter,
+        mem,
+        root,
+        Filter::DocumentNamed,
+        names,
+        List::default(),
+    );
+    let of = all.as_object().expect("made as one");
+    let first = item(store, mem, of, 0).some()?;
+    let is_only = item(store, mem, of, 1).is_none();
+    Some(if is_only { Value::object(first) } else { all })
+}
+
+/// `document.all`.
+pub fn all(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
+    let made = kept(call, "all", Filter::Document)?;
+    let r = made.as_object().expect("made as one");
+    call.mem.edit(r).raise(flag::UNDETECTABLE);
+    Ok(made)
+}
+
+/// What a call of `document.all` runs.
+pub fn calls(interpreter: &mut Interpreter<'_>, mem: &mut Mem, _: Ref<Object>) -> Value {
+    let above = Realm::home(
+        mem,
+        interpreter.realm,
+        prototype_home(Home::HTMLAllCollection),
+    );
+    interpreter.get_now(mem, above, Key::Name(interpreter.store.name("item")))
+}
+
+/// The names that a collection's elements go by, each once.
+pub fn names(store: &Store, mem: &Mem, r: Ref<Object>) -> Vec<Name> {
+    let of = mem.get(state_of(mem, r));
+    let filter = FILTERS[usize::from(of.filter)];
+    let is_all = filter == Filter::Document;
+    let (mut names, mut next) = (Vec::new(), step(mem, of, filter, Ref::NONE));
+    while let Some(at) = next.some() {
+        next = step(mem, of, filter, at);
+        if !matches(store, mem, of, filter, at) {
+            continue;
+        }
+        let of = node::attributes(mem, at);
+        let has_name = mem.get(at).name().is_in_html(store) && (!is_all || is_all_named(mem, at));
+        for (attribute, counts) in [(store.name("id"), true), (Name::NAME, has_name)] {
+            let value = Attributes::find(mem, of, QName::plain(attribute)).filter(|_| counts);
+            let name = value.map(|value| store.intern(text::whole(store, mem, value)));
+            names.extend(name.filter(|name| *name != Name::EMPTY && !names.contains(name)));
+        }
+    }
+    names
+}
+
+/// "All"-named elements.
+fn is_all_named(mem: &Mem, r: Ref<Node>) -> bool {
+    let kinds = [
+        Name::A,
+        Name::BUTTON,
+        Name::EMBED,
+        Name::FORM,
+        Name::FRAME,
+        Name::FRAMESET,
+        Name::IFRAME,
+        Name::IMG,
+        Name::INPUT,
+        Name::MAP,
+        Name::META,
+        Name::OBJECT,
+        Name::SELECT,
+        Name::TEXTAREA,
+    ];
+    let name = mem.get(r).name();
+    name.is_html() && kinds.contains(&name.local())
+}
 
 fn count(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let (store, this) = (call.interpreter.store, call.this_node());
@@ -167,6 +283,7 @@ fn make_of(
         Filter::Options => Home::HTMLOptionsCollection,
         Filter::Controls => Home::HTMLFormControlsCollection,
         Filter::Radios => Home::RadioNodeList,
+        Filter::Document => Home::HTMLAllCollection,
         _ => Home::HTMLCollection,
     };
     Value::object(platform::make(interpreter, mem, home, state))
@@ -278,7 +395,15 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
     let name = node.name();
     let is = |want: Value, has: Name| want == Value::HOLE || want == Value::name(has.0);
     match filter {
-        Filter::ChildElements | Filter::All | Filter::Rows => true,
+        Filter::ChildElements | Filter::All | Filter::Rows | Filter::Document => true,
+        Filter::DocumentNamed => {
+            let is = |attribute: Name| {
+                let value =
+                    Attributes::find(mem, node::attributes(mem, r), QName::plain(attribute));
+                value.is_some_and(|value| operate::strictly_equal(store, mem, value, of.names[0]))
+            };
+            is(Name::ID) || is_all_named(mem, r) && is(Name::NAME)
+        }
         Filter::Qualified => {
             // The second is the first in lower case, for HTML's elements of an HTML document.
             let lowers = name.is_in_html(store) && node::is_html_document(mem, node.owner());
@@ -555,6 +680,18 @@ pub fn own(
             place: Place::Computed,
         });
     }
+    if home == Home::HTMLAllCollection {
+        let above = mem.get(r).prototype;
+        let is_name = matches!(key, Key::Name(_));
+        if is_name && !above.is_none() && !matches!(interpreter.get(mem, above, key), Got::Absent) {
+            return None;
+        }
+        return of_all(interpreter, mem, r, key).map(|value| Property {
+            value,
+            attributes: CONFIGURABLE | if is_name { 0 } else { ENUMERABLE },
+            place: Place::Computed,
+        });
+    }
     if !is_collection(home) {
         return None;
     }
@@ -633,6 +770,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
     let store = interpreter.store;
     match platform::interface_of(store, mem, r) {
         Some(home) if is_collection(home) => length(store, mem, r),
+        Some(Home::HTMLAllCollection) => length(store, mem, r),
         Some(Home::HTMLSelectElement) => States { store, mem }.options(r).len() as u32,
         Some(Home::HTMLFormElement) => {
             let all = States { store, mem }.controls(r, forms::is_shown);

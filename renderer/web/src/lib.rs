@@ -338,6 +338,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLAreaElement, &[hyperlink::LINK]),
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLButtonElement, &[forms::BUTTON, validity::CONTROL]),
+    (Home::HTMLAllCollection, &[collection::HTML_ALL_COLLECTION]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDataListElement, &[forms::DATA_LIST]),
     (Home::HTMLDocument, &[]),

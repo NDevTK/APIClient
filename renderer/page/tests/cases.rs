@@ -465,6 +465,11 @@ fn an_inline_handler_stands_in_its_element_as_in_chrome() {
 }
 
 #[test]
+fn document_all_is_undefined_as_in_chrome() {
+    check("all");
+}
+
+#[test]
 fn an_error_says_its_calls_as_in_chrome() {
     check("stack");
 }

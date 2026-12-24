@@ -1,0 +1,16 @@
+# Google Chrome for Testing 159.0.8154.112
+undefined true false true true true false false false false false true true
+[object HTMLAllCollection] true falsy true false false 2 false false -1
+do
+[object HTMLAllCollection] [object HTMLAllCollection] true false true true true undefined
+true html#null head#null undefined p#one [object HTMLCollection]2 function item() { [native code] } true p#one p#one true false true false
+p#one html#null html#null [object HTMLCollection]2 null null null null p#one
+p#one [object HTMLCollection]2 null TypeError: Failed to execute 'namedItem' on 'HTMLAllCollection': 1 argument required, but only 0 present. form#5 null
+p#one html#null [object HTMLCollection]2 null null null TypeError: all is not a constructor TypeError: all.call is not a function p#one function html#null
+true true 0,1 ["value","writable","enumerable","configurable"] function true constructor,item,length,namedItem
+true true false
+undefined undefined undefined undefined undefined
+TypeError: Class extends value #<HTMLAllCollection> is not a constructor or null [object Object] [object Object] 1 [object Object] null 5 a[object HTMLAllCollection] [object Object]
+1 p#late
+0 undefined
+default
