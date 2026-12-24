@@ -81,6 +81,7 @@
 #include "core/layout/generated_content.h"
 #include "core/layout/grid_subgrid.h"
 #include "core/layout/grid_track_listing.h"
+#include "core/layout/image_fallback.h"
 #include "core/layout/layout_theme.h"
 #include "core/layout/block_flow.h"
 #include "core/layout/scroll_bars.h"
@@ -820,6 +821,11 @@ static bool cv_control_owns_its_box(lxb_dom_element_t *el)
 CssDisplay css_computed_display(lxb_dom_element_t *el)
 {
     CssDisplay d = cv_display_of(el);
+
+    /* The text of an image that did not come is in a block of its own (core/layout/image_fallback.h). */
+    if (d.kind == CSS_DISPLAY_PAIR && d.outer == CSS_KEYWORD_INLINE && d.inner == CSS_KEYWORD_FLOW &&
+        image_fallback_of(el) == IMAGE_FALLBACK_TEXT)
+        return css_display_pair(CSS_KEYWORD_INLINE, CSS_KEYWORD_FLOW_ROOT, false);
 
     if ((css_display_is_flex(d) || (d.kind == CSS_DISPLAY_PAIR && d.inner == CSS_KEYWORD_GRID)) &&
         cv_control_owns_its_box(el))
@@ -2175,8 +2181,13 @@ CssLength css_computed_length_by(lxb_dom_element_t *el, CssPropertyId id)
            "ONE `CssLength` with nowhere to put the second, so it would report the horizontal spacing as the "
            "whole of the property; `css_computed_border_spacing` answers the pair",
            css_property_name(id));
+    if ((id == CSS_PROPERTY_WIDTH || id == CSS_PROPERTY_HEIGHT) && image_fallback_of(el) > IMAGE_FALLBACK_SIZED &&
+        cv_display_of(el).outer == CSS_KEYWORD_INLINE && cv_display_of(el).inner == CSS_KEYWORD_FLOW)
+        return (CssLength){ .kind = CSS_LENGTH_KEYWORD, .keyword = CSS_KEYWORD_AUTO };
     return cv_value(el, id).length;
 }
+
+CssLength css_computed_own_length(lxb_dom_element_t *el, CssPropertyId id) { return cv_value(el, id).length; }
 
 /* The keyword arm of the entry above, asked as a question. See css_computed_value.h for why it is one entry
    rather than two lines each caller writes, and for which spec rules ask it. */
