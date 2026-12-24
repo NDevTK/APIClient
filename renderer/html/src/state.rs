@@ -164,17 +164,17 @@ pub mod flag {
 record! {
     /// A parser that rests: its input and its tokenizer. The fields are those of `Step`, which says what they are.
     pub struct Parser = 24 {
-        state: u8,
-        back: u8,
-        flags: u32,
+        pub(crate) state: u8,
+        pub(crate) back: u8,
+        pub(crate) flags: u32,
         mode: u8,
         original: u8,
         reference_length: u8,
         gap: u8,
         paragraphs: u32,
-        tag: u32,
-        last_tag: u32,
-        attribute: u32,
+        pub(crate) tag: u32,
+        pub(crate) last_tag: u32,
+        pub(crate) attribute: u32,
         code: u32,
         runs: [u32; 6],
         base: u32,
