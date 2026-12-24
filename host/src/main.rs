@@ -16,12 +16,14 @@ mod grant_store;
 mod navigation_controller;
 mod panel;
 mod panel_state;
+mod panel_width;
 mod person_send;
 mod plain_words;
 mod poc_page;
 mod poc_steps;
 mod process_singleton;
 mod profile;
+mod quit_watch;
 mod record_detail;
 mod record_list;
 mod record_row;
@@ -34,13 +36,13 @@ mod text_edit;
 mod text_filter;
 mod ui;
 mod visit;
+mod web_storage;
 mod wire_body;
 
 use std::path::{Path, PathBuf};
 
-use apiclient_fonts::FontTable;
 #[cfg(target_os = "linux")]
-use apiclient_fonts::font_process;
+use apiclient_fonts::{FontTable, font_process};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
@@ -178,10 +180,13 @@ fn window_main(held: Option<ProcessSingleton>) -> ! {
         let file = file.unwrap_or_else(|e| panic!("the window's script {path} is unreadable: {e}"));
         Box::new(std::io::BufReader::new(file))
     });
+    let dir = option("--user-data-dir").expect(USAGE);
+    let width = profile::Profile::open(Path::new(&dir)).panel_width();
+    let width = panel_width::PanelWidth::at(&width).read();
     let mut zone = None;
     open_window(script, |waker| {
         let closer = waker.clone();
-        let (ui, link, confirm) = ui::ends(waker);
+        let (ui, link, confirm) = ui::ends(waker, width);
         let session = move || {
             host_main(Some((link, confirm)), held);
             // A session that never began has not closed it.
@@ -341,7 +346,8 @@ fn host_main(link: Option<(ui::Link, panel::ConfirmLink)>, held: Option<ProcessS
     let mut session = Session::new(pump, net, zone, store);
     session.stand_on(singleton);
     if let Some((link, confirm)) = link {
-        session.show(link, confirm);
+        let width = panel_width::PanelWidth::at(&profile.panel_width());
+        session.show(link, confirm, width);
     }
     session.navigate(&seed);
     session.run();

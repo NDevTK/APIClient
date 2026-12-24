@@ -7,9 +7,10 @@
 //!   cd renderer_process && cargo test
 
 use apiclient_messages::records::{Content, Long, Record, Runs};
+use apiclient_messages::visit::{Area, Delta, Did, How, Item, Opens, Target};
 use apiclient_messages::{
-    Bytes, Cache, Credentials, Destination, Document, Filter, Finding, Mode, Reader, Redirect,
-    Request, Sink, Source, Str, ToHost, ToRenderer, Waits, Way, frame,
+    Bytes, Cache, Credentials, Destination, Document, Filter, Finding, List, Mode, Reader,
+    Redirect, Request, Sink, Source, Str, ToHost, ToRenderer, Waits, Way, frame,
 };
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -81,15 +82,11 @@ impl Heard {
     }
 
     fn commit(&mut self, number: u32, address: &str, name: &str, bytes: &[u8]) {
-        self.renderer.say(&ToRenderer::Commit {
-            document: Document(number),
-            address: Str::new(address).expect("a short address"),
+        let opens = Opens {
             name: Str::new(name).expect("a short name"),
-            time: 0,
-            seed: 0,
-            work: WORK,
-        });
-        self.renderer.body(Document(number), bytes);
+            ..opens(address)
+        };
+        self.renderer.open(Document(number), WORK, &opens, bytes);
     }
 
     /// Closes the channel. A renderer ends by itself then.
@@ -101,6 +98,10 @@ impl Heard {
             }
         }
     }
+}
+
+fn opens(address: &str) -> Opens {
+    Opens::at(address).expect("a short address")
 }
 
 /// What a server that has the pages of testing/findings says to a request, which leaves only where a visit makes it.
@@ -145,6 +146,7 @@ struct Said {
     threw: Vec<String>,
     asked: Vec<Asked>,
     records: Vec<Record>,
+    did: Vec<(u32, Did)>,
 }
 
 fn solve(heard: &mut Heard, number: u32) -> Said {
@@ -168,11 +170,11 @@ fn solve_with(heard: &mut Heard, number: u32, server: fn(&Asked) -> Answer) -> S
                 heard.renderer.answer(asked.request, server(&asked), 5);
                 said.asked.push(*asked);
             }
-            Event::Long(document, long) if document.0 == number => {
-                if let Long::Record { record } = *long {
-                    said.records.push(record);
-                }
-            }
+            Event::Long(document, long) if document.0 == number => match *long {
+                Long::Record { record } => said.records.push(record),
+                Long::Did { at, did } => said.did.push((at, did)),
+                Long::Sighting { .. } => {}
+            },
             Event::Said(ToHost::Resting { document, .. }) if document.0 == number => return said,
             event => panic!("document {number} is solved, and there came {event:?}"),
         }
@@ -336,6 +338,7 @@ fn two_documents_are_solved_beside_each_other() {
     while resting.len() < 2 {
         match heard.next() {
             Event::Said(ToHost::Found { document, .. }) => found.push(document.0),
+            Event::Long(..) => {}
             Event::Said(ToHost::Resting { document, .. }) => {
                 resting.insert(document.0);
             }
@@ -515,6 +518,120 @@ const PNG: &[u8] = b"\x89PNG\x0D\x0A\x1A\x0A\x00\x00\x00\x0DIHDR\x00\x00\x00\x03
 /// Whether a renderer broke the conversation as it should have.
 type IsExpected = fn(&Broken) -> bool;
 
+/// A page finds what the visit has, and says of its own path, and of no other, what it did and when.
+fn a_visit_finds_what_another_left() {
+    const FIRST: &str = "<title>one</title><script>
+        document.cookie = 'c=1; path=/'; localStorage.a = 'b'; sessionStorage.clear(); delete localStorage.a;
+        history.pushState({ n: 7 }, '', '/q'); history.replaceState({ n: 8 }, '');
+        if (name === 'other') { document.cookie = 'other=1'; location = '/other'; }
+        setTimeout(() => { document.title = 'late'; history.go(-3); location.href = '/next'; }, 2000);</script>";
+    const SECOND: &str = "<title></title><a href=/to target=there></a><script>
+        document.title = [document.referrer, document.cookie, localStorage.a, sessionStorage.b, history.state.n, history.length];
+        document.links[0].click(); location.reload();</script>";
+    let text = |of: &str| Str::new(of).expect("short");
+    let title = |of: &str| Did::Title { title: text(of) };
+    let mut heard = Heard::start(Path::new(RENDERER), &[]);
+    let before = Opens {
+        before: 2,
+        ..opens("https://a.test/p")
+    };
+    heard
+        .renderer
+        .open(Document(1), WORK, &before, FIRST.as_bytes());
+    let first = solve(&mut heard, 1);
+    assert_eq!(first.gaps, Vec::<String>::new());
+    let states = first.did.iter().filter_map(|(_, did)| match did {
+        Did::Entry { state, .. } => Some(state.clone()),
+        _ => None,
+    });
+    let states: Vec<_> = states.collect();
+    assert_ne!(states[0], states[1]);
+    let entry = |state: &Bytes<_>, how| Did::Entry {
+        address: text("https://a.test/q"),
+        state: state.clone(),
+        how,
+    };
+    let stored = |value: Option<&str>| Did::Stored {
+        area: Area::Local,
+        key: Some(text("a")),
+        value: value.map(text),
+    };
+    let leaves = |to: Target| Did::Leaves { to };
+    let next = Target {
+        method: Str::new("GET").expect("short"),
+        address: text("https://a.test/next"),
+        headers: List::new(Vec::new()).expect("short"),
+        body: None,
+        replaces: false,
+        window: text(""),
+        policy: Str::new("").expect("short"),
+        is_download: false,
+    };
+    let expected = [
+        Did::Cookie {
+            cookie: text("c=1; path=/"),
+        },
+        stored(Some("b")),
+        Did::Stored {
+            area: Area::Session,
+            key: None,
+            value: None,
+        },
+        stored(None),
+        entry(&states[0], How::Pushed),
+        entry(&states[1], How::Replaced),
+        title("one"),
+        Did::ContentLoaded,
+        Did::Loaded,
+        title("late"),
+        leaves(next.clone()),
+        Did::Goes { delta: Delta(-3) },
+    ];
+    let mut said: Vec<_> = first.did.iter().map(|(_, did)| did.clone()).collect();
+    // The title is seen where a run of the path ends, which is none of the page's own moments.
+    let key = |did: &Did| expected.iter().position(|of| of == did);
+    said.sort_by_key(key);
+    assert_eq!(said, expected);
+    assert!(first.did.iter().all(|(at, did)| {
+        let is_late = key(did).expect("one of them") > 8;
+        (*at >= 2000) == is_late
+    }));
+    let item = |key: &str, value: &str| Item {
+        key: text(key),
+        value: text(value),
+    };
+    let found = Opens {
+        referrer: text("https://b.test/"),
+        cookies: List::new(vec![text("c=1; Path=/")]).expect("short"),
+        local: List::new(vec![item("a", "l")]).expect("short"),
+        session: List::new(vec![item("b", "s")]).expect("short"),
+        state: states[1].clone(),
+        before: 1,
+        behind: 1,
+        ..opens("https://a.test/q")
+    };
+    heard
+        .renderer
+        .open(Document(2), WORK, &found, SECOND.as_bytes());
+    let second = solve(&mut heard, 2);
+    let title = title("https://b.test/,c=1,l,s,8,3");
+    let did: Vec<_> = second.did.into_iter().map(|(_, did)| did).collect();
+    assert!(
+        did.contains(&title) && did.contains(&Did::Reloads),
+        "{did:?}"
+    );
+    let to = did.iter().find_map(|did| match did {
+        Did::Leaves { to } => Some(to),
+        _ => None,
+    });
+    let to = to.unwrap_or_else(|| panic!("{did:?}"));
+    assert_eq!(
+        (&to.method[..], &to.address[..], &to.window[..]),
+        ("GET", "https://a.test/to", "there")
+    );
+    heard.end();
+}
+
 /// What breaks the conversation, by how the stand-in does it. `None` where it speaks as it may: the control.
 fn breaks() -> [(&'static str, Option<IsExpected>); 14] {
     let bytes = |broken: &Broken| matches!(broken, Broken::Bytes(_));
@@ -642,11 +759,12 @@ fn a_renderer_that_breaks_the_conversation_is_ended() {
         heard.commit(1, "http://a.test/", "", page);
         heard.renderer.say(&ToRenderer::Commit {
             document: Document(2),
-            address: Str::new("http://a.test/").expect("short"),
-            name: Str::new("").expect("short"),
-            time: 0,
-            seed: 0,
             work: WORK,
+        });
+        heard.renderer.say(&ToRenderer::Opens {
+            document: Document(2),
+            bytes: Bytes::new(opens("http://a.test/").bytes()).expect("short"),
+            last: true,
         });
         heard.renderer.say(&ToRenderer::Body {
             document: Document(2),
@@ -757,6 +875,7 @@ fn main() {
     a_long_document_is_whole();
     requests_are_asked_and_answered();
     each_destination_crosses();
+    a_visit_finds_what_another_left();
     a_renderer_that_breaks_the_conversation_is_ended();
     a_crash_is_stated();
     println!("renderer_process: every test passed");

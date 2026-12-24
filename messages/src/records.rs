@@ -3,7 +3,7 @@
 //! unknown: a part that has none says so.
 
 use crate::field::{choice, record};
-use crate::{Field, List, Piece, Str, Wrong};
+use crate::{Field, List, Piece, Str, Wrong, visit};
 
 /// The most bytes of a record. One that has more is not said but as a gap.
 pub const LONGEST: usize = 2 * 1024 * 1024;
@@ -20,6 +20,8 @@ choice! {
     pub enum Long {
         Record { record: Record, } = 1,
         Sighting { sighting: Sighting, } = 2,
+        /// What the page did on the visit, and when, in milliseconds since it began, by its own clock.
+        Did { at: u32, did: visit::Did, } = 3,
     }
 }
 
@@ -220,7 +222,16 @@ impl Long {
     pub fn bytes(&self) -> Option<Vec<u8>> {
         let mut bytes = Vec::new();
         self.write(&mut bytes);
-        (bytes.len() <= LONGEST).then_some(bytes)
+        (bytes.len() <= Long::most(bytes[0])).then_some(bytes)
+    }
+
+    /// The most bytes of one that begins with this byte. A record is made of many small values, which take more room as values than
+    /// as bytes, and what a page did of a few texts.
+    pub fn most(kind: u8) -> usize {
+        match kind {
+            3 => visit::LONGEST,
+            _ => LONGEST,
+        }
     }
 
     pub fn of(bytes: &[u8]) -> Result<Long, Wrong> {

@@ -13,7 +13,8 @@ use apiclient_window::{Button, Cursor, CursorIcon, Display, Input, Key, Shell};
 use crate::confirmation::{Answer, Confirmation, Shown as Confirming};
 use crate::panel::ConfirmLink;
 use crate::panel_state::Room;
-use crate::screen::{Act, Grid, Screen, Shown};
+use crate::quit_watch::QuitWatch;
+use crate::screen::{Act, Grid, Screen, Shown, panel_width};
 
 /// What the person did in the window.
 pub enum PersonAct {
@@ -25,6 +26,8 @@ pub enum PersonAct {
     Wheel(f64),
     /// The panel has this room now.
     Room(Room),
+    /// The person gave the panel this width, in logical pixels.
+    PanelWidth(u32),
 }
 
 /// The zone's end of the window.
@@ -35,8 +38,8 @@ pub struct Link {
     pub say: Box<dyn Fn(&'static str) + Send>,
     /// Brings the window to the person's front.
     pub raise: Box<dyn Fn() + Send>,
-    /// Closes it.
-    pub close: Box<dyn Fn() + Send>,
+    /// Closes it, or lets it go where the zone's thread is held.
+    pub quit: Arc<QuitWatch>,
     pub acts: Receiver<PersonAct>,
     /// Takes the waker of the zone's thread, once there is one.
     pub waker: Sender<Waker>,
@@ -55,25 +58,38 @@ pub struct Ui {
     answers: Sender<Answer>,
     wakers: Receiver<Waker>,
     zone: Option<Waker>,
+    quit: Arc<QuitWatch>,
     shown: Option<(Arc<Shown>, Screen)>,
     said: &'static str,
     grid: Grid,
+    /// The window's size in its pixels.
+    width: u32,
+    height: u32,
     scale: f64,
     /// Where the pointer is, in window pixels.
     pointer: (f64, f64),
+    /// The width in logical pixels that the person gave the panel.
+    panel_width: Option<f64>,
+    /// How far from the panel's edge the pointer took hold of it, while the person drags it.
+    dragged: Option<f64>,
     confirming: Option<Confirming>,
 }
 
 /// The ink and the place of what the window says before there is anything to show.
 const SAID: u32 = 0x005f_6368;
 
-/// Both ends of a window whose event loop `window` wakes.
-pub fn ends(window: apiclient_window::Waker) -> (Ui, Link, ConfirmLink) {
+/// Both ends of a window whose event loop `window` wakes, with the panel as wide as the person made it last.
+pub fn ends(window: apiclient_window::Waker, panel_width: Option<u32>) -> (Ui, Link, ConfirmLink) {
     let (tell, told) = std::sync::mpsc::channel();
     let (do_act, acts) = std::sync::mpsc::channel();
     let (answer, answers) = std::sync::mpsc::channel();
     let (give, wakers) = std::sync::mpsc::channel();
+    let closer = window.clone();
+    let quit = QuitWatch::new(move || {
+        closer.close();
+    });
     let ui = Ui {
+        quit: quit.clone(),
         told,
         acts: do_act,
         answers: answer,
@@ -81,9 +97,13 @@ pub fn ends(window: apiclient_window::Waker) -> (Ui, Link, ConfirmLink) {
         zone: None,
         shown: None,
         said: "",
-        grid: Grid::of(0, 0, 1.0),
+        grid: Grid::of(0, 0, 1.0, None),
+        width: 0,
+        height: 0,
         scale: 1.0,
         pointer: (0.0, 0.0),
+        panel_width: panel_width.map(f64::from),
+        dragged: None,
         confirming: None,
     };
     // A window whose loop has ended is told nothing.
@@ -103,9 +123,7 @@ pub fn ends(window: apiclient_window::Waker) -> (Ui, Link, ConfirmLink) {
         raise: Box::new(move || {
             raises.raise();
         }),
-        close: Box::new(move || {
-            window.close();
-        }),
+        quit: quit.clone(),
         acts,
         waker: give,
     };
@@ -177,7 +195,9 @@ impl Ui {
     }
 
     fn lay_out(&mut self, width: u32, height: u32) {
-        let grid = Grid::of(width, height, self.scale);
+        let grid = Grid::of(width, height, self.scale, self.panel_width);
+        self.width = width;
+        self.height = height;
         if grid == self.grid {
             return;
         }
@@ -189,10 +209,28 @@ impl Ui {
     }
 }
 
+impl Ui {
+    /// The panel's edge follows the pointer that holds it.
+    fn drag(&mut self, held: f64) {
+        let right = f64::from(self.width) - (self.pointer.0 - held);
+        let window = f64::from(self.width) / self.scale;
+        self.panel_width = Some(panel_width(window, Some(right / self.scale)));
+        self.lay_out(self.width, self.height);
+    }
+
+    fn edge(&self) -> Option<f64> {
+        self.shown.as_ref()?.1.edge_at(self.pointer)
+    }
+}
+
 impl Shell for Ui {
     fn input(&mut self, input: Input) -> bool {
         if let Input::PointerMoved { x, y, .. } = input {
             self.pointer = (x, y);
+            if let Some(held) = self.dragged {
+                self.drag(held);
+                return true;
+            }
             return false;
         }
         if self.confirming.is_some() {
@@ -200,6 +238,20 @@ impl Shell for Ui {
             return true;
         }
         match input {
+            Input::PointerButton {
+                button: Button::Primary,
+                pressed: false,
+                ..
+            } => {
+                if let (Some(_), Some(width)) = (self.dragged.take(), self.panel_width) {
+                    self.act(PersonAct::PanelWidth(width.round() as u32));
+                }
+            }
+            Input::PointerButton {
+                button: Button::Primary,
+                pressed: true,
+                ..
+            } if self.edge().is_some() => self.dragged = self.edge(),
             Input::PointerButton {
                 button: Button::Primary,
                 pressed: true,
@@ -235,6 +287,8 @@ impl Shell for Ui {
                 }
                 Told::Says(text) => self.said = text,
                 Told::Confirm(asked) => {
+                    // A press in progress lands nowhere: a surface came over the window.
+                    self.dragged = None;
                     self.confirming = asked.map(|asked| Confirming::new(asked, Instant::now()));
                 }
             }
@@ -269,11 +323,15 @@ impl Shell for Ui {
     }
 
     fn cursor(&self) -> Cursor {
-        Cursor::Named(CursorIcon::Default)
+        Cursor::Named(match self.dragged.is_some() || self.edge().is_some() {
+            true => CursorIcon::EwResize,
+            false => CursorIcon::Default,
+        })
     }
 
     fn closed(&mut self) {
         platform::raise_close_request();
+        self.quit.watch();
         self.wake_zone();
     }
 }

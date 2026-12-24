@@ -18,13 +18,14 @@ until you allow it for that origin. `SECURITY.md` has the full model.
 
 ## The window
 
-The first line has back, forward, reload or stop, and the address, which you can type in. Below it stands the solver panel,
-which fills in while the run goes on. The page itself is not shown yet, since the engine does not draw, and takes no clicks.
+The page's title stands on top, and below it back, forward, reload or stop, and the address, which you can type in. The count at
+the right of the address, or F12, closes and opens the solver panel, which fills in while the run goes on; drag its left edge to make it
+wider. The page's own place beside it is still empty: the new engine runs pages and does not draw them yet, so a page takes no clicks.
 
 | Tab | What it lists |
 |---|---|
-| Findings | Attacks the solver ran in this browser and saw work, then the places attacker input reached and nothing is proven yet, which does not mean they are safe; each says whether it is still being tried. What ran only with something no attacker's page can bring about is folded apart, with what it needs. |
-| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit; the events someone else can cause; and the pages it leads to. **attacker** leaves only what an attacker chooses a part of or can make the page send. |
+| Findings | Attacks the solver ran in this browser and saw work. An empty list never means that a page is safe. |
+| API | The requests of the page's code, grouped by endpoint, with those it has not sent on this visit, and the pages it leads to. **attacker** leaves only what an attacker chooses a part of. |
 | Not sent | The requests that were worked out and not sent, by origin and reason. **Grant…** allows more at that origin, after a confirmation the host draws itself. |
 | Gaps | The unbuilt engine features this page ran into. Results after one may be incomplete. |
 
@@ -36,7 +37,8 @@ sent from the panel.
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
 
-Not built yet: more than one tab, and a view of the worlds a run forked.
+Not built yet: the page's picture and clicks in it, more than one tab, the places that attacker input reached without a proof, the
+events that others can cause, and a view of the worlds a run forked.
 
 ## Running a downloaded build
 

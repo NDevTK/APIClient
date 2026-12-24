@@ -1,17 +1,23 @@
 //! A document that the zone sent, and what the solver says of it in the zone's terms.
 
+use crate::visit::{Found, did};
+use apiclient_messages::records::Long;
+use apiclient_messages::visit::Opens;
 use apiclient_messages::{
     Document as Number, Finding, List, Sink, Source, Step, Str, ToHost, Waits,
 };
 use renderer_html::Decoder;
 use renderer_js::store::Store;
 use renderer_solver::record::{Record, Sighting};
-use renderer_solver::{Ask, Came, Explorer, Visit};
+use renderer_solver::{Ask, Came, Explorer};
 use std::collections::HashSet;
 
 enum State<'s> {
+    /// What it finds comes, as so many bytes of an `Opens` so far.
+    Opening(Vec<u8>),
     /// Its bytes come, as the text that they are so far.
     Loading {
+        opens: Box<Opens>,
         decoder: Decoder,
         markup: String,
     },
@@ -19,10 +25,6 @@ enum State<'s> {
 }
 
 pub struct Document<'s> {
-    /// What the sources of the page hold on the visit, by their names in the renderer (renderer/page/src/source.rs).
-    sources: Vec<(&'static str, String)>,
-    /// When it begins, in milliseconds since 1970, and what its random numbers are drawn from.
-    clock: (f64, u64),
     /// It rests once this is done.
     pub work: u32,
     state: State<'s>,
@@ -52,22 +54,30 @@ impl Said {
 }
 
 impl<'s> Document<'s> {
-    pub fn new(address: &str, name: &str, clock: (f64, u64), work: u32) -> Document<'s> {
-        let sources = [("location.href", address), ("window.name", name)].into_iter();
+    pub fn new(work: u32) -> Document<'s> {
         Document {
-            sources: sources
-                .map(|(name, text)| (name, text.to_owned()))
-                .collect(),
-            clock,
             work,
-            state: State::Loading {
-                decoder: Decoder::default(),
-                markup: String::new(),
-            },
+            state: State::Opening(Vec::new()),
             said: 0,
             gaps: HashSet::new(),
             threw: HashSet::new(),
             runs: false,
+        }
+    }
+
+    /// Takes the next bytes of what it finds.
+    pub fn opens(&mut self, bytes: &[u8], last: bool) {
+        let State::Opening(all) = &mut self.state else {
+            panic!("what a document finds came behind its last part");
+        };
+        all.extend_from_slice(bytes);
+        if last {
+            let opens = Opens::of(all).expect("the zone says what a document finds");
+            self.state = State::Loading {
+                opens: Box::new(opens),
+                decoder: Decoder::default(),
+                markup: String::new(),
+            };
         }
     }
 
@@ -76,24 +86,19 @@ impl<'s> Document<'s> {
     /// Residual: every document is read as UTF-8. HTML §13.2.3.2 "Determining the character encoding" comes with a decoder for
     /// each encoding; until then a page in another shows U+FFFD where its letters are beyond ASCII.
     pub fn body(&mut self, store: &'s Store, bytes: &[u8], last: bool) {
-        let State::Loading { decoder, markup } = &mut self.state else {
-            panic!("bytes came behind the last of a document");
+        let State::Loading {
+            opens,
+            decoder,
+            markup,
+        } = &mut self.state
+        else {
+            panic!("bytes of a document came before what it finds, or behind its last");
         };
         for text in decoder.decode(bytes, last) {
             markup.push_str(&text.to_string());
         }
         if last {
-            let sources: Vec<_> = self
-                .sources
-                .iter()
-                .map(|(name, text)| (*name, &text[..]))
-                .collect();
-            let visit = Visit {
-                time: Some(self.clock.0),
-                seed: Some(self.clock.1),
-                ..Visit::of(&sources)
-            };
-            let explorer = Explorer::new(store, markup, &visit);
+            let explorer = Explorer::new(store, markup, &Found::new(opens).visit());
             self.state = State::Solving(Box::new(explorer));
             self.runs = true;
         }
@@ -123,6 +128,12 @@ impl<'s> Document<'s> {
         let solver = self.solver();
         let records = std::mem::take(&mut solver.records);
         (records, std::mem::take(&mut solver.sightings))
+    }
+
+    /// What the page did on the visit since this was asked last, in its order, none for what is longer than there may be.
+    pub fn did(&mut self) -> Vec<Option<Long>> {
+        let all = std::mem::take(&mut self.solver().did);
+        all.into_iter().map(did).collect()
     }
 
     /// Says what came of one of them.

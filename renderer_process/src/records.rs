@@ -134,10 +134,12 @@ fn need(of: &solver::Need) -> Option<Need> {
     })
 }
 
-/// The messages that say a record or a sighting, and a gap where it is longer than it may be.
+/// The messages that say something in parts, and a gap where it is longer than it may be.
 pub fn said(document: Number, long: Option<Long>) -> Vec<ToHost> {
     let parts = long.and_then(|long| parts(document, &long));
-    parts.unwrap_or_else(|| vec![gap("a record that no message holds").of(document)])
+    parts.unwrap_or_else(|| {
+        vec![gap("a record, or an act of the page, that no message holds").of(document)]
+    })
 }
 
 /// `asked`: the number that the zone has for the record's `Ask`.

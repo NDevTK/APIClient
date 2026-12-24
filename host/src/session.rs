@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+use apiclient_messages::visit::{Area, Did, How, Opens, Target};
+use apiclient_messages::{Bytes, List, Str};
 use apiclient_net::NetProcess;
 use apiclient_sandbox::platform;
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
@@ -16,21 +18,24 @@ use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::egress_url::origin_serialization;
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::record_store::RecordStore;
+use apiclient_zone::request_referrer::ReferrerPolicy;
 use url::Url;
 
 use crate::fetch::{
     DocumentRecord, FetchId, Outcome, SentBy, ZoneFetch, serialized_origin, site_of_origin,
 };
-use crate::navigation_controller::{NavigationController, NavigationId};
+use crate::navigation_controller::{Entry, NavigationController, NavigationId, Within};
 use crate::panel::{ConfirmLink, Leaving, PanelView};
 use crate::panel_state::Solver;
+use crate::panel_width::PanelWidth;
 use crate::person_send::Speaker;
 use crate::process_singleton::ProcessSingleton;
-use crate::screen::{Act, Shown};
+use crate::screen::{Act, Page, Shown};
 use crate::solving::{self, Solving};
 use crate::text_edit::TextEdit;
 use crate::ui::{Link, PersonAct};
-use crate::visit;
+use crate::visit::{self, Form, To};
+use crate::web_storage::WebStorage;
 
 /// The memory that the machine is left: a page's work is ended before the pages together take the last of it.
 ///
@@ -39,9 +44,9 @@ const RESERVE: u64 = 256 << 20;
 
 /// What a fetch that the session began is for.
 enum Then {
-    /// The document of the person's navigation to this address.
+    /// The document of a navigation to this entry.
     Seed {
-        address: String,
+        entry: Entry,
         navigation: NavigationId,
     },
     /// The answer to a request of a page.
@@ -56,10 +61,16 @@ struct View {
     panel: PanelView,
     /// The address as the person edits it.
     editing: Option<TextEdit>,
-    /// Why the address that was asked for last shows no page.
-    failed: Option<String>,
+    /// What stands in the page's area, but for a page that runs.
+    page: Page,
+    /// Why what the person asked for last was not done.
+    refused: Option<String>,
+    is_panel_open: bool,
+    panel_width: PanelWidth,
     /// The address that loads.
     loads: String,
+    /// `document.title` of the page.
+    title: String,
     /// Whether another state than the one shown last is to be shown.
     changed: bool,
 }
@@ -73,6 +84,7 @@ pub struct Session {
     /// The page that the person has before them.
     solved: Option<solving::PageId>,
     history: NavigationController,
+    storage: WebStorage,
     waiting: BTreeMap<FetchId, Then>,
     /// The documents that a record was seen in, which the person's send may speak as.
     speakers: Vec<Speaker>,
@@ -93,6 +105,7 @@ impl Session {
             solving: Solving::default(),
             solved: None,
             history: NavigationController::default(),
+            storage: WebStorage::default(),
             waiting: BTreeMap::new(),
             speakers: Vec::new(),
             refused_seen: 0,
@@ -108,15 +121,20 @@ impl Session {
     }
 
     /// Shows the session in a window.
-    pub fn show(&mut self, link: Link, confirm: ConfirmLink) {
+    pub fn show(&mut self, link: Link, confirm: ConfirmLink, panel_width: PanelWidth) {
         // A window that has closed takes no waker.
         let _ = link.waker.send(self.pump.waker());
         self.view = Some(View {
             link,
             panel: PanelView::new(confirm),
             editing: None,
-            failed: None,
+            page: Page::None,
+            refused: None,
+            // Until pages are drawn the panel is what there is to see.
+            is_panel_open: true,
+            panel_width,
             loads: String::new(),
+            title: String::new(),
             changed: true,
         });
     }
@@ -145,79 +163,259 @@ impl Session {
     /// The person's navigation to an address that they named, as a browser loads a typed address.
     pub fn navigate(&mut self, address: &str) {
         let navigation = self.history.navigate(address);
-        self.load(address, CacheMode::Default, navigation);
+        let entry = Entry {
+            address: address.to_owned(),
+            ..Entry::default()
+        };
+        self.load(entry, CacheMode::Default, navigation, true, None);
     }
 
     /// Asks for the document of a navigation that began.
-    fn load(&mut self, address: &str, cache_mode: CacheMode, navigation: NavigationId) {
+    ///
+    /// Residual. Not covered: a document that came of a form's body, which Chrome asks the person about and then sends again. The
+    /// next diff keeps the form in the entry and asks. Absence shows as a reload that says why it does nothing.
+    fn load(
+        &mut self,
+        entry: Entry,
+        cache_mode: CacheMode,
+        navigation: NavigationId,
+        is_person: bool,
+        form: Option<Form>,
+    ) {
+        let is_again = entry.is_posted && form.is_none();
         if let Some(view) = &mut self.view {
-            view.loads = address.to_owned();
+            view.loads.clone_from(&entry.address);
             view.editing = None;
-            view.failed = None;
+            view.refused = is_again
+                .then(|| "this page came of a form, which is not sent again by itself".to_owned());
             view.changed = true;
         }
-        let request = visit::request(address, cache_mode);
+        if is_again {
+            return self.history.stop();
+        }
+        let request = visit::request(To {
+            address: &entry.address,
+            cache_mode,
+            by: entry.by.as_ref(),
+            is_person,
+            form,
+        });
         let fetch = self.zone.begin(&mut self.net, request, None);
-        let address = address.to_owned();
-        self.waiting.insert(
-            fetch,
-            Then::Seed {
-                address,
-                navigation,
-            },
-        );
+        self.waiting.insert(fetch, Then::Seed { entry, navigation });
     }
 
     /// The document of a navigation came, or why there is none. One that another navigation replaced is no page any more (HTML
     /// §7.4.2.5 Aborting navigation).
-    fn loaded(&mut self, address: &str, navigation: NavigationId, outcome: Outcome) {
+    fn loaded(&mut self, mut entry: Entry, navigation: NavigationId, outcome: Outcome) {
         if !self.history.is_ongoing(navigation) {
             return;
         }
-        let document = visit::document(address, outcome);
+        let document = visit::document(&entry.address, outcome);
         if let Some(view) = &mut self.view {
             view.changed = true;
         }
         match document {
-            Ok(document) => {
-                self.history.finalize(&document.record.url);
-                self.solve(document);
+            Ok(None) => self.history.stop(),
+            Ok(Some(document)) => {
+                self.unload();
+                // A redirect leads to an address that the state was not made for.
+                if document.record.url != entry.address {
+                    entry.state.clear();
+                    entry.address.clone_from(&document.record.url);
+                }
+                let state = entry.state.clone();
+                self.history.finalize(entry);
+                self.solve(document, &state);
             }
             Err(why) => {
-                self.history.finalize(address);
-                self.solved = None;
+                self.unload();
                 eprintln!(
                     "[host] @ERRORDOCUMENT {}",
-                    serde_json::json!({"url": address, "why": why})
+                    serde_json::json!({"url": entry.address, "why": why})
                 );
+                self.history.finalize(entry);
                 if let Some(view) = &mut self.view {
-                    view.failed = Some(why);
+                    view.page = Page::Failed(why);
                 }
             }
         }
     }
 
+    /// The page that the person had before them is another's place now. What of it had not left does not leave any more, and it is
+    /// solved on.
+    fn unload(&mut self) {
+        if let Some(view) = &mut self.view {
+            view.title.clear();
+            view.page = Page::None;
+        }
+        let Some(page) = self.solved.take() else {
+            return;
+        };
+        self.solving.leave(page);
+        let is_its = |then: &Then| matches!(then, Then::Solving(owed) if owed.page() == page);
+        let waiting = self.waiting.iter().filter(|(_, then)| is_its(then));
+        let fetches = waiting.map(|(fetch, _)| *fetch).collect();
+        self.zone.withdraw(&mut self.net, &fetches);
+    }
+
     /// Gives the page that the person has before them from now on to a renderer, where it is one that runs code.
-    fn solve(&mut self, document: visit::Document) {
-        self.solved = None;
+    fn solve(&mut self, document: visit::Document, state: &[u8]) {
         // MIME Sniffing §4 its essence, before its parameters.
-        if document.computed_type.split(';').next() != Some("text/html") {
+        let essence = document.computed_type.split(';').next();
+        if essence != Some("text/html") {
+            if let Some(view) = &mut self.view {
+                view.page = Page::Other(essence.unwrap_or_default().to_owned());
+            }
             return;
         }
         let url = document.record.url.clone();
-        let page = solving::Page {
-            top_level_site: site_of_origin(&document.record.origin),
-            document: document.record,
-            body: document.body,
-        };
-        self.solved = match self.solving.open(&self.pump, page) {
-            Ok(page) => page,
-            Err(why) => crate::refused(&why),
-        };
+        // An address that no message holds is one that no server takes.
+        if let Some(opens) = self.opens(&document, state) {
+            let page = solving::Page {
+                top_level_site: site_of_origin(&document.record.origin),
+                document: document.record,
+                opens,
+                body: document.body,
+            };
+            match self.solving.open(&self.pump, page) {
+                Ok(page) => self.solved = Some(page),
+                Err(why) => crate::refused(&why),
+            }
+        }
         eprintln!(
             "[host] @SOLVING {}",
             serde_json::json!({"url": url, "solved": self.solved.is_some()})
         );
+    }
+
+    /// What the page finds as it opens, from the zone's own stores.
+    fn opens(&mut self, document: &visit::Document, state: &[u8]) -> Option<Opens> {
+        let origin = serialized_origin(&document.record.origin);
+        let cookies = self.zone.document_cookies(&document.record);
+        let (before, behind) = self.history.around();
+        let count = |entries| u32::try_from(entries).expect("entries that are in memory");
+        Some(Opens {
+            referrer: Str::new(&document.referrer[..])?,
+            cookies: List::new(cookies.into_iter().map(Str::new).collect::<Option<_>>()?)?,
+            local: self.storage.items(&Area::Local, &origin),
+            session: self.storage.items(&Area::Session, &origin),
+            state: Bytes::new(state)?,
+            before: count(before),
+            behind: count(behind),
+            time: solving::now(),
+            seed: solving::random(),
+            ..Opens::at(&document.record.url)?
+        })
+    }
+
+    /// Does what the visits did whose moment has come. When the next one's does.
+    fn take_acts(&mut self) -> Option<Instant> {
+        loop {
+            match self.solving.next_act(Instant::now()) {
+                Ok(act) => self.did(act),
+                Err(next) => return next,
+            }
+        }
+    }
+
+    /// The page that the person has before them did something: its own act, which a browser does what it has to with.
+    fn did(&mut self, act: solving::Act) {
+        let solving::Act { did, document } = act;
+        let origin = serialized_origin(&document.origin);
+        match did {
+            Did::Title { title } => {
+                if let Some(view) = &mut self.view {
+                    view.title = title.to_string();
+                    view.changed = true;
+                }
+            }
+            Did::ContentLoaded => {}
+            Did::Loaded => eprintln!(
+                "[host] @LOADED {}",
+                serde_json::json!({"url": document.url})
+            ),
+            Did::Cookie { cookie } => self.zone.document_sets_cookie(&document, &cookie),
+            Did::Stored { area, key, value } => {
+                let (key, value) = (key.as_deref(), value.as_deref());
+                self.storage.stored(&area, &origin, key, value);
+            }
+            Did::Entry {
+                address,
+                state,
+                how,
+            } => {
+                let how = match how {
+                    How::Pushed => Within::Pushed,
+                    How::Replaced => Within::Replaced,
+                    How::Went { delta } => Within::Went(delta.0),
+                };
+                self.history
+                    .stands(address.to_string(), state.to_vec(), how);
+                if let Some(view) = &mut self.view {
+                    view.changed = true;
+                }
+            }
+            Did::Leaves { to } => self.page_navigates(&to, document),
+            Did::Reloads => {
+                if let Some((navigation, entry)) = self.history.reload(false) {
+                    let entry = Entry {
+                        by: Some(document),
+                        ..entry
+                    };
+                    self.load(entry, CacheMode::NoCache, navigation, false, None);
+                }
+            }
+            Did::Goes { delta } => {
+                if let Some((navigation, entry)) = self.history.traverse_by_delta(delta.0, false) {
+                    self.load(entry, CacheMode::Default, navigation, true, None);
+                }
+            }
+        }
+    }
+
+    /// The page asks for another document in its place (HTML §7.4.2.2 Beginning navigation).
+    ///
+    /// Residual. Not covered: a download, a new window, and an address that is no server's (`about:blank`, `blob:`, one of another
+    /// program). Without an act of the person in the page Chrome opens no window and loads no `data:` address on top; the next diff
+    /// has the person's acts, and then what they open. Absence shows as `@STAYS` with the address.
+    fn page_navigates(&mut self, to: &Target, document: DocumentRecord) {
+        let address = to.address.to_string();
+        let url = Url::parse(&address, None);
+        let why = match url {
+            _ if !to.window.is_empty() => Some("a new window without an act of the person"),
+            _ if to.is_download => Some("a download"),
+            Some(url) if matches!(url.scheme(), "http" | "https") => None,
+            _ => Some("no server's address"),
+        };
+        if let Some(why) = why {
+            eprintln!(
+                "[host] @STAYS {}",
+                serde_json::json!({"url": document.url, "address": address, "why": why})
+            );
+            return;
+        }
+        let Some(navigation) = self.history.page_navigates(&address, to.replaces) else {
+            return;
+        };
+        let policy = ReferrerPolicy::named(&to.policy).unwrap_or(document.referrer_policy);
+        let headers = to.headers.iter();
+        let form = Form {
+            method: to.method.to_string(),
+            headers: headers
+                .map(|of| (of.name.to_string(), of.value.to_string()))
+                .collect(),
+            body: to.body.as_ref().map(|body| body.to_vec()),
+        };
+        let entry = Entry {
+            address,
+            state: Vec::new(),
+            by: Some(DocumentRecord {
+                referrer_policy: policy,
+                ..document
+            }),
+            is_posted: to.body.is_some(),
+        };
+        self.load(entry, CacheMode::Default, navigation, false, Some(form));
     }
 
     /// What a page that is solved said.
@@ -321,10 +519,7 @@ impl Session {
                 let then = self.waiting.remove(&fetch);
                 match then.expect("every fetch the session began waits in its table") {
                     Then::Solving(owed) => self.solving.answered(owed, outcome),
-                    Then::Seed {
-                        address,
-                        navigation,
-                    } => self.loaded(&address, navigation, outcome),
+                    Then::Seed { entry, navigation } => self.loaded(entry, navigation, outcome),
                     Then::PersonSend(n) => {
                         let view = self.view.as_mut();
                         let view = view.expect("the person sends from a window");
@@ -340,7 +535,10 @@ impl Session {
     pub fn run(&mut self) {
         while !platform::stop_requested() {
             self.take_second_starts();
-            let due = self.zone.start_due(&mut self.net, Instant::now());
+            // Before the requests, which leave with the cookies that were set before them.
+            let next_act = self.take_acts();
+            let next_send = self.zone.start_due(&mut self.net, Instant::now());
+            let due = next_act.into_iter().chain(next_send).min();
             self.settle();
             self.fold();
             self.take_person();
@@ -349,9 +547,13 @@ impl Session {
                 break;
             }
             // With no process left a window still takes the person's acts.
-            let next = match self.pump.next_any(due) {
+            let wait = || match self.pump.next_any(due) {
                 Some(next) => next,
                 None => self.pump.next_wake(),
+            };
+            let next = match &self.view {
+                Some(view) => view.link.quit.resting(wait),
+                None => wait(),
             };
             match next {
                 Next::Stop | Next::Due => {}
@@ -382,7 +584,7 @@ impl Session {
     /// unload the page of the visit. Absence shows as a page's `pagehide` beacon that Chrome sends and this does not.
     fn end(&mut self) {
         if let Some(view) = &self.view {
-            (view.link.close)();
+            view.link.quit.close();
         }
         if let Some(singleton) = &mut self.singleton {
             singleton.finishing();
@@ -463,12 +665,18 @@ impl Session {
         view.changed = true;
         match act {
             PersonAct::Room(room) => view.panel.room = room,
+            PersonAct::PanelWidth(width) => view.panel_width.write(width),
             PersonAct::Wheel(lines) => view.panel.turned_wheel(lines),
+            // Chromium binds F12 to the developer tools' toggle before the page or the omnibox gets the key
+            // (chrome/browser/ui/accelerator_table.cc's kDevToolsAcceleratorMap, 159.0.8154.112); the panel stands where
+            // they dock.
+            PersonAct::Key(key) if key.key == "F12" => view.is_panel_open ^= true,
             PersonAct::Key(key) => match view.editing.is_some() {
                 true => self.edit(&key),
-                false => {
+                false if view.is_panel_open => {
                     view.panel.key(&key);
                 }
+                false => {}
             },
             PersonAct::On(Act::Panel(intent), seen) => {
                 view.editing = None;
@@ -489,26 +697,26 @@ impl Session {
     fn toolbar(&mut self, act: Act) {
         let view = self.view.as_mut().expect("the person acts in a window");
         let traverse = |session: &mut Session, by| {
-            if let Some((navigation, address)) = session.history.traverse_by_delta(by) {
-                session.load(&address, CacheMode::Default, navigation);
+            if let Some((navigation, entry)) = session.history.traverse_by_delta(by, true) {
+                session.load(entry, CacheMode::Default, navigation, true, None);
             }
         };
         match act {
             Act::Back => traverse(self, -1),
             Act::Forward => traverse(self, 1),
             Act::Reload => {
-                if let Some(navigation) = self.history.reload() {
-                    let address = self.history.current_url();
-                    let address = address.expect("a document is reloaded").to_owned();
-                    self.load(&address, CacheMode::NoCache, navigation);
+                if let Some((navigation, entry)) = self.history.reload(true) {
+                    self.load(entry, CacheMode::NoCache, navigation, true, None);
                 }
             }
             Act::Stop => self.history.stop(),
             Act::Address if view.editing.is_none() => {
                 let address = self.history.current_url().unwrap_or_default();
                 view.editing = Some(TextEdit::of_all(address));
+                view.refused = None;
             }
             Act::Address => {}
+            Act::TogglePanel => view.is_panel_open ^= true,
             Act::Panel(_) => unreachable!("the panel takes its own acts"),
         }
     }
@@ -524,7 +732,7 @@ impl Session {
             "Enter" => match omnibox::classify(&edit.text) {
                 Typed::Navigate(url) => self.navigate(url.as_str()),
                 Typed::Refused(why) => {
-                    view.failed = Some(why);
+                    view.refused = Some(why);
                     view.editing = None;
                 }
             },
@@ -545,16 +753,25 @@ impl Session {
             true => &view.loads,
             false => self.history.current_url().unwrap_or_default(),
         };
+        let solved = self.solved.map(|page| self.solving.standing(page));
+        let page = match (&view.page, solved) {
+            (Page::None, Some(solving::Standing::Gone)) => Page::Crashed,
+            (Page::None, Some(_)) => Page::Runs,
+            (page, _) => page.clone(),
+        };
         let panel = view
             .panel
             .state(self.store.feed(), &self.zone, &self.speakers);
         (view.link.show)(Arc::new(Shown {
             address: address.to_owned(),
+            title: view.title.clone(),
             editing: view.editing.clone(),
             loading,
-            can_back: self.history.can_go_back(),
-            can_forward: self.history.can_go_forward(),
-            failed: view.failed.clone(),
+            can_back: self.history.around().0 > 0,
+            can_forward: self.history.around().1 > 0,
+            page,
+            refused: view.refused.clone(),
+            is_panel_open: view.is_panel_open,
             panel,
         }));
     }

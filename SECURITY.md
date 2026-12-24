@@ -32,6 +32,9 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 - Whether a request is the visit's own or another path's is the renderer's statement, and nothing else witnesses it. A renderer
   that lies has the visit's permissions, which are those of the one document in its process: it sends what a script of that
   page could, with that document's origin, cookies and referrer, and reads what Fetch lets that document read.
+- What a page finds as it opens is the zone's to say: the cookies that a script of its address may see, never an `HttpOnly` one, and
+  the storage of its origin (`host/src/web_storage.rs`). What it says that it wrote is kept under the origin of the zone's record,
+  within Chrome's quota, and a page that says that it stands at an address of another origin is ended.
 
 ## Every send is judged by one rule
 

@@ -145,6 +145,14 @@ pub struct End {
     pub waits: bool,
 }
 
+/// What the page did that who shows it has to know of.
+#[derive(Clone, PartialEq, Debug)]
+pub enum Did {
+    /// In its document.
+    Here(Happened),
+    Left(Left),
+}
+
 /// What came of the other answers.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
 pub struct Counts {
@@ -196,10 +204,9 @@ pub struct Explorer<'s> {
     pub records: Vec<Record>,
     /// Other values that a record's sources held on a path that made it too.
     pub sightings: Vec<Sighting>,
-    /// What the page did, and where it went, on the path that is the visit: the one of neither of `Marks`, as it goes the first
-    /// time. Who shows the page takes them out.
-    pub happened: Vec<Happened>,
-    pub left: Vec<Left>,
+    /// What the page did, in its order, on the path that is the visit: the one of neither of `Marks`, as it goes the first time.
+    /// Each with the milliseconds since the page began, by its own clock. Who shows the page takes them out.
+    pub did: Vec<(f64, Did)>,
     pub(crate) recorder: Recorder,
 }
 
@@ -259,8 +266,7 @@ impl<'s> Explorer<'s> {
             network: Network::default(),
             records: Vec::new(),
             sightings: Vec::new(),
-            happened: Vec::new(),
-            left: Vec::new(),
+            did: Vec::new(),
             recorder: Recorder::default(),
         }
     }
@@ -620,7 +626,10 @@ impl<'s> Explorer<'s> {
             self.pages.notes = is_visit;
             let rest = self.pages.run(&mut self.world, work);
             if is_visit {
-                self.happened.extend(self.pages.happened(&mut self.world));
+                let at = self.since();
+                let all = self.pages.happened(&mut self.world);
+                self.did
+                    .extend(all.into_iter().map(|of| (at, Did::Here(of))));
             }
             here.way.work += work.charged() - counted;
             counted = work.charged();

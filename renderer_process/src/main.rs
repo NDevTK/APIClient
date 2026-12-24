@@ -4,6 +4,7 @@
 mod document;
 mod records;
 mod requests;
+mod visit;
 
 use apiclient_messages::{Document as Number, Reader, Str, ToHost, ToRenderer, frame};
 use apiclient_sandbox::{Channel, Role, lockdown};
@@ -68,18 +69,17 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
             from.try_recv().ok()
         };
         match next {
-            Some(ToRenderer::Commit {
-                document,
-                address,
-                name,
-                time,
-                seed,
-                work,
-            }) => {
-                let clock = (time as f64, seed);
-                let new = Document::new(&address, &name, clock, work);
-                let was = documents.insert(document, new);
+            Some(ToRenderer::Commit { document, work }) => {
+                let was = documents.insert(document, Document::new(work));
                 assert!(was.is_none(), "{document:?} was committed twice");
+            }
+            Some(ToRenderer::Opens {
+                document,
+                bytes,
+                last,
+            }) => {
+                let of = documents.get_mut(&document);
+                of.expect("it was committed").opens(&bytes, last);
             }
             Some(ToRenderer::Body {
                 document,
@@ -111,7 +111,14 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                 let document = running.pop_front().expect("one runs");
                 let of = documents.get_mut(&document).expect("it was committed");
                 let waits = of.turn(QUANTUM, &mut |said| say(&said.of(document)));
-                for ask in of.asks() {
+                // Each request behind what the page did before it: a cookie that it set, or an address that it took.
+                let asks = of.asks();
+                let mut did = of.did().into_iter();
+                let mut done = 0;
+                let mut say_did = |did| records::said(document, did).iter().for_each(say);
+                for ask in asks {
+                    did.by_ref().take(ask.behind - done).for_each(&mut say_did);
+                    done = ask.behind;
                     match requests.ask(document, &ask) {
                         Some(messages) => messages.iter().for_each(say),
                         None => {
@@ -120,6 +127,7 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                         }
                     }
                 }
+                did.for_each(say_did);
                 // Behind the requests, whose numbers they name.
                 let (records, sightings) = of.records();
                 let records = records.iter().map(|of| {

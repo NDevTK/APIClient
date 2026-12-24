@@ -1,0 +1,145 @@
+//! What a page finds, from the zone's message to the solver's terms, and what it did on the visit, from those to the zone's.
+
+use apiclient_messages::records::Long;
+use apiclient_messages::visit::{Area, Delta, Did, Header, How, Item, Opens, Target};
+use apiclient_messages::{Bytes, List, Str};
+use renderer_solver::{
+    Aim, Area as Kind, Did as Done, Entry, Happened, How as Entered, Left, Sent, Visit,
+};
+
+/// What the page finds, with what of it the solver borrows.
+pub struct Found<'a> {
+    of: &'a Opens,
+    sources: [(&'static str, &'a str); 3],
+    cookies: Vec<&'a str>,
+    local: Vec<(&'a str, &'a str)>,
+    session: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Found<'a> {
+    pub fn new(of: &'a Opens) -> Found<'a> {
+        let items = |items: &'a [Item]| items.iter().map(|of| (&of.key[..], &of.value[..]));
+        Found {
+            of,
+            // By their names in the renderer (renderer/page/src/source.rs).
+            sources: [
+                ("location.href", &of.address),
+                ("window.name", &of.name),
+                ("document.referrer", &of.referrer),
+            ],
+            cookies: of.cookies.iter().map(|of| &of[..]).collect(),
+            local: items(&of.local).collect(),
+            session: items(&of.session).collect(),
+        }
+    }
+
+    pub fn visit(&'a self) -> Visit<'a> {
+        Visit {
+            sources: &self.sources,
+            cookies: &self.cookies,
+            local: &self.local,
+            session: &self.session,
+            entry: Entry {
+                state: &self.of.state,
+                before: self.of.before,
+                behind: self.of.behind,
+            },
+            time: Some(self.of.time as f64),
+            seed: Some(self.of.seed),
+            is_plain: false,
+        }
+    }
+}
+
+/// What the page did at this moment, or none where it is longer than there may be.
+pub fn did((at, did): (f64, Done)) -> Option<Long> {
+    let did = match did {
+        Done::Here(of) => happened(of),
+        Done::Left(of) => left(of),
+    };
+    let at = at as u32;
+    did.map(|did| Long::Did { at, did })
+}
+
+fn happened(of: Happened) -> Option<Did> {
+    Some(match of {
+        Happened::Title(title) => Did::Title {
+            title: Str::new(title)?,
+        },
+        Happened::Entry {
+            address,
+            state,
+            how,
+        } => Did::Entry {
+            address: Str::new(address)?,
+            state: Bytes::new(state)?,
+            how: match how {
+                Entered::Pushed => How::Pushed,
+                Entered::Replaced => How::Replaced,
+                Entered::Went(delta) => How::Went {
+                    delta: Delta(delta),
+                },
+            },
+        },
+        Happened::ContentLoaded => Did::ContentLoaded,
+        Happened::Loaded => Did::Loaded,
+        Happened::Cookie(cookie) => Did::Cookie {
+            cookie: Str::new(cookie)?,
+        },
+        Happened::Stored { kind, key, value } => Did::Stored {
+            area: match kind {
+                Kind::Local => Area::Local,
+                Kind::Session => Area::Session,
+            },
+            key: maybe(key)?,
+            value: maybe(value)?,
+        },
+    })
+}
+
+fn left(of: Left) -> Option<Did> {
+    Some(match of {
+        Left::To { sent, aim } => Did::Leaves {
+            to: target(*sent, aim)?,
+        },
+        Left::Reload => Did::Reloads,
+        Left::Go(delta) => Did::Goes {
+            delta: Delta(delta),
+        },
+    })
+}
+
+fn target(sent: Sent, aim: Aim) -> Option<Target> {
+    let header = |(name, value): (String, String)| {
+        Some(Header {
+            name: Str::new(name)?,
+            value: Str::new(value)?,
+        })
+    };
+    let headers: Option<Vec<_>> = sent.headers.into_iter().map(header).collect();
+    Some(Target {
+        method: Str::new(sent.method)?,
+        address: Str::new(sent.address)?,
+        headers: List::new(headers?)?,
+        body: match sent.body {
+            Some(body) => Some(Bytes::new(body)?),
+            None => None,
+        },
+        replaces: aim.replaces,
+        window: Str::new(aim.window)?,
+        policy: Str::new(aim.policy)?,
+        is_download: aim.download.is_some(),
+    })
+}
+
+/// `None` for what is none, and an outer `None` where it is too long.
+#[expect(
+    clippy::option_option,
+    reason = "one says that there is none and one that it is too long"
+)]
+fn maybe<const N: usize>(of: Option<String>) -> Option<Option<Str<N>>> {
+    match of {
+        None => Some(None),
+        Some(of) => Str::new(of).map(Some),
+    }
+}

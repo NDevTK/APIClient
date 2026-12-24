@@ -334,7 +334,7 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
 |---|---|---|---|
 | Documents | `Commit`: number, address, policies, history entry, environment, cookie text, storage areas, and the role, the person's or solving; `Body`; `Retire` | `Navigate`, `Open` (a child frame, a popup), `Loaded`, `Title`, `HistoryChanged` | `navigation_controller`, `registry` and `error_page` stay; what seats a document in `session.rs` is written anew |
 | Requests | `Answered`, `AnswerHeader`, `AnswerBytes`, `Ended`: whole, failed or not sent, and how long it took | `Ask`: how its path came to be, method, address, mode, credentials, cache, redirect, destination, integrity; `AskHeader`, `AskBytes`; `Cancel` | `fetch.rs`, the egress policy, CORS, cookies and integrity stay; `requests.rs`, `pay.rs` and the zone's `pending.rs` go, and `host/renderer` gathers a request before anything judges it. Redirects stay in the zone |
-| Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are new, since the zone keeps none today |
+| Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are `web_storage.rs` |
 | Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
 | Frames | `Shown`, the view and how far beyond it tiles are wanted | `Frame`: number, layers, the last input it includes | the compositor and `scrolled.rs` stay |
 | Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | `host/src/solving` makes the panel's rows of the typed values; the record store and the panel stay |
@@ -488,14 +488,13 @@ on. A row leaves this list in the commit that brings it back.
 | What the person had | Its file there | Comes back with |
 |---|---|---|
 | Composing layers and tiles, and scrolling ahead of the page's own frame | `host/compositor`, `scrolled.rs` | `Frame` |
-| The page for a load that failed, and the mark of a page whose process ended | `error_page.rs`, `chrome_document.rs` | `Frame` |
-| The panel beside the page, opened and closed with F12, its width as the person set it | `panel_document.rs`, `panel_width.rs` | `Frame` |
+| The page for a load that failed as a document of its own (its words stand in the page's area) | `error_page.rs` | `Frame` |
 | Clicks, drags, the wheel, keys and text in the page or the panel, and the pointer's shape | `pointer.rs`, `page_cursor.rs` | input and `Took` |
 | The menu of a right click | `context_menu.rs`, `menu_surface.rs` | input, menu |
 | Copy, cut, paste and X11's selection in a page | `clipboard_access.rs` | input, the ask for the clipboard |
 | Back and Forward inside a document without a load, the scroll place of an entry, windows that a page opens | `session.rs`, `navigation_controller.rs` | input and navigation |
-| "Leave site?", a page's last requests as it ends, and closing over a page that hangs | `confirmation.rs`, `quit_watch.rs` | leaving a page |
-| The tab strip and toolbar in real type, with the title, the loading mark and the counts | `chrome.rs`, `chrome_document.rs` | the renderer's drawing |
+| "Leave site?" and a page's last requests as it ends | `confirmation.rs`, `quit_watch.rs` | leaving a page |
+| The tab strip, toolbar and panel in real type | `chrome.rs`, `chrome_document.rs`, `panel_document.rs` | the renderer's drawing |
 | What became of a proof opened in the person's own page | `poc_page.rs`, `record_detail.rs` | the solver's payload known on the visit |
 | What a frame may use, as Permissions Policy hands it down from the page around it (not seen, but it guards the person) | `permissions_policy.rs`, `registry.rs` | the record the zone keeps of each frame's document |
 | Solving that goes on in a later session | `park_store.rs` | parks |

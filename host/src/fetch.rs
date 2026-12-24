@@ -49,6 +49,8 @@ pub struct DocumentRecord {
     pub name: String,
     pub url: String,
     pub origin: Origin,
+    /// Its policy container's.
+    pub referrer_policy: ReferrerPolicy,
     pub record: DocRecord,
 }
 
@@ -113,6 +115,8 @@ pub struct FetchRequest {
     /// When real time reaches the moment that the page's clock stood at as it asked: it leaves no sooner.
     pub not_before: Instant,
     pub client: Option<DocumentRecord>,
+    /// Fetch §2.2.5's "user-activation" of a navigation.
+    pub user_activation: bool,
     /// Who asks: the person, whose visit a page's own act and a typed navigation are, the tool, or the person's send.
     pub asker: Asker,
     /// Whether a redirect ends the fetch with `Outcome::Redirect`, for its asker to judge the target before it is requested.
@@ -130,6 +134,8 @@ pub struct Response {
     pub body: Vec<u8>,
     pub tainting: &'static str,
     pub computed_type: String,
+    /// The `Referer` of the last request of its URL list.
+    pub referrer: Option<String>,
 }
 
 /// How a fetch ended. `Declined` is the zone's own refusal, by the signal and its value; `NetworkError` is Fetch's network error.
@@ -196,6 +202,22 @@ fn get(headers: &[Header], name: &str) -> Option<Vec<u8>> {
         }
     }
     out
+}
+
+/// Referrer Policy §8.1 Parse a referrer policy from a Referrer-Policy header: the last token that names one.
+pub fn stated_policy(headers: &[Header]) -> Option<ReferrerPolicy> {
+    let value = isomorphic(&get(headers, "Referrer-Policy")?);
+    let mut tokens = value.split(',').rev();
+    tokens.find_map(|token| ReferrerPolicy::named(token.trim()))
+}
+
+/// RFC 6266 §4.2 Disposition Type: any but `inline` is an attachment, as RFC 2183 §2.8 has it of one that is not known.
+pub fn is_attachment(headers: &[Header]) -> bool {
+    get(headers, "Content-Disposition").is_some_and(|value| {
+        let kind = value.split(|&b| b == b';').next().unwrap_or_default();
+        let kind = kind.trim_ascii();
+        !kind.is_empty() && !kind.contains(&b'=') && !kind.eq_ignore_ascii_case(b"inline")
+    })
 }
 
 /// Fetch §3.6 determine nosniff: the first value of `X-Content-Type-Options` (get, decode, and split) is
@@ -1349,6 +1371,37 @@ impl ZoneFetch {
         None
     }
 
+    /// HTML §3.1.4 `document.cookie` as the document reads it: a set-cookie-string for each cookie that it may see. The person's top
+    /// document is same-site with itself.
+    pub fn document_cookies(&mut self, document: &DocumentRecord) -> Vec<String> {
+        let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
+        let view = self.jar.document_view(jar_uri(&url), true, now());
+        view.iter()
+            .map(|cookie| String::from_utf8_lossy(cookie).into_owned())
+            .collect()
+    }
+
+    /// The document sets a cookie by this set-cookie-string.
+    pub fn document_sets_cookie(&mut self, document: &DocumentRecord, cookie: &str) {
+        let url = Url::parse(&document.url, None).expect("the zone's record has a URL");
+        let source = Source::NonHttp { same_site: true };
+        // A cookie §5.6 or §5.7 ignores is the standard's own answer, not a failure.
+        let _ignored = self
+            .jar
+            .receive(jar_uri(&url), cookie.as_bytes(), source, now());
+    }
+
+    /// Refuses those of these fetches that are the visit's and have not left, as the page is gone that would have sent them.
+    pub fn withdraw(&mut self, net: &mut NetProcess, fetches: &BTreeSet<FetchId>) {
+        let is_gone = |p: &Parked| p.x.answerer == Answerer::Person && fetches.contains(&p.fetch);
+        let gone: Vec<_> = self.early.extract_if(.., |_, p| is_gone(p)).collect();
+        for (_, p) in gone {
+            self.release_behind(net, &p.x.act);
+            let why = "its page was left before its moment came".to_owned();
+            self.answered(net, p.fetch, p.leg, Err(Stop::Declined(why)));
+        }
+    }
+
     /// The session ends: every fetch being made is dropped unanswered, one on the wire given up, and none starts any more;
     /// where `keepalive`, the person's world's keepalive requests still start and go on. Answers the fetches dropped, whose
     /// askers are told nothing, so each reads its request as not answered.
@@ -1727,7 +1780,7 @@ impl ZoneFetch {
             origin: &f.request_origin,
             mode: r.mode,
             destination: &r.destination,
-            user_activation: r.client.is_none(),
+            user_activation: r.user_activation,
             user_initiated: r.client.is_none(),
         };
         let serialized_origin = fetch_metadata::serialize_request_origin(&md_request, &site_fn);
@@ -1994,6 +2047,7 @@ impl ZoneFetch {
                     body: Vec::new(),
                     tainting: f.tainting.word(),
                     computed_type: String::new(),
+                    referrer: None,
                 });
                 if let (false, Some(response)) = (resumable, &paused) {
                     return Next::Done(Outcome::Redirect(Box::new(Paused {
@@ -2039,13 +2093,8 @@ impl ZoneFetch {
                         .retain(|h| !h.0.eq_ignore_ascii_case(b"authorization"));
                 }
                 // Referrer Policy §8.2 Set request's referrer policy on redirect.
-                if let Some(p) = get(&reply.headers, "Referrer-Policy").and_then(|v| {
-                    isomorphic(&v)
-                        .split(',')
-                        .rev()
-                        .find_map(|t| ReferrerPolicy::named(t.trim()))
-                }) {
-                    f.policy = p;
+                if let Some(policy) = stated_policy(&reply.headers) {
+                    f.policy = policy;
                 }
                 let target = next.to_string();
                 f.url_list.push(next);
@@ -2118,6 +2167,7 @@ impl ZoneFetch {
             body: reply.body,
             tainting: f.tainting.word(),
             computed_type,
+            referrer: h.referer,
         }))
     }
 }
@@ -2185,6 +2235,16 @@ pub(crate) mod tests {
     use super::*;
     use apiclient_zone::egress_policy::Role;
 
+    fn typed(address: &str) -> FetchRequest {
+        crate::visit::request(crate::visit::To {
+            address,
+            cache_mode: CacheMode::Default,
+            by: None,
+            is_person: true,
+            form: None,
+        })
+    }
+
     /// A zone over a grant store of its own, which holds nothing yet.
     fn zone_fetch() -> ZoneFetch {
         let dir = std::env::temp_dir().join(format!(
@@ -2217,7 +2277,7 @@ pub(crate) mod tests {
 
     /// A navigation of the page's own act stopped at a redirect to `target`.
     pub(crate) fn paused_at(target: &str) -> Paused {
-        let mut r = crate::visit::request("https://a.test/", CacheMode::Default);
+        let mut r = typed("https://a.test/");
         r.asks_redirects = true;
         let f = Fetch {
             top_level: None,
@@ -2252,6 +2312,7 @@ pub(crate) mod tests {
                 body: Vec::new(),
                 tainting: "basic",
                 computed_type: String::new(),
+                referrer: None,
             },
         }
     }
@@ -2270,7 +2331,7 @@ pub(crate) mod tests {
         let _ = z.jar.receive(jar_uri(&at), cookie, from, now());
         let mut p = paused_at("https://b.test/x");
         let seen = "https://a.test/";
-        let mut r = crate::visit::request(seen, CacheMode::Default);
+        let mut r = typed(seen);
         r.asker = Asker::PersonSend;
         r.destination = String::new();
         r.credentials = "include".to_owned();
@@ -2279,6 +2340,7 @@ pub(crate) mod tests {
             name: "d1".to_owned(),
             url: seen.to_owned(),
             origin: origin_of_url(&Url::parse(seen, None).expect("a URL")),
+            referrer_policy: ReferrerPolicy::default(),
             record: p.f.doc,
         });
         p.f = Fetch::new(
@@ -2309,6 +2371,7 @@ pub(crate) mod tests {
             name: "d1".to_owned(),
             url: seen.to_string(),
             origin: origin_of_url(&seen),
+            referrer_policy: ReferrerPolicy::default(),
             record: f.doc,
         });
         f.request_origin = origin_of_url(&seen);
@@ -2432,7 +2495,7 @@ pub(crate) mod tests {
         store(&mut z, b"strict=s1; SameSite=Strict; Secure");
         store(&mut z, b"open=o1; SameSite=None; Secure");
         store(&mut z, b"nameless; SameSite=Lax; Secure");
-        let mut r = crate::visit::request(at.as_str(), CacheMode::Default);
+        let mut r = typed(at.as_str());
         r.destination = String::new();
         r.mode = Mode::Cors;
         r.method = "DELETE".to_owned();
@@ -2446,6 +2509,7 @@ pub(crate) mod tests {
                 name: "d1".to_owned(),
                 url: url.to_owned(),
                 origin: origin_of_url(&u),
+                referrer_policy: ReferrerPolicy::default(),
                 record: DocRecord {
                     reach: Reach::Observed,
                     driven: false,
