@@ -38,6 +38,10 @@ typedef enum {
        followed_chromium.h): the OS the host runs on, which decides the user agent and navigator.platform
        (core/frame/navigator.c, their reader). Call 0 is the one reading; a host or a fixture harness states it. */
     ENV_PLATFORM,
+    /* The key of every random value of this instance (core/crypto/random_source.h, its reader), as 64 lower-case
+       hexadecimal digits. Call 0 is the one reading, which a host or a fixture harness states and no engine draws. It is
+       the instance's secret: no result, recipe or message states it, and the zone keeps it beside a residue itself. */
+    ENV_RANDOM_KEY,
     /* The machine's fonts and their configuration, by their hash (core/fonts/font_platform.h, its reader): call 0 is the one
        table a visit's instances ask, and call 1, where there is one, states that it was lost, and that what was asked from then on
        is of ENV_FONT_TABLE_BUILT_IN. ENV_FONT_TABLE_BUILT_IN, the modelled draw, is the fonts compiled into this binary, and a
@@ -80,7 +84,8 @@ const char *env_record_adopt_lines(const char *text);
 void env_record_note_read(EnvApi api);
 /* Each entry the running flow's path, or the host on every path's behalf, has read: what its recipe states. */
 void env_record_each_read(void (*fn)(const char *api, uint32_t call, const char *value, void *ud), void *ud);
-/* The record as a JSON array of {api, call, value}: the document a host hands a later instance to run under it.
+/* The record as a JSON array of {api, call, value}: the document a host hands a later instance to run under it,
+   which adds the random key it kept.
    Answers 0 when `b` was lost to a refusal. */
 int env_record_json(JsonBuf *b);
 

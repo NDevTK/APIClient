@@ -4,9 +4,10 @@
 //! the call that meets the fault made is lost. It unfilters a row in the buffer its inflater looks back into, so a row waits until it
 //! lies more than 32 KiB behind: a fault costs the rows that wait, and the end of the file does not.
 //!
-//! Named residual. Not covered: fdeflate reads two literals as one code where it can, and at the file's end loses the first with the
-//! second. Next diff builds: that pair in the call the file's last bytes are given to. Absence shows as: one row more than Chrome's
-//! in a cut file whose last whole code ends a row.
+//! Named residual. Not covered: how far ahead fdeflate reads. It takes two literals as one code where it can, and at the file's end
+//! loses the first with the second; and it meets a fault after the last block in the same call where that block ended a stride of its
+//! fast loop. Next diff builds: an inflater of the same strides. Absence shows as: one row more than Chrome's in a cut file whose last
+//! whole code ends a row, and the rows of a small image whose data is whole and followed by a broken block, which Chrome loses.
 
 use apiclient_compression::zlib::contrib::optimizations::inflate::InflateState;
 use apiclient_compression::zlib::{MAX_WBITS, Z_BUF_ERROR, Z_OK, Z_STREAM_END};

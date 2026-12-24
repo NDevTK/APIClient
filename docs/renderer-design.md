@@ -15,8 +15,13 @@ same way would keep all of that. What changes is the memory.
 - Everything a path can read or write is a record in one heap: JavaScript objects, environments and call frames, DOM nodes,
   styles, boxes, timers, queues, unknowns. There is no malloc'd side state, no static and no second tree with wrappers: a DOM
   node is itself the object script holds.
-- A record is named by a typed handle, `Ref<T>`: an index, never an address. Records lie in fixed-size blocks, and a world is
-  the root of a persistent table of blocks.
+- A record is named by a typed handle, `Ref<T>`: a place of eight bytes, never an address. Places lie in blocks of 256 bytes, and
+  a world is the root of a persistent table of blocks. A handle has 48 bits: none is used twice, and a loop that only makes
+  garbage uses up 32 bits of places in under a minute.
+- A block and a table node are both a unit of 256 bytes named by a 32-bit number, so a node holds 64 entries. For the many small
+  worlds of react.dev that is about 19 nodes a world where 32 pointers a node are 25.
+- A thread remembers the addresses of the blocks it used last, with the number of the run that found them. A switch and a fork
+  only raise that number. A write that copies a block replaces its address.
 - **Fork** copies the root. **Switch** is using another root. **Write** copies the block if another world shares it, and the
   table nodes above it. **Snapshot** is the root. **Park** writes the blocks the baseline does not hold, as they are,
   because they hold no address.
@@ -24,7 +29,10 @@ same way would keep all of that. What changes is the memory.
   anything.
 - Handles are given out per world, in the order the path makes records, and a world never uses one twice. A replay under the
   same build therefore gives every record the handle it had, whenever memory was reclaimed and whatever ran in between.
-- The root also holds what every path writes at each step: its clock, its top frame, the ends of its queue and its journal.
+- The root also holds what every path writes at each step: its clock, its call stack, the ends of its queue and its journal.
+- The call stack is a small table of its own, whose cells are named by their depth: a frame takes no handle, and its place follows
+  from the calls the path made. The running thread works on the stack's top in a window of bounded size, which only the heap crate
+  knows of, and writes it to the table at a fork, a switch and a park. So those cost the same however deep the stack is.
 - Worlds share only blocks nobody writes, so several threads can run worlds of one instance, each on its own root. Every
   world keeps its own work clock, so what a path does cannot depend on the thread. The scheduler alone orders the picks.
 
@@ -32,7 +40,8 @@ Four things are not records of a world, and each has its one place:
 
 - **What a content names**: reply bytes, compiled code, parsed markup, style sheets, names, shapes. One store for the
   instance, written once and found by content, so two worlds that load one script after their fork share it. A park holds the
-  name.
+  name. A number of the store depends on what other worlds stored first, so it decides no order and no result, and a park for
+  another session writes what it names. A content names no handle: an object holds its prototype itself, its shape the keys only.
 - **What is derived**: matched styles, boxes, layout, shaped text. An area of its own, never parked and never named by a
   record. It is charged by the question asked and not by the computing, so a path cannot tell whether an answer still stood.
 - **What the solver learned from other worlds**: an example, a count for a place in the code. A world that reads one takes an
@@ -51,7 +60,11 @@ journal entry, a recipe and a finding name things as `docs/spec/time-travel-resu
   forgetting to trace a field, or keeping a pointer into a world past its next write are compile errors.
 - `unsafe` is allowed in the heap crate and nowhere else in `renderer/`.
 - A handle of the wrong kind or to a freed record is a check, fatal in every build, never a read of other memory.
-- Growing lists, maps and text buffers are heap types of the heap crate, so they are shared and copied by block too.
+- Growing lists, maps and text buffers are heap types of the heap crate, so they are shared and copied by block too. A list is a
+  run of places, element i at the run's place + i, and takes memory only for the blocks written. A full list moves to a run twice as
+  long, which is charged by its length, whoever shares the old run. An index far past the end is no run: the object holds it apart.
+- A handle is good inside one step. A trace runs only between steps, called by the driver, which a step cannot reach; what is held
+  longer is held by a frame or by the record the world's anchor names.
 
 ## 3. Running code
 
@@ -71,6 +84,8 @@ traces what it alone holds and takes what it shares as alive.
 
 - When the last other holder of a shared part goes, the part is the remaining world's own again and is traced with the rest.
   Without this a page's long run would keep every temporary that was alive at one of its forks.
+- A handle made after the last fork whose other side still stands can only be named by blocks the world alone holds, by its stack
+  and by its root. So a trace reads those and nothing shared, and takes every older record as alive.
 - Marks lie outside the blocks, or a trace would copy them.
 - Reclaiming is no input: it moves no handle and no charge.
 
@@ -78,8 +93,7 @@ traces what it alone holds and takes what it shares as alive.
   react.dev most records that die do so before the next fork, and most of those within a few KiB of making.
 - No handle comes back, so blocks thin out. One less than half full is stored packed, a bitmap of its live places and those
   records in a row, which moves no handle.
-- Blocks are small, 256 to 1,024 bytes: most worlds write few records, and what a world copies grows with the block. The
-  slice chooses within that range, with the cost of the table's levels counted.
+- Blocks are small, 256 bytes: most worlds write few records, and what a world copies grows with the block.
 
 *Open:* how much two long-lived worlds keep alive between them on a real site.
 
@@ -117,7 +131,11 @@ Both are measured against the C engine on the same machine in the same session, 
 | Code | no capture written by hand; `unsafe` only in the heap; lines beside the C they replace |
 
 If the interpreter mark fails, the table is changed (a flat table of the running world's blocks, brought up to date at a
-switch) before the plan is.
+switch) before the plan is. First reading, 2026-12-24: 0.10 to 0.45 times the C interpreter's processor time over twelve loops
+(`renderer/js/bench`), without accessors, texts made at run time and unknowns. It is read again as each of those is built.
+Unknowns, with a fork at a branch, changed no loop by more than 3%, up or down. The table read without the remembered addresses
+took 1.2 to 2.6 times as long as with them, which would have met the mark too. A switch costs 120 to 330 ns, refilling them
+included, and in turns of 1,024 instructions the loops ran 2 to 14% longer than in one world.
 
 ## 7. Order after the slice
 
@@ -128,5 +146,13 @@ pictures and findings on the saved sites are no worse.
 
 ## 8. The C engine until then
 
-It gets repairs of what ends or misleads a real site, and work that carries over: tests, measurements in Chrome, the solver's
-rules, and everything in the host, the zone and the sandboxed decoders. It gets no new large mechanism.
+It is frozen. It takes a repair of a security fault, of a crash or of a wrong result a real site shows, and nothing new, however
+small. Tests, measurements in Chrome, the solver's rules, the host, the zone and the sandboxed decoders go on, because they
+carry over.
+
+## 9. What can be built beside the first slice
+
+What holds no path state needs no heap: its result is written once and found by content (section 1). It is built at the same time,
+each part a crate of its own: the JavaScript lexer, parser and compiler; the regular expression compiler and its matcher; the
+automata of the string domain; number and text conversion; the CSS tokenizer and the parser of a sheet. A part that walks
+page-sized input still yields at the quantum.

@@ -33,6 +33,13 @@ static bool eha_is_body_or_frameset(const lxb_dom_node_t *n)
             lxb_html_tree_node_is((lxb_dom_node_t *)n, LXB_TAG_FRAMESET));
 }
 
+bool event_handler_attribute_is(const lxb_dom_element_t *el, const char *name, size_t n)
+{
+    int index = event_target_handler_attribute_index(name, n);
+
+    return index >= 0 && event_target_handler_attribute_on_element(index, eha_is_body_or_frameset(&el->node));
+}
+
 /* §8.1.8.1's ATTRIBUTE CHANGE STEPS 2-5, once step 1 has resolved the name to a row. Both entry points below
    reach it, and that is the whole reason it is one function: the DOM chokepoint arrives with a NUL-terminated
    local name and the parsed walk arrives with a (pointer, length) out of lexbor's attribute list, so step 1 is

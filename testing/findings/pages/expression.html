@@ -1,0 +1,16 @@
+<!doctype html><body><script>
+// A small expression language, as template engines have one: names, member reads, calls and strings.
+function run(text, scope) {
+  var i = 0;
+  function name() { var s = i; while (/[a-z]/i.test(text[i] || '')) i++; if (s === i) throw SyntaxError(text); return text.slice(s, i); }
+  function string() { var s = ++i; while (text[i] !== '"') if (++i > text.length) throw SyntaxError(text); return text.slice(s, i++); }
+  var self = scope, value = scope[name()];
+  while (i < text.length) {
+    if (text[i] === '.') { i++; self = value; value = value[name()]; }
+    else if (text[i] === '(') { i++; var arg = text[i] === '"' ? [string()] : []; if (text[i++] !== ')') throw SyntaxError(text); value = value.apply(self, arg); }
+    else throw SyntaxError(text);
+  }
+  return value;
+}
+addEventListener('message', function (e) { run(e.data, {}); });
+</script>

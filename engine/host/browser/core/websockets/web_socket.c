@@ -412,7 +412,8 @@ static bool ws_protocols(JSContext *ctx, int argc, JSValueConst *argv, JSValue *
     JSValue list = JS_NewArray(ctx);
     uint32_t n = 0, i, j;
     size_t total = 0;
-    bool one = argc > 1 && idl_arg_given(argc, argv, 1) && !JS_IsArray(argv[1]);
+    bool one = argc > 1 && idl_arg_given(argc, argv, 1) &&
+               (JS_IsConcolic(argv[1]) || !JS_IsArray(argv[1]));   /* an unknown is the DOMString arm's */
 
     *out = JS_UNDEFINED;
     *combined = NULL;

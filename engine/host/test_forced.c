@@ -191,6 +191,9 @@
    machine, as the modelled display is one display, so the native and WASM builds' answers compare and a
    fixture's expected user agent is the row it was written against. */
 #define TF_PLATFORM "linux-x86_64"
+/* The fixtures' random key (solver/env_record.h's ENV_RANDOM_KEY): a fixed one, so a document draws the same values in
+   every run. */
+#define TF_RANDOM_KEY "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
 #include "solver/cold.h"      /* the cross-session tier: this host's residue, and what a resume rebuilt */
 #include "solver/dom_cow.h"   /* dom_attr_capture — the DOM write host-edge records into the per-flow DOM delta */
 #include "solver/route_seed.h"    /* the `document.seed` record — an address this bundle declared is its page */
@@ -2489,6 +2492,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/childunseen.h"
 #include "fixture/framepatch.h"
 #include "fixture/paintdecode.h"
+#include "fixture/pngdecode.h"
 #include "fixture/imgorient.h"
 #include "fixture/sbxscripts.h"
 #include "fixture/sbxnavigate.h"
@@ -2653,6 +2657,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/inputreverse.h"
 #include "fixture/urlsinks.h"
 #include "fixture/selfnavigate.h"
+#include "fixture/metarefresh.h"
+#include "fixture/handlerhole.h"
+#include "fixture/attrtext.h"
+#include "fixture/callspell.h"
 #include "fixture/routemessage.h"
 #include "fixture/routelater.h"
 #include "fixture/listraised.h"
@@ -3018,6 +3026,10 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/btnact.h"
 #include "fixture/hitorder.h"
 #include "fixture/hitevery.h"
+#include "fixture/rootcontainer.h"
+#include "fixture/percentpeer.h"
+#include "fixture/setshell.h"
+#include "fixture/untilfound.h"
 #include "fixture/scrollroot.h"
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
@@ -3493,6 +3505,7 @@ TF_DOCS[] = {
     { "keptbox", HTML_KEPTBOX },
     { "keptstate", HTML_KEPTSTATE },
     { "paintdecode", HTML_PAINTDECODE },
+    { "pngdecode", HTML_PNGDECODE },
     { "imgorient", HTML_IMGORIENT },
     { "sbxscripts", HTML_SBXSCRIPTS },
     { "sbxnavigate", HTML_SBXNAVIGATE },
@@ -4023,6 +4036,10 @@ TF_DOCS[] = {
     { "btnact", HTML_BTNACT },
     { "hitorder", HTML_HITORDER },
     { "hitevery", HTML_HITEVERY },
+    { "rootcontainer", HTML_ROOTCONTAINER },
+    { "percentpeer", HTML_PERCENTPEER },
+    { "setshell", HTML_SETSHELL },
+    { "untilfound", HTML_UNTILFOUND },
     { "scrollroot", HTML_SCROLLROOT },
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
@@ -4175,6 +4192,17 @@ TF_DOCS[] = {
     { "inputmaps", HTML_INPUTMAPS },
     { "inputreverse", HTML_INPUTREVERSE },
     { "selfnavigate", HTML_SELFNAVIGATE },
+    { "pathrequest", HTML_PATHREQUEST },
+    { "handlerhole", HTML_HANDLERHOLE },
+    { "attrtext", HTML_ATTRTEXT },
+    { "callspell", HTML_CALLSPELL },
+    { "callleave", HTML_CALLLEAVE },
+    { "metarefresh", HTML_METAREFRESH },
+    { "refreshstated", HTML_REFRESHSTATED },
+    { "refreshended", HTML_REFRESHENDED },
+    { "refreshstopped", HTML_REFRESHSTOPPED },
+    { "refreshagain", HTML_REFRESHAGAIN },
+    { "metaredirect", HTML_METAREDIRECT, .fragment = "/api/mt/to" },
     { "urlbase", HTML_URLBASE },
     { "urlframe", HTML_URLFRAME },
     { "urlsvga", HTML_URLSVGA },
@@ -8883,6 +8911,22 @@ static int hostreq_answer_all(JSContext *ctx)
                             header_list_append(&framing, FRAMING_FIELDS[fi].field, FRAMING_FIELDS[fi].value);
                     CHECK(framing.n > 0, "a framing document was asked for by a name no row states");
                 }
+                /* `/refresh/<name>` answers its row's Refresh field and body (fixture/metarefresh.h). */
+                static const char REFRESH[] = "https://x.test/refresh/";
+                const char *refresh_doc = NULL;
+
+                if ((size_t)(end - asked) > sizeof REFRESH - 1 && !memcmp(asked, REFRESH, sizeof REFRESH - 1)) {
+                    const char *name = asked + sizeof REFRESH - 1;
+                    const char *query = memchr(name, '?', (size_t)(end - name));
+                    size_t name_n = (size_t)((query ? query : end) - name);
+
+                    for (size_t ri = 0; ri < COUNTOF(REFRESH_ROWS); ri++)
+                        if (strlen(REFRESH_ROWS[ri].name) == name_n && !memcmp(name, REFRESH_ROWS[ri].name, name_n)) {
+                            refresh_doc = REFRESH_ROWS[ri].body;
+                            if (REFRESH_ROWS[ri].header) header_list_append(&framing, "refresh", REFRESH_ROWS[ri].header);
+                        }
+                    CHECK(refresh_doc != NULL, "a refreshing document was asked for by a name no row states");
+                }
                 bool cookie_doc = false, reject_doc = false, xml_doc = false, xml_block_doc = false;
                 bool fpaint_a = false, fpaint_b = false, ifrunk = false, locenc = false, second = false, chain = false;
                 size_t ask_len = (size_t)(end - asked), ak;
@@ -8913,13 +8957,13 @@ static int hostreq_answer_all(JSContext *ctx)
                                      : xml_doc ? PARSECHECKPOINT_XML : xml_block_doc ? PARSEBLOCK_XML
                                      : fpaint_a ? FRAMEPAINT_A : fpaint_b ? FRAMEPAINT_B
                                      : ifrunk ? IFRUNK_CHILD : locenc ? LOCENC_CHILD : second ? SECONDPAGE_B : chain_tab ? CHAINREAD_TAB : chain ? CHAINREAD
-                                     : framing_doc ? FRAMING_BODY : DOC;
+                                     : framing_doc ? FRAMING_BODY : refresh_doc ? refresh_doc : DOC;
                     size_t docn = own_doc ? strlen(g_doc) : cookie_doc ? sizeof DOC_COOKIE - 1
                                 : reject_doc ? sizeof DOC_REJECT - 1 : xml_doc ? sizeof PARSECHECKPOINT_XML - 1
                                 : xml_block_doc ? sizeof PARSEBLOCK_XML - 1 : fpaint_a ? sizeof FRAMEPAINT_A - 1
                                 : fpaint_b ? sizeof FRAMEPAINT_B - 1 : ifrunk ? sizeof IFRUNK_CHILD - 1
                                 : locenc ? sizeof LOCENC_CHILD - 1 : second ? sizeof SECONDPAGE_B - 1 : chain_tab ? sizeof CHAINREAD_TAB - 1 : chain ? sizeof CHAINREAD - 1
-                                : framing_doc ? sizeof FRAMING_BODY - 1 : sizeof DOC - 1;
+                                : framing_doc ? sizeof FRAMING_BODY - 1 : refresh_doc ? strlen(refresh_doc) : sizeof DOC - 1;
                     char *url = strndup(asked, (size_t)(end - asked));
 
                     CHECK(url != NULL, "the fixture could not copy a document load's address");
@@ -21216,6 +21260,7 @@ TF_UNIT int abi_main(int argc, char **argv)
 
     /* The fixtures' platform, which the realm qjs_init builds reads (solver/env_record.h's ENV_PLATFORM). */
     env_record_adopt("platform", 0, TF_PLATFORM);
+    env_record_adopt("random-key", 0, TF_RANDOM_KEY);
     /* HTML §7.5.1 "Shared document creation infrastructure"'s Document, out of the eighteen facts a document
        arrival carries — every one of them now stated by the party that HAS it. This document's OWN policy is
        not on that list at all: it arrives in the header block above, where a server put it. */
@@ -21886,6 +21931,7 @@ int main(int argc, char **argv) {
        otherwise be reported as a CSP verdict being wrong. */
     tf_selftest_run("secure_hash_selftest");
     tf_selftest_run("hmac_selftest");
+    tf_selftest_run("random_source_selftest");
     tf_selftest_run("gc_cycle_step_selftest");
     tf_selftest_run("gc_free_step_selftest");
     tf_selftest_run("gc_scope_pages_selftest");
@@ -21995,6 +22041,7 @@ int main(int argc, char **argv) {
     const char *environment_path = arg_val(argc, argv, "--environment");
     if (environment_path) tf_environment_adopt(environment_path);
     if (!env_record_stated(ENV_PLATFORM)) env_record_adopt("platform", 0, TF_PLATFORM);
+    env_record_adopt("random-key", 0, TF_RANDOM_KEY);
     rt = JS_NewRuntime();
     JS_SetMaxStackSize(rt, 4 * 1024 * 1024);   /* align quickjs's overflow check with the emcc 8MB wasm stack */
     JSContext *ctx = JS_NewContext(rt);

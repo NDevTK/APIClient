@@ -79,6 +79,20 @@ Starting assumed flows earlier cost observed endpoints on twitch in both arms, a
 
 The collector took 0.035 us a unit of its work, 0.18 units where 0.23 was charged; its work per birth was 8 and 14 units on two of the sites and 293 on helix, so a birth is charged 1.9 units where 0.38 was. The style ask is the CPU of the style change event's walk over the asks charged. A fork took 23, 72 and 380 us (react.dev, linear, helix, whose worlds stand on deep async frames), 117 to 1900 units, against the 64 charged; that charge is also how the path's length counts, so it stands until the two are told apart. Not measured on a site: a sale's items, a park's bytes and visits, a box read, a header pair, a canvas pixel.
 
+## For the next scheduler: what one uncalled function forked on
+
+The Firing Range's `angular_post_message_parse/1.6.0` (release host at 4a53a21a4, 61 s, one run) made 159,614 worlds and no finding. The two counters that name a fork's site hold 80,779 forks, and 57,492 of them stand in one function nobody calls, AngularJS's `$$animateQueue.push(element, event, options, domOperation)`, called with invented arguments. Any page with jQuery-like class handling holds such a function.
+
+It read `options.addClass` and `options.removeClass`, split each at spaces and went over the parts, asking of each value: is it a string, a function, an array; has the list at least n parts (16,296 forks); is part n empty (7,724); is part n already a name of the private map (7,929). A list of n parts answers these in more than 2^n ways, and the worlds of the two options multiply: about 3,400 of the one stand beside about 3,000 of the other.
+
+What those forks could teach was little, and it was known early:
+- From the third part of a list on, each part met the same branches with the same outcomes as the one before. The questions differ only in the part's index, so a site's outcome under the same call path is old, whatever the index says.
+- Every write went to a map the function made itself. Nothing after the loops read a part, only whether the map had changed. A fork whose arms leave state that nothing outside the call can tell apart teaches nothing past the call's end.
+- The two options are never read together, so every pair of their answers holds what each answer held alone. A sum of the two sets of worlds would have covered what the product did.
+- The arguments were invented. No path of the page gives them, so nothing found there is a finding, while the page's own message listener waited with a real attacker behind it.
+
+So a world is worth what its last fork can still show: a branch outcome new for its site and call path. This is an order and no bound: the later parts stay in the frontier, behind everything that can still teach.
+
 ## Level 1: documents, site then document
 
 Where a window shows a page, the person's attention orders the solving instances before Level 1 does (session.rs's `stage`): one whose frontier is being written down goes first, since it gives memory back; then the page in view and the routes; and one that solves a page the person left only where nothing else is ready to step. With four steps out at once, the pages left take the steps the page in view leaves free. An older page's processes end, its frontier written to the park store, once the system's room is short (process.rs's `room_is_short`), the oldest first, and a page come back to resumes it. The order and the division of the room (DiskTier::room_parts: each process that serves the person one part, all that work one part between them) are the coordinator's judgment, with no site evidence yet. That they hold memory level is shown by testing/page_visits_native.mjs.

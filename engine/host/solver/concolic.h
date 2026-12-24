@@ -1319,6 +1319,11 @@ JSValue     concolic_starts_with(JSContext *ctx, JSValueConst s, JSValueConst pr
    its `length` and its elements are the members the page's own reads of that result name. Its example is the
    split of `s`'s example; an Array where that example is determined. Owned result. */
 JSValue     concolic_split(JSContext *ctx, JSValueConst s, char sep);
+/* ECMAScript §22.1.3.22 String.prototype.slice over the unknown string `s`, for a component that reads a part of a text it was
+   given: the value the page's own `s.slice(from, to)` mints, in UTF-16 code units, `to` UINT32_MAX for the end. `example`
+   (consumed) is that part of `s`'s example, or JS_UNDEFINED where it has none; the answer itself where the flow proved it.
+   Owned. */
+JSValue     concolic_slice(JSContext *ctx, JSValueConst s, uint32_t from, uint32_t to, JSValue example);
 /* JSConcolicHooks.rel for < <= > >= — the ordering twin of cmp, and it composes its operator and BOTH operands
    into the result's identity exactly as the equality hook does. It composed neither, which made every ordering
    over one source ONE predicate: `parseInt(gCS(a).width) < 700` decided `parseInt(gCS(b).width) < 300`. */
@@ -2149,7 +2154,16 @@ int         concolic_branch_seen(const char *key);
 void        concolic_clear_pins(void);                        /* per-flow: clear the whole constraint */
 /* The environment APIs whose calls a path counts, so each call's unknown is named by its API and its call. */
 typedef enum {
-    CONCOLIC_ENV_CALL_MATH_RANDOM,   /* ECMAScript §21.3.2.28 Math.random ( ) */
+    /* The random APIs, drawn from core/crypto/random_source.h. */
+    CONCOLIC_ENV_CALL_MATH_RANDOM,        /* ECMAScript §21.3.2.28 Math.random ( ) */
+    CONCOLIC_ENV_CALL_RANDOM_VALUES,      /* Web Cryptography §10.1.1 The getRandomValues method */
+    CONCOLIC_ENV_CALL_RANDOM_UUID,        /* Web Cryptography §10.1.2 The randomUUID method */
+    CONCOLIC_ENV_CALL_AES_KEY,            /* Web Cryptography §29.4.3 Generate Key, step 3's key material */
+    CONCOLIC_ENV_CALL_LOCKS_CLIENT_ID,    /* Web Locks §3.2.2's clientId of an environment */
+    CONCOLIC_ENV_CALL_NAVIGATION_ID,      /* Performance Timeline §2's current navigation id */
+    CONCOLIC_ENV_CALL_HISTORY_ENTRY_UUID, /* HTML §7.4.1.1's navigation API key and ID */
+    CONCOLIC_ENV_CALL_BLOB_URL,           /* File API §8.1's UUID of a blob URL */
+    CONCOLIC_ENV_CALL_FORM_BOUNDARY,      /* HTML §4.10.22.8's multipart/form-data boundary */
     CONCOLIC_ENV_CALL_MEMORY_GROW,   /* WebAssembly Core §4.7.1 growmem's success */
     CONCOLIC_ENV_CALL_TABLE_GROW,    /* WebAssembly Core §4.7.1 growtable's success */
     CONCOLIC_ENV_CALL_N

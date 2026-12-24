@@ -53,7 +53,7 @@ pub fn fonts_of(lines: &str) -> Vec<&str> {
 }
 
 /// The recorded environment in the file at `path`: a run's result's `environment` as `api call value` lines, each
-/// ending in a newline. Each line's form is the engine's to judge (env_record.c's env_record_refusal), which
+/// ending in a newline. No result states the run's random key, so the re-execution's random values are its own. Each line's form is the engine's to judge (env_record.c's env_record_refusal), which
 /// refuses the instance on the first it cannot adopt.
 pub fn recorded(path: &Path) -> String {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
@@ -72,7 +72,7 @@ pub fn recorded(path: &Path) -> String {
 }
 
 /// The environment the result document `doc` states it ran under (its `environment`), as `api call value` lines, each
-/// ending in a newline: what a run resuming that run's residue adopts. A document that is not the engine's form is
+/// ending in a newline: what a run resuming that run's residue adopts, beside the random key the zone kept. A document that is not the engine's form is
 /// the engine failing, so it panics.
 pub fn of_result(doc: &[u8]) -> String {
     let v: serde_json::Value =

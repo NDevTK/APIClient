@@ -47,6 +47,7 @@ mod poc_steps;
 mod pointer;
 mod process_singleton;
 mod profile;
+mod random_key;
 mod record_detail;
 mod record_list;
 mod record_row;
@@ -90,6 +91,7 @@ use apiclient_zone::record_store::{RecordStore, Reporter};
 use fetch::DocumentRecord;
 use permissions_policy::{DeclaredPolicy, InheritedPolicy};
 use process_singleton::{Asked, ProcessSingleton, StoreLock};
+use random_key::PageSecret;
 use registry::{Navigable, Seated, requests_oac};
 use session::{Begin, EngineBinary, Session, learn, seat_document};
 
@@ -1059,7 +1061,8 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
             None => {
                 // A document record's run seats no person's world: nobody navigated to its document, so its one
                 // solving instance performs none of the page's acts, and each is answered from no record.
-                let mut inst = session.spawn(false)?;
+                let page = PageSecret::draw();
+                let mut inst = session.spawn(false, page.root_key())?;
                 let seating = seat(&mut session, &mut inst, &read_record(), digest.as_bytes())?;
                 session.add_root(
                     inst,
@@ -1067,6 +1070,7 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
                     seating.requests_oac,
                     seating.reporter,
                     Role::Solving,
+                    page,
                 )?;
             }
         }

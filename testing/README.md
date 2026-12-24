@@ -48,6 +48,9 @@ that share a profile:
 node testing/two_sessions_native.mjs --host engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm
 ```
 
+`testing/random_key_native.mjs` loads, presses and reloads a page over three such sessions and states that no random value is
+drawn twice and that the solver draws what the page drew.
+
 ## The standing census and its differential oracle
 
 `testing/census/` runs the native host over the seed list `testing/census/seeds.json` (its source is named in
@@ -75,6 +78,9 @@ node testing/firing_range/measure.mjs <artifacts-dir> <out-dir> --chrome /opt/ch
 node testing/firing_range/measure.mjs --report <out-dir> <out-dir before>
 node testing/poc_chrome.mjs <chrome> <out.json> <result file or directory>...
 ```
+
+`testing/findings/` holds small pages with attacks on them, each attack with its steps and the verdict a solver must give
+it (`rows.json`). `node testing/findings/check.mjs <chrome>` performs them all in real Chrome against a local server.
 
 ## The served fixtures
 

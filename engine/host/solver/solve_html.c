@@ -3,6 +3,7 @@
    escape for each is that state's own exit transition, not a vector chosen beside it. */
 #include "solver/solve_html.h"
 #include "solver/solve.h"
+#include "solver/solve_js.h"
 #include "check.h"
 #include <lexbor/html/html.h>
 #include <lexbor/dom/dom.h>
@@ -11,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "core/dom/node_interface.h"   /* the ONE place a Document is made — see that header */
+#include "core/html/event_handler_attribute.h"
 #include "core/html/html_parse.h"      /* …and the ONE place one is parsed, which owns the tokens it produces */
 #include "core/svg/svg_load_event.h"   /* which svg elements Chrome treats as outermost */
 #include "solver/reclaim.h"
@@ -32,7 +34,7 @@ typedef char solve_html_tokens_are_the_same_length[
    before it enters the state. A kind for it could therefore never be REPORTED: the arm that used to crash
    naming §13.2.5.69 was unreachable for every input, while a real hole in a CDATA section arrived here as
    LOC_TEXT and was handed the data state's escape, which cannot leave a CDATA section. The state is still
-   named and still escaped - see HOLE_CDATA and `tag_open_is_live` - it is simply not a NODE KIND, because
+   named and still escaped - see HOLE_CDATA and `opens_markup` - it is simply not a NODE KIND, because
    the DOM has nothing to say about it. */
 enum { LOC_NONE = 0, LOC_TEXT, LOC_COMMENT, LOC_ATTR_VALUE, LOC_ATTR_NAME, LOC_TAG_NAME };
 
@@ -62,9 +64,7 @@ typedef struct {
    state's exit transition — the names are the derivation, not documentation of it. */
 typedef enum {
     HOLE_DATA = 0,        /* §13.2.5.1  data state */
-    HOLE_RCDATA,          /* §13.2.5.2  RCDATA state */
-    HOLE_RAWTEXT,         /* §13.2.5.3  RAWTEXT state */
-    HOLE_SCRIPT_DATA,     /* §13.2.5.4  script data state */
+    HOLE_TEXT,            /* §13.2.5.2 to §13.2.5.4 RCDATA, RAWTEXT and script data states: the element's end tag leaves them */
     HOLE_PLAINTEXT,       /* §13.2.5.5  PLAINTEXT state — no exit transition exists */
     HOLE_COMMENT,         /* §13.2.5.45 comment state */
     HOLE_ATTR_DOUBLE,     /* §13.2.5.36 attribute value (double-quoted) state */
@@ -159,22 +159,6 @@ static int locate(lxb_html_document_t *doc, Locate *out) {
     return 0;
 }
 
-/* WHICH STATE AN ELEMENT'S TEXT CONTENT IS TOKENIZED IN — the call sites of §13.2.6's own generic RCDATA and
-   generic raw text element parsing algorithms, read off the spec rather than remembered: "in head" gives
-   `title` to the RCDATA algorithm and `noframes`/`style` to the raw text one, "in body" gives `textarea` the
-   RCDATA state directly and `xmp`/`iframe`/`noembed` the raw text algorithm, and `script` runs its own steps
-   into §13.2.5.4. `noscript` is RAWTEXT only when scripting is enabled, which in this engine it always is —
-   the engine's whole purpose is running the page's scripts. */
-static HoleState text_state_of(const lxb_char_t *tag, size_t n) {
-    if (name_is(tag, n, "title") || name_is(tag, n, "textarea")) return HOLE_RCDATA;
-    if (name_is(tag, n, "style") || name_is(tag, n, "xmp") || name_is(tag, n, "iframe") ||
-        name_is(tag, n, "noembed") || name_is(tag, n, "noframes") || name_is(tag, n, "noscript"))
-        return HOLE_RAWTEXT;
-    if (name_is(tag, n, "script")) return HOLE_SCRIPT_DATA;
-    if (name_is(tag, n, "plaintext")) return HOLE_PLAINTEXT;
-    return HOLE_DATA;
-}
-
 /* WHICH ELEMENTS AUTO-FIRE AN EVENT HANDLER WITH NO USER INTERACTION — a BROWSER FACT, the same kind of fact
    as the RAWTEXT list above, and the reason a constructed escape ends in an executable position instead of a
    guessed payload. §@S: only FIRING proves a PoC, and `onmouseover` needs a click, so a handler that needs one
@@ -201,6 +185,7 @@ static const struct { const char *tag; const char *event; const char *resource; 
     { "video",  "onerror", "src",  "x"  },
     { "link",   "onerror", "href", "x"  },
     { "object", "onerror", "data", "x"  },
+    { "script", "onerror", "src",  "x"  },   /* where the markup's scripts run, as document.write's do */
 };
 #define AUTOFIRE_N ((int)(sizeof AUTOFIRE / sizeof AUTOFIRE[0]))
 
@@ -288,18 +273,21 @@ static int firing_element(char b[][160], const SolveDelivered *d) {
    percent-encoded at its own sink, which is a search state solve.h already reports (`survivedBy` against
    `sourceEncodes`) and never a fire. Answers whether it emitted, so `n` counts escapes that exist. */
 static int emit_one(SolveHtmlEmit emit, void *user, int *n, const SolveDelivered *d, const char *fmt, ...) {
-    char b[512];
+    char *b = NULL;
     va_list ap;
-    int k;
+    int k, sent;
 
     va_start(ap, fmt);
-    k = vsnprintf(b, sizeof b, fmt, ap);
+    k = vsnprintf(NULL, 0, fmt, ap);
     va_end(ap);
-    CHECK(k > 0 && (size_t)k < sizeof b, "solve_html: a constructed breakout did not fit its buffer");
-    if (!solve_delivered_ok(d, b)) return 0;
-    emit(user, b);
-    (*n)++;
-    return 1;
+    CHECK(k > 0 && (b = reclaim_malloc((size_t)k + 1)) != NULL, "solve_html: OOM writing a breakout");
+    va_start(ap, fmt);
+    vsnprintf(b, (size_t)k + 1, fmt, ap);
+    va_end(ap);
+    sent = solve_delivered_ok(d, b);
+    if (sent) { emit(user, b); (*n)++; }
+    free(b);
+    return sent;
 }
 
 /* THE ONE FACT THE DOM DOES NOT RECORD — which of §13.2.5.36/.37/.38 an attribute value is in — asked of the
@@ -332,7 +320,7 @@ static int quote_ends_value(const char *witness, size_t at, char q) {
     w = splice(witness, at, ins, &wl);
     doc = dom_document_create();
     CHECK(doc != NULL, "solve_html: OOM creating an attribute-state discrimination parse");
-    if (html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)w, wl) == LXB_STATUS_OK) {
+    if (html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_ENABLED, (const lxb_char_t *)w, wl) == LXB_STATUS_OK) {
         Locate lo;
         if (locate(doc, &lo) && lo.kind == LOC_ATTR_VALUE)
             ends = memchr(lo.val, q, lo.val_n) == NULL;
@@ -359,7 +347,7 @@ static int continuation_starts_attribute(const char *witness, size_t at, const c
     int found = 0;
 
     CHECK(doc != NULL, "solve_html: OOM creating an attribute-state discrimination parse");
-    if (html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)w, wl) == LXB_STATUS_OK) {
+    if (html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_ENABLED, (const lxb_char_t *)w, wl) == LXB_STATUS_OK) {
         Locate lo;
         if (locate(doc, &lo) && lo.kind == LOC_ATTR_VALUE && lo.el) {
             lxb_dom_attr_t *a;
@@ -375,39 +363,65 @@ static int continuation_starts_attribute(const char *witness, size_t at, const c
     return found;
 }
 
-/* …AND THE ONE STATE NO NODE RECORDS AT ALL: §13.2.5.69 "CDATA section state". Its "Anything else" is "Emit
-   the current input character as a character token", so a CDATA section's bytes reach the tree as ordinary
-   TEXT and are indistinguishable there from data-state text — the DOM has no answer to give, exactly as it
-   has none for which of §13.2.5.36/.37/.38 an attribute value is in, and the same real parser is asked.
-   THE QUESTION IS THE ONE BYTE THE TWO STATES DISAGREE ABOUT. In the data state a `<` is §13.2.5.6 "Tag open
-   state" and a start tag spliced in behind the locator becomes an ELEMENT; inside a CDATA section it is an
-   ordinary character and no element appears. Nothing else in the splice can move the parse either way: the
-   filler name is ASCII alphanumeric, so it opens no state on either side of the question.
-   IT IS ASKED ONLY IN FOREIGN CONTENT, because §13.2.5.42 "Markup declaration open state" reaches the CDATA
-   section state only where "there is an adjusted current node and it is not an element in the HTML
-   namespace" — so in HTML content the answer is known without a parse, and `<![CDATA[` there is a
-   cdata-in-html-content parse error that becomes a §13.2.5.41 bogus comment instead. */
-static int tag_open_is_live(const char *witness, size_t at) {
-    size_t wl = 0;
-    char *w = splice(witness, at, "<" SOLVE_HTML_PAD ">", &wl);
+/* How many elements named SOLVE_HTML_PAD the markup `s` makes. */
+static int pads_made(const char *s, size_t n) {
     lxb_html_document_t *doc = dom_document_create();
-    int live = 0;
+    int made = 0;
 
-    CHECK(doc != NULL, "solve_html: OOM creating a CDATA-section discrimination parse");
-    if (html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED, (const lxb_char_t *)w, wl) == LXB_STATUS_OK) {
-        Locate lo;
-        /* THE ANSWER IS READ OFF THE LOCATOR'S OWN NODE, never off the document. A `<` the tokenizer
-           consumed as §13.2.5.6 "Tag open state" is GONE from the text it was standing in; one it consumed
-           as a character token is still sitting there beside the locator. Walking the tree for the filler
-           ELEMENT instead would answer the same question by a route a page can confuse — it would report
-           the data state for a document that already ships an element of that name, and report it for a
-           CDATA hole, which is the direction that emits an escape the section cannot be left by. */
-        if (locate(doc, &lo) && lo.kind == LOC_TEXT)
-            live = !mem_has(lo.val, lo.val_n, SOLVE_HTML_PAD);
+    CHECK(doc != NULL, "solve_html: OOM creating a discrimination parse");
+    if (html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_ENABLED, (const lxb_char_t *)s, n) == LXB_STATUS_OK) {
+        lxb_dom_node_t *root = lxb_dom_interface_node(&doc->dom_document);
+
+        for (lxb_dom_node_t *e = root->first_child; e; e = walk_next(e, root)) {
+            size_t tl = 0;
+            const lxb_char_t *tn = e->type == LXB_DOM_NODE_TYPE_ELEMENT
+                                       ? lxb_dom_element_qualified_name(lxb_dom_interface_element(e), &tl) : NULL;
+
+            made += name_is(tn, tl, SOLVE_HTML_PAD);
+        }
     }
     dom_document_destroy(doc);
+    return made;
+}
+
+/* Whether a tag written behind the locator and `lead` makes an element, asked of the parser: which elements' text the
+   tokenizer reads in a state of its own (§13.2.6.2 "Parsing elements that contain only text") is the parser's to say, as is
+   whether a hole in foreign content stands in a CDATA section. */
+static int opens_markup(const char *witness, size_t at, const char *lead) {
+    size_t wl = 0, n = strlen(lead) + sizeof "<" SOLVE_HTML_PAD ">";
+    char *ins = reclaim_malloc(n), *w;
+    int opens;
+
+    CHECK(ins != NULL, "solve_html: OOM writing a discrimination parse");
+    snprintf(ins, n, "%s<%s>", lead, SOLVE_HTML_PAD);
+    w = splice(witness, at, ins, &wl);
+    opens = pads_made(w, wl) > pads_made(witness, strlen(witness));
     free(w);
-    return live;
+    free(ins);
+    return opens;
+}
+
+/* The end tag of the hole's element behind `lead`, owned. */
+static char *end_tag_behind(const Locate *lo, const char *lead) {
+    size_t n = strlen(lead) + lo->tag_n + sizeof "</>";
+    char *s = reclaim_malloc(n);
+
+    CHECK(s != NULL, "solve_html: OOM writing an end tag");
+    snprintf(s, n, "%s</%.*s>", lead, (int)lo->tag_n, (const char *)lo->tag);
+    return s;
+}
+
+/* The state of a hole in text. PLAINTEXT is the one no end tag leaves. */
+static HoleState text_state_at(const char *witness, size_t at, const Locate *lo) {
+    char *end;
+    int leaves;
+
+    if (opens_markup(witness, at, "")) return HOLE_DATA;
+    if (lo->foreign) return HOLE_CDATA;
+    end = end_tag_behind(lo, "");
+    leaves = opens_markup(witness, at, end);
+    free(end);
+    return leaves ? HOLE_TEXT : HOLE_PLAINTEXT;
 }
 
 static HoleState attr_state_of(const char *witness, size_t at) {
@@ -461,13 +475,25 @@ static HoleState attr_state_of(const char *witness, size_t at) {
    THERE IS NO "THE HOLE IS THE RESOURCE" ARM here, unlike the value escape below, and that is a property of
    the state rather than an omission: the name this state is building CONTAINS the locator, so it is never
    equal to `src`/`href`/`data` and the page's own resource is never the attribute the payload sits in. */
-static int construct_name(HoleState st, const Locate *lo, const SolveDelivered *d,
+/* A firing element behind the end of the hole's own start tag, which `out` and `>` write. Where the element's text is no
+   markup, its end tag comes first. */
+static void emit_behind_tag(const Locate *lo, const char *witness, size_t at, const char *out, char fire[][160], int have_fire,
+                            const SolveDelivered *d, SolveHtmlEmit emit, void *user, int *n) {
+    char lead[4], *end = NULL;
+
+    snprintf(lead, sizeof lead, "%s>", out);
+    if (lo->tag_n && !opens_markup(witness, at, lead)) end = end_tag_behind(lo, lead);
+    for (int f = 0; f < have_fire; f++) emit_one(emit, user, n, d, "%s%s", end ? end : lead, fire[f]);
+    free(end);
+}
+
+static int construct_name(HoleState st, const Locate *lo, const SolveDelivered *d, const char *witness, size_t at,
                           char fire[][160], int have_fire, SolveHtmlEmit emit, void *user) {
     const char *sep, *vq, *ev, *res;
     char tail[64];
     int n = 0, af, k;
 
-    for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, ">%s", fire[f]);
+    emit_behind_tag(lo, witness, at, "", fire, have_fire, d, emit, user, &n);
     sep = solve_delivered_byte(d, ' ') ? " " : solve_delivered_byte(d, '/') ? "/" : NULL;
     if (!sep) return n;
     vq = *sep != '/' ? "" :
@@ -512,9 +538,7 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
         /* §13.2.5.1: a `<` here is already the tag open state, so the escape IS the firing element. */
         for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, "%s", fire[f]);
         return n;
-    case HOLE_RCDATA:
-    case HOLE_RAWTEXT:
-    case HOLE_SCRIPT_DATA:
+    case HOLE_TEXT:
         /* §13.2.5.2/.3/.4 leave only through their less-than-sign states, and §13.2.5.11/.14/.17 emit an end
            tag only for the APPROPRIATE one — the element whose start tag opened the state. So the escape is
            that element's end tag and nothing shorter. */
@@ -538,7 +562,7 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
         return n;
     case HOLE_ATTR_NAME:
     case HOLE_TAG_NAME:
-        return construct_name(st, lo, d, fire, have_fire, emit, user);
+        return construct_name(st, lo, d, witness, at, fire, have_fire, emit, user);
     case HOLE_ATTR_DOUBLE:
     case HOLE_ATTR_SINGLE:
     case HOLE_ATTR_UNQUOTED:
@@ -547,7 +571,7 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
     q = st == HOLE_ATTR_DOUBLE ? "\"" : st == HOLE_ATTR_SINGLE ? "'" : "";
     /* TAG INJECTION: end the value with the quote that opened it (nothing, when it was unquoted — §13.2.5.38
        gives `>` its own transition straight to the data state), close the tag, inject the firing element. */
-    for (int f = 0; f < have_fire; f++) emit_one(emit, user, &n, d, "%s>%s", q, fire[f]);
+    emit_behind_tag(lo, witness, at, q, fire, have_fire, d, emit, user, &n);
     /* …AND THE SAME STATE WITHOUT A `<`, which is a SECOND escape rather than a second guess: §@S(2) is about
        which bytes SURVIVE to the sink, and a source (or a filter) that eats `<` kills the vector above while
        leaving this one — a handler added to the element the hole is already inside. It exists only where that
@@ -623,6 +647,61 @@ static int construct(HoleState st, const Locate *lo, const SolveDelivered *d, co
     return n;
 }
 
+/* An event handler content attribute's value is a program (HTML §8.1.8.1 "Event handlers"), so its hole is left in ECMAScript's
+   grammar and the value stays open. The program is what the tokenizer decoded, so a byte that would end the value, or that
+   does not arrive as itself, is written as a character reference (§13.2.5.73). */
+typedef struct { HoleState st; const SolveDelivered *d; SolveHtmlEmit emit; void *user; int built; } HandlerHole;
+
+static int handler_byte_needs_reference(const HandlerHole *h, char c) {
+    if (c == '&' || !solve_delivered_byte(h->d, c)) return 1;
+    if (h->st == HOLE_ATTR_UNQUOTED) return strchr(" \t\n\f\r>\"'`=<", c) != NULL;
+    return c == (h->st == HOLE_ATTR_DOUBLE ? '"' : '\'');
+}
+
+static void handler_emit(void *u, const char *breakout) {
+    HandlerHole *h = u;
+    char *out = reclaim_malloc(strlen(breakout) * 6 + 1), *o = out;
+
+    const char *const witness = strstr(breakout, solve_witness()), *const after = witness + strlen(solve_witness());
+
+    CHECK(out != NULL, "solve_html: OOM writing a handler's breakout into its attribute");
+    DCHECK(witness != NULL, "a script breakout was built around no witness");
+    for (const char *c = breakout; *c; c++) {
+        /* The witness stays whole, since a run is recognised by it; it holds no byte any of these values ends at. */
+        if (c >= witness && c < after) { *o++ = *c; continue; }
+        DCHECK((unsigned char)*c < 0x80, "a script breakout holds a byte outside ASCII, which no one-byte reference writes");
+        if (handler_byte_needs_reference(h, *c)) o += sprintf(o, "&#%d;", *c);
+        else *o++ = *c;
+    }
+    *o = 0;
+    emit_one(h->emit, h->user, &h->built, h->d, "%s", out);
+    free(out);
+}
+
+static int construct_handler(HoleState st, const Locate *lo, const SolveDelivered *d, SolveHtmlEmit emit, void *user) {
+    const size_t loclen = sizeof SOLVE_HTML_LOCATOR - 1, jslen = sizeof SOLVE_JS_LOCATOR - 1;
+    const char *at = memmem(lo->val, lo->val_n, SOLVE_HTML_LOCATOR, loclen);
+    HandlerHole h = { st, d, emit, user, 0 };
+    SolveDelivered all;
+    size_t head;
+    char *js;
+
+    DCHECK(at != NULL, "a handler attribute was named the locator's place and its value does not hold it");
+    if (!event_handler_attribute_is(lo->el, (const char *)lo->attr, lo->attr_n)) return 0;
+    head = (size_t)(at - (const char *)lo->val);
+    js = reclaim_malloc(lo->val_n - loclen + jslen + 1);
+    CHECK(js != NULL, "solve_html: OOM copying a handler's program");
+    memcpy(js, lo->val, head);
+    memcpy(js + head, SOLVE_JS_LOCATOR, jslen);
+    memcpy(js + head + jslen, at + loclen, lo->val_n - head - loclen);
+    js[lo->val_n - loclen + jslen] = 0;
+    /* Every byte has a spelling here, so which arrive is asked of the spelling. */
+    solve_delivered_all(&all);
+    solve_js_breakouts(js, &all, handler_emit, &h);
+    free(js);
+    return h.built;
+}
+
 /* ONE OCCURRENCE: parse the witness, name the state its bytes are in, construct that state's escape. A state
    with no escape rule CRASHES here naming itself — that is the work queue, and it is a different thing from a
    search that has not solved (CLAUDE.md forbids asserting on THAT). */
@@ -634,7 +713,7 @@ static int breakouts_at(const char *witness, size_t after, const SolveDelivered 
     int n = 0;
 
     CHECK(doc != NULL, "solve_html: OOM parsing a sink output for its breakout context");
-    status = html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_DISABLED,
+    status = html_parse_document(doc, DOM_PARSE_ROOT_PRIVATE, HTML_SCRIPTING_ENABLED,
                                  (const lxb_char_t *)witness, strlen(witness));
     /* AN ALLOCATION FAILURE AND NOTHING ELSE, WHICH IS WHY IT IS A `CHECK`. §13.2 makes EVERY byte sequence a
        parseable document — there is no ill-formed input an HTML parser may reject — so a non-OK status is
@@ -656,7 +735,7 @@ static int breakouts_at(const char *witness, size_t after, const SolveDelivered 
              `<div class={hole}`         eof-in-tag discards the whole tag token.
            RESIDUAL, NAMED. This answers 0 for holes whose TOKENIZER state does have an exit — all three above
            sit in a state that leaves on `>` — so an escape exists and is not constructed. WHAT THE NEXT DIFF
-           BUILDS is a state reading that does not go through the TREE: `attr_state_of` and `tag_open_is_live`
+           BUILDS is a state reading that does not go through the TREE: `attr_state_of` and `opens_markup`
            already put a differential question to the real parser instead of to the DOM, and the same
            splice-and-re-parse asks whether a `>` spliced in behind the locator ended a tag, for a token that
            no node records. ITS ABSENCE SHOWS as a sink whose search reports `probes == payloads` while its
@@ -665,15 +744,7 @@ static int breakouts_at(const char *witness, size_t after, const SolveDelivered 
     }
     switch (lo.kind) {
     case LOC_TEXT:
-        /* IN FOREIGN CONTENT THE HOLDER'S NAME IS THE WRONG QUESTION, so it is not asked there. The element
-           names `text_state_of` reads are §13.2.6's HTML dispatch — "in head" hands `title` to the generic
-           RCDATA algorithm, "in body" hands `xmp` to the raw text one — and §13.2.6.5 "The rules for parsing
-           tokens in foreign content" runs none of it: an SVG `title` holds ordinary data-state text, which
-           the name table would answer RCDATA for and prefix with a `</title>` nothing needs. What foreign
-           content adds instead is the one state the tree cannot report, so the real parser is asked. */
-        n = construct(lo.foreign ? (tag_open_is_live(witness, after) ? HOLE_DATA : HOLE_CDATA)
-                                 : text_state_of(lo.tag, lo.tag_n),
-                      &lo, d, j, witness, after, emit, user);
+        n = construct(text_state_at(witness, after, &lo), &lo, d, j, witness, after, emit, user);
         break;
     case LOC_COMMENT:
         n = construct(HOLE_COMMENT, &lo, d, j, witness, after, emit, user);
@@ -685,6 +756,7 @@ static int breakouts_at(const char *witness, size_t after, const SolveDelivered 
                "handler needs (HTML 13.2.5.33 duplicate-attribute), so a value with no owner would be "
                "given one blind");
         n = construct(attr_state_of(witness, after), &lo, d, j, witness, after, emit, user);
+        n += construct_handler(attr_state_of(witness, after), &lo, d, emit, user);
         break;
     case LOC_ATTR_NAME:
         DCHECK(lo.el != NULL,

@@ -1,0 +1,9 @@
+# Blocks, the persistent table of blocks, handles and records. The one crate of the renderer that holds `unsafe`.
+[package]
+name = "renderer-heap"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

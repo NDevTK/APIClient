@@ -4515,7 +4515,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                    (step 9). A SharedArrayBuffer goes on to the dictionary, since step 7 names no type of this
                    union, and JS_IsArrayBuffer is false for one. A view over a shared buffer takes step 9, and
                    §3.2.26 refuses it below. */
-                buf_arm = JS_IsArrayBuffer(a) || JS_IsDataView(a) || JS_GetTypedArrayType(a) >= 0;
+                buf_arm = concolic_is(a) ? false : JS_IsArrayBuffer(a) || JS_IsDataView(a) || JS_GetTypedArrayType(a) >= 0;
                 if (concolic_is(a) && !s->dw.started) {
                     /* The worlds the value's type facet admits: this union has no string, numeric, boolean or
                        bigint type, so a primitive other than null and undefined reaches the TypeError of the
@@ -4723,7 +4723,7 @@ static int js_idl_args_step_inner(JSContext *ctx, void *st, JSValue cb_result, J
                         continue;
                     }
                     /* §3.2.25's buffer clauses convert the value, so §3.2.26's refusals run on it. */
-                    if (t == IDL_SEQUENCE_BLOBPART &&
+                    if (t == IDL_SEQUENCE_BLOBPART && !concolic_is(s->dw.lvl.seq.value) &&
                         (JS_IsArrayBuffer(s->dw.lvl.seq.value) || JS_GetTypedArrayType(s->dw.lvl.seq.value) >= 0 ||
                          JS_IsDataView(s->dw.lvl.seq.value))) {
                         if (idl_buffer_source_refuse(ctx, s->dw.lvl.seq.value, "BlobPart",

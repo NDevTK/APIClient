@@ -44,6 +44,7 @@
 #include "core/frame/navigation_request.h"
 #include "core/frame/navigation_sandboxing.h"
 #include "core/loader/document_load_decode.h"
+#include "core/loader/http_refresh.h"
 #include "core/loader/document_load_type.h"
 #include "core/loader/document_load.h"
 #include "core/loader/document_parse_task.h"
@@ -759,6 +760,7 @@ static JSContext *nav_create(JSContext *ctx, uint32_t doc, const char *url, cons
     navigation_timing_create(cctx, url, body ? response_headers : NULL, body_len);
     xfo = response_headers ? header_list_get_decode_split(response_headers, "x-frame-options", &n_xfo) : NULL;
     document_state_x_frame_options(cctx, xfo, n_xfo);
+    http_refresh_response(cctx, response_headers);
     header_values_free(xfo, n_xfo);
     CHECK(RealmList_grow(&g_realms, (size_t)g_realms_n + 1), "navigable: OOM recording a child realm");
     *RealmList_at(&g_realms, (size_t)g_realms_n++) = cctx;
@@ -944,6 +946,14 @@ static JSValueConst nav_load_arg(const NavLoadState *s, int i)
 {
     DCHECK(i >= 0 && i < NAV_LOAD_ARG_COUNT, "a document load's operand was read past the job's captures");
     return JS_StepClosureData(&s->hdr, i);
+}
+
+/* Whether the document resource is a POST's, an array; an unknown one is a srcdoc's markup. */
+static bool nav_load_posts(const NavLoadState *s)
+{
+    JSValueConst resource = nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
+
+    return !concolic_is(resource) && JS_IsArray(resource);
 }
 
 /* Whether this entry is the response task: the delivery calls the closure with the answer as its one argument. */
@@ -1480,7 +1490,7 @@ static bool nav_load_refused(JSContext *ctx, const NavLoadState *s, JSValueConst
     const char *url;
     bool r;
 
-    if (JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE)) || !JS_IsString(address)) return false;
+    if (nav_load_posts(s) || !JS_IsString(address)) return false;
     url = JS_ToCString(ctx, address);
     CHECK(url != NULL, "navigation: OOM reading a load's address");
     r = nav_load_self_referential(ctx, proxy, url);
@@ -1521,7 +1531,7 @@ static void nav_load_state_address(JSContext *cctx, const NavLoadState *s, JSVal
         document_set_url(cctx, computed ? JS_DupValue(cctx, url) : document_url_value(cctx), bits);
         session_history_set_active_entry_address(cctx);
     }
-    if (!attackers && opened && !JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE)) &&
+    if (!attackers && opened && !nav_load_posts(s) &&
         (!strncmp(dest_url, "https:", 6) || !strncmp(dest_url, "http:", 5)))
         route_seed_declare(cctx, opened, dest_url);
 }
@@ -1556,7 +1566,7 @@ static void nav_load_redirected(JSContext *ctx, NavLoadState *s, JSValueConst pr
                                                 JS_ToBool(ctx, nav_load_arg(s, NAV_LOAD_ARG_FORM_SUBMISSION)) > 0);
     /* Asked after the policies and before the request, as Chromium's NavigationRequest orders them. A POST that the
        redirect does not make a GET is not asked. */
-    if (verdict == NAVIGATION_REQUEST_PROCEEDS && (to_get || !JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) &&
+    if (verdict == NAVIGATION_REQUEST_PROCEEDS && (to_get || !nav_load_posts(s)) &&
         nav_load_self_referential(ctx, proxy, target))
         verdict = NAVIGATION_REQUEST_CANCELED;
     if (verdict == NAVIGATION_REQUEST_PROCEEDS) {
@@ -1820,7 +1830,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
        reload's outgoing document is aborted instead by §7.5.10 step 2 when §7.4.6.1 unloads it. Step 24.9's
        fetch runs in parallel, so the outgoing document's other tasks run until the response's task. */
     {
-        int ar = document_abort_and_descendants_run(ctx, proxy, &s->abort, cb_result, out_cb, out_argc);
+        int ar = document_abort_and_descendants_run(ctx, proxy, &s->abort, /*stopping*/ false, cb_result, out_cb, out_argc);
 
         if (ar > 0) return ar;
         if (ar < 0) return JS_STEP_ABRUPT;
@@ -2263,7 +2273,7 @@ static int js_nav_load_step(JSContext *ctx, void *st, JSValue cb_result, JSValue
             JS_FreeCString(ctx, entry_resource);
             /* The tree the parse builds is one world of an unknown srcdoc (core/dom/unknown_markup.h). */
             if (concolic_is(markup)) unknown_markup_note(cctx, lxb_dom_interface_node(document_associated(cctx)), markup);
-        } else if (JS_IsArray(nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE))) {
+        } else if (nav_load_posts(s)) {
             /* §7.4.5 step 6's POST resource, which a reload of the entry re-sends. */
             JSValueConst res = nav_load_arg(s, NAV_LOAD_ARG_DOCUMENT_RESOURCE);
             JSValue pb = JS_GetPropertyUint32(ctx, res, 0), pt = JS_GetPropertyUint32(ctx, res, 1);

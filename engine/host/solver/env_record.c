@@ -5,6 +5,7 @@
 
 #include "check.h"
 #include "cutils.h"   /* js__gettimeofday_us: the wall clock, read only under env_record_draw */
+#include "core/crypto/random_source.h"   /* the random key's form */
 #include "core/frame/display.h"   /* the display's forms and the modelled display's draws */
 #include "core/frame/navigator.h" /* the platform row's form and its draw */
 #include "solver/concolic.h"   /* the running flow's read bits ride its constraint blob */
@@ -74,14 +75,15 @@ static char *font_table_draw(void)
 }
 
 /* The APIs by name, in EnvApi order: the recipe's and the host document's spelling, its form, its draw, whether
-   the draw reads host state (a modelled draw answers one value in every instance), and whether the zone states
-   later readings of it (env_record.h). */
+   the draw reads host state (a modelled draw answers one value in every instance), whether the zone states
+   later readings of it (env_record.h), and whether it is a secret no document of the engine's states. */
 static const struct {
     const char *name;
     const char *(*form)(const char *value);
     char *(*draw)(void);
     int reads_host;
     int later;
+    int secret;
 } ENV_APIS[ENV_API_N] = {
     [ENV_WALL_CLOCK] = { "wall-clock", wall_clock_form, wall_clock_draw, 1, 0 },
     [ENV_VIEWPORT_SIZE] = { "viewport-size", display_size_form, display_draw_viewport_size, 0, 1 },
@@ -92,6 +94,7 @@ static const struct {
                                     display_draw_screen_available_rect, 0, 0 },
     [ENV_SCREEN_DEPTH] = { "screen-depth", display_depth_form, display_draw_screen_depth, 0, 0 },
     [ENV_PLATFORM] = { "platform", navigator_platform_form, navigator_platform_draw, 1, 0 },
+    [ENV_RANDOM_KEY] = { "random-key", random_key_form, random_key_draw, 1, 0, 1 },
     [ENV_FONT_TABLE] = { "font-table", font_table_form, font_table_draw, 0, 1 },
 };
 
@@ -278,7 +281,8 @@ const char *env_record_adopt_display_reading(const char *text, uint32_t *call) {
 }
 
 void env_record_note_read(EnvApi api) {
-    DCHECK((unsigned)api < ENV_API_N, "a read of an environment API the record does not enumerate");
+    DCHECK((unsigned)api < ENV_API_N && !ENV_APIS[api].secret,
+           "a read of an environment API the record does not enumerate, or of a secret, which a recipe would then state");
     if (flow_running()) concolic_note_env_read(1u << api);
     else g_host_read |= 1u << api;
 }
@@ -294,8 +298,9 @@ int env_record_json(JsonBuf *b) {
     char num[16];
 
     json_buf_raw(b, "[");
-    for (int i = 0; i < g_env_n; i++) {
-        json_buf_raw(b, i ? ",{" : "{");
+    for (int i = 0, n = 0; i < g_env_n; i++) {
+        if (ENV_APIS[g_env[i].api].secret) continue;
+        json_buf_raw(b, n++ ? ",{" : "{");
         json_buf_key(b, "api"); json_buf_str(b, ENV_APIS[g_env[i].api].name);
         snprintf(num, sizeof num, "%u", g_env[i].call);
         json_buf_raw(b, ","); json_buf_key(b, "call"); json_buf_raw(b, num);

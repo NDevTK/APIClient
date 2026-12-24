@@ -1743,7 +1743,7 @@ static int os_ci_step(JSContext *ctx, JSStepHdr *hdr, void *st, int argc, JSValu
     /* "If keyPath is a SEQUENCE and multiEntry is true, throw an InvalidAccessError." §2.6's multiEntry flag
        is about an index key that is an ARRAY KEY, and a list key path always builds one — so the two together
        would make every record's key a per-subkey expansion of a compound key. */
-    if (JS_IsArray(argv[1]) && multi_entry) {                                       /* STEP 10 */
+    if (!JS_IsConcolic(argv[1]) && JS_IsArray(argv[1]) && multi_entry) {            /* STEP 10 */
         JS_ThrowDOMException(ctx, "InvalidAccessError",
                              "a multiEntry index cannot have a sequence key path");
         goto fail;

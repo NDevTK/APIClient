@@ -505,7 +505,8 @@ void decide_arrival_taken(const char *why, uint64_t what);
    moved, where the record behind the cursor does not end so. */
 bool decide_arrival_take_back(const char *why, uint64_t what);
 /* The running flow cannot follow its recorded path from the cursor on (its record holds an arrival arm this flow
-   cannot take): it leaves the path there, counted as any divergence is. Requires a recorded slot at the cursor. */
+   cannot take, or runs on to a parked coordinate this flow cannot reach): it leaves the path there, counted as any
+   divergence is. Requires a recorded slot at the cursor or a parked coordinate ahead. */
 void decide_leave_path(void);
 
 /* THE SAME FREEZE WITH NO FRONTIER MEMBER BEHIND IT — for a caller that wants the running flow's PATH and is

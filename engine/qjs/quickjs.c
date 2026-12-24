@@ -17279,7 +17279,7 @@ static __maybe_unused void JS_DumpValue(JSRuntime *rt, JSValueConst val)
     }
 }
 
-bool JS_IsArray(JSValueConst val)
+bool (JS_IsArray)(JSValueConst val)
 {
     if (js_tag_is_object_cell(JS_VALUE_GET_TAG(val))) {
         JSObject *p = JS_VALUE_GET_OBJ(val);
@@ -28648,6 +28648,14 @@ void JS_SetConcolicHooks(const JSConcolicHooks *h)
 #undef JS_CONCOLIC_COUNT
 #undef JS_CONCOLIC_CHECK_WITH_UNKNOWN
 #undef JS_CONCOLIC_FILL
+}
+
+JSValueConst JS_ClassAskedAt(JSValueConst v, const char *test, const char *file, int line)
+{
+    DCHECKF(!js_value_is_concolic(v), "%s was asked of an unknown at %s:%d: the class test answers for its cell and not for the "
+                                      "value; ask the solver, or say there that an unknown is none", test, file, line);
+    (void)test; (void)file; (void)line;
+    return v;
 }
 
 bool JS_IsConcolic(JSValueConst v)
@@ -75062,6 +75070,58 @@ static JSValue js_global_queueMicrotask(JSContext *ctx, JSValueConst this_val,
     return JS_UNDEFINED;
 }
 
+static bool js_number_nan(double d) { return isnan(d); }
+static bool js_number_finite(double d) { return isfinite(d); }
+static bool js_number_integral(double d) { return isfinite(d) && floor(d) == d; }
+
+/* §21.1.2.2 to §21.1.2.5 over an unknown argument `v`: false in every world where step 1 finds no Number in its type set,
+   and otherwise the solver's predicate `op`, true of a Number only, whose example is `holds` of the one `v` holds. */
+static JSValue js_number_question(JSContext *ctx, JSValueConst v, const char *op, bool (*holds)(double))
+{
+    JSValue ex, e = JS_UNDEFINED, r;
+    double d;
+
+    if (!(g_concolic.lang_types(v) & JS_LANG_TYPE_NUMBER)) return JS_FALSE;
+    if (js_concolic_held(v)) {
+        ex = js_concolic_operand(ctx, v);
+        if (JS_IsException(ex)) return ex;
+        if (JS_IsNumber(ex)) {
+            if (JS_ToFloat64(ctx, &d, ex) < 0) return JS_EXCEPTION;   /* a Number: reads the value, runs nothing */
+            e = js_bool(holds(d));
+        } else {
+            e = JS_FALSE;
+        }
+        JS_FreeValue(ctx, ex);
+    }
+    r = g_concolic.predicate(ctx, v, op, NULL, 0, JS_UNINITIALIZED, e);
+    if (js_value_is_concolic(r)) g_concolic.true_only_of(r, v, JS_LANG_TYPE_NUMBER);
+    return r;
+}
+
+static bool js_number_is_nan(JSValueConst v)
+{
+    return JS_TAG_IS_FLOAT64(JS_VALUE_GET_TAG(v)) && isnan(JS_VALUE_GET_FLOAT64(v));
+}
+
+/* A builtin's test of its argument's class over an unknown argument `v`: false in every world where `v` is no Object, and
+   otherwise the solver's predicate `op`, true of an Object only, whose example is `is` of the one `v` holds. */
+static JSValue js_class_question(JSContext *ctx, JSValueConst v, const char *op, bool (*is)(JSValueConst))
+{
+    JSValue e = JS_UNDEFINED, r;
+
+    if (!(g_concolic.lang_types(v) & JS_LANG_TYPE_OBJECT)) return JS_FALSE;
+    if (js_concolic_held(v)) {
+        JSValue ex = js_concolic_operand(ctx, v);
+
+        if (JS_IsException(ex)) return ex;
+        e = js_bool(is(ex));
+        JS_FreeValue(ctx, ex);
+    }
+    r = g_concolic.predicate(ctx, v, op, NULL, 0, JS_UNINITIALIZED, e);
+    if (js_value_is_concolic(r)) g_concolic.true_only_of(r, v, JS_LANG_TYPE_OBJECT);
+    return r;
+}
+
 #include "quickjs-builtin-object.inc.h"
 #include "quickjs-builtin-function.inc.h"
 #include "quickjs-builtin-error.inc.h"
@@ -89878,7 +89938,7 @@ static void js_promise_set_handled(JSContext *ctx, JSValueConst promise)
     s->is_handled = true;
 }
 
-bool JS_IsPromise(JSValueConst val)
+bool (JS_IsPromise)(JSValueConst val)
 {
     if (!js_tag_is_object_cell(JS_VALUE_GET_TAG(val)))
         return false;
@@ -98111,7 +98171,7 @@ JSValue JS_NewUint8ArrayCopy(JSContext *ctx, const uint8_t *buf, size_t len)
     return js_new_uint8array(ctx, buffer);
 }
 
-int JS_GetTypedArrayType(JSValueConst obj)
+int (JS_GetTypedArrayType)(JSValueConst obj)
 {
     JSClassID class_id = JS_GetClassID(obj);
     if (is_typed_array(class_id))

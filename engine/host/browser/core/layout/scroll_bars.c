@@ -15,6 +15,7 @@
 #include "core/dom/node.h"
 #include "core/frame/viewport.h"
 #include "core/layout/block_flow.h"
+#include "core/layout/containment.h"
 #include "core/layout/custom_scrollbar.h"
 #include "core/layout/layout_job.h"
 #include "core/layout/replaced_element.h"
@@ -341,6 +342,11 @@ lxb_dom_element_t *scroll_bars_custom_source(lxb_dom_element_t *el, lxb_dom_node
     lxb_dom_node_t *root = el != NULL ? NULL : document_document_element_of(doc), *body = el != NULL ? NULL : document_body_of(doc);
 
     if (el == NULL && root == NULL) return NULL;
+    /* Named residual. Not covered: `body::-webkit-scrollbar` of a document whose root is a query container, whose size the body's
+       style waits for; Chrome 159.0.8154.112 styles the body again after the root's layout and gives the window its bar. Next
+       diff builds: the window's bars laid out again once such a body is styled. Absence shows as: a 30px bar of the body's there
+       taking the platform's 15px of `clientWidth`. */
+    if (body != NULL && containment_query_container_formatting_context(lxb_dom_interface_element(root))) body = NULL;
     return custom_scrollbar_source(el, el != NULL ? NULL : lxb_dom_interface_element(root),
                                    body != NULL && element_view_has_box(body) ? lxb_dom_interface_element(body) : NULL);
 }

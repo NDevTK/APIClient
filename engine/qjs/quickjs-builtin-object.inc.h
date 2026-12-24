@@ -2457,6 +2457,23 @@ static int js_freeze_ordinary(JSContext *ctx, JSValueConst obj)
 static JSValue js_object_is(JSContext *ctx, JSValueConst this_val,
                             int argc, JSValueConst *argv)
 {
+    JSValue pair[2];
+
+    if (js_value_is_concolic(argv[0]) || js_value_is_concolic(argv[1])) {
+        const int known = js_value_is_concolic(argv[0]) ? 1 : 0;
+
+        /* The same value in every world. */
+        if (js_same_value(ctx, argv[0], argv[1])) return JS_TRUE;
+        if (js_number_is_nan(argv[known])) return js_number_question(ctx, argv[!known], "Number.isNaN", js_number_nan);
+        /* §7.2.10 SameValue differs from `===` over NaN, asked above, and the two zeros.
+           Named residual. Not covered: an unknown compared with a zero, or two unknowns that are both NaN, which are
+           asked as `===` asks them. Next diff builds: SameValue among the comparison hook's algorithms. Absence shows as:
+           Object.is over an unknown that is -0 answering true against 0. */
+        pair[0] = js_dup(argv[0]);
+        pair[1] = js_dup(argv[1]);
+        g_concolic.cmp(ctx, pair + 2, /*is_neq*/false, JS_CONCOLIC_EQ_STRICT);
+        return pair[0];
+    }
     return js_bool(js_same_value(ctx, argv[0], argv[1]));
 }
 

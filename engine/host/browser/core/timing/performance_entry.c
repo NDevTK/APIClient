@@ -7,7 +7,7 @@
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
-#include "core/crypto/crypto.h"
+#include "core/crypto/random_source.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
 #include "core/timing/hr_time.h"
@@ -316,13 +316,13 @@ static void performance_entry_install(JSContext *ctx)
     JS_FreeValue(ctx, global);
     JS_FreeValue(ctx, proto);
 
-    /* §2: "initially set to a random integer between 100 and 10000 (inclusive)". Drawn from this realm's random
-       stream (core/crypto/crypto.h) at the install, so every flow of the realm reads one value. */
+    /* §2: "initially set to a random integer between 100 and 10000 (inclusive)". Drawn from the random
+       source at the install, so every flow of the realm reads one value. */
     if (idl_global_names_are_window(realm_global_names(ctx))) {
         uint8_t b[4];
         uint32_t r;
 
-        crypto_random_bytes(ctx, CRYPTO_DRAW_NAVIGATION_ID, b, sizeof b);
+        random_source_draw(CONCOLIC_ENV_CALL_NAVIGATION_ID, b, sizeof b);
         r = (uint32_t)b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
         realm_value_set(ctx, g_navid_slot, JS_NewInt32(ctx, (int32_t)(100 + r % 9901)));
     }

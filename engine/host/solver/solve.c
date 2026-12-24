@@ -569,6 +569,18 @@ static void gate_learn(void *ud, const char *src, const char *equals, int compos
     e->ngate++;
 }
 
+/* Whether a gate of search `e` sets the component `ask` tests. A source has one value in one world, and the gate's is kept: a
+   pin the path made, or the address that brought the request to the attacker's server, whose own fire passed the tests before
+   that request. The probe then asks nothing there.
+   Named residual. Not covered: a test of that component made after the request, which the gate's value may fail. Next diff
+   builds: the request's address composed under those tests too. Absence shows as: a parked search on a reply of the attacker's
+   whose page also compares the address with a text of its own. */
+static int ask_is_gated(const Cand *e, const InputAsk *ask) {
+    for (int i = 0; i < e->ngate; i++)
+        if (concolic_same_gate(e->gate_src[i], ask->src)) return 1;
+    return 0;
+}
+
 /* One component's tests (concolic_path_asks), of search `ud`. */
 static void ask_take(void *ud, InputAsk *ask) {
     Cand *e = ud;
@@ -599,7 +611,7 @@ static void asks_settle(Cand *e) {
     for (int i = 0; i < f->cand_gn; i++) owed += input_is_probe(f->cand_gval[i]);
     e->asks_settled = 1;
     for (int i = 0; i < e->asks->n; i++) {
-        char *read = input_ask_solve(e->asks, &e->asks->ask[i]);
+        char *read = ask_is_gated(e, &e->asks->ask[i]) ? NULL : input_ask_solve(e->asks, &e->asks->ask[i]);
 
         if (read) { gate_learn(e, e->asks->ask[i].src, read, 1); e->asks_gated = 1; }
         owed -= read != NULL;
@@ -3408,6 +3420,21 @@ static void observe_delivery(Cand *e, const char *out) {
     if (changed && e->nwit > 0) derive_from_witness(e);
 }
 
+/* What a breakout that arrived in `code` shows of a quote it begins with: a backslash the page wrote before it. The page's
+   own backslash before the hole is no such one, since a breakout that begins after it pays the escape it opened. */
+static void observe_escape(Cand *e, const char *code, const char *own)
+{
+    const char *pl = flow_running()->cand_payload, *w = strstr(pl, own);
+    const size_t head = w ? (size_t)(w - pl) : 0;
+
+    if (!head || (pl[0] != '\'' && pl[0] != '"' && pl[0] != '`')) return;
+    for (const char *m = code; (m = strstr(m, own)) != NULL; m += strlen(own)) {
+        if ((size_t)(m - code) <= head || memcmp(m - head, pl, head) || m[-(ptrdiff_t)head - 1] != '\\') continue;
+        if (solve_delivered_escape(&e->deliv, pl[0]) && e->nwit > 0) derive_from_witness(e);
+        return;
+    }
+}
+
 /* A breakout of this search just arrived at its own sink. This is the one place `reached` moves, so the classes
    cannot come to disagree about what it counts. */
 static void breakout_arrived(Cand *e) {
@@ -3759,6 +3786,7 @@ static void eval_sink_at(JSContext *ctx, JSValueConst arg, SolveWriteSite at) {
                 CandWitness w;
                 const char *m, *own = cand_witness(flow_running(), w);
                 breakout_arrived(e);
+                observe_escape(e, code, own);
                 /* The context-escaped rung for the JS class, asked of the same §12 scan that built the escape at
                    every occurrence of the marker; the first that begins an input element answers, since the
                    rung is a boolean about the search. */
@@ -4949,8 +4977,10 @@ static void cand_delivery_fix(Flow *f, const Cand *e)
     for (int i = 0; i < e->ngate; i++) flow_gate_add(f, e->gate_src[i], e->gate_val[i]);
     /* A probe reads the tested components as input_map.h's probe: gates of its record, told by their bytes (cand_install). */
     for (int i = 0; e->asks && !e->asks_settled && cand_kind_of(e, f->cand_payload) == CAND_PROBE && i < e->asks->n; i++) {
-        char *read = input_probe_read(e->asks->ask[i].lead);
+        char *read;
 
+        if (ask_is_gated(e, &e->asks->ask[i])) continue;
+        read = input_probe_read(e->asks->ask[i].lead);
         flow_gate_add(f, e->asks->ask[i].src, read);
         free(read);
     }

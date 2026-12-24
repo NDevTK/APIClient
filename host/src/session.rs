@@ -102,6 +102,7 @@ use crate::person_send::{Speaker, stripped};
 use crate::poc_page::ATTACKER_SITE;
 use crate::pointer::PointerInput;
 use crate::process_singleton::{ProcessSingleton, SecondStart, StoreLock};
+use crate::random_key::{self, PageSecret, RandomKey};
 use crate::record_detail::ProofRun;
 use crate::record_list::{self, RecordList};
 use crate::registry::{
@@ -2026,6 +2027,8 @@ pub struct Session {
     /// `qjs_init`: the zone's wall clock and the window's display where a window shows the session, or the
     /// environment a recorded run read (`state_recorded_environment`).
     environment: String,
+    /// The random key of every instance and what it is derived from.
+    random: random_key::Keys,
     /// The failures of the instances that went (bad_message.rs), in the order they went, which the session's end
     /// states.
     gone: Vec<EngineFailure>,
@@ -2509,9 +2512,21 @@ impl Session {
             web_test: None,
             environment: environment::wall_clock(std::time::SystemTime::now())
                 + &environment::platform(),
+            random: random_key::Keys::default(),
             gone: Vec::new(),
             partials: result_delta::Ledger::default(),
         }
+    }
+
+    /// A new browsing context group for the document `name`, which one of instance `at`'s opened.
+    fn group_opened(&mut self, at: InstanceId, name: &str) -> GroupId {
+        let opener = self
+            .reg
+            .group(at)
+            .expect("the registry holds the opening instance");
+        let group = self.reg.new_group(self.reg.role(at));
+        self.random.opened(opener, name, group);
+        group
     }
 
     /// Web-test mode (web_test.rs): the top-level document's report lines printed, and its harness's verdict
@@ -2873,20 +2888,35 @@ impl Session {
     }
 
     /// A new engine process of the session's engine, running the person's own world (`observed`) or solving;
-    /// the system refusing to sandbox it ends the host.
-    pub fn spawn(&mut self, observed: bool) -> Result<EngineProcess, EngineFailure> {
-        self.spawn_in(observed, None)
+    /// the system refusing to sandbox it ends the host. Its random values are drawn from `random`.
+    pub fn spawn(
+        &mut self,
+        observed: bool,
+        random: RandomKey,
+    ) -> Result<EngineProcess, EngineFailure> {
+        self.spawn_in(observed, None, random)
     }
 
     /// `spawn`, running under `residue`'s recorded environment where it resumes one: its recipe replays the run
-    /// that parked it, so it reads that run's clock and display.
+    /// that parked it, so it reads that run's clock and display and draws its random values.
     fn spawn_in(
         &mut self,
         observed: bool,
         residue: Option<&Residue>,
+        random: RandomKey,
     ) -> Result<EngineProcess, EngineFailure> {
+        let random = residue
+            .and_then(|r| RandomKey::of_environment(&r.environment))
+            .unwrap_or(random);
         let mut process = self.spawn_process(observed);
-        match self.prepare(&mut process, observed, residue) {
+        if let Some(id) = process.peer_id() {
+            let role = match observed {
+                true => Role::Person,
+                false => Role::Solving,
+            };
+            self.random.handed(InstanceId(id), role, random.clone());
+        }
+        match self.prepare(&mut process, observed, residue, &random) {
             Ok(()) => Ok(process),
             Err(f) => Err(self.unseated(process, observed, f)),
         }
@@ -2912,6 +2942,7 @@ impl Session {
         process: &mut EngineProcess,
         observed: bool,
         residue: Option<&Residue>,
+        random: &RandomKey,
     ) -> Result<(), EngineFailure> {
         if observed {
             process.qjs_set_observed_world()?;
@@ -2933,7 +2964,11 @@ impl Session {
         }
         // The person's world and every solving world run under one clock and the display the person sees; with
         // no window each instance draws the modelled display, which is one value everywhere.
-        let environment = residue.map_or(self.environment.as_str(), |r| r.environment.as_str());
+        let environment = match residue {
+            None => self.environment.clone() + &random.line(),
+            Some(r) if RandomKey::of_environment(&r.environment).is_some() => r.environment.clone(),
+            Some(r) => r.environment.clone() + &random.line(),
+        };
         process.qjs_adopt_environment(environment.as_bytes())
     }
 
@@ -2982,6 +3017,7 @@ impl Session {
         oac: bool,
         reporter: Reporter,
         role: Role,
+        secret: PageSecret,
     ) -> Result<(), EngineFailure> {
         let observed = role == Role::Person;
         let id = InstanceId(process.peer_id().ok_or_else(|| {
@@ -3016,6 +3052,7 @@ impl Session {
             .unwrap_or_else(|e| panic!("the seated document's URL is not a URL: {e}"));
         // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
         let group = self.reg.new_group(role);
+        self.random.page(group, secret);
         // An opaque origin's cluster is its own (HTML §8.1.2.2, keyed by origin), as registry.rs's opaque_origin
         // keys one.
         let cluster = match &seated.record.origin {
@@ -5568,6 +5605,7 @@ impl Session {
             record: record.clone(),
             outside: false,
             chain: None,
+            secret: PageSecret::draw(),
         };
         self.seat_root(&doc, record, Role::Person, false)
     }
@@ -5846,7 +5884,7 @@ impl Session {
         // A chain's run begins its page anew, since an earlier visit's paths were not told of its readers.
         let resumes = replays && doc.chain.is_none();
         let residue = self.residue(&residue_key(&record.name, &record.url), resumes);
-        let mut process = match self.spawn_in(!replays, residue.as_ref()) {
+        let mut process = match self.spawn_in(!replays, residue.as_ref(), doc.secret.root_key()) {
             Ok(p) => p,
             Err(_) => {
                 self.root_gone(replays);
@@ -5884,7 +5922,7 @@ impl Session {
             .as_ref()
             .map(|r| environment::last_reading(&r.environment));
         let seated_at = residue.map_or(doc.history.clone(), |r| r.history);
-        self.add_root(process, seated, oac, reporter, role)?;
+        self.add_root(process, seated, oac, reporter, role, doc.secret.clone())?;
         let root = self.instances.last_mut().expect("the root was just added");
         root.resumed_reading = resumed;
         root.seated_at = seated_at;
@@ -7772,7 +7810,7 @@ impl Session {
             return Ok(());
         };
         let group = if c.group == "new" {
-            self.reg.new_group(self.reg.role(at))
+            self.group_opened(at, &c.child)
         } else {
             self.reg
                 .group(at)
@@ -7945,7 +7983,7 @@ impl Session {
             },
         );
         let group = if p.swap {
-            self.reg.new_group(self.reg.role(at))
+            self.group_opened(at, &p.document)
         } else {
             self.reg
                 .group(at)
@@ -8523,7 +8561,9 @@ impl Session {
         const GONE: &str = "the instance seating it is gone";
         let key = residue_key(&name, &url);
         let residue = self.residue(&key, !observed);
-        let Ok(mut process) = self.spawn_in(observed, residue.as_ref()) else {
+        let opaque = matches!(origin, Origin::Opaque(_));
+        let random = self.random.next(d.group, &d.cluster, opaque, &name);
+        let Ok(mut process) = self.spawn_in(observed, residue.as_ref(), random) else {
             self.refuse_create(asked, d.what, GONE.to_owned());
             return Ok(());
         };
@@ -8742,7 +8782,7 @@ impl Session {
             // Every solving instance's park is kept, the root's and each peer's, under its own key.
             let left = Residue {
                 writer: self.digest.clone(),
-                environment: environment::of_result(&doc),
+                environment: environment::of_result(&doc) + &self.random.of(x.id).line(),
                 history: x.seated_at.clone(),
                 recipes: park,
                 blobs,

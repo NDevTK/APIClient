@@ -1,126 +1,22 @@
 /* Web Cryptography API §10's Crypto interface: §10.2.1's `subtle`, §10.1.1's `getRandomValues` and §10.1.2's
- * `randomUUID` — the whole of the interface. See crypto.h for the ARGUMENT behind what §10.1 returns, which is
- * the only part of this file that is a decision rather than a transcription of the standard's steps. */
+ * `randomUUID`, the whole of the interface. What §10.1 returns is drawn from random_source.h. */
 #include <stdint.h>
-#include <stdlib.h>
 
 #include "check.h"
 #include "quickjs.h"
 #include "core/agent_state.h"
 #include "core/crypto/crypto.h"
+#include "core/crypto/random_source.h"
 #include "core/crypto/subtle_crypto.h"
 #include "core/idl_args.h"
 #include "core/realm.h"
-#include "solver/c_alloc.h"   /* c_alloc_record: the draw counts are a component record block */
-#include "solver/cow.h"       /* the §10.1 draw position is shared baseline state a flow mutates */
+#include "solver/cow.h"   /* a draw writes the page's buffer, which a sibling flow may share */
 #include <lexbor/core/base.h>   /* lexbor_malloc: the allocator the engine gives its refusal edge */
 
 static JSClassID g_crypto_class;
 static JSClassID g_obj_slot = JS_INVALID_CLASS_ID;
 static int       g_id_get_random_values = -1;
 static int       g_id_random_uuid = -1;
-
-/* ---- §10.1's randomness --------------------------------------------------------------------------------- */
-
-/* This realm's draw counts, one per API that draws (CryptoDraw): a draw is named by its API and its call, the
-   count of that API's earlier draws in this realm. crypto.h argues why §10.1 is answered from a reproducible
-   stream rather than from entropy, why a draw is named this way, and why this lives on the object. */
-typedef struct { uint64_t calls[CRYPTO_DRAW_N]; } CryptoStream;
-
-/* SplitMix64's finalizer over a word's name (Steele, Lea and Flood, "Fast splittable pseudorandom number
-   generators", OOPSLA 2014). It is a BIJECTION on 64 bits — the multiply is by an odd constant and the
-   finalizer is invertible — and the name packs the API, the call and the word's index into disjoint bits, so
-   two distinct words of any two draws cannot be equal and nothing has to check. It is not a CSPRNG and crypto.h
-   says what must therefore never rest on it. */
-#define CRYPTO_WORD_INDEX_BITS 24
-#define CRYPTO_CALL_BITS       32
-static uint64_t crypto_stream_word(CryptoDraw draw, uint64_t call, uint64_t index)
-{
-    uint64_t z;
-
-    DCHECK(index >> CRYPTO_WORD_INDEX_BITS == 0 && call >> CRYPTO_CALL_BITS == 0,
-           "a §10.1 draw's word index or call count left the bits its name packs them into, so two draws "
-           "would share a word; widen the name");
-    z = ((uint64_t)draw << (CRYPTO_CALL_BITS + CRYPTO_WORD_INDEX_BITS) | call << CRYPTO_WORD_INDEX_BITS | index) + 1;
-    z *= UINT64_C(0x9E3779B97F4A7C15);
-    z = (z ^ (z >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
-    z = (z ^ (z >> 27)) * UINT64_C(0x94D049BB133111EB);
-    return z ^ (z >> 31);
-}
-
-/* Fill `n` bytes with this realm's next draw of `draw` and count it.
-   The count is captured before it moves. It is a write to a C record behind a class opaque, which solver/cow.h
-   gives as its own worked example of a write that does not time-travel on its own: without this, the first arm
-   of a fork to draw would move the count for every sibling, and a context switch would not put it back.
-   Captured, each arm draws from the count the FORK was taken at — the same bytes a rewound and replayed
-   execution observes — which is the whole of what makes §10.1 answerable at all here. */
-static void crypto_stream_take(JSContext *ctx, JSValueConst crypto_obj, CryptoStream *s, CryptoDraw draw,
-                               uint8_t *out, size_t n)
-{
-    size_t i;
-
-    DCHECK((unsigned)draw < CRYPTO_DRAW_N, "a §10.1 draw named no API this stream counts");
-    cow_capture_host_state(ctx, crypto_obj, &s->calls[draw], sizeof s->calls[draw]);
-    for (i = 0; i < n; i++)
-        out[i] = (uint8_t)(crypto_stream_word(draw, s->calls[draw], i / 8) >> (8 * (i % 8)));
-    s->calls[draw]++;
-}
-
-/* crypto.h's ENTRY, and the two lines above it are the whole of it: this realm's Crypto, and a draw through
-   the same object.
-   THE OBJECT IS THE ONE THE GETTER ANSWERS WITH, read out of the same per-realm slot `crypto_get_crypto`
-   reads, so the position `cow_capture_host_state` latches is the position every §10.1.1 draw latches. A
-   SubtleCrypto member that reached for its own record — or built one lazily — would be a SECOND stream, and
-   crypto.h states what that costs: two forked arms minting identical key material, which is invisible
-   downstream of the key.
-   IT IS NOT A DCHECK THAT THE SLOT IS FILLED, AND THE PREDICATE IS `JS_IsObject` BECAUSE AN UNSET SLOT READS
-   NULL. core/realm.c's realm_value_get is JS_GetClassProto, whose unwritten value is JS_NULL — that file's own
-   set entry asserts exactly that before it writes — so a draw before this realm's install renders as NULL and
-   NEVER as undefined.
-   THIS LINE READ `!JS_IsUndefined(obj)` AND THE RETIRED PREDICATE IS RECORDED RATHER THAN DELETED, because a
-   reader reasoning from "the slot is empty" reaches for undefined again. It could not fire on the one state
-   its own message names: in a dev build the abort came from core/realm.c's read entry instead, and in RELEASE
-   — where that DCHECK is compiled out — the draw fell through to JS_GetOpaque on a JS_NULL, answered NULL, and
-   died at the `s != NULL` CHECK below under a message about the object and its opaque having COME APART. A
-   fatal check that names the wrong one of two states is worse than no check at all, and the dereference below
-   is load-bearing in release, so the state cannot be compiled out — it has to be the state this line refuses.
-   AND THE ORDER IS A CONSTRAINT ON THE CALLER'S OWN ROW, IN THE DIRECTION OPPOSITE TO WHAT THIS PARAGRAPH
-   USED TO SAY. core/realm.h runs the per-realm installs in DECLARATION order, so a component whose INSTALL
-   draws must be declared AFTER core/platform.c's `crypto` row, while a component whose MEMBER draws is free —
-   every member runs after every install. This said that a caller from some LATER-declared component was the
-   state the assert could not be compiled out of, and later is the SAFE arm; the unsafe arm is EARLIER, which
-   is exactly what core/locks reached from under `navigator`. The inversion is what made the `crypto` row's own
-   position read as free to place thematically, so it is kept where it was written.
-   RETIREMENT: both records go when core/realm.h can refuse a declaration order in which an install reads a
-   per-realm value whose writer is declared later, because the caller's row is then not a thing to remember. */
-void crypto_random_bytes(JSContext *ctx, CryptoDraw draw, uint8_t *out, size_t n)
-{
-    JSValue obj = realm_value_get(ctx, g_obj_slot);
-    CryptoStream *s;
-
-    CHECK(JS_IsObject(obj), "§10.1's draw was asked for before this realm's Crypto existed — the stream "
-                            "is built with the realm and a draw before that would be a second stream, "
-                            "which is the one thing crypto.h says must not happen");
-    s = JS_GetOpaque(obj, g_crypto_class);
-    CHECK(s != NULL, "this realm's Crypto carries no §10.1 draw position — crypto_install_realm sets the "
-                     "opaque on the object it puts in the slot, so the two have come apart");
-    crypto_stream_take(ctx, obj, s, draw, out, n);
-    JS_FreeValue(ctx, obj);
-}
-
-/* THE RECORD AS A COLLECTOR ENTRY SEES IT — JS_GetAnyOpaque, and never JS_GetOpaque(val, g_crypto_class).
-   core/agent_state.h states the rule and the reason: crypto_free gives the class id back, and the collection
-   that finalizes this agent's object graph runs AFTER core/platform.h's release column, so a lookup against
-   that id would answer NULL for every realm's Crypto and each would leak its record — a malloc'd block, which
-   appears in NEITHER of JS_FreeRuntime's censuses and so is silent in dev and in release alike. */
-static void crypto_finalizer(JSRuntime *rt, JSValue val)
-{
-    JSClassID cid = 0;
-    CryptoStream *s = JS_GetAnyOpaque(val, &cid);
-
-    (void)rt;
-    c_free_record(s);
-}
 
 /* §10.1.1 STEP 1'S NINE TYPES ARE A RANGE OF JSTypedArrayEnum, AND THAT IS ASSERTED AT COMPILE TIME rather
    than by a DCHECK in the member. The relationship is between two constants, so a runtime check would be
@@ -137,16 +33,14 @@ _Static_assert(JS_TYPED_ARRAY_UINT8C == 0 && JS_TYPED_ARRAY_BIG_UINT64 == 8 && J
 static JSValue js_crypto_get_random_values(JSContext *ctx, JSValueConst this_val,
                                            int argc, JSValueConst *argv, int magic)
 {
-    CryptoStream *s = JS_GetOpaque(this_val, g_crypto_class);
     size_t off = 0, len = 0, size = 0;
     uint8_t *base;
     JSValue buf;
     int t;
 
     (void)argc; (void)magic;
-    /* WEB IDL §3.7.7's brand check, which for this member IS the record lookup: JS_GetOpaque answers NULL for
-       anything that is not a Crypto, so there is no second test here to keep in step with the first. */
-    if (s == NULL)
+    /* Web IDL §3.7.7 Operations' brand check. */
+    if (JS_GetClassID(this_val) != g_crypto_class)
         return JS_ThrowTypeError(ctx, "getRandomValues was reached on something that is not a Crypto");
 
     /* STEP 1: "If array is not an Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
@@ -207,7 +101,7 @@ static JSValue js_crypto_get_random_values(JSContext *ctx, JSValueConst this_val
         /* The bytes are the page's buffer, which a sibling flow may share: the running flow's delta records
            them before the draw writes them, as the engine's own byte writers do. */
         cow_capture_buffer(ctx, buf);
-        crypto_stream_take(ctx, this_val, s, CRYPTO_DRAW_RANDOM_VALUES, base + off, len);
+        random_source_draw(CONCOLIC_ENV_CALL_RANDOM_VALUES, base + off, len);
     }
     JS_FreeValue(ctx, buf);
 
@@ -220,42 +114,13 @@ static JSValue js_crypto_get_random_values(JSContext *ctx, JSValueConst this_val
 static JSValue js_crypto_random_uuid(JSContext *ctx, JSValueConst this_val,
                                      int argc, JSValueConst *argv, int magic)
 {
-    static const char HEX[] = "0123456789abcdef";
-    CryptoStream *s = JS_GetOpaque(this_val, g_crypto_class);
-    uint8_t b[16];
-    char out[36];
-    size_t i, n = 0;
+    char out[RANDOM_UUID_SIZE];
 
     (void)argc; (void)argv; (void)magic;
-    if (s == NULL)
+    if (JS_GetClassID(this_val) != g_crypto_class)
         return JS_ThrowTypeError(ctx, "randomUUID was reached on something that is not a Crypto");
-
-    /* "To generate a random UUID" STEPS 1-2: "Let bytes be a byte sequence of length 16. Fill bytes with
-       cryptographically secure random bytes." */
-    crypto_stream_take(ctx, this_val, s, CRYPTO_DRAW_RANDOM_UUID, b, sizeof b);
-    /* STEP 3: "Set the 4 most significant bits of bytes[6], which represent the UUID version, to 0100."
-       STEP 4: "Set the 2 most significant bits of bytes[8], which represent the UUID variant, to 10." */
-    b[6] = (uint8_t)((b[6] & 0x0F) | 0x40);
-    b[8] = (uint8_t)((b[8] & 0x3F) | 0x80);
-
-    /* STEP 5's concatenation — the four "-" the step writes between bytes 3|4, 5|6, 7|8 and 9|10 — under
-       §10.1.2's own definition of "the hexadecimal representation of a byte": "the two-character string
-       created by expressing value in hexadecimal using ASCII lower hex digits, left-padded with '0' to reach
-       two ASCII lower hex digits". */
-    for (i = 0; i < sizeof b; i++) {
-        if (i == 4 || i == 6 || i == 8 || i == 10)
-            out[n++] = '-';
-        out[n++] = HEX[b[i] >> 4];
-        out[n++] = HEX[b[i] & 0x0F];
-    }
-    DCHECK(n == sizeof out, "§10.1.2's string representation is 36 characters — 32 hex digits and 4 hyphens");
-    /* THE TWO BIT-SETS ARE ASSERTED WHERE THEY BECOME OBSERVABLE, in the STRING rather than in the byte: a
-       page's UUID-shaped regex reads these two positions and nothing else does, so an off-by-one in the
-       layout above would be invisible to an assert on `b`. Byte 6 is characters 14-15 and byte 8 is 19-20. */
-    DCHECK(out[14] == '4', "§10.1.2 step 3's version nibble is not 4 in the string this laid out");
-    DCHECK(out[19] == '8' || out[19] == '9' || out[19] == 'a' || out[19] == 'b',
-           "§10.1.2 step 4's variant bits are not 10 in the string this laid out");
-    return JS_NewStringLen(ctx, out, sizeof out);
+    random_source_uuid(CONCOLIC_ENV_CALL_RANDOM_UUID, out);
+    return JS_NewStringLen(ctx, out, sizeof out - 1);
 }
 
 /* §10.2.1's `[SecureContext] readonly attribute SubtleCrypto subtle`: "The subtle attribute provides an
@@ -285,7 +150,6 @@ static JSValue crypto_get_crypto(JSContext *ctx, JSValueConst this_val, int magi
 static void crypto_install_realm(JSContext *ctx)
 {
     JSValue proto, prev, global, obj, target;
-    CryptoStream *stream;
 
     prev = JS_GetClassProto(ctx, g_crypto_class);
     DCHECK(JS_IsNull(prev), "crypto_install_realm ran twice in one realm");
@@ -313,14 +177,6 @@ static void crypto_install_realm(JSContext *ctx)
     obj = JS_NewObjectProtoClass(ctx, proto, g_crypto_class);
     JS_FreeValue(ctx, proto);
     CHECK(!JS_IsException(obj), "this realm's Crypto could not be allocated");
-    /* The draw counts are built with the realm, never on the first read: a lazily-built record would be
-       created inside whichever FLOW happened to draw first, so it would be that flow's private object and
-       every sibling would get a stream of its own — the same reason core/realm.h builds this whole object
-       eagerly. They start at zero in every realm, which crypto.h argues for as a schedule-independence trade
-       rather than an oversight. */
-    /* A component record block (solver/c_alloc.h), so the record guard faults a draw that skips the capture. */
-    stream = c_alloc_record(sizeof *stream);
-    JS_SetOpaque(obj, stream);
     realm_value_set(ctx, g_obj_slot, obj);
 
     /* WEBCRYPTO §10's `[SameObject] readonly attribute Crypto crypto`, WHOSE DECLARING INTERFACE IS THE
@@ -353,9 +209,7 @@ void crypto_init(JSContext *ctx)
        `crypto.getRandomValues(new ArrayBuffer(8))` is the conversion's TypeError while a float view reaches
        the algorithm and takes step 1's TypeMismatchError. core/idl_args.h's row states the difference. */
     static const IdlArgType GRV_ARGS[] = { IDL_ARRAYBUFFERVIEW };
-    /* THE FINALIZER IS WHAT THE DRAW POSITION COSTS: the record is per realm and malloc'd, so the class that
-       brands the object is also what gives it back. */
-    JSClassDef d = { "Crypto", .finalizer = crypto_finalizer };
+    JSClassDef d = { "Crypto" };
 
     DCHECK(g_obj_slot == JS_INVALID_CLASS_ID, "crypto_init ran twice — the class and the slot are declared once per AGENT");
     /* §14's INTERFACE IS THIS COMPONENT'S DEPENDENCY and is declared here rather than by each host, for the
@@ -364,6 +218,7 @@ void crypto_init(JSContext *ctx)
        DECLARATION order, so SubtleCrypto's prototype exists before this realm's `subtle` can answer with an
        instance of it. */
     subtle_crypto_init(ctx);
+    random_source_init();
     JS_NewClassID(JS_GetRuntime(ctx), &g_crypto_class);
     CHECK(JS_NewClass(JS_GetRuntime(ctx), g_crypto_class, &d) == 0,
           "Crypto: the per-realm prototype slot could not be declared");
@@ -373,10 +228,6 @@ void crypto_init(JSContext *ctx)
     agent_state_realm_slot("crypto", &g_obj_slot, "§10's per-realm Crypto slot, and the declaration latch");
     agent_state_id("crypto", &g_id_get_random_values, "Web Cryptography §10.1.1's getRandomValues");
     agent_state_id("crypto", &g_id_random_uuid, "Web Cryptography §10.1.2's randomUUID");
-    /* THE CLASS IS DECLARED NOW THAT IT CARRIES A FINALIZER. It was held across every successor agent this
-       process could have had while it branded nothing that owned memory, which is the arm core/agent_state.h
-       calls a silence agreeing with a silence; a class whose finalizer frees a malloc'd record is state this
-       component must give back, and the row that gives it back is this one. */
     agent_state_class("crypto", &g_crypto_class,
                       "Web Cryptography §10 Crypto's per-realm prototype slot and brand");
     realm_declare_intrinsic(crypto_install_realm);
@@ -388,5 +239,6 @@ void crypto_free(void)
     g_id_get_random_values = -1;
     g_id_random_uuid = -1;
     g_crypto_class = 0;
+    random_source_free();
     subtle_crypto_free();
 }
