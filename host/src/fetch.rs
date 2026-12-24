@@ -2425,10 +2425,12 @@ impl ZoneFetch {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
-        // Fetch §4.1 Main fetch's last steps. An opaque response's body is null, and Chrome takes the null body of a 204 or of a
-        // HEAD for an empty one.
+        // Fetch §4.1 Main fetch's last steps, as Chrome 159.0.8154.112 takes them: the null body of a 204 or of a HEAD is an empty
+        // one, and an opaque response fails a fetch() by any metadata and an element by what names a digest.
         let integrity = Integrity::parse(&f.r.integrity);
-        if integrity.asks() && (f.tainting == Tainting::Opaque || !integrity.matches(&reply.body)) {
+        let opaque_fails = f.tainting == Tainting::Opaque
+            && (integrity.asks() || (f.r.destination.is_empty() && !f.r.integrity.is_empty()));
+        if opaque_fails || !integrity.matches(&reply.body) {
             return Next::Done(Outcome::NetworkError {
                 how,
                 grants,
