@@ -190,6 +190,11 @@ fn styles_are_those_of_chrome() {
 }
 
 #[test]
+fn media_queries_are_those_of_chrome() {
+    check("media");
+}
+
+#[test]
 fn tokens_and_copies_are_those_of_chrome() {
     check("tokens");
 }

@@ -636,6 +636,7 @@ pub fn tables() -> Tables {
         unforgeable.extend(own.map(|(object, names)| (home, object, names)));
     }
     crate::ambient::console(&mut tables);
+    crate::css::namespace(&mut tables);
     tables.global = (Class::Platform, prototype_home(Home::Window));
     tables.exotic = Exotic {
         own: |interpreter, mem, r, key| {

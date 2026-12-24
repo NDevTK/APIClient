@@ -253,10 +253,14 @@ fn set(
     }
     let quirks = is_quirks(mem, element);
     let mut block = Block::clone(&block(interpreter, mem, r));
-    let sets = match &text {
-        Text::Latin1(units) => parse(store, units, of, quirks, &mut block),
-        Text::Units(units) => parse(store, units, of, quirks, &mut block),
-    };
+    let sets = tokenized(&text, |text| {
+        let mut reader = ValueReader::new(of, text.trimmed(0..text.end()));
+        let mut work = Work::new(u32::MAX);
+        match reader.step(text, store, quirks, &mut block.values, &mut work) {
+            Poll::Ready(sets) => sets,
+            Poll::Pending => panic!("a text of 2^32 units"),
+        }
+    });
     match sets {
         Some(sets) => {
             block.set(of, &sets, important);
@@ -271,26 +275,16 @@ fn set(
     Ok(())
 }
 
-fn parse<U: Unit>(
-    store: &Store,
-    units: &[U],
-    of: Of,
-    quirks: bool,
-    block: &mut Block,
-) -> Option<Vec<(Of, renderer_css::value::Value)>> {
+/// Reads a text by its tokens, in one piece.
+pub fn tokenized<R>(text: &Text, read: impl FnOnce(parser::Text<'_, u16>) -> R) -> R {
+    let units: Vec<u16> = text.units().collect();
     let mut tokens = Tokens::default();
-    let mut work = Work::new(u32::MAX);
-    let read = tokens.step(units, &mut work);
-    assert!(read, "a text of 2^32 units");
-    let text = parser::Text {
-        source: Source { units },
+    let done = tokens.step(&units[..], &mut Work::new(u32::MAX));
+    assert!(done, "a text of 2^32 units");
+    read(parser::Text {
+        source: Source { units: &units[..] },
         tokens: &tokens.list,
-    };
-    let mut reader = ValueReader::new(of, text.trimmed(0..text.end()));
-    match reader.step(text, store, quirks, &mut block.values, &mut work) {
-        Poll::Ready(sets) => sets,
-        Poll::Pending => panic!("a text of 2^32 units"),
-    }
+    })
 }
 
 /// What a property of the object is by its name: §6.6.1's camel-cased, webkit-cased and dashed attributes. A descriptor's is there

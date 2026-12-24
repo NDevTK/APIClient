@@ -232,6 +232,36 @@ pub fn remove(mem: &mut Mem, list: Ref<Listeners>, r: Ref<Listener>) {
     mem.edit(list).all = rest;
 }
 
+/// DOM §2.7 "add an event listener" without options, for cssom-view-1's addListener().
+pub fn listen(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    target: Ref<Object>,
+    kind: Name,
+    callback: Value,
+) {
+    let list = listeners(interpreter, mem, target);
+    if callback != Value::NULL && find(mem, list, kind, callback, 0).is_none() {
+        add(mem, list, kind, callback, 0);
+    }
+}
+
+/// "remove an event listener", for its removeListener().
+pub fn unlisten(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    target: Ref<Object>,
+    kind: Name,
+    callback: Value,
+) {
+    let Some(list) = own(interpreter, mem, target) else {
+        return;
+    };
+    if let Some(found) = find(mem, list, kind, callback, 0) {
+        remove(mem, list, found);
+    }
+}
+
 /// DOM §2.7 "default passive value".
 fn is_passive(interpreter: &Interpreter<'_>, mem: &Mem, kind: Name, target: Ref<Object>) -> bool {
     let kind = interpreter.store.text(kind).to_string();

@@ -161,6 +161,25 @@ pub struct Numeric {
 
 pub const CHANNELS: [&str; 7] = ["rgb", "hsl", "hwb", "lab", "lch", "xyz", "alpha"];
 
+/// A syntax that a reader is given by itself, for no property.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Alone {
+    Length,
+    Ratio,
+    Integer,
+    Resolution,
+    Number,
+}
+
+/// In the order of `Alone`.
+const ALONE: [&str; 5] = [
+    "<length>",
+    "<ratio>",
+    "<integer>",
+    "<resolution>",
+    "<number>",
+];
+
 #[derive(Debug, Default)]
 pub struct Grammar {
     pub keywords: Keywords,
@@ -170,10 +189,16 @@ pub struct Grammar {
     /// Where the definition of each longhand begins, then of each shorthand.
     pub longhands: Vec<u32>,
     pub shorthands: Vec<u32>,
+    alone: Vec<u32>,
     pub colors: Vec<Keyword>,
 }
 
 impl Grammar {
+    /// Where the definition begins.
+    pub fn alone(&self, syntax: Alone) -> u32 {
+        self.alone[syntax as usize]
+    }
+
     /// The definitions, read at the first use.
     pub fn get() -> &'static Grammar {
         static GRAMMAR: OnceLock<Grammar> = OnceLock::new();
@@ -273,6 +298,7 @@ impl Making {
             .iter()
             .map(|p| self.definition(p.syntax))
             .collect();
+        self.grammar.alone = ALONE.map(|syntax| self.definition(syntax)).to_vec();
         for (at, name) in std::mem::take(&mut self.calls) {
             let place = self.types.get(name);
             let place = place.unwrap_or_else(|| panic!("<{name}> has no definition"));

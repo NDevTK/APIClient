@@ -64,6 +64,8 @@ const INTERFACES = `
   KeyboardEvent
   Location
   MathMLElement
+  MediaQueryList
+  MediaQueryListEvent
   MessageChannel
   MessageEvent
   MessagePort

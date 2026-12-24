@@ -1,0 +1,101 @@
+# Google Chrome for Testing 159.0.8154.112
+"" |  | true
+"all" | all | true
+"SCREEN and (min-width:1PX)" | screen and (min-width: 1px) | true
+"print" | print | false
+"not all" | not all | false
+"not screen" | not screen | false
+"only screen and (color)" | only screen and (color) | true
+"screen and (color) and (width)" | screen and (color) and (width) | true
+"screen and (color) or (width)" | not all | false
+"screen or (color)" | not all | false
+"(color) or (width)" | (color) or (width) | true
+"(color) and (width) or (grid)" | not all | false
+"not (color)" | not (color) | false
+"not screen and (color)" | not screen and (color) | false
+"foo" | foo | false
+"foo and (color)" | foo and (color) | false
+"screen, print" | screen, print | true
+"screen," | screen, not all | true
+"screen and" | not all | false
+"and" | not all | false
+"or" | not all | false
+"not" | not all | false
+"only" | not all | false
+"only (color)" | not all | false
+"not not screen" | not all | false
+"screen and not (color)" | screen and not (color) | false
+"(color) and not (width)" | not all | false
+"(width>=1px)" | (width >= 1px) | true
+"(1px<=width<=  2px)" | (1px <= width <= 2px) | false
+"( min-width : 100px )" | (min-width: 100px) | true
+"(foo)" | (foo) | false
+"(foo:bar baz)" | (foo:bar baz) | false
+"foo(bar)" | foo(bar) | false
+"screen;print" | not all | false
+"(" | ( | false
+"(width" | (width) | true
+"{" | not all | false
+"\"a\"" | not all | false
+"(min-width:1.50em)" | (min-width: 1.5em) | true
+"(min-width:calc(1px + 2px))" | (min-width: calc(3px)) | true
+"(aspect-ratio:16/900)" | (aspect-ratio: 16 / 900) | false
+"(aspect-ratio: 16)" | (aspect-ratio: 16 / 1) | false
+"screen and (min-width: 1px) and (max-width: 2px), not print" | screen and (min-width: 1px) and (max-width: 2px), not print | true
+"layer" | not all | false
+"(foo" | (foo | false
+"not (foo) and (color)" | not all | false
+"((color) and (width))" | ((color) and (width)) | true
+"(min-width: 10.0px)" | (min-width: 10px) | true
+"all and (color)" | (color) | true
+"not all and (color)" | not all and (color) | false
+"only all and (color)" | only all and (color) | true
+"(-webkit-min-device-pixel-ratio:1.5)" | (-webkit-min-device-pixel-ratio: 1.5) | false
+"(prefers-color-scheme:DARK)" | (prefers-color-scheme: dark) | false
+"(  FOO  : Bar )" | (  FOO  : Bar ) | false
+"screen and (foo;bar)" | screen and (foo;bar) | false
+"screen /**/ and /**/ (color)" | screen and (color) | true
+"((foo) or (color))" | ((foo) or (color)) | true
+"((foo) and (color) or (width))" | ((foo) and (color) or (width)) | false
+"(not (not (color)))" | (not (not (color))) | true
+"((((width))))" | ((((width)))) | true
+"(1px < width > 9px)" | (1px < width > 9px) | false
+"(1px = width)" | (1px = width) | false
+"(width = 3px)" | (width = 3px) | false
+"(min-width > 1px)" | (min-width > 1px) | false
+"(min-width:1)" | (min-width:1) | false
+"(min-width:-1px)" | (min-width: -1px) | true
+"(min-width:1%)" | (min-width:1%) | false
+"(aspect-ratio > 1)" | (aspect-ratio > 1 / 1) | true
+"(resolution:1dppx)" | (resolution: 1dppx) | true
+"(min-resolution:96dpi)" | (min-resolution: 96dpi) | true
+"(color:8)" | (color: 8) | true
+"(grid:0)" | (grid: 0) | true
+"(monochrome:0)" | (monochrome: 0) | true
+"(prefers-reduced-motion)" | (prefers-reduced-motion) | false
+"(prefers-reduced-motion: reduce)" | (prefers-reduced-motion: reduce) | false
+"(orientation:landscape)" | (orientation: landscape) | true
+"(orientation > portrait)" | (orientation > portrait) | false
+"(width: 1px 2px)" | (width: 1px 2px) | false
+"(width:)" | (width:) | false
+"(WIDTH:3PX)" | (width: 3px) | false
+"(display-mode: standalone)" | (display-mode: standalone) | false
+"(color-gamut: srgb)" | (color-gamut: srgb) | true
+"(color-gamut: p3)" | (color-gamut: p3) | false
+"(max-width: 767.98px)" | (max-width: 767.98px) | false
+"(min-width: 8em)" | (min-width: 8em) | true
+"(min-width: 100vw)" | (min-width: 100vw) | true
+"(-webkit-transform-3d)" | (-webkit-transform-3d) | true
+"(scan)" | (scan) | false
+"(scan: none)" | (scan: none) | false
+"\\73 creen" | screen | true
+[object MediaQueryList] true null false
+undefined undefined undefined undefined
+true
+TypeError Failed to execute 'matchMedia' on 'Window': 1 argument required, but only 0 present.
+true,false,false,true,false,true,true,true,false,true,false,true,false,true,true,true,true,true
+true,true,true,true,false,false,true,true,true,true,true,true,false,false,true,false,true,true,false,false
+[object CSS] function 1 1
+true
+TypeError Failed to execute 'escape' on 'CSS': 1 argument required, but only 0 present.
+TypeError Failed to execute 'supports' on 'CSS': 1 argument required, but only 0 present.

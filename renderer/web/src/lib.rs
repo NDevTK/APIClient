@@ -12,6 +12,7 @@ pub mod collection;
 pub mod convert;
 pub mod cookie;
 pub mod crypto;
+pub mod css;
 pub mod document;
 pub mod element;
 pub mod event;
@@ -21,6 +22,7 @@ pub mod given;
 pub mod handler;
 pub mod headers;
 pub mod markup;
+pub mod media;
 pub mod member;
 pub mod named;
 pub mod node;
@@ -77,6 +79,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
     (Home::Crypto, &[crypto::MEMBERS]),
+    (Home::CSSStyleDeclaration, &[style::MEMBERS]),
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
     (Home::Document, &[
         document::MEMBERS,
@@ -122,6 +125,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::IdleDeadline, &[tasks::IDLE]),
     (Home::Location, &[window::LOCATION]),
     (Home::MathMLElement, &[named::DATASET, style::INLINE]),
+    (Home::MediaQueryList, &[media::LIST]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::MessagePort, &[channel::PORT]),
@@ -152,6 +156,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         crypto::WINDOW,
         ambient::WINDOW,
         channel::WINDOW,
+        media::WINDOW,
     ]),
     (Home::XMLDocument, &[]),
 ];
