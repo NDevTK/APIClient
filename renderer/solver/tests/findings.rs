@@ -536,6 +536,13 @@ fn a_click_of_the_person_runs() {
             Some(Key::Enter),
         ),
         (
+            "p.innerHTML = '<b onclick=\"' + text.replace(/[<>\"\\s]/g, '') + '\">b</b>'",
+            Sink::Handler,
+            "alert(1)",
+            "#p > b:nth-of-type(1)",
+            None,
+        ),
+        (
             "p.innerHTML = '<input type=checkbox style=pointer-events:none>'; p.firstChild.onclick = () => eval(text)",
             Sink::Eval,
             "alert(1)",
@@ -587,7 +594,11 @@ fn a_click_of_the_person_runs() {
             key,
         });
         let is_as_stated = match &found[..] {
-            [one] => one.sink == sink && one.set[0].1 == set && one.steps.last() == Some(&click),
+            [one] => {
+                // Which attack it was is not said.
+                let text = one.set[0].1.replace(['1', '2', '3', '4'], "1");
+                one.sink == sink && text == set && one.steps.last() == Some(&click)
+            }
             _ => false,
         };
         if !is_as_stated {
@@ -639,6 +650,20 @@ fn an_address_that_a_page_came_from_runs() {
     assert_eq!(referrer.as_deref(), Some(opened_from));
 }
 
+/// An address is a program itself: a label and a comment, which a line break ends.
+#[test]
+fn a_program_stands_behind_what_the_text_begins_with() {
+    let store = renderer_page::store();
+    let script = "if (document.referrer !== '') eval(unescape(document.referrer));";
+    let explorer = solved(&store, script, VISIT);
+    let steps: Vec<_> = explorer.findings.iter().map(|of| &of.steps[..]).collect();
+    let [[Step::Open { referrer, .. }]] = steps[..] else {
+        panic!("one finding: {steps:?} {:?}", explorer.unsought());
+    };
+    let opened_from = "http://attacker.aa/%0Aalert(2)//";
+    assert_eq!(referrer.as_deref(), Some(opened_from));
+}
+
 /// A page whose text cannot leave its path is not attacked, and one that nobody could attack says so.
 #[test]
 fn what_is_not_sought_is_said() {
@@ -650,6 +675,10 @@ fn what_is_not_sought_is_said() {
     };
     let load = "var s = document.createElement('script'); s.src = '/p/' + name; p.append(s);";
     assert_eq!(of(load), [""; 0]);
+    let framed = "var f = document.createElement('iframe'); f.src = name; p.append(f);";
+    let comes =
+        "an attacker's text comes to iframe.src, and none was found that runs a program there";
+    assert_eq!(of(framed), [comes]);
     assert_eq!(
         of("p.onkeydown = print; p.onclick = print"),
         ["an act of the person was not done: keydown"]

@@ -19,10 +19,10 @@ use renderer_heap::{Ref, Value};
 use renderer_html::Parser;
 use renderer_js::origin::Bound;
 use renderer_js::store::Name;
-use renderer_js::unknown::{self, Holds};
+use renderer_js::unknown;
 use renderer_js::{interpret, text};
 use renderer_page::source::Class;
-use renderer_string_domain::{Place, Test};
+use renderer_string_domain::Place;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -83,6 +83,11 @@ pub enum Sink {
     Link,
     /// The address that a form is sent to.
     Form,
+    /// The address of a frame.
+    ///
+    /// Residual: no frame has a document yet, so no program in one runs. The diff that builds them fires these too; until then the result
+    /// says that an attacker's text comes there.
+    Frame,
     /// The address that a script is loaded from.
     Script,
     /// The text that a script element holds.
@@ -108,6 +113,7 @@ impl Sink {
             Sink::Location => "location",
             Sink::Link => "a.href",
             Sink::Form => "form.action",
+            Sink::Frame => "iframe.src",
             Sink::Script => "script.src",
             Sink::ScriptText => "script.text",
             Sink::Eval => "eval",
@@ -193,6 +199,8 @@ pub(crate) struct Site {
 pub(crate) struct Sites {
     /// What this loses: of two cuts of one source at one call with the same callers, the first that fires is stated alone.
     fired: HashSet<Rc<Site>>,
+    /// Those that a path came to with nothing in what the attacker sets.
+    filled: HashSet<Rc<Site>>,
     /// Those where no program was found to run and nothing proves that none does, with the sink of each.
     open: HashMap<Rc<Site>, Sink>,
     /// The questions that the sources were asked on each path that came with these digests of them.
@@ -271,6 +279,7 @@ impl Explorer<'_> {
         let sink = match () {
             () if named("href") => Sink::Link,
             () if named("action") => Sink::Form,
+            () if named("src") => Sink::Frame,
             () => Sink::Location,
         };
         self.reach(here, sink, text, &Takes::Address);
@@ -279,6 +288,13 @@ impl Explorer<'_> {
     /// The page asks for a script at the address `text`.
     pub(crate) fn loads(&mut self, here: &Here, text: Value) {
         self.reach(here, Sink::Script, text, &Takes::Address);
+    }
+
+    /// The page stands, with the frames that it has.
+    pub(crate) fn frames(&mut self, here: &Here) {
+        for address in self.pages.framed(&self.world) {
+            self.reach(here, Sink::Frame, address, &Takes::Address);
+        }
     }
 
     /// The page makes a program of the text `given`.
@@ -391,6 +407,9 @@ impl Explorer<'_> {
         if self.sites.fired.contains(&site) || !self.sites.is_new(tried, asked) {
             return;
         }
+        if at == end && self.sites.filled.insert(site.clone()) {
+            self.fills(&way, steps.clone(), at);
+        }
         self.attacks += 1;
         self.seek_attack(Attack {
             number: self.attacks,
@@ -405,6 +424,15 @@ impl Explorer<'_> {
             turn: 0,
             is_open: false,
         });
+    }
+
+    /// What the attacker sets is empty on the path, so no unit of it says what the page does with it from here on, such as the code of a
+    /// listener or the address of a link. Another path goes on with a text there.
+    fn fills(&mut self, way: &Way, steps: Vec<Step>, at: u32) {
+        let fact = Fact::holding(Text::from("1"), Place::At(at), steps);
+        let sought = way.seeking(fact.clone());
+        let aim = Aim::fill(way.questions());
+        self.seek(way, &sought, Some(&Learned::Text(fact)), aim);
     }
 
     /// Where the parser stands once it has read the text that a script writes up to this unit, and the calls that write it.
@@ -449,47 +477,36 @@ impl Explorer<'_> {
             return;
         }
         let program = format!("alert({})", attack.number);
-        let exact = |texts: Vec<String>| {
-            let texts = texts.iter().map(|text| Text::from(&text[..]));
-            (texts.collect(), Place::At(of.at))
+        let exact = |text: String| (Text::from(&text[..]), Place::At(of.at));
+        let behind = |from| Place::First {
+            from,
+            least: 0,
+            most: u32::MAX,
         };
-        let (shots, place): (Vec<Text>, _) = match &of.site.place {
-            Stands::Address(before) => exact(addresses(of.sink, before, &program)),
-            Stands::Program(places) => exact(
-                places
-                    .iter()
-                    .map(|at| program::text(*at, &program))
-                    .collect(),
-            ),
+        let shots: Vec<(Text, Place)> = match &of.site.place {
+            Stands::Address(before) => {
+                let texts = addresses(of.sink, before, &program).into_iter();
+                texts.map(exact).collect()
+            }
+            Stands::Program(places) => {
+                let texts = places.iter().map(|at| program::text(*at, &program));
+                // Behind what the attacker's own text has to begin with: an address is a label and a comment.
+                let line = Text::from(&format!("\n{program}//")[..]);
+                texts.map(exact).chain([(line, behind(of.at))]).collect()
+            }
             Stands::Markup(place) => {
                 let runs = of.sink == Sink::DocumentWrite;
-                let anywhere = Place::First {
-                    from: 0,
-                    least: 0,
-                    most: u32::MAX,
-                };
-                (breakouts(self.store, *place, &program, runs), anywhere)
+                let texts = breakouts(self.store, *place, &program, runs).into_iter();
+                texts.map(|text| (text, behind(0))).collect()
             }
         };
-        let Some(payload) = shots.into_iter().nth(attack.turn) else {
+        let Some((payload, place)) = shots.into_iter().nth(attack.turn) else {
             if attack.is_open {
                 self.sites.open.insert(of.site.clone(), of.sink);
             }
             return;
         };
-        let fact = Fact {
-            test: Test::Holds {
-                text: payload.clone(),
-                place,
-            },
-            yes: true,
-            given: true,
-            holds: Holds::AtHand,
-            steps: of.steps.clone(),
-            number: None,
-            pattern: None,
-            held: Vec::new(),
-        };
+        let fact = Fact::holding(payload.clone(), place, of.steps.clone());
         let payload = spelled(&payload, &of.steps);
         let aim = Aim::attack(Attack { payload, ..attack });
         let sought = of.way.seeking(fact.clone());
