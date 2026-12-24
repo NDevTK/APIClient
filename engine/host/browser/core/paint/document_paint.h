@@ -93,6 +93,9 @@ DocumentPaintFrame *document_paint_begin(JSContext *ctx, lxb_dom_document_t *doc
    `_paintFramesPatched` standing for a hover over a scrolled page with a transformed box. */
 DocumentPaintFrame *document_paint_begin_patch(JSContext *ctx);
 bool document_paint_is_patched(const DocumentPaintFrame *f);
+/* Whether the marks a finished patched frame took stand where the document lays them now, asked once the layout it was painted on
+   was left: no scroll bar came or went since `kept`'s paint, and each box scrolls as far as it did. */
+bool document_paint_patch_stands(const DocumentPaintFrame *f, const KeptPaint *kept);
 bool document_paint_step(DocumentPaintFrame *f);
 /* Whether the next offer's geometry is answered (core/paint/box_paint.h's box_paint_ready: its element's client
    rectangles and the offer's own asks, under a resting drive opened on the entered job), so the offer reads
