@@ -16,9 +16,8 @@ record! {
     pub struct Unknown = 5 {
         /// Whether the path has settled that it is falsy (1) or truthy (2); 0 while it has not.
         truth: u16,
-        /// Whether it is its source's text, or joined and cut of known texts and such at known places, whatever that text is.
-        /// Any other unknown may have been made another way from another text.
-        whole: u16,
+        /// 1 where [`made`] found that its text says for every text of its sources how it is made of them.
+        for_every: u16,
         gap: u16,
         /// The value a question has settled it to be, or a hole.
         settled: Value,
@@ -170,14 +169,14 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
     let (r, unknown) = mem.make::<Unknown>(0);
     unknown.source = Value::name(source.0);
     unknown.example = example;
+    let v = Value::handle::<{ tag::UNKNOWN }, _>(r);
     if text::is_text(example) {
         // Whatever is made of this text says so of each unit.
         let part = text::part(store, mem, r, example);
-        let unknown = mem.edit(r);
-        unknown.example = part;
-        unknown.whole = 1;
+        mem.edit(r).example = part;
+        made(store, mem, v, Made::Read);
     }
-    Value::handle::<{ tag::UNKNOWN }, _>(r)
+    v
 }
 
 /// Runs `operation` on the values if the path knows them. Otherwise the result is an unknown made of them, whose example
@@ -212,28 +211,53 @@ pub fn operate<const N: usize>(
     Value::handle::<{ tag::UNKNOWN }, _>(r)
 }
 
-/// Whether a value is the same text, or the same but for its source's units, whatever its source holds.
-pub fn is_whole(mem: &Mem, v: Value) -> bool {
-    known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).whole != 0)
+/// What a question about a value says of the texts from outside.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub enum Holds {
+    /// It is asked so of the text at hand. Another may be asked something else, and nothing is proven by it.
+    #[default]
+    AtHand,
+    /// Every text is asked the same, with its own units in the place of these.
+    ForEvery,
 }
 
-/// Says of `cut`, a cut of `v` between places that `counted` say, that it is as whole as `v` if these are known.
-pub fn cut(mem: &mut Mem, cut: Value, v: Value, counted: &[Value]) {
-    if is_whole(mem, v)
-        && counted.iter().all(|v| known(mem, *v).is_some())
-        && let Some(r) = as_unknown(cut)
-    {
-        mem.edit(r).whole = 1;
-    }
+/// How a text was made of others, as far as `made` has to know it.
+pub enum Made<'a> {
+    Read,
+    Joined(Value, Value),
+    /// A cut of the first between places that the others give.
+    Cut(Value, &'a [Value]),
 }
 
-/// Says of `joined`, the text `a` with `b` behind it, that it is as whole as they are.
-pub fn joined(mem: &mut Mem, joined: Value, a: Value, b: Value) {
-    if is_whole(mem, a)
-        && is_whole(mem, b)
-        && let Some(r) = as_unknown(joined)
-    {
-        mem.edit(r).whole = 1;
+/// Finds whether the unknown `v`, whose example was just made so, holds for every text. Nothing else says that it does: what
+/// is not listed here holds for the text at hand alone.
+pub fn made(store: &Store, mem: &mut Mem, v: Value, how: Made<'_>) {
+    let holds = |v| holds(mem, v) == Holds::ForEvery;
+    let example = example(mem, v).filter(|v| text::is_text(*v));
+    let (Some(r), Some(example)) = (as_unknown(v), example) else {
+        return;
+    };
+    let every = match how {
+        // Whatever the source holds is what is read.
+        Made::Read => true,
+        // A join has all units of both, in order.
+        Made::Joined(a, b) => holds(a) && holds(b),
+        // The same places of a text that is itself so, if the cut says them: the units between them depend on nothing else.
+        Made::Cut(of, places) => {
+            holds(of)
+                && places.iter().all(|v| known(mem, *v).is_some())
+                && text::says_places(store, mem, example)
+        }
+    };
+    mem.edit(r).for_every = u16::from(every);
+}
+
+/// What a question about the value says. A value the path knows is the same on every path with the same answers.
+pub fn holds(mem: &Mem, v: Value) -> Holds {
+    if known(mem, v).is_some() || as_unknown(v).is_some_and(|r| mem.get(r).for_every != 0) {
+        Holds::ForEvery
+    } else {
+        Holds::AtHand
     }
 }
 

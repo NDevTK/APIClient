@@ -195,6 +195,9 @@ impl<'s> Explorer<'s> {
                 }
             }
             Answer::None if seek.plan.proves => {
+                if cfg!(debug_assertions) {
+                    self.refute(&seek);
+                }
                 self.counts.proven += 1;
                 return;
             }
@@ -230,6 +233,18 @@ impl<'s> Explorer<'s> {
             ..
         } = seek;
         aim.tried.push((source, held.clone()));
+        let (root, way) = self.back(&of, source, held);
+        let from = aim.question + 1;
+        self.queue.push_back(Item::World(Box::new(Waiting {
+            root,
+            way,
+            from,
+            aim: Some(aim),
+        })));
+    }
+
+    /// The path `of` as it stands at its read of the source, where it finds this text.
+    fn back(&mut self, of: &Way, source: Name, held: Text) -> (Root, Way) {
         let read = of.source(source).expect("a plan is for a source");
         let read = read.read.clone();
         let kept = read.root.borrow_mut().take();
@@ -240,7 +255,7 @@ impl<'s> Explorer<'s> {
         *read.root.borrow_mut() = Some(other);
         let mut way = read.way.clone();
         // The sources it read later hold what the path found there, not what they held on the visit.
-        let later = of.sources.into_iter().map(|of| (of.name, of.held));
+        let later = of.sources.iter().map(|of| (of.name, of.held.clone()));
         let later = later.filter(|(other, _)| *other != source && way.source(*other).is_none());
         way.later = later.collect();
         way.sources.push(Source {
@@ -249,13 +264,73 @@ impl<'s> Explorer<'s> {
             facts: Trail::default(),
             read,
         });
-        let from = aim.question + 1;
-        self.queue.push_back(Item::World(Box::new(Waiting {
-            root,
+        (root, way)
+    }
+
+    /// In a debug build, asks the page itself about a proof: no text of up to three of the letters that the facts name leads to
+    /// the arm. A text that does says that one of them holds for every text only by its word.
+    fn refute(&mut self, seek: &Seek) {
+        let letters = seek.plan.letters(&seek.arm.sources);
+        let mut texts: Vec<Vec<u16>> = vec![Vec::new()];
+        let mut at = 0;
+        while at < texts.len() {
+            let text = texts[at].clone();
+            at += 1;
+            if text.len() < 3 {
+                texts.extend(
+                    letters
+                        .iter()
+                        .map(|letter| [&text[..], &[*letter]].concat()),
+                );
+            }
+            let held = Text::from_units(&text);
+            let comes = self.comes(seek, held.clone());
+            let facts = seek.arm.source(seek.plan.source).map(|of| &of.facts);
+            assert!(
+                !comes,
+                "{:?} leads to an arm that was proven to have no text. What was taken to hold for every text: {facts:?}",
+                held.to_string()
+            );
+        }
+    }
+
+    /// Whether the path comes to the aim's question with the aim's answers where the source holds this text, as far as a little
+    /// work shows it.
+    fn comes(&mut self, seek: &Seek, held: Text) -> bool {
+        let printed = std::mem::take(&mut self.interpreter.printed);
+        let (root, way) = self.back(&seek.of, seek.plan.source, held);
+        let mut here = Here {
             way,
-            from,
-            aim: Some(aim),
-        })));
+            from: u32::MAX,
+            aim: None,
+        };
+        self.enter(root);
+        let mut work = Work::new(1 << 16);
+        let comes = loop {
+            let path = self.world.anchor::<Path>();
+            let world = &mut self.world;
+            match self
+                .interpreter
+                .run(&mut world.mem, &mut world.stack, path, &mut work)
+            {
+                Rest::Full => self.world.collect(),
+                Rest::Missing(code) => renderer_js::make(self.store, code, u32::MAX >> 1),
+                Rest::Source { source, example } => self.read(&mut here, source, example),
+                Rest::Fork { likely, .. } if here.way.questions() == seek.aim.question => {
+                    break here.way.answered(&seek.aim.before) && likely == Some(seek.aim.answer);
+                }
+                Rest::Fork { likely, .. } => {
+                    let Some(answer) = likely else { break false };
+                    here.way = here.way.with(answer, likely, None);
+                    let path = self.world.anchor::<Path>();
+                    self.world.mem.edit(path).answer(answer);
+                }
+                Rest::Quantum | Rest::Done(_) | Rest::Thrown(_) => break false,
+            }
+        };
+        drop(self.leave());
+        self.interpreter.printed = printed;
+        comes
     }
 
     fn enter(&mut self, root: Root) {

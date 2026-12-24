@@ -5,7 +5,8 @@ use crate::way::Source;
 use renderer_base::Text;
 use renderer_js::origin::{ALL, Places};
 use renderer_js::store::Name;
-use renderer_string_domain::{Cut, Question, Stage};
+use renderer_js::unknown::Holds;
+use renderer_string_domain::{Cut, Question, Stage, Test};
 
 /// Some units of what a source holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -27,8 +28,8 @@ enum Kind {
     Parts,
     /// Seeks the whole text with every fact.
     Whole,
-    /// The same with the exact facts alone. What the others say of another text, only the page itself shows.
-    Exact,
+    /// The same with the facts alone that hold for every text. What the others say of another one, only the page itself shows.
+    ForEvery,
 }
 
 /// What is sought so that a source's text has every answer of a path.
@@ -68,14 +69,14 @@ impl Plan {
             return Vec::new();
         };
         let mut parts = vec![sought.run];
-        let last = sought.exact;
+        let last = sought.holds;
         let mut all = true;
         for fact in source.facts.iter() {
             // One that says nothing the domain asks leaves more texts, never fewer.
             let Some(sought) = Sought::of(fact, name, whole, &source.held, of) else {
                 continue;
             };
-            all &= sought.exact;
+            all &= sought.holds == Holds::ForEvery;
             if fact.given && parts.iter().all(|part| part.is_apart(sought.run)) {
                 parts.push(sought.run);
             }
@@ -92,8 +93,8 @@ impl Plan {
             plans.push(plan(Kind::Parts, parts, false));
         }
         plans.push(plan(Kind::Whole, vec![whole], all));
-        if !all && last {
-            plans.push(plan(Kind::Exact, vec![whole], true));
+        if !all && last == Holds::ForEvery {
+            plans.push(plan(Kind::ForEvery, vec![whole], true));
         }
         plans
     }
@@ -107,7 +108,7 @@ impl Plan {
             let Some(sought) = Sought::of(fact, self.source, part, held, of) else {
                 continue;
             };
-            if self.kind == Kind::Exact && !sought.exact {
+            if self.kind == Kind::ForEvery && sought.holds != Holds::ForEvery {
                 continue;
             }
             // What the text does not have yet of a part that is found later is not asked.
@@ -139,6 +140,30 @@ impl Plan {
         Text::from_units(&units)
     }
 
+    /// A few units that the facts about the source name, and one that they do not.
+    pub fn letters(&self, of: &[Source]) -> Vec<u16> {
+        let source = source(of, self.source);
+        let known = source.facts.iter().flat_map(|fact| {
+            let test = match &fact.test {
+                Test::Equal(text) | Test::Holds { text, .. } => Some(text),
+                _ => None,
+            };
+            let steps = fact.steps.iter().filter_map(|step| match step {
+                Step::Known(text) => Some(text),
+                _ => None,
+            });
+            test.into_iter().chain(steps)
+        });
+        let mut letters: Vec<u16> = Vec::new();
+        for unit in known.flat_map(Text::units) {
+            if letters.len() < 4 && !letters.contains(&unit) {
+                letters.push(unit);
+            }
+        }
+        letters.extend((0x61..).find(|unit| !letters.contains(unit)));
+        letters
+    }
+
     pub fn is_at_end(&self) -> bool {
         self.left.is_empty()
     }
@@ -152,8 +177,8 @@ fn source(of: &[Source], name: Name) -> &Source {
 /// How the text of a fact comes from the units that are sought.
 struct Sought {
     stages: Vec<Stage>,
-    /// Whether the fact is about these stages of every text the source may hold, whatever other sources do.
-    exact: bool,
+    /// `ForEvery` where the fact asks this of every text the source may hold, whatever other sources do.
+    holds: Holds,
     /// How long it is as the sources stand, and which units of the source it has there, from the unit numbered `at` on.
     length: u32,
     at: u32,
@@ -183,7 +208,11 @@ impl Sought {
                     };
                     let mut sought = Sought {
                         stages: Vec::new(),
-                        exact: fact.exact && fact.sources().all(|source| source == name),
+                        holds: if fact.sources().all(|source| source == name) {
+                            fact.holds
+                        } else {
+                            Holds::AtHand
+                        },
                         length,
                         at: 0,
                         run: Part {

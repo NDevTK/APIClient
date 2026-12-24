@@ -6,7 +6,7 @@ use renderer_heap::{Mem, Value};
 use renderer_js::origin::{self, Places};
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_js::unknown::{self, Question};
+use renderer_js::unknown::{self, Holds, Question};
 use renderer_string_domain::{Interval, Test};
 
 /// What makes the text a question was about, in the order in which it is put together: see [`origin::Step`].
@@ -28,9 +28,8 @@ pub(crate) struct Fact {
     pub yes: bool,
     /// Whether the path was given the answer: the texts it holds do not have it. `Way::with` says so.
     pub given: bool,
-    /// Whether another text from outside would be asked the same with its own units in the place of these: see
-    /// [`unknown::is_whole`]. Of any other fact it is only likely.
-    pub exact: bool,
+    /// `ForEvery` only where [`unknown::made`] found it of the text, and the value it is compared with is known.
+    pub holds: Holds,
     pub steps: Vec<Step>,
 }
 
@@ -101,25 +100,25 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
     // The text asked about, if the value is a text that some unknown has a part in.
     let of_outside = |v: Value| {
         let example = unknown::example(mem, v).filter(|v| text::is_text(*v))?;
-        let exact = unknown::is_whole(mem, v);
+        let holds = unknown::holds(mem, v);
         let steps: Vec<_> = steps(store, mem, example);
         let outside = steps
             .iter()
             .any(|step| matches!(step, Step::Of(_) | Step::Made));
-        outside.then_some((steps, exact))
+        outside.then_some((steps, holds))
     };
     let about = |v, test| {
-        of_outside(v).map_or(Said::Nothing, |(steps, exact)| {
+        of_outside(v).map_or(Said::Nothing, |(steps, holds)| {
             Said::Fact(Fact {
                 test,
                 yes,
                 given: false,
-                exact,
+                holds,
                 steps,
             })
         })
     };
-    let (compare, (steps, exact), other) = match question {
+    let (compare, (steps, holds), other) = match question {
         // ECMAScript §7.1.2 ToBoolean: every text but the empty one is true.
         Question::Truth(v) => {
             let test = Test::Length {
@@ -144,7 +143,10 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             (Some(_), Some(_)) => return Said::Untold,
         },
     };
-    let exact = exact && unknown::known(mem, other).is_some();
+    let holds = match unknown::known(mem, other) {
+        Some(_) => holds,
+        None => Holds::AtHand,
+    };
     let Some(other) = unknown::example(mem, other) else {
         return Said::Untold;
     };
@@ -160,7 +162,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
             test,
             yes: yes == equal,
             given: false,
-            exact,
+            holds,
             steps,
         });
     }
@@ -177,7 +179,7 @@ pub(crate) fn said(store: &Store, mem: &Mem, question: Question, yes: bool) -> S
         },
         yes: yes != unequal,
         given: false,
-        exact,
+        holds,
         steps,
     })
 }

@@ -602,6 +602,20 @@ pub fn runs(store: &Store, mem: &Mem, v: Value, start: u32, len: u32) -> Vec<Run
     runs
 }
 
+/// Whether a text says between which places it was cut, or is no cut of an unknown's.
+pub fn says_places(store: &Store, mem: &Mem, v: Value) -> bool {
+    if head(store, mem, v).1 & PARTS == 0 {
+        return true;
+    }
+    match form(mem, v) {
+        Form::Cut { .. } => {
+            let r: Ref<Cut> = v.as_handle::<{ tag::TEXT }, _>().expect("a text");
+            mem.get(r).window.some().is_some()
+        }
+        _ => true,
+    }
+}
+
 /// What a text was made of last.
 pub enum Made {
     /// No unknown has a part in it.

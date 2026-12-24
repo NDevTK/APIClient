@@ -1473,7 +1473,12 @@ impl<'s> Interpreter<'s> {
         let second = from.next().unwrap_or_default();
         let v = unknown::operate(mem, [first, second], |_, _| example);
         if native.is_some_and(|native| NATIVES[native as usize].1 == Name::SLICE) {
-            unknown::cut(mem, v, given[0], &given[1..]);
+            unknown::made(
+                self.store,
+                mem,
+                v,
+                unknown::Made::Cut(given[0], &given[1..]),
+            );
         }
         v
     }
@@ -1526,7 +1531,7 @@ fn apply(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value 
     });
     if math == Math::Add {
         // An operand whose text comes from outside makes this a join.
-        unknown::joined(mem, v, a, b);
+        unknown::made(store, mem, v, unknown::Made::Joined(a, b));
     }
     v
 }
