@@ -51,6 +51,10 @@ impl Default for Limits {
     }
 }
 
+/// How long a process the zone waits for in place may say nothing once the host ends, past the seconds an honest one's
+/// longest such answer takes on a loaded machine, so no process keeps the person from quitting.
+const CLOSE_GRACE: Duration = Duration::from_secs(10);
+
 /// Why an engine process can answer nothing more: it broke the protocol or ended. The process is gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EngineFailure(pub String);
@@ -373,7 +377,13 @@ impl EngineProcess {
                 .peer
                 .as_mut()
                 .expect("a process that has not failed has its peer")
-                .next_event();
+                .next_event_or_close(CLOSE_GRACE);
+            let Some(ev) = ev else {
+                let why = format!(
+                    "the engine process said nothing for {CLOSE_GRACE:?} of the browser's end"
+                );
+                return Err(self.fail(why, Duration::ZERO));
+            };
             self.absorb(ev)?;
         }
     }

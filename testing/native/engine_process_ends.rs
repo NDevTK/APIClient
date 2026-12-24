@@ -1,7 +1,7 @@
 //! The zone against engine processes that break the conversation: one that closes its channel and spins, one
 //! that sends an oversized frame and one that sends a malformed frame each fail the call that was out and end
 //! within the pump's bound, one that sends more than the zone takes fails without filling the zone's memory, and one that
-//! never answers holds no other instance. The control is an honest
+//! never answers holds no other instance and no person who quits. The control is an honest
 //! stand-in that answers its module, one step and its teardown. A sealed engine process that DFAILs delivers
 //! its `@E` record to the zone and ends by SIGABRT, beside a stand-in that seals without routing its records,
 //! which the engine role's allowlist kills by SIGSYS when the panic writes to stderr. A sealed thread whose
@@ -525,6 +525,22 @@ fn main() {
     // allowlist answers EPERM rather than killing the process.
     let (out, end) = records_and_end(&pump, "arena-trim");
     assert_eq!(end, Exit::Code(0), "the arena stand-in: {out:?}");
+    // One the zone waits for in place, and which never answers, does not keep the person from quitting. The control is the
+    // honest one above, which nothing hurries.
+    let mut mute = spawn(&pump, "silent");
+    apiclient_sandbox::platform::arm_stop_request();
+    let quit = std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_millis(500));
+        apiclient_sandbox::platform::raise_close_request();
+    });
+    let t = Instant::now();
+    let why = failure(mute.qjs_step());
+    quit.join().expect("the person's quit");
+    assert!(
+        why.contains("said nothing for 10s of the browser's end"),
+        "{why}"
+    );
+    assert!(t.elapsed() < Duration::from_secs(15), "{:?}", t.elapsed());
     #[cfg(any(target_os = "linux", windows))]
     grant_under_the_process_limit(&pump);
     println!("engine_process_ends: every row holds");

@@ -195,6 +195,9 @@ struct Chrome<S, F: FnMut(Picture, &S)> {
 impl<S: Shown, F: FnMut(Picture, &S)> Chrome<S, F> {
     /// The zone's latest state drawn and shown, seating an instance where none is.
     fn draw(&mut self) -> Result<(), EngineFailure> {
+        if self.process.is_none() && apiclient_sandbox::platform::closing() {
+            return Ok(());
+        }
         let state = self
             .latest
             .clone()

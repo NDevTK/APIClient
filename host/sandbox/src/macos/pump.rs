@@ -457,16 +457,24 @@ impl Pump {
     /// The peer's next event, waiting for one while every other peer is served.
     pub(crate) fn next(&mut self, id: u64) -> PeerEvent {
         loop {
-            assert!(!self.entry(id).abandoned, "an abandoned peer is not read");
-            if let Some(ev) = self.take(id) {
+            if let Some(ev) = self.turn_for(id, None) {
                 return ev;
             }
-            assert!(
-                self.entry(id).process.is_some(),
-                "peer {id} was read after its Ended, which is its last event"
-            );
-            self.turn(true, None);
         }
+    }
+
+    /// The peer's next event, after one wait at most, which a stop, a wake or `until` ends too.
+    pub(crate) fn turn_for(&mut self, id: u64, until: Option<Instant>) -> Option<PeerEvent> {
+        assert!(!self.entry(id).abandoned, "an abandoned peer is not read");
+        if let Some(ev) = self.take(id) {
+            return Some(ev);
+        }
+        assert!(
+            self.entry(id).process.is_some(),
+            "peer {id} was read after its Ended, which is its last event"
+        );
+        self.turn(true, until);
+        self.take(id)
     }
 
     /// The person's stop or a wake, waited for with no peer left to report anything.
@@ -523,6 +531,11 @@ impl Pump {
             .process
             .as_ref()
             .map_or_else(Vec::new, Process::pids)
+    }
+
+    /// When the peer was last heard (Inbox::heard).
+    pub(crate) fn heard(&mut self, id: u64) -> Instant {
+        self.entry(id).inbox.heard()
     }
 
     /// Peer::unsent.
