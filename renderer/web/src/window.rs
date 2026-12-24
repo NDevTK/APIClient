@@ -61,7 +61,9 @@ record! {
         pub areas: [Value; 2],
                 pub cookies: Ref<Cookies>,
         /// File API §8 "blob URL store", once a script made an address: see `blob`.
-        pub blobs: Ref<Map>,
+                pub blobs: Ref<Map>,
+        /// See `refresh`: a hole, what is planned until the document is loaded, or true.
+        pub refresh: Value,
     }
 }
 
@@ -268,7 +270,7 @@ fn make(
     (new.tasks, new.past) = (tasks, past);
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     (new.event, new.address) = (Value::UNDEFINED, Value::HOLE);
-    new.areas = [Value::HOLE; 2];
+    (new.areas, new.refresh) = ([Value::HOLE; 2], Value::HOLE);
     platform::unforgeable(interpreter, mem, document, Home::Document);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     platform::set(

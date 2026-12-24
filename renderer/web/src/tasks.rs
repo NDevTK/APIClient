@@ -9,6 +9,7 @@ use crate::given::Given;
 use crate::import_map::ImportMap;
 use crate::member::{Built, does, web};
 use crate::platform;
+use crate::refresh;
 use crate::request::{self, Request};
 use crate::visit::{self, Happened};
 use crate::window;
@@ -696,7 +697,12 @@ pub fn becomes(s: &mut Step<'_, '_>) -> Next {
             let overrides = crate::target::OVERRIDES;
             send(s, home, "pageshow", flags, &given, global, overrides, 3)
         }
-        _ => Next::Return(Value::UNDEFINED),
+        _ => {
+            if is_complete {
+                refresh::loaded(s.interpreter, s.mem);
+            }
+            Next::Return(Value::UNDEFINED)
+        }
     }
 }
 

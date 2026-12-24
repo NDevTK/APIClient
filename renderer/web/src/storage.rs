@@ -3,11 +3,13 @@
 //! What the visit found there comes from outside, so the first read of a key asks who holds it, also of one the visit found no
 //! item for: another visit may find one. What the page itself wrote, or took away, it finds without asking.
 
+use crate::event;
 use crate::exception;
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does, steps, web};
 use crate::named;
 use crate::platform;
+use crate::tasks;
 use crate::visit::{self, Happened};
 use crate::window;
 use renderer_heap::{Mem, Ref, Value, record};
@@ -18,6 +20,7 @@ use renderer_js::machine::{A, B, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
 use renderer_js::object::{Object, ObjectValue, tag};
 use renderer_js::property::{Got, Key, Place, Property};
+use renderer_js::realm::Intrinsic;
 use renderer_js::store::{Name, PLAIN, Store};
 use renderer_js::text;
 
@@ -91,12 +94,8 @@ pub const MEMBERS: &[Built] = &[
     }),
     does("clear", |call| {
         let of = area(call.mem, call.this_node());
-        let (items, absent) = (call.mem.get(of).items, call.mem.get(of).absent);
-        Map::clear(call.mem, items);
-        Map::clear(call.mem, absent);
-        let of = call.mem.edit(of);
-        (of.size, of.is_cleared) = (0, 1);
-        let kind = of.kind();
+        empty(call.mem, of);
+        let kind = call.mem.get(of).kind();
         note(call.interpreter, call.mem, kind, None, None);
         Ok(Value::UNDEFINED)
     }),
@@ -104,23 +103,27 @@ pub const MEMBERS: &[Built] = &[
 
 /// The members of a window.
 pub const WINDOW: &[Built] = &[
-    does(NAMES[0], |call| Ok(object(call, Kind::Local))),
-    does(NAMES[1], |call| Ok(object(call, Kind::Session))),
+    does(NAMES[0], |call| {
+        Ok(object(call.interpreter, call.mem, Kind::Local))
+    }),
+    does(NAMES[1], |call| {
+        Ok(object(call.interpreter, call.mem, Kind::Session))
+    }),
 ];
 
 /// Residual: a document of an opaque origin has no areas, and `localStorage` throws a SecurityError there. A window learns its
 /// document's origin with the parser of URLs; until then a page of a `data:` address finds an empty area.
-fn object(call: &mut Call<'_, '_>, kind: Kind) -> Value {
-    let window = window::window(call.interpreter, call.mem);
-    let kept = call.mem.get(window).areas[kind as usize];
+fn object(interpreter: &mut Interpreter<'_>, mem: &mut Mem, kind: Kind) -> Value {
+    let window = window::window(interpreter, mem);
+    let kept = mem.get(window).areas[kind as usize];
     if kept.as_object().is_some() {
         return kept;
     }
-    let of = of_window(call.interpreter, call.mem, kind);
+    let of = of_window(interpreter, mem, kind);
     let state = Value::handle::<{ tag::STATE }, _>(of);
-    let made = platform::make(call.interpreter, call.mem, Home::Storage, state);
+    let made = platform::make(interpreter, mem, Home::Storage, state);
     let made = Value::object(made);
-    call.mem.edit(window).areas[kind as usize] = made;
+    mem.edit(window).areas[kind as usize] = made;
     made
 }
 
@@ -152,6 +155,49 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, kind: Kind, items: &[(
         let to = mem.get(of).items;
         Map::add(store, mem, to, Value::name(key.0), value, Value::int(1));
     }
+}
+
+/// HTML §12.2.1 "broadcast" as the other documents see it: the item is what another wrote, and the event `storage` says so. `by`:
+/// whose address the event has, or none where nobody is told.
+pub fn changed(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    kind: Kind,
+    [key, value, by]: [Option<&str>; 3],
+) {
+    let (of, store) = (of_window(interpreter, mem, kind), interpreter.store);
+    let name = key.map(|key| store.name(key));
+    let old = name.and_then(|name| {
+        let entry = Map::get(store, mem, mem.get(of).items, Value::name(name.0))?;
+        renderer_js::unknown::example(mem, entry.value)
+    });
+    let new = value.map(|value| text::of_str(mem, value));
+    match (name, new) {
+        (None, _) => empty(mem, of),
+        (Some(name), None) => {
+            take(store, mem, of, name);
+        }
+        (Some(name), Some(new)) => {
+            put(store, mem, of, name, new);
+        }
+    }
+    let Some(by) = by else {
+        return;
+    };
+    let area = object(interpreter, mem, kind);
+    let given = [
+        ("key", name.map_or(Value::NULL, |name| Value::name(name.0))),
+        ("oldValue", old.unwrap_or(Value::NULL)),
+        ("newValue", new.unwrap_or(Value::NULL)),
+        ("url", text::of_str(mem, by)),
+        ("storageArea", area),
+    ];
+    let home = Home::StorageEvent;
+    let event = event::create(interpreter, mem, home, "storage", 0, &given);
+    let global = interpreter.intrinsic(mem, Intrinsic::Global);
+    let outside = Value::int(crate::target::OUTSIDE);
+    let given = [Value::object(event), Value::object(global), outside];
+    tasks::queue(interpreter, mem, web(store).dispatch, given);
 }
 
 fn area(mem: &Mem, r: Ref<Object>) -> Ref<Area> {
@@ -209,9 +255,17 @@ fn read(s: &mut Step<'_, '_>, of: Ref<Area>, key: Value, otherwise: Value) -> Ne
     Next::Return(v)
 }
 
+/// Takes all items away.
+fn empty(mem: &mut Mem, of: Ref<Area>) {
+    let (items, absent) = (mem.get(of).items, mem.get(of).absent);
+    Map::clear(mem, items);
+    Map::clear(mem, absent);
+    let of = mem.edit(of);
+    (of.size, of.is_cleared) = (0, 1);
+}
+
 /// HTML §12.2.1 "setItem()", or why the item does not fit.
 ///
-/// Residual: the event `storage`, which other documents of the origin get, comes with messages between documents.
 /// Residual: QuotaExceededError is an interface of its own since 2025, with `quota` and `requested`; here it is a DOMException of
 /// that name, until the tables of interfaces have it.
 fn write(
@@ -221,7 +275,17 @@ fn write(
     key: Name,
     value: Value,
 ) -> Result<(), String> {
-    let store = interpreter.store;
+    if !put(interpreter.store, mem, of, key, value) {
+        let key = interpreter.store.text(key);
+        return Err(format!("Setting the value of '{key}' exceeded the quota."));
+    }
+    let kind = mem.get(of).kind();
+    note(interpreter, mem, kind, Some(key), Some(value));
+    Ok(())
+}
+
+/// Gives the item a value, unless the area would be over its quota.
+fn put(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name, value: Value) -> bool {
     let named = Value::name(key.0);
     let area = mem.get(of);
     let (items, absent) = (area.items, area.absent);
@@ -235,8 +299,7 @@ fn write(
     let size =
         u64::from(area.size - was) + u64::from(units(mem, named)) + u64::from(units(mem, value));
     if size > MOST.into() {
-        let key = store.text(key);
-        return Err(format!("Setting the value of '{key}' exceeded the quota."));
+        return false;
     }
     mem.edit(of).size = size as u32;
     match old {
@@ -248,9 +311,7 @@ fn write(
             }
         }
     }
-    let kind = mem.get(of).kind();
-    note(interpreter, mem, kind, Some(key), Some(value));
-    Ok(())
+    true
 }
 
 /// Notes a change of an area for who keeps it.
@@ -274,8 +335,15 @@ fn note(
 
 /// Whether there was an item. The path knows from here on that there is none.
 fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
-    let (store, kind) = (interpreter.store, mem.get(of).kind());
-    let name = key;
+    let was_there = take(interpreter.store, mem, of, key);
+    if was_there {
+        let kind = mem.get(of).kind();
+        note(interpreter, mem, kind, Some(key), None);
+    }
+    was_there
+}
+
+fn take(store: &Store, mem: &mut Mem, of: Ref<Area>, key: Name) -> bool {
     let (items, absent, key) = (mem.get(of).items, mem.get(of).absent, Value::name(key.0));
     let found = Map::find(store, mem, items, key);
     if let Some(position) = found {
@@ -290,9 +358,6 @@ fn remove(interpreter: &mut Interpreter<'_>, mem: &mut Mem, of: Ref<Area>, key: 
         None => {
             Map::add(store, mem, absent, key, Value::NULL, Value::HOLE);
         }
-    }
-    if found.is_some() {
-        note(interpreter, mem, kind, Some(name), None);
     }
     found.is_some()
 }

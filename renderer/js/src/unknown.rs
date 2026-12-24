@@ -88,8 +88,11 @@ record! {
         pub time: f64,
         /// A bit for each `Assumed` that it did.
         pub assumed: u64,
-        /// What the next draw of Math.random follows from.
+                /// What the next draw of Math.random follows from.
         pub draws: u64,
+        /// The key of the draws that no other is to be told from, and how many there were: see `Interpreter::draw_secret`.
+        pub secret: [u64; 4],
+        pub secrets: u64,
         /// How many modules began to wait: ECMAScript §9.7 [[ModuleAsyncEvaluationCount]].
         pub evaluated: u64,
         /// A `Row` of the `import()`s that the host has not taken yet, or none: see `modules::Wanted`.

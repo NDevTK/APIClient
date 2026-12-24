@@ -5,6 +5,7 @@ use crate::details;
 use crate::exception;
 use crate::member::web;
 use crate::node::name_of;
+use crate::refresh;
 use crate::script::{self, Prepared};
 use crate::sheets;
 use crate::window;
@@ -336,6 +337,9 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 match next {
                     Some(next) => {
                         control::moved(s.interpreter.store, s.mem, root, next);
+                        if refresh::is_meta(s.mem, next) {
+                            refresh::meta(s.interpreter, s.mem, next);
+                        }
                         if script::may_start(s.mem, next) {
                             Row::push(s.mem, scripts, Value::object(next));
                         } else if sheets::may_load(s.mem, next) {

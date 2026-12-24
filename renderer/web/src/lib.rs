@@ -51,6 +51,7 @@ pub mod parent;
 pub mod performance;
 pub mod platform;
 pub mod reflect;
+pub mod refresh;
 pub mod request;
 pub mod script;
 pub mod search_params;
@@ -66,6 +67,7 @@ pub mod timeline;
 pub mod tokens;
 pub mod traversal;
 pub mod tree;
+pub mod unload;
 pub mod url;
 pub mod url_record;
 pub mod validity;
@@ -113,7 +115,8 @@ pub const KINDS: &[Kind] = &[
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-        (Home::Blob, &[blob::BLOB]),
+            (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
+    (Home::Blob, &[blob::BLOB]),
     (Home::CDATASection, &[]),
     (Home::CharacterData, &[character_data::MEMBERS, parent::BETWEEN_ELEMENTS, parent::CHILD]),
     (Home::Comment, &[character_data::COMMENT]),
@@ -193,7 +196,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
-    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, fetch::BEACON]),
     (Home::Node, &[node::MEMBERS]),
     (Home::NodeFilter, &[]),
     (Home::NodeIterator, &[traversal::ITERATOR]),

@@ -173,6 +173,15 @@ pub fn fill(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
     }
 }
 
+/// Has the document find these from now on, and nothing of what it found or wrote before.
+pub fn renew(interpreter: &Interpreter<'_>, mem: &mut Mem, found: &[&str]) {
+    let r = cookies(interpreter, mem);
+    let of = mem.edit(r);
+    (of.is_asked, of.outside) = (0, Value::HOLE);
+    (of.found, of.written) = (List::default(), List::default());
+    fill(interpreter, mem, found);
+}
+
 /// What the set-cookie-string sets from this document.
 fn received(interpreter: &Interpreter<'_>, mem: &mut Mem, cookie: Value) -> Option<Row> {
     let store = interpreter.store;

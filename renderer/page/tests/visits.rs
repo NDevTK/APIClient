@@ -5,7 +5,8 @@ use renderer_base::Work;
 use renderer_heap::{Value, World};
 use renderer_html::Parser;
 use renderer_js::interpret;
-use renderer_page::{Aim, Area, Entry, Happened, How, Leaves, Pages, Rest, Visit};
+use renderer_js::store::Store;
+use renderer_page::{Aim, Area, Changed, Entry, Happened, How, Leaves, Pages, Rest, Visit};
 
 const ADDRESS: &str = "https://a.test/one/page?q=1#f";
 
@@ -18,6 +19,31 @@ struct Came {
     left: Vec<Result<(String, Aim), i32>>,
 }
 
+/// Gives the page its document.
+fn feed(world: &mut World, store: &Store, markup: &str) {
+    let parser = Pages::parser(world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+}
+
+/// Does what a page rests for that nobody outside of it says anything about.
+fn goes_on(store: &Store, world: &mut World, rest: Rest) {
+    match rest {
+        Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
+        Rest::Script(interpret::Rest::Missing(code)) => {
+            renderer_js::make(store, code, u32::MAX).expect("built")
+        }
+        Rest::Script(interpret::Rest::Read { text, entry }) => {
+            renderer_js::read(store, world, text, entry, u32::MAX).expect("built")
+        }
+        Rest::Script(interpret::Rest::Pattern(id)) => {
+            renderer_js::pattern::make(store, id, u32::MAX >> 1)
+        }
+        rest => panic!("{rest:?}"),
+    }
+}
+
 /// Opens the page and gives it `goes`, one after the other, as buttons of who shows it that go so far in the history.
 fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
     let store = renderer_page::store();
@@ -25,26 +51,13 @@ fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
     pages.notes = true;
     let mut world = World::new(&renderer_page::heap(1 << 30));
     pages.open(&mut world, visit);
-    let parser = Pages::parser(&world);
-    let markup = Value::name(store.name(script).0);
-    Parser::feed(&mut world.mem, parser, markup);
-    Parser::close(&mut world.mem, parser);
+    feed(&mut world, &store, script);
     let mut came = Came::default();
     let mut goes = goes.iter();
     loop {
         let rest = pages.run(&mut world, &mut Work::new(1 << 20));
         came.happened.extend(pages.happened(&mut world));
         match rest {
-            Rest::Quantum | Rest::Script(interpret::Rest::Quantum) | Rest::Waits { .. } => {}
-            Rest::Script(interpret::Rest::Missing(code)) => {
-                renderer_js::make(&store, code, u32::MAX).expect("built")
-            }
-            Rest::Script(interpret::Rest::Read { text, entry }) => {
-                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
-            }
-            Rest::Script(interpret::Rest::Pattern(id)) => {
-                renderer_js::pattern::make(&store, id, u32::MAX >> 1)
-            }
             Rest::Leaves(Leaves::To(asked)) => {
                 let sent = pages.sent(&world, asked);
                 let aim = pages.aim(&world, asked);
@@ -57,7 +70,7 @@ fn run(visit: &Visit<'_>, script: &str, goes: &[i32]) -> Came {
                 Some(delta) => pages.go(&mut world, *delta),
                 None => break,
             },
-            rest => panic!("{rest:?}"),
+            rest => goes_on(&store, &mut world, rest),
         }
     }
     assert_eq!(pages.threw(), [""; 0]);
@@ -270,4 +283,194 @@ fn what_leaves_the_page_is_told() {
     wanted.sort_by_key(key);
     assert_eq!(left, wanted);
     assert_eq!(came.printed, ["goes on"]);
+}
+
+/// What comes from outside while a page runs: HTML §12.2.1 "broadcast", and the cookies as their store has them.
+#[test]
+fn a_page_hears_what_changed_outside() {
+    let sources = [("location.href", ADDRESS)];
+    let visit = Visit {
+        cookies: &["a=1"],
+        local: &[("k", "v"), ("gone", "x")],
+        seed: Some(7),
+        secret: Some([1, 2, 3, 4]),
+        ..plain(&sources)
+    };
+    let script = "<script>addEventListener('storage', function (event) { print(event.key, event.oldValue, event.newValue, event.url, event.storageArea === localStorage, event.isTrusted, localStorage.length); });
+        document.cookie = 'b=2'; localStorage.mine = 1; onload = function () { print(document.cookie, localStorage.length); setTimeout(function () { print(document.cookie, localStorage.k, localStorage.mine); }, 1000); };</script>";
+    let stored = |key, value, by| Changed::Stored {
+        kind: Area::Local,
+        key,
+        value,
+        by,
+    };
+    let other = Some("https://a.test/other");
+    let changes = [
+        Changed::Cookies(&["c=3"]),
+        stored(Some("k"), Some("new"), other),
+        stored(Some("mine"), Some("refused"), None),
+        stored(Some("gone"), None, other),
+        stored(None, None, Some("https://a.test/last")),
+    ];
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    let mut world = World::new(&renderer_page::heap(1 << 30));
+    pages.open(&mut world, &visit);
+    feed(&mut world, &store, script);
+    let mut changes = Some(changes);
+    loop {
+        let rest = pages.run(&mut world, &mut Work::new(1 << 20));
+        match rest {
+            Rest::Waits { .. } if changes.is_some() => {
+                for change in changes.take().into_iter().flatten() {
+                    pages.changed(&mut world, &change);
+                }
+            }
+            Rest::Done => break,
+            rest => goes_on(&store, &mut world, rest),
+        }
+    }
+    let expected = [
+        "a=1; b=2 3",
+        "k v new https://a.test/other true true 0",
+        "gone x null https://a.test/other true true 0",
+        "null null null https://a.test/last true true 0",
+        "c=3 undefined undefined",
+    ];
+    assert_eq!(pages.interpreter.printed, expected);
+}
+
+/// HTML §7.5.9 Unloading documents, with Chrome 159's order of the last two events.
+#[test]
+fn a_page_is_asked_before_it_goes() {
+    let sources = [("location.href", ADDRESS)];
+    let run = |script: &str| {
+        let store = renderer_page::store();
+        let mut pages = Pages::new(&store);
+        let mut world = World::new(&renderer_page::heap(1 << 30));
+        pages.open(&mut world, &plain(&sources));
+        feed(&mut world, &store, script);
+        let mut asks = None;
+        loop {
+            match pages.run(&mut world, &mut Work::new(1 << 20)) {
+                Rest::Done => pages.asks_to_leave(&mut world),
+                Rest::MayLeave(is_asked) => {
+                    asks = Some(is_asked);
+                    pages.hides(&mut world);
+                }
+                Rest::Left => break,
+                rest => goes_on(&store, &mut world, rest),
+            }
+        }
+        assert_eq!(pages.run(&mut world, &mut Work::new(1 << 20)), Rest::Left);
+        (asks, std::mem::take(&mut pages.interpreter.printed))
+    };
+    let hears = "<script>['beforeunload', 'pagehide', 'unload'].forEach(function (kind) { addEventListener(kind, function (event) { print(kind, event.target === document, event.constructor.name, event.cancelable, event.returnValue === '', document.visibilityState); Promise.resolve().then(function () { print('a job'); }); }); });
+        document.addEventListener('visibilitychange', function () { print('visibilitychange', document.visibilityState, document.hidden); });";
+    let expected = [
+        "beforeunload true BeforeUnloadEvent true true visible",
+        "a job",
+        "pagehide true PageTransitionEvent true false visible",
+        "a job",
+        "visibilitychange hidden true",
+    ];
+    let (asks, printed) = run(&format!("{hears}</script>"));
+    assert_eq!(
+        (asks, &printed[..]),
+        (Some(false), &expected.map(str::to_owned)[..])
+    );
+    for (script, expected) in [
+        ("onbeforeunload = function () { return 'text'; }", true),
+        ("onbeforeunload = function () { return null; }", false),
+        ("onbeforeunload = function () { return ''; }", true),
+        ("onbeforeunload = function () { return false; }", true),
+        (
+            "onbeforeunload = function (event) { event.returnValue = 'x'; }",
+            true,
+        ),
+        (
+            "addEventListener('beforeunload', function (event) { event.preventDefault(); })",
+            true,
+        ),
+        (
+            "addEventListener('beforeunload', function () { return 'x'; })",
+            false,
+        ),
+        ("onbeforeunload = function () { throw 1; }", false),
+    ] {
+        assert_eq!(
+            run(&format!("<script>{script}</script>")).0,
+            Some(expected),
+            "{script}"
+        );
+    }
+}
+
+/// HTML §4.2.5.3 the refresh state, and `window.open()`.
+#[test]
+fn a_page_goes_where_its_markup_and_open_say() {
+    let sources = [("location.href", ADDRESS), ("window.name", "mine")];
+    let left = |markup: &str, refresh| {
+        let visit = Visit {
+            refresh,
+            ..plain(&sources)
+        };
+        let came = run(&visit, markup, &[]);
+        let left = came.left.into_iter().map(|left| match left {
+            Ok((address, aim)) => {
+                let how = if aim.replaces { "replaces " } else { "" };
+                let alone = if aim.is_alone { " alone" } else { "" };
+                format!("{how}{address} {}{alone}", aim.window)
+                    .trim_end()
+                    .to_owned()
+            }
+            Err(delta) => delta.to_string(),
+        });
+        (left.collect::<Vec<_>>(), came.printed)
+    };
+    let to = |markup: &str, refresh| left(markup, refresh).0;
+    let there = ["replaces GET https://a.test/x"];
+    assert_eq!(
+        to("<meta http-equiv=Refresh content='1; url=/x'>", ""),
+        there
+    );
+    assert_eq!(
+        to(
+            "<meta http-equiv=refresh content='0;/x'><meta http-equiv=refresh content='0;/y'>",
+            ""
+        ),
+        there
+    );
+    assert_eq!(to("", "0; url=/x"), there);
+    assert_eq!(
+        to("<meta http-equiv=refresh content='0;/y'>", "5;url=/x"),
+        there
+    );
+    let script = "<script>var m = document.createElement('meta'); m.httpEquiv = 'refresh'; m.content = '0;/x'; onload = function () { setTimeout(function () { document.head.append(m); }, 5); };</script>";
+    assert_eq!(to(script, ""), there);
+    assert_eq!(
+        to("<meta http-equiv=refresh content=0>", ""),
+        ["replaces GET https://a.test/one/page?q=1#f"]
+    );
+    assert_eq!(
+        to(
+            "<meta http-equiv=refresh content='0;javascript:print(1)'><meta name=refresh content='0;/x'>",
+            ""
+        ),
+        [""; 0]
+    );
+    let script = "<script>onload = function () { setTimeout(function () { print(open('/a'), open('b', 'other', 'width=5,noopener'), open(), open('c', 'mine') === window, open('d', '_SELF') === window, closed);
+        try { open('http://['); } catch (error) { print(error.name); } }, 0); };</script>";
+    let (left, printed) = left(script, "");
+    assert_eq!(
+        left,
+        [
+            "GET https://a.test/a _blank",
+            "GET https://a.test/one/b other alone",
+            "GET about:blank _blank",
+            "GET https://a.test/one/c",
+            "GET https://a.test/one/d"
+        ]
+    );
+    assert_eq!(printed, ["null null null true true false", "SyntaxError"]);
 }

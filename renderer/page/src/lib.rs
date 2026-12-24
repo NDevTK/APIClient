@@ -22,8 +22,8 @@ pub use renderer_web::request::{Aim, Destination, Filter, Parts, Reply, Sent, Us
 use renderer_web::script::{self, Prepared};
 pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
-pub use renderer_web::visit::{Entry, Happened, How, Visit};
-use renderer_web::{body, document, element, exchange, history, javascript, markup, window};
+pub use renderer_web::visit::{Changed, Entry, Happened, How, Visit};
+use renderer_web::{body, document, element, exchange, history, javascript, markup, visit, window};
 use std::sync::Arc;
 
 record! {
@@ -50,8 +50,9 @@ record! {
         deferred: f64,
                 /// The title that who runs the page was told, and the number of the document's change that was the last by then.
         title: Value,
-                titled_at: u32,
-        gap: u32,
+                        titled_at: u32,
+        /// What it does before another document takes its place, a `Leaving` whose turn is next, or 0.
+        leaving: u32,
         /// The text a script writes, while the driver that asked for it looks, or a hole.
         written: Value,
     }
@@ -68,6 +69,19 @@ enum Runs {
     Script,
     /// A task of `javascript::evaluate`, which gives the text of the next document or undefined.
     Address,
+    /// `unload::ask`, which gives whether the person is to be asked, and `unload::hide`.
+    Asks,
+    Hides,
+    /// The jobs behind the latter.
+    Left,
+}
+
+/// What a page does before another document takes its place.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[repr(u32)]
+enum Leaving {
+    Asks = 1,
+    Hides,
 }
 
 /// HTML §13.2.7 The end, its steps.
@@ -138,6 +152,10 @@ pub enum Rest {
         member: Name,
         text: Value,
     },
+    /// The answer to [`Pages::asks_to_leave`]: whether the page wants the person to be asked before it goes.
+    MayLeave(bool),
+    /// The end of [`Pages::hides`].
+    Left,
     /// The program that an attack brings called `fired` with this.
     Fired(Value),
     /// The page came to something that is not built, and goes on without it.
@@ -294,6 +312,30 @@ impl<'s> Pages<'s> {
             }
         }
         all
+    }
+
+    /// Tells the page what changed outside of it.
+    pub fn changed(&mut self, world: &mut World, what: &Changed<'_>) {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        visit::changed(&mut self.interpreter, &mut world.mem, what);
+        self.waits_again(world);
+    }
+
+    /// Another document is to take the place of the page's: first of all else it is asked whether it wants the person to be asked,
+    /// which [`Rest::MayLeave`] says. Whether they are asked, and what they said, is for who runs the page.
+    pub fn asks_to_leave(&self, world: &mut World) {
+        self.leaves(world, Leaving::Asks);
+    }
+
+    /// Another document takes its place: it hears that it is no longer seen, and then rests with [`Rest::Left`] for good.
+    pub fn hides(&self, world: &mut World) {
+        self.leaves(world, Leaving::Hides);
+    }
+
+    fn leaves(&self, world: &mut World, how: Leaving) {
+        let page = world.anchor::<Page>();
+        world.mem.edit(page).leaving = how as u32;
+        self.waits_again(world);
     }
 
     /// Goes so many entries on in the session history, as who runs the page asks for it: a [`Rest::Leaves`] follows where that is
@@ -469,6 +511,16 @@ impl<'s> Pages<'s> {
     /// Takes up what comes next, with nothing on the stack.
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let page = world.anchor::<Page>();
+        let leaving = std::mem::take(&mut world.mem.edit(page).leaving);
+        if leaving != 0 {
+            let (runs, machine) = if leaving == Leaving::Asks as u32 {
+                (Runs::Asks, web(self.store).ask_to_leave)
+            } else {
+                (Runs::Hides, web(self.store).hide)
+            };
+            self.begin(world, runs, machine, &operands([]));
+            return None;
+        }
         let of = world.mem.get(page);
         let (phase, blocks, parser, deferred) = (of.phase, of.blocks, of.parser, of.deferred);
         let all = tasks::of(&self.interpreter, &world.mem);
@@ -651,9 +703,21 @@ impl<'s> Pages<'s> {
                 self.renew(world, text);
                 None
             }
+            interpret::Rest::Done(asks) if world.mem.get(page).runs == Runs::Asks as u16 => {
+                Some(Rest::MayLeave(asks == Value::TRUE))
+            }
+            interpret::Rest::Done(_) if world.mem.get(page).runs == Runs::Left as u16 => {
+                // Whatever is asked of it from here on, it stays so.
+                self.begin(world, Runs::Left, web(self.store).checkpoint, &operands([]));
+                Some(Rest::Left)
+            }
             interpret::Rest::Done(_) => {
                 // HTML §8.1.7.3: the jobs run behind each task.
                 let runs = world.mem.get(page).runs;
+                if runs == Runs::Hides as u16 {
+                    self.begin(world, Runs::Left, web(self.store).checkpoint, &operands([]));
+                    return None;
+                }
                 let checkpoint = web(self.store).checkpoint;
                 if runs == Runs::Task as u16 || runs == Runs::Address as u16 {
                     self.begin(world, Runs::Jobs, checkpoint, &operands([]));

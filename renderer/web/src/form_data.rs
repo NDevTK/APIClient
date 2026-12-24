@@ -366,7 +366,7 @@ pub fn plain(store: &Store, mem: &mut Mem, r: Ref<Object>) -> Result<Value, Faul
 /// The "multipart/form-data boundary string" as Chrome writes it: 16 digits and letters behind its own words.
 fn boundary(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> String {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789AB";
-    let draws = [(); 2].map(|()| interpreter.draw(mem).to_le_bytes());
+    let draws = [(); 2].map(|()| interpreter.draw_secret(mem).to_le_bytes());
     let letters = draws
         .iter()
         .flatten()

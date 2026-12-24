@@ -180,6 +180,7 @@ impl<'s> Interpreter<'s> {
         let (path, new) = mem.make::<Path>(0);
         (new.realm, new.jobs, new.joining) = (realm, jobs, joining);
         (new.time, new.draws) = (self.start, self.seed);
+        new.secret = [self.seed; 4];
         self.path = path;
         path
     }

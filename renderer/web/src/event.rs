@@ -98,6 +98,36 @@ pub fn dictionary(interface: &Interface) -> Option<&'static Dictionary> {
     }
 }
 
+/// The dictionary whose members an event of the interface keeps. One that no script constructs has those of any event.
+fn made_of(home: Home) -> &'static Dictionary {
+    let of = dictionary(home.interface()).or_else(|| dictionary(Home::Event.interface()));
+    of.expect("an event's constructor takes a dictionary")
+}
+
+/// Where a BeforeUnloadEvent keeps its `returnValue`: HTML §7.5.9.2.
+const RETURN_VALUE: u32 = 3;
+
+pub fn return_value(mem: &Mem, r: Ref<Object>) -> Value {
+    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    let value = cells.get(mem, RETURN_VALUE);
+    value.expect("the event is a BeforeUnloadEvent")
+}
+
+pub fn set_return_value(mem: &mut Mem, r: Ref<Object>, value: Value) {
+    let cells = mem.get(mem.get(of(mem, r)).fields).cells;
+    cells.set(mem, RETURN_VALUE, value);
+}
+
+pub const BEFORE_UNLOAD: &[Built] = &[attribute(
+    "returnValue",
+    |call| Ok(return_value(call.mem, call.this_node())),
+    |call| {
+        let (this, given) = (call.this_node(), call.given(0));
+        set_return_value(call.mem, this, given);
+        Ok(Value::UNDEFINED)
+    },
+)];
+
 /// The place of the attribute among the members of the dictionary, if its value is that member's.
 pub fn field(home: Home, name: &str) -> Option<u32> {
     if home == Home::Event || !home.is(Home::Event) {
@@ -181,7 +211,7 @@ fn make(
     let time = interpreter.now(mem) - crate::tasks::origin(interpreter, mem);
     let fields = Row::at(fields);
     let mut flags = 0;
-    let of = dictionary(home.interface()).expect("an event's constructor takes a dictionary");
+    let of = made_of(home);
     let cells = mem.get(fields).cells;
     for (place, (name, ..)) in convert::fields(of).enumerate() {
         let flag = match *name {
@@ -218,7 +248,7 @@ pub fn create(
     given: &[(&str, Value)],
 ) -> Ref<Object> {
     let store = interpreter.store;
-    let dictionary = dictionary(home.interface()).expect("an event's constructor takes one");
+    let dictionary = made_of(home);
     let mut cells = List::default();
     for (name, to, how) in convert::fields(dictionary) {
         let value = given.iter().find(|given| given.0 == *name);
@@ -227,6 +257,14 @@ pub fn create(
             None => convert::default(store, mem, *to, *how),
         };
         cells = cells.push(mem, value);
+    }
+    if home == Home::BeforeUnloadEvent {
+        debug_assert_eq!(
+            cells.len(),
+            RETURN_VALUE,
+            "its value stands behind the members"
+        );
+        cells = cells.push(mem, Value::name(Name::EMPTY.0));
     }
     let fields = Row::value(Row::of(mem, cells));
     let kind = Value::name(store.name(kind).0);

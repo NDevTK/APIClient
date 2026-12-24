@@ -289,6 +289,11 @@ fn a_page_that_loads_keeps_no_entry_as_in_chrome() {
     check("loading");
 }
 
+#[test]
+fn a_beacon_is_sent_as_in_chrome() {
+    check("beacon");
+}
+
 /// A form goes to the frame `f`, which there is none of here: the page is told by the harness what the server was asked.
 #[test]
 fn a_form_is_submitted_as_in_chrome() {

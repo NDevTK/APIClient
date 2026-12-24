@@ -43,9 +43,10 @@ record! {
         pub headers_object: Value,
         /// Null, or the bytes: see `body`.
         pub body: Value,
-                /// 1 for one that the browser answers itself: `here`.
+                        /// 1 for one that the browser answers itself: `here`.
         is_here: u32,
-        gap: u32,
+        /// "Keepalive": 1 for one that goes on where the page ends.
+        pub keepalive: u32,
         /// `How`, packed.
         how: u32,
         /// 1 once its body was read.
@@ -90,9 +91,11 @@ pub enum Use {
     /// XMLHttpRequest §3.5.6 send(), and one for which its script stands still.
     Exchange,
     Pauses,
+    /// Beacon §3.1 sendBeacon(), whose answer nobody hears of.
+    Beacon,
 }
 
-const USES: [Use; 15] = [
+const USES: [Use; 16] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -108,6 +111,7 @@ const USES: [Use; 15] = [
     Use::Fetch,
     Use::Exchange,
     Use::Pauses,
+    Use::Beacon,
 ];
 
 /// What a request says beside its address, headers and body, each as the place of its word in a list.
@@ -302,7 +306,7 @@ pub fn ask_for(
 pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
     let all = tasks::of(interpreter, mem);
     let requests = mem.get(all).requests;
-    let is_heard = mem.get(r).purpose() != Use::Navigation;
+
     let id = requests.len() + 1;
     mem.edit(r).id = id;
     let me = value(r);
@@ -317,10 +321,15 @@ pub fn ask(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Request>) {
             [Value::number(id.into()), answer],
         );
     }
-    let of = mem.edit(all);
     // Nothing of the page hears of what a navigation brings.
-    let waits = u32::from(is_heard);
+    let waits = u32::from(is_heard(mem, r));
+    let of = mem.edit(all);
     (of.requests, of.open) = (requests, of.open + waits);
+}
+
+/// Whether anything of the page waits for its answer.
+fn is_heard(mem: &Mem, r: Ref<Request>) -> bool {
+    !matches!(mem.get(r).purpose(), Use::Navigation | Use::Beacon)
 }
 
 /// Whether who runs the page is told of it.
@@ -421,7 +430,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
     let found = mem.get(all).requests.get(mem, id - 1);
     let me = found.expect("an answer names a request that was made");
     let r = request(me);
-    if mem.get(r).answer != Value::HOLE || mem.get(r).purpose() == Use::Navigation {
+    if mem.get(r).answer != Value::HOLE || !is_heard(mem, r) {
         return;
     }
     mem.edit(all).open -= 1;
@@ -431,7 +440,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
-        Use::Navigation => unreachable!("nothing waits for a navigation"),
+        Use::Navigation | Use::Beacon => unreachable!("nothing waits for its answer"),
         Use::Pauses => mem.edit(r).answer = answer,
         Use::Exchange => {
             mem.edit(r).answer = answer;
@@ -485,6 +494,8 @@ pub struct Sent {
     pub redirect: &'static str,
     pub integrity: String,
     pub destination: Destination,
+    /// Whether it goes on where the page ends.
+    pub keepalive: bool,
 }
 
 impl Sent {
@@ -502,8 +513,9 @@ impl Sent {
             cache: CACHES[usize::from(how.cache)],
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
+            keepalive: of.keepalive != 0,
             destination: match of.purpose() {
-                Use::Fetch | Use::Exchange | Use::Pauses => Destination::None,
+                Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon => Destination::None,
                 Use::Image | Use::LazyImage => Destination::Image,
                 Use::Style | Use::BlockingStyle => Destination::Style,
                 Use::JsonModule => Destination::Json,

@@ -56,6 +56,7 @@ const SVG_SCRIPT: QName = QName::svg(Name::SCRIPT);
 const IMAGE: QName = QName::html(Name::IMG);
 const LINK: QName = QName::html(Name::LINK);
 const DETAILS: QName = QName::html(Name::DETAILS);
+const META: QName = QName::html(Name::META);
 
 impl Step<'_> {
     /// HTML §13.2.6 "tree construction dispatcher", for a token that is no character.
@@ -679,7 +680,7 @@ impl Step<'_> {
         let count = Attributes::len(self.mem, attributes);
         self.mem.lives(ATTRIBUTE_PLACES * count as usize);
         self.walked += NODE + u64::from(count) * 2;
-        if matches!(name, IMAGE | LINK | DETAILS) && count > 0 {
+                if matches!(name, IMAGE | LINK | DETAILS | META) && count > 0 {
             self.made = self.made.push(self.mem, Value::object(node));
         }
         self.give_form(node, parent);

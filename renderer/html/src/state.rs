@@ -295,8 +295,8 @@ impl Parser {
         !mem.get(r).marks.is_empty()
     }
 
-    /// The img, link and details elements with attributes that were made since this was asked last: `made` of the web's element.rs is
-    /// for each.
+        /// The img, link, details and meta elements with attributes that were made since this was asked last: `made` of the web's element.rs
+    /// is for each.
     pub fn take_made(mem: &mut Mem, r: Ref<Parser>) -> Vec<Ref<Node>> {
         let tree = mem.get(r).tree;
         let made = mem.get(tree).made;
@@ -373,7 +373,7 @@ pub(crate) struct Step<'a> {
     pub ahead: List<Value>,
     /// Texts from the decoder, of which the first `next` were taken.
     pub coming: List<Value>,
-    /// The img, link and details elements made with attributes that nobody was told of.
+        /// The img, link, details and meta elements made with attributes that nobody was told of.
     pub made: List<Value>,
     pub next: u32,
     /// HTML §13.2.3.5 "insertion point", one for each script that runs: how many texts of `ahead` lie behind it.

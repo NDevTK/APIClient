@@ -9,6 +9,7 @@ use crate::handler;
 use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
 use crate::reflect::{is_space, lower};
+use crate::refresh;
 use crate::script;
 use crate::sheets;
 use crate::tokens;
@@ -200,6 +201,9 @@ pub fn change_of(
     }
     script::changed(interpreter, mem, element, name, value.is_some());
     details::changed(interpreter, mem, element, name, was_open);
+    if refresh::is_meta(mem, element) {
+        refresh::meta(interpreter, mem, element);
+    }
     let value = value.unwrap_or(Value::NULL);
     handler::changed(interpreter, mem, element, name, value);
 }
@@ -209,6 +213,7 @@ pub fn made(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>) {
     match mem.get(r).name() {
         name if name == QName::html(Name::IMG) => script::update_image(interpreter, mem, r),
         name if name == QName::html(Name::DETAILS) => details::made(interpreter, mem, r),
+                name if name == QName::html(Name::META) => refresh::meta(interpreter, mem, r),
         // One that a script took away meanwhile loads where it goes in again.
         _ if sheets::may_load(mem, r) && tree::is_connected(mem, r) => {
             sheets::load(interpreter, mem, r, true);

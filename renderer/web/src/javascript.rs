@@ -4,13 +4,12 @@
 //! The standard has a later navigation take the place of one whose task did not run yet. Chrome 159 runs the script of each, in
 //! the order they were asked for, and so does this.
 
-use crate::event;
 use crate::member::web;
 use crate::tasks;
 use crate::window;
 use renderer_base::Text;
 use renderer_heap::{Mem, Ref, Value};
-use renderer_idl::Home;
+
 use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, Next, OWN, Step};
 use renderer_js::object::ObjectValue;
@@ -55,9 +54,7 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
     const THREW: i32 = 3;
     const REPORTED: i32 = 4;
     const RESTED: i32 = 5;
-    const HIDDEN: i32 = 6;
-    const UNLOADED: i32 = 7;
-    let outside = crate::target::OUTSIDE;
+    const UNLOADED: i32 = 6;
     match s.stage() {
         0 => {
             s.set(RESULT, Value::UNDEFINED);
@@ -83,29 +80,14 @@ pub fn evaluate(s: &mut Step<'_, '_>) -> Next {
             s.catch_no_more();
             s.run(web(s.interpreter.store).checkpoint, [], GOT, RESTED)
         }
-        // §7.5.10 "unload" the document, as far as it is seen: Chrome 159 fires no `unload` any more.
+
         RESTED => {
             let result = example(s.mem, s.at(RESULT)).filter(|v| text::is_text(*v));
             let Some(result) = result else {
                 return Next::Return(Value::UNDEFINED);
             };
             s.set(RESULT, result);
-            let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
-            let flags = event::flag::BUBBLES | event::flag::CANCELABLE;
-            let (home, given) = (Home::PageTransitionEvent, [("persisted", Value::FALSE)]);
-            let event = event::create(s.interpreter, s.mem, home, "pagehide", flags, &given);
-            let how = Value::int(outside | crate::target::OVERRIDES);
-            let given = [Value::object(event), global, how];
-            s.run(web(s.interpreter.store).dispatch, given, GOT, HIDDEN)
-        }
-        HIDDEN => {
-            let window = window::window(s.interpreter, s.mem);
-            s.mem.edit(window).is_hidden = 1;
-            let (kind, flags) = ("visibilitychange", event::flag::BUBBLES);
-            let event = event::create(s.interpreter, s.mem, Home::Event, kind, flags, &[]);
-            let document = Value::object(s.mem.get(window).document);
-            let given = [Value::object(event), document, Value::int(outside)];
-            s.run(web(s.interpreter.store).dispatch, given, GOT, UNLOADED)
+            s.run(web(s.interpreter.store).hide, [], GOT, UNLOADED)
         }
         _ => Next::Return(s.at(RESULT)),
     }

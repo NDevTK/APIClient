@@ -29,7 +29,7 @@ pub const MEMBERS: &[Built] = &[
 
 /// RFC 9562 §5.4 UUID Version 4.
 pub fn uuid(interpreter: &Interpreter<'_>, mem: &mut Mem) -> String {
-    let (high, low) = (interpreter.draw(mem), interpreter.draw(mem));
+    let (high, low) = (interpreter.draw_secret(mem), interpreter.draw_secret(mem));
     let high = high & !0xF000 | 0x4000;
     let low = low & !(3 << 62) | 1 << 63;
     let digits = format!("{high:016x}{low:016x}");
@@ -70,7 +70,7 @@ fn random_values(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let bytes = Bytes::at(call.mem, window.buffer);
     let mut at = 0;
     while at < length {
-        let draw = call.interpreter.draw(call.mem).to_le_bytes();
+        let draw = call.interpreter.draw_secret(call.mem).to_le_bytes();
         for byte in draw.into_iter().take((length - at) as usize) {
             Bytes::write(call.mem, bytes, window.offset + at, 1, u64::from(byte));
             at += 1;

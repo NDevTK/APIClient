@@ -5,6 +5,7 @@ use crate::cookie;
 use crate::history;
 use crate::kept;
 use crate::member::thread;
+use crate::refresh;
 use crate::storage::{self, Kind};
 use crate::window;
 use renderer_dom::node::Node;
@@ -23,10 +24,14 @@ pub struct Visit<'a> {
     pub local: &'a [(&'a str, &'a str)],
     pub session: &'a [(&'a str, &'a str)],
     pub entry: Entry<'a>,
+    /// The value of the header `Refresh`, or nothing.
+    pub refresh: &'a str,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
     pub time: Option<f64>,
-    /// What its random numbers are drawn from, or none for the interpreter's own seed.
+    /// What its random numbers are drawn from, or none for the interpreter's own seed: Math.random's, and by a key that nothing of
+    /// those says `crypto`'s.
     pub seed: Option<u64>,
+    pub secret: Option<[u64; 4]>,
     /// Whether nothing on its path is unknown, so that no question is asked.
     pub is_plain: bool,
 }
@@ -90,6 +95,34 @@ pub enum Happened {
     },
 }
 
+/// What changed outside of the page.
+#[derive(Clone, Copy, Debug)]
+pub enum Changed<'a> {
+    /// The cookies that a script may see are these from now on, as [`Visit::cookies`] has them, whatever the page wrote.
+    Cookies(&'a [&'a str]),
+    /// An item has this value now, or is gone, or all are where there is no key. `by`: the address of the other document that did
+    /// it, of which the page hears by the event `storage`, or none for a write of its own that the store changed or refused.
+    Stored {
+        kind: Kind,
+        key: Option<&'a str>,
+        value: Option<&'a str>,
+        by: Option<&'a str>,
+    },
+}
+
+/// Lets the page find what changed.
+pub fn changed(interpreter: &mut Interpreter<'_>, mem: &mut Mem, what: &Changed<'_>) {
+    match *what {
+        Changed::Cookies(found) => cookie::renew(interpreter, mem, found),
+        Changed::Stored {
+            kind,
+            key,
+            value,
+            by,
+        } => storage::changed(interpreter, mem, kind, [key, value, by]),
+    }
+}
+
 /// Notes it for who runs the page, if that one asks for it.
 pub fn happened(interpreter: &mut Interpreter<'_>, what: impl FnOnce() -> Happened) {
     let thread = thread(interpreter);
@@ -105,6 +138,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     of.is_plain = visit.is_plain.into();
     of.time = visit.time.unwrap_or(of.time);
     of.draws = visit.seed.unwrap_or(of.draws);
+    of.secret = visit.secret.unwrap_or(of.secret);
     let document = window::open(interpreter, mem, visit.sources);
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);
@@ -112,5 +146,6 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let state = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     let given = kept::read(interpreter, mem, visit.entry.state).unwrap_or(Value::NULL);
     history::stands(interpreter, mem, [state, given], visit.entry);
+    refresh::plan(interpreter, mem, visit.refresh);
     document
 }
