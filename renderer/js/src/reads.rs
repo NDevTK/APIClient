@@ -324,6 +324,19 @@ pub(crate) fn decode(step: &mut Step<'_, '_>) -> Next {
     Next::Return(v)
 }
 
+/// URL §5.1 application/x-www-form-urlencoded parsing of a name or a value, which every text has. An unknown's says that it was
+/// decoded, so that whoever compares it seeks a text with its escapes.
+pub fn form(store: &Store, mem: &mut Mem, of: Value) -> Value {
+    let text = example(mem, of).filter(|v| text::is_text(*v));
+    let decoded = text.and_then(|text| text::decode(store, mem, text, true));
+    if known(mem, of).is_some() {
+        return decoded.expect("a name or a value of a form is a text");
+    }
+    let v = unknown::derived(mem, &[of], decoded.unwrap_or(Value::HOLE));
+    unknown::made(store, mem, v, Made::Decoded(of));
+    v
+}
+
 /// ECMAScript §19.2.6.5 Decode ( string, preserveEscapeSet ), of a text that spells none.
 fn malformed(step: &mut Step<'_, '_>) -> Next {
     step.error(Intrinsic::UriErrorPrototype, "URI malformed")

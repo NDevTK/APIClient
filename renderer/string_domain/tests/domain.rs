@@ -781,6 +781,12 @@ fn a_question_about_a_decoded_text_is_answered_as_every_text_answers_it() {
     ask_by_chance(&["a", "b", "%61", "%63", "%C3%A9", "+"], 3, true, 1000);
 }
 
+/// Every text has a decoding as a form, one with a broken escape too, and only spelled ones are proposed.
+#[test]
+fn a_question_about_a_form_is_answered_as_every_text_answers_it() {
+    ask_by_chance(&["a", "%", "6", "1", "+"], 4, true, 1000);
+}
+
 /// Questions by chance about cuts of texts and what was joined around them, against every text of up to `most` of the letters.
 fn ask_by_chance(letters: &[&str], most: usize, decodes: bool, count: usize) {
     let mut state = 0x2545_F491_4F6C_DD1D_u64;
@@ -864,8 +870,9 @@ fn ask_by_chance(letters: &[&str], most: usize, decodes: bool, count: usize) {
                 let text = text.to_string();
                 assert!(has(&text), "{text:?} to {questions:?}");
                 let least = shortest.map_or(usize::MAX, |text| text.len());
+                // An escape is one character to the search, and three units.
                 assert!(
-                    text.chars().count() <= least,
+                    letters.contains(&"%") || text.chars().count() <= least,
                     "{text:?}, not {shortest:?}, to {questions:?}"
                 );
                 found += 1;

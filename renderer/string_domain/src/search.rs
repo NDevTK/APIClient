@@ -376,6 +376,21 @@ impl Search {
             stages.any(|stage| matches!(stage, Stage::Decode { .. }))
         };
         runners.sort_by_key(decodes);
+        // Texts with broken escapes have a decoding as a form too. Those that are proposed for them have the same one, but another
+        // length: only where nothing counts the text itself do they stand for all.
+        let is_form = |stage: &Stage| matches!(stage, Stage::Decode { plus: true });
+        let counts = |runner: &Runner| {
+            let before = runner.stages.iter().take_while(|stage| !is_form(stage));
+            let mut before = before.filter(|stage| match stage {
+                Stage::Cut(cut) => cut.last.is_some() || cut.first.is_some() || cut.drop > 0,
+                Stage::Decode { .. } => true,
+                Stage::Around(..) | Stage::Split(_) => false,
+            });
+            before.next().is_some() || !runner.stages.iter().any(is_form)
+        };
+        let has_form = runners
+            .iter()
+            .any(|runner| runner.stages.iter().any(is_form));
         // An escape that is known in part and sought in part is none of those proposed.
         let is_digit =
             |unit: u16| char::from_u32(unit.into()).is_some_and(|c| c.is_ascii_hexdigit());
@@ -390,7 +405,7 @@ impl Search {
             let mut stages = runner.stages.iter();
             stages.any(is_parted) && stages.any(|stage| matches!(stage, Stage::Decode { .. }))
         };
-        let sees_escapes = runners.iter().any(parts);
+        let sees_escapes = has_form && runners.iter().any(counts) || runners.iter().any(parts);
         let size = runners.iter().map(Runner::size).sum::<usize>() + 2;
         let reach = runners
             .iter()
