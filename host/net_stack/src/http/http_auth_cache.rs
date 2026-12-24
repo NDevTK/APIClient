@@ -12,8 +12,8 @@ use std::collections::VecDeque;
 use super::http_auth::{Scheme, Target};
 use crate::base::auth::AuthCredentials;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::time::{Clock, TimeTicks};
-use crate::url::scheme_host_port::SchemeHostPort;
 
 /// kMaxNumPathsPerRealmEntry.
 pub const K_MAX_NUM_PATHS_PER_REALM_ENTRY: usize = 10;

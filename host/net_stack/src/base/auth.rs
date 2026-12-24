@@ -1,7 +1,7 @@
 //! Chromium net/base/auth.h at 159.0.8154.112: the challenge an authentication prompt shows the person, and the
 //! credentials they answer it with.
 
-use crate::url::scheme_host_port::SchemeHostPort;
+use crate::base::scheme_host_port::SchemeHostPort;
 
 /// AuthChallengeInfo: who challenged (a proxy or a server, by its origin), with which scheme and realm, the
 /// challenge's bytes as the header held them, and the path it was met on (`/` for a proxy's).

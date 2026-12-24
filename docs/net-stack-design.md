@@ -35,7 +35,7 @@ How each claim was obtained:
 | ssl/ | BoringSSL ssl/ (handshake_client, tls13_client, tls_record, extensions, ...), net/ssl | the TLS client: ClientHello, TLS 1.2 and 1.3, record layer, key schedule, error mapping (openssl_ssl_util) |
 | socket/ | net/socket (TCPClientSocket, SSLClientSocketImpl, SocketBIOAdapter, StreamSocket) | the TCP socket over a handed connection, the TLS socket over a transport, and its verify callback |
 | pki/, cert/ | BoringSSL pki/, net/cert | verification (docs/net-stack-verify-design.md) |
-| base/, url/ | net/base, base/ (message_loop, task runner, time, weak_ptr), url/ | net errors and MapSystemError, IP addresses, host canonicalization, registry-controlled domains, the IO pump |
+| base/ | net/base, base/ (message_loop, task runner, time, weak_ptr), url/scheme_host_port | net errors and MapSystemError, IP addresses, the tuple of a URL's scheme, host and port (addresses and hosts are read by `url/` at the top of the repository, as the zone reads them), registry-controlled domains, the IO pump |
 | http/ | net/http/http_stream_parser.cc | HTTP/1.1 over a stream |
 | quiche/http2/ | quiche/http2 core, decoder and hpack at the DEPS revision | HTTP/2 framing and HPACK, the tree mirroring quiche's |
 | spdy/ | net/spdy (BufferedSpdyFramer, SpdySession, SpdyStream, SpdyHttpStream) | HTTP/2 sessions and streams |
@@ -69,8 +69,6 @@ Each crate host/net_stack depends on today, beside what Chrome links in its plac
 | p256, ecdsa, elliptic-curve | BoringSSL crypto/fipsmodule/ec: p256-nistz (p256-x86_64-asm.pl, p256-armv8-asm.pl) on x86_64 and aarch64, p256.cc.inc (fiat-crypto) elsewhere; ecdsa | stays: hard. P-256 computes ECDH with a secret scalar (a key share after HelloRetryRequest, TLS 1.2 ECDHE), so it must be constant time. Chrome's x86_64 and aarch64 speed is the nistz assembly, with its constant-time table selection. A port of the portable fiat path alone has nothing showing it beats the crate, so doing better means porting that assembly. |
 | p384, p521 | BoringSSL crypto/fipsmodule/ec: EC_GFp_mont_method over BIGNUM Montgomery multiplication (bn/asm x86_64-mont.pl, armv8-mont.pl) | stays: hard. BoringSSL's speed for these curves is the Montgomery assembly. The crates use fixed-size fiat-crypto fields (arithmetic/field.rs), so a port without that assembly would be slower and one with it is an assembly port. P-384 also computes ECDH with a secret scalar (src/ssl/key_share.rs), which the crate's fiat field keeps constant time. |
 | rand_core | none: the trait getrandom and the curve crates share | stays with the curve crates |
-| idna, icu_normalizer, icu_properties | url_idna_icu.cc over third_party/icu's UTS 46 and normalization data | goes: port of ICU's uts46 and its data. Matching Chrome already needs customizing: the ICU4X data is pinned to Chrome's Unicode version, and url_idna.rs re-applies ICU's Punycode length limits around the mapper. |
-| url | url/ (GURL, url_canon) | goes: url/ is already partly ported here, and GURL's canonicalization is the one Chrome sends |
 | base64 | base/base64 | goes: a common task |
 | serde_json (tests only) | base/json/json_reader | goes: a common task |
 
@@ -525,7 +523,7 @@ Each step is its own commits, each with its readings.
      | Initial frames | the ClientHello cut into CRYPTO frames out of offset order, among PING frames and PADDING runs, in both packets | QuicChaosProtector |
      | ClientHello | 1682 to 1695 bytes; TLS 1.3 alone; suites 0x1301 0x1302 0x1303 with no GREASE; extensions permuted per connection and no GREASE extension: supported_groups (X25519MLKEM768, X25519, P-256, P-384), key_share (X25519MLKEM768, X25519), supported_versions, psk_key_exchange_modes, server_name, ALPN h3, ALPS 0x44cd h3, compress_certificate brotli, signature_algorithms, trust anchors 0xca34 and quic_transport_parameters | QuicCryptoClientConfig's SSL_CTX and TlsClientHandshaker |
 11. The crates §2 marks "goes", each replaced by its port in its own commit, with the corpus that checks it:
-   Wycheproof and ACVP for the crypto (G3), the url and IDNA unittests for url/.
+   Wycheproof and ACVP for the crypto (G3).
 12. Name resolution: a port of what Chrome runs on Linux (fetched).
    - What runs. net/base/features.cc enables kAsyncDns by default on Linux. So HostResolverManager's
      CreateTaskSequence resolves an address query with its own client first: a DnsTask over DnsTransaction, on

@@ -5,9 +5,9 @@ use std::cell::RefCell;
 
 use crate::base::ip_endpoint::IpEndPoint;
 use crate::base::net_errors::*;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::weak_ptr::WeakPtr;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::scheme_host_port::SchemeHostPort;
 
 /// MultiplexedSession: SpdySession, and QuicChromiumClientSession once it is ported.
 pub trait MultiplexedSession {

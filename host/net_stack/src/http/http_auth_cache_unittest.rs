@@ -8,9 +8,9 @@ use super::http_auth::{Scheme, Target};
 use super::http_auth_cache::*;
 use crate::base::auth::AuthCredentials;
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::base::time::{Clock, Time, TimeDelta, TimeTicks};
-use crate::url::gurl::Gurl;
-use crate::url::scheme_host_port::SchemeHostPort;
+use url::Url;
 
 const K_REALM1: &str = "Realm1";
 const K_REALM2: &str = "Realm2";
@@ -45,7 +45,7 @@ fn new_cache(key_entries_by_network_anonymization_key: bool) -> HttpAuthCache {
 }
 
 fn origin(url: &str) -> SchemeHostPort {
-    SchemeHostPort::from_url(&Gurl::new(url))
+    SchemeHostPort::from_url(&Url::parse(url, None).expect("an address"))
 }
 
 fn creds(username: &str, password: &str) -> AuthCredentials {

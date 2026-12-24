@@ -92,6 +92,22 @@ impl Host {
         }
     }
 
+    /// The host that an address with a special scheme has with this name, if it can have it: for a name that stands in no address.
+    pub fn of_name(name: &[u8]) -> Option<Host> {
+        let name = std::str::from_utf8(name)
+            .ok()
+            .filter(|name| !name.is_empty())?;
+        Host::parse(name, Kind::Domain)
+    }
+
+    /// The IP address that a text is, an IPv6 one without its brackets.
+    pub fn of_ip(text: &str) -> Option<Host> {
+        match text.contains(':') {
+            true => v6(text).map(Host::V6),
+            false => ends_in_number(text).then(|| v4(text))?.map(Host::V4),
+        }
+    }
+
     /// The host as an IP address, if it is one.
     pub fn ip(&self) -> Option<IpAddr> {
         match self {

@@ -1175,7 +1175,7 @@ impl Pool {
             return Ok(SpdyHttpStream::new(&session));
         }
         let is_for_get_to_http_proxy = request.group.proxy_chain.is_get_to_proxy_allowed()
-            && request.request_info.url.scheme_is("http");
+            && request.request_info.url.scheme() == "http";
         let stream = HttpBasicStream::new(
             handle,
             is_for_get_to_http_proxy,
@@ -1641,6 +1641,7 @@ fn destination_host(group: &GroupId) -> &str {
 mod tests {
     use super::*;
     use crate::base::auth::AuthCredentials;
+    use crate::base::scheme_host_port::SchemeHostPort;
     use crate::cert::cert_verify_proc::InstanceParams;
     use crate::cert::x509_util::parse_all_valid_certs;
     use crate::http::http_auth::{Scheme, Target};
@@ -1658,12 +1659,11 @@ mod tests {
     use crate::ssl::ssl_config::TLS1_2_VERSION;
     use crate::test::cert_builder::CertBuilder;
     use crate::test::tls12_server::{ServerKey, Tls12Server, p256_key, record, sealed};
-    use crate::url::gurl::Gurl;
-    use crate::url::scheme_host_port::SchemeHostPort;
     use crate::url_request::url_request_http_job::UrlRequestHttpJob;
     use std::io::{Read, Write};
     use std::net::TcpListener;
     use std::sync::Arc;
+    use url::Url;
 
     /// A task runner on mock time, as TaskEnvironment's MOCK_TIME runs the pool's timers.
     fn mock_time_runner() -> Rc<SingleThreadTaskRunner> {
@@ -1695,7 +1695,7 @@ mod tests {
                 proxy_chain: ProxyChain::direct(),
             },
             request_info: Rc::new(HttpRequestInfo {
-                url: crate::url::gurl::Gurl::new(&format!("{scheme}://example.test/")),
+                url: Url::parse(&format!("{scheme}://example.test/"), None).expect("an address"),
                 method: b"GET".to_vec(),
                 extra_headers: Default::default(),
                 upload_data_stream: None,
@@ -1875,7 +1875,7 @@ mod tests {
         let mut extra_headers = crate::http::http_request_headers::HttpRequestHeaders::new();
         extra_headers.set_header(b"User-Agent", b"t");
         HttpRequestInfo {
-            url: Gurl::new(url),
+            url: Url::parse(url, None).expect("an address"),
             method: b"GET".to_vec(),
             extra_headers,
             upload_data_stream: None,
@@ -2676,7 +2676,7 @@ mod tests {
             )));
             let auth = HttpAuthController::new(
                 Target::Proxy,
-                &Gurl::new("http://proxy.test:3128"),
+                &Url::parse("http://proxy.test:3128", None).expect("an address"),
                 &NetworkAnonymizationKey::default(),
                 cache.clone(),
                 Rc::new(RefCell::new(
@@ -2825,7 +2825,9 @@ mod tests {
     fn have_auth() {
         let mut zone = ZoneAuth::new();
         zone.cache.borrow_mut().add(
-            &SchemeHostPort::from_url(&Gurl::new("http://proxy.test:3128")),
+            &SchemeHostPort::from_url(
+                &Url::parse("http://proxy.test:3128", None).expect("an address"),
+            ),
             Target::Proxy,
             "MyRealm1",
             Scheme::Basic,

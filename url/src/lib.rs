@@ -318,9 +318,19 @@ impl Url {
         self.front().port()
     }
 
+    /// The port, or the scheme's default one.
+    pub fn port_or_default(&self) -> Option<u16> {
+        self.port().or_else(|| default_port(self.scheme()))
+    }
+
     /// The URL path serializer.
     pub fn path(&self) -> &str {
         self.between(self.path, self.query)
+    }
+
+    /// The path and the query: RFC 9110 §7.1 Determining the Target Resource's "origin-form".
+    pub fn target(&self) -> &str {
+        self.between(self.path, self.fragment)
     }
 
     pub fn has_opaque_path(&self) -> bool {

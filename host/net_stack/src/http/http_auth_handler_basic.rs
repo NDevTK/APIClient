@@ -3,8 +3,7 @@
 //! UTF-8.
 
 use std::rc::Rc;
-
-use icu_normalizer::ComposingNormalizerBorrowed;
+use unicode::normal::{Form, normalized};
 
 use super::http_auth::{AuthorizationResult, Scheme, Target};
 use super::http_auth_challenge_tokenizer::HttpAuthChallengeTokenizer;
@@ -16,8 +15,8 @@ use crate::base::auth::AuthCredentials;
 use crate::base::base64::base64_encode;
 use crate::base::net_errors::{ERR_INVALID_RESPONSE, ERR_UNSUPPORTED_AUTH_SCHEME, NetError, OK};
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::scheme_host_port::SchemeHostPort;
 
 /// ParseRealm: the last `realm` parameter, read as ISO-8859-1 and normalized to NFC as
 /// ConvertToUtf8AndNormalize does; "" with none. None when the parameters do not parse.
@@ -28,10 +27,11 @@ fn parse_realm(tokenizer: &HttpAuthChallengeTokenizer<'_>) -> Option<String> {
         if !parameters.name().eq_ignore_ascii_case(b"realm") {
             continue;
         }
-        let latin1: String = parameters.value().iter().map(|&b| char::from(b)).collect();
-        realm = ComposingNormalizerBorrowed::new_nfc()
-            .normalize(&latin1)
-            .into_owned();
+        let latin1 = parameters.value().iter().map(|&b| u32::from(b));
+        let composed = normalized(latin1, Form::Nfc).into_iter();
+        realm = composed
+            .map(|c| char::from_u32(c).expect("NFC of characters is characters"))
+            .collect();
     }
     parameters.valid().then_some(realm)
 }
@@ -159,10 +159,10 @@ impl HttpAuthHandlerFactory for Factory {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::url::gurl::Gurl;
+    use url::Url;
 
     fn origin(url: &str) -> SchemeHostPort {
-        SchemeHostPort::from_url(&Gurl::new(url))
+        SchemeHostPort::from_url(&Url::parse(url, None).expect("an address"))
     }
 
     fn create(
@@ -202,7 +202,9 @@ mod tests {
             let mut auth_token = String::new();
             let rv = basic.unwrap().generate_auth_token(
                 Some(&credentials),
-                &HttpRequestInfo::default(),
+                &HttpRequestInfo::new(
+                    Url::parse("https://example.com/", None).expect("an address"),
+                ),
                 &mut auth_token,
             );
             assert_eq!(rv, OK);

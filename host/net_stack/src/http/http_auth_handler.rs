@@ -8,8 +8,8 @@ use super::http_request_info::HttpRequestInfo;
 use crate::base::auth::AuthCredentials;
 use crate::base::net_errors::{ERR_IO_PENDING, NetError};
 use crate::base::network_anonymization_key::NetworkAnonymizationKey;
+use crate::base::scheme_host_port::SchemeHostPort;
 use crate::ssl::ssl_info::SslInfo;
-use crate::url::scheme_host_port::SchemeHostPort;
 
 /// Property::ENCRYPTS_IDENTITY: the scheme does not send the identity in the clear.
 pub const ENCRYPTS_IDENTITY: i32 = 1 << 0;

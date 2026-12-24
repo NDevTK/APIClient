@@ -11,7 +11,7 @@ name = "apiclient-images"
 version = "0.0.0"
 dependencies = [
  "apiclient-compression",
- "renderer-unicode",
+ "unicode",
 ]
 
 [[package]]

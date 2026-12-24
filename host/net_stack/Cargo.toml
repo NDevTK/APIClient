@@ -44,13 +44,9 @@ yoke = { version = "=0.8.4", default-features = false, features = ["alloc", "der
 # registry_controlled_domains' GetCanonicalHostRegistry, which X509Certificate::VerifyHostname's wildcard
 # rule reads.
 public_suffix = { path = "../modules/public_suffix" }
-# url_idna_icu.cc's UTS 46 ToASCII (src/url/url_idna.rs), on ICU4X's normalizer and property data.
-idna = "=1.1.0"
-# Pins the ICU4X data idna reads to the release generated from ICU 78.1rc, Unicode 17.0, as Chrome 159's
-# third_party/icu is ICU 78.2, Unicode 17.0; ICU4X 2.4's data is Unicode 18.0. url_idna.rs also maps labels
-# with icu_normalizer's UTS 46 mapper to apply ICU's Punycode length limits.
-icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
-icu_properties = { version = "=2.3.0", default-features = false }
+# Addresses and their hosts, read as the zone reads them, and NFC (HttpAuthHandlerBasic's realm).
+url.workspace = true
+unicode.workspace = true
 # The errno names MapSystemError's table reads (base/net_errors_posix.rs); on Linux MessagePumpEpoll's epoll(7)
 # and eventfd(2) calls, and on macOS MessagePumpKqueue's kevent64 and mach_task_self (base/message_loop): the
 # OS's own interface.
@@ -74,12 +70,6 @@ windows-sys = { workspace = true, features = [
 [dev-dependencies]
 # Gate G3's Wycheproof and ACVP files are JSON (src/vectors.rs).
 serde_json.workspace = true
-url.workspace = true
-
-# That the zone judges an address as this stack sends it.
-[[test]]
-name = "url_parsers_agree"
-path = "../../testing/native/url_parsers_agree.rs"
 
 # testing/wire_hello.mjs's driver: writes the stack's ClientHellos to a capture endpoint.
 [[example]]

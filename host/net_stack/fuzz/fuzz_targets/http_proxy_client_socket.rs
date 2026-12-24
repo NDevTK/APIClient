@@ -36,8 +36,8 @@ use apiclient_net_stack::http::proxy_client_socket::{
 };
 use apiclient_net_stack::socket::stream_socket::StreamSocket;
 use apiclient_net_stack::ssl::ssl_info::SslInfo;
-use apiclient_net_stack::url::gurl::Gurl;
-use apiclient_net_stack::url::scheme_host_port::SchemeHostPort;
+use url::Url;
+use apiclient_net_stack::base::scheme_host_port::SchemeHostPort;
 
 use libfuzzer_sys::fuzz_target;
 
@@ -227,7 +227,7 @@ fn check_round(
 
 /// Runs the tunnel over `pieces`; the first round's head.
 fn run(flags: u8, pieces: Vec<Piece>) -> Option<Vec<u8>> {
-    let proxy_url = Gurl::new("http://proxy.test:3128/");
+    let proxy_url = Url::parse("http://proxy.test:3128/", None).expect("an address");
     let cache = Rc::new(RefCell::new(HttpAuthCache::new(false, Box::new(TicksOnly))));
     if flags & 1 != 0 {
         cache.borrow_mut().add(
