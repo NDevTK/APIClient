@@ -39,7 +39,7 @@ jobs:
       - name: Build
         run: |
           node tools/host_build.mjs
-          git rev-parse HEAD > out/REVISION
+          git rev-parse HEAD > out/COMMIT
           echo "ARTIFACT=programs-$(git rev-parse HEAD)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
