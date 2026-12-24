@@ -258,6 +258,12 @@ impl<'s> Interpreter<'s> {
         self.push_machine(mem, stack, machine, given);
     }
 
+        /// Whether a microtask waits.
+    pub fn has_jobs(&self, mem: &Mem) -> bool {
+        let path = mem.get(self.path);
+        mem.get(path.jobs).cells.len() > path.jobs_run as u32
+    }
+
     /// The operands of `Machine::Job` for the path's next job, which is taken from its queue.
     pub fn next_job(&self, mem: &mut Mem) -> Option<machine::Operands> {
         let path = self.path;

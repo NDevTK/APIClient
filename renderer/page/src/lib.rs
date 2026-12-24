@@ -46,7 +46,9 @@ record! {
         document: Ref<Node>,
         parser: Ref<Parser>,
         /// HTML §4.12.1.1 "pending parsing-blocking script", a `Request`.
-        blocks: Ref<Request>,
+                blocks: Ref<Request>,
+        /// The script element whose end tag the parser met, while the microtasks before it run.
+        ended: Ref<Node>,
                 /// The request that the script on top of the stack stands still for.
         pauses: Ref<Request>,
         /// The request that the machine at the bottom of the stack ends.
@@ -532,7 +534,9 @@ impl<'s> Pages<'s> {
         let of = world.mem.edit(page);
         let (parser, running) = (of.parser, of.running);
         (of.parses, of.running, of.pauses) = (0, Ref::NONE, Ref::NONE);
-        while Parser::has_insertion_point(&world.mem, parser) {
+                // A script whose turn is next keeps its insertion point.
+        let waits = !world.mem.get(page).ended.is_none();
+        while !waits && Parser::has_insertion_point(&world.mem, parser) {
             Parser::script_ran(&mut world.mem, parser);
         }
         script::abandoned(&self.interpreter, &mut world.mem, running);
@@ -546,6 +550,10 @@ impl<'s> Pages<'s> {
     /// Takes up what comes next, with nothing on the stack.
     fn next(&mut self, world: &mut World, work: &mut Work) -> Option<Rest> {
         let page = world.anchor::<Page>();
+                if let Some(ended) = world.mem.get(page).ended.some() {
+            world.mem.edit(page).ended = Ref::NONE;
+            return self.prepare(world, ended);
+        }
         let leaving = std::mem::take(&mut world.mem.edit(page).leaving);
         if leaving != 0 {
             let (runs, machine) = if leaving == Leaving::Asks as u32 {
@@ -778,11 +786,17 @@ impl<'s> Pages<'s> {
         machine::answer(&mut world.stack, Value::UNDEFINED);
     }
 
-    /// The parser met the end of a script element, whose text runs now, later or not at all.
+        /// The parser met the end of a script element, whose text runs now, later or not at all. HTML §13.2.6.4.8 The "text" insertion
+    /// mode: microtasks come first, unless a script writes it.
     fn prepare(&mut self, world: &mut World, node: Ref<Node>) -> Option<Rest> {
         let page = world.anchor::<Page>();
         let parser = Self::parser(world);
         let is_nested = world.stack.size() > 0;
+        if !is_nested && self.interpreter.has_jobs(&world.mem) {
+            world.mem.edit(page).ended = node;
+            self.begin(world, Runs::Jobs, web(self.store).checkpoint, &operands([]));
+            return None;
+        }
         match script::prepare(&mut self.interpreter, &mut world.mem, node, true) {
             Prepared::Nothing => Parser::script_ran(&mut world.mem, parser),
             // HTML §4.12.1.1: a script of the page's own markup waits for the style sheets before it.

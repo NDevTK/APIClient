@@ -290,6 +290,11 @@ fn svg_reflects_as_in_chrome() {
 }
 
 #[test]
+fn microtasks_run_before_a_script_of_the_parser_as_in_chrome() {
+    check("script-checkpoint");
+}
+
+#[test]
 fn streams_carry_bodies_as_in_chrome() {
     check("streams");
 }
