@@ -20,8 +20,8 @@ export const OUT = join(ROOT, "out");
 
 /* The directories a compile of the host's programs reads, and those one of the renderer process reads. */
 const HOST_SCOPE = ["host", "messages", "cookies", "url", "unicode", "tools/followed_chromium.json"];
-const RENDERER_SCOPE = ["renderer_process", "renderer", "messages", "url", "unicode", "host/images", "host/sandbox", "host/check",
-                        "testing/findings"];
+const RENDERER_SCOPE = ["renderer_process", "renderer", "messages", "cookies", "url", "unicode", "math", "raster", "fonts", "host/images",
+                        "host/sandbox", "host/check", "testing/findings"];
 
 /* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at `scope` and
    of every path there `git status` reports changed or untracked (not ignored), with its content as it is now.

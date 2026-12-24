@@ -329,6 +329,28 @@ pub struct Computing<'a> {
     pub base: Option<&'a Url>,
 }
 
+impl Computed {
+    /// How long a calculation is where a hundred percent are so many pixels.
+    pub fn length_in(&self, whole: f64) -> f64 {
+        let environment = Environment::default();
+        let context = Context {
+            whole: Some(whole),
+            ..Context::outside(&environment)
+        };
+        let mut computing = Computing {
+            context: &context,
+            from: self.values(),
+            to: Values::default(),
+            current: None,
+            is_invalid: false,
+            base: None,
+        };
+        let items = computing.held(Holds::default(), self.items());
+        let length = items.first().and_then(|item| computing.to.number(*item));
+        length.map_or(0.0, |(length, _)| length)
+    }
+}
+
 impl Computing<'_> {
     /// The items as they are computed, for a longhand.
     pub fn items(&mut self, longhand: u16, items: &[Item]) -> Vec<Item> {

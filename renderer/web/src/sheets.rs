@@ -2,9 +2,10 @@
 //! and §4.2.6 The style element. A link's request is a record; which sheets hold is found in the tree at each change, and with it all
 //! that follows is derived (docs/renderer-design.md §13).
 //!
-//! Residual. Not covered: what `@import` names, sheets in shadow trees, `adoptedStyleSheets`, and alternative sheets by their title.
-//! The next diffs build: a request for each import, which its sheet waits for; a cascade with the depth of its tree; and the objects
-//! of the CSSOM. Absence shows as: a page that imports its fonts' sheet measures text without them, and a component is unstyled.
+//! Residual. Not covered: what `@import` names, sheets in shadow trees, `adoptedStyleSheets`, alternative sheets by their title, and a
+//! request that goes out before the parser comes to its link. The next diffs build: a request for each import, which its sheet waits
+//! for; a cascade with the depth of its tree; the objects of the CSSOM; and HTML §13.2.8 Speculative HTML parsing. Absence shows as: a
+//! page that imports its fonts' sheet measures text without them, a component is unstyled, and sheets arrive in another order.
 
 use crate::member::thread;
 use crate::request::{self, How, Request, Use, request};

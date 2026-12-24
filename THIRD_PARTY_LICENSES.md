@@ -23,6 +23,8 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 | The definitions of properties of the CSS Working Group's and other W3C groups' drafts, as W3C's `@webref/css` extracts them | 8.8.4 | `renderer/css/src/properties.rs` and `renderer/css/src/types.rs`, whose syntaxes begin from theirs | the W3C Software and Document License, whose text is below |
 | HTML Living Standard, §15 Rendering | fetched 2026-12-24 | `renderer/css/src/browser.css`, whose rules are the section's, and `renderer/css/src/hints.rs` | BSD-3-Clause, as WHATWG licenses what goes into source code; the notice is below |
 | CSS Color Module Level 4, §19 Sample code for Color Conversions | fetched 2026-12-24 | the conversions of `renderer/css/src/color_space.rs` | the W3C Software and Document License, whose text is below |
+| Ahem (Todd Fahrner and Myles C. Maxfield), as web-platform-tests carries it | 1.50 | `renderer/layout/tests/Ahem.ttf` | public domain; CC0-1.0 where that is not recognised, as the font says itself |
+| skrifa | the version Chromium 159.0.8154.112 carries | `fonts/src/lib.rs`'s rounding of advances, which follows FreeType's `ftadvanc.c` | MIT OR Apache-2.0 |
 | css-parsing-tests (Simon Sapin) | 203ce36bffd617db7f118c551e32794561fb273d | `renderer/css/tests/css-parsing-tests` | CC0-1.0, its `LICENSE` beside it |
 | quiche | ac027f3065b8dcdf268386040785a5dc759f79a9 | `host/net_stack/src/quiche` | BSD-3-Clause |
 | BoringSSL | 7968531b8f882e3ab4c38fac8d8674231f40442e | `host/net_stack/src`: `crypto`, `pki`, `ssl` (the handshake), and their test data; `testing/native/bogo_shim.rs`, `testing/bogo_config.json` | Apache-2.0, with the notices for its support code |

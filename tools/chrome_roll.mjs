@@ -242,7 +242,7 @@ function writeDiffs(dir, differing, revs, trees) {
 function moveCitations(files, revs, trees, byName, names, reviewed) {
   const moved = [], left = [], short = (rev) => (VERSION.test(rev) ? rev : rev.slice(0, 8));
   for (const ours of files) {
-    if (!/^(host|testing\/native|renderer|raster|url|unicode|cookies)\//.test(ours.path)) continue;
+    if (!/^(host|testing\/native|renderer|raster|fonts|url|unicode|cookies)\//.test(ours.path)) continue;
     let out = "", at = 0;
     for (const [repo, { from, to }] of Object.entries(revs)) {
       const rev = "(" + from + "|" + short(from) + ")\\b";

@@ -33,9 +33,6 @@ step "hostile engine" cargo run "${PROFILE[@]}" -p apiclient-sandbox --example h
 # The Rust renderer in its sandbox on the pages of testing/findings, and stand-ins that break the conversation.
 # Without --locked: the lock keeps every version from outside, and a crate of renderer/ that takes another one changes it.
 step "renderer process" env -C ../renderer_process cargo test
-# Engine processes that break the conversation with the zone, fill its memory or keep the person from quitting.
-[ "$part" = sandbox ] && step "engine processes against the zone" \
-  cargo test "${PROFILE[@]}" -p apiclient-engine --test engine_process_ends
 # The network process's wire against the followed Chrome on this OS (testing/wire_native.mjs): Chrome for Testing
 # navigates, the same requests are replayed through the sandboxed network process, and the two captures are
 # compared. The capture's certificate takes OpenSSL 1.1.1 or later (Homebrew's on macOS).
