@@ -16,13 +16,15 @@ use apiclient_messages::{
 use apiclient_renderer::{Answer, Asked, Broken, Event, Renderer, Reply};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{
-    END_GRACE, Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel, lockdown,
+    Channel, END_GRACE, Exit, Priority, Role, Sandboxed, Spec, abort_exit, available, channel,
+    lockdown,
 };
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const RENDERER: &str = env!("CARGO_BIN_EXE_apiclient-renderer-process");
@@ -686,10 +688,19 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 14] {
     ]
 }
 
-/// A stand-in: document 1 is given whole and document 2 has more to come when it speaks.
+/// A stand-in: document 1 is given whole and document 2 has more to come when it speaks. It has no error output, so where it panics it
+/// says that as a gap.
 fn stand_in(mode: &str) -> ! {
+    static CHANNEL: OnceLock<Channel> = OnceLock::new();
     let mut locked = lockdown(Role::Renderer, &[]);
-    let mut channel = locked.channel();
+    let mut channel = CHANNEL.get_or_init(|| locked.channel());
+    std::panic::set_hook(Box::new(|panic| {
+        let what = Str::cut(&panic.to_string());
+        let document = Document(1);
+        let mut channel = CHANNEL.get().expect("it was set");
+        // Where the zone closed it, the exit code is what is left.
+        let _ = channel.write_all(&frame(&ToHost::Gap { document, what }));
+    }));
     let _sealed = locked.seal();
     let mut reader = Reader::default();
     let mut bytes = [0; 4096];
@@ -747,9 +758,14 @@ fn stand_in(mode: &str) -> ! {
         bytes
     };
     match mode {
-        "silent" => loop {
-            std::thread::park();
-        },
+        // It says that it heard all.
+        "silent" => {
+            let heard = channel.write_all(&gap(1, "silent"));
+            heard.expect("the zone's channel writes");
+            loop {
+                std::thread::park();
+            }
+        }
         // Messages that are as they may be, each another one, without end.
         "gaps" | "records" => {
             let mut said = Vec::new();
@@ -882,7 +898,7 @@ fn held() -> Option<usize> {
 }
 
 /// A renderer that sends without end is read no further than the zone has room for while nobody takes it, and is ended once it said
-/// more than the zone keeps of one. One that never says anything holds no other, nor whoever ends it for longer than its grace.
+/// more than the zone keeps of one. One that says nothing more holds no other, nor whoever ends it for longer than its grace.
 fn no_renderer_fills_or_holds_the_zone() {
     let start = |mode: &str| {
         let mut heard = Heard::stand_in(mode);
@@ -897,6 +913,11 @@ fn no_renderer_fills_or_holds_the_zone() {
         let before = held();
         let mut flood = start(mode);
         let mut silent = start("silent");
+        let is_there = silent.next();
+        assert!(
+            matches!(said(&is_there), ToHost::Gap { what, .. } if **what == *"silent"),
+            "{is_there:?}"
+        );
         // Another one is solved meanwhile, on a pump of its own, and nothing of the flood is taken.
         let mut honest = Heard::start(Path::new(RENDERER), &[]);
         honest.commit(
