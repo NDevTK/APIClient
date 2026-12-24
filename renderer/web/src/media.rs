@@ -7,7 +7,7 @@
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::style::tokenized;
-use crate::{platform, target};
+use crate::{ambient, platform, target};
 use renderer_css::media::{Machine, Media};
 use renderer_heap::{List, Value};
 use renderer_idl::Home;
@@ -17,8 +17,8 @@ use renderer_js::text;
 
 pub fn machine() -> Machine {
     Machine {
-        viewport: [1280.0, 720.0],
-        screen: [1280.0, 720.0],
+        viewport: ambient::VIEW.map(f64::from),
+        screen: ambient::SCREEN_SIZE.map(f64::from),
         scale: 1.0,
         color: 8.0,
         words: Vec::new(),

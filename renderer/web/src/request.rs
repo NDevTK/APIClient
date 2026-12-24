@@ -67,11 +67,13 @@ pub enum Use {
     Module,
     JsonModule,
     TextModule,
+    /// HTML §7.4.2 Navigating: another document for the page's place. Nothing of this one hears of the answer.
+    Navigation,
     /// Fetch §5.6 fetch(), which nothing waits for but its promise.
     Fetch,
 }
 
-const USES: [Use; 10] = [
+const USES: [Use; 11] = [
     Use::Blocks,
     Use::Deferred,
     Use::Async,
@@ -81,6 +83,7 @@ const USES: [Use; 10] = [
     Use::Module,
     Use::JsonModule,
     Use::TextModule,
+    Use::Navigation,
     Use::Fetch,
 ];
 
@@ -265,6 +268,7 @@ pub fn answer(interpreter: &Interpreter<'_>, mem: &mut Mem, id: u32, answer: Val
             let fetched = web(interpreter.store).fetched;
             tasks::queue(interpreter, mem, fetched, [me]);
         }
+        Use::Navigation => mem.edit(r).answer = answer,
         Use::Module | Use::JsonModule | Use::TextModule => {
             mem.edit(r).answer = answer;
             module::answered(interpreter, mem, r, answer);
@@ -319,6 +323,7 @@ impl Sent {
                 Use::Image | Use::LazyImage => "image",
                 Use::JsonModule => "json",
                 Use::TextModule => "text",
+                Use::Navigation => "document",
                 _ => "script",
             },
         }

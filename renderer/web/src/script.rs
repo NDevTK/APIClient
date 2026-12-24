@@ -402,7 +402,7 @@ pub const IMAGE: &[Built] = &[
             if call.given(i) != Value::HOLE {
                 let text = renderer_js::operate::to_text(call.mem, call.given(i));
                 let name = QName::plain(call.store().name(name));
-                attributes::set(call.mem, r, name, text);
+                attributes::set(store, call.mem, r, name, text);
             }
         }
         platform::made(call, r)

@@ -156,6 +156,7 @@ known! {
     STAR_DEFAULT = "*default*",
     LENGTH = "length",
     NAME = "name",
+    ID = "id",
     PROTOTYPE = "prototype",
     CONSTRUCTOR = "constructor",
     MESSAGE = "message",

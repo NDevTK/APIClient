@@ -1,14 +1,16 @@
 //! HTML §7.2.2 The Window object, and §7.2.4 The Location interface as far as it is read. What a page reads here comes from
 //! outside, so the first read of each on a path asks who holds it (`Machine::ReadSource`), and the later ones find it.
 
+use crate::address;
 use crate::convert::given_back;
 use crate::cookie::Cookies;
 use crate::given::Given;
+use crate::history::{self, Past};
 use crate::member::{Act, Built, does};
 use crate::platform;
 use crate::tasks::{self, Loop};
 use renderer_content::store::Name;
-use renderer_dom::node::{self, Node};
+use renderer_dom::node::{self, Node, prototype_home};
 use renderer_dom::observe::Watch;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
@@ -18,6 +20,7 @@ use renderer_js::machine::{Machine, Next, OWN, Step, operands};
 use renderer_js::object::{ObjectValue, tag};
 use renderer_js::realm::{Intrinsic, Realm};
 use renderer_js::store::Store;
+use renderer_js::text;
 
 record! {
     /// What the global object of a realm keeps.
@@ -38,11 +41,13 @@ record! {
         pub timeline: List<Value>,
         pub timeline_is_queued: u32,
         gap: u32,
+        /// HTML §7.4.1 "session history entries".
+        pub past: Ref<Past>,
         /// The body element whose event handlers for the window it has.
         pub body: Ref<Node>,
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.
         held: List,
-        location: Value,
+        pub location: Value,
         /// Of each `storage::Kind`: a hole, its area, or the object that a script found it by.
         pub areas: [Value; 2],
         pub cookies: Ref<Cookies>,
@@ -50,7 +55,7 @@ record! {
 }
 
 /// What a window reads from outside, by the names the solver has for them, and what each holds in a document of no address.
-const SOURCES: [(&str, &str); 10] = [
+const SOURCES: [(&str, &str); 11] = [
     ("window.name", ""),
     ("location.href", "about:blank"),
     ("location.protocol", "about:"),
@@ -61,6 +66,7 @@ const SOURCES: [(&str, &str); 10] = [
     ("location.search", ""),
     ("location.hash", ""),
     ("location.origin", "null"),
+    ("document.referrer", ""),
 ];
 
 pub const MEMBERS: &[Built] = &[
@@ -83,7 +89,7 @@ pub const MEMBERS: &[Built] = &[
             let window = window(call.interpreter, call.mem);
             Ok(call.mem.get(window).location)
         }),
-        sets: Some(Act::Now(navigates)),
+        sets: Some(Act::Steps(0, |s| history::go(s, false))),
     },
     Built {
         name: "name",
@@ -96,31 +102,6 @@ pub const MEMBERS: &[Built] = &[
         })),
     },
 ];
-
-pub const LOCATION: &[Built] = &[
-    part("href", read::<1>),
-    part("protocol", read::<2>),
-    part("host", read::<3>),
-    part("hostname", read::<4>),
-    part("port", read::<5>),
-    part("pathname", read::<6>),
-    part("search", read::<7>),
-    part("hash", read::<8>),
-    part("origin", read::<9>),
-];
-
-/// Residual: writing a part of the location navigates, which is not built. A path that does it ends by this name.
-fn navigates(_: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    Err(Stop::Gap("a navigation by script"))
-}
-
-const fn part(name: &'static str, run: fn(&mut Step<'_, '_>) -> Next) -> Built {
-    Built {
-        name,
-        does: Act::Steps(1, run),
-        sets: Some(Act::Now(navigates)),
-    }
-}
 
 fn global(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     Ok(Value::object(
@@ -162,10 +143,18 @@ pub fn open(
             "a window reads no {name}"
         );
     }
+    let address = sources.iter().find(|of| of.0 == "location.href");
     let mut held = List::of_defaults(mem, SOURCES.len() as u32 * 2);
     for (i, (name, otherwise)) in SOURCES.iter().enumerate() {
         let given = sources.iter().find(|of| of.0 == *name);
         let text = given.map_or(*otherwise, |given| given.1);
+        let text = match (given, address) {
+            (None, Some(address)) => {
+                let mut parts = address::parts(address.1).into_iter();
+                parts.find(|of| of.0 == *name).map_or(text, |of| of.1)
+            }
+            _ => text,
+        };
         held.set(mem, i as u32, Value::name(interpreter.store.name(text).0));
         held.set(mem, (SOURCES.len() + i) as u32, Value::HOLE);
     }
@@ -173,12 +162,16 @@ pub fn open(
     let address = held.get(mem, 1).expect("a text for each source");
     node::set_address(mem, document, address);
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
-    let tasks = tasks::new(mem);
+    let names = platform::names_of_window(interpreter, mem, document);
+    let prototype = Realm::home(mem, interpreter.realm, prototype_home(Home::Window));
+    mem.edit(prototype).prototype = names;
+    let (tasks, past) = (tasks::new(mem), history::new(mem, address));
     let (state, new) = mem.make::<Window>(0);
-    new.tasks = tasks;
+    (new.tasks, new.past) = (tasks, past);
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     new.event = Value::UNDEFINED;
     new.areas = [Value::HOLE; 2];
+    platform::unforgeable(interpreter, mem, document, Home::Document);
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
     platform::set(
         mem,
@@ -191,11 +184,52 @@ pub fn open(
 
 /// What the visit has for one of `SOURCES`, whatever the path read there.
 pub fn visited(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> String {
+    let text = visited_value(interpreter, mem, name);
+    text::whole(interpreter.store, mem, text).to_string()
+}
+
+/// The same as the value that it is.
+pub fn visited_value(interpreter: &Interpreter<'_>, mem: &Mem, name: &str) -> Value {
     let place = SOURCES.iter().position(|of| of.0 == name);
     let held = mem.get(window(interpreter, mem)).held;
     let place = place.expect("one of the sources") as u32;
-    let text = held.get(mem, place).expect("a text for each source");
-    renderer_js::text::whole(interpreter.store, mem, text).to_string()
+    held.get(mem, place).expect("a text for each source")
+}
+
+/// DOM §4.5 "set the URL" of the page's document, to one of the same origin: what `location` reads is of the new one. A part that
+/// says what it did, and nothing else is known of, stays what the visit brought.
+pub fn set_address(interpreter: &Interpreter<'_>, mem: &mut Mem, address: Value) {
+    let store: &Store = interpreter.store;
+    let window = window(interpreter, mem);
+    let (document, held) = (mem.get(window).document, mem.get(window).held);
+    node::set_address(mem, document, address);
+    let whole = text::whole(store, mem, address).to_string();
+    for (name, part) in address::parts(&whole) {
+        if ![
+            "location.href",
+            "location.pathname",
+            "location.search",
+            "location.hash",
+        ]
+        .contains(&name)
+        {
+            continue;
+        }
+        let start = if part.is_empty() {
+            0
+        } else {
+            part.as_ptr() as usize - whole.as_ptr() as usize
+        };
+        let new = text::cut(store, mem, address, start as u32, part.len() as u32);
+        if visited(interpreter, mem, name) == part && !text::has_parts(store, mem, new) {
+            continue;
+        }
+        let place = SOURCES.iter().position(|of| of.0 == name);
+        let place = place.expect("one of the sources") as u32;
+        let read = given_back(store, mem, new);
+        held.set(mem, place, new);
+        held.set(mem, SOURCES.len() as u32 + place, read);
+    }
 }
 
 /// The state of the global object.

@@ -185,7 +185,7 @@ fn by_the_index() {
         for (i, r) in elements.iter().enumerate().skip(3).step_by(7) {
             let class = QName::plain(page.store.name(["class", "id", "data-k", "lang"][i % 4]));
             let value = text::of_str(mem, ["a b", "x1", "v", "en"][i % 4]);
-            attributes::set(mem, *r, class, value);
+            attributes::set(&page.store, mem, *r, class, value);
         }
         memo.changed();
         let mut fresh = Memo::new(&page.heap, &page.store, &rules);

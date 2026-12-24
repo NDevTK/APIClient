@@ -258,6 +258,16 @@ fn chance_is_given_as_in_chrome() {
 }
 
 #[test]
+fn trees_are_walked_as_in_chrome() {
+    check("traversal");
+}
+
+#[test]
+fn texts_are_encoded_as_in_chrome() {
+    check("encoding");
+}
+
+#[test]
 fn times_are_marked_and_measured_as_in_chrome() {
     check("timing");
 }

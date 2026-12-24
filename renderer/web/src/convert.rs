@@ -58,7 +58,12 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
                 Picked::Iterates => return Now::Runs,
                 Picked::None => {
                     let is_view = |of: &TypeId| matches!(TYPES[usize::from(*of)], Type::Buffer(_));
-                    let what = if members.len() > 2 && members.iter().all(is_view) {
+                    let is_whole = |of: &TypeId| {
+                        matches!(TYPES[usize::from(*of)], Type::Buffer("ArrayBuffer"))
+                    };
+                    let what = if members.iter().any(is_whole) {
+                        "type 'ArrayBuffer'"
+                    } else if members.len() > 2 && members.iter().all(is_view) {
                         "type 'ArrayBufferView'"
                     } else {
                         "a type that is taken here"
@@ -102,6 +107,10 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
         },
         Type::Symbol if v.as_symbol().is_some() => Now::Is(v),
         Type::Object if v.as_object().is_some() => Now::Is(v),
+        Type::Is(home) if home.interface().is_callback => match v.as_object() {
+            Some(_) => Now::Is(v),
+            None => wrong("Object"),
+        },
         Type::Is(home) => match v.as_object() {
             Some(r) if platform::implements(store, mem, r, home) => Now::Is(v),
             _ => wrong(home.interface().name),

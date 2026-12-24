@@ -3,6 +3,7 @@
 
 pub mod attributes;
 pub mod interface;
+pub mod iterators;
 pub mod name;
 pub mod node;
 pub mod observe;

@@ -185,7 +185,7 @@ pub fn change_of(
     value: Option<Value>,
 ) {
     match value {
-        Some(value) => attributes::set(mem, element, name, value),
+        Some(value) => attributes::set(interpreter.store, mem, element, name, value),
         None => {
             attributes::remove(mem, element, name);
         }

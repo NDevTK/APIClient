@@ -70,6 +70,7 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
     let address = format!("{origin}/{name}.html");
     let sources = [("location.href", &address[..]), ("location.origin", origin)];
     pages.open(&mut world, &sources);
+
     let parser = Pages::parser(&world);
     let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
     Parser::feed(&mut world.mem, parser, markup);
@@ -208,6 +209,11 @@ fn entries_are_told_as_in_chrome() {
 #[test]
 fn modules_run_in_the_order_of_chrome() {
     check("modules");
+}
+
+#[test]
+fn the_history_of_a_document_is_that_of_chrome() {
+    check("history");
 }
 
 #[test]

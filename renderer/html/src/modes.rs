@@ -1053,7 +1053,7 @@ impl Step<'_> {
             let name = QName::of_value(pair[0]).expect("a name stands before its value");
             let old = node::attributes(self.mem, node);
             if renderer_dom::Attributes::find(self.mem, old, name).is_none() {
-                renderer_dom::attributes::set(self.mem, node, name, pair[1]);
+                renderer_dom::attributes::set(self.store, self.mem, node, name, pair[1]);
             }
         }
     }

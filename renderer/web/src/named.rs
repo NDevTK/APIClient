@@ -1,6 +1,7 @@
 //! Web IDL §3.9 Legacy platform objects whose names a page writes: what js asks of such an object (`Exotic`), with an arm for each
 //! interface that has a named setter, and HTML §3.2.6.6 Interface DOMStringMap.
 
+use crate::collection;
 use crate::convert::{self, Now};
 use crate::element;
 use crate::exception;
@@ -17,7 +18,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::machine::{A, B, C, Next, Step, operands};
 use renderer_js::object::{Object, ObjectValue, Row};
 use renderer_js::property::{Key, Place, Property};
-use renderer_js::store::{Name, PLAIN, Store};
+use renderer_js::store::{HIDDEN, Name, PLAIN, Store};
 
 /// `dataset` of an HTML, SVG or MathML element.
 pub fn dataset(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
@@ -126,6 +127,19 @@ pub fn own(
     r: Ref<Object>,
     key: Key,
 ) -> Option<Property> {
+    if let Some(document) = platform::is_names_of(mem, r) {
+        let name = match key {
+            Key::Index(index) => interpreter.store.name(&index.to_string()),
+            Key::Name(name) if name.is_symbol() => return None,
+            Key::Name(name) => name,
+        };
+        let value = collection::of_window(interpreter, mem, document, name)?;
+        return Some(Property {
+            value,
+            attributes: HIDDEN,
+            place: Place::Computed,
+        });
+    }
     match of(interpreter, mem, r)? {
         Of::Storage => storage::own(interpreter, mem, r, key),
         Of::Style => style::own(interpreter, mem, r, key),

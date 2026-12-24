@@ -4,14 +4,17 @@
 
 use crate::attributes::Attributes;
 use crate::interface::element_interface;
+use crate::iterators;
 use crate::name::QName;
 use crate::observe::{self, Watch};
-use renderer_content::store::{Name, Store};
+use renderer_content::store::Name;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
+use renderer_js::map::Map;
 use renderer_js::object::{self, Class, ObjectValue, Row, tag};
 use renderer_js::realm::{self, Realm};
-use renderer_js::store::ShapeId;
+use renderer_js::store::{ShapeId, Store};
+use renderer_js::text;
 
 /// The object that a node is. [`Tree`] has what one asks of it.
 pub type Node = object::Object;
@@ -47,6 +50,11 @@ record! {
         styled: u32,
         /// Whether a base element was ever made in it or came into it.
         has_bases: u32,
+        /// Each text that an `id` or a `name` of an element in it ever was, as a name: what is not among them no element goes by,
+        /// so who looks for one asks here before it walks.
+        names: Ref<Map>,
+        /// See `iterators`: none as long as a script made none.
+        iterators: Ref<Map>,
         /// §4.5 "URL", a hole for about:blank.
         address: Value,
     }
@@ -347,6 +355,7 @@ pub fn element(
         let attributes = Value::handle::<{ tag::STATE }, _>(attributes);
         new.set_own_cell(cell::ATTRIBUTES, attributes);
     }
+    note_names(store, mem, document, attributes);
     if name == QName::html(Name::BASE) {
         note_base(mem, document);
     }
@@ -434,11 +443,29 @@ pub fn document(mem: &mut Mem, interface: Home, realm: Ref<Realm>) -> Ref<Node> 
         let prototype = Realm::home(mem, realm, prototype_home(interface));
         mem.edit(r).prototype = prototype;
     }
+    let names = Map::new(mem);
+    mem.edit(of).names = names;
     let new = mem.edit(r);
     new.set_own_cell(cell::DOCUMENT, Value::object(r));
     new.set_own_cell(cell::CHANGES, Value::handle::<{ tag::STATE }, _>(changes));
     new.set_own_cell(cell::STATE, Value::handle::<{ tag::STATE }, _>(of));
     r
+}
+
+fn iterators(mem: &Mem, document: Ref<Node>) -> Ref<Map> {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.get(of).iterators
+}
+
+/// The document's iterators by their roots.
+pub fn iterators_mut(mem: &mut Mem, document: Ref<Node>) -> Ref<Map> {
+    if let Some(known) = iterators(mem, document).some() {
+        return known;
+    }
+    let new = Map::new(mem);
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    mem.edit(of).iterators = new;
+    new
 }
 
 /// §4.5 "URL" of a document: a hole for about:blank.
@@ -461,6 +488,42 @@ pub fn has_bases(mem: &Mem, document: Ref<Node>) -> bool {
 fn note_base(mem: &mut Mem, document: Ref<Node>) {
     let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
     mem.edit(of).has_bases = 1;
+}
+
+/// Whether an element of the document may go by the name: see `State`.
+pub fn has_name(store: &Store, mem: &Mem, document: Ref<Node>, name: Name) -> bool {
+    let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+    Map::find(store, mem, mem.get(of).names, Value::name(name.0)).is_some()
+}
+
+/// Notes the value that an attribute gets, if it is one that elements go by.
+pub fn note_name(store: &Store, mem: &mut Mem, document: Ref<Node>, name: QName, value: Value) {
+    if name != QName::plain(Name::ID) && name != QName::plain(Name::NAME) {
+        return;
+    }
+    let value = match value.as_name() {
+        Some(name) => Name(name),
+        None => store.intern(text::whole(store, mem, value)),
+    };
+    if !has_name(store, mem, document, value) {
+        let of: Ref<State> = state(mem.get(document).own_cell(cell::STATE));
+        let names = mem.get(of).names;
+        Map::add(
+            store,
+            mem,
+            names,
+            Value::name(value.0),
+            Value::HOLE,
+            Value::HOLE,
+        );
+    }
+}
+
+fn note_names(store: &Store, mem: &mut Mem, document: Ref<Node>, attributes: Ref<Attributes>) {
+    for i in 0..Attributes::len(mem, attributes) {
+        let (name, value) = Attributes::get(mem, attributes, i).expect("inside the list");
+        note_name(store, mem, document, name, value);
+    }
 }
 
 /// The document that the contents of a document's templates are in: HTML §4.12.3 "appropriate template contents owner document".
@@ -581,9 +644,15 @@ pub fn set_origin(mem: &mut Mem, r: Ref<Node>, origin: Value) {
 }
 
 /// Gives a node another document, which "adopt" does to all of a tree. Who observes it goes with it.
-pub fn set_owner(mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) {
+pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) {
+    if mem.get(r).is_a(Kind::Element) {
+        note_names(store, mem, document, attributes(mem, r));
+    }
     if let Some(watch) = observe::watch(mem, r).some() {
         Changes::set_watch(mem, document, watch);
+    }
+    if let Some(from) = iterators(mem, mem.get(r).owner()).some() {
+        iterators::moves(mem, r, from, document);
     }
     if has_bases(mem, mem.get(r).owner()) {
         note_base(mem, document);
@@ -681,8 +750,34 @@ pub fn remove(mem: &mut Mem, r: Ref<Node>) {
     }
 }
 
+/// The iterators that stand in a child of the node that is going to leave it.
+fn iterators_leave(mem: &mut Mem, child: Ref<Node>) {
+    if let Some(all) = iterators(mem, mem.get(child).owner()).some() {
+        iterators::leaves(mem, child, all);
+    }
+}
+
+/// `iterators_leave` for all children that go at once. The standard takes each out before it looks at the next; Chrome 159 looks at
+/// all while they stand, so an iterator may be left with one of them.
+pub fn children_leave(mem: &mut Mem, parent: Ref<Node>) {
+    if iterators(mem, mem.get(parent).owner()).is_none() {
+        return;
+    }
+    let mut next = mem.get(parent).first();
+    while let Some(child) = next.some() {
+        iterators_leave(mem, child);
+        next = mem.get(child).next();
+    }
+}
+
 /// `remove` with "suppressObservers", for who tells the change.
 pub fn unlink(mem: &mut Mem, r: Ref<Node>) {
+    iterators_leave(mem, r);
+    unlink_told(mem, r);
+}
+
+/// `unlink` of one that `children_leave` was told of.
+pub fn unlink_told(mem: &mut Mem, r: Ref<Node>) {
     let parent = mem.get(r).parent();
     observe::leaves(mem, r, parent);
     let old = mem.edit(r);
@@ -714,9 +809,24 @@ pub fn after(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<(Ref<Node>, i3
         if let Some(next) = node.next().some() {
             return Some((next, up));
         }
-        (at, up) = (node.parent(), up - 1);
+        // A node that left the root's tree has nothing behind it.
+        (at, up) = (node.parent().some()?, up - 1);
     }
     None
+}
+
+/// The node before `at` in the order of a walk over `root`.
+pub fn before(mem: &Mem, root: Ref<Node>, at: Ref<Node>) -> Option<Ref<Node>> {
+    if at == root {
+        return None;
+    }
+    let Some(mut before) = mem.get(at).previous().some() else {
+        return mem.get(at).parent().some();
+    };
+    while let Some(last) = mem.get(before).last().some() {
+        before = last;
+    }
+    Some(before)
 }
 
 /// The node behind `at` in a walk over `root` and all that belongs to it: of an element first the fragment of a template's

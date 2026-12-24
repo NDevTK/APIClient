@@ -234,7 +234,7 @@ pub const IMPLEMENTATION: &[Built] = &[
             if !call.mem.get(doctype).parent().is_none() {
                 tree::remove(call.mem, doctype);
             }
-            node::set_owner(call.mem, doctype, document);
+            node::set_owner(call.interpreter.store, call.mem, doctype, document);
             node::append(call.mem, document, doctype);
         }
         if let Some(name) = name {

@@ -7,7 +7,6 @@
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
-use crate::named;
 use crate::platform;
 use crate::{style, tokens};
 use renderer_content::store::Name;
@@ -18,6 +17,7 @@ use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Object, ObjectValue, tag};
+use renderer_js::operate;
 use renderer_js::property::{Key, Place, Property};
 use renderer_js::store::{CONFIGURABLE, ENUMERABLE, Store};
 use renderer_js::text;
@@ -61,9 +61,11 @@ pub enum Filter {
     ByName,
     /// HTML's elements of either of two local names, that have the attribute of the list if there is one.
     Html,
+    /// HTML §7.2.2.3 "named objects" of a window, by their name.
+    Global,
 }
 
-const FILTERS: [Filter; 9] = [
+const FILTERS: [Filter; 10] = [
     Filter::Static,
     Filter::Children,
     Filter::ChildElements,
@@ -73,6 +75,7 @@ const FILTERS: [Filter; 9] = [
     Filter::Classes,
     Filter::ByName,
     Filter::Html,
+    Filter::Global,
 ];
 
 pub const NODE_LIST: &[Built] = &[
@@ -250,9 +253,8 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
         Filter::ByName => {
             let value = Attributes::find(mem, node::attributes(mem, r), QName::plain(Name::NAME));
             name.space() == Space::Html
-                && value.is_some_and(|value| {
-                    renderer_js::operate::strictly_equal(store, mem, value, of.names[0])
-                })
+                && value
+                    .is_some_and(|value| operate::strictly_equal(store, mem, value, of.names[0]))
         }
         Filter::Html => {
             let has = |at: Value| {
@@ -262,6 +264,16 @@ fn matches(store: &Store, mem: &Mem, of: &Collection, filter: Filter, r: Ref<Nod
             name.is_html()
                 && of.names.contains(&Value::name(name.local().0))
                 && of.list.get(mem, 0).is_none_or(has)
+        }
+        Filter::Global => {
+            let of = |attribute: Name| {
+                let value =
+                    Attributes::find(mem, node::attributes(mem, r), QName::plain(attribute));
+                value.is_some_and(|value| operate::strictly_equal(store, mem, value, of.names[0]))
+            };
+            let kinds = [Name::EMBED, Name::FORM, Name::IMG, Name::OBJECT];
+            let has_name = name.is_html() && kinds.contains(&name.local());
+            name.is_in_html(store) && of(Name::ID) || has_name && of(Name::NAME)
         }
         Filter::Static | Filter::Children => unreachable!("asked of no node"),
     }
@@ -360,7 +372,7 @@ fn named(store: &Store, mem: &mut Mem, r: Ref<Object>, name: Name) -> Ref<Node> 
         let is = |attribute: Name| {
             let value = Attributes::find(mem, of, QName::plain(attribute));
             value.is_some_and(|value| {
-                renderer_js::operate::strictly_equal(store, mem, value, Value::name(name.0))
+                operate::strictly_equal(store, mem, value, Value::name(name.0))
             })
         };
         if is(store.name("id")) || mem.get(at).name().is_in_html(store) && is(Name::NAME) {
@@ -384,9 +396,6 @@ pub fn own(
 ) -> Option<Property> {
     let store = interpreter.store;
     let home = platform::interface_of(store, mem, r)?;
-    if home == Home::DOMStringMap {
-        return named::own(interpreter, mem, r, key);
-    }
     if home == Home::DOMTokenList
         && let Key::Index(index) = key
     {
@@ -421,6 +430,36 @@ pub fn own(
         attributes,
         place: Place::Computed,
     })
+}
+
+/// HTML §7.2.2.3 Named access on the Window object: the element of the window's document that goes by the name, or a collection of
+/// them where there are more.
+///
+/// Residual: the name of a child navigable gives its window. The diff that builds navigables adds it; until then `window[name]` of
+/// an iframe is undefined.
+pub fn of_window(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Node>,
+    name: Name,
+) -> Option<Value> {
+    let store = interpreter.store;
+    if name == Name::EMPTY || !node::has_name(store, mem, document, name) {
+        return None;
+    }
+    let names = [Value::name(name.0), Value::HOLE];
+    let all = make_of(
+        interpreter,
+        mem,
+        document,
+        Filter::Global,
+        names,
+        List::default(),
+    );
+    let r = all.as_object().expect("made as one");
+    let first = item(store, mem, r, 0).some()?;
+    let is_only = item(store, mem, r, 1).is_none();
+    Some(if is_only { Value::object(first) } else { all })
 }
 
 /// How many indices an object of the web has beside its properties.

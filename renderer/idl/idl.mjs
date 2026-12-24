@@ -95,6 +95,7 @@ const INTERFACES = `
   Range
   Request
   Response
+  Screen
   ShadowRoot
   StaticRange
   Storage
@@ -102,6 +103,8 @@ const INTERFACES = `
   SubmitEvent
   SVGElement
   Text
+  TextDecoder
+  TextEncoder
   ToggleEvent
   TreeWalker
   UIEvent

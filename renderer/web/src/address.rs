@@ -60,6 +60,37 @@ pub fn base_of(store: &Store, mem: &Mem, document: Ref<Node>) -> String {
     base.map_or("about:blank".to_owned(), |base| base.as_str().to_owned())
 }
 
+/// HTML §7.2.4: what the getters of a Location answer for this address, written as URL §4.5 "URL serializing" writes it:
+/// a scheme, `//` and a host where it has one, a path, a query and a fragment.
+pub fn parts(address: &str) -> [(&'static str, &str); 9] {
+    // One that is there and empty is answered as one that is not.
+    let told = |part: &'_ str| part.len() > 1;
+    let (rest, hash) = address.split_at(address.find('#').unwrap_or(address.len()));
+    let (rest, search) = rest.split_at(rest.find('?').unwrap_or(rest.len()));
+    let (protocol, rest) = rest.split_at(rest.find(':').map_or(0, |at| at + 1));
+    let (host, path) = match rest.strip_prefix("//") {
+        Some(rest) => rest.split_at(rest.find('/').unwrap_or(rest.len())),
+        None => ("", rest),
+    };
+    let host = host.rsplit('@').next().expect("one part at least");
+    // The colon of a port stands behind the bracket of an IPv6 address.
+    let port = host.rfind(':').filter(|at| host[*at..].find(']').is_none());
+    let (hostname, port) = host.split_at(port.unwrap_or(host.len()));
+    let is_tuple = matches!(protocol, "http:" | "https:" | "ws:" | "wss:" | "ftp:");
+    let origin = &address[..protocol.len() + 2 * usize::from(is_tuple) + host.len()];
+    [
+        ("location.href", address),
+        ("location.protocol", protocol),
+        ("location.host", host),
+        ("location.hostname", hostname),
+        ("location.port", port.strip_prefix(':').unwrap_or(port)),
+        ("location.pathname", path),
+        ("location.search", if told(search) { search } else { "" }),
+        ("location.hash", if told(hash) { hash } else { "" }),
+        ("location.origin", if is_tuple { origin } else { "null" }),
+    ]
+}
+
 /// An address that was given, against the base of a document.
 pub enum Resolved {
     Is(Value),
@@ -95,22 +126,28 @@ pub fn resolve_with(
     let Some(url) = Url::parse(&text, base) else {
         return Resolved::Bad;
     };
-    let url = url.as_str();
+    Resolved::Is(written(interpreter, mem, url.as_str(), given))
+}
+
+/// An address that a parser or a setter made of a text that was given, with what is unknown in that.
+pub fn written(interpreter: &mut Interpreter<'_>, mem: &mut Mem, url: &str, given: Value) -> Value {
+    let store: &Store = interpreter.store;
+    let text = text::whole(store, mem, given).to_string();
     if url == text {
-        return Resolved::Is(given);
+        return given;
     }
     if text::has_parts(store, mem, given) {
         if let Some(before) = url.strip_suffix(&text) {
             let before = Value::name(store.name(before).0);
             if let Ok(whole) = text::join(store, mem, before, given) {
-                return Resolved::Is(whole);
+                return whole;
             }
         }
         thread(interpreter)
             .missed
             .push("an address that an unknown changes the form of");
     }
-    Resolved::Is(Value::name(store.name(url).0))
+    Value::name(store.name(url).0)
 }
 
 /// HTML §4.2.3 The base element.

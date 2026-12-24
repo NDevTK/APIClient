@@ -223,6 +223,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 return exception::next_of(s, context, name, &why);
             }
             if is(Mode::ReplaceAll) || is(Mode::ReplaceAllUnchecked) {
+                node::children_leave(s.mem, parent);
                 return s.to(3);
             }
             // The reference child: what the new node goes before is not the node itself, nor what it replaces.
@@ -240,7 +241,8 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
                 remove(s.mem, new);
             }
             if is(Mode::Replace) && child != new {
-                leave(s.mem, child, s.row(REMOVED));
+                note(s.mem, child, s.row(REMOVED));
+                node::unlink(s.mem, child);
             }
             s.to(4)
         }
@@ -248,7 +250,10 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
         3 => {
             for _ in 0..PIECE {
                 match s.mem.get(parent).first().some() {
-                    Some(first) => leave(s.mem, first, s.row(REMOVED)),
+                    Some(first) => {
+                        note(s.mem, first, s.row(REMOVED));
+                        node::unlink_told(s.mem, first);
+                    }
                     None => {
                         s.set(C, Value::HOLE);
                         return s.to(4);
@@ -395,19 +400,18 @@ pub fn adopt(
                 }
             }
         };
-        node::set_owner(s.mem, at, owner);
+        node::set_owner(s.interpreter.store, s.mem, at, owner);
         at = node::inclusive_after(s.mem, root, at)?;
     }
     s.work.charge(PIECE as u64);
     Some(at)
 }
 
-/// Takes a child from its parent with "suppressObservers", and puts it in the row for who tells it, if anyone may ask.
-fn leave(mem: &mut Mem, r: Ref<Node>, removed: Ref<Row>) {
+/// Puts a child that leaves its parent in the row for who tells it, if anyone may ask.
+fn note(mem: &mut Mem, r: Ref<Node>, removed: Ref<Row>) {
     if observe::is_on(mem, mem.get(r).parent()) {
         Row::push(mem, removed, Value::object(r));
     }
-    node::unlink(mem, r);
 }
 
 /// The tree mutation records of a node, or of what a fragment had, that went into a parent before a child for what was removed.

@@ -15,12 +15,14 @@ pub mod crypto;
 pub mod css;
 pub mod document;
 pub mod element;
+pub mod encoding;
 pub mod event;
 pub mod exception;
 pub mod fetch;
 pub mod given;
 pub mod handler;
 pub mod headers;
+pub mod history;
 pub mod markup;
 pub mod media;
 pub mod member;
@@ -42,6 +44,7 @@ pub mod target;
 pub mod tasks;
 pub mod timeline;
 pub mod tokens;
+pub mod traversal;
 pub mod tree;
 pub mod window;
 
@@ -67,13 +70,14 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<module::Graph>(),
     Kind::of::<headers::Headers>(),
     Kind::of::<body::Response>(),
+    Kind::of::<history::Past>(),
     Kind::of::<channel::Port>(),
     Kind::of::<storage::Area>(),
     Kind::of::<cookie::Cookies>(),
 ];
 
-/// The interfaces a page finds in alphabetical order, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
-/// reflect needs none.
+/// The interfaces a page finds in alphabetical order, each with its algorithms: its own and those of the mixins it includes. An HTML
+/// element's needs none where all its attributes reflect.
 #[rustfmt::skip]
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortController, &[abort::CONTROLLER]),
@@ -86,6 +90,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
     (Home::Document, &[
         document::MEMBERS,
+        ambient::DOCUMENT,
+        traversal::DOCUMENT,
         document::LOADING,
         document::COLLECTIONS,
         cookie::DOCUMENT,
@@ -117,6 +123,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Event, &[event::MEMBERS]),
     (Home::EventTarget, &[target::MEMBERS]),
     (Home::Headers, &[headers::MEMBERS, headers::ITERATES]),
+    (Home::History, &[history::HISTORY]),
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDocument, &[]),
@@ -126,7 +133,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
-    (Home::Location, &[window::LOCATION]),
+    (Home::Location, &[history::LOCATION]),
     (Home::MathMLElement, &[named::DATASET, style::INLINE]),
     (Home::MediaQueryList, &[media::LIST]),
     (Home::MessageChannel, &[channel::CHANNEL]),
@@ -136,6 +143,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MutationRecord, &[observer::RECORD]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
     (Home::Node, &[node::MEMBERS]),
+    (Home::NodeFilter, &[]),
+    (Home::NodeIterator, &[traversal::ITERATOR]),
     (Home::NodeList, &[collection::NODE_LIST]),
     (Home::Performance, &[performance::PERFORMANCE]),
     (Home::PerformanceEntry, &[performance::ENTRY]),
@@ -147,9 +156,13 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::ProcessingInstruction, &[character_data::INSTRUCTION]),
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
+    (Home::Screen, &[ambient::SCREEN]),
     (Home::Storage, &[storage::MEMBERS]),
     (Home::SVGElement, &[named::DATASET, style::INLINE]),
     (Home::Text, &[character_data::TEXT]),
+    (Home::TextDecoder, &[encoding::DECODER]),
+    (Home::TextEncoder, &[encoding::ENCODER]),
+    (Home::TreeWalker, &[traversal::WALKER]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
     (Home::Window, &[
         window::MEMBERS,
@@ -160,6 +173,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
         ambient::WINDOW,
         channel::WINDOW,
         media::WINDOW,
+        history::WINDOW,
+        ambient::VIEWS,
     ]),
     (Home::XMLDocument, &[]),
 ];

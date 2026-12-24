@@ -61,6 +61,14 @@ pub fn make(
     let above = Realm::home(mem, interpreter.realm, prototype_home(home));
     let cells = [Value::int(home as i32), state];
     let r = interpreter.object_of(mem, Class::Platform, above, &cells);
+    unforgeable(interpreter, mem, r, home);
+    r
+}
+
+/// Web IDL §3.7.6 Attributes: gives an object of the interface the members that are [LegacyUnforgeable].
+///
+/// Residual: of the documents the page's own has them. One that a script makes finds no `location`, where it is to be null.
+pub fn unforgeable(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, home: Home) {
     let store: &Store = interpreter.store;
     for (of, object, names) in &web(store).unforgeable {
         if !home.is(*of) {
@@ -75,7 +83,6 @@ pub fn make(
             interpreter.add(mem, r, key, member.value, attributes);
         }
     }
-    r
 }
 
 /// [SameObject]: the object of an interface that `this` has under a name, made when it is first asked for.
@@ -99,6 +106,29 @@ pub fn same_of(
     let made = Value::object(make(interpreter, mem, home, Value::HOLE));
     keep(interpreter, mem, r, key, made);
     made
+}
+
+/// HTML §7.2.2.3 and Web IDL §3.7.4 Named properties object: that of the window of a document, which stands behind the window's
+/// prototype.
+pub fn names_of_window(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    document: Ref<Object>,
+) -> Ref<Object> {
+    let above = Realm::home(mem, interpreter.realm, prototype_home(Home::EventTarget));
+    let cells = [Value::HOLE, Value::object(document)];
+    let r = interpreter.object_of(mem, Class::Platform, above, &cells);
+    let store: &Store = interpreter.store;
+    let (tag, name) = (Name::TO_STRING_TAG, store.name("WindowProperties"));
+    interpreter.add_name(mem, r, tag, Value::name(name.0), CONFIGURABLE);
+    r
+}
+
+/// The document whose window this object has the names of, if it is one such.
+pub fn is_names_of(mem: &Mem, r: Ref<Object>) -> Option<Ref<Object>> {
+    let object = mem.get(r);
+    let is_one = object.is(Class::Platform) && object.own_cell(HOME) == Value::HOLE;
+    is_one.then(|| object.own_cell(STATE).as_object()).flatten()
 }
 
 /// What an object that is no node keeps for its interface.

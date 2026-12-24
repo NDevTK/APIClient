@@ -84,6 +84,68 @@ pub const NAVIGATOR: &[Built] = &[
     does("javaEnabled", |_| Ok(Value::FALSE)),
 ];
 
+/// CSSOM View §4 and §5: the sizes of the page's window and of the screen, in CSS pixels.
+///
+/// Residual: a window of one size, which nothing resizes or scrolls. The message that begins a document brings the person's; until
+/// then every page is laid out for this one, and a path never takes the arm of another width.
+pub const VIEW: [u32; 2] = [1280, 720];
+const OUTER: [u32; 2] = [1280, 807];
+pub const SCREEN_SIZE: [u32; 2] = [1920, 1080];
+
+const fn pixels<const N: u32>(name: &'static str) -> Built {
+    does(name, |_| Ok(Value::int(N as i32)))
+}
+
+pub const VIEWS: &[Built] = &[
+    pixels::<{ VIEW[0] }>("innerWidth"),
+    pixels::<{ VIEW[1] }>("innerHeight"),
+    pixels::<{ OUTER[0] }>("outerWidth"),
+    pixels::<{ OUTER[1] }>("outerHeight"),
+    pixels::<1>("devicePixelRatio"),
+    pixels::<0>("screenX"),
+    pixels::<0>("screenY"),
+    pixels::<0>("screenLeft"),
+    pixels::<0>("screenTop"),
+    pixels::<0>("scrollX"),
+    pixels::<0>("scrollY"),
+    pixels::<0>("pageXOffset"),
+    pixels::<0>("pageYOffset"),
+    does("screen", |call| {
+        platform::same(call, "screen", Home::Screen)
+    }),
+];
+
+pub const SCREEN: &[Built] = &[
+    pixels::<{ SCREEN_SIZE[0] }>("width"),
+    pixels::<{ SCREEN_SIZE[1] }>("height"),
+    pixels::<{ SCREEN_SIZE[0] }>("availWidth"),
+    pixels::<{ SCREEN_SIZE[1] }>("availHeight"),
+    pixels::<24>("colorDepth"),
+    pixels::<24>("pixelDepth"),
+];
+
+/// What a document says of the person before it: HTML §6.2 Page visibility and §6.6.6 hasFocus(), of a page that is looked at.
+pub const DOCUMENT: &[Built] = &[
+    does("hidden", |_| Ok(Value::FALSE)),
+    does("visibilityState", |call| {
+        Ok(Value::name(call.store().name("visible").0))
+    }),
+    does("hasFocus", |_| Ok(Value::TRUE)),
+    crate::member::steps("referrer", 1, |s| {
+        let this = s.object(renderer_js::machine::B);
+        if this == crate::window::document(s.interpreter, s.mem) {
+            return crate::window::read::<10>(s);
+        }
+        renderer_js::machine::Next::Return(Value::name(renderer_js::store::Name::EMPTY.0))
+    }),
+    does("location", |call| {
+        let window = crate::window::window(call.interpreter, call.mem);
+        let of = call.mem.get(window);
+        let is_ours = call.this == Value::object(of.document);
+        Ok(if is_ours { of.location } else { Value::NULL })
+    }),
+];
+
 pub const WINDOW: &[Built] = &[
     does("navigator", |call| {
         platform::same(call, "navigator", Home::Navigator)
