@@ -9,7 +9,7 @@ use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::named;
 use crate::platform;
-use crate::tokens;
+use crate::{style, tokens};
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -429,6 +429,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
     match platform::interface_of(store, mem, r) {
         Some(home) if is_collection(home) => length(store, mem, r),
         Some(Home::DOMTokenList) => tokens::count(store, mem, r),
+        Some(Home::CSSStyleDeclaration) => style::count(interpreter, mem, r),
         _ => 0,
     }
 }

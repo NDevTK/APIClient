@@ -34,6 +34,7 @@ pub mod script;
 pub mod select;
 pub mod state;
 pub mod storage;
+pub mod style;
 pub mod target;
 pub mod tasks;
 pub mod timeline;
@@ -113,14 +114,14 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::HTMLBaseElement, &[address::BASE]),
     (Home::HTMLCollection, &[collection::HTML_COLLECTION]),
     (Home::HTMLDocument, &[]),
-    (Home::HTMLElement, &[named::DATASET]),
+    (Home::HTMLElement, &[named::DATASET, style::INLINE]),
     (Home::HTMLImageElement, &[script::IMAGE]),
     (Home::HTMLScriptElement, &[script::SCRIPT]),
     (Home::HTMLTemplateElement, &[element::TEMPLATE]),
     (Home::HTMLUnknownElement, &[]),
     (Home::IdleDeadline, &[tasks::IDLE]),
     (Home::Location, &[window::LOCATION]),
-    (Home::MathMLElement, &[named::DATASET]),
+    (Home::MathMLElement, &[named::DATASET, style::INLINE]),
     (Home::MessageChannel, &[channel::CHANNEL]),
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::MessagePort, &[channel::PORT]),
@@ -140,7 +141,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Request, &[fetch::REQUEST, body::BODY]),
     (Home::Response, &[body::RESPONSE, body::MADE_OF_JSON, body::BODY]),
     (Home::Storage, &[storage::MEMBERS]),
-    (Home::SVGElement, &[named::DATASET]),
+    (Home::SVGElement, &[named::DATASET, style::INLINE]),
     (Home::Text, &[character_data::TEXT]),
     (Home::UIEvent, &[event::NEW_ONE, event::UI]),
     (Home::Window, &[

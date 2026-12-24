@@ -64,6 +64,13 @@ const fn inherited(name: &'static str, initial: &'static str, syntax: &'static s
     }
 }
 
+impl Shorthand {
+    /// Its longhands, by their places.
+    pub fn longhands(&self) -> Vec<u16> {
+        self.longhands.iter().map(|name| longhand(name)).collect()
+    }
+}
+
 /// In the order of their names.
 #[rustfmt::skip]
 pub const LONGHANDS: &[Longhand] = &[
@@ -242,8 +249,8 @@ pub const LONGHANDS: &[Longhand] = &[
     own("counter-reset", "none", "[ <counter-name> <integer> | <counter-name> +0 ]+ | none"),
     own("counter-set", "none", "[ <counter-name> <integer> | <counter-name> +0 ]+ | none"),
     inherited("cursor", "auto", "[ <cursor-image> , ]* <cursor-predefined>"),
-    own("cx", "0", "<length-percentage>"),
-    own("cy", "0", "<length-percentage>"),
+    own("cx", "0", "<number> | <length-percentage>"),
+    own("cy", "0", "<number> | <length-percentage>"),
     own("d", "none", "none | path( <path-data> )"),
     inherited("direction", "ltr", "ltr | rtl"),
     own("display", "inline", "<display>"),
@@ -408,7 +415,7 @@ pub const LONGHANDS: &[Longhand] = &[
     own("position-visibility", "anchor-visible", "always | [ anchor-valid || anchor-visible || no-overflow ]"),
     inherited("print-color-adjust", "economy", "economy | exact"),
     inherited("quotes", "auto", "auto | none | [ <string> <string> ]+"),
-    own("r", "0", "<length-percentage [0,∞]>"),
+    own("r", "0", "<number [0,∞]> | <length-percentage [0,∞]>"),
     own("reading-flow", "normal", "normal | source-order | flex-visual | flex-flow | grid-rows | grid-columns | grid-order"),
     own("reading-order", "0", "<integer>"),
     own("resize", "none", "none | both | horizontal | vertical | auto | block | inline"),
@@ -428,8 +435,8 @@ pub const LONGHANDS: &[Longhand] = &[
     inherited("ruby-overhang", "auto", "auto | spaces | none:spaces"),
     inherited("ruby-position", "over", "over | under"),
     own("rule-overlap", "row-over-column", "row-over-column | column-over-row"),
-    own("rx", "auto", "<length-percentage [0,∞]> | auto"),
-    own("ry", "auto", "<length-percentage [0,∞]> | auto"),
+    own("rx", "auto", "auto | <number [0,∞]> | <length-percentage [0,∞]>"),
+    own("ry", "auto", "auto | <number [0,∞]> | <length-percentage [0,∞]>"),
     own("scale", "none", "none | <number-or-percentage>{1,2}= | <number-or-percentage>{2} [ <number-or-percentage> ]=one"),
     own("scroll-axis-lock", "auto", "auto | none"),
     own("scroll-behavior", "auto", "auto | smooth"),
@@ -548,8 +555,8 @@ pub const LONGHANDS: &[Longhand] = &[
     inherited("word-break", "normal", "normal | break-all | keep-all | auto-phrase | break-word"),
     inherited("word-spacing", "normal", "normal | <length-percentage>"),
     inherited("writing-mode", "horizontal-tb", "horizontal-tb | vertical-rl | vertical-lr | sideways-rl | sideways-lr | lr-tb | rl-tb | tb-rl | lr | rl | tb"),
-    own("x", "0", "<length-percentage>"),
-    own("y", "0", "<length-percentage>"),
+    own("x", "0", "<number> | <length-percentage>"),
+    own("y", "0", "<number> | <length-percentage>"),
     own("z-index", "auto", "auto | <integer>"),
     own("zoom", "1", "normal | <number [0,∞]> | <percentage [0,∞]>"),
 ];
@@ -606,14 +613,14 @@ pub const SHORTHANDS: &[Shorthand] = &[
         "background-position-x", "background-position-y",
     ]),
     shorthand("border", Parts, 4, "<'border-top-width'> || <'border-top-style'> || <'border-top-color'>", &[
-        "border-top-color", "border-top-style", "border-top-width", "border-right-color", "border-right-style",
-        "border-right-width", "border-bottom-color", "border-bottom-style", "border-bottom-width",
-        "border-left-color", "border-left-style", "border-left-width", "border-image-source", "border-image-slice",
+        "border-top-width", "border-top-style", "border-top-color", "border-right-width", "border-right-style",
+        "border-right-color", "border-bottom-width", "border-bottom-style", "border-bottom-color",
+        "border-left-width", "border-left-style", "border-left-color", "border-image-source", "border-image-slice",
         "border-image-width", "border-image-outset", "border-image-repeat",
     ]),
     shorthand("border-block", Parts, 2, "<'border-block-start-width'> || <'border-block-start-style'> || <'border-block-start-color'>", &[
-        "border-block-start-color", "border-block-start-style", "border-block-start-width", "border-block-end-color",
-        "border-block-end-style", "border-block-end-width",
+        "border-block-start-width", "border-block-start-style", "border-block-start-color", "border-block-end-width",
+        "border-block-end-style", "border-block-end-color",
     ]),
     shorthand("border-block-color", Pair, 1, "<'border-block-start-color'> <'border-block-end-color'>?", &[
         "border-block-start-color", "border-block-end-color",
@@ -641,8 +648,8 @@ pub const SHORTHANDS: &[Shorthand] = &[
         "border-image-repeat",
     ]),
     shorthand("border-inline", Parts, 2, "<'border-inline-start-width'> || <'border-inline-start-style'> || <'border-inline-start-color'>", &[
-        "border-inline-start-color", "border-inline-start-style", "border-inline-start-width",
-        "border-inline-end-color", "border-inline-end-style", "border-inline-end-width",
+        "border-inline-start-width", "border-inline-start-style", "border-inline-start-color",
+        "border-inline-end-width", "border-inline-end-style", "border-inline-end-color",
     ]),
     shorthand("border-inline-color", Pair, 1, "<'border-inline-start-color'> <'border-inline-end-color'>?", &[
         "border-inline-start-color", "border-inline-end-color",
@@ -752,15 +759,15 @@ pub const SHORTHANDS: &[Shorthand] = &[
         "font-synthesis-weight", "font-synthesis-style", "font-synthesis-small-caps",
     ]),
     shorthand("font-variant", Parts, 1, "normal | 'font-variant-ligatures'[ none ] | [ 'font-variant-ligatures'[ <common-lig-values> ] || 'font-variant-ligatures'[ <discretionary-lig-values> ] || 'font-variant-ligatures'[ <historical-lig-values> ] || 'font-variant-ligatures'[ <contextual-alt-values> ] || 'font-variant-caps'[ small-caps | all-small-caps | petite-caps | all-petite-caps | unicase | titling-caps ] || 'font-variant-alternates'[ stylistic( <custom-ident> ) ] || 'font-variant-alternates'[ historical-forms ] || 'font-variant-alternates'[ styleset( <custom-ident># ) ] || 'font-variant-alternates'[ character-variant( <custom-ident># ) ] || 'font-variant-alternates'[ swash( <custom-ident> ) ] || 'font-variant-alternates'[ ornaments( <custom-ident> ) ] || 'font-variant-alternates'[ annotation( <custom-ident> ) ] || 'font-variant-numeric'[ <numeric-figure-values> ] || 'font-variant-numeric'[ <numeric-spacing-values> ] || 'font-variant-numeric'[ <numeric-fraction-values> ] || 'font-variant-numeric'[ ordinal ] || 'font-variant-numeric'[ slashed-zero ] || 'font-variant-east-asian'[ <east-asian-variant-values> ] || 'font-variant-east-asian'[ <east-asian-width-values> ] || 'font-variant-east-asian'[ ruby ] || 'font-variant-position'[ sub | super ] || 'font-variant-emoji'[ text | emoji | unicode ] ]", &[
-        "font-variant-ligatures", "font-variant-caps", "font-variant-alternates", "font-variant-numeric",
-        "font-variant-east-asian", "font-variant-position", "font-variant-emoji",
+        "font-variant-ligatures", "font-variant-numeric", "font-variant-east-asian", "font-variant-caps",
+        "font-variant-alternates", "font-variant-position", "font-variant-emoji",
     ]),
     shorthand("gap", Pair, 1, "<'row-gap'> <'column-gap'>?", &[
         "row-gap", "column-gap",
     ]),
     shorthand("grid", Grid, 1, "none | <'grid-template-rows'> / <'grid-template-columns'> | 'grid-template-rows'[ [ [ <line-names> ]=empty? <string> <track-size>? [ <line-names> ]=empty? ]+ ] [ / 'grid-template-columns'[ [ [ <line-names> ]=empty? <track-size> ]+ [ <line-names> ]=empty? ] ]? | <'grid-template-rows'> / 'grid-auto-flow'[ auto-flow:column && dense? ] <'grid-auto-columns'>? | 'grid-auto-flow'[ auto-flow:row && dense? ] <'grid-auto-rows'>? / <'grid-template-columns'>", &[
-        "grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-rows",
-        "grid-auto-columns",
+        "grid-template-rows", "grid-template-columns", "grid-template-areas", "grid-auto-flow", "grid-auto-columns",
+        "grid-auto-rows",
     ]),
     shorthand("grid-area", Lines, 1, "<'grid-row-start'> [ / <'grid-column-start'> [ / <'grid-row-end'> [ / <'grid-column-end'> ]? ]? ]?", &[
         "grid-row-start", "grid-column-start", "grid-row-end", "grid-column-end",
@@ -864,16 +871,16 @@ pub const SHORTHANDS: &[Shorthand] = &[
         "column-rule-width", "column-rule-style", "column-rule-color", "row-rule-width", "row-rule-style",
         "row-rule-color",
     ]),
-    shorthand("rule-break", Parts, 2, "<'row-rule-break'>", &[
-        "row-rule-break", "column-rule-break",
+    shorthand("rule-break", Parts, 2, "<'column-rule-break'>", &[
+        "column-rule-break", "row-rule-break",
     ]),
     shorthand("rule-color", Parts, 2, "<'column-rule-color'>", &[
         "column-rule-color", "row-rule-color",
     ]),
-    shorthand("rule-inset", Insets, 2, "<'row-rule-inset-cap-start'> <'row-rule-inset-cap-end'>? [ / <'row-rule-inset-junction-start'> <'row-rule-inset-junction-end'>? ]?", &[
-        "row-rule-inset-cap-start", "row-rule-inset-cap-end", "row-rule-inset-junction-start",
-        "row-rule-inset-junction-end", "column-rule-inset-cap-start", "column-rule-inset-cap-end",
-        "column-rule-inset-junction-start", "column-rule-inset-junction-end",
+    shorthand("rule-inset", Insets, 2, "<'column-rule-inset-cap-start'> <'column-rule-inset-cap-end'>? [ / <'column-rule-inset-junction-start'> <'column-rule-inset-junction-end'>? ]?", &[
+        "column-rule-inset-cap-start", "column-rule-inset-cap-end", "column-rule-inset-junction-start",
+        "column-rule-inset-junction-end", "row-rule-inset-cap-start", "row-rule-inset-cap-end",
+        "row-rule-inset-junction-start", "row-rule-inset-junction-end",
     ]),
     shorthand("rule-inset-cap", Pair, 2, "<'row-rule-inset-cap-start'> <'row-rule-inset-cap-end'>?", &[
         "row-rule-inset-cap-start", "row-rule-inset-cap-end", "column-rule-inset-cap-start",
@@ -945,8 +952,8 @@ pub const SHORTHANDS: &[Shorthand] = &[
         "timeline-trigger-active-range-start", "timeline-trigger-active-range-end",
     ]),
     shorthand("transition", Transition, 1, "[ <'transition-behavior'#> || <'transition-duration'#> || <'transition-timing-function'#> || <'transition-delay'#> || 'transition-property'[ none | <single-transition-property> ] ]#", &[
-        "transition-property", "transition-duration", "transition-timing-function", "transition-delay",
-        "transition-behavior",
+        "transition-behavior", "transition-duration", "transition-timing-function", "transition-delay",
+        "transition-property",
     ]),
     shorthand("view-timeline", Layers, 1, "[ <'view-timeline-name'#> [ <'view-timeline-axis'#> || <'view-timeline-inset'#> ]? ]#", &[
         "view-timeline-name", "view-timeline-axis", "view-timeline-inset",
@@ -959,6 +966,15 @@ pub const SHORTHANDS: &[Shorthand] = &[
 /// Names that stand for another property's.
 #[rustfmt::skip]
 pub const ALIASES: &[(&str, &str)] = &[
+    ("-epub-caption-side", "caption-side"),
+    ("-epub-text-combine", "-webkit-text-combine"),
+    ("-epub-text-emphasis", "text-emphasis"),
+    ("-epub-text-emphasis-color", "text-emphasis-color"),
+    ("-epub-text-emphasis-style", "text-emphasis-style"),
+    ("-epub-text-orientation", "-webkit-text-orientation"),
+    ("-epub-text-transform", "text-transform"),
+    ("-epub-word-break", "word-break"),
+    ("-epub-writing-mode", "-webkit-writing-mode"),
     ("-webkit-align-content", "align-content"),
     ("-webkit-align-items", "align-items"),
     ("-webkit-align-self", "align-self"),
@@ -1076,6 +1092,70 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("word-wrap", "overflow-wrap"),
 ];
 
+/// The descriptors of at-rules that Chrome 159 has as attributes of every declaration block.
+#[rustfmt::skip]
+const DESCRIPTORS: &[&str] = &[
+    "additive-symbols", "ascent-override", "base-palette", "descent-override", "fallback", "font-display", "inherits",
+    "initial-value", "line-gap-override", "navigation", "negative", "override-colors", "pad", "prefix", "range",
+    "result", "size-adjust", "speak-as", "src", "suffix", "symbols", "syntax", "system", "types", "unicode-range",
+];
+
+/// cssom-1 §6.6.1 "CSS property to IDL attribute".
+fn camel(name: &str) -> String {
+    let mut camel = String::new();
+    let mut up = false;
+    for c in name.trim_start_matches('-').chars() {
+        if c == '-' {
+            up = true;
+        } else {
+            camel.push(if std::mem::take(&mut up) {
+                c.to_ascii_uppercase()
+            } else {
+                c
+            });
+        }
+    }
+    camel
+}
+
+/// The name of the property or the descriptor that an attribute of a declaration block is: a dashed name as it is, or a camel-cased
+/// one. `webkit` stands for `-webkit`; no other vendor's name does so, though Chrome 159 lists `epubTextTransform` and its like.
+fn dashed(attribute: &str) -> Option<String> {
+    let mut name = String::new();
+    let capitals = attribute.contains(|c: char| c.is_ascii_uppercase());
+    if capitals && attribute.contains('-') {
+        return None;
+    }
+    for (i, c) in attribute.char_indices() {
+        if c.is_ascii_uppercase() {
+            if i == 0 && !attribute.starts_with("Webkit") {
+                return None;
+            }
+            name.push('-');
+        }
+        name.push(c.to_ascii_lowercase());
+    }
+    if name.starts_with("webkit-") {
+        name.insert(0, '-');
+    }
+    Some(name)
+}
+
+pub fn is_descriptor(attribute: &str) -> bool {
+    dashed(attribute).is_some_and(|name| DESCRIPTORS.contains(&name.as_str()))
+}
+
+/// The camel-cased attributes of a declaration block, in the order of the alphabet.
+pub fn attribute_names() -> Vec<String> {
+    let names = (LONGHANDS.iter().map(|p| p.name))
+        .chain(SHORTHANDS.iter().map(|p| p.name))
+        .chain(ALIASES.iter().map(|a| a.0))
+        .chain(DESCRIPTORS.iter().copied());
+    let mut names: Vec<String> = names.map(camel).collect();
+    names.sort_unstable();
+    names
+}
+
 /// A property by its name: its place in `LONGHANDS`, or behind them its place in `SHORTHANDS`.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Property(pub u16);
@@ -1093,6 +1173,11 @@ impl Property {
             Some(at + LONGHANDS.len())
         };
         Some(Property(long.or_else(short)? as u16))
+    }
+
+    /// The property that an attribute of a declaration block is of.
+    pub fn of_attribute(attribute: &str) -> Option<Property> {
+        Property::of(&dashed(attribute)?)
     }
 
     pub fn longhand(self) -> Option<&'static Longhand> {

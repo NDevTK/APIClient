@@ -61,13 +61,19 @@ impl DeclarationReader {
             let end = self.span.end.min(at + TOKENS);
             let mut tokens = text.tokens[at as usize..end as usize].iter();
             if tokens.any(|token| is_substitution(text, *token)) {
-                if !is_substitutable(text, self.span.clone()) {
+                if !(is_any_value(text, self.span.clone())
+                    && is_substitutable(text, self.span.clone()))
+                {
                     return Poll::Ready(None);
                 }
                 let first = text.tokens[self.span.start as usize].start as usize;
                 let last = text.tokens[self.span.end as usize - 1].end as usize;
                 let tokens = values.text(U::text(&text.source.units[first..last]));
-                let value = values.put(&[Item::Tokens(tokens)]);
+                let tokens = match self.property.shorthand() {
+                    Some(_) => Item::Shorthand(self.property.0, tokens),
+                    None => Item::Tokens(tokens),
+                };
+                let value = values.put(&[tokens]);
                 return Poll::Ready(Some(self.all(value)));
             }
             self.search = (end < self.span.end).then_some(end);
@@ -131,7 +137,7 @@ impl DeclarationReader {
 const TOKENS: u32 = 32;
 
 /// css-cascade-5 §7.3 Explicit Defaulting, and §7.3.4, §7.3.5.
-fn css_wide<U: CodeUnit>(text: Text<'_, U>, span: Span) -> Option<Keyword> {
+pub(crate) fn css_wide<U: CodeUnit>(text: Text<'_, U>, span: Span) -> Option<Keyword> {
     if span.len() != 1 {
         return None;
     }
@@ -146,6 +152,30 @@ fn is_substitution<U: CodeUnit>(text: Text<'_, U>, token: Token) -> bool {
             .iter()
             .any(|name| text.source.is(token, name))
             || text.source.name(token).starts_with(&[0x2D, 0x2D]))
+}
+
+/// css-syntax-3 §8.2 Defining Arbitrary Contents: the `<declaration-value>` production.
+pub(crate) fn is_any_value<U: CodeUnit>(text: Text<'_, U>, span: Span) -> bool {
+    let bad = |token: &Token| matches!(token.kind, Kind::BadString | Kind::BadUrl);
+    if text.tokens[span.start as usize..span.end as usize]
+        .iter()
+        .any(bad)
+    {
+        return false;
+    }
+    let mut at = span.start;
+    while at < span.end {
+        let token = text.tokens[at as usize];
+        let ends = matches!(
+            token.kind,
+            Kind::Semicolon | Kind::CloseRound | Kind::CloseSquare | Kind::CloseCurly
+        );
+        if ends || text.source.is_delim(token, b'!') {
+            return false;
+        }
+        at = text.behind(at);
+    }
+    true
 }
 
 /// Whether each substitution in the span has the arguments that its function takes. What they come to is known later.
@@ -412,6 +442,13 @@ impl Filling<'_> {
                 self.values.put(&items)
             };
             sets.push((*property, value));
+        }
+        // The sides of a border come together, first their widths.
+        if shorthand.fill == Fill::Parts && size == 3 && shorthand.times > 1 {
+            let rows = size * usize::from(shorthand.times);
+            let reset = sets.split_off(rows);
+            let across = (0..size).flat_map(|kind| sets[kind..].iter().step_by(size));
+            sets = across.copied().chain(reset).collect();
         }
         Some(sets)
     }
@@ -762,4 +799,18 @@ fn word_of(name: &str) -> Keyword {
 
 fn word(name: &str) -> Item {
     Item::Keyword(word_of(name))
+}
+
+/// What is not built of the property's values, where the text is one that Chrome 159 may take.
+pub fn unbuilt(of: crate::block::Of, text: &renderer_base::Text) -> Option<&'static str> {
+    let crate::block::Of::Property(property) = of else {
+        return None;
+    };
+    let text = text.to_string().to_ascii_lowercase();
+    if text.contains("random(") {
+        return Some("css-values-5 §9 random() in the value of a property");
+    }
+    let rules = matches!(property.name(), "column-rule" | "row-rule" | "rule");
+    (rules && text.contains("repeat("))
+        .then_some("css-gaps-1 repeat() in the shorthands of the rules between columns and rows")
 }

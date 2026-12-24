@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod an_plus_b;
+pub mod block;
 pub mod calc;
 pub mod color;
 pub mod declaration;
@@ -21,6 +22,7 @@ pub mod selector;
 pub mod selector_parser;
 pub mod serialize;
 pub mod sheet;
+pub mod shorthand_text;
 pub mod svg_path;
 pub mod token;
 pub mod tokenizer;

@@ -3,6 +3,7 @@
 //! syntaxes at random, and by damage done to such values.
 
 use renderer_base::Work;
+use renderer_css::block::BlockReader;
 use renderer_css::declaration::DeclarationReader;
 use renderer_css::parser::Text;
 use renderer_css::properties::{LONGHANDS, Property};
@@ -77,5 +78,23 @@ fn each_longhand_has_an_initial_value() {
             "{}",
             longhand.name
         );
+    }
+}
+
+/// The text of a style attribute, as `cssText` gives it.
+#[test]
+fn blocks_are_written_as_chrome_does() {
+    let store = Store::new();
+    for line in include_str!("chrome/blocks.txt").lines() {
+        let (text, chrome) = line.split_once('\t').expect("a line has two parts");
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut reader = BlockReader::new(false);
+        let block = loop {
+            if let Poll::Ready(block) = reader.step(&units[..], &store, &mut Work::new(1)) {
+                break block;
+            }
+        };
+        let ours = String::from_utf16_lossy(&block.css_text(&store));
+        assert_eq!(ours, chrome, "{text}");
     }
 }

@@ -35,6 +35,7 @@ const INTERFACES = `
   Comment
   CompositionEvent
   Crypto
+  CSSStyleDeclaration
   CustomEvent
   Document
   DocumentFragment
@@ -168,7 +169,11 @@ const KNOWN = {
 const SAYS = { "HTMLInputElement.size": "[ReflectPositive, ReflectDefault=20]" }; // §4.10.5.3.3
 
 // Types that Chrome 159 gives an attribute in the place of the file's (web/tests/cases/reflect.txt).
-const TYPES = { "HTMLScriptElement.referrerPolicy": "DOMString?" };
+const TYPES = {
+  "HTMLScriptElement.referrerPolicy": "DOMString?",
+  // Chrome 159 has no CSSStyleProperties: its members are those of the interface above it.
+  "ElementCSSInlineStyle.style": "CSSStyleDeclaration",
+};
 
 const known = new Set();
 const all = [];

@@ -23,6 +23,8 @@ pub enum Item {
     Url(u32),
     /// Tokens as they stand in the text, likewise.
     Tokens(u32),
+    /// The tokens of a shorthand, by its place among the properties, that hold a substitution. Its longhands wait for it.
+    Shorthand(u16, u32),
     Comma,
     Slash,
     /// A function and the number of items in it.

@@ -185,6 +185,11 @@ fn selectors_find_what_they_do_in_chrome() {
 }
 
 #[test]
+fn styles_are_those_of_chrome() {
+    check("style");
+}
+
+#[test]
 fn tokens_and_copies_are_those_of_chrome() {
     check("tokens");
 }

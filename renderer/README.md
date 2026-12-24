@@ -37,7 +37,7 @@ directory: `cookies`, the rules of a cookie that is set, which the zone's store 
 | `idl` | the web's interfaces as the Web IDL files declare them, but for what Chrome lacks: written by `idl.mjs` | nothing |
 | `dom` | nodes, which are objects of script, their attributes, changes to trees, and what a document remembers of them | `base`, `content`, `heap`, `idl`, `js` |
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
-| `css` | style sheets: the tokenizer, the parser, the rules of a sheet and their selectors, the index of rules, and matching, each a machine that rests | `base`, `content`, `dom`, `heap`, `js` |
+| `css` | style sheets: the tokenizer, the parser, the rules of a sheet and their selectors, the index of rules, and matching; the table of properties, their values and calculations, and declaration blocks; each a machine that rests | `base`, `content`, `dom`, `heap`, `js` |
 | `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `css`, `dom`, `heap`, `html`, `idl`, `js` |
 | `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js`, `web` |
 

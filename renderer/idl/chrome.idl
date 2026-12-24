@@ -2,3 +2,7 @@
 
 [Exposed=Window]
 interface HTMLDocument : Document {};
+
+partial interface CSSStyleDeclaration {
+  [CEReactions] attribute [LegacyNullToEmptyString] CSSOMString cssFloat;
+};

@@ -86,7 +86,7 @@ pub const TYPES: &[(&str, &str)] = &[
     ("geometry-box", "content-box | padding-box | border-box | margin-box | fill-box | stroke-box | view-box"),
     ("gradient", "<linear-gradient()> | <radial-gradient()> | <conic-gradient()> | <webkit-gradient>"),
     ("gradient-space", "~in ~srgb | in <other-space>"),
-    ("grid-line", "auto | <custom-ident !auto !span> | [ <integer [-∞,-1]> | <integer [1,∞]> ] && <custom-ident !auto !span>? | span && [ <integer [1,∞]> || <custom-ident !auto !span> ]"),
+    ("grid-line", "auto | <custom-ident !auto !span> | [ <integer [-∞,-1]> | <integer [1,∞]> ] && <custom-ident !auto !span>? | span && [ [ <integer [1,∞]> ]=one && <custom-ident !auto !span> ] | span && [ <integer [1,∞]> | <custom-ident !auto !span> ]"),
     ("historical-lig-values", "historical-ligatures | no-historical-ligatures"),
     ("hsl-arguments", "<hue> , <percentage> , <percentage> [ , <alpha-value> ]? | [ <hue> | none ] [ <percentage> | <number> | none ]{2} [ / [ <alpha-value> | none ] ]? | from <color> <hue-channel hsl> <channel hsl>{2} [ / <channel hsl> ]?"),
     ("hue", "<number> | <angle>"),

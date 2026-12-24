@@ -193,6 +193,8 @@ impl Writer<'_> {
                 string(self.values.texts[text as usize].units(), &mut self.to);
                 self.put(")");
             }
+            // cssom-1 §6.7.2: what waits for a shorthand has no text of its own.
+            Item::Shorthand(..) => {}
             Item::Tokens(text) => self.to.extend(self.values.texts[text as usize].units()),
             Item::Comma => self.put(","),
             Item::Slash => self.put(" /"),

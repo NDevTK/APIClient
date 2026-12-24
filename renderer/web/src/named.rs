@@ -7,6 +7,7 @@ use crate::exception;
 use crate::member::{Built, web};
 use crate::platform;
 use crate::storage;
+use crate::style;
 use renderer_dom::node::{self, Node};
 use renderer_dom::{Attributes, QName};
 use renderer_heap::{List, Mem, Ref, Value};
@@ -106,12 +107,14 @@ fn name_of(store: &Store, units: &[u16]) -> Name {
 enum Of {
     Map,
     Storage,
+    Style,
 }
 
 fn of(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Of> {
     match platform::interface_of(interpreter.store, mem, r)? {
         Home::DOMStringMap => Some(Of::Map),
         Home::Storage => Some(Of::Storage),
+        Home::CSSStyleDeclaration => Some(Of::Style),
         _ => None,
     }
 }
@@ -125,6 +128,7 @@ pub fn own(
 ) -> Option<Property> {
     match of(interpreter, mem, r)? {
         Of::Storage => storage::own(interpreter, mem, r, key),
+        Of::Style => style::own(interpreter, mem, r, key),
         Of::Map => own_of_map(interpreter.store, mem, r, key),
     }
 }
@@ -147,8 +151,10 @@ fn own_of_map(store: &Store, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<
 }
 
 pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Names> {
-    if of(interpreter, mem, r)? == Of::Storage {
-        return Some(storage::names(mem, r));
+    match of(interpreter, mem, r)? {
+        Of::Storage => return Some(storage::names(mem, r)),
+        Of::Style => return Some(style::names(mem, r)),
+        Of::Map => {}
     }
     let store: &Store = interpreter.store;
     let all = node::attributes(mem, element_of(mem, r));
@@ -170,7 +176,7 @@ pub fn reads(
 ) -> Option<Value> {
     match of(interpreter, mem, r)? {
         Of::Storage => storage::reads(interpreter, mem, r, key),
-        Of::Map => None,
+        Of::Map | Of::Style => None,
     }
 }
 
@@ -181,8 +187,10 @@ pub fn writes(
     r: Ref<Object>,
     key: Key,
 ) -> Option<Value> {
-    if of(interpreter, mem, r)? == Of::Storage {
-        return storage::writes(interpreter, mem, r, key);
+    match of(interpreter, mem, r)? {
+        Of::Storage => return storage::writes(interpreter, mem, r, key),
+        Of::Style => return style::writes(interpreter, mem, r, key),
+        Of::Map => {}
     }
     let name = match key {
         Key::Index(index) => interpreter.store.name(&index.to_string()),
@@ -196,6 +204,7 @@ pub fn writes(
 pub fn deletes(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>, key: Key) -> bool {
     match of(interpreter, mem, r) {
         Some(Of::Storage) => return storage::deletes(interpreter, mem, r, key),
+        Some(Of::Style) => return style::deletes(interpreter.store, key),
         Some(Of::Map) => {}
         None => return false,
     }
@@ -243,16 +252,14 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
     let (r, name) = (s.object(A), Name(s.at(B).as_name().expect("a name")));
     let store = s.interpreter.store;
     let of = of(s.interpreter, s.mem, r).expect("an object with a named setter");
+    let interface = match of {
+        Of::Style => return style::writes_name(s),
+        Of::Map => "DOMStringMap",
+        Of::Storage => "Storage",
+    };
     let says = |why: &str| {
-        let (name, of) = (
-            store.text(name),
-            if of == Of::Map {
-                "DOMStringMap"
-            } else {
-                "Storage"
-            },
-        );
-        format!("Failed to set a named property '{name}' on '{of}': {why}")
+        let name = store.text(name);
+        format!("Failed to set a named property '{name}' on '{interface}': {why}")
     };
     if s.stage() == 0 {
         if s.at(C).as_symbol().is_some() {
@@ -264,6 +271,7 @@ pub fn writes_name(s: &mut Step<'_, '_>) -> Next {
     let done = match of {
         Of::Storage => storage::set(s.interpreter, s.mem, r, name, value),
         Of::Map => set(s.interpreter, s.mem, r, name, value),
+        Of::Style => unreachable!("it has a machine of its own"),
     };
     match done {
         Ok(()) => Next::Return(Value::UNDEFINED),
