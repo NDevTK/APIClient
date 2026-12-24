@@ -22,9 +22,9 @@ static const char HTML_ROOTCONTAINER[] =
     "'layout':'html{contain:layout}body{overflow:hidden}'};let left=0;const out={};\n"
     "for(const k in C){left++;const f=document.createElement('iframe');f.style.cssText='width:300px;height:200px;border:0';\n"
     "f.srcdoc='<!doctype html><style>body{margin:0}div{height:1000px}'+C[k]+'</style><body><div></div>';\n"
-    "f.onload=()=>{const d=f.contentDocument,e=d.documentElement,b=d.body,s=getComputedStyle(b);\n"
+    "f.onload=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{const d=f.contentDocument,e=d.documentElement,b=d.body,s=getComputedStyle(b);\n"
     "out[k]=[e.clientWidth,e.clientHeight,e.scrollHeight,b.clientWidth,s.overflowY,s.paddingTop].join('.');\n"
-    "if(!--left)fetch('/api/rootcontainer?'+Object.keys(C).map(k=>k+'='+out[k]).join('&'))};document.body.append(f)}\n"
+    "if(!--left)fetch('/api/rootcontainer?'+Object.keys(C).map(k=>k+'='+out[k]).join('&'))}));document.body.append(f)}\n"
     "</script>"
     TF_CANVAS_INK
     "</body></html>";

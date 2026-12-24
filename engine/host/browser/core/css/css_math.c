@@ -20,6 +20,7 @@
 #include "core/css/css_length.h"
 #include "core/css/css_math.h"
 #include "core/css/css_value_parse.h"
+#include "core/layout/layout_job.h"   /* layout_job_commit_begin */
 #include "core/realm.h"
 #include <lexbor/core/base.h>   /* lexbor_realloc: the allocator the engine gives its refusal edge */
 
@@ -1130,10 +1131,13 @@ static const CssMathTree *mth_tree_intern(JSContext *realm, const MthVal *v)
 {
     MthBuf b = { NULL, 0, 0 };
     JSValue obj;
+    LayoutJobCommit commit;
     MthTreeTable *t;
     size_t i;
 
     DCHECK(v->node != NULL, "a value that is no calculation node was interned as a tree");
+    /* The table is the realm's and outlives a layout job that parses a value. */
+    layout_job_commit_begin(&commit, NULL, NULL);
     mth_key(&b, v);
     obj = realm_value_get(realm, g_mth_tree_table_slot);
     t = JS_GetOpaque(obj, g_mth_tree_table_class);
@@ -1161,11 +1165,13 @@ static const CssMathTree *mth_tree_intern(JSContext *realm, const MthVal *v)
     for (i = mth_key_hash(b.p) & (t->cap - 1); t->key[i]; i = (i + 1) & (t->cap - 1))
         if (strcmp(t->key[i], b.p) == 0) {
             free(b.p);
+            layout_job_commit_end(&commit);
             return t->tree[i];
         }
     t->key[i] = b.p;
     t->tree[i] = mth_tree_copy(v->node, realm);
     t->n++;
+    layout_job_commit_end(&commit);
     return t->tree[i];
 }
 
