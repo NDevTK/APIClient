@@ -234,6 +234,8 @@ pub enum Names {
     Of(Ref<Map>),
     /// These few.
     Are(Vec<Name>),
+    /// These, which no enumeration shows: Web IDL's [LegacyUnenumerableNamedProperties].
+    Hidden(Vec<Name>),
 }
 
 /// What an object of `Class::Platform` has beside its properties: Web IDL §3.9 Legacy platform objects.

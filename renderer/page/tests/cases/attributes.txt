@@ -1,0 +1,41 @@
+# Google Chrome for Testing 159.0.8154.112
+map: true ; 4 ; [object NamedNodeMap] ; id=i class=a b data-x=1 onclick=f() ; 0,1,2,3 ; 0,1,2,3,id,class,data-x,onclick ; true ; true ;  ;  ; true ; 1 ;  ; {"0":{},"1":{},"2":{},"3":{}}
+attr: id,id,,,i,P,true,id,2,i,i,,0
+same: true,true,true,,true,true
+live: jk<p id="k" class="a b" data-x="1" onclick="f()"></p>
+removed: id,id,,,k,,true,id,2,k,k,,0 z a b false 4 n
+create: foo,foo,,,,,true,foo,2,,,,0
+createns: p:Q,Q,p,u:v,,,true,p:Q,2,,,,0
+badname threw InvalidCharacterError: Failed to execute 'createAttribute' on 'Document': The localName provided ('') contains an invalid character.
+badname2 threw InvalidCharacterError: Failed to execute 'createAttribute' on 'Document': The localName provided ('a b') contains an invalid character.
+badns threw NamespaceError: Failed to execute 'createAttributeNS' on 'Document': The namespace URI provided ('') is not valid for the qualified name provided ('p:q').
+set: ,true,1,true,true
+replace: true new,new,,,1,,true,new,2,1,1,,0 2 class,data-x,onclick,id,new
+inuse threw InUseAttributeError: Failed to execute 'setAttributeNode' on 'Element': The node provided is an attribute node that is already an attribute of another Element; attribute nodes must be explicitly cloned.
+ns: <p class="a b" data-x="1" onclick="f()" id="n" new="2" p:q="3"></p>p:q,q,p,u:v,3,P,true,p:q,2,3,3,,0
+remove: true,,5
+removebad threw NotFoundError: Failed to execute 'removeNamedItem' on 'NamedNodeMap': No item with name 'new' was found.
+removens: p:q,q,p,u:v,3,,true,p:q,2,3,3,,0
+removensbad threw NotFoundError: Failed to execute 'removeNamedItemNS' on 'NamedNodeMap': No item with name 'u:v::q' was found.
+removenode: true,<p data-x="1" onclick="f()" id="n"></p>
+removenodebad threw NotFoundError: Failed to execute 'removeAttributeNode' on 'Element': The node provided is owned by another element.
+case: <b abc="2" ABC="1"></b> 2 2 0,1,abc false
+clone: data-x,data-x,,,1,,true,data-x,2,1,1,,0false
+eq: true,true,true,false,true,true
+append threw HierarchyRequestError: Failed to execute 'appendChild' on 'Node': Nodes of type 'data-x' may not be inserted inside nodes of type 'P'.
+appendto threw HierarchyRequestError: Failed to execute 'appendChild' on 'Node': This node type does not support this method.
+nv: <p data-x="nv" onclick="f()" id="n"></p><p data-x="tc" onclick="f()" id="n"></p>
+nvnull: <p data-x="" onclick="f()" id="n"></p>
+position: 36,34,20,10,0
+names: 4,function,function,4
+assign: true,2,true,
+forin: 0,1,2false
+import: data-x,data-x,,,,,true,data-x,2,,,,0
+adopt: data-x,data-x,,,,,true,data-x,2,,,,0<p onclick="f()" id="n"></p>
+svg: viewBox,viewBox,,,0,svg,true,viewBox,2,0,0,,0 | xlink:href,href,xlink,http://www.w3.org/1999/xlink,#a,svg,true,xlink:href,2,#a,#a,,0
+event: 1
+illegal threw TypeError: Failed to construct 'Attr': Illegal constructor
+loop: <b></b>
+loop2: <b b="2"></b>
+observe: idn,id1,id2
+q,,1, q,1,2, q,2,3, q,3,,

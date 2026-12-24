@@ -280,6 +280,11 @@ fn shadow_trees_are_as_in_chrome() {
 }
 
 #[test]
+fn attributes_are_nodes_as_in_chrome() {
+    check("attributes");
+}
+
+#[test]
 fn streams_carry_bodies_as_in_chrome() {
     check("streams");
 }

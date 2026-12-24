@@ -249,7 +249,7 @@ pub fn lowered(store: &Store, name: Name) -> Name {
 }
 
 /// The qualified name an argument is, as an element of HTML in an HTML document asks for it: in lower case.
-fn asked(call: &Call<'_, '_>, i: usize) -> Name {
+pub fn asked(call: &Call<'_, '_>, i: usize) -> Name {
     let (store, node) = (call.store(), call.mem.get(call.this_node()));
     let name = call.name_of(i);
     if node.name().is_in_html(store) && node::is_html_document(call.mem, node.owner()) {
@@ -268,7 +268,7 @@ pub fn by_name(store: &Store, mem: &Mem, element: Ref<Node>, name: Name) -> Opti
 }
 
 /// "Get an attribute by namespace and local name".
-fn by_parts(
+pub fn by_parts(
     store: &Store,
     mem: &Mem,
     element: Ref<Node>,
@@ -280,7 +280,7 @@ fn by_parts(
 }
 
 /// A namespace argument: the empty one is none.
-fn uri(call: &Call<'_, '_>, i: usize) -> Option<Text> {
+pub fn uri(call: &Call<'_, '_>, i: usize) -> Option<Text> {
     call.text_of(i).filter(|uri| !uri.is_empty())
 }
 

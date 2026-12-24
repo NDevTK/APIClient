@@ -532,7 +532,13 @@ fn adopt(s: &mut Step<'_, '_>) -> Next {
             let why = "The node provided is a shadow root, which may not be adopted.";
             return exception::next(s, "HierarchyRequestError", why);
         }
-        if !node.parent().is_none() {
+        if node.is_a(Kind::Attribute) {
+            // One of an element leaves it.
+            if let Some(element) = node::attribute_element(s.mem, root).some() {
+                let name = s.mem.get(root).name();
+                crate::element::change_of(s.interpreter, s.mem, element, name, None);
+            }
+        } else if !node.parent().is_none() {
             tree::remove(s.interpreter.store, s.mem, root);
         }
         if s.mem.get(root).owner() == document {

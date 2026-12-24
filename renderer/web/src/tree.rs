@@ -96,7 +96,7 @@ fn check(
         return Err(("NotFoundError", why.to_owned()));
     }
     let kind = mem.get(node).kind();
-        if matches!(kind, Kind::Document | Kind::Attribute) {
+    if matches!(kind, Kind::Document | Kind::Attribute) {
         return misplaced(node);
     }
     if !mem.get(parent).is_a(Kind::Document) {
@@ -298,7 +298,7 @@ pub fn insert(s: &mut Step<'_, '_>) -> Next {
             let Some(next) = next.some() else {
                 return s.to(6);
             };
-                        if s.mem.get(next).parent() == new && !new.is_none() {
+            if s.mem.get(next).parent() == new && !new.is_none() {
                 if s.mem.get(new).is(Class::ShadowRoot) {
                     leaves(s.interpreter.store, s.mem, next);
                 }

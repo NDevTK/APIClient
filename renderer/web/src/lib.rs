@@ -5,6 +5,7 @@ pub mod abort;
 pub mod activation;
 pub mod address;
 pub mod ambient;
+pub mod attr;
 pub mod base64;
 pub mod blob;
 pub mod body;
@@ -140,6 +141,7 @@ pub const KINDS: &[Kind] = &[
 const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
+        (Home::Attr, &[attr::ATTR]),
     (Home::BeforeUnloadEvent, &[event::BEFORE_UNLOAD]),
     (Home::Blob, &[blob::BLOB]),
     (Home::ByteLengthQueuingStrategy, &[streams::BYTE_LENGTH]),
@@ -152,7 +154,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::CustomElementRegistry, &[custom_elements::REGISTRY]),
     (Home::CustomEvent, &[event::NEW_ONE, event::CUSTOM]),
     (Home::Document, &[
-        document::MEMBERS,
+                document::MEMBERS,
+        attr::DOCUMENT,
         markup::DOCUMENT,
         ambient::DOCUMENT,
         view::DOCUMENT,
@@ -181,7 +184,8 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::DOMStringMap, &[]),
     (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Element, &[
-        element::MEMBERS,
+                element::MEMBERS,
+        attr::ELEMENT,
         view::ELEMENT,
         shadow::ELEMENT,
         shadow::SLOTTABLE,
@@ -238,6 +242,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MouseEvent, &[event::NEW_ONE, mouse::MOUSE]),
     (Home::MutationObserver, &[observer::MEMBERS]),
     (Home::MutationRecord, &[observer::RECORD]),
+        (Home::NamedNodeMap, &[attr::MAP]),
     (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS, fetch::BEACON]),
     (Home::Node, &[node::MEMBERS]),
     (Home::NodeFilter, &[]),

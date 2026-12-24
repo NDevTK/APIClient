@@ -1,6 +1,7 @@
 //! Web IDL §3.9 Legacy platform objects whose names a page writes: what js asks of such an object (`Exotic`), with an arm for each
 //! interface that has a named setter, and HTML §3.2.6.6 Interface DOMStringMap.
 
+use crate::attr;
 use crate::collection;
 use crate::convert::{self, Now};
 use crate::custom_elements;
@@ -170,6 +171,9 @@ fn own_of_map(store: &Store, mem: &mut Mem, r: Ref<Object>, key: Key) -> Option<
 }
 
 pub fn names(interpreter: &Interpreter<'_>, mem: &Mem, r: Ref<Object>) -> Option<Names> {
+    if platform::interface_of(interpreter.store, mem, r) == Some(Home::NamedNodeMap) {
+        return Some(Names::Hidden(attr::names(interpreter.store, mem, r)));
+    }
     match of(interpreter, mem, r)? {
         Of::Storage => return Some(storage::names(mem, r)),
         Of::Style => return Some(style::names(mem, r)),

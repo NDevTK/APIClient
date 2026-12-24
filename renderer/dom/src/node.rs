@@ -38,6 +38,8 @@ record! {
                 origin: Value,
         /// HTML §4.10: what a control has beside its attributes.
                 control: Ref<Control>,
+                /// The nodes that a script was given for attributes of it.
+        nodes: List<Value>,
         /// HTML §4.13: what it is as a custom element.
                 custom: Ref<Custom>,
         /// DOM §4.2.2.1: what it is as a slot.
@@ -123,6 +125,9 @@ mod cell {
     pub const ATTRIBUTES: u32 = 7;
     /// DOM §4.7 "host" of a shadow root, and of the fragment that a template's contents are.
     pub const HOST: u32 = 7;
+    /// An attribute: its element or a hole, and its value where it has none; its name is where an element's is.
+    pub const ELEMENT: u32 = 4;
+    pub const VALUE: u32 = 5;
     /// A shadow root's `shadow::Root`.
     pub const ROOT: u32 = 6;
     /// A document's `Changes`, and its `State`.
@@ -269,7 +274,9 @@ impl Tree for Node {
     #[inline(always)]
     fn name(&self) -> QName {
         let cell = match self.class() {
-            Class::Element | Class::NamedElement | Class::DocumentFragment => cell::NAME,
+            Class::Element | Class::NamedElement | Class::DocumentFragment | Class::Attr => {
+                cell::NAME
+            }
             Class::ProcessingInstruction => cell::TARGET,
             Class::DocumentType => cell::DOCTYPE,
             _ => return QName::plain(Name::EMPTY),
@@ -390,6 +397,44 @@ pub fn element(
         set_contents(mem, r, contents);
     }
     r
+}
+
+/// DOM §4.9.2 "create an attribute", of no element.
+pub fn attribute(mem: &mut Mem, document: Ref<Node>, name: QName, value: Value) -> Ref<Node> {
+    let (r, new) = make(mem, Class::Attr, Home::Attr, document);
+    new.set_own_cell(cell::NAME, name.value());
+    new.set_own_cell(cell::VALUE, value);
+    r
+}
+
+/// The element that an attribute is of, or none.
+pub fn attribute_element(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
+    let of = mem.get(r);
+    debug_assert!(of.is_a(Kind::Attribute), "only an attribute is asked");
+    of_value(of.own_cell(cell::ELEMENT))
+}
+
+pub(crate) fn set_attribute_element(mem: &mut Mem, r: Ref<Node>, element: Ref<Node>) {
+    mem.edit(r)
+        .set_own_cell(cell::ELEMENT, self::value(element));
+}
+
+/// The value of an attribute without an element.
+pub(crate) fn attribute_value(mem: &Mem, r: Ref<Node>) -> Value {
+    mem.get(r).own_cell(cell::VALUE)
+}
+
+pub fn set_attribute_value(mem: &mut Mem, r: Ref<Node>, value: Value) {
+    mem.edit(r).set_own_cell(cell::VALUE, value);
+}
+
+/// The nodes that stand for attributes of an element.
+pub(crate) fn attribute_nodes(mem: &Mem, r: Ref<Node>) -> List<Value> {
+    extra(mem, r).map_or(List::default(), |extra| extra.nodes)
+}
+
+pub(crate) fn set_attribute_nodes(mem: &mut Mem, r: Ref<Node>, nodes: List<Value>) {
+    extra_mut(mem, r).nodes = nodes;
 }
 
 pub fn text(mem: &mut Mem, document: Ref<Node>, data: Value) -> Ref<Node> {
@@ -816,6 +861,14 @@ pub fn set_owner(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>
     }
     mem.edit(r)
         .set_own_cell(cell::DOCUMENT, Value::object(document));
+    if mem.get(r).is_a(Kind::Element) {
+        let nodes = attribute_nodes(mem, r);
+        for i in 0..nodes.len() {
+            let of = of_value(nodes.get(mem, i).expect("inside the list"));
+            mem.edit(of)
+                .set_own_cell(cell::DOCUMENT, Value::object(document));
+        }
+    }
 }
 
 /// The number of changes the document had when a style was last asked for on this path.

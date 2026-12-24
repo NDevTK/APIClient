@@ -1,6 +1,7 @@
 //! DOM §4.4 Interface Node.
 
 use crate::address;
+use crate::attr;
 use crate::collection::{self, Filter};
 use crate::convert::given_back;
 use crate::element;
@@ -13,7 +14,7 @@ use renderer_base::Text;
 use renderer_content::store::Name;
 use renderer_dom::custom;
 use renderer_dom::node::{self, Node};
-use renderer_dom::{Attributes, Kind, QName, Space, Tree, flag};
+use renderer_dom::{Attributes, Kind, QName, Space, Tree, attributes, flag};
 use renderer_heap::{Mem, Ref, Value};
 use renderer_js::builtins::{Call, Stop};
 use renderer_js::machine::{B, Next, OWN, Step};
@@ -108,6 +109,8 @@ pub const MEMBERS: &[Built] = &[
         let value = call.text_or_empty(0);
         if node::has_data(call.mem.get(this)) {
             node::set_data(call.mem, this, value);
+        } else if call.mem.get(this).is_a(Kind::Attribute) {
+            attr::set_value(call.interpreter, call.mem, this, value);
         }
         Ok(Value::UNDEFINED)
     }),
@@ -229,6 +232,9 @@ pub fn parent_element(mem: &Mem, r: Ref<Node>) -> Ref<Node> {
 
 fn node_value(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
     let node = call.mem.get(call.this_node());
+    if node.is_a(Kind::Attribute) {
+        return Ok(attributes::value_of(call.mem, call.this_node()));
+    }
     Ok(if node::has_data(node) {
         node.data()
     } else {
@@ -249,7 +255,10 @@ pub fn text_content(s: &mut Step<'_, '_>) -> Next {
                 s.give(AT, Value::object(this), 1)
             }
             Kind::Document | Kind::Doctype => Next::Return(Value::NULL),
-            Kind::Attribute => Next::Gap("the text content of an attribute"),
+            Kind::Attribute => {
+                let value = attributes::value_of(s.mem, this);
+                Next::Return(given_back(s.interpreter.store, s.mem, value))
+            }
             _ => {
                 let data = node.data();
                 Next::Return(given_back(s.interpreter.store, s.mem, data))
@@ -292,7 +301,10 @@ pub fn set_text_content(s: &mut Step<'_, '_>) -> Next {
             tree::replace_all(s, new, this)
         }
         Kind::Document | Kind::Doctype => Next::Return(Value::UNDEFINED),
-        Kind::Attribute => Next::Gap("the text content of an attribute"),
+        Kind::Attribute => {
+            attr::set_value(s.interpreter, s.mem, this, value);
+            Next::Return(Value::UNDEFINED)
+        }
         _ => {
             node::set_data(s.mem, this, value);
             Next::Return(Value::UNDEFINED)
@@ -377,7 +389,10 @@ fn clone_one(store: &Store, mem: &mut Mem, r: Ref<Node>, document: Ref<Node>) ->
         }
         Kind::Fragment => node::fragment(mem, document, name),
         Kind::Document => node::document_like(mem, r),
-        Kind::Attribute => unreachable!("an attribute is cloned by itself"),
+        Kind::Attribute => {
+            let value = attributes::value_of(mem, r);
+            node::attribute(mem, document, name, value)
+        }
     }
 }
 
@@ -417,9 +432,7 @@ pub fn clone(s: &mut Step<'_, '_>, imports: bool) -> Next {
         if !why.is_empty() {
             return exception::next(s, "NotSupportedError", why);
         }
-        if s.mem.get(this).is_a(Kind::Attribute) {
-            return Next::Gap("the clone of an attribute");
-        }
+
         let copy = Value::object(cloned(s, this, document));
         let deep = if imports {
             is_deep(s, 1)
@@ -517,7 +530,7 @@ fn are_alike(store: &Store, mem: &Mem, a: Ref<Node>, b: Ref<Node>) -> bool {
             same(a.0, b.0) && same(a.1, b.1)
         }
         Kind::Document | Kind::Fragment => true,
-        Kind::Attribute => unreachable!("an attribute is no child"),
+        Kind::Attribute => same(attributes::value_of(mem, a), attributes::value_of(mem, b)),
         _ => same(x.data(), y.data()),
     }
 }
@@ -561,14 +574,32 @@ fn compare_position(s: &mut Step<'_, '_>) -> Next {
     const CONTAINS: i32 = 8;
     const CONTAINED_BY: i32 = 16;
     const SPECIFIC: i32 = 32;
-    // `one` is the other node and `two` is this one.
-    let (one, two) = (s.given_node(0), s.object(B));
+    // `one` is the other node and `two` is this one; of an attribute that has an element the element stands for it.
+    let given = [s.given_node(0), s.object(B)];
+    let of = given.map(|r| {
+        let is_one = s.mem.get(r).is_a(Kind::Attribute);
+        is_one
+            .then(|| node::attribute_element(s.mem, r).some())
+            .flatten()
+    });
+    let [one, two] = [0, 1].map(|i| of[i].unwrap_or(given[i]));
     s.work.charge(1);
     let up = |s: &Step<'_, '_>, cell: usize| s.mem.get(s.object(cell)).parent().some();
     match s.stage() {
         0 => {
-            if one == two {
+            if given[0] == given[1] {
                 return Next::Return(Value::int(0));
+            }
+            if one == two {
+                let mask = match of {
+                    [Some(_), Some(_)] if attr::precedes(s.mem, given[0], given[1]) => {
+                        SPECIFIC | PRECEDING
+                    }
+                    [Some(_), Some(_)] => SPECIFIC | FOLLOWING,
+                    [None, _] => CONTAINS | PRECEDING,
+                    _ => CONTAINED_BY | FOLLOWING,
+                };
+                return Next::Return(Value::int(mask));
             }
             s.set(ONE, Value::object(one));
             s.set(TWO, Value::object(two));
@@ -605,10 +636,11 @@ fn compare_position(s: &mut Step<'_, '_>) -> Next {
                     if s.at(ONE) == s.at(TWO) {
                         // One of them was led up to the other.
                         let is_above = s.object(ONE) == one;
-                        let mask = if is_above {
-                            CONTAINS | PRECEDING
-                        } else {
-                            CONTAINED_BY | FOLLOWING
+                        let mask = match of {
+                            [Some(_), _] if is_above => PRECEDING,
+                            [_, Some(_)] if !is_above => FOLLOWING,
+                            _ if is_above => CONTAINS | PRECEDING,
+                            _ => CONTAINED_BY | FOLLOWING,
                         };
                         return Next::Return(Value::int(mask));
                     }

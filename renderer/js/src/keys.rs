@@ -119,7 +119,8 @@ pub fn keys(s: &mut Step<'_, '_>) -> Next {
             let names = is_platform.then(|| names(s.interpreter, s.mem, r));
             let map = match names.flatten() {
                 Some(Names::Of(map)) => map,
-                Some(Names::Are(names)) => {
+                Some(Names::Hidden(_)) if wanted & VISIBLE != 0 => return s.to(2),
+                Some(Names::Are(names) | Names::Hidden(names)) => {
                     let store = s.interpreter.store;
                     let keys = names.into_iter().map(|name| Key::of(store, name).kept());
                     let keys: Vec<_> = keys.collect();
