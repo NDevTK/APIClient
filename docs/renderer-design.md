@@ -325,3 +325,74 @@ memory. None of its reasons outlives that instance, so nothing of it is kept, an
 
 The crate comes before the page is shown: first the families that loading a page and stating its findings need, so that tests drive
 the renderer as the host will.
+
+## 13. Style
+
+A sheet is a content, found by its text and by whether it was parsed in quirks mode, which the values' syntax asks. A record of
+the world says which sheets a document uses, with their media, their base address and whether they are disabled. Everything else
+of style is derived. An answer found by its content, whether a sheet, a list of rules, a style or a group of its values, is
+compared whole on a hit. Its digest only says where to look.
+
+- **Rules.** The sheets in use, with the conditions of theirs that hold for the document, make one index: each selector lies
+  under what its subject must have, an id, a class, an attribute, a tag, or nothing.
+- **A style** is found by its parent's style, the blocks of declarations that matched, in order, and what computing it asked
+  outside of the two: the viewport, a font's metrics, a container's size, each with its answer. So elements that match alike
+  share one.
+- **What a change reaches.** A compound of a selector that asks for a fact (a class, an id, an attribute, a state, a place among
+  siblings) says with its combinators where the subject can stand: at the node itself, below it, behind it, or, in `:has()`,
+  above it. So each fact has its ways to the subjects, each with what the subject must have, and a changed node marks what
+  stands on them. Nothing else is matched again. A document whose last changes are no longer known is matched whole.
+- **The charge.** A document's record says which change its styles were asked at last. It is a write that a read makes, and it
+  stays: the charge is what the path changed since then, so it follows from the path alone, where the work done depends on which
+  world ran before.
+
+**Questions to layout.** Whether a container condition holds is a question for each element: the nearest ancestor that is such a
+container is found by the tree, its size by layout. The style machine rests there with "the size of this container". That ends,
+because a size container has size containment (css-conditional-5 §container-type): its size comes from its own style and from
+what is around it, and layout asks for no style below it. An entry holds each condition's answer that it was matched with, under
+the container's place. A new size that leaves every answer as it was matches nothing again, and a container unit makes the size
+itself one of the style's own questions. A style query asks the container's style, which stands. A scroll-state query asks what
+the last frame wrote, a record.
+
+**Questions to fonts.** `ch`, `ex`, `cap`, `ic`, `lh`, `rlh` and `font-size-adjust` need the metrics of the first available
+font. The machine rests with the list of families, the size and the axes. Which face that is follows from the world's own faces
+and from the machine's fonts, an input every world shares, so the answer is the same in every world with those faces.
+
+**Animations.** A running animation or transition is a record of the world: its element, its properties, its two values or its
+keyframes, its start on the world's clock. The derived map holds only what the cascade says without them. An element with one
+has a second style, that one with the effects at the clock laid over it, which stands until the clock moves, and what inherits
+from it is found by that second style as by any parent's. The style before a change is asked after the change, and may be asked
+of any element, since the change itself may bring the transition along (css-transitions-1 §3). It is "the computed values of all
+properties on the element as of the previous style change event", and what computes them is the tree at that event. So a
+rendered document's world keeps the root it had at its last style change event, a fork nobody runs. While the derived map
+stands, the old style is read from it; once it was thrown away, it is made again out of that root. A park writes that root with
+the world, as what differs.
+*Open:* what keeping it costs, in copied blocks and in dead records it keeps, on the recordings of helix, react.dev and linear.
+If that is too much, a document's changes since the event are kept as a list of what each fact was before.
+
+**The order of the cascade** (css-cascade-6 §3.1) has all its places from the start. A block of declarations is sorted by one
+key: origin, the depth of its tree context, whether it is the element's own, layer, specificity, scope proximity, place in the
+sheets. Important declarations are a second pass over the same row, which reads origin, context and layer in the other
+direction. Animations stand between the two passes and transitions behind both, as the second style above.
+
+| What | Where it lies |
+|---|---|
+| Pseudo-elements | A rule for one lies under its subject like another, with the pseudo-element's number. Matching an element notes which it met; the style of one is made when asked, under the element's entry. |
+| Shadow trees | Each tree scope has an index of its own. An element is matched against its scope's; a host also against its shadow's `:host` rules, a slotted element against the `::slotted()` rules of each slot's scope, a part against the `::part()` rules of the scopes it is exposed to. The four are lists of the index beside the ids and classes. |
+| `@layer` | The merged index numbers the layers in the order in which its sheets name them; a rule carries its number. |
+| `@scope` | A rule carries its scope. Matching finds the scoping root, and with it the proximity in the key. |
+| `@container` | A rule carries its condition, asked as above, once the selector matched. |
+| `@property` | The merged index holds the registered names, those of `CSS.registerProperty()` in the document's record before them. A custom property of no registration keeps its tokens. |
+| Quirks mode | In a sheet's name, for the values' syntax, and in the index's: there it compares classes and ids without their case. |
+
+**An unknown** in a class, an id, an attribute or a style's text is matched by its example. Whether a selector it is asked by
+holds is decided by its text, so a read of a style that would differ is a question of the path. *Open:* the form of that
+question, agreed with the solver before matching is built.
+
+A world's derived maps go with its last root, and under memory pressure those that were not asked for longest go first.
+
+| Question | Passes when |
+|---|---|
+| A sheet: its tokens, selectors, values and index | its time beside Chrome 159's for the same text, stated as a ratio |
+| All elements of a saved page | the same, beside Chrome's style recalculation of that page |
+| Correct styles | every longhand of every element of the saved pages is what Chrome 159's `getComputedStyle` gives, and each difference is settled |
