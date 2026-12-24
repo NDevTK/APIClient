@@ -441,6 +441,9 @@ pub fn swept(t: &Targets) -> Outcome {
     call(numbers[0], &numbers[1..]).map(drop)
 }
 
+/// The place among `ROLES` of the role that is swept: the renderer's list is the engine's.
+pub const SWEPT: usize = 0;
+
 /// Every number of the table and past it that the list leaves out, with no argument; the listed ones with an argument the
 /// list refuses; and the kernel's other tables.
 pub fn sweeps(

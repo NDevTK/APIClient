@@ -325,7 +325,7 @@ fn breaks() -> [(&'static str, Option<IsExpected>); 10] {
 
 /// A stand-in: document 1 is given whole and document 2 has more to come when it speaks.
 fn stand_in(mode: &str) -> ! {
-    let mut locked = lockdown(Role::Engine, &[]);
+    let mut locked = lockdown(Role::Renderer, &[]);
     let mut channel = locked.channel();
     let _sealed = locked.seal();
     let mut reader = Reader::default();
@@ -450,7 +450,7 @@ fn a_crash_is_stated() {
     let (ours, theirs) = channel();
     let program = Path::new(RENDERER);
     let child = Sandboxed::spawn(Spec {
-        role: Role::Engine,
+        role: Role::Renderer,
         program,
         args: &[program.as_os_str()],
         env: &[],
