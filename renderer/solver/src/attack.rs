@@ -48,19 +48,28 @@ impl Attack {
 
 /// A text with an attacker's units where the page uses it.
 struct Use {
-    sink: &'static str,
+    sink: Sink,
     site: Rc<Site>,
     /// The path that came there, and what makes the text.
     way: Way,
     steps: Vec<Step>,
 }
 
-/// The members that give markup to a parser: of the first the scripts run too.
-const SINKS: [&str; 4] = [
-    "document.write",
-    "innerHTML",
-    "outerHTML",
-    "insertAdjacentHTML",
+/// The members that make programs of a text: each gives it to a parser as markup, and of the first the scripts run too.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sink {
+    DocumentWrite,
+    InnerHtml,
+    OuterHtml,
+    InsertAdjacentHtml,
+}
+
+/// The sinks by the names of their members.
+const SINKS: [(&str, Sink); 4] = [
+    ("write", Sink::DocumentWrite),
+    ("innerHTML", Sink::InnerHtml),
+    ("outerHTML", Sink::OuterHtml),
+    ("insertAdjacentHTML", Sink::InsertAdjacentHtml),
 ];
 
 /// Which use of a text it is. One that differs in any of this is another, and may be found beside it.
@@ -122,7 +131,7 @@ impl Sites {
 /// An attack that ran its program on a page whose every step was its own.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Finding {
-    pub sink: &'static str,
+    pub sink: Sink,
     /// What the attacker sets: each source by its name and the text it holds.
     pub steps: Vec<(String, String)>,
     /// Whether one of them is an address that the server was not asked for, which may answer another document there.
@@ -131,7 +140,7 @@ pub struct Finding {
 
 impl Finding {
     /// `None` where a text of the path is none that an attacker sets, or nothing was set at all.
-    fn of(store: &Store, path: &Unforced<'_>, sink: &'static str) -> Option<Finding> {
+    fn of(store: &Store, path: &Unforced<'_>, sink: Sink) -> Option<Finding> {
         let of = path.attack().filter(|of| !of.is_empty())?;
         let named = |of: &&Source| (store.text(of.name).to_string(), of.held.to_string());
         Some(Finding {
@@ -198,8 +207,9 @@ impl Explorer<'_> {
             of: Rc::new(Use {
                 sink: SINKS
                     .into_iter()
-                    .find(|name| self.store.name(name.trim_start_matches("document.")) == sink)
-                    .expect("a member that parses markup"),
+                    .find(|(name, _)| self.store.name(name) == sink)
+                    .expect("a member that parses markup")
+                    .1,
                 site,
                 way: here.way.clone(),
                 steps,
@@ -239,7 +249,12 @@ impl Explorer<'_> {
             return;
         }
         let program = format!("fired({})", attack.number);
-        let texts = breakouts(self.store, of.site.place, &program, of.sink == SINKS[0]);
+        let texts = breakouts(
+            self.store,
+            of.site.place,
+            &program,
+            of.sink == Sink::DocumentWrite,
+        );
         let Some(payload) = texts.into_iter().nth(attack.turn) else {
             return;
         };

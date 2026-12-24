@@ -1,7 +1,8 @@
 //! The renderer process in its sandbox. It is sent the pages of testing/findings, each as an ordinary visit, and what it finds is
 //! compared with rows.json: every finding is an attack that the rows state, no attack that the rows refuse is found, and every
-//! row that is stated and not found stands on a page of which the renderer says that it did not run it all. Then stand-ins in its place, which are this
-//! program, send what is no message, or one that they may not send: each is ended, and a renderer beside it goes on.
+//! row that is stated and not found takes more than opening one page, or stands on a page of which the renderer says that it did
+//! not run it all. Then stand-ins in its place, which are this program, send what is no message, or one that they may not send:
+//! each is ended, and a renderer beside it goes on.
 //!
 //!   cd renderer_process && cargo test
 
@@ -174,6 +175,9 @@ fn row(of: &Value) -> (String, Option<Attack>) {
 fn sink_name(sink: &Sink) -> &'static str {
     match sink {
         Sink::DocumentWrite => "document.write",
+        Sink::InnerHtml => "innerHTML",
+        Sink::OuterHtml => "outerHTML",
+        Sink::InsertAdjacentHtml => "insertAdjacentHTML",
     }
 }
 
@@ -241,10 +245,13 @@ fn rows_are_as_stated() {
                 }
             }
         }
-        for (id, ..) in &visit.finding {
+        for (id, _, attack) in &visit.finding {
             if !found.contains(id) {
-                println!("unbuilt {id}: {:?}, threw {:?}", said.gaps, said.threw);
-                if said.gaps.is_empty() && said.threw.is_empty() {
+                // An attack of more steps than opening one page: no renderer performs it yet.
+                let steps = if attack.is_none() { "more steps, " } else { "" };
+                let Said { gaps, threw, .. } = &said;
+                println!("unbuilt {id}: {steps}{gaps:?}, threw {threw:?}");
+                if attack.is_some() && gaps.is_empty() && threw.is_empty() {
                     wrong.push(format!("{id}: not found, and nothing says why"));
                 }
             }
