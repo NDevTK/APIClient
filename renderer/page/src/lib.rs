@@ -85,6 +85,8 @@ pub struct Pages<'s> {
     pub interpreter: Interpreter<'s>,
     /// Whether a page rests at each write.
     pub asks_writes: bool,
+    /// What scripts threw that nothing caught, on whatever path, until the driver takes it.
+    pub threw: Vec<String>,
 }
 
 impl<'s> Pages<'s> {
@@ -93,6 +95,7 @@ impl<'s> Pages<'s> {
             store,
             interpreter: Interpreter::new(store),
             asks_writes: false,
+            threw: Vec::new(),
         }
     }
 
@@ -218,7 +221,8 @@ impl<'s> Pages<'s> {
                 self.interpreter
                     .enter(&mut world.mem, &mut world.stack, path, code);
             }
-            Err(_) => {
+            Err(error) => {
+                self.threw.push(format!("SyntaxError: {}", error.reason));
                 let page = world.anchor::<Page>();
                 world.mem.edit(page).thrown += 1;
                 Self::script_ran(world);
@@ -234,8 +238,10 @@ impl<'s> Pages<'s> {
         match rest {
             interpret::Rest::Done(_) | interpret::Rest::Thrown(_) => {
                 let page = world.anchor::<Page>();
-                let threw = matches!(rest, interpret::Rest::Thrown(_));
-                world.mem.edit(page).thrown += u32::from(threw);
+                if let interpret::Rest::Thrown(error) = rest {
+                    self.threw.push(self.interpreter.show(&world.mem, error));
+                    world.mem.edit(page).thrown += 1;
+                }
                 // HTML §8.1.4.3 "clean up after running script": the jobs run before anything else does.
                 let (mem, stack) = (&mut world.mem, &mut world.stack);
                 if self.interpreter.enter_job(mem, stack, path) {
