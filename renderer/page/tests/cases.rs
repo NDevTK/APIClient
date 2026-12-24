@@ -24,13 +24,17 @@ fn kind_of(name: &str) -> String {
     kind.to_owned()
 }
 
-/// What the server says to `echo`: what it was asked.
+/// What the server says to `echo`: what it was asked, with header names in small letters, as the server Chrome was measured on reads
+/// them.
 fn echo(sent: Sent) -> Reply {
     let text = |text: &str| {
         let text = text.replace('\\', "\\\\").replace('"', "\\\"");
         format!("\"{text}\"")
     };
-    let mut headers = sent.headers;
+    let headers = sent.headers.into_iter();
+    let mut headers: Vec<_> = headers
+        .map(|(name, value)| (name.to_ascii_lowercase(), value))
+        .collect();
     headers.sort();
     let headers = headers
         .iter()

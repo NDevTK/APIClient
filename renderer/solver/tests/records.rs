@@ -124,7 +124,7 @@ fn a_request_says_where_its_units_came_from() {
         ),
         (
             "fetch('u', { method: 'PUT', headers: { 'X-A': decodeURIComponent(location.hash) } })",
-            "PUT u x-a: {#a b: location.hash 0..6%}",
+            "PUT u X-A: {#a b: location.hash 0..6%}",
         ),
         (
             "fetch('u', { method: 'POST', body: JSON.stringify({ a: name, b: 1 }) })",
