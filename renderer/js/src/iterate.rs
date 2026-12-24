@@ -11,6 +11,7 @@ use crate::operate;
 use crate::property::{Got, Key, array_elements, elements};
 use crate::realm::Intrinsic;
 use crate::store::Name;
+use crate::store::ShapeId;
 use crate::text;
 use crate::unknown::as_unknown;
 use renderer_heap::{List, Mem, Ref, Value};
@@ -172,7 +173,7 @@ pub fn get_iterator(s: &mut Step<'_, '_>) -> Next {
             let above = s
                 .interpreter
                 .intrinsic(s.mem, Intrinsic::AsyncFromSyncPrototype);
-            let shape = s.interpreter.store.root(Class::AsyncFromSync.own());
+            let shape = ShapeId::root(Class::AsyncFromSync.own());
             let (iterator, next) = (s.at(OWN), s.at(OWN + 1));
             let (r, object) = Object::make(s.mem, Class::AsyncFromSync, shape, above, 3);
             object.set_own_cell(0, iterator);

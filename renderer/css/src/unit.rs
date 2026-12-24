@@ -3,6 +3,8 @@
 //! §3.3 Preprocessing the input stream is done where a unit is read and not to the text, whose places stay the page's own: a
 //! carriage return and a form feed are newlines, and U+0000 and a surrogate without its other half are U+FFFD.
 
+use renderer_base::Text;
+
 pub const TAB: u16 = 9;
 pub const LF: u16 = 10;
 pub const FF: u16 = 12;
@@ -12,6 +14,7 @@ pub const REPLACEMENT: u16 = 0xFFFD;
 /// A byte of Latin-1 or a 16-bit unit.
 pub trait Unit: Copy + PartialEq + 'static {
     fn unit(self) -> u16;
+    fn text(units: &[Self]) -> Text;
 }
 
 impl Unit for u8 {
@@ -19,12 +22,20 @@ impl Unit for u8 {
     fn unit(self) -> u16 {
         u16::from(self)
     }
+
+    fn text(units: &[u8]) -> Text {
+        Text::Latin1(units.into())
+    }
 }
 
 impl Unit for u16 {
     #[inline(always)]
     fn unit(self) -> u16 {
         self
+    }
+
+    fn text(units: &[u16]) -> Text {
+        Text::from_units(units)
     }
 }
 

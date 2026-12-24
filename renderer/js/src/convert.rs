@@ -10,7 +10,7 @@ use crate::object::{Class, Object, ObjectValue, Row};
 use crate::operate::{self, Fault, Kind};
 use crate::property::{Descriptor, Got, Key, Place, Put, Refusal};
 use crate::realm::Intrinsic;
-use crate::store::{CONFIGURABLE, ENUMERABLE, Name, Store, WRITABLE};
+use crate::store::{CONFIGURABLE, ENUMERABLE, Name, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Made, as_unknown};
 use renderer_content::code::{Compare, Math};
@@ -341,7 +341,11 @@ pub fn coerce(s: &mut Step<'_, '_>) -> Next {
     let at = s.stage() as usize;
     let callee = s.object(A);
     let number = s.mem.get(callee).own_cell(crate::object::function::CODE);
-    let native = crate::builtins::native(number.as_int().expect("a built-in's number") as u32);
+    let native = s
+        .interpreter
+        .store
+        .tables
+        .native(number.as_int().expect("a built-in's number") as u32);
     let row = s.row(C);
     let takes = |i: usize| native.takes.get(i).copied().unwrap_or(native.rest);
     // Two stages for each value: its primitive value, and what is made of that.
@@ -965,7 +969,7 @@ impl Interpreter<'_> {
         } else {
             Class::Primitive
         };
-        let shape = self.store.root(class.own());
+        let shape = ShapeId::root(class.own());
         let (r, object) = Object::make(mem, class, shape, above, 4);
         object.set_own_cell(0, v);
         Some(r)

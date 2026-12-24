@@ -282,6 +282,12 @@ impl Interpreter<'_> {
                     _ => {}
                 }
             }
+            Class::Platform => {
+                let own = self.store.tables.exotic.own;
+                if let Some(found) = own(self, mem, r, key) {
+                    return Some(found);
+                }
+            }
             Class::TypedArray => {
                 if let Some(index) = typed_array::index(self.store, key) {
                     let value = typed_array::element(self.store, mem, r, index)?;
@@ -360,7 +366,7 @@ impl Interpreter<'_> {
         let number = object.own_cell(function::CODE).as_int();
         let number = number.expect("a function has its number") as u32;
         let value = if object.is(Class::Native) {
-            let native = crate::builtins::native(number);
+            let native = self.store.tables.native(number);
             match index {
                 function::LENGTH => Value::int(i32::from(native.length)),
                 function::NAME => Value::name(self.store.natives()[number as usize].0),

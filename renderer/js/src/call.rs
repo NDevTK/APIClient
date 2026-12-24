@@ -1,7 +1,7 @@
 //! ECMAScript §7.3.13 Call ( F, V ), §7.3.14 Construct ( F ) and the [[Call]] and [[Construct]] of each kind of function,
 //! as frames put on the world's stack; and where a result goes that a frame leaves behind.
 
-use crate::builtins::{self, Call, Run, Stop};
+use crate::builtins::{Call, Home, Run, Stop};
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{self, Machine, Next, native, operands};
@@ -10,7 +10,7 @@ use crate::operate::Fault;
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
 use crate::realm::Intrinsic;
-use crate::store::{HIDDEN, Name};
+use crate::store::{HIDDEN, Name, ShapeId};
 use crate::text;
 use crate::unknown::{self, as_unknown};
 use renderer_base::Work;
@@ -133,7 +133,7 @@ pub fn is_constructor(interpreter: &Interpreter<'_>, mem: &Mem, v: Value) -> boo
                 .own_cell(function::CODE)
                 .as_int()
                 .expect("its number");
-            builtins::native(number as u32).constructs()
+            interpreter.store.tables.native(number as u32).constructs()
         }
         Class::Proxy => object.own_cell(2) == Value::int(3),
         _ => false,
@@ -306,7 +306,13 @@ impl<'s> Interpreter<'s> {
     fn arguments(&mut self, mem: &mut Mem, code: &Code, callee: Value, given: &[Value]) -> Value {
         let list = List::default().extend(mem, given.iter().copied());
         let above = mem.get(self.realm).object_prototype;
-        let (r, _) = Object::make(mem, Class::Arguments, self.store.root(2), above, 4);
+        let (r, _) = Object::make(
+            mem,
+            Class::Arguments,
+            ShapeId::root(Class::Arguments.own()),
+            above,
+            4,
+        );
         let length = Value::int(given.len() as i32);
         self.define_own(mem, r, Key::Name(Name::LENGTH), length, HIDDEN);
         if code.strict {
@@ -337,7 +343,7 @@ impl<'s> Interpreter<'s> {
         machine: Machine,
         given: &machine::Operands,
     ) {
-        let cells = machine.cells();
+        let cells = machine.cells(self.store);
         stack.push(mem, cells, Value::HOLE, 0, 0, 1);
         let frame = &mut stack.frame()[1..cells];
         frame.copy_from_slice(&machine::frame(machine, given)[1..cells]);
@@ -374,7 +380,10 @@ impl<'s> Interpreter<'s> {
     ) -> Result<Option<Value>, Stop> {
         let object = mem.get(callee);
         let (number, with) = (object.own_cell(function::CODE), object.own_cell(1));
-        let native = builtins::native(number.as_int().expect("a built-in has its number") as u32);
+        let native = self
+            .store
+            .tables
+            .native(number.as_int().expect("a built-in has its number") as u32);
         if new_target != Value::UNDEFINED && !native.constructs() {
             let name = self.show(mem, Value::object(callee));
             return Err(Stop::Throw(
@@ -492,7 +501,7 @@ impl<'s> Interpreter<'s> {
     ) -> Option<Result<Value, Stop>> {
         let number = mem.get(native).own_cell(function::CODE).as_int();
         let number = number.expect("a built-in has its number") as u32;
-        if builtins::native(number).home != Intrinsic::TextPrototype {
+        if self.store.tables.native(number).home != Intrinsic::TextPrototype as Home {
             return None;
         }
         let name = self.store.natives()[number as usize];
@@ -661,7 +670,7 @@ impl<'s> Interpreter<'s> {
             .own_cell(function::CODE)
             .as_int()
             .expect("its number") as u32;
-        let cells = Machine::native(number).cells();
+        let cells = Machine::native(number).cells(self.store);
         stack.push(mem, cells, Value::HOLE, 0, 0, 1);
         stack.frame()[1..cells].copy_from_slice(&frame[1..cells]);
     }

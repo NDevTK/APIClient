@@ -16,7 +16,7 @@ fn document(source: &str) -> String {
 }
 
 fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
-    let store = Store::new();
+    let store = renderer_page::store();
     let mut explorer = Explorer::new(&store, &document(source), &[]);
     // A text has any number of pieces, so a script that splits one has paths without end.
     let most = if source.contains("split") {
@@ -82,7 +82,7 @@ fn solve(source: &str) -> (Vec<(String, String)>, Counts, usize) {
         assert_eq!(other, same, "in turns of {quantum}");
     }
     let given = ends.iter().filter(|end| end.given > 0).count();
-    let store = Store::new();
+    let store = renderer_page::store();
     let mut free = Vec::new();
     for end in ends.iter().filter(|end| end.given == 0) {
         assert_eq!(
@@ -328,8 +328,7 @@ fn a_parameter_is_solved() {
 /// How i18next-browser-languagedetector looks for the language in an address, as saved bundles hold it.
 #[test]
 fn a_library_that_reads_the_address_is_solved() {
-    let source = "location.search = unknown('q', ''); location.hash = '';
-        var t = { lookupQuerystring: 'lng' }, n;
+    let source = "var t = { lookupQuerystring: 'lng' }, n;
         if (typeof window < 'u') {
           var s = window.location.search;
           !window.location.search && window.location.hash && window.location.hash.indexOf('?') > -1 &&
@@ -349,8 +348,7 @@ fn a_library_that_reads_the_address_is_solved() {
         let end = ends.iter().find(found);
         let held = &end
             .unwrap_or_else(|| panic!("nothing leads to {printed}"))
-            .held[0]
-            .1;
+            .held;
         println!("{held:?} leads to {printed}");
     }
 }
@@ -426,7 +424,7 @@ fn texts(most: u32) -> Vec<String> {
 /// answer given.
 fn only_given(source: &str, held: &[Vec<(String, String)>]) -> (usize, Counts) {
     let (ends, counts) = explore(source, 1000);
-    let store = Store::new();
+    let store = renderer_page::store();
     for end in ends.iter().filter(|end| end.given == 0) {
         let printed = page(&store, source, &end.held);
         assert_eq!(printed, end.printed, "{end:?}\n{source}");

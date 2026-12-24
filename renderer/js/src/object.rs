@@ -102,6 +102,8 @@ pub mod flag {
     pub const FIXED: u8 = 4;
     /// It has a property whose key is an array index and that is an accessor or not writable.
     pub const SPECIAL_INDEX: u8 = 8;
+    /// The bits from here on are the class's own.
+    pub const CLASS: u8 = 16;
 }
 
 macro_rules! classes {
@@ -173,9 +175,30 @@ classes! {
     AsyncFromSync = 2,
     /// ECMAScript §10.4.6 Module Namespace Exotic Objects.
     Namespace = 1,
+    /// Web IDL §2.12 Objects implementing interfaces that are no nodes: the number of the interface, and its state.
+    Platform = 2,
+    /// DOM §4.9 Interface Element: the parent, the previous and the next sibling and the document, as every node has them;
+    /// then the first and the last child, the name and the attributes.
+    Element = 8,
+    /// DOM §4.10 Interface CharacterData: the links of a node, then the data and for an instruction the target.
+    TextNode = 5,
+    CDataSection = 5,
+    Comment = 5,
+    ProcessingInstruction = 6,
+    /// DOM §4.6 Interface DocumentType: the links, the name and the two identifiers.
+    DocumentType = 7,
+    /// DOM §4.5 Interface Document: the links, the first and the last child, the changes to its trees, and its state.
+    Document = 8,
+    /// DOM §4.7 Interface DocumentFragment: the links, the first and the last child, a name and the host.
+    DocumentFragment = 8,
+    ShadowRoot = 8,
+    /// DOM §4.9.2 Interface Attr: the links, the element, the name and the value.
+    Attr = 7,
 }
 
 impl Class {
+    pub const COUNT: usize = CLASSES.len();
+
     /// Cells the class keeps for itself.
     pub const fn own(self) -> u32 {
         OWN[self as usize]
@@ -264,6 +287,10 @@ impl Object {
 
     pub fn raise(&mut self, flag: u8) {
         self.flags |= flag;
+    }
+
+    pub fn lower(&mut self, flag: u8) {
+        self.flags &= !flag;
     }
 
     /// ECMAScript §7.2.3 IsCallable ( argument ).

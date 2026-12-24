@@ -60,6 +60,41 @@ impl Heap {
     }
 }
 
+/// Bytes held outside of the blocks and counted against the heap's ceiling, until it is dropped: what is derived from a world's
+/// records has one for each piece of its memory.
+pub struct Held {
+    heap: Arc<Heap>,
+    bytes: usize,
+}
+
+impl Held {
+    pub fn new(heap: &Arc<Heap>, bytes: usize) -> Held {
+        heap.arena.count_beside(bytes, 0);
+        Held {
+            heap: heap.clone(),
+            bytes,
+        }
+    }
+
+    pub fn heap(&self) -> &Arc<Heap> {
+        &self.heap
+    }
+
+    /// The piece has another size now.
+    pub fn resize(&mut self, bytes: usize) {
+        if self.bytes != bytes {
+            self.heap.arena.count_beside(bytes, self.bytes);
+            self.bytes = bytes;
+        }
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.heap.arena.count_beside(0, self.bytes);
+    }
+}
+
 /// A fork: both sides point at it, so it says by its count whether the other side still stands.
 struct Parted {
     /// The first place each side made after it.

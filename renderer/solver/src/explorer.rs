@@ -185,6 +185,11 @@ impl<'s> Explorer<'s> {
         }
     }
 
+    /// What scripts threw that nothing caught since this was asked last, on whatever path.
+    pub fn threw(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.pages.threw)
+    }
+
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         let mut work = Work::new(quantum);
@@ -481,7 +486,7 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Source { source, example }) => {
                     self.read(&mut here, source, example);
                 }
-                Rest::Write { text, .. } => self.write(&here, text),
+                Rest::Write { sink, parser, text } => self.write(&here, sink, parser, text),
                 Rest::Fired(value) => {
                     if self.fired(&here, value) {
                         drop(self.leave());

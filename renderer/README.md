@@ -10,7 +10,11 @@ the design and holds its marks; this page says what lies where. Nothing here shi
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them
     node renderer/regexp/tests/test262.mjs <chrome> <test262>     # every search test262's regular expression tests make
     node renderer/html/tests/chrome.mjs <chrome> <out.dat> ...    # Chrome's trees of files and random markup, for `--example trees`
+    node renderer/idl/idl.mjs --check                             # the tables of the interfaces are what the Web IDL files say
+    node renderer/idl/idl.mjs --ask <chrome>                      # which members Chrome lacks, asked anew for a new version
+    node renderer/web/tests/chrome.mjs <chrome> [<case>]...       # what Chrome prints for the cases `cargo test -p renderer-web` runs
     node renderer/html/bench/compare.mjs --objects <directory> <page.html>...    # the parser's mark, against Lexbor
+    cargo run --release --example open -p renderer-page     # what a page costs before its first byte: its realm, and a fork of it
 
 `unsafe` stands in `heap` alone; every other crate begins with `#![forbid(unsafe_code)]`. No crate comes from outside this directory.
 
@@ -18,17 +22,19 @@ the design and holds its marks; this page says what lies where. Nothing here shi
 |---|---|---|
 | `base` | checks (`dfail!`), work (`Work`), text (`Text`), the list threads read without a lock (`Shelf`) | nothing |
 | `unicode` | Unicode's properties and case mappings, as ECMAScript names them | nothing |
-| `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace | nothing |
+| `heap` | blocks, the table, `record!`, `Ref`, `Value`, `List`, the call stack, `World` and `Root`, the trace, and `Derived`, a map of what was derived of a world's records | nothing |
 | `content` | the store: names and compiled code, with the bytecode (`code.rs`) | `base`, `heap` |
 | `compile` | from the text of a script to its code: lexer, parser, compiler | `base`, `content`, `heap` |
 | `js` | objects, shapes, unknowns, the interpreter, ECMAScript's built-in objects | `base`, `compile`, `content`, `heap`, `regexp` |
 | `string_domain` | texts that answer a path's questions about one string as the path did, or the proof that none does | `base`, `regexp` |
 | `solver` | which worlds run next, the texts that lead them where a page's questions ask, and attacks that a page itself runs | `base`, `content`, `heap`, `html`, `js`, `page`, `regexp`, `string_domain` |
 | `regexp` | a pattern's syntax and early errors, its program, and the matcher; all resumable, a match in progress a plain value | `base`, `unicode` |
-| `dom` | nodes and attributes as records, changes to trees, and what a document remembers of them | `content`, `heap`, `js` |
+| `idl` | the web's interfaces as the Web IDL files declare them, but for what Chrome lacks: written by `idl.mjs` | nothing |
+| `dom` | nodes, which are objects of script, their attributes, changes to trees, and what a document remembers of them | `base`, `content`, `heap`, `idl`, `js` |
 | `html` | the UTF-8 decoder, the tokenizer and the tree builder, one machine that rests anywhere in its input | `base`, `content`, `dom`, `heap`, `js` |
-| `css` | style sheets: the tokenizer and the parser, over a text of either width, resting between any two items | `base` |
-| `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js` |
+| `css` | style sheets: the tokenizer, the parser, the selectors and matching, each a machine that rests | `base`, `content`, `dom`, `heap`, `js` |
+| `web` | the interfaces as a page finds them: Web IDL's functions, and the algorithm of each member that is built | `base`, `content`, `dom`, `heap`, `html`, `idl`, `js` |
+| `page` | a document that runs: its parser and its scripts in one world, and what the host does for them | `base`, `compile`, `dom`, `heap`, `html`, `js`, `web` |
 
 A crate of its own for each part that can be tested alone.
 

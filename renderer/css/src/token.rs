@@ -130,6 +130,14 @@ impl<'a, U: Unit> Source<'a, U> {
         self.unescaped(token.name(), token)
     }
 
+    /// `name` as the store takes it.
+    pub fn name_text(self, token: Token) -> renderer_base::Text {
+        if token.has(flag::ALTERED) {
+            return renderer_base::Text::from_units(&self.name(token));
+        }
+        U::text(&self.units[token.name()])
+    }
+
     /// The value of a string or a url token.
     pub fn text(self, token: Token) -> Vec<u16> {
         let (mut start, mut end) = (token.start as usize, token.end as usize);
@@ -241,7 +249,7 @@ impl<'a, U: Unit> Source<'a, U> {
     /// §4.3.13 Consume a number: the value of a number, a percentage or a dimension.
     pub fn number(self, token: Token) -> f64 {
         let units = &self.units[token.start as usize..token.link as usize];
-        /* Up to 15 digits and a power of ten a double has exactly take one rounding. */
+        // Up to 15 digits and a power of ten a double has exactly take one rounding.
         const POWERS: [f64; 16] = [
             1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
         ];

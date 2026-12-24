@@ -7,7 +7,7 @@
 
 use std::alloc::{Layout, alloc_zeroed, dealloc, handle_alloc_error};
 use std::ptr;
-use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::*};
+use std::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Bytes and words of a block, the largest unit.
@@ -78,6 +78,8 @@ pub struct Arena {
     /// Bytes it takes from the system at most, and how many of them it leaves for the steps that then run.
     ceiling: usize,
     reserve: usize,
+    /// Bytes that `Held`s hold beside the units, which count against the ceiling like them.
+    beside: AtomicUsize,
 }
 
 impl Arena {
@@ -94,6 +96,7 @@ impl Arena {
             pool: Mutex::default(),
             ceiling,
             reserve,
+            beside: AtomicUsize::new(0),
         };
         let mut first = Vec::new();
         arena.take(WHOLE, &mut first);
@@ -214,7 +217,7 @@ impl Arena {
         let mut short = false;
         if pool.free[class].is_empty() {
             let layout = Layout::new::<Chunk>();
-            let taken = pool.taken() + layout.size();
+            let taken = pool.taken() + layout.size() + self.beside.load(Relaxed);
             assert!(
                 taken <= self.ceiling,
                 "a step made more than the {} bytes left to it: it has to rest sooner",
@@ -247,7 +250,14 @@ impl Arena {
     pub fn has_room(&self) -> bool {
         let pool = self.pool();
         let free = pool.free[WHOLE].len() * cost(WHOLE);
-        self.ceiling - pool.taken() + free >= self.reserve
+        pool.taken() + self.beside.load(Relaxed) + self.reserve <= self.ceiling + free
+    }
+
+    /// Counts `more` bytes beside the units, and `less` no more.
+    pub fn count_beside(&self, more: usize, less: usize) {
+        self.beside.fetch_add(more, Relaxed);
+        let before = self.beside.fetch_sub(less, Relaxed);
+        debug_assert!(before >= less, "bytes are given back that nobody held");
     }
 
     /// Gives back to the system every chunk none of whose units is held or in a thread's hands: for after many worlds

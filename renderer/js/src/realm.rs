@@ -1,10 +1,10 @@
 //! ECMAScript §9.3 Realms: the intrinsic objects, made at once from the tables of `builtins`.
 
-use crate::builtins::{self, Constant, Native, Role};
+use crate::builtins::{self, Constant, Home, Native, Role};
 use crate::interpret::Interpreter;
 use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
 use crate::property::{Key, Place};
-use crate::store::{ACCESSOR, CONFIGURABLE, HIDDEN, Name, WRITABLE};
+use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
 use renderer_content::store::{Symbol, SymbolSort};
 use renderer_heap::{List, Mem, Ref, Value, record};
 
@@ -39,7 +39,7 @@ macro_rules! intrinsics {
         #[repr(u8)]
         pub enum Intrinsic { $($name,)* }
         /// Each with its class and its prototype, which stands before it or is itself for none.
-        const INTRINSICS: &[(Intrinsic, Class, Intrinsic)] =
+        pub const INTRINSICS: &[(Intrinsic, Class, Intrinsic)] =
             &[$((Intrinsic::$name, Class::$class, Intrinsic::$above),)*];
         const NOT_BUILT: &[&str] = &[$(concat!("the intrinsic ", stringify!($name)),)*];
     };
@@ -168,7 +168,18 @@ intrinsics! {
     RegexpExec = Native FunctionPrototype,
 }
 
+/// How many numbers the intrinsics have. Those of the objects that other crates' tables make go on from here.
+pub const HOMES: Home = INTRINSICS.len() as Home;
+
 impl Realm {
+    /// The object that a table made under this number.
+    #[inline]
+    pub fn home(mem: &Mem, realm: Ref<Realm>, of: Home) -> Ref<Object> {
+        let v = mem.get(realm).intrinsics.get(mem, of.into());
+        v.and_then(ObjectValue::as_object)
+            .unwrap_or_else(|| panic!("home {of} is not made"))
+    }
+
     #[inline]
     pub fn get(mem: &Mem, realm: Ref<Realm>, of: Intrinsic) -> Ref<Object> {
         let v = mem.get(realm).intrinsics.get(mem, of as u32);
@@ -213,20 +224,22 @@ impl Interpreter<'_> {
     pub fn make_realm(&mut self, mem: &mut Mem) -> Ref<Realm> {
         let (realm, _) = mem.make::<Realm>(0);
         self.realm = realm;
-        let list = List::of_defaults(mem, INTRINSICS.len() as u32);
-        for &(this, class, above) in INTRINSICS {
-            if class == Class::Native && this != Intrinsic::FunctionPrototype {
-                continue;
-            }
-            let prototype = if this == above {
-                Ref::NONE
-            } else {
-                let above = list.get(mem, above as u32).and_then(ObjectValue::as_object);
-                above.expect("a prototype is made before what has it")
+        let tables = &self.store.tables;
+        let list = List::of_defaults(mem, tables.homes.len() as u32);
+        for (this, home) in tables.homes.iter().enumerate() {
+            let this = this as Home;
+            let class = match home.class {
+                Class::Native if this != Intrinsic::FunctionPrototype as Home => continue,
+                _ if this == Intrinsic::Global as Home => tables.global.0,
+                class => class,
             };
+            let prototype = home.above.map_or(Ref::NONE, |above| {
+                let above = list.get(mem, above.into()).and_then(ObjectValue::as_object);
+                above.expect("a prototype is made before what has it")
+            });
             let shape = match class {
                 Class::Native => self.roots[4],
-                _ => self.store.root(class.own()),
+                _ => ShapeId::root(class.own()),
             };
             let (r, new) = Object::make(
                 mem,
@@ -235,33 +248,39 @@ impl Interpreter<'_> {
                 prototype,
                 (class.own() as usize + 1).max(8),
             );
+            const FUNCTION: Home = Intrinsic::FunctionPrototype as Home;
+            const TEXT: Home = Intrinsic::TextPrototype as Home;
+            const NUMBER: Home = Intrinsic::NumberPrototype as Home;
+            const BOOLEAN: Home = Intrinsic::BooleanPrototype as Home;
+            const ARRAY: Home = Intrinsic::ArrayPrototype as Home;
             match this {
-                Intrinsic::FunctionPrototype => {
+                FUNCTION => {
                     new.set_own_cell(function::CODE, Value::int(builtins::NOTHING as i32));
                 }
-                Intrinsic::TextPrototype => new.set_own_cell(0, Value::name(Name::EMPTY.0)),
-                Intrinsic::NumberPrototype => new.set_own_cell(0, Value::int(0)),
-                Intrinsic::BooleanPrototype => new.set_own_cell(0, Value::FALSE),
-                Intrinsic::ArrayPrototype => {
+                TEXT => new.set_own_cell(0, Value::name(Name::EMPTY.0)),
+                NUMBER => new.set_own_cell(0, Value::int(0)),
+                BOOLEAN => new.set_own_cell(0, Value::FALSE),
+                ARRAY => {
                     let (elements, _) = mem.make::<Elements>(0);
                     let elements = Value::handle::<{ tag::STATE }, _>(elements);
                     mem.edit(r).set_own_cell(array::ELEMENTS, elements);
                 }
                 _ => {}
             }
-            list.set(mem, this as u32, Value::object(r));
+            list.set(mem, this.into(), Value::object(r));
         }
-        let made = |mem: &Mem, of: Intrinsic| {
-            let v = list.get(mem, of as u32).and_then(ObjectValue::as_object);
+        let made = |mem: &Mem, of: Home| {
+            let v = list.get(mem, of.into()).and_then(ObjectValue::as_object);
             v.expect("made just now")
         };
-        let object_prototype = made(mem, Intrinsic::ObjectPrototype);
-        let function_prototype = made(mem, Intrinsic::FunctionPrototype);
+        let object_prototype = made(mem, Intrinsic::ObjectPrototype as Home);
+        let function_prototype = made(mem, Intrinsic::FunctionPrototype as Home);
         let (array, text) = (
-            made(mem, Intrinsic::ArrayPrototype),
-            made(mem, Intrinsic::TextPrototype),
+            made(mem, Intrinsic::ArrayPrototype as Home),
+            made(mem, Intrinsic::TextPrototype as Home),
         );
-        let global = made(mem, Intrinsic::Global);
+        let global = made(mem, Intrinsic::Global as Home);
+        mem.edit(global).prototype = made(mem, tables.global.1);
         let empty = self.roots[0];
         let (lexicals, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
         let templates = crate::map::Map::new(mem);
@@ -270,7 +289,7 @@ impl Interpreter<'_> {
         (new.object_prototype, new.function_prototype) = (object_prototype, function_prototype);
         (new.array_prototype, new.text_prototype) = (array, text);
         new.templates = templates;
-        for (number, native) in builtins::all().enumerate() {
+        for (number, native) in tables.natives.iter().enumerate() {
             self.install(mem, list, number as u32, native);
         }
         for i in 0..INTRINSICS.len() as u32 {
@@ -279,46 +298,49 @@ impl Interpreter<'_> {
                 list.set(mem, i, absent);
             }
         }
-        for constant in builtins::constants() {
+        for constant in &tables.constants {
             let (home, name, constant, attributes) = *constant;
             let value = match constant {
                 Constant::Number(v) => Value::number(v),
                 Constant::Text(text) => Value::name(self.store.name(text).0),
                 Constant::Undefined => Value::UNDEFINED,
                 Constant::Symbol(name) => Value::name(name.0),
-                Constant::Object(of) => Value::object(made(mem, of)),
+                Constant::Object(of) => Value::object(made(mem, of as Home)),
                 Constant::Same(home, name) => {
-                    let (from, name) = (made(mem, home), key_of(self.store, name));
+                    let (from, name) = (made(mem, home as Home), key_of(self.store, name));
                     self.get_now(mem, from, Key::of(self.store, name))
                 }
             };
             let (home, name) = (made(mem, home), key_of(self.store, name));
             self.define_own(mem, home, Key::of(self.store, name), value, attributes);
         }
-        // §23.1.3.41 Array.prototype [ %Symbol.unscopables% ].
-        let (unscopables, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
-        for name in builtins::UNSCOPABLES {
-            let key = Key::Name(self.store.name(name));
-            self.define_own(mem, unscopables, key, Value::TRUE, crate::store::PLAIN);
+        for (home, names) in &tables.unscopables {
+            let (unscopables, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
+            for name in names {
+                let key = Key::Name(self.store.name(name));
+                self.define_own(mem, unscopables, key, Value::TRUE, crate::store::PLAIN);
+            }
+            let (key, value) = (Key::Name(Name::UNSCOPABLES), Value::object(unscopables));
+            let home = made(mem, *home);
+            self.define_own(mem, home, key, value, CONFIGURABLE);
         }
-        let (key, value) = (Key::Name(Name::UNSCOPABLES), Value::object(unscopables));
-        self.define_own(mem, array, key, value, CONFIGURABLE);
         realm
     }
 
     fn install(&mut self, mem: &mut Mem, list: List, number: u32, native: &Native) {
         let home = list
-            .get(mem, native.home as u32)
+            .get(mem, native.home.into())
             .and_then(ObjectValue::as_object);
         let r = self.native(mem, number, Value::HOLE);
         let name = key_of(self.store, native.name);
         if let Some(this) = native.is {
-            let above = INTRINSICS[this as usize].2;
-            if above != Intrinsic::FunctionPrototype {
-                let above = list.get(mem, above as u32).and_then(ObjectValue::as_object);
+            let above = self.store.tables.homes[this as usize].above;
+            let above = above.expect("only an object that is no function has none");
+            if above != Intrinsic::FunctionPrototype as Home {
+                let above = list.get(mem, above.into()).and_then(ObjectValue::as_object);
                 mem.edit(r).prototype = above.expect("a parent class is made first");
             }
-            list.set(mem, this as u32, Value::object(r));
+            list.set(mem, this.into(), Value::object(r));
         }
         let home = home.expect("a home is made before its functions");
         let key = Key::of(self.store, name);
@@ -344,13 +366,15 @@ impl Interpreter<'_> {
                     Some(Place::Cell(cell)) => Object::set_cell(mem, home, cell, accessor),
                     Some(place) => unreachable!("a new object's accessor lies at {place:?}"),
                     None => {
-                        self.add(mem, home, key, accessor, CONFIGURABLE | ACCESSOR);
+                        // Web IDL §3.7.6 Attributes: those of an interface are enumerable.
+                        let shown = if native.home < HOMES { 0 } else { ENUMERABLE };
+                        self.add(mem, home, key, accessor, CONFIGURABLE | ACCESSOR | shown);
                     }
                 }
             }
             Role::Constructor(prototype) | Role::Abstract(prototype) => {
                 if let Some(prototype) = prototype {
-                    let prototype = list.get(mem, prototype as u32).expect("made before");
+                    let prototype = list.get(mem, prototype.into()).expect("made before");
                     let of = Key::Name(Name::PROTOTYPE);
                     self.define_own(mem, r, of, prototype, 0);
                     let prototype = prototype.as_object().expect("a prototype is an object");
@@ -361,7 +385,7 @@ impl Interpreter<'_> {
                     self.define_own(mem, prototype, constructor, Value::object(r), attributes);
                 }
                 if matches!(native.role, Role::Constructor(_))
-                    && native.is != Some(Intrinsic::TypedArrayConstructor)
+                    && native.is != Some(Intrinsic::TypedArrayConstructor as Home)
                 {
                     self.define_own(mem, home, key, Value::object(r), HIDDEN);
                 }
@@ -386,7 +410,7 @@ mod tests {
         let mut world = World::new(&crate::heap(1 << 32));
         let mut interpreter = Interpreter::new(&store);
         interpreter.path(&mut world.mem);
-        let absent = Value::int(crate::builtins::number_of("absent") as i32);
+        let absent = Value::int(crate::builtins::Tables::new().number_of("absent") as i32);
         let mem = &world.mem;
         let list = mem.get(interpreter.realm).intrinsics;
         let is_absent = |i: &u32| {

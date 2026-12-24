@@ -3,7 +3,6 @@
 
 use crate::access::{Decided, above, compared, decide, plain, takes_key, wants_primitive};
 use crate::bigint;
-use crate::builtins;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
 use crate::date::Zone;
@@ -20,6 +19,7 @@ use renderer_base::{Text, Work};
 use renderer_content::code::{Code, Compare, Math, Op, Reg, cell};
 use renderer_content::source::Entry;
 use renderer_heap::{FRAME, List, Mem, Ref, Stack, Value};
+use std::any::Any;
 use std::sync::Arc;
 
 /// Why the interpreter came back.
@@ -129,6 +129,8 @@ pub struct Interpreter<'s> {
     pub realm: Ref<Realm>,
     /// What `print` was given.
     pub printed: Vec<String>,
+    /// What the tables' `thread` made.
+    pub thread: Box<dyn Any + Send>,
     /// Whether a run rests at each read of a source.
     pub asks_sources: bool,
     /// The zone of the person's clock: UTC until the host says another.
@@ -139,8 +141,8 @@ pub struct Interpreter<'s> {
 
 impl<'s> Interpreter<'s> {
     pub fn new(store: &'s Store) -> Interpreter<'s> {
-        let ordinary = store.root(0);
-        let own = store.root(Class::Function.own());
+        let ordinary = ShapeId::root(0);
+        let own = ShapeId::root(Class::Function.own());
         let named = store.grown(own, Name::LENGTH, CONFIGURABLE);
         let named = store.grown(named, Name::NAME, CONFIGURABLE);
         Interpreter {
@@ -149,7 +151,7 @@ impl<'s> Interpreter<'s> {
             roots: [
                 ordinary,
                 store.grown(named, Name::PROTOTYPE, WRITABLE),
-                store.root(Class::Array.own()),
+                ShapeId::root(Class::Array.own()),
                 store.grown(ordinary, Name::CONSTRUCTOR, HIDDEN),
                 named,
                 store.grown(named, Name::PROTOTYPE, 0),
@@ -158,6 +160,7 @@ impl<'s> Interpreter<'s> {
             path: Ref::NONE,
             realm: Ref::NONE,
             printed: Vec::new(),
+            thread: (store.tables.thread)(store),
             asks_sources: false,
             zone: Zone::default(),
             start: 0.0,
@@ -202,15 +205,28 @@ impl<'s> Interpreter<'s> {
         self.push_function(mem, stack, code, function, global, Value::UNDEFINED, &[]);
     }
 
-    /// Puts the frame that runs the path's next job on an empty stack: whether there is one.
-    pub fn enter_job(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>) -> bool {
+    /// Puts the machine on an empty stack.
+    pub fn begin(
+        &mut self,
+        mem: &mut Mem,
+        stack: &mut Stack,
+        path: Ref<Path>,
+        machine: Machine,
+        given: &machine::Operands,
+    ) {
         self.stand(mem, path);
+        self.push_machine(mem, stack, machine, given);
+    }
+
+    /// The operands of `Machine::Job` for the path's next job, which is taken from its queue.
+    pub fn next_job(&self, mem: &mut Mem) -> Option<machine::Operands> {
+        let path = self.path;
         let (jobs, run) = (mem.get(path).jobs, mem.get(path).jobs_run);
         let list = mem.get(jobs).cells;
         let Some(job) = list.get(mem, run as u32) else {
             mem.edit(jobs).cells = List::default();
             mem.edit(path).jobs_run = 0;
-            return false;
+            return None;
         };
         list.set(mem, run as u32, Value::HOLE);
         mem.edit(path).jobs_run = run + 1;
@@ -219,7 +235,16 @@ impl<'s> Interpreter<'s> {
         for (i, cell) in given.iter_mut().enumerate() {
             *cell = cells.get(mem, i as u32).unwrap_or(Value::HOLE);
         }
-        self.push_machine(mem, stack, Machine::Job, &given);
+        Some(given)
+    }
+
+    /// Puts the frame that runs the path's next job on an empty stack: whether there is one.
+    pub fn enter_job(&mut self, mem: &mut Mem, stack: &mut Stack, path: Ref<Path>) -> bool {
+        self.stand(mem, path);
+        let Some(job) = self.next_job(mem) else {
+            return false;
+        };
+        self.push_machine(mem, stack, Machine::Job, &job);
         true
     }
 
@@ -1507,7 +1532,7 @@ impl<'s> Interpreter<'s> {
                     }
                     if let (Some(r), Some(object)) = (r, object)
                         && object.is(Class::Native)
-                        && builtins::is_now(object)
+                        && self.store.tables.is_now(object)
                     {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];

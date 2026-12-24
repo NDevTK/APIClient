@@ -15,3 +15,4 @@ renderer-dom.workspace = true
 renderer-heap.workspace = true
 renderer-html.workspace = true
 renderer-js.workspace = true
+renderer-web.workspace = true

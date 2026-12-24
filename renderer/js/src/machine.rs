@@ -316,7 +316,7 @@ impl Machine {
     #[inline]
     pub fn step(self, step: &mut Step<'_, '_>) -> Next {
         let run = if self.0 >= NATIVE {
-            builtins::stepped((self.0 - NATIVE) as u32)
+            step.store().tables.stepped((self.0 - NATIVE) as u32)
         } else {
             NAMED[self.0 as usize].0
         };
@@ -324,9 +324,9 @@ impl Machine {
     }
 
     /// Cells of the machine's frame.
-    pub fn cells(self) -> usize {
+    pub fn cells(self, store: &Store) -> usize {
         if self.0 >= NATIVE {
-            native::OWN + builtins::own_cells((self.0 - NATIVE) as u32)
+            native::OWN + store.tables.own_cells((self.0 - NATIVE) as u32)
         } else {
             A + OPERANDS + NAMED[self.0 as usize].1 as usize
         }
@@ -434,6 +434,13 @@ impl Step<'_, '_> {
         let all = self.frame[native::ARGUMENTS].as_handle::<{ tag::STATE }, Row>();
         let of = all.and_then(|row| self.mem.get(row).cells.get(self.mem, i as u32));
         of.unwrap_or(Value::UNDEFINED)
+    }
+
+    /// `Native::data` of a built-in.
+    pub fn data(&self) -> u16 {
+        let number = self.frame[cell::MACHINE as usize].as_int();
+        let number = number.expect("a machine's number") - NATIVE;
+        self.store().tables.native(number as u32).data
     }
 
     /// Arguments given to a built-in.
