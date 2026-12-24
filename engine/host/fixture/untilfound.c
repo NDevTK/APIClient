@@ -10,7 +10,7 @@ static void probes_untilfound(const char *js, Probe *tab, int *n) {
         { "e", "0", "a subgrid hidden until found has the height of its contents" },
         { "z", "42", "what follows is not directly below" },
         { "s", "52", "the page is as tall as what is hidden in it" },
-        { "at", "c", "a point over the overflow of a hidden element is not that of the box there" },
+        { "at", "HTML", "contents that are skipped are hit below their element" },
         { "n", "900", "an element shown again has not the height of its contents" },
     };
     const char *why = NULL; int tt = 1;

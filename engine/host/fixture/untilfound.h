@@ -14,8 +14,8 @@ static const char HTML_UNTILFOUND[] =
     "<div id=c hidden=until-found style=\"height:40px;border:1px solid\"><p>three</p></div><div style=\"width:max-content\"><div id=d hidden=until-found><p style=\"width:80px\">w</p></div></div>"
     "<div class=g style=\"grid-template-columns:auto auto\"><div id=e hidden=until-found class=g style=\"grid-column:1/3;grid-template-columns:subgrid\"><p>x</p><p>y</p></div></div>"
     "<div id=z style=\"height:10px\">end</div>"
-    "<script>onload=()=>{const $=(i)=>document.getElementById(i),h=(i)=>$(i).offsetHeight;const at=document.elementFromPoint(10,20);\n"
-    "const s='a='+h('a')+'&b='+h('b')+'&c='+h('c')+'&d='+$('d').offsetWidth+'&e='+h('e')+'&z='+$('z').offsetTop+'&s='+document.body.offsetHeight+'&at='+at.id;$('a').hidden=false;"
+    "<script>onload=()=>{const $=(i)=>document.getElementById(i),h=(i)=>$(i).offsetHeight;const at=document.elementFromPoint(10,300);\n"
+    "const s='a='+h('a')+'&b='+h('b')+'&c='+h('c')+'&d='+$('d').offsetWidth+'&e='+h('e')+'&z='+$('z').offsetTop+'&s='+document.body.offsetHeight+'&at='+at.tagName;$('a').hidden=false;"
     "fetch('/api/untilfound?'+s+'&n='+h('a'))}</script>"
     TF_CANVAS_INK
     "</body></html>";
