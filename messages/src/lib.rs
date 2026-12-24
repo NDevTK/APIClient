@@ -7,6 +7,7 @@ mod frame;
 mod kinds;
 pub mod records;
 mod requests;
+pub mod visit;
 
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};
 pub use frame::{LARGEST, Reader, frame};

@@ -8,7 +8,7 @@
 //! an answer is no sooner than. It shows as a page with a long poll that rests while its timers are due.
 
 use crate::breakout::NOTHING;
-use crate::explorer::{Explorer, Here, Waiting};
+use crate::explorer::{Did, Explorer, Here, Waiting};
 use crate::trail::Trail;
 use crate::way::Way;
 use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Sent};
@@ -46,6 +46,8 @@ pub struct Ask {
     pub sent: Rc<Sent>,
     /// When it was asked, in milliseconds since the page began, by its own clock.
     pub at: f64,
+    /// How many of [`Explorer::did`] stood there before it.
+    pub behind: usize,
 }
 
 /// What came of one.
@@ -132,8 +134,14 @@ pub(crate) enum Then {
 }
 
 impl Network {
-    /// The place of the entry for the request of a path, which asks at this moment. Without one, none is asked that nobody asked yet.
-    fn entry(&mut self, way: &mut Way, marks: Marks, sent: Sent, at: Option<f64>) -> Option<u32> {
+    /// The place of the entry for the request of a path, which asks at this moment and behind so many acts. Without them, none is asked that nobody asked yet.
+    fn entry(
+        &mut self,
+        way: &mut Way,
+        marks: Marks,
+        sent: Sent,
+        at: Option<(f64, usize)>,
+    ) -> Option<u32> {
         let sent = Rc::new(sent);
         let next = u32::try_from(self.equal.len()).expect("requests that are in memory");
         let equal = self.equal.entry(sent.clone()).or_insert(Equal {
@@ -157,7 +165,7 @@ impl Network {
         if let Some(found) = mine.min_by_key(is_worse) {
             return Some(found);
         }
-        let at = at?;
+        let (at, behind) = at?;
         let number = u32::try_from(self.entries.len()).expect("requests that are in memory");
         of.push(number);
         self.entries.push(Entry {
@@ -172,6 +180,7 @@ impl Network {
             marks,
             sent,
             at,
+            behind,
         });
         Some(number)
     }
@@ -219,10 +228,13 @@ impl Explorer<'_> {
         }
         let marks = Marks::of(&here.way);
         let at = self.time();
-        let since = at - self.pages.interpreter.start;
-        let entry = self
-            .network
-            .entry(&mut here.way, marks, sent, asks.then_some(since));
+        let since = self.since();
+        let entry = self.network.entry(
+            &mut here.way,
+            marks,
+            sent,
+            asks.then_some((since, self.did.len())),
+        );
         if asks && !here.is_made_again() {
             self.assumes(here);
             self.record(here, asked, entry);
@@ -255,8 +267,13 @@ impl Explorer<'_> {
             Leaves::Go(delta) => Left::Go(delta),
         };
         if is_visit {
-            self.left.push(left);
+            self.did.push((self.since(), Did::Left(left)));
         }
+    }
+
+    /// How many milliseconds the page is old on the path that runs, by its own clock.
+    pub(crate) fn since(&self) -> f64 {
+        self.time() - self.pages.interpreter.start
     }
 
     fn time(&self) -> f64 {

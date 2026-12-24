@@ -9,7 +9,6 @@ use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::cors::{exposed_names, exposed_response_header};
 use apiclient_zone::egress_policy::{Actor, Body, Bytes, Driven, Pinned, Reach, Role};
 use apiclient_zone::forbidden_header::forbidden_request_header;
-use apiclient_zone::request_referrer::ReferrerPolicy;
 
 use crate::fetch::{DocumentRecord, FetchRequest, Outcome, Response};
 
@@ -29,11 +28,14 @@ fn is_value(bytes: &[u8]) -> bool {
 ///
 /// Residual: the page's cache mode goes no further. The next diff gives it to the zone's composition of a request and to its HTTP
 /// cache. It shows as a request with `cache: "no-store"` that leaves without the header that Chrome adds.
-/// Residual: the referrer policy of the document's response is not looked at, nor that of the request or an element, which `Ask` has
-/// no place for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
+/// Residual: a referrer policy that a `<meta>`, the request itself or an element states is not looked at, which `Ask` has no place
+/// for. The next diff gives it one. It shows as a `Referer` where the page asks for none.
+///
+/// `is_visited`: whether the person has the page before them. What it asks for once they left it is no act of the visit.
 pub fn request(
     asked: &Asked,
     document: &DocumentRecord,
+    is_visited: bool,
     not_before: Instant,
 ) -> Result<FetchRequest, String> {
     let mut forbidden = ["CONNECT", "TRACE", "TRACK"].iter();
@@ -54,7 +56,7 @@ pub fn request(
         return Err(format!("a body with the method {}", asked.method));
     }
     // The visit's own act, by this browser, is the person's; what another path asks is the tool's.
-    let own = !asked.way.forced && !asked.way.pinned;
+    let own = is_visited && !asked.way.forced && !asked.way.pinned;
     let role = if own { Role::Person } else { Role::Solving };
     // What a path computed from a text that is not the visit's holds an example.
     let bytes = if own { Bytes::Concrete } else { Bytes::Example };
@@ -75,7 +77,7 @@ pub fn request(
         }
         .to_owned(),
         referrer: document.url.clone(),
-        referrer_policy: ReferrerPolicy::StrictOriginWhenCrossOrigin,
+        referrer_policy: document.referrer_policy,
         page_headers: headers
             .map(|(name, value)| (name.clone().into_bytes(), value.clone(), bytes))
             .collect(),
@@ -104,6 +106,7 @@ pub fn request(
         cache_mode: CacheMode::Default,
         not_before,
         client: Some(document.clone()),
+        user_activation: false,
         asker: role.into(),
         asks_redirects: asked.redirect != Redirect::Follow,
         keepalive: false,
@@ -201,6 +204,7 @@ mod tests {
             origin: crate::fetch::origin_of_url(
                 &url::Url::parse(address, None).expect("an address"),
             ),
+            referrer_policy: apiclient_zone::request_referrer::ReferrerPolicy::default(),
             record: DocRecord {
                 reach: Reach::Observed,
                 driven: false,
@@ -250,6 +254,7 @@ mod tests {
             body: b"body".to_vec(),
             tainting,
             computed_type: String::new(),
+            referrer: None,
         }
     }
 
@@ -257,7 +262,7 @@ mod tests {
     #[test]
     fn a_request_is_judged_by_its_way() {
         let now = Instant::now();
-        let own = request(&asked(), &document(), now).expect("a request");
+        let own = request(&asked(), &document(), true, now).expect("a request");
         assert_eq!(
             (own.provenance, own.pinned),
             (Reach::Derived, Pinned::Unpinned)
@@ -272,12 +277,14 @@ mod tests {
             forced: true,
             pinned: true,
         };
-        let other = request(&Asked { way, ..asked() }, &document(), now).expect("a request");
+        let other = request(&Asked { way, ..asked() }, &document(), true, now).expect("a request");
         assert_eq!(
             (other.provenance, other.pinned),
             (Reach::Forced, Pinned::Pinned)
         );
         assert_eq!(other.asker, Role::Solving.into());
+        let left = request(&asked(), &document(), false, now).expect("a request");
+        assert_eq!(left.asker, Role::Solving.into());
         assert_eq!(
             (other.address, other.body_class),
             (Bytes::Example, Body::Example)
@@ -307,7 +314,7 @@ mod tests {
             method("GET"),
         ] {
             assert!(
-                request(&wrong, &document(), Instant::now()).is_err(),
+                request(&wrong, &document(), true, Instant::now()).is_err(),
                 "{wrong:?}"
             );
         }

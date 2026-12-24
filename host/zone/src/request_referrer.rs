@@ -7,8 +7,9 @@ use url::Url;
 
 use crate::egress_url::EgressUrl;
 
-/// Referrer Policy §3 Referrer Policies; the empty string is the policy container's, substituted before §8.3.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// Referrer Policy §3 Referrer Policies; the empty string is the policy container's, substituted before §8.3, and its default is
+/// the "default referrer policy".
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum ReferrerPolicy {
     NoReferrer,
     NoReferrerWhenDowngrade,
@@ -16,6 +17,7 @@ pub enum ReferrerPolicy {
     Origin,
     StrictOrigin,
     OriginWhenCrossOrigin,
+    #[default]
     StrictOriginWhenCrossOrigin,
     UnsafeUrl,
 }

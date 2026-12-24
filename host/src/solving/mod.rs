@@ -4,17 +4,19 @@
 mod requests;
 mod rows;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use apiclient_messages::records::Long;
-use apiclient_messages::{Credentials, Document, Str, ToHost, ToRenderer, Waits};
+use apiclient_messages::visit::{Did, Opens};
+use apiclient_messages::{Credentials, Document, ToHost, ToRenderer, Waits};
 use apiclient_net::NetProcess;
 use apiclient_renderer::{Asked, Event, Renderer};
 use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_sandbox::{Priority, Refused};
 use apiclient_view::surface::{ApiRow, Construct, FindingRow};
+use url::Url;
 
 use crate::fetch::{DocumentRecord, FetchId, Outcome, ZoneFetch, serialized_origin};
 
@@ -34,11 +36,25 @@ const SLICE: u32 = 4_000_000;
 /// A placeholder as well: every row of testing/findings is found within it.
 const TRIES: u32 = 8;
 
-/// A page that is to be solved: the zone's record of it, and the bytes that its server sent.
+/// How much that a visit did may wait for its moment before its page gets no more work. A page's own clock runs ahead of the
+/// zone's, so one that does something each second would say without end what is not due for hours.
+///
+/// A placeholder: what a page does of this in the seconds that a person looks at it was measured on no real site.
+const AHEAD: usize = 1000;
+
+/// A page that is to be solved: the zone's record of it, what it finds there, and the bytes that its server sent.
 pub struct Page {
     pub document: DocumentRecord,
     pub top_level_site: String,
+    pub opens: Opens,
     pub body: Vec<u8>,
+}
+
+/// What the visit of a page did, whose moment has come.
+pub struct Act {
+    pub did: Did,
+    /// The zone's record of the page as it was then.
+    pub document: DocumentRecord,
 }
 
 /// What a page does.
@@ -103,6 +119,10 @@ struct Solver {
     is_told: bool,
     /// What each request that it made was asked for, by its number.
     asked: BTreeMap<u32, AskedFor>,
+    /// Whether the person has the page before them, so that it has a visit.
+    is_visited: bool,
+    /// What the visit did whose moment on the page's clock, in milliseconds, has not come, in its order.
+    acts: VecDeque<(u32, Did, DocumentRecord)>,
 }
 
 /// A request of a page that the zone's fetch is out for.
@@ -111,6 +131,12 @@ pub struct Owed {
     asked: Box<Asked>,
     /// When it left, or would have.
     since: Instant,
+}
+
+impl Owed {
+    pub fn page(&self) -> PageId {
+        self.page
+    }
 }
 
 /// The number of a page, which is its renderer's among all processes that the zone hears.
@@ -131,14 +157,14 @@ pub struct Solving {
 }
 
 /// Milliseconds since 1970.
-fn now() -> u64 {
+pub fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
     let since = since.expect("the machine's clock is past 1970");
     u64::try_from(since.as_millis()).expect("it is not so late")
 }
 
 /// A number of the system's own randomness, so that no visit draws what another did.
-fn random() -> u64 {
+pub fn random() -> u64 {
     let mut bytes = [0; 8];
     apiclient_sandbox::platform::fill_random(&mut bytes);
     u64::from_le_bytes(bytes)
@@ -153,15 +179,8 @@ fn program() -> PathBuf {
 pub fn selftest(pump: &Pump) -> Result<(), String> {
     let mut renderer = Renderer::start(pump, &program(), &[], Priority::BestEffort);
     let renderer = renderer.as_mut().map_err(|refused| refused.0.clone())?;
-    renderer.say(&ToRenderer::Commit {
-        document: DOCUMENT,
-        address: Str::new("https://a.test/").expect("it is short"),
-        name: Str::new("").expect("it is short"),
-        time: 0,
-        seed: 0,
-        work: SLICE,
-    });
-    renderer.body(DOCUMENT, b"<!doctype html>");
+    let opens = Opens::at("https://a.test/").expect("it is short");
+    renderer.open(DOCUMENT, SLICE, &opens, b"<!doctype html>");
     loop {
         let Some(Next::Peer(_, event)) = pump.next_any(None) else {
             return Err("nothing came of it".to_owned());
@@ -178,22 +197,25 @@ pub fn selftest(pump: &Pump) -> Result<(), String> {
     }
 }
 
+/// Whether two addresses are one but for the parts from the path on.
+fn is_near(a: &Url, b: &Url) -> bool {
+    let near = |url: &Url| {
+        (
+            url.scheme().to_owned(),
+            url.username().to_owned(),
+            url.password().to_owned(),
+            url.host_str().map(str::to_owned),
+            url.port(),
+        )
+    };
+    near(a) == near(b)
+}
+
 impl Solving {
-    /// Gives a page to a new renderer, which begins with it. `None` where its address is longer than a renderer takes.
-    pub fn open(&mut self, pump: &Pump, page: Page) -> Result<Option<PageId>, Refused> {
-        let Some(address) = Str::new(page.document.url.clone()) else {
-            return Ok(None);
-        };
+    /// Gives the page that the person has before them from now on to a new renderer, which begins with it.
+    pub fn open(&mut self, pump: &Pump, page: Page) -> Result<PageId, Refused> {
         let mut renderer = Renderer::start(pump, &program(), &[], Priority::BestEffort)?;
-        renderer.say(&ToRenderer::Commit {
-            document: DOCUMENT,
-            address,
-            name: Str::new("").expect("it is short"),
-            time: now(),
-            seed: random(),
-            work: SLICE,
-        });
-        renderer.body(DOCUMENT, &page.body);
+        renderer.open(DOCUMENT, SLICE, &page.opens, &page.body);
         let id = PageId(renderer.id());
         let new = Solver {
             renderer,
@@ -206,9 +228,36 @@ impl Solving {
             crashed: None,
             is_told: false,
             asked: BTreeMap::new(),
+            is_visited: true,
+            acts: VecDeque::new(),
         };
         self.pages.insert(id, new);
-        Ok(Some(id))
+        Ok(id)
+    }
+
+    /// The person left the page: what its visit did later never came to be, and what it asks for from now on is the solver's.
+    pub fn leave(&mut self, page: PageId) {
+        if let Some(page) = self.pages.get_mut(&page) {
+            page.is_visited = false;
+            page.acts.clear();
+        }
+    }
+
+    /// The first thing that a visit did whose moment has come, or else when the next one's does.
+    pub fn next_act(&mut self, now: Instant) -> Result<Act, Option<Instant>> {
+        let pages = self.pages.iter_mut();
+        let all = pages.filter_map(|(_, page)| {
+            let at = page.acts.front()?.0;
+            Some((page.moment(at), page))
+        });
+        let Some((at, page)) = all.min_by_key(|(at, _)| *at) else {
+            return Err(None);
+        };
+        if at > now {
+            return Err(Some(at));
+        }
+        let (_, did, document) = page.acts.pop_front().expect("it has a first");
+        Ok(Act { did, document })
     }
 
     /// The page whose renderer is this peer of the pump.
@@ -259,6 +308,11 @@ impl Solving {
                     // Residual: another example of a record is not shown. The store is to add it to the row's; it shows as a
                     // parameter with one value where the page compares it with several.
                     Long::Sighting { .. } => {}
+                    Long::Did { at, did } => {
+                        if let Err(why) = page.did(at, did) {
+                            *gone = page.breaks(&why);
+                        }
+                    }
                 },
                 Event::Broke(broken) => *gone = page.breaks(&format!("{broken:?}")),
                 Event::Ended(exit) => {
@@ -361,7 +415,11 @@ impl Solving {
     /// Whether any page works or waits for the zone.
     pub fn is_busy(&self) -> bool {
         let mut pages = self.pages.values();
-        pages.any(|page| page.state == State::Runs || page.open > 0 && page.state != State::Ends)
+        pages.any(|page| match page.state {
+            State::Runs => true,
+            State::Rests(_) => page.open > 0 || !page.acts.is_empty(),
+            State::Ends => false,
+        })
     }
 
     /// How many pages work.
@@ -379,7 +437,8 @@ impl Solving {
 }
 
 impl Solver {
-    fn is_ready(&self) -> bool {
+    /// Whether it rests and would go on with more work.
+    fn has_more(&self) -> bool {
         match self.state {
             State::Rests(Waits::Paths) => true,
             State::Rests(Waits::Searches { tried }) => tried < TRIES,
@@ -387,9 +446,42 @@ impl Solver {
         }
     }
 
+    fn is_ready(&self) -> bool {
+        self.has_more() && self.acts.len() < AHEAD
+    }
+
     /// It rests, and neither more work nor an answer that is owed would have it go on.
     fn is_done(&self) -> bool {
-        matches!(self.state, State::Rests(_)) && !self.is_ready() && self.open == 0
+        matches!(self.state, State::Rests(_)) && !self.has_more() && self.open == 0
+    }
+
+    /// When the page's own clock has so many milliseconds.
+    fn moment(&self, at: u32) -> Instant {
+        self.began + Duration::from_millis(at.into())
+    }
+
+    /// The visit did something at that moment, which is now at the soonest.
+    fn comes(&mut self, at: u32) {
+        self.began += Instant::now().saturating_duration_since(self.moment(at));
+    }
+
+    /// Keeps what the visit did until its moment. The zone's record of the page follows its address, which stays in its origin:
+    /// HTML §7.2.5 "can have its URL rewritten". Why not, where no page of ours comes to that.
+    fn did(&mut self, at: u32, did: Did) -> Result<(), String> {
+        if !self.is_visited {
+            return Ok(());
+        }
+        if let Did::Entry { address, .. } = &did {
+            let is = Url::parse(address, None).ok_or("an address that is none")?;
+            let was = Url::parse(&self.document.url, None).expect("the zone's record has a URL");
+            if !is_near(&is, &was) {
+                return Err(format!("a page of {was} that stands at {is}"));
+            }
+            self.document.url = is.to_string();
+        }
+        self.comes(at);
+        self.acts.push_back((at, did, self.document.clone()));
+        Ok(())
     }
 
     fn solved<T>(&self, row: impl FnOnce(&Solved<'_>) -> T) -> T {
@@ -402,13 +494,11 @@ impl Solver {
     /// Begins the fetch for a request, which leaves when real time comes to the moment that the page's clock had: that clock may
     /// be ahead, and no server is asked sooner than a browser would. With the moment.
     fn ask(&mut self, asked: &Asked, zone: &mut Zone<'_>) -> Result<(FetchId, Instant), String> {
-        let since = Duration::from_millis(asked.at.into());
-        let now = Instant::now();
-        if !asked.way.forced && !asked.way.pinned {
-            self.began += now.saturating_duration_since(self.began + since);
+        if self.is_visited && !asked.way.forced && !asked.way.pinned {
+            self.comes(asked.at);
         }
-        let at = now.max(self.began + since);
-        let request = requests::request(asked, &self.document, at)?;
+        let at = Instant::now().max(self.moment(asked.at));
+        let request = requests::request(asked, &self.document, self.is_visited, at)?;
         self.open += 1;
         let of = AskedFor {
             destination: asked.destination.name(),

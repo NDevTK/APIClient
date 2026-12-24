@@ -1,7 +1,7 @@
 //! What the paths of a page ask for, and when the answers come: a page is driven with a server that is a function, whose answers
 //! take a time that it says, and what each path printed is compared.
 
-use renderer_solver::{Answer, Ask, Came, Explorer, Happened, Left, Reply, Visit, Waits};
+use renderer_solver::{Answer, Ask, Came, Did, Explorer, Happened, Left, Reply, Visit, Waits};
 
 const ADDRESS: &str = "https://a.test/p/";
 
@@ -191,19 +191,25 @@ fn the_visit_alone_says_what_it_does() {
     }
     let stored =
         |of: &&Happened| matches!(of, Happened::Stored { key: Some(key), .. } if key == "i");
-    let others = explorer.happened.iter().filter(|of| !stored(of));
+    let (mut happened, mut left) = (Vec::new(), Vec::new());
+    for (_, did) in &explorer.did {
+        match did {
+            Did::Here(of) => happened.push(of),
+            Did::Left(Left::To { sent, .. }) => {
+                left.push(sent.address.trim_start_matches(ADDRESS));
+            }
+            Did::Left(left) => panic!("{left:?}"),
+        }
+    }
+    let others = happened.iter().copied().filter(|of| !stored(of));
     let others: Vec<&Happened> = others.collect();
     let title = Happened::Title("t".to_owned());
     assert_eq!(
         others,
         [&title, &Happened::ContentLoaded, &Happened::Loaded]
     );
-    assert_eq!(explorer.happened.iter().filter(stored).count(), 300);
-    let left = explorer.left.iter().map(|left| match left {
-        Left::To { sent, .. } => sent.address.trim_start_matches(ADDRESS),
-        left => panic!("{left:?}"),
-    });
-    assert_eq!(left.collect::<Vec<_>>(), ["next"]);
+    assert_eq!(happened.iter().copied().filter(stored).count(), 300);
+    assert_eq!(left, ["next"]);
     // The others are records, which say how their paths came to be.
     assert_eq!(explorer.records.len(), 2);
 }

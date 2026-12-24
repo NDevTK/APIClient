@@ -1,7 +1,7 @@
 //! What a renderer may say, by what it was told. It holds no process, so a fuzzer drives it alone.
 
 use crate::requests::{Asked, Asking};
-use apiclient_messages::records::{LONGEST, Long};
+use apiclient_messages::records::Long;
 use apiclient_messages::{Document, Reader, Request, ToHost, ToRenderer, Wrong};
 use std::collections::{HashMap, HashSet};
 
@@ -24,6 +24,8 @@ pub enum Broken {
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum State {
+    /// It was not sent all of what it finds.
+    Opening,
     /// Its last bytes were not sent.
     Loading,
     Solving,
@@ -69,7 +71,15 @@ impl Conversation {
                 assert!(self.open.remove(request), "{request:?} has its answer");
                 return;
             }
-            ToRenderer::Commit { document, .. } => (document, None, State::Loading),
+            ToRenderer::Commit { document, .. } => (document, None, State::Opening),
+            ToRenderer::Opens { document, last, .. } => {
+                let to = if *last {
+                    State::Loading
+                } else {
+                    State::Opening
+                };
+                (document, Some(State::Opening), to)
+            }
             ToRenderer::Body { document, last, .. } => {
                 let to = if *last {
                     State::Solving
@@ -168,10 +178,11 @@ impl Conversation {
         let ToHost::Part { bytes, last, .. } = message else {
             unreachable!("only a Part is one");
         };
-        if bytes.is_empty() || whole.len() + bytes.len() > LONGEST {
+        whole.extend_from_slice(bytes);
+        let first = whole.first().filter(|_| !bytes.is_empty());
+        if first.is_none_or(|kind| whole.len() > Long::most(*kind)) {
             return Err(Broken::Order(document));
         }
-        whole.extend_from_slice(bytes);
         if !last {
             self.half = Some(Half::Long(document, whole));
             return Ok(None);
@@ -186,7 +197,7 @@ impl Conversation {
             .get_mut(&document)
             .ok_or(Broken::Unknown(document))?;
         match (*state, message) {
-            (State::Resting, _) | (State::Loading, ToHost::Resting { .. }) => {
+            (State::Resting, _) | (State::Opening | State::Loading, ToHost::Resting { .. }) => {
                 Err(Broken::Order(document))
             }
             (State::Solving, ToHost::Resting { .. }) => {
@@ -211,11 +222,12 @@ mod tests {
         for number in [1, 2] {
             conversation.say(&ToRenderer::Commit {
                 document: Document(number),
-                address: Str::new("https://a.test/").unwrap(),
-                name: Str::new("").unwrap(),
-                time: 0,
-                seed: 0,
                 work: 1,
+            });
+            conversation.say(&ToRenderer::Opens {
+                document: Document(number),
+                bytes: Bytes::new(*b"a").unwrap(),
+                last: true,
             });
             conversation.say(&ToRenderer::Body {
                 document: Document(number),
