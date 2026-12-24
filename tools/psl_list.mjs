@@ -1,4 +1,4 @@
-/* The Public Suffix List's text, parsed into the three sorted rule arrays engine/pslgen.mjs generates the engine's
+/* The Public Suffix List's text, parsed into the three sorted rule arrays tools/pslgen.mjs generates the engine's
  * table from, and each rule's kind and §Divisions section, which pslgen checks against Chromium's tagged rule map.
  * Throws, naming the defect, for a list it cannot vouch for. */
 import { domainToASCII } from "node:url";

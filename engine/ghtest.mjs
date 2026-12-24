@@ -62,7 +62,7 @@ if (old && !ok("merge-base", "--is-ancestor", old, sha))
   send = ok("merge-base", "--is-ancestor", sha, old) ? old
     : git("commit-tree", `${sha}^{tree}`, "-p", old, "-p", sha, "-m", `lane ${opt.lane}: now at ${sha}`);
 if (send !== old) {
-  /* engine/githooks/pre-push counts the same range: from the branch's tip, or from main for a new branch. */
+  /* tools/githooks/pre-push counts the same range: from the branch's tip, or from main for a new branch. */
   const n = git("rev-list", "--count", `${old || git("rev-parse", "origin/main")}..${send}`);
   const r = spawnSync("git", ["push", "-q", "origin", `${send}:${ref}`],
                       { stdio: "inherit", env: { ...process.env, APICLIENT_PUBGATE: `${send}:${n}` } });

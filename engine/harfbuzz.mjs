@@ -1,6 +1,6 @@
 /* HarfBuzz, the text shaper the followed Chromium shapes with, built from pinned sources into the object store.
  *
- * The pin is the harfbuzz commit the DEPS of engine/followed_chromium.json's Chromium names (`harfbuzz_revision`),
+ * The pin is the harfbuzz commit the DEPS of tools/followed_chromium.json's Chromium names (`harfbuzz_revision`),
  * fetched by git and checked by its commit id; a build reads that DEPS again and refuses a pin it does not name.
  * The sources and defines are those of Chromium's own third_party/harfbuzz/BUILD.gn at the same tag, read from it
  * at build time, less its two Rust backends (HAVE_FONTATIONS, the enable_harfrust arm's HAVE_HARFRUST, and
@@ -47,7 +47,7 @@ function must(r, what) {
                     ")\n" + (r.stderr || "").slice(-4000));
   return r.stdout || "";
 }
-const followed = () => JSON.parse(readFileSync(join(ENGINE, "followed_chromium.json"), "utf8")).fullVersion;
+const followed = () => JSON.parse(readFileSync(join(ENGINE, "..", "tools", "followed_chromium.json"), "utf8")).fullVersion;
 const gitiles = (url, what) => Buffer.from(must(run("curl", ["-fsSL", "--retry", "3", url]), "curl " + what), "base64")
   .toString("utf8");
 

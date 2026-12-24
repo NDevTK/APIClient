@@ -4,7 +4,7 @@
  * history behind them is in docs/claude-record.md, which agents read on demand. This refuses a CLAUDE.md over
  * the budget.
  *
- *   node engine/mdgate.mjs [--md <path>]        exit 0 within budget, 1 over it, 2 usage
+ *   node tools/mdgate.mjs [--md <path>]        exit 0 within budget, 1 over it, 2 usage
  */
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,7 +17,7 @@ const argv = process.argv.slice(2);
 let md = join(ROOT, "CLAUDE.md");
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--md" && argv[i + 1]) { md = argv[++i]; continue; }
-  console.error("usage: node engine/mdgate.mjs [--md <path>]");
+  console.error("usage: node tools/mdgate.mjs [--md <path>]");
   process.exit(2);
 }
 

@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
+import { gateRevision, revisionLines, revisionMoved } from "../tools/gate_revision.mjs";
 import { childCpuSeconds, childCpuDelta, cpuText } from "./gate_cpu.mjs";
 
 const QJS = join(import.meta.dirname, "qjs");
@@ -79,11 +79,11 @@ if (!existsSync(CORPUS)) {
 }
 
 /* WHICH TREE THIS NUMBER IS ABOUT, asked before the build and printed with the result — CLAUDE.md §Testing,
-   and engine/gate_revision.mjs for the incident that made it a mechanism. THE CONE IS THE SUBMODULE AND NOT
+   and tools/gate_revision.mjs for the incident that made it a mechanism. THE CONE IS THE SUBMODULE AND NOT
    THE HOST: this gate links five quickjs sources and not one file under engine/host, so an edit to solve.c or
    cow.c does not touch the program measured here and reporting it as if it did would be the same collapsed
    verdict §Testing forbids one level down. */
-const REV_AT_START = gateRevision(["engine/qjs", "engine/test262.mjs", "engine/gate_revision.mjs"]);
+const REV_AT_START = gateRevision(["engine/qjs", "engine/test262.mjs", "tools/gate_revision.mjs"]);
 for (const l of revisionLines(REV_AT_START)) console.log(l);
 
 console.log("[test262] building native run-test262 (clang, NDEBUG)…");
@@ -321,13 +321,13 @@ if (notEngaged) {
    them leaves this counter at zero.
    So it must NOT print "pure suspend/resume-at-any-depth". It did, and that label was read back as evidence of
    resumability it cannot provide — a claim about the whole engine derived from a probe scoped to one path. The
-   number that covers the rest is engine/recgate.mjs, which is STATIC and whole-program; this line now
+   number that covers the rest is tools/recgate.mjs, which is STATIC and whole-program; this line now
    says which question it answered and points at the one that answers the others. */
 const driveN = d2c ? +d2c[1] : 0;
 if (d2c) console.log(`  drive-to-completion: ${driveN}` +
   (driveN > 0 ? "  <-- some coroutine body ran to COMPLETION off-tramp (not suspend/resume) — route it onto the tramp chain"
               : "  (no bytecode body was entered by C recursion under a flow — says NOTHING about C-to-C\n" +
-                "                          recursion, which only engine/recgate.mjs measures)"));
+                "                          recursion, which only tools/recgate.mjs measures)"));
 /* THE REVISION IN THE TAIL, because the tail is what gets pasted — see engine/wpt.mjs's summary for the run
    whose nine-atom report was quoted for hours against a tree that had already fixed all three of its roots. */
 for (const l of revisionLines(REV_AT_START)) console.log(l);

@@ -4,7 +4,7 @@
 # CLAUDE.md §Testing: "a gate run from the WORKING TREE measures a tree that no longer exists." This checkout
 # is edited continuously by several agents, so a build reads its inputs at different instants and can assemble
 # a program NO REVISION EVER CONTAINED — measured once as a struct read one slot early, segfaulting inside
-# strcmp in a DFAIL's own order check. `engine/gate_revision.mjs` reports WHICH revision a number belongs to;
+# strcmp in a DFAIL's own order check. `tools/gate_revision.mjs` reports WHICH revision a number belongs to;
 # this script is the other half, which makes the answer be one revision at all.
 #
 #   engine/frozen_snapshot.sh <revision> <lane-name> [command...]
@@ -280,7 +280,7 @@ reclaim_snapshot() {
 # HAZARD-IT-DOES-NOT-NAME concludes that an instrument A/B must run INSIDE a snapshot — only there does the
 # tool sit in place relative to its own corpus while being unreachable from the shared tree — so editing the
 # instrument here IS the prescribed procedure and is exactly what made this tree modified. MEASURED at
-# 725d1460 on a private root: freeze, append a marker to `engine/citegen.mjs` in the snapshot, freeze again
+# 725d1460 on a private root: freeze, append a marker to `tools/citegen.mjs` in the snapshot, freeze again
 # through this script's own prescribed command form — the marker is gone, the command runs against the
 # pristine tree, and the AFTER therefore reads identically to the BEFORE, whose only available reading is "my
 # change is inert". The `replacing` line was printed, so this was never silent; what it did not say is that
@@ -550,7 +550,7 @@ mkdir -p "$DIR/engine/.work/obj"
 
 # THE DEPENDENCY TREE IS PROVISIONED LIKE THE TOOLCHAIN, AND FOR THE SAME REASON emsdk IS.
 # `node_modules/` is .gitignore line 1, so the clone above brings NONE of it, and `engine/idlgen.mjs`
-# and `engine/commentgate.mjs` import from it.
+# and `tools/commentgate.mjs` import from it.
 #
 # SYMLINK, BECAUSE THE DECIDING QUESTION IS WHETHER THE BUILD WRITES TO IT AND NOTHING HERE DOES.
 # That is the general test one paragraph up — "if it does, it is not a toolchain, it is state" — and it is what

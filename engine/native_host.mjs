@@ -32,7 +32,7 @@ export function cargoTarget(root, store) {
 
 /* The directories a workspace member's compile reads: the workspace, and the engine sources its include_str!
    sites name (the C headers whose constants the zone's tests check against). */
-const REVISION_SCOPE = ["host", "engine/host", "engine/followed_chromium.json"];
+const REVISION_SCOPE = ["host", "engine/host", "tools/followed_chromium.json"];
 
 /* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at REVISION_SCOPE and
    of every path there `git status` reports changed or untracked (not ignored), with its content as it is now.

@@ -1,6 +1,6 @@
 /* Is a diff prose-only? Ask the preprocessor (C) or the parser (JS), not the author.
  *
- *   node engine/prosediff.mjs <path.c|path.js|path.mjs>… [--base <rev>] [--head <rev>] [--release]
+ *   node tools/prosediff.mjs <path.c|path.js|path.mjs>… [--base <rev>] [--head <rev>] [--release]
  *
  * C: both sides are preprocessed with clang -E against their own tree's headers (the base tree is materialised
  * from `git archive`), linemarkers and blank lines dropped, paths normalised. Two questions, both required:
@@ -152,7 +152,7 @@ function main() {
   const dev = argv.includes("--release") ? "0" : "1";
   const paths = argv.filter((a, i) => !a.startsWith("--") && argv[i - 1] !== "--base" && argv[i - 1] !== "--head");
   if (!paths.length)
-    die(2, "usage: node engine/prosediff.mjs <path.c|path.js|path.mjs>… [--base <rev>] [--head <rev>] [--release]",
+    die(2, "usage: node tools/prosediff.mjs <path.c|path.js|path.mjs>… [--base <rev>] [--head <rev>] [--release]",
            "  Answers whether a diff is PROSE-ONLY by preprocessing both sides and comparing.",
            "  The new side is --head's tree, or the working tree when --head is absent.",
            "  A `.h` has no translation unit of its own — pass a `.c` that includes it (see the residual).",

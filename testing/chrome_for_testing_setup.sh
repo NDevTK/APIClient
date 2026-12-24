@@ -3,7 +3,7 @@
 # world-readable, idempotently. The wire comparison reads the followed one; web-platform behaviour is measured in
 # current stable (docs/spec/network-stack.md).
 #
-# engine/chrome_roll.mjs --stable states both versions, the followed one from engine/followed_chromium.json. A driver
+# tools/chrome_roll.mjs --stable states both versions, the followed one from tools/followed_chromium.json. A driver
 # runs Chrome as an unprivileged account (its sandbox stays on), which cannot traverse root's home where puppeteer
 # installs, so each build goes under /opt with a+rX. The download is the official archive from Chrome for Testing's
 # public bucket; TLS verification stays on.
@@ -11,7 +11,7 @@
 # Usage: bash testing/chrome_for_testing_setup.sh
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
-VERSIONS=$(node "$HERE/../engine/chrome_roll.mjs" --stable | awk '{print $2}' | sort -u)
+VERSIONS=$(node "$HERE/../tools/chrome_roll.mjs" --stable | awk '{print $2}' | sort -u)
 
 install() {
   local ver=$1 dest="/opt/chrome-for-testing-$1" tmp got
@@ -30,5 +30,5 @@ install() {
     *) echo "REFUSING: $dest/chrome reports \`$got\`, not $ver" >&2; return 1 ;;
   esac
 }
-[ -n "$VERSIONS" ] || { echo "REFUSING: engine/chrome_roll.mjs --stable states no version" >&2; exit 1; }
+[ -n "$VERSIONS" ] || { echo "REFUSING: tools/chrome_roll.mjs --stable states no version" >&2; exit 1; }
 for v in $VERSIONS; do install "$v"; done

@@ -15,7 +15,7 @@ import { dirname, join, resolve, relative, isAbsolute, sep } from "node:path";
 import { cpus } from "node:os";
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
-import { stampArtifact, unstampArtifact, gateRevision, revisionLines } from "./gate_revision.mjs";
+import { stampArtifact, unstampArtifact, gateRevision, revisionLines } from "../tools/gate_revision.mjs";
 import { emsdkNode, JSPI_NODE_FLAGS } from "./vehicle.mjs";
 import { objStore, toolIdentity } from "./obj_store.mjs";
 import { nativeHostLibs } from "./native_libs.mjs";
@@ -404,7 +404,7 @@ if (LIST_INCLUDE_ROOTS) {
    full disk — still names the tree it was reading. The block is printed again in the summary because that is
    the end a reader pastes. */
 const REVISION = gateRevision(["engine/host", "engine/qjs", "engine/build.mjs", "engine/build_targets.mjs",
-                                "engine/stage_report.mjs", "engine/gate_revision.mjs"]);
+                                "engine/stage_report.mjs", "tools/gate_revision.mjs"]);
 for (const l of revisionLines(REVISION)) console.log(l);
 
 /* ── THE OBJECT CACHE SITS ABOVE EVERY TARGET, BECAUSE IT IS A MECHANISM AND NOT A COMPILE ───────

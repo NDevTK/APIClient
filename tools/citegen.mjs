@@ -3,21 +3,21 @@
  * names, and DIFFS every citation in the tree against it. It PRINTS what disagrees; it does not rewrite a
  * comment and it does not generate one.
  *
- *   node engine/citegen.mjs [path …]      audit (default: the population `defaultTargets` returns)
- *   node engine/citegen.mjs --all         print every finding rather than the first 120 of each kind
- *   node engine/citegen.mjs --titles      EVERY row of the NUMBER-ONLY band, which the default run heads at 24 —
+ *   node tools/citegen.mjs [path …]      audit (default: the population `defaultTargets` returns)
+ *   node tools/citegen.mjs --all         print every finding rather than the first 120 of each kind
+ *   node tools/citegen.mjs --titles      EVERY row of the NUMBER-ONLY band, which the default run heads at 24 —
  *                                         each distinct § cited with no title beside it, and what the corpus says that § IS
- *   node engine/citegen.mjs --unanchored  the citations naming no standard that only a file vote placed — the
+ *   node tools/citegen.mjs --unanchored  the citations naming no standard that only a file vote placed — the
  *                                         ones inside a DCHECK/DFAIL/CHECK message first, since a crash prints them
- *   node engine/citegen.mjs --agree       the passages this tree quotes SEVERAL WAYS where the difference is NOT one
+ *   node tools/citegen.mjs --agree       the passages this tree quotes SEVERAL WAYS where the difference is NOT one
  *                                         inserted clause — counted on every run, listed only here, never accused
- *   node engine/citegen.mjs --gaps        the quotation check's verified/not-found split by distance from the §
- *   node engine/citegen.mjs --steps       the step numbers the step checks counted and REFUSED to accuse — those
+ *   node tools/citegen.mjs --gaps        the quotation check's verified/not-found split by distance from the §
+ *   node tools/citegen.mjs --steps       the step numbers the step checks counted and REFUSED to accuse — those
  *                                         whose cited section holds no list reaching them, which is not the same
  *                                         claim as the section being wrong, and those whose claim about a step's
  *                                         CONTENT stands over several lists at once, where the number names
  *                                         several different steps and no reading can be accused
- *   node engine/citegen.mjs --regen [key] fetch the standard(s), rewrite engine/specindex/<key>.json
+ *   node tools/citegen.mjs --regen [key] fetch the standard(s), rewrite tools/specindex/<key>.json
  *
  * AND A SWEEP OVER THIS FILE USED TO TRUNCATE SILENTLY, which is worth a line here because every rule in
  * this tree about sweeping prose rests on `grep` answering honestly, and the file those rules are enforced
@@ -225,7 +225,7 @@
  * nowhere in Web IDL. Every check above passed both: the numbers resolve, the sections are real, the terms
  * are the standards' own.
  * IT NEEDS THE SPEC'S TEXT AND THE INDEX ABOVE DOES NOT HOLD ANY, so --regen writes a SECOND artifact,
- * engine/specindex/text/<key>.json, holding each section's own words as the token stream the check compares —
+ * tools/specindex/text/<key>.json, holding each section's own words as the token stream the check compares —
  * see tokenText for why storing the comparison form rather than the prose is what makes the committed file
  * mean what the checker means. It costs about eight megabytes across the nineteen standards, which is the
  * honest price of the only evidence that can answer this question, and it is kept OUT of the resolver index so
@@ -300,7 +300,7 @@
  * produced zero findings, and had a whole cluster off by one; a nested list promotes its sub-items to peers so an
  * algorithm of true length 36 counts as 39; and the drift starts one step LATER than anybody spot-checks, so the
  * first number a reader tests is always the one that is still right. So --regen writes a THIRD artifact,
- * engine/specindex/steps/<key>.json, holding each section's list structure — see collectCorpus, which fills it
+ * tools/specindex/steps/<key>.json, holding each section's list structure — see collectCorpus, which fills it
  * from the SAME boundary walk as the text so a step can never be filed under a section its own words are not.
  * It is a small fraction of the text corpus because it stores COUNTS AND OFFSETS and never prose: each item's
  * extent is two integers INTO the text corpus, so the standard's sentences exist in exactly one place and the
@@ -705,7 +705,7 @@ const SPECS = [
     base: "https://fullscreen.spec.whatwg.org/", edition: "maintained", anchors: ["fullscreen api", "fullscreen"] },
   /* PERMISSIONS POLICY IS A DIFFERENT STANDARD FROM PERMISSIONS AND THE ROW ABOVE DOES NOT COVER IT — which is
      the silent-zero shape this table's own comment describes, arriving through a NEAR MISS rather than an
-     absence. `engine/specindex/permissions.json` indexes w3c.github.io/permissions, whose deepest heading is
+     absence. `tools/specindex/permissions.json` indexes w3c.github.io/permissions, whose deepest heading is
      §8 and which has no §9 at all, so every `Permissions Policy §9.x` in the tree resolved against nothing and
      was counted under OTHER_SPECS — including a DFAIL that instructed the next reader to build §9.6 over §9.1,
      §9.2 and §4.7. Seven numbers, all correct as it happens, and not one of them checkable.
@@ -1549,7 +1549,7 @@ function decodeEntities(s) {
  * an attribute fragment — 194 csscolor4, 62 cssvalues4, 42 cssanchorposition1, 28 cssdisplay3, 25 cssfonts4,
  * 16 cssinline3, 4 cssgrid2, 2 cssimages3. The number is a fact about one corpus and moves with the next
  * regen; the derivation does not, so it is the derivation that is written down:
- *   node -e 'const fs=require("fs"), d="engine/specindex/";
+ *   node -e 'const fs=require("fs"), d="tools/specindex/";
  *     const S=/(^| )data (dfn type|export|noexport|lt|local lt|plurals)( |$)/;
  *     for (const f of fs.readdirSync(d).filter(f=>f.endsWith(".json"))) { const j=JSON.parse(fs.readFileSync(d+f));
  *       const n=Object.keys(j.dfns||{}).filter(t=>S.test(t)).length; if (n) console.log(n, f); }'
@@ -3110,7 +3110,7 @@ const OTHER_SPECS = [
        WHAT THE ROWS BOUGHT AND WHAT THEY COST, MEASURED TOGETHER because neither number means anything alone:
      41 citations left the file vote and 6 step references left EXISTS, where they had been CONFIRMED against
      a document their authors never named, and the finding total moved in NO channel. The derivation is one
-     command rather than a figure to quote onward — `node engine/citegen.mjs` at a revision with and without
+     command rather than a figure to quote onward — `node tools/citegen.mjs` at a revision with and without
      this block, read at the by-standard census line and at the four finding counts on the last line.
        AN `other:` ROW BUYS SILENCE AND NOT COVERAGE, WHICH IS THE WHOLE OF WHAT IT CLAIMS. A foreign anchor
      is never audited here, so these citations are now COUNTED AND OPENLY UNCHECKED, which is what this file
@@ -3407,7 +3407,7 @@ function anchorTokens(before) {
    * therefore carries no verdict of its own: it makes a TOKEN EXIST, and a row is what decides it — which is
    * the part of this file that is allowed to be wrong, and the part a reader can check by reading a list.
    *   MEASURED RATHER THAN ARGUED, because a structural claim about a matcher is still a claim: run
-   * `node engine/citegen.mjs` with this line widened and NO row added beside it, against the same tree, and
+   * `node tools/citegen.mjs` with this line widened and NO row added beside it, against the same tree, and
    * the report is BYTE-IDENTICAL — every finding, every count, every band. The unit fact the whole-tree run
    * cannot show, and which says the edit took effect at all, is that anchorTokens answers `FIPS 180-4` with
    * the tokens `FIPS 180-4` and `180-4` where it used to answer with none. */
@@ -5384,7 +5384,7 @@ function audit(argv, opts = {}) {
      * "this index predates the use-site scan" into the plausible datum "no section is about any term", and
      * every citation confirmed by a use would silently become a finding. */
     for (const need of ["sections", "dfns", "ops", "uses", "specUpdated", "fetched", "base"]) {
-      if (!ix[need]) throw new Error(`${relative(ROOT, f)} has no "${need}" — it was written by an older reader; re-run: node engine/citegen.mjs --regen ${s.key}`);
+      if (!ix[need]) throw new Error(`${relative(ROOT, f)} has no "${need}" — it was written by an older reader; re-run: node tools/citegen.mjs --regen ${s.key}`);
     }
     /* THE CORPUS RECORDS WHICH DOCUMENT IT WAS FETCHED FROM, AND UNTIL THIS LINE NOTHING HAD EVER READ IT —
      * a field written by every regen and consulted by no run, which is the mirror of the defect CLAUDE.md
@@ -5397,7 +5397,7 @@ function audit(argv, opts = {}) {
      * and the pair below only asks whether the text and the section numbers came from one fetch, never which
      * document that fetch was of. So the identity of the document is asserted, not the freshness of it. */
     if (ix.base !== s.base)
-      throw new Error(`${relative(ROOT, f)} was fetched from ${ix.base} and this registry now names ${s.base} — two editions of one standard are two documents with two numberings, so every citation would be judged against words the registry does not claim. Re-run: node engine/citegen.mjs --regen ${s.key}`);
+      throw new Error(`${relative(ROOT, f)} was fetched from ${ix.base} and this registry now names ${s.base} — two editions of one standard are two documents with two numberings, so every citation would be judged against words the registry does not claim. Re-run: node tools/citegen.mjs --regen ${s.key}`);
     /* A LOOKUP TABLE MUST NOT ANSWER FOR A KEY IT DOES NOT HOLD. JSON.parse hands back objects that inherit
      * Object.prototype, so `dfns["constructor"]` returns a FUNCTION and `dfns["to string"]`-shaped phrases
      * reach members nothing indexed — the table saying yes to a term the standard never defined. It crashed
@@ -5418,14 +5418,14 @@ function audit(argv, opts = {}) {
     if (!existsSync(f)) continue;
     const tx = JSON.parse(readFileSync(f, "utf8"));
     for (const need of ["sections", "specUpdated", "fetched", "base"])
-      if (!tx[need]) throw new Error(`${relative(ROOT, f)} has no "${need}" — re-run: node engine/citegen.mjs --regen ${key}`);
+      if (!tx[need]) throw new Error(`${relative(ROOT, f)} has no "${need}" — re-run: node tools/citegen.mjs --regen ${key}`);
     /* THE DOCUMENT'S IDENTITY IS ASSERTED HERE TOO AND NOT INHERITED FROM THE SECTION INDEX, because THIS is
      * the artifact a quotation is actually compared against — the index decides which numbers exist and the
      * text decides which words do, and it is the words an edition changes. The pair below asks whether these
      * two were fetched from one EDITION; this asks whether they were fetched from the same DOCUMENT, which
      * is a different question wherever two editions share a date. */
     if (tx.base !== SPEC_BY_KEY.get(key).base)
-      throw new Error(`${relative(ROOT, f)} holds the words of ${tx.base} and this registry names ${SPEC_BY_KEY.get(key).base} — every quotation of this standard would be judged against another document's sentences. Re-run: node engine/citegen.mjs --regen ${key}`);
+      throw new Error(`${relative(ROOT, f)} holds the words of ${tx.base} and this registry names ${SPEC_BY_KEY.get(key).base} — every quotation of this standard would be judged against another document's sentences. Re-run: node tools/citegen.mjs --regen ${key}`);
     /* THE EDITION IS THE STANDARD'S OWN STATEMENT AND THE FETCH DATE IS OURS, so the agreement that matters is
      * the EDITION. Two fetches on different days of an unmoved standard are the same document, and demanding
      * the same fetch date would refuse a corpus that is exactly right — a check spending its own coverage. A
@@ -5449,7 +5449,7 @@ function audit(argv, opts = {}) {
     if (!existsSync(f)) continue;
     const sp = JSON.parse(readFileSync(f, "utf8"));
     for (const need of ["sections", "specUpdated", "fetched"])
-      if (!sp[need]) throw new Error(`${relative(ROOT, f)} has no "${need}" — re-run: node engine/citegen.mjs --regen ${key}`);
+      if (!sp[need]) throw new Error(`${relative(ROOT, f)} has no "${need}" — re-run: node tools/citegen.mjs --regen ${key}`);
     if (sp.specUpdated !== ix.specUpdated) {
       stpStale.set(key, `the corpus is edition "${sp.specUpdated}" and the section index is "${ix.specUpdated}"`);
       continue;
@@ -5463,7 +5463,7 @@ function audit(argv, opts = {}) {
     stp.set(key, sp);
   }
   if (!idx.size) {
-    console.error(`no committed index in ${relative(ROOT, INDEX_DIR)} — run: node engine/citegen.mjs --regen`);
+    console.error(`no committed index in ${relative(ROOT, INDEX_DIR)} — run: node tools/citegen.mjs --regen`);
     process.exit(2);
   }
   /* Longest-first matching needs to know how far a phrase can run before it stops being a term, and the
@@ -8000,7 +8000,7 @@ function audit(argv, opts = {}) {
    * default run returns is ZERO — the silent-zero shape this file names everywhere else, arriving in the
    * auditor itself, where it is worse than anywhere: a zero from the thing whose job is to disagree reads as
    * agreement. It has already been paid for. A lane read a default run, found no `host/main.c` line in it,
-   * and reported that queue as finished; `node engine/citegen.mjs engine/host/main.c` prints three findings
+   * and reported that queue as finished; `node tools/citegen.mjs engine/host/main.c` prints three findings
    * and fourteen undecided in 0.7 seconds, and the default run mentions that file nowhere.
    *
    * MEASURED at the revision this was written: 319 files carry at least one finding and 111 of them appear in
@@ -8037,7 +8037,7 @@ function audit(argv, opts = {}) {
       `They stand in ${by.size} file(s)${roll.length > rollCap ? `, the ${rollCap} carrying most of them` : ``}: ` +
       roll.slice(0, rollCap).map(([k, v]) => `${k}=${v}`).join(" ") +
       (roll.length > rollCap ? ` … and ${roll.length - rollCap} more file(s) carrying ${roll.slice(rollCap).reduce((a, r) => a + r[1], 0)} between them` : ``));
-    console.log(`      (--all prints them; \`node engine/citegen.mjs <path>\` audits one path and prints every finding in it)`);
+    console.log(`      (--all prints them; \`node tools/citegen.mjs <path>\` audits one path and prints every finding in it)`);
   };
 
   /* AND THIS LINE PRINTS ON THE CLEAN DAY TOO, WHICH IS THE WHOLE OF WHY IT IS AN `else` AND NOT AN `if`.
@@ -8200,7 +8200,7 @@ function audit(argv, opts = {}) {
      * HUMAN reading the number against the sentence beside it, which is exactly what printing the title
      * makes possible and what no count ever will.
      * SO THE HEAD IS NOT THE POPULATION, and the line below says so rather than letting a truncated list read
-     * as a whole one: `--titles` prints every row, and `node engine/citegen.mjs <path>` prints every row in
+     * as a whole one: `--titles` prints every row, and `node tools/citegen.mjs <path>` prints every row in
      * one path, which is the workflow that catches one — a reader already standing in the file. */
     const all = [...numberOnly].sort((a, b) => b[1].n - a[1].n);
     const cap = argv.includes("--titles") || full || explicitFiles ? Infinity : 24;
@@ -8278,7 +8278,7 @@ function audit(argv, opts = {}) {
         console.log(`  gap ${k * 60}-${k * 60 + 59}${k === 9 ? "+" : ""} chars after the §: verified ${b.get(k)[1]}, not found ${b.get(k)[0]}`);
     }
     if (txtStale.size) for (const [k, why] of txtStale)
-      console.log(`  ${k}: text corpus REFUSED — ${why}; re-run: node engine/citegen.mjs --regen ${k}`);
+      console.log(`  ${k}: text corpus REFUSED — ${why}; re-run: node tools/citegen.mjs --regen ${k}`);
     const qg = new Map();
     for (const q of quotes) { if (!qg.has(q.kind)) qg.set(q.kind, []); qg.get(q.kind).push(q); }
     const qlimit = argv.includes("--all") ? Infinity : 60;
@@ -8545,7 +8545,7 @@ function audit(argv, opts = {}) {
       `; ${sstat.noSection} cite a §N the standard does not have (the UNKNOWN-SECTION population above)` +
       `; ${sstat.noList} cite a section holding no list at all — the shape a RIGHT section takes when the algorithm the step belongs to is written one heading away, which this channel counts and never judges`);
     if (stpStale.size) for (const [k, why] of stpStale)
-      console.log(`  ${k}: step corpus REFUSED — ${why}; re-run: node engine/citegen.mjs --regen ${k}`);
+      console.log(`  ${k}: step corpus REFUSED — ${why}; re-run: node tools/citegen.mjs --regen ${k}`);
     /* THE BAND THIS CHANNEL WILL NOT ACCUSE IS PRINTED THE WAY THE NUMBER-ONLY BAND PRINTS ITS OWN POPULATION:
      * count and head in the census, the whole list behind a flag. A refusal nobody can see is the same silent zero as a list
      * nobody can see, and these sites were invisible to every check in this file before it existed — so the
@@ -8604,7 +8604,7 @@ function audit(argv, opts = {}) {
       `  SEVERAL-READINGS ${sstat.claimAmbig} (listed, never accused — see --steps)` +
       `  NOT CHECKED ${sstat.claimNoPos + sstat.claimNotTerm + sstat.claimMention + sstat.claimUnseen}: ${sstat.claimNoPos} cite a standard whose step corpus carries` +
       ` no item positions${stpNoPos.size ? ` (${[...stpNoPos].sort().join(" ")}` +
-        ` — re-run: node engine/citegen.mjs --regen)` : ""}` +
+        ` — re-run: node tools/citegen.mjs --regen)` : ""}` +
       `, ${sstat.claimNotTerm} attach a phrase that is neither a term the standard defines nor one bare word of its own vocabulary standing in under ${Math.round(DF_CAP * 100)}% of its sections` +
       ` — this tree's word for something, a modifier, or a run of prose with no end this reader can find` +
       `, ${sstat.claimMention} stand in prose that DISCLAIMS them (a retirement note, a displayed spelling)` +
@@ -8798,7 +8798,7 @@ function audit(argv, opts = {}) {
         ? `. REFUSED: ${ref.join(" ")} — the corpus is a different EDITION from the section index it is keyed by, which is what a`
           + ` partial regen leaves behind (text or steps copied in without the index beside them). Those standards are removed from the`
           + ` judged population WHOLE, so a finding total that falls here has lost coverage rather than gained repairs.`
-          + ` Re-run: node engine/citegen.mjs --regen ${ref.join(" ")}.`
+          + ` Re-run: node tools/citegen.mjs --regen ${ref.join(" ")}.`
         : `. None refused: every committed corpus agrees in edition with the section index it is keyed by.`) +
       ` ${lost} quotation(s) and step reference(s) went unjudged this run for want of a corpus.`);
   }
@@ -8817,7 +8817,7 @@ function audit(argv, opts = {}) {
    * comparing two runs has no other way to know the printed lines are not the population. */
   console.log(`  The lists above are HEADS, in file order, not samples: an entry entering one EVICTS another, so diffing two runs'` +
     ` printed lines reports repairs and regressions that did not happen. Compare populations, not heads —` +
-    ` \`--all\`, \`node engine/citegen.mjs <path>\` and \`--since <ref>\` each print or compare an untruncated set.`);
+    ` \`--all\`, \`node tools/citegen.mjs <path>\` and \`--since <ref>\` each print or compare an untruncated set.`);
   console.log(`  This auditor REPORTS; it exits 0 by design — see the header.`);
 }
 
@@ -8973,7 +8973,7 @@ if (OWN_FLAGS.size === 0) {
 const badFlags = argv.filter((a) => a.startsWith("--") && !OWN_FLAGS.has(a));
 if (badFlags.length) {
   console.error("citegen: unrecognised argument(s) " + badFlags.join(" ") + ". This tool takes PATHS "
-    + "positionally — `node engine/citegen.mjs <path>` — and its flags are: "
+    + "positionally — `node tools/citegen.mjs <path>` — and its flags are: "
     + [...OWN_FLAGS].sort().join(" ") + ". An unknown token used to be DROPPED, which is why this refuses: a "
     + "run scoped by a flag nothing reads answers about a population you did not choose.");
   process.exit(2);

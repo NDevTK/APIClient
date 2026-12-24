@@ -26,7 +26,7 @@ if (!outDir || !(loads > 0) || !/^[a-z0-9-]+$/.test(id || '') || !URL.canParse(u
   process.exit(2);
 }
 const CHROME = process.env.CENSUS_CHROME || `/opt/chrome-for-testing-${
-  require('../../engine/followed_chromium.json').fullVersion}/chrome`;
+  require('../../tools/followed_chromium.json').fullVersion}/chrome`;
 const QUIET_MS = Number(process.env.QUIET_MS || 8000);
 const MAX_MS = Number(process.env.MAX_MS || 60000);
 /* The mutation log keeps every record's identity in a per-kind count and the first MUTATION_HEAD records in

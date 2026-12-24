@@ -22,7 +22,7 @@
  *
  * AND `NAMING AN EARLIER SHA` WAS THE WRONG PREDICATE FOR `CORRECTING AN EARLIER COMMIT`, WHICH THIS FILE
  * MEASURED ON ITSELF. The condition quoted above is met by a MENTION, and a message mentions a sha for every
- * reason a message has. MEASURED: the commit that landed `engine/githooks/pre-push` quoted `ed102dc..e4b1557`
+ * reason a message has. MEASURED: the commit that landed `tools/githooks/pre-push` quoted `ed102dc..e4b1557`
  * as the OUTPUT of a `git push --dry-run` it had run, and this file reported that as a PROVEN correcting edge.
  * The edge channel is now two bands — a `Corrects: <sha>` TRAILER, which is a statement, and a bare MENTION,
  * which is a guess about prose — and BOTH still forbid a cut, because a false edge refuses a publication while
@@ -75,7 +75,7 @@ const right = arg('--head', 'HEAD');
 const cut = arg('--cut', null);
 /* AND THE COUNT THE CALLER BELIEVES IT IS PUBLISHING, WHICH IS AN INPUT AND NOT A LINE IN A TRANSCRIPT.
  * MEASURED, by the author of this gate, one hour after landing it: a push was gated with
- * `node engine/pubgate.mjs --cut <sha> > /dev/null 2>&1; echo $?`. The exit status was 0 and correct -- the
+ * `node tools/pubgate.mjs --cut <sha> > /dev/null 2>&1; echo $?`. The exit status was 0 and correct -- the
  * cut split no pair -- and it published FOUR commits of which ONE had been read. Three were peers': two from
  * one lane that are a CORRECTING PAIR, and one from a lane that had not reported. The pair went out WHOLE
  * because the cut happened to sit above both, which is luck, and luck is what a gate exists to stop being
@@ -152,7 +152,7 @@ for (let i = 0; i < commits.length; i += 1) {
   /* TWO BANDS, BECAUSE `NAMES AN EARLIER SHA` AND `CORRECTS AN EARLIER COMMIT` ARE TWO QUESTIONS AND THIS USED
      TO ANSWER THE SECOND WITH THE FIRST. A message mentions a sha for every reason a message has: an incident
      it is recording, a range it is quoting, a command's OUTPUT it is pasting. MEASURED, by this gate on the
-     commit that landed `engine/githooks/pre-push`: that message quoted `ed102dc..e4b1557` as the output of a
+     commit that landed `tools/githooks/pre-push`: that message quoted `ed102dc..e4b1557` as the output of a
      `git push --dry-run` it had run, and this file reported `[1] e4b1557 is corrected by [2] 27fad84` as
      PROVEN. Nothing was corrected and nothing in the prose said it was.
      THE DIRECTION IS CONSERVATIVE AND THAT IS WHY BOTH BANDS STILL FORBID A CUT. A FALSE edge refuses a

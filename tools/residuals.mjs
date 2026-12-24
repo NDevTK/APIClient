@@ -2,7 +2,7 @@
 // Lists the tree's named residuals: code that is correct but narrower than the spec, stated at its site.
 // CLAUDE.md says what the engine must do; this list says where the tree does not yet do it.
 //
-//   node engine/residuals.mjs [--count] [path-prefix...]
+//   node tools/residuals.mjs [--count] [path-prefix...]
 //
 // A residual is a comment containing "named residual" that does not say it is retired. Each is printed as
 // `file:line  first sentence`. With --count, one line per file and a total. The scan is textual, so it is a

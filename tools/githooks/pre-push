@@ -2,9 +2,9 @@
 # A PUSH THAT DID NOT COME THROUGH THE GATE IS REFUSED HERE, BECAUSE EVERY OTHER PLACE TO SAY SO IS A PLACE
 # SOMEBODY HAS TO REMEMBER.
 #
-# `engine/publish.mjs` already puts the gate in the PATH of the act -- it spawns `engine/pubgate.mjs`, reads its
+# `tools/publish.mjs` already puts the gate in the PATH of the act -- it spawns `tools/pubgate.mjs`, reads its
 # exit status, and pushes only on a zero. What it CANNOT do is be the only way to push. A bare `git push` skips
-# it entirely, and that is not a hypothetical: the incident `engine/publish.mjs`'s own header records is a push
+# it entirely, and that is not a hypothetical: the incident `tools/publish.mjs`'s own header records is a push
 # that published FOUR commits of which ONE had been read, made by a coordinator who had run the gate and sent
 # its output to /dev/null. The wrapper closed the redirection. This closes the OMISSION, and the two together
 # are the construction CLAUDE.md asks for -- the wrapper refuses to push without a verdict, and this refuses a
@@ -20,7 +20,7 @@
 # variable has to carry a count that is already correct to get past it.
 #
 # WHAT IT DELIBERATELY DOES NOT DO. It does not run the gate: a hook that re-derived the pair rule would be a
-# second copy of `engine/pubgate.mjs`, and the copy nobody reads is the one that drifts. It checks the ONE
+# second copy of `tools/pubgate.mjs`, and the copy nobody reads is the one that drifts. It checks the ONE
 # quantity a redirection hides and refuses everything it cannot check.
 #
 # THE ESCAPE IS `git -c core.hooksPath= push` AND LEAVING IT AVAILABLE IS NOT A WEAKNESS. Nothing in a git
@@ -36,10 +36,10 @@ refuse() {
   echo "pre-push: REFUSED -- $1" >&2
   echo "" >&2
   echo "  Publish with the gate in the path of the push:" >&2
-  echo "      node engine/publish.mjs <sha> --expect <n>" >&2
+  echo "      node tools/publish.mjs <sha> --expect <n>" >&2
   echo "" >&2
   echo "  Read the chain FIRST with no cut, which prints every allowed cut and the denominator:" >&2
-  echo "      node engine/pubgate.mjs" >&2
+  echo "      node tools/pubgate.mjs" >&2
   echo "" >&2
   echo "  CLAUDE.md: a push publishes an ANCESTRY and not a commit, and the publishable prefix ends at the" >&2
   echo "  OLDEST UNREPORTED commit -- which lives in no artifact, so the gate cannot know it and you must." >&2

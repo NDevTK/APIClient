@@ -6,7 +6,7 @@
  * until someone edits them; editing one that is over the limit is allowed as long as the edit does not make it
  * longer, and moving one unchanged, within its file or into another file of the same diff, is not adding it.
  *
- *   node engine/commentgate.mjs [--base <rev>] [--head <rev>]
+ *   node tools/commentgate.mjs [--base <rev>] [--head <rev>]
  *
  * Defaults: base origin/main, head the working tree. The diff is taken from the merge base of the two.
  * Exit 0 pass, 1 refused, 2 usage or git failure.
@@ -32,7 +32,7 @@ const argv = process.argv.slice(2);
 const opt = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i + 1] : null; };
 for (let i = 0; i < argv.length; i++) {
   if (argv[i] === "--base" || argv[i] === "--head") { i++; continue; }
-  die(2, `unknown argument ${argv[i]}`, "usage: node engine/commentgate.mjs [--base <rev>] [--head <rev>]");
+  die(2, `unknown argument ${argv[i]}`, "usage: node tools/commentgate.mjs [--base <rev>] [--head <rev>]");
 }
 const base = opt("--base") || "origin/main";
 const head = opt("--head");

@@ -1,8 +1,8 @@
 /* Puts the publication gate in the path of the push, so a push cannot be issued without its verdict.
  *
- *   node engine/publish.mjs <sha> --expect <n> [--remote origin] [--prose <paths>]
+ *   node tools/publish.mjs <sha> --expect <n> [--remote origin] [--prose <paths>]
  *
- * `engine/pubgate.mjs` answers whether a cut is allowed and refuses a caller that has not stated how many
+ * `tools/pubgate.mjs` answers whether a cut is allowed and refuses a caller that has not stated how many
  * commits it believes it is publishing. This wrapper connects that verdict to the act:
  *   - The gate is spawned here with stdio inherited, so its chain is on the operator's screen. A nonzero
  *     verdict exits with that status and spawns nothing.
@@ -46,13 +46,13 @@ const remote = flag("--remote") || "origin";
 const prose = (flag("--prose") || "").split(",").map((x) => x.trim()).filter(Boolean);
 
 if (rev === null || expect === null)
-  die(2, "usage: node engine/publish.mjs <sha> --expect <n> [--remote origin]",
+  die(2, "usage: node tools/publish.mjs <sha> --expect <n> [--remote origin]",
          "  <sha> is the CUT -- the commit to publish, and everything beneath it.",
          "  --expect <n> is how many commits you believe that publishes. It is REQUIRED, and it is required",
-         "  here for the same reason engine/pubgate.mjs requires it: the count is the part a redirection hides,",
+         "  here for the same reason tools/pubgate.mjs requires it: the count is the part a redirection hides,",
          "  so it is an input. Run the gate with no --cut first to read the chain and every allowed cut.",
          "  --prose <a.c,b.mjs> states that those paths' diffs across this range emit NO code. It is checked by",
-         "  engine/prosediff.mjs before anything is pushed, and a nonzero verdict pushes nothing.");
+         "  tools/prosediff.mjs before anything is pushed, and a nonzero verdict pushes nothing.");
 
 /* The sha is resolved once and every later command names the resolved value, never the ref: `HEAD` moves in a
    shared checkout. */
@@ -68,13 +68,13 @@ if (dests.length === 1)
   say("WARNING: the current branch IS main, so this publishes to ONE ref. That is the state CLAUDE.md's " +
       "two-ref rule exists to prevent; it is allowed here only because there is no second ref to name.");
 
-/* The hook must be armed. This file puts the gate in the path of the push, and `engine/githooks/pre-push`
+/* The hook must be armed. This file puts the gate in the path of the push, and `tools/githooks/pre-push`
    refuses a push that carries no verdict; either alone can be walked past, so this tool will not publish from
    a checkout whose `core.hooksPath` is not the tracked hook directory. The path is compared absolute, because
    git's reading of a relative `core.hooksPath` has differed by version. A frozen snapshot has no such config
    and is refused here, with the command that arms it. */
 const TOP = git(["rev-parse", "--show-toplevel"]).stdout.trim();
-const HOOKS = join(TOP, "engine", "githooks");
+const HOOKS = join(TOP, "tools", "githooks");
 const havePath = git(["config", "--get", "core.hooksPath"], { allowFail: true }).stdout.trim();
 if (!havePath || resolve(havePath) !== HOOKS)
   die(2, "REFUSED: core.hooksPath does not name this repository's tracked hook directory, so a bare `git push`",
@@ -205,7 +205,7 @@ if (prose.length) {
                        [new URL("commentgate.mjs", import.meta.url).pathname, "--base", old, "--head", sha],
                        { stdio: "inherit" });
   if (cg.status !== 0)
-    die(1, `REFUSED by engine/commentgate.mjs (exit ${cg.status}) and NOTHING was pushed. Shorten the comment`,
+    die(1, `REFUSED by tools/commentgate.mjs (exit ${cg.status}) and NOTHING was pushed. Shorten the comment`,
            "blocks it names; history belongs in the commit message.");
 }
 
@@ -229,7 +229,7 @@ for (const d of dests) {
   let ok = false;
   for (let attempt = 0, wait = 2000; attempt < 5 && !ok; attempt++, wait *= 2) {
     if (attempt) { say(`retrying ${d} after ${wait / 2000}s (network)`); spawnSync("sleep", [String(wait / 2000)]); }
-    /* The verdict travels with the push as a claim the hook checks: `engine/githooks/pre-push` compares the
+    /* The verdict travels with the push as a claim the hook checks: `tools/githooks/pre-push` compares the
        sha and the count against what git hands it on stdin, the local sha and the remote's current sha for
        the ref, so the count is checked a second time by something that cannot be skipped. */
     const r = spawnSync("git", ["push", remote, `${sha}:refs/heads/${d}`],

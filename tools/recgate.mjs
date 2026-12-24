@@ -5,8 +5,8 @@
  * compiled, after inlining. A call through a function pointer does not appear there, so the count is a floor; the
  * tables in DISPATCH below are read from the binary's data and their entries added as their caller's edges.
  *
- *   node engine/recgate.mjs <native binary> [--list] [--why=NAME]
- *   node engine/recgate.mjs --renderer
+ *   node tools/recgate.mjs <native binary> [--list] [--why=NAME]
+ *   node tools/recgate.mjs --renderer
  *
  * --renderer reads the test programs of renderer/'s crates, for the cycles renderer/recursion.txt does not name.
  * --why=NAME prints the shortest call chain from NAME back to itself, which names the edges to cut.
@@ -164,7 +164,7 @@ async function renderer() {
 
 control();
 if (argv.includes('--renderer')) process.exit(await renderer());
-if (!bin) die('usage: node engine/recgate.mjs <native binary> [--list]');
+if (!bin) die('usage: node tools/recgate.mjs <native binary> [--list]');
 if (!existsSync(bin)) die(`no binary at ${bin}`);
 const { addr, edges } = await calls(bin);
 

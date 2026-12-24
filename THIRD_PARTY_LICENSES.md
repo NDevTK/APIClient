@@ -41,7 +41,7 @@ behaves as Chrome 159.0.8154.112 does. The test data those projects publish is c
 
 ## Specification text
 
-`engine/specindex` holds the text of the specifications the engine cites, reduced to lowercase words for
+`tools/specindex` holds the text of the specifications the engine cites, reduced to lowercase words for
 searching; each file names its specification, its address and the date it was fetched. This software includes
 material copied from or derived from the documents below.
 

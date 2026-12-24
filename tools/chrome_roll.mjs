@@ -3,8 +3,8 @@
  * DEPS and directories move. It reads gitiles' listings of Chromium and of the quiche and BoringSSL revisions each
  * version's DEPS names, so a file is compared by its git blob id and nothing is cloned.
  *
- *   node engine/chrome_roll.mjs --stable                     the newest stable Chrome beside the followed one
- *   node engine/chrome_roll.mjs <from> <to> --dir <scratch>  the report; the listings and roll.json go to <scratch>
+ *   node tools/chrome_roll.mjs --stable                     the newest stable Chrome beside the followed one
+ *   node tools/chrome_roll.mjs <from> <to> --dir <scratch>  the report; the listings and roll.json go to <scratch>
  *     --diffs                 also writes each changed file's unified diff under <scratch>/diffs
  *     --move                  moves the cited revision in this tree's comments whose every cited file is unchanged
  *     --reviewed <file>       upstream paths, one a line, whose diffs were read and ported: --move takes them too
@@ -311,7 +311,7 @@ if (has("--stable")) {
 } else {
   const [from, to] = args, dir = value("--dir");
   if (!VERSION.test(from ?? "") || !VERSION.test(to ?? "") || dir === null)
-    fail("usage: node engine/chrome_roll.mjs --stable | <from> <to> --dir <scratch> [--diffs] [--move] [--reviewed <file>]");
+    fail("usage: node tools/chrome_roll.mjs --stable | <from> <to> --dir <scratch> [--diffs] [--move] [--reviewed <file>]");
   const listed = value("--reviewed");
   const reviewed = new Set(listed === null ? [] : readFileSync(listed, "utf8").split("\n").map((l) => l.trim()));
   print(report(from, to, resolve(dir), { diffs: has("--diffs"), move: has("--move"), reviewed }));

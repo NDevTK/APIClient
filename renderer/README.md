@@ -4,7 +4,7 @@ The page engine, the JavaScript engine and the solver in Rust, on one heap made 
 the design and holds its marks; this page says what lies where. Nothing here ships yet: `engine/` is the product until the switch.
 
     cd renderer && cargo test && cargo clippy --all-targets -- -D warnings && cargo fmt --check
-    node engine/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
+    node tools/recgate.mjs --renderer                            # no function reaches itself over what a page can grow
     node renderer/js/bench/compare.mjs --objects <directory>      # the interpreter's mark, both engines
     cargo run --example test262 -- <test262> <results> [part]...  # the standard's own tests: what ran, passed and was left out
     node renderer/regexp/tests/chrome.mjs <chrome>                # a million patterns and their matches, as Chrome has them

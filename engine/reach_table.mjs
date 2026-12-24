@@ -20,7 +20,7 @@ import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSyn
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
-import { readStamp } from "./gate_revision.mjs";
+import { readStamp } from "../tools/gate_revision.mjs";
 
 export const REACH_TABLE_FORMAT = "apiclient-reach-table/1";
 const REACH_MAGIC = "APIREACH";

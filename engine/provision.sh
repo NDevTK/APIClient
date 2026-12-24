@@ -59,8 +59,8 @@ if [ -z "$(ls -A engine/qjs/test262 2>/dev/null)" ]; then
       -c submodule."engine/qjs/test262".update=checkout submodule update --init --depth 1 engine/qjs/test262
 fi
 
-# 6. This checkout: the tracked pre-push hook engine/publish.mjs requires, and lane worktrees kept out of status.
-git config core.hooksPath "$ROOT/engine/githooks"
+# 6. This checkout: the tracked pre-push hook tools/publish.mjs requires, and lane worktrees kept out of status.
+git config core.hooksPath "$ROOT/tools/githooks"
 grep -qxF '.claude/worktrees/' .git/info/exclude 2>/dev/null || echo '.claude/worktrees/' >> .git/info/exclude
 
 step "done: emcc $("$EMSDK/upstream/emscripten/emcc" --version 2>/dev/null | head -1 | sed 's/^.*) //'), node $(node --version)"

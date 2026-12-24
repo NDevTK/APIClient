@@ -21,8 +21,8 @@ import { spawnSync } from "node:child_process";
 import { statSync, readFileSync, writeFileSync, realpathSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-const ENGINE = import.meta.dirname;
-const ROOT = dirname(ENGINE);            /* the superproject */
+const ROOT = dirname(import.meta.dirname);
+const ENGINE = join(ROOT, "engine");            /* the superproject */
 const QJS_PATH = "engine/qjs";           /* how this repository's tree names the engine sources */
 
 /* Whether this directory is a repository of its own, asked once per directory per run. `--show-toplevel` is
@@ -333,7 +333,7 @@ function checkedRevision(rev) {
              : typeof v === "string";
     if (!ok)
       throw new Error(`[rev] gateRevision built a record whose \`${k}\` is ${JSON.stringify(v)} and not a ` +
-                      `${kind} — a producer in engine/gate_revision.mjs returned a shape this record does not ` +
+                      `${kind} — a producer in tools/gate_revision.mjs returned a shape this record does not ` +
                       `state. Absence is not one of this contract's values: a question that could not be put ` +
                       `is an EMPTY \`${k}\` beside a non-empty \`unasked\`/\`unaudited\`, never a missing key.`);
   }

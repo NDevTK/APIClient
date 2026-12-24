@@ -4,7 +4,7 @@ This file is the spec every agent receives at spawn. It holds RULES only. It car
 
 The incidents behind older rules are in `docs/claude-record.md`, a comment's `CLAUDE.md §SOME-NAME` names a record there, and it is read on demand. An incident is no reason to keep a rule: a rule stays only while it changes what a competent engineer would do here today, and good practice anyone would follow is not written down.
 
-This file has a size budget enforced by `engine/mdgate.mjs`. A new lesson goes in as one rule sentence in the right section; its incident goes in the commit message or at the code site it is about. If a rule cannot be stated in a few sentences, the code should probably assert it instead.
+This file has a size budget enforced by `tools/mdgate.mjs`. A new lesson goes in as one rule sentence in the right section; its incident goes in the commit message or at the code site it is about. If a rule cannot be stated in a few sentences, the code should probably assert it instead.
 
 ## The project
 
@@ -43,7 +43,7 @@ Several agents share one repository, one object store and one machine.
 
 ## Claims, evidence and measurement
 
-- This file states what the engine must do, never what the tree does. A rule the tree does not yet satisfy is a named residual at the site that would satisfy it, and `engine/residuals.mjs` lists them.
+- This file states what the engine must do, never what the tree does. A rule the tree does not yet satisfy is a named residual at the site that would satisfy it, and `tools/residuals.mjs` lists them.
 - A crash message, comment, residual, brief or summary says where to look. Its remedy ("what to build") is a hypothesis: check it against the tree at `origin/main` and the section it cites before obeying it, and say when it is wrong. A relayed finding says how it was obtained and at which revision.
 - Spec text is quoted from bytes fetched with `curl`; WebFetch and WebSearch return a model's summary. Levelled standards renumber, so cite the level.
 - A verdict names what it exercised. A tool whose pass line can stand for a mode that did not run, a site not reached or a run that timed out is a defect in the tool, fixed there before the result is relayed; an absent crash is not a correct value.
@@ -56,9 +56,9 @@ Several agents share one repository, one object store and one machine.
 
 - A comment describes the code as it is now, for the next engineer changing it: what it implements (the spec section with its title), the invariant it relies on, ownership of what it takes and returns, and the reason for a choice a reader would otherwise undo. A header entry is the contract in a few lines.
 - History is not a comment. Incidents, measurements, counts, retired designs and arguments with a previous reader go in the commit message, and a fix that retires an argument deletes it.
-- A block longer than the code it describes is a defect; `engine/commentgate.mjs` refuses a new or grown block over its limit. What cannot be said shortly belongs in an assert or a smaller function.
+- A block longer than the code it describes is a defect; `tools/commentgate.mjs` refuses a new or grown block over its limit. What cannot be said shortly belongs in an assert or a smaller function.
 - No emphasis by capital letters and no `CLAUDE.md §` references in code. A DCHECK message names the violated invariant and, for a missing capability, what to build, in one or two sentences.
-- A comment-only diff is published with `--prose`, so `engine/prosediff.mjs` proves the program did not change.
+- A comment-only diff is published with `--prose`, so `tools/prosediff.mjs` proves the program did not change.
 
 ## Offensive programming — `engine/host/check.h`
 
@@ -87,7 +87,7 @@ Several agents share one repository, one object store and one machine.
 
 ## Browser half — follow the spec, build like a browser
 
-- Every semantic traces to a spec section, implemented as a component named like a real browser's, with a DCHECK on the spec invariant. A citation carries its section number and title (`HTML §13.2.5.43 comment start state`) from the document the standard's editors maintain (the Editor's Draft or living standard), and a sub-step number only where the step holds one list. Run `engine/citegen.mjs` on what you write.
+- Every semantic traces to a spec section, implemented as a component named like a real browser's, with a DCHECK on the spec invariant. A citation carries its section number and title (`HTML §13.2.5.43 comment start state`) from the document the standard's editors maintain (the Editor's Draft or living standard), and a sub-step number only where the step holds one list. Run `tools/citegen.mjs` on what you write.
 - Spec order and narrow edge behaviour are the spec: event loop ordering, insertion modes, script order, percent-encode sets, and the rest. Most "solver gaps" are the browser behaving slightly wrong.
 - Where the editors' text and shipping Chromium differ in what a page can observe, the engine follows Chromium: the difference is measured in real Chrome with its version, and the site cites the spec step and the measurement together. An unmeasured difference follows the spec.
 - Every web feature is built time-travelable from its first diff: its state is per flow, its passes over page-grown input yield, and whatever it reads to decide a step is path state.
@@ -148,7 +148,7 @@ These hold rules that bind one area. Before changing code in an area, read its f
 
 ## Build and testing
 
-- `node engine/build.mjs` is a compile: it resolves the revision, compiles, links, stamps and installs. No fixture, corpus or gate blocks a push. A range is compiled before it is pushed only when it touches a file that main changed since the range's base; `engine/publish.mjs`'s own checks over the range are the rest.
+- `node engine/build.mjs` is a compile: it resolves the revision, compiles, links, stamps and installs. No fixture, corpus or gate blocks a push. A range is compiled before it is pushed only when it touches a file that main changed since the range's base; `tools/publish.mjs`'s own checks over the range are the rest.
 - The main agent owns publishing. A lane builds its own commit in a lane-named frozen snapshot (`engine/frozen_snapshot.sh <sha> <lane> node engine/build.mjs`), never in the shared checkout and never around that script's queue.
 - The DCHECKs are the gate; corpora exercise code so the asserts can fire. test262 runs with features always on, under forced time travel, and reports engagement and coverage with their denominators, an uncollected test counting as an excluded one. `test_forced.c`'s fixture documents are for targeted testing.
 - Verify on the real thing early: a change to layout, style, the scheduler or the network is read on real sites in the release host before more is built on it, because fixtures and dev builds do not show how a release instance fails (testing/README.md names the command; one fresh profile per case). Real Chrome is the oracle for live verify and for spec-versus-Chromium measurements, never a host.

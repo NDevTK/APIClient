@@ -52,7 +52,7 @@ jobs:
       # objdump and c++filt read the programs, so on Linux alone.
       - name: No recursion a page can grow
         if: runner.os == 'Linux'
-        run: node ../engine/recgate.mjs --renderer
+        run: node ../tools/recgate.mjs --renderer
 
   # No change of the heap crate goes in without this one: its `unsafe` is judged here.
   miri:

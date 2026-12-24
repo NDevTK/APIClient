@@ -7,7 +7,7 @@ docs/net-stack-verify-design.md.
 How each claim was obtained:
 - **fetched**: read from bytes fetched with curl at the named revision: Chromium tag 155.0.8059.84, and
   BoringSSL b780f192ce515ed8ed358f6c0947bd7acce438b9, the `boringssl_revision` in that tag's DEPS. The port
-  follows `engine/followed_chromium.json`, and each file's header names its tag.
+  follows `tools/followed_chromium.json`, and each file's header names its tag.
 - **crate**: read in the .crate source from static.crates.io.
 - **capture**: read in a CI Chrome capture: CfT 155.0.8059.84 under stock policy, from the host-matrix
   measure job.

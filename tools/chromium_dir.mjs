@@ -10,11 +10,11 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 
-const ENGINE = dirname(fileURLToPath(import.meta.url));
+const HERE = dirname(fileURLToPath(import.meta.url));
 const CHROMIUM = "https://chromium.googlesource.com/chromium/src/+";
 
 export const followedChromium = () =>
-  JSON.parse(readFileSync(join(ENGINE, "followed_chromium.json"), "utf8")).fullVersion;
+  JSON.parse(readFileSync(join(HERE, "followed_chromium.json"), "utf8")).fullVersion;
 
 /* The bytes curl fetches from `url`, its failure naming `what`. */
 export function curl(url, what) {
