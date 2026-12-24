@@ -15,6 +15,13 @@ name = "math"
 version = "0.0.0"
 
 [[package]]
+name = "raster"
+version = "0.0.0"
+dependencies = [
+ "math",
+]
+
+[[package]]
 name = "renderer-base"
 version = "0.0.0"
 dependencies = [
@@ -146,6 +153,25 @@ dependencies = [
  "renderer-js",
  "renderer-layout",
  "renderer-web",
+]
+
+[[package]]
+name = "renderer-paint"
+version = "0.0.0"
+dependencies = [
+ "fonts",
+ "math",
+ "raster",
+ "renderer-base",
+ "renderer-content",
+ "renderer-css",
+ "renderer-dom",
+ "renderer-faces",
+ "renderer-heap",
+ "renderer-html",
+ "renderer-js",
+ "renderer-layout",
+ "url",
 ]
 
 [[package]]

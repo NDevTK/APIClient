@@ -175,18 +175,17 @@ impl Conic {
     fn halves(&self) -> [Conic; 2] {
         let scale = 1.0 / (1.0 + self.weight);
         let [a, b, c] = self.points;
-        let of = |p: Point, scale: f32| Point {
-            x: p.x * scale,
-            y: p.y * scale,
+        // Chrome builds Skia with SK_SUPPORT_LEGACY_CONIC_CHOP, whose sums are rounded in this order.
+        let of = |axis: fn(Point) -> f32| {
+            let [a, b, c] = [axis(a), self.weight * axis(b), axis(c)];
+            [
+                (a + b) * scale,
+                (a + b * 2.0 + c) * scale * 0.5,
+                (b + c) * scale,
+            ]
         };
-        let (a0, b0, c0) = (of(a, scale), of(b, self.weight * scale), of(c, scale));
-        let sum = |a: Point, b: Point| Point {
-            x: a.x + b.x,
-            y: a.y + b.y,
-        };
-        let mut one = sum(a0, b0);
-        let mut two = sum(b0, c0);
-        let mut middle = sum(sum(of(a0, 0.5), b0), of(c0, 0.5));
+        let (x, y) = (of(|p| p.x), of(|p| p.y));
+        let [mut one, mut middle, mut two] = std::array::from_fn(|at| Point::new(x[at], y[at]));
         if is_between(a.y, b.y, c.y) {
             // What did not turn does not turn after the rounding either.
             if !is_between(a.y, middle.y, c.y) {

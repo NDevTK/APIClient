@@ -10,6 +10,7 @@ use crate::rows::Sink;
 pub type Pixel = [u8; 4];
 
 /// A part of a picture.
+#[derive(Clone)]
 pub struct Tile {
     pub area: Area,
     /// Its rows, one behind the other.
@@ -25,6 +26,18 @@ impl Tile {
         }
     }
 
+    /// Lays this picture on another of the same area with an alpha, as SkBlendARGB32 does.
+    pub(crate) fn lay_on(&self, below: &mut Tile, opacity: f32) {
+        let part = (opacity.clamp(0.0, 1.0) * 255.0 + 0.5) as u32 + 1;
+        for (pixel, over) in below.pixels.iter_mut().zip(&self.pixels) {
+            let rest = 0xFFFF - u32::from(over[3]) * part;
+            let rest = (rest + (rest >> 8)) >> 8;
+            for (own, over) in pixel.iter_mut().zip(over) {
+                *own = ((u32::from(*over) * part + u32::from(*own) * rest) >> 8) as u8;
+            }
+        }
+    }
+
     /// The pixels of a row between two places, which lie inside.
     fn row(&mut self, y: i32, left: i32, right: i32) -> &mut [Pixel] {
         let start = (y - self.area.top) as usize * self.area.width() as usize;
@@ -36,6 +49,8 @@ impl Tile {
 /// What a shape is filled with.
 pub enum Ink<'s> {
     Flat(Pixel),
+    /// For a glyph, whose mask Skia lays on by other numbers.
+    Glyph(Pixel),
     /// With what is left of its alpha.
     Shades(&'s Shades, f32),
 }
@@ -54,6 +69,13 @@ pub fn premultiplied([r, g, b, a]: [u8; 4]) -> Pixel {
 /// A share of 256 parts.
 fn share(v: u8, of: u32) -> u8 {
     ((u32::from(v) * of) >> 8) as u8
+}
+
+/// blit_mask_d32_a8_general, whose shorter forms for black and for what has no alpha give the same.
+fn mask_one(color: Pixel, cover: u8, pixel: &mut Pixel) {
+    let of = |v: u8, part: u8| ((u32::from(v) * u32::from(part) + u32::from(v)) >> 8) as u8;
+    let color = color.map(|v| of(v, cover));
+    *pixel = std::array::from_fn(|at| color[at] + of(pixel[at], 255 - color[3]));
 }
 
 /// Lays a colour over pixels, all with the same coverage.
@@ -203,6 +225,7 @@ impl Painter<'_> {
         let pixels = self.tile.row(y, left, right);
         match self.ink {
             Ink::Flat(color) => cover_with(color, cover, pixels),
+            Ink::Glyph(color) => pixels.iter_mut().for_each(|p| mask_one(color, cover, p)),
             Ink::Shades(shades, alpha) => {
                 let shading = Shading {
                     shades,

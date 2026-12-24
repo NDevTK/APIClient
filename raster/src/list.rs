@@ -7,6 +7,7 @@ use crate::matrix::Matrix;
 use crate::path::{Area, Path, Rect, Rule};
 use crate::rect;
 use crate::rows::Sink;
+use crate::text::Toned;
 use crate::tile::{Ink, Painter, Tile, premultiplied};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,6 +19,7 @@ pub type Node = Option<u32>;
 pub struct List {
     pub transforms: Vec<Transform>,
     pub clips: Vec<Clip>,
+    pub groups: Vec<Group>,
     pub items: Vec<Item>,
 }
 
@@ -36,6 +38,16 @@ pub struct Clip {
     pub shape: Shape,
 }
 
+/// Items one behind the other that are drawn as one picture, which is then laid on what is below them with this alpha.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Group {
+    pub parent: Node,
+    pub opacity: f32,
+    /// Whether its picture begins as what is below them and not as nothing, which rounds otherwise: SkCanvas's
+    /// kInitWithPrevious_SaveLayerFlag.
+    pub begins_below: bool,
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Shape {
     Rect(Rect),
@@ -46,6 +58,7 @@ pub enum Shape {
 pub struct Item {
     pub transform: Node,
     pub clip: Node,
+    pub group: Node,
     pub shape: Shape,
     pub paint: Paint,
 }
@@ -54,6 +67,8 @@ pub struct Item {
 pub enum Paint {
     /// Red, green, blue and alpha, not multiplied.
     Color([u8; 4]),
+    /// The same, for the shape of a glyph.
+    Text([u8; 4]),
     /// With an alpha for all of it.
     Gradient(Box<Gradient>, f32),
 }
@@ -109,6 +124,11 @@ impl<'l> Picture<'l> {
         let [x, y] = origin;
         let seen = tile.area.shifted(-x, -y);
         let shift = Matrix::shift(-x as f32, -y as f32);
+        let mut layers = Layers {
+            groups: &self.list.groups,
+            open: Vec::new(),
+            tile,
+        };
         for item in &self.list.items {
             let region = self.region(item.clip, area.shifted(-x, -y), origin);
             if region.area.meet(seen).is_empty() {
@@ -118,6 +138,7 @@ impl<'l> Picture<'l> {
             let made;
             let ink = match &item.paint {
                 Paint::Color(color) => Ink::Flat(premultiplied(*color)),
+                Paint::Text(color) => Ink::Glyph(premultiplied(*color)),
                 Paint::Gradient(gradient, alpha) => {
                     made = gradient.made(&matrix);
                     match &made {
@@ -127,18 +148,30 @@ impl<'l> Picture<'l> {
                     }
                 }
             };
+            let tile = layers.of(item.group);
             let mut painter = Painter { tile, ink, origin };
-            match &region.mask {
-                None => draw_shape(&item.shape, &matrix, region.area, false, &mut painter),
+            let mut masked;
+            let sink: &mut dyn Sink = match &region.mask {
+                None => &mut painter,
                 Some(mask) => {
-                    let mut sink = Masked {
-                        mask,
-                        sink: &mut painter,
-                    };
-                    draw_shape(&item.shape, &matrix, region.area, true, &mut sink);
+                    let sink = &mut painter;
+                    masked = Masked { mask, sink };
+                    &mut masked
+                }
+            };
+            match item.paint {
+                // A glyph is a mask by itself, before it is cut.
+                Paint::Text(color) => {
+                    let sink = &mut Toned::new(color, sink);
+                    draw_shape(&item.shape, &matrix, region.area, false, sink);
+                }
+                _ => {
+                    let sums = region.mask.is_some();
+                    draw_shape(&item.shape, &matrix, region.area, sums, sink);
                 }
             }
         }
+        layers.close(0);
     }
 
     fn matrix(&self, mut node: Node) -> Matrix {
@@ -177,6 +210,49 @@ impl<'l> Picture<'l> {
             regions().insert((origin, number), region.clone());
         }
         region
+    }
+}
+
+/// The groups that are being drawn, each on a tile of its own.
+struct Layers<'l, 't> {
+    groups: &'l [Group],
+    open: Vec<(u32, Tile)>,
+    tile: &'t mut Tile,
+}
+
+impl Layers<'_, '_> {
+    /// The tile that the items of a group are drawn on. The groups that it is not in are done.
+    fn of(&mut self, group: Node) -> &mut Tile {
+        let chain = std::iter::successors(group, |at| self.groups[*at as usize].parent);
+        let mut chain: Vec<u32> = chain.collect();
+        chain.reverse();
+        let same = self.open.iter().zip(&chain);
+        let same = same.take_while(|((open, _), of)| open == *of).count();
+        self.close(same);
+        for of in &chain[same..] {
+            let below = self.open.last().map_or(&*self.tile, |(_, tile)| tile);
+            let layer = match self.groups[*of as usize].begins_below {
+                true => below.clone(),
+                false => Tile::new(below.area),
+            };
+            self.open.push((*of, layer));
+        }
+        match self.open.last_mut() {
+            Some((_, tile)) => tile,
+            None => self.tile,
+        }
+    }
+
+    /// Lays the groups on what is below them until this many are left.
+    fn close(&mut self, left: usize) {
+        while self.open.len() > left {
+            let (of, layer) = self.open.pop().expect("there are more than those");
+            let below = match self.open.last_mut() {
+                Some((_, tile)) => tile,
+                None => &mut *self.tile,
+            };
+            layer.lay_on(below, self.groups[of as usize].opacity);
+        }
     }
 }
 

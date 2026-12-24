@@ -143,6 +143,9 @@ pub enum Rule {
     EvenOdd,
 }
 
+/// Across and down, of the corners from the upper left one on as the clock goes.
+pub type Radii = [[f32; 2]; 4];
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Step {
     Move(Point),
@@ -179,6 +182,8 @@ pub struct Path {
     from: Point,
     /// Whether the next step needs a contour first.
     is_closed: bool,
+    /// Whether it was made as one convex contour, which its points, being rounded, may not show.
+    pub(crate) is_known_convex: bool,
 }
 
 impl Path {
@@ -202,6 +207,7 @@ impl Path {
 
     pub fn move_to(&mut self, p: Point) {
         (self.from, self.is_closed) = (p, false);
+        self.is_known_convex = false;
         self.steps.push(Step::Move(p));
     }
 
@@ -239,7 +245,12 @@ impl Path {
             steps: steps.collect(),
             from: matrix.map(self.from),
             is_closed: self.is_closed,
+            is_known_convex: self.is_known_convex && matrix.is_straight(),
         }
+    }
+
+    pub fn steps(&self) -> &[Step] {
+        &self.steps
     }
 
     pub(crate) fn points(&self) -> impl Iterator<Item = Point> + '_ {
@@ -308,6 +319,9 @@ impl Path {
 
     /// Whether it is known to be one convex contour, as `SkPathPriv::ComputeConvexity` finds it.
     pub(crate) fn is_convex(&self) -> bool {
+        if self.is_known_convex {
+            return true;
+        }
         let steps = self.drawn();
         let points = || steps.iter().flat_map(|step| step.points()).copied();
         if turns_too_often(points()) {

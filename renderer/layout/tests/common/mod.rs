@@ -21,7 +21,7 @@ use renderer_layout::flow::{Layouter, Run, Window};
 use renderer_layout::lines::Faces;
 use renderer_layout::place::Laid;
 use renderer_layout::store::Contents;
-use renderer_layout::tree::{Builder, Natural, Source, root};
+use renderer_layout::tree::{Asking, Builder, Natural, Source, root};
 use renderer_layout::unit::LayoutUnit;
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -43,7 +43,48 @@ pub struct Found {
 }
 
 /// Lays out a page with one sheet, resting after `piece` units of work each.
+#[allow(dead_code, reason = "painting's tests ask for the page itself")]
 pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found {
+    laid_out(html, css, faces, piece, |laid, elements, times| {
+        let (store, mem) = (laid.store, laid.laid.mem);
+        let line = |r: Ref<Node>| {
+            let all = laid.laid.areas(r);
+            let area = |[at, size]: &[[LayoutUnit; 2]; 2]| {
+                let numbers = [at[0], at[1], size[0], size[1]].map(|v| v.pixels().to_string());
+                numbers.join(",")
+            };
+            let all: Vec<String> = all.iter().map(area).collect();
+            format!(
+                "{} {}",
+                store.text(mem.get(r).name().local()),
+                all.join(" ")
+            )
+        };
+        Found {
+            lines: elements.into_iter().map(line).collect(),
+            gaps: laid.laid.boxes.gaps.clone(),
+            times,
+            counts: [laid.laid.contents.len(), laid.laid.layouter.len()],
+        }
+    })
+}
+
+/// A page with its boxes in their places.
+pub struct LaidOut<'a> {
+    pub laid: Laid<'a>,
+    pub store: &'a Store,
+    #[allow(dead_code, reason = "painting asks whose background the page's is")]
+    pub body: Option<Ref<Node>>,
+}
+
+/// Hands on a page that is laid out, with its elements and how long its boxes and their layout took.
+pub fn laid_out<R>(
+    html: &str,
+    css: &str,
+    faces: &mut dyn Faces,
+    piece: u32,
+    then: impl FnOnce(LaidOut<'_>, Vec<Ref<Node>>, [Duration; 2]) -> R,
+) -> R {
     let page = Page::parse(html);
     let mut reader = Reader::new(false);
     let css: Vec<u16> = css.encode_utf16().collect();
@@ -86,6 +127,11 @@ pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found
     {}
     let boxes = builder.finish();
     let built = begun.elapsed();
+    let mut asking = Asking::default();
+    while asking
+        .step(&boxes, &contents, faces, &mut Work::new(piece))
+        .is_pending()
+    {}
     let mut layouter = Layouter::default();
     let own = boxes.root.expect("the root has a box");
     let window = Window {
@@ -115,25 +161,15 @@ pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found
         style: &style,
         scrolled: &|_| Default::default(),
     };
-    let line = |r: Ref<Node>| {
-        let all = laid.areas(r);
-        let area = |[at, size]: &[[LayoutUnit; 2]; 2]| {
-            let numbers = [at[0], at[1], size[0], size[1]].map(|v| v.pixels().to_string());
-            numbers.join(",")
-        };
-        let all: Vec<String> = all.iter().map(area).collect();
-        format!(
-            "{} {}",
-            page.store.text(mem.get(r).name().local()),
-            all.join(" ")
-        )
+    let elements = page.elements();
+    let is_body =
+        |r: &&Ref<Node>| page.store.text(mem.get(**r).name().local()).to_string() == "body";
+    let whole = LaidOut {
+        laid,
+        store: &page.store,
+        body: elements.iter().find(is_body).copied(),
     };
-    Found {
-        lines: page.elements().into_iter().map(line).collect(),
-        gaps: boxes.gaps.clone(),
-        times,
-        counts: [contents.len(), layouter.len()],
-    }
+    then(whole, elements, times)
 }
 
 /// The document with its styles.

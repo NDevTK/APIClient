@@ -90,6 +90,7 @@ pub fn read(text: &str) -> (Area, List) {
             "back" => {
                 let color = words.numbers().map(|v| v as u8);
                 list.items.push(Item {
+                    group: None,
                     transform: None,
                     clip: None,
                     shape: Shape::Rect(area.into()),
@@ -148,6 +149,7 @@ pub fn read(text: &str) -> (Area, List) {
                     continue;
                 }
                 list.items.push(Item {
+                    group: None,
                     transform,
                     clip,
                     shape,

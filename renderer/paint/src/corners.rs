@@ -1,0 +1,115 @@
+//! css-backgrounds-3 §4 Corners: a box whose corners are rounded, as RoundedBorderGeometry has it: whole pixels at its edges, and radii of
+//! any size.
+
+use raster::list::Shape;
+use raster::path::{Path, Radii, Rect, Rule};
+use renderer_css::numeric::Unit;
+use renderer_css::style::Style;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rounded {
+    pub rect: Rect,
+    radii: Radii,
+}
+
+const NAMES: [&str; 4] = [
+    "border-top-left-radius",
+    "border-top-right-radius",
+    "border-bottom-right-radius",
+    "border-bottom-left-radius",
+];
+
+impl Rounded {
+    /// The border box of a style, of this size before its edges were rounded.
+    pub fn of(style: &Style, rect: Rect, size: [f32; 2]) -> Rounded {
+        let radii = NAMES.map(|name| {
+            let value = style.named(name);
+            let (values, items) = (value.values(), value.items());
+            let of = |at: usize| {
+                let item = *items.get(at).or(items.first())?;
+                let (number, unit) = values.number(item)?;
+                Some(match unit {
+                    Unit::Percent => number as f32 / 100.0 * size[at],
+                    _ => number as f32,
+                })
+            };
+            // A corner is round where both are more than nothing.
+            let radius = [0, 1].map(|at| of(at).unwrap_or(0.0));
+            match radius.iter().all(|r| *r > 0.0) {
+                true => radius,
+                false => [0.0; 2],
+            }
+        });
+        Rounded { rect, radii }.within()
+    }
+
+    pub fn square(rect: Rect) -> Rounded {
+        let radii = [[0.0; 2]; 4];
+        Rounded { rect, radii }
+    }
+
+    /// css-break-3 §5.4 `box-decoration-break: slice`: no corner is round where the box goes on in another line.
+    pub fn cut(&mut self, [begins, ends]: [bool; 2]) {
+        for (corner, is_there) in [begins, ends, ends, begins].into_iter().enumerate() {
+            if !is_there {
+                self.radii[corner] = [0.0; 2];
+            }
+        }
+    }
+
+    /// css-backgrounds-3 §4.5 Overlapping Curves: all are made smaller by one factor until none meet.
+    fn within(self) -> Rounded {
+        let Rounded { rect, radii } = self;
+        let size = [rect.right - rect.left, rect.bottom - rect.top];
+        let sums = [
+            (size[0], radii[0][0] + radii[1][0]),
+            (size[1], radii[1][1] + radii[2][1]),
+            (size[0], radii[2][0] + radii[3][0]),
+            (size[1], radii[3][1] + radii[0][1]),
+        ];
+        let factors = sums.iter().filter(|(size, sum)| sum > size);
+        let factor = factors.fold(1.0f32, |least, (size, sum)| least.min(size / sum));
+        let radii = radii.map(|radius| radius.map(|r| r * factor));
+        Rounded { rect, radii }
+    }
+
+    /// css-backgrounds-3 §4.2 Corner Shaping: the edge so far inside of this one, from the top on as the clock goes.
+    pub fn inside(self, [top, right, bottom, left]: [f32; 4]) -> Rounded {
+        let Rounded { rect, radii } = self;
+        let less = [[left, top], [right, top], [right, bottom], [left, bottom]];
+        let rect = Rect::new(
+            rect.left + left,
+            rect.top + top,
+            rect.right - right,
+            rect.bottom - bottom,
+        );
+        let radii = std::array::from_fn(|corner| {
+            let own: [f32; 2] = std::array::from_fn(|at| radii[corner][at] - less[corner][at]);
+            match own.iter().all(|r| *r > 0.0) {
+                true => own,
+                false => [0.0; 2],
+            }
+        });
+        Rounded { rect, radii }
+    }
+
+    pub fn is_square(&self) -> bool {
+        self.radii == [[0.0; 2]; 4]
+    }
+
+    pub fn add_to(&self, path: &mut Path) {
+        match self.is_square() {
+            true => path.add_rect(self.rect),
+            false => path.add_rounded(self.rect, self.radii),
+        }
+    }
+
+    pub fn shape(&self) -> Shape {
+        if self.is_square() {
+            return Shape::Rect(self.rect);
+        }
+        let mut path = Path::new();
+        self.add_to(&mut path);
+        Shape::Path(path, Rule::NonZero)
+    }
+}

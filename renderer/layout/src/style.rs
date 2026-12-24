@@ -688,7 +688,7 @@ impl TextStyle {
         let number = |name: &str| style.named(name).number();
         let spacing = |name: &str| Float::of(number(name).map_or(0.0, |(number, _)| number));
         let height = |name: &str| match number(name) {
-            Some((height, Unit::Px)) => LineHeight::Of(LayoutUnit::of(height as f32)),
+            Some((height, Unit::Px)) => LineHeight::Of(LayoutUnit::round_of(height as f32)),
             Some((times, _)) => LineHeight::Times(Float::of(times)),
             None => LineHeight::Normal,
         };
