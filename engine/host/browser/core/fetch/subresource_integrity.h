@@ -6,7 +6,8 @@
  *
  * Named residual. Not covered: a `data:` or `blob:` response, which the engine answers itself (Fetch §4.3 "Scheme fetch"). Next diff
  * builds: §3.3.4 "Do bytes match metadataList?" at that answer. Absence shows as: a script at a `data:` URL whose `integrity` names
- * other bytes runs. */
+ * other bytes runs, where Chrome 159.0.8154.112 fails it, and a fetch() of a `data:` or a `blob:` URL that states such an
+ * `integrity` too. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FETCH_SUBRESOURCE_INTEGRITY_H
 #define ENGINE_HOST_BROWSER_CORE_FETCH_SUBRESOURCE_INTEGRITY_H
 #include <stdbool.h>
