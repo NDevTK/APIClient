@@ -11,6 +11,6 @@ mod plan;
 mod trail;
 mod way;
 
-pub use attack::Finding;
+pub use attack::{Finding, Sink};
 pub use breakout::breakouts;
 pub use explorer::{Counts, End, Explorer, Waits};

@@ -247,6 +247,7 @@ dependencies = [
  "renderer-content",
  "renderer-dom",
  "renderer-heap",
+ "renderer-html",
  "renderer-idl",
  "renderer-js",
 ]
