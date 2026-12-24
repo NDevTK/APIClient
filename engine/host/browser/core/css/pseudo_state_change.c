@@ -82,7 +82,7 @@ static void psc_write(const lxb_dom_node_t *n, CssomChangeEffect effect, Element
     if (effect == CSSOM_CHANGE_ANY)
         css_cascade_element_state_written(n);
     else if (effect != CSSOM_CHANGE_NONE)
-        css_cascade_element_reach_written(n, reached, cssom_change_reach(effect));
+        css_cascade_element_reach_written(n, reached, effect == CSSOM_CHANGE_LAYOUT ? CSS_REACH_LAYOUT : CSS_REACH_INK);
     element_table_release(reached);
 }
 

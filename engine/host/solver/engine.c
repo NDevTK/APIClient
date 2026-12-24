@@ -910,6 +910,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             req->body ? "a" : "no", (int)req->body_class);
     if (req->body) pending_set_bytes(e, PEND_BODY, req->body, req->body_len);
     pending_set_int(e, PEND_BODY_CLASS, (int)req->body_class);
+    pending_set(e, PEND_METADATA, request_metadata_hold(ctx, &req->metadata));
     recorded = reply_trail_recorded(ctx, f, e, req->method, use_url);
     /* The occurrence completes the identity before the pair keys it; a park its path's record answers is never
        keyed and states none. */
@@ -923,7 +924,6 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        absence shows: a fetch() whose method is an unknown's example is sent with `bytes` graded `concrete`. */
     pending_set_int(e, PEND_METHOD_CLASS, (int)req->method_class);
     pending_set(e, PEND_DESTINATION, JS_NewString(ctx, req->destination));
-    pending_set(e, PEND_METADATA, request_metadata_hold(ctx, &req->metadata));
     /* `fetch_credentials_token` owns the one wire spelling (core/fetch/fetch.h) and is fatal on the unplaced
        zero, the release backstop under the DCHECK above. Written unconditionally, so a record still carrying
        pending.h's JS_NULL is one this door never ran on. */
@@ -6282,6 +6282,22 @@ char *engine_pending_request(JSContext *ctx, const PendRequestKey *key) {
     json_buf_raw(&b, ",");
     json_buf_key(&b, "bodyClass");
     json_buf_str(&b, fetch_body_class_token((FetchBodyClass)cls));
+    json_buf_raw(&b, ",");
+    json_buf_key(&b, "integrity");
+    {
+        JSValue iv = pending_integrity(pe);
+        size_t in = 0;
+        const char *given = JS_ToCStringLen(ctx, &in, iv);
+        char *text = reclaim_malloc(in + 1);
+
+        CHECK(given != NULL && text != NULL, "engine: OOM reading a parked request's integrity metadata");
+        /* A NUL is in no hash expression, nor is what it crosses as. */
+        for (size_t i = 0; i < in; i++) text[i] = given[i] != 0 ? given[i] : 1;
+        json_buf_str_n(&b, text, in);
+        free(text);
+        JS_FreeCString(ctx, given);
+        JS_FreeValue(ctx, iv);
+    }
     json_buf_raw(&b, "}");
     JS_FreeValue(ctx, bv);
     JS_FreeValue(ctx, hl);
@@ -14707,8 +14723,7 @@ static int classic_compile(DynBody *pb, JSContext *realm, const char *name, int 
        [`again`, `again + ownDecode`]. */
     if (dyn_body_is_own_decode(pb)) g_classic_compile_own_decode++;
     if (cr < 0) return -1;
-    /* An observed world is one timeline, and runs a program once; its document may be left, whose realm a parse holds. */
-    if (g_sess_forking) dyn_body_parse_hold(pb, realm, name, flags, fn);
+    dyn_body_parse_hold(pb, realm, name, flags, fn);
     *pfn = fn;
     return 1;
 }
@@ -16805,7 +16820,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                         g_module_compiles++;
                         g_module_compile_bytes += (int64_t)body_n;
                         (void)dyn_body_note_parsed(pb);
-                        if (g_sess_forking) dyn_body_parse_hold(pb, prog_ctx, prog_name, src_flags, rec);
+                        dyn_body_parse_hold(pb, prog_ctx, prog_name, src_flags, rec);
                         have = 1;
                     }
                 }

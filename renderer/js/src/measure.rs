@@ -169,7 +169,9 @@ pub fn before_cut(store: &Store, mem: &Mem, of: Value, v: Value) -> Option<Quest
     };
     let root = Value::handle::<{ tag::UNKNOWN }, _>(place.root);
     let question = Question::Compare(Compare::GreaterEqual, root, Value::int(least));
-    (unknown::ends(mem, place.root).0 < f64::from(least)).then_some(question)
+    unknown::fixed(store, mem, question)
+        .is_none()
+        .then_some(question)
 }
 
 /// A place as an argument gives it.
@@ -329,6 +331,12 @@ pub fn cut(
     let example = cuts
         .into_iter()
         .fold(text, |v, cutting| text::cut_as(store, mem, v, cutting));
+    if [of, places[0], places[1]]
+        .iter()
+        .all(|v| known(mem, *v).is_some())
+    {
+        return example;
+    }
     let v = unknown::derived(mem, &[of, places[0], places[1]], example);
     unknown::made(store, mem, v, Made::Cut(of, every));
     v

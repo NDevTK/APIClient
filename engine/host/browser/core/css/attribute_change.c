@@ -46,7 +46,7 @@ void attribute_change_written(lxb_dom_element_t *el, const char *ns, const char 
     if (effect == CSSOM_CHANGE_ANY && weighed && stated && layout_job_kept()) effect = ac_effect(el, &change, &reached);
     if (effect != CSSOM_CHANGE_ANY) {
         /* A write that reaches nothing is one all the same: a live collection's memo is stamped with them. */
-        css_cascade_element_reach_written(n, &reached, cssom_change_reach(effect));
+        css_cascade_element_reach_written(n, &reached, effect == CSSOM_CHANGE_LAYOUT ? CSS_REACH_LAYOUT : CSS_REACH_INK);
     } else {
         css_cascade_input_written();
         if (weighed) visual_update_element_changed(el);

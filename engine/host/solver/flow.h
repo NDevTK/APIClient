@@ -18,7 +18,6 @@
 #include <lexbor/dom/dom.h>
 
 #include "solver/person_gesture.h"
-#include "core/css/css_property_consumer.h"
 #include "core/dom/element_table.h"
 #include "quickjs.h"
 #include "solver/world.h"
@@ -226,7 +225,7 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
 #define FLOW_PATH_COUNTERS(X) \
     X(int64_t, path_work) X(int64_t, framed_work) X(int64_t, stand_next) X(uint64_t, stand_digest) \
     X(int64_t, stand_moves) X(uint64_t, work_digest) X(int64_t, reply_skip) X(int64_t, task_at) X(int64_t, birth_share) X(uint32_t, replies_taken) \
-    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, ink_writes) X(uint64_t, bar_moves) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
+    X(uint32_t, entries_pushed) X(uint64_t, cascade_inputs) X(uint64_t, layout_inputs) X(uint64_t, ink_writes) X(uint64_t, sheet_writes) X(uint64_t, tree_writes) X(uint32_t, sink_writes) X(int64_t, forced_at) X(int64_t, pinned_at) X(int64_t, driven_at) \
     X(int64_t, owed_move_due) FLOW_REASK_COUNTERS(X)
 /* owed_move_due: the due point of the answer whose clock move a member rests before, the host not having paid it
    and every rung above that move having answered no (engine.c's owed rest); its next step resumes at the move.
@@ -235,8 +234,6 @@ enum { FLOW_MODULE_RUN_NONE = 0, FLOW_MODULE_RUN_RUNNING = 1, FLOW_MODULE_RUN_RE
      payment for an author sheet set is stamped with.
    tree_writes: the nodes linked and unlinked, which a live collection's memo is stamped with.
    ink_writes: the writes to what a document looks like (visual_update.h), which its kept paint is stamped with.
-   bar_moves: the scroll bars a layout found there that the one before had not, or the reverse (scroll_bars.h's scroll_bars_keep):
-     every box may stand elsewhere, so the kept paint is stamped with them too.
    sink_writes: the strings handed to an eval, markup or navigation sink (solve.c), which places a candidate's
      route's end among the writes of one call path.
    forced_at, pinned_at, driven_at: one past the path work at which the path first held each mark a request is judged
@@ -2538,13 +2535,12 @@ uint32_t     flow_continued_handles(const Flow *f, const uint32_t **out);
    nothing and the read answers NULL and 0, since no step's record spans host time. */
 void  flow_running_cascade_written(void);
 /* The same of an input that moves the styles of the `reached` elements and of what is below them, which inherits, and no other:
-   those are let go, and the layout the flow keeps stays with the others, its answers let go where `reach` says that layout reads
-   them. */
-void  flow_running_cascade_reach_written(const ElementTable *reached, CssPropertyReach reach);
-/* A value of `el`'s effect stack was written: a layout input, which starts no style change event. The layout the flow keeps stays,
-   its answers let go where `reach` says that layout reads the value, and the styles of `el` and of what is below it in the flat
-   tree are let go. */
-void  flow_running_effect_written(lxb_dom_element_t *el, CssPropertyReach reach);
+   those are let go, and the layout the flow keeps stays with the others, its answers let go where `layout` reads them. */
+void  flow_running_cascade_reach_written(const ElementTable *reached, bool layout);
+/* A value of `el`'s effect stack was written, one layout reads where `layout`: a layout input, which starts no style change
+   event. The layout the flow keeps stays, its answers let go where it is one, and the styles of `el` and of what is below it in
+   the flat tree are let go. */
+void  flow_running_effect_written(lxb_dom_element_t *el, bool layout);
 /* `el`'s box is otherwise than it was, by no style of it: the picture it shows arrived. */
 void  flow_running_box_written(lxb_dom_element_t *el);
 const Flow *flow_running_cascade_writes(uint64_t *gen);
@@ -2552,9 +2548,6 @@ const Flow *flow_running_cascade_writes(uint64_t *gen);
    paint kept with the running flow's layout is told. The second is the path's count of them, 0 with no flow running. */
 void     flow_running_ink_written(lxb_dom_element_t *el);
 uint64_t flow_running_ink_writes(void);
-/* A scroll bar came or went; and the path's count of them. */
-void     flow_running_bars_moved(void);
-uint64_t flow_running_bar_moves(void);
 /* The slot the running flow keeps its layout in, NULL with no flow running; its layout freed; and a write to what
    layout reads beside the cascade, which counts and frees it. A write to a cascade input frees it too. */
 struct LayoutJob **flow_running_layout(void);

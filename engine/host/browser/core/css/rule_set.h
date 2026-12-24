@@ -51,7 +51,6 @@ typedef enum { RULE_REACH_ITSELF, RULE_REACH_BELOW, RULE_REACH_AFTER, RULE_REACH
    the rule's subject compound, by its last too, with where the elements that match it stand from one that matches these. */
 typedef struct {
     uint32_t                  rule;
-    uint32_t                  selector;  /* the complex selector's number in the set (rule_set_at) */
     const lxb_css_selector_t *at;        /* the simple selector that names it */
     const lxb_css_selector_t *compound, *outer, *subject;
     RuleReach                 reach;

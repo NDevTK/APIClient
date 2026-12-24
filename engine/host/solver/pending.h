@@ -919,8 +919,11 @@ int  pending_answer_world_seen(JSValueConst e, const char *world);
 /* A [name, value] LIST, for a request's headers: the same shape XMLHttpRequest's two header lists have. Built
    through these so this file needs no dependency on the browser half's HeaderList — the solver reaching into
    the browser for one struct is what made an earlier component's link drag the whole DOM in with it. */
-/* The key words of the park `e`'s header list and body (solver/pending_index.h's PendRequestKey): "-" for an
-   empty list or a null body, else the lowercase hex SHA-256. Each buffer holds PEND_DIGEST_WORD bytes. */
+/* Fetch §2.2.5 "Requests"' integrity metadata of the park `e`, a String, empty where it has none. Owned. */
+JSValue pending_integrity(JSValueConst e);
+/* The key words of the park `e`'s header list with its integrity metadata, and of its body (solver/pending_index.h's
+   PendRequestKey): "-" where both are empty or the body is null, else the lowercase hex SHA-256. Each buffer holds
+   PEND_DIGEST_WORD bytes. */
 void    pending_request_digests(JSValueConst e, char headers[65], char body[65]);
 JSValue pending_list_new(void);
 /* How many entries `list` holds; 0 for the JS_NULL of a park with no header list. */

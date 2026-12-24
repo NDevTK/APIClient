@@ -9,7 +9,6 @@
 #include <stdint.h>
 
 #include <lexbor/dom/dom.h>
-#include "core/css/css_property_consumer.h"
 #include "core/css/css_defaulting.h"
 #include "core/css/rule_set.h"
 #include "core/dom/element_table.h"
@@ -38,15 +37,9 @@ const char *cssom_cascaded_borrowed(lxb_dom_element_t *el, const char *name);
 char *cssom_cascaded_rolled_back(lxb_dom_element_t *el, const char *name, const CssRollback *replaced, unsigned n);
 /* The properties of `el` with a cascaded value, one a call, as css_cascaded_style_next enumerates them. */
 bool cssom_cascaded_next(lxb_dom_element_t *el, uint32_t *at, const char **name);
-/* What a change an author's selectors read can reach: no style, styles whose properties reach ink, a plane or layout
-   (core/css/css_property_consumer.h), or any style of the document. In that order. */
-typedef enum { CSSOM_CHANGE_NONE = 0, CSSOM_CHANGE_INK, CSSOM_CHANGE_PLANE, CSSOM_CHANGE_LAYOUT, CSSOM_CHANGE_ANY } CssomChangeEffect;
-/* The reach of a change that names the elements it reaches: any but the last. */
-static inline CssPropertyReach cssom_change_reach(CssomChangeEffect effect)
-{
-    DCHECK(effect < CSSOM_CHANGE_ANY, "the reach of a change was asked that may move any style");
-    return effect == CSSOM_CHANGE_LAYOUT ? CSS_REACH_LAYOUT : effect == CSSOM_CHANGE_PLANE ? CSS_REACH_PLANE : CSS_REACH_INK;
-}
+/* What a change an author's selectors read can reach: no style, styles of which no layout question reads the property, styles of
+   which one does, or any style of the document. In that order. */
+typedef enum { CSSOM_CHANGE_NONE = 0, CSSOM_CHANGE_INK, CSSOM_CHANGE_LAYOUT, CSSOM_CHANGE_ANY } CssomChangeEffect;
 /* What `state` changing on each of the `n` elements `el` reaches through the author rules of every root the entered layout
    job's styles were resolved under (core/css/rule_set.h's features), and, short of any, which elements: `reached` takes each
    whose own rules may be others after it. It charges nothing. */

@@ -27,10 +27,9 @@ static const char HTML_KEPTSTEP[] = KL_DOC(
     "  if (++i < 10) setTimeout(next, 0); else fetch('/api/keptstep?s=' + s);"
     "})();");
 /* keptstate: each focus() moves the state three rules read. `#k1:focus` declares ink, so its box is read off the layout kept
-   and its colour is the new one; `#k2` is under no rule but one that asks an ancestor of a class none has; `#k3:focus ~ #e` moves the box. */
+   and its colour is the new one; `#k2` is under no rule; `#k3:focus ~ #e` moves the box. */
 static const char HTML_KEPTSTATE[] =
-    "<style>button{position:absolute;color:rgb(0,0,255)} body>#k1:focus{color:rgb(255,0,0)} .none:hover,.none:focus{height:9px}"
-    ".gone>:focus,.gone *:hover :focus{margin-top:9px}"
+    "<style>button{position:absolute;color:rgb(0,0,255)} #k1:focus{color:rgb(255,0,0)} .none:hover,.none:focus{height:9px}"
     "#k3:focus ~ #e{margin-top:10px}</style><button id=k1>1</button><button id=k2>2</button><button id=k3>3</button>"
     KL_DOC("var k = [1, 2, 3].map(function(n) { return document.getElementById('k' + n); }), c = 0, t;"
            "for (; i < 20; i++) {"

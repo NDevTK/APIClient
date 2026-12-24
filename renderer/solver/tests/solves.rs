@@ -14,7 +14,16 @@ fn explore(source: &str, quantum: u32) -> (Vec<End>, Counts) {
     let store = Store::new();
     let code = compiler::compile(&store, source).expect("a script that is read");
     let mut explorer = Explorer::new(&store, code);
-    while !matches!(explorer.turn(quantum), Waits::Nothing | Waits::Again(4..)) {}
+    // A text has any number of pieces, so a script that splits one has paths without end.
+    let most = if source.contains("split") {
+        400
+    } else {
+        usize::MAX
+    };
+    let mut turns = 0;
+    while turns < most && !matches!(explorer.turn(quantum), Waits::Nothing | Waits::Again(4..)) {
+        turns += 1;
+    }
     (explorer.ended, explorer.counts)
 }
 
@@ -297,6 +306,27 @@ fn a_length_is_solved() {
     assert_eq!((counts.solved, counts.proven, given), (3, 1, 0));
 }
 
+/// The parameters of an address, read as pages do without a library.
+#[test]
+fn a_parameter_is_solved() {
+    let source = "var q = unknown('q', '?a=1'), pairs = q.slice(1).split('&'), i = 0, id;
+        while (i < pairs.length) { var pair = pairs[i].split('='); if (pair[0] === 'id') id = pair[1]; i++; }
+        if (id === '7') print('seven'); else if (id && id.startsWith('ad')) print('ad'); else print('other');";
+    let (ends, _) = explore(source, 1000);
+    let has = |held: &str, printed: &str| {
+        ends.iter()
+            .any(|end| end.given == 0 && end.held[0].1 == held && end.printed == [printed])
+    };
+    for (held, printed) in [
+        ("?a=1", "other"),
+        ("?id=7", "seven"),
+        ("?id=ad", "ad"),
+        ("?&id=7", "seven"),
+    ] {
+        assert!(has(held, printed), "{held} is not found to print {printed}");
+    }
+}
+
 /// Chooses by a fixed row of numbers.
 struct Chance(u64);
 
@@ -325,6 +355,13 @@ impl Chance {
             let asked = match self.pick(&["asked", "asked", "not", "kept"]) {
                 "not" => format!("!({asked})"),
                 "kept" => format!("(ok = !({asked}), ok === false)"),
+                _ => asked,
+            };
+            let asked = match self.pick(&["asked", "asked", "asked", "asked", "holds"]) {
+                "holds" if !number.is_empty() => {
+                    let how = self.pick(&["includes", "startsWith", "endsWith"]);
+                    format!("h.{how}({other})")
+                }
                 _ => asked,
             };
             let early = self.pick(&["", "", "print(s); "]);
@@ -416,6 +453,35 @@ fn no_path_a_page_can_take_is_missing() {
     assert!(given == 0 && proven > 30, "{given} {proven}");
 }
 
+/// Texts that are split have any number of pieces, so the solver goes on without end: what a page prints for a short text has to
+/// be found in a few hundred turns.
+#[test]
+fn no_path_through_a_split_is_missing() {
+    let mut chance = Chance(0x2545_F491_4F6C_DD1D);
+    let texts = texts(3)
+        .into_iter()
+        .map(|text| vec![("h".to_string(), text)]);
+    let texts: Vec<_> = texts.collect();
+    let mut given = 0;
+    for _ in 0..20 {
+        let example = chance.pick(&["", "a", "ab", "abc", "ca"]);
+        let source = chance.script(
+            &format!("h = unknown('h', '{example}'), p = h.split('b')"),
+            &[
+                "h",
+                "p[0]",
+                "(p[1] || 'c')",
+                "p[p.length - 1]",
+                "h.slice(1)",
+            ],
+            &["p.length", "h.length"],
+        );
+        given += only_given(&source, &texts).0;
+    }
+    println!("{given} of {} pages", 20 * texts.len());
+    assert!(given == 0, "{given}");
+}
+
 /// The same with two sources, of whose texts one is sought while the other stays as it is.
 #[test]
 fn no_path_over_two_sources_is_missing() {
@@ -453,7 +519,7 @@ fn no_path_over_two_sources_is_missing() {
         given += only_given(&source, &pairs).0;
     }
     println!("{given} of {} pages", 100 * pairs.len());
-    assert!(given <= 91, "{given}");
+    assert!(given <= 88, "{given}");
 }
 
 /// The end of a cut is one place of a short text and another of a long one.

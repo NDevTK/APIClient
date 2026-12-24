@@ -1831,13 +1831,13 @@ void flow_running_cascade_written(void)
     flow_running_layout_drop();
 }
 
-void flow_running_cascade_reach_written(const ElementTable *reached, CssPropertyReach reach)
+void flow_running_cascade_reach_written(const ElementTable *reached, bool layout)
 {
     FlowPathCounters *pc = flow_written_counters();
     bool kept;
 
     if (pc == NULL) return;
-    kept = layout_job_kept() && (reach < CSS_REACH_PLANE || layout_job_boxes_written(g_running->layout, reached, reach));
+    kept = layout_job_kept() && (!layout || layout_job_boxes_written(g_running->layout, reached));
     pc->cascade_inputs++;
     if (!kept) {
         flow_running_layout_drop();
@@ -1849,14 +1849,14 @@ void flow_running_cascade_reach_written(const ElementTable *reached, CssProperty
     layout_job_inputs_moved(g_running->layout);
 }
 
-/* A layout input of `el` alone was written, by which its boxes are as `reach` says, and its styles where `style`. */
-static void flow_element_input_written(lxb_dom_element_t *el, CssPropertyReach reach, bool style)
+/* A layout input of `el` alone was written, one its boxes are by where `box` and one its styles are by where `style`. */
+static void flow_element_input_written(lxb_dom_element_t *el, bool box, bool style)
 {
     FlowPathCounters *pc = flow_written_counters();
     bool kept;
 
     if (pc == NULL) return;
-    kept = layout_job_kept() && (reach < CSS_REACH_PLANE || layout_job_box_written(g_running->layout, el, reach));
+    kept = layout_job_kept() && (!box || layout_job_box_written(g_running->layout, el));
     pc->layout_inputs++;
     if (!kept) {
         flow_running_layout_drop();
@@ -1866,8 +1866,8 @@ static void flow_element_input_written(lxb_dom_element_t *el, CssPropertyReach r
     layout_job_inputs_moved(g_running->layout);
 }
 
-void flow_running_effect_written(lxb_dom_element_t *el, CssPropertyReach reach) { flow_element_input_written(el, reach, true); }
-void flow_running_box_written(lxb_dom_element_t *el) { flow_element_input_written(el, CSS_REACH_LAYOUT, false); }
+void flow_running_effect_written(lxb_dom_element_t *el, bool layout) { flow_element_input_written(el, layout, true); }
+void flow_running_box_written(lxb_dom_element_t *el) { flow_element_input_written(el, true, false); }
 
 void flow_running_ink_written(lxb_dom_element_t *el)
 {
@@ -1879,15 +1879,6 @@ void flow_running_ink_written(lxb_dom_element_t *el)
 }
 
 uint64_t flow_running_ink_writes(void) { return g_running != NULL ? g_running->pc.ink_writes : 0; }
-
-void flow_running_bars_moved(void)
-{
-    FlowPathCounters *pc = flow_written_counters();
-
-    if (pc != NULL) pc->bar_moves++;
-}
-
-uint64_t flow_running_bar_moves(void) { return g_running != NULL ? g_running->pc.bar_moves : 0; }
 
 static void flow_layout_drop(Flow *f)
 {

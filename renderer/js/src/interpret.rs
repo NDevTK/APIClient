@@ -2,10 +2,11 @@
 //! into it, and any world of the instance can be run from there, by any thread.
 
 use crate::machine::{self, Machine, Next, Step, Unit};
-use crate::measure::{self, Negative};
+use crate::measure;
 use crate::object::{Class, Environment, More, Object, ObjectValue, Realm, array, function, tag};
 use crate::operate::{self, Kind};
 use crate::origin::Bound;
+use crate::reads::{self, Read};
 use crate::store::{ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown, ask};
@@ -188,7 +189,52 @@ const NATIVES: &[(Home, Name, Native)] = &[
             Answer::Now(at.map_or(Value::int(-1), |at| Value::int(at as i32)))
         },
     ),
+    (
+        Home::StringPrototype,
+        Name::INCLUDES,
+        |interpreter, mem, arguments| {
+            Answer::Now(Value::boolean(stands(
+                interpreter.store,
+                mem,
+                arguments,
+                |a, b| a.contains(b),
+            )))
+        },
+    ),
+    (
+        Home::StringPrototype,
+        Name::STARTS_WITH,
+        |interpreter, mem, arguments| {
+            Answer::Now(Value::boolean(stands(
+                interpreter.store,
+                mem,
+                arguments,
+                |a, b| a.starts_with(b),
+            )))
+        },
+    ),
+    (
+        Home::StringPrototype,
+        Name::ENDS_WITH,
+        |interpreter, mem, arguments| {
+            Answer::Now(Value::boolean(stands(
+                interpreter.store,
+                mem,
+                arguments,
+                |a, b| a.ends_with(b),
+            )))
+        },
+    ),
+    (Home::StringPrototype, Name::SPLIT, |_, _, arguments| {
+        Answer::Run(Machine::Split, [arguments[0], arguments[1], Value::HOLE])
+    }),
 ];
+
+/// §22.1.3.8, .24 and .7 on known texts that are short and well formed: scripts of the tests ask no more yet.
+fn stands(store: &Store, mem: &Mem, arguments: &[Value], how: fn(&str, &str) -> bool) -> bool {
+    let text = |v| text::whole(store, mem, v).to_string();
+    how(&text(arguments[0]), &text(arguments[1]))
+}
 
 /// ECMAScript §7.1.5 ToIntegerOrInfinity ( argument ), or `otherwise` for an argument not given.
 fn position(v: Option<&Value>, otherwise: u32) -> f64 {
@@ -518,7 +564,7 @@ impl<'s> Interpreter<'s> {
         loop {
             let machine = stack.frame()[machine::cell::MACHINE as usize].as_int();
             let leave = match machine {
-                Some(machine) => self.drive(mem, stack, work, Machine::of(machine)),
+                Some(machine) => self.drive(mem, stack, path, work, Machine::of(machine)),
                 None => self.execute(mem, stack, path, work),
             };
             match leave {
@@ -567,6 +613,7 @@ impl<'s> Interpreter<'s> {
         &mut self,
         mem: &mut Mem,
         stack: &mut Stack,
+        path: Ref<Path>,
         work: &mut Work,
         machine: Machine,
     ) -> Leave {
@@ -582,11 +629,26 @@ impl<'s> Interpreter<'s> {
                 mem,
                 frame: stack.frame(),
                 work,
+                path,
             };
             match machine.step(&mut step) {
                 Next::More => {}
                 Next::Return(value) => break value,
                 Next::Call(machine, operands) => return Leave::Call(machine, operands),
+                Next::Ask(question) => match decide(self.store, mem, path, &question) {
+                    // The step runs again; a unit of work is for that it was asked.
+                    Decided::No | Decided::Yes => work.charge(1),
+                    Decided::Not => {
+                        let likely = question.likely(self.store, mem);
+                        // A machine's frame lies on the frame of the instruction that ran it, which says where the path is.
+                        return Leave::Rest(Rest::Fork {
+                            code: u32::MAX,
+                            at: 0,
+                            question,
+                            likely,
+                        });
+                    }
+                },
                 Next::Source { source, example } => {
                     return Leave::Rest(Rest::Source { source, example });
                 }
@@ -688,17 +750,6 @@ impl<'s> Interpreter<'s> {
                     _ => answer!(Question::Compare(Compare::StrictEqual, a, b)),
                 }
             }};
-        }
-        // Asks what a native function's two places leave open, one behind the other.
-        macro_rules! before_native {
-            ($callee:expr, $given:expr) => {
-                if let Some(question) = before_native(store, mem, $callee, $given) {
-                    answer!(question);
-                }
-                if let Some(question) = before_native(store, mem, $callee, $given) {
-                    answer!(question);
-                }
-            };
         }
         // After an instruction that made records.
         macro_rules! made {
@@ -1133,14 +1184,10 @@ impl<'s> Interpreter<'s> {
                     made!();
                 }
                 Op::Array { to, from, count } => {
-                    let mut list = List::with_room(mem, u32::from(count).max(3));
+                    let r = self.array(mem, path);
                     for value in &frame[from as usize..from as usize + count as usize] {
-                        list = list.push(mem, *value);
+                        push(mem, r, *value);
                     }
-                    let elements = More::of(mem, list);
-                    let prototype = mem.get(realm).array_prototype;
-                    let (r, object) = Object::make(mem, Class::Array, self.roots[2], prototype, 2);
-                    object.fill(&[Value::handle::<{ tag::MORE }, _>(elements)]);
                     at!(to) = Value::object(r);
                     made!();
                 }
@@ -1196,15 +1243,19 @@ impl<'s> Interpreter<'s> {
                             }
                         } else {
                             let given = given.to_vec();
-                            before_native!(callee, &given);
-                            at!(to) = self.call_unknown(mem, callee, &given);
+                            match self.call_unknown(mem, callee, &given) {
+                                Answer::Now(value) => at!(to) = value,
+                                Answer::Run(machine, operands) => machine!(machine, operands),
+                            }
                         }
                         made!();
                     } else if as_unknown(callee).is_some() {
                         let first = from as usize + 1;
                         let given = frame[first..first + 1 + count as usize].to_vec();
-                        before_native!(callee, &given);
-                        at!(to) = self.call_unknown(mem, callee, &given);
+                        match self.call_unknown(mem, callee, &given) {
+                            Answer::Now(value) => at!(to) = value,
+                            Answer::Run(machine, operands) => machine!(machine, operands),
+                        }
                         made!();
                     } else {
                         let callee = self.show(mem, callee);
@@ -1458,10 +1509,13 @@ impl<'s> Interpreter<'s> {
                 mem,
                 frame,
                 work: &mut work,
+                path: Ref::NONE,
             };
             match machine.step(&mut step) {
                 Next::More => {}
-                Next::Source { .. } => unreachable!("an example's function reads no source"),
+                Next::Source { .. } | Next::Ask(_) => {
+                    unreachable!("an example's function reads no source and no unknown")
+                }
                 Next::Call(machine, operands) => {
                     frames.push((machine, machine::frame(machine, &operands)))
                 }
@@ -1476,20 +1530,37 @@ impl<'s> Interpreter<'s> {
         }
     }
 
+    /// An array without elements.
+    pub(crate) fn array(&self, mem: &mut Mem, path: Ref<Path>) -> Ref<Object> {
+        let realm = mem.get(path).realm;
+        let list = List::with_room(mem, 3);
+        let elements = More::of(mem, list);
+        let prototype = mem.get(realm).array_prototype;
+        let (r, object) = Object::make(mem, Class::Array, self.roots[2], prototype, 2);
+        object.fill(&[Value::handle::<{ tag::MORE }, _>(elements)]);
+        r
+    }
+
     /// Calls an unknown: what it returns is another one, whose example is what the example of the function returns for
     /// those of the arguments.
     ///
     /// Residual: only a native function's example is called. One of the page's own has effects of which the solver has
     /// to say what they mean in a world where another function might stand; until then such a call stops the run.
-    fn call_unknown(&mut self, mem: &mut Mem, callee: Value, given: &[Value]) -> Value {
+    fn call_unknown(&mut self, mem: &mut Mem, callee: Value, given: &[Value]) -> Answer {
         let native = unknown::example(mem, callee).and_then(|v| v.as_object());
         let native = native.filter(|r| mem.get(*r).is(Class::Native));
         let native = native
             .and_then(|r| mem.get(r).near(0))
             .and_then(Value::as_int);
-        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::SLICE) {
-            let places = cut_places(given);
-            return measure::cut(self.store, mem, given[0], places, Negative::FromEnd);
+        let read = native.filter(|native| NATIVES[*native as usize].0 == Home::StringPrototype);
+        let read = read.and_then(|native| {
+            let name = NATIVES[native as usize].1;
+            reads::read(self.store, mem, name, given)
+        });
+        match read {
+            Some(Read::Now(value)) => return Answer::Now(value),
+            Some(Read::Run(machine, operands)) => return Answer::Run(machine, operands),
+            None => {}
         }
         let examples: Option<Vec<_>> = given.iter().map(|v| unknown::example(mem, *v)).collect();
         assert!(
@@ -1504,16 +1575,7 @@ impl<'s> Interpreter<'s> {
         let mut from = from.filter(|v| unknown::known(mem, *v).is_none());
         let first = from.next().expect("one of them is an unknown");
         let second = from.next().unwrap_or_default();
-        let v = unknown::operate(mem, [first, second], |_, _| example);
-        if native.is_some_and(|native| NATIVES[native as usize].1 == Name::INDEX_OF)
-            && let [this, sought] = *given
-        {
-            let sought = unknown::known(mem, sought);
-            sought
-                .into_iter()
-                .for_each(|sought| measure::measure(mem, v, this, Some(sought)));
-        }
-        v
+        Answer::Now(unknown::operate(mem, [first, second], |_, _| example))
     }
 
     /// A property of an unknown: another unknown, whose example is the example's property. The page's own run would throw
@@ -1579,25 +1641,6 @@ fn apply(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value 
         unknown::made(store, mem, v, unknown::Made::Joined(a, b));
     }
     v
-}
-
-/// The two places that `slice` was given, or what it takes in their stead.
-fn cut_places(given: &[Value]) -> [Value; 2] {
-    let end = given.get(2).copied().filter(|v| *v != Value::UNDEFINED);
-    [
-        given.get(1).copied().unwrap_or(Value::int(0)),
-        end.unwrap_or(Value::double(f64::INFINITY)),
-    ]
-}
-
-/// What a native function asks of an unknown before it runs.
-fn before_native(store: &Store, mem: &Mem, callee: Value, given: &[Value]) -> Option<Question> {
-    let native = unknown::example(mem, callee)?.as_object()?;
-    let native = Some(mem.get(native)).filter(|native| native.is(Class::Native))?;
-    let native = native.near(0).and_then(Value::as_int)?;
-    let slices = NATIVES[native as usize].1 == Name::SLICE;
-    let mut places = cut_places(given).into_iter().filter(|_| slices);
-    places.find_map(|v| measure::before_cut(store, mem, given[0], v))
 }
 
 /// What a question came to: an answer, or something to be done first.
@@ -1681,7 +1724,7 @@ fn elements_of(mem: &Mem, r: Ref<Object>) -> Ref<More> {
     own.expect("an array names its elements")
 }
 
-fn push(mem: &mut Mem, r: Ref<Object>, value: Value) {
+pub(crate) fn push(mem: &mut Mem, r: Ref<Object>, value: Value) {
     let at = elements_of(mem, r);
     let list = mem.get(at).cells().push(mem, value);
     mem.edit(at).set_cells(list);

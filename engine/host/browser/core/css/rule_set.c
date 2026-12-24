@@ -393,11 +393,10 @@ static void rs_named_add(RuleSet *s, const RuleFeature *f)
     s->named[s->named_n++].f = *f;
 }
 
-/* Files each place selector `i`, which ends at `subject`, names a changing state, or where `names` a class or an attribute, in
+/* Files each place the complex selector ending at `subject` names a changing state, or where `names` a class or an attribute, in
    every list nested in it. */
-static void rs_collect_features(RuleSet *s, uint32_t i, const lxb_css_selector_t *subject, bool names)
+static void rs_collect_features(RuleSet *s, uint32_t rule, const lxb_css_selector_t *subject, bool names)
 {
-    const uint32_t rule = s->v[i].rule;
     uint32_t n = 0;
 
     rs_pend(s, &n, subject, false);
@@ -414,7 +413,7 @@ static void rs_collect_features(RuleSet *s, uint32_t i, const lxb_css_selector_t
             const uint32_t has = state == RULE_FEATURE_HAS ? s->feature[state].n + 1 : p.has;
 
             {
-                const RuleFeature f = { rule, i, sel, compound, outer, subject, reach };
+                const RuleFeature f = { rule, sel, compound, outer, subject, reach };
 
                 if (names) rs_named_add(s, &f);
                 else if (state != RULE_FEATURE_STATES) rs_feature_add(&s->feature[state], &f);
@@ -550,7 +549,7 @@ uint32_t rule_set_named(RuleSet *s, RuleKeyKind kind, uint64_t hash, uint32_t *n
 
     DCHECK(s->sealed && (kind == RULE_KEY_CLASS || kind == RULE_KEY_ATTRIBUTE), "a rule set's names were asked of no sealed set or kind");
     if (!s->names_held) {
-        for (uint32_t i = 0; i < s->n; i++) rs_collect_features(s, i, s->v[i].selector->last, true);
+        for (uint32_t i = 0; i < s->n; i++) rs_collect_features(s, s->v[i].rule, s->v[i].selector->last, true);
         qsort(s->named, s->named_n, sizeof *s->named, rs_named_order);
         s->names_held = true;
     }
@@ -615,7 +614,7 @@ void rule_set_add(RuleSet *s, uint32_t rule, lxb_css_selector_list_t *list)
         d->hashes_at = s->hashes_n;
         rs_collect_ancestors(s, list->last);
         d->hashes = s->hashes_n - d->hashes_at;
-        rs_collect_features(s, s->n, list->last, false);
+        rs_collect_features(s, rule, list->last, false);
         s->key[s->n++] = rs_key_of(list->last);
     }
 }

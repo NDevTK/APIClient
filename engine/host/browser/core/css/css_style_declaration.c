@@ -163,7 +163,6 @@
 #include "core/css/css_style_sheet.h"
 #include "core/css/element_rule_collector.h"
 #include "core/css/rule_set.h"
-#include "core/css/selector_filter.h"
 #include "core/dom/shadow_root.h"
 #include "core/dom/slot.h"
 #include "core/css/style_sheet_list.h"
@@ -5310,52 +5309,34 @@ static CssCascadedStyle *cssd_cascaded_style_build(lxb_dom_element_t *el)
     return s;
 }
 
-/* What a change of the declaration of `name` on `el` reaches. */
-static CssomChangeEffect cssd_name_effect(const char *name, const lxb_dom_element_t *el)
-{
-    const CssPropertyReach reach = css_property_effect_reach(name, el);
-
-    return reach == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : reach == CSS_REACH_PLANE ? CSSOM_CHANGE_PLANE : CSSOM_CHANGE_INK;
-}
-
 /* What the declarations of rule `rule` of `view`, parsed as `p`, reach on `el`. */
 static CssomChangeEffect cssd_rule_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, uint32_t rule,
                                          const lxb_dom_element_t *el)
 {
     const CssomExactDeclarations *sd = view->decls != NULL ? view->decls[rule] : NULL;
-    CssomChangeEffect effect = CSSOM_CHANGE_NONE, here;
+    CssomChangeEffect effect = CSSOM_CHANGE_NONE;
     CssdBlock *k;
     unsigned j;
 
     if (sd != NULL) {
-        for (j = 0; j < sd->n && effect != CSSOM_CHANGE_LAYOUT; j++)
-            if (sd->value[j] != NULL && (here = cssd_name_effect(sd->name[j], el)) > effect) effect = here;
+        for (j = 0; j < sd->n; j++) {
+            if (sd->value[j] == NULL) continue;
+            if (css_property_effect_reach(sd->name[j], el) == CSS_REACH_LAYOUT) return CSSOM_CHANGE_LAYOUT;
+            effect = CSSOM_CHANGE_INK;
+        }
         return effect;
     }
     k = cssd_block_new(lxb_css_rule_style(p->rules[rule])->declarations, p->text, p->len);
     for (j = 0; j < k->d.n && effect != CSSOM_CHANGE_LAYOUT; j++)
-        if ((here = cssd_name_effect(k->d.v[j].name, el)) > effect) effect = here;
+        effect = css_property_effect_reach(k->d.v[j].name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;
     css_matched_block_unref(&k->shared);
     return effect;
 }
 
-/* Whether no ancestor of `el` has a name the selector of feature `f` asks of one, as a match finds out (core/css/selector_filter.h).
-   None of them is being written. */
-static bool cssd_ancestors_reject(const CssdSheetParse *p, const RuleFeature *f, lxb_dom_element_t *el)
-{
-    const RuleData *d = rule_set_at(p->set, f->selector);
-    SelectorFilter filter;
-
-    if (d->hashes == 0) return false;
-    selector_filter_init(&filter, lxb_dom_interface_node(el), NULL);
-    return selector_filter_rejects(&filter, rule_set_hashes(p->set, d), d->hashes);
-}
-
 /* What feature `f` of a sheet reaches on `el` and below it, or on `el` alone: each element its rule's subject admits is taken into
-   `reached`. `state` says that a state changes, so the names
-   of every element stand; where an attribute is written, an ancestor's may be the one. */
+   `reached`. */
 static CssomChangeEffect cssd_subject_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, const RuleFeature *f,
-                                            lxb_dom_element_t *el, bool below, bool state, ElementTable *reached)
+                                            lxb_dom_element_t *el, bool below, ElementTable *reached)
 {
     lxb_dom_node_t *const root = lxb_dom_interface_node(el);
     CssomChangeEffect effect = CSSOM_CHANGE_NONE;
@@ -5364,7 +5345,6 @@ static CssomChangeEffect cssd_subject_effect(const CssdSheetParse *p, const CssR
         CssomChangeEffect here;
 
         if (n->type != LXB_DOM_NODE_TYPE_ELEMENT || (below && !rule_feature_subject_admits(f, lxb_dom_interface_element(n)))) continue;
-        if (state && cssd_ancestors_reject(p, f, lxb_dom_interface_element(n))) continue;
         here = cssd_rule_effect(p, view, f->rule, lxb_dom_interface_element(n));
         if (here == CSSOM_CHANGE_NONE) break;
         if (here > effect) effect = here;
@@ -5375,21 +5355,21 @@ static CssomChangeEffect cssd_subject_effect(const CssdSheetParse *p, const CssR
 
 /* The same from an element that matches the feature's own compound. */
 static CssomChangeEffect cssd_feature_effect(const CssdSheetParse *p, const CssRuleCascadeSheet *view, const RuleFeature *f,
-                                            lxb_dom_element_t *el, bool state, ElementTable *reached)
+                                            lxb_dom_element_t *el, ElementTable *reached)
 {
     CssomChangeEffect effect = CSSOM_CHANGE_NONE;
 
     switch (f->reach) {
     case RULE_REACH_ITSELF:
-        return cssd_subject_effect(p, view, f, el, false, state, reached);
+        return cssd_subject_effect(p, view, f, el, false, reached);
     case RULE_REACH_BELOW:
-        return cssd_subject_effect(p, view, f, el, true, state, reached);
+        return cssd_subject_effect(p, view, f, el, true, reached);
     case RULE_REACH_AFTER:
         for (lxb_dom_node_t *n = lxb_dom_interface_node(el)->next; n != NULL; n = n->next) {
             CssomChangeEffect here;
 
             if (n->type != LXB_DOM_NODE_TYPE_ELEMENT) continue;
-            here = cssd_subject_effect(p, view, f, lxb_dom_interface_element(n), true, state, reached);
+            here = cssd_subject_effect(p, view, f, lxb_dom_interface_element(n), true, reached);
             if (here > effect) effect = here;
         }
         return effect;
@@ -5398,7 +5378,7 @@ static CssomChangeEffect cssd_feature_effect(const CssdSheetParse *p, const CssR
     }
     return cssd_subject_effect(p, view, f,
                                lxb_dom_interface_element(document_document_element_of(
-                                   lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document))), true, state, reached);
+                                   lxb_dom_interface_node(lxb_dom_interface_node(el)->owner_document))), true, reached);
 }
 
 /* The parse of sheet `at` of a set, or NULL with `*effect` stated: nothing for a sheet of no rule, and anything for one whose
@@ -5464,7 +5444,7 @@ static CssomChangeEffect cssd_sheet_state_change(const CssdSheetParse *p, const 
             CssomChangeEffect here;
 
             if (!rule_feature_admits(&f[i], c->el[j])) continue;
-            here = cssd_feature_effect(p, view, &f[i], c->el[j], true, reached);
+            here = cssd_feature_effect(p, view, &f[i], c->el[j], reached);
             if (here > effect) effect = here;
         }
     return effect;
@@ -5494,7 +5474,7 @@ static CssomChangeEffect cssd_named_effect(const CssdSheetParse *p, const CssRul
         CssomChangeEffect here;
 
         if (f->rule >= view->n || !rule_feature_moves(f, c->el, c->attr)) continue;
-        here = cssd_feature_effect(p, view, f, c->el, false, reached);
+        here = cssd_feature_effect(p, view, f, c->el, reached);
         if (here > effect) effect = here;
     }
     return effect;
@@ -5596,7 +5576,7 @@ static CssomChangeEffect cssd_inline_change_effect(lxb_dom_element_t *el, const 
                                                                   cssd_before_in_group(of[!side], (unsigned)k)))
                 continue;
             if (x->exact != NULL && (y == NULL || y->exact != NULL))
-                here = cssd_name_effect(x->name, el);
+                here = css_property_effect_reach(x->name, el) == CSS_REACH_LAYOUT ? CSSOM_CHANGE_LAYOUT : CSSOM_CHANGE_INK;
             if (here > effect) effect = here;
         }
     cssd_decls_free(&was);
@@ -5638,7 +5618,7 @@ static CssomChangeEffect cssd_sheet_child_change(const CssdSheetParse *p, const 
 
     for (uint32_t i = 0; i < n; i++) {
         if (f[i].rule >= view->n || !rule_feature_admits(&f[i], c->parent)) continue;
-        here = cssd_feature_effect(p, view, &f[i], c->parent, false, reached);
+        here = cssd_feature_effect(p, view, &f[i], c->parent, reached);
         if (here > effect) effect = here;
     }
     f = rule_set_features(p->set, RULE_FEATURE_HAS, &n);
@@ -5648,7 +5628,7 @@ static CssomChangeEffect cssd_sheet_child_change(const CssdSheetParse *p, const 
         for (lxb_dom_node_t *a = lxb_dom_interface_node(c->parent); a != NULL; a = a->parent)
             for (lxb_dom_node_t *b = a; b != NULL; b = b->prev) {
                 if (b->type != LXB_DOM_NODE_TYPE_ELEMENT || !rule_feature_admits(&f[i], lxb_dom_interface_element(b))) continue;
-                here = cssd_feature_effect(p, view, &f[i], lxb_dom_interface_element(b), false, reached);
+                here = cssd_feature_effect(p, view, &f[i], lxb_dom_interface_element(b), reached);
                 if (here > effect) effect = here;
             }
     }

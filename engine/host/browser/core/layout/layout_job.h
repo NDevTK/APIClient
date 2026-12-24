@@ -221,15 +221,14 @@ bool layout_job_kept_names(const lxb_dom_element_t *el);
 void layout_job_restyled(LayoutJob *job, lxb_dom_element_t *el);
 void layout_job_inputs_moved(LayoutJob *job);
 /* Styles were written that layout reads, those of the `reached` elements and of what is below them alone: `job`'s answers are marked
-   (core/layout/layout_marks.h), and those the marks reach are computed again when they are asked. The paint goes, unless the write
-   moved planes alone (`reach`, core/css/css_property_consumer.h). False where the write may reach another answer, and the job is to
-   be dropped.
+   (core/layout/layout_marks.h), and those the marks reach are computed again when they are asked. The paint goes. False where the
+   write may reach another answer, and the job is to be dropped.
    NAMED RESIDUAL, counters. Not covered: a job that numbered boxes, since the walk that does it reads every box before the one it
    numbers. Next: that walk a node (core/layout/layout_cost.h) its readers' answers are computed from. How its absence shows:
    `_layoutJobsKept` standing for a layout write on a page with an ordered list. */
-bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached, CssPropertyReach reach);
+bool layout_job_boxes_written(LayoutJob *job, const ElementTable *reached);
 /* The same of one element, whose box is otherwise than it was: a value of its effect stack, or the picture it shows. */
-bool layout_job_box_written(LayoutJob *job, lxb_dom_element_t *el, CssPropertyReach reach);
+bool layout_job_box_written(LayoutJob *job, lxb_dom_element_t *el);
 /* The paint kept with `job` (core/paint/kept_paint.h), of a document its answers are of. A shed keeps it. */
 KeptPaint *layout_job_kept_paint(LayoutJob *job);
 /* The log of the writes that kept `job` (core/css/style_write_log.h). */

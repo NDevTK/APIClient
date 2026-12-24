@@ -2491,7 +2491,6 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/scrollahead.h"
 #include "fixture/childunseen.h"
 #include "fixture/framepatch.h"
-#include "fixture/planepatch.h"
 #include "fixture/paintdecode.h"
 #include "fixture/imgmove.h"
 #include "fixture/pngdecode.h"
@@ -3498,7 +3497,6 @@ TF_DOCS[] = {
     { "childunseen", HTML_CHILDUNSEEN },
     { "childkept", HTML_CHILDKEPT },
     { "framepatch", HTML_FRAMEPATCH },
-    { "planepatch", HTML_PLANEPATCH },
     { "keptread", HTML_KEPTREAD },
     { "keptwrite", HTML_KEPTWRITE },
     { "keptstep", HTML_KEPTSTEP },

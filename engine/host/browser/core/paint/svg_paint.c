@@ -496,7 +496,6 @@ static void svg_enter(SvgWalk *w, SvgFrame f)
         double y = svg_geometry_length(el, "y", SVG_AXIS_Y, f.vw, f.vh, 0);
 
         if (target == NULL || svg_chain_has(w, f.chain, target)) return;
-        w->out->draws_in_two_places = w->out->draws_in_two_places || svg_structure_is_in_place(target);
         f.m = svg_matrix_mul(f.m, svg_matrix_translate_scale(x, y, 1, 1));
         f.el = target;
         f.style = css_cascade_pass_instance(target, f.style);

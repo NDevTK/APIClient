@@ -658,8 +658,6 @@ typedef struct {
     /* What display_list_append states of each mark: the place and the clip that stand (display_list_set_state). */
     DisplayState   state;
     uint32_t       scroller_n;    /* the scroll containers its places name */
-    /* Whether a `use` laid marks of an element that is drawn where it stands as well (core/svg/svg_structure.h). */
-    bool           draws_in_two_places;
 } DisplayList;
 
 void display_list_init(DisplayList *dl);

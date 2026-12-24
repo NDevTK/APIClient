@@ -40,7 +40,8 @@ A crate of its own for each part that can be tested alone.
   which operation did it. Joining and cutting move runs and look at no unit; a text no unknown has a part in carries nothing.
   A run may have no units: another text of the unknown would have some there. How a text was put together says the same of any
   text of the unknown (`js/src/origin.rs`): what stands beside its units, and between which places it was cut,
-  counted from an end or by the units that part it. A number that is such a place says so too (`js/src/measure.rs`).
+  counted from an end or by the units that part it. A number that is such a place says so too (`js/src/measure.rs`), and what a
+  page asks with the native functions of a text is said in these terms (`js/src/reads.rs`).
 - **The store.** What a content names is written once and found by what it is. Its numbers depend on what other worlds stored
   first, so a number decides no order and no result that a path can see, and a park for another session writes what it names.
 - **State of a path** is records and nothing else. Declare one with `record!`, make it with `mem.make`, read it with `mem.get`,

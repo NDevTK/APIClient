@@ -3,9 +3,7 @@
 #include <string.h>
 #include <strings.h>
 
-#include "check.h"
 #include "core/svg/svg_length.h"
-#include "core/svg/svg_geometry.h"
 #include "core/svg/svg_structure.h"
 #include "core/svg/svg_uri_reference.h"
 
@@ -62,14 +60,4 @@ lxb_dom_element_t *svg_structure_switch_child(lxb_dom_element_t *sw)
         if (svg_structure_is_element(n) && ss_conditions_true(lxb_dom_interface_element(n)))
             return lxb_dom_interface_element(n);
     return NULL;
-}
-
-bool svg_structure_is_in_place(const lxb_dom_element_t *el)
-{
-    const lxb_dom_node_t *n = &el->node;
-
-    DCHECK(n->ns == LXB_NS_SVG, "where an SVG element is drawn was asked of an element outside the SVG namespace");
-    for (; n != NULL && n->ns == LXB_NS_SVG; n = n->parent)
-        if (!svg_geometry_renderable(lxb_dom_interface_element(n))) return false;
-    return true;
 }

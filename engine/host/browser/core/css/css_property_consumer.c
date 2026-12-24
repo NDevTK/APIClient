@@ -12,7 +12,6 @@
 #include "core/css/css_property_consumer.h"
 #include "core/css/css_shorthand.h"
 #include "core/css/css_style_declaration.h"
-#include "core/svg/svg_structure.h"
 
 typedef struct {
     const char *name;
@@ -200,9 +199,9 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "quotes", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "resize", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "right", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
-    { "rotate", CSS_CONSUMER_LAYOUT, CSS_REACH_PLANE, NULL, true },
+    { "rotate", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "row-gap", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, "css_computed_gap", true },
-    { "scale", CSS_CONSUMER_LAYOUT, CSS_REACH_PLANE, NULL, true },
+    { "scale", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "scroll-margin-bottom", CSS_CONSUMER_INPUT, CSS_REACH_NOTHING, NULL, true },
     { "scroll-margin-left", CSS_CONSUMER_INPUT, CSS_REACH_NOTHING, NULL, true },
     { "scroll-margin-right", CSS_CONSUMER_INPUT, CSS_REACH_NOTHING, NULL, true },
@@ -217,13 +216,13 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "stop-color", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
     { "stop-opacity", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
     { "stroke", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
-    { "stroke-dasharray", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
-    { "stroke-dashoffset", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
+    { "stroke-dasharray", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
+    { "stroke-dashoffset", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
     { "stroke-linecap", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
     { "stroke-linejoin", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
-    { "stroke-miterlimit", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
+    { "stroke-miterlimit", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
     { "stroke-opacity", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
-    { "stroke-width", CSS_CONSUMER_PAINT, CSS_REACH_INK, NULL, true },
+    { "stroke-width", CSS_CONSUMER_PAINT, CSS_REACH_LAYOUT, NULL, true },
     { "tab-size", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, "css_computed_tab_size", true },
     { "table-layout", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "text-align", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
@@ -248,7 +247,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "text-wrap-style", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "top", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "touch-action", CSS_CONSUMER_PLATFORM, CSS_REACH_LAYOUT, NULL, true },
-    { "transform", CSS_CONSUMER_LAYOUT, CSS_REACH_PLANE, NULL, true },
+    { "transform", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "transform-box", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "transform-origin", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, "css_transform_matrix_shown", true },
     { "transform-style", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
@@ -257,7 +256,7 @@ static const CssPropertyConsumerRow ROWS[] = {
     { "transition-duration", CSS_CONSUMER_ANIMATION, CSS_REACH_NOTHING, NULL, true },
     { "transition-property", CSS_CONSUMER_ANIMATION, CSS_REACH_NOTHING, NULL, true },
     { "transition-timing-function", CSS_CONSUMER_ANIMATION, CSS_REACH_NOTHING, NULL, true },
-    { "translate", CSS_CONSUMER_LAYOUT, CSS_REACH_PLANE, NULL, true },
+    { "translate", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
     { "unicode-bidi", CSS_CONSUMER_NONE_YET, CSS_REACH_LAYOUT, NULL, true },
     { "user-select", CSS_CONSUMER_INPUT, CSS_REACH_NOTHING, NULL, true },
     { "visibility", CSS_CONSUMER_LAYOUT, CSS_REACH_LAYOUT, NULL, true },
@@ -298,12 +297,11 @@ CssPropertyReach css_property_reach(const char *name)
 CssPropertyReach css_property_effect_reach(const char *name, const lxb_dom_element_t *el)
 {
     const lxb_dom_node_t *n = &el->node;
-    const CssPropertyReach reach = css_property_reach(name);
 
     if (strcmp(name, "box-shadow") == 0 && n->ns == LXB_NS_HTML &&
         (n->local_name == LXB_TAG_INPUT || n->local_name == LXB_TAG_TEXTAREA || n->local_name == LXB_TAG_SELECT))
         return CSS_REACH_LAYOUT;
-    return n->ns == LXB_NS_SVG && reach != CSS_REACH_NOTHING && !svg_structure_is_in_place(el) ? CSS_REACH_LAYOUT : reach;
+    return css_property_reach(name);
 }
 
 void css_property_consumer_assert(const char *const *names, unsigned count)
