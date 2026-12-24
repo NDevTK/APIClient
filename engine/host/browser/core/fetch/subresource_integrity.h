@@ -1,34 +1,12 @@
-/* SUBRESOURCE INTEGRITY §3.3.2 "Parse metadata" — a request's integrity metadata, read as the hash
- * expressions it names. See subresource_integrity.c.
+/* Subresource Integrity §3.3.2 "Parse metadata": a request's integrity metadata (Fetch §2.2.5 "Requests") as a stream of the hash
+ * expressions it names, for CSP §6.7.2.4 "Does integrity metadata match source list?". The bytes each names are slices of the
+ * caller's string, and one may come twice where §3.3.2 returns a set. Any string is input: an item that is no hash expression is
+ * passed over (step 2.6). A response's bytes are compared with the metadata in the zone (host/zone/src/subresource_integrity.rs),
+ * which has them first.
  *
- * WHY THIS IS ITS OWN COMPONENT AND NOT A FEW LINES INSIDE THE ONE ALGORITHM THAT ASKS. The caller that
- * brought it here is CSP §6.7.2.4 "Does integrity metadata match source list?", whose step 4 is "Let integrity
- * sources be the result of parsing metadata given integrity metadata" and which cites [SRI] for it — so the
- * grammar being read is ANOTHER STANDARD'S, over a string Fetch §2.2.5 "Requests" puts on the request rather
- * than one CSP composed. core/frame/csp_source_list.h says why a matcher that re-derives a grammar is the
- * second reading of it; a matcher that re-derives a DIFFERENT STANDARD'S grammar inside its own file is that
- * defect with the standard's name removed as well, and the next reader has no way to know which document the
- * bytes are being read against.
- *
- * AND IT HAS A SECOND CALLER ALREADY WRITTEN DOWN, which is what settles the question rather than taste:
- * Fetch §4.1 "Main fetch" reads the same field — "If request's integrity metadata is not the empty string" —
- * and hands the bytes to §3.3.4 "Do bytes match metadataList?", which is this same parse followed by a digest
- * this engine already has (core/crypto/secure_hash.h). That check is not built here and is not this file's
- * subject; the parse it will need is.
- *
- * IT IS A CURSOR AND NOT AN OWNED SET, and both halves of that are deliberate. The bytes every expression
- * names are SLICES of the caller's own string, exactly as core/frame/csp_directive_list.h's CspToken is a
- * slice of a policy's text, so there is nothing to allocate, nothing to free and no OOM arm on an algorithm
- * whose whole job is to read. And §3.3.2 returns a SET while this yields a STREAM that can repeat a member:
- * that difference is unobservable to both questions asked of it — whether it is EMPTY, and whether every
- * member of it appears in some other list — because a repeated member that matches still matches and a
- * repeated member that does not still fails. A consumer that needs §3.3.3 "Get the strongest metadata from
- * set"'s ORDERING would need the set itself, and would say so here rather than de-duplicating at its own site.
- *
- * THE STRING IS THE REQUEST'S AND MAY BE ANYTHING AT ALL — it is an author-written attribute value, so a
- * malformed one is INPUT and not a violated invariant. §3.3.2 answers every string: an item whose algorithm
- * is not a valid SRI hash algorithm token is skipped by its own step 2.6, and a string of nothing but spaces
- * yields no expressions at all, which is the empty set its callers read as a positive statement. */
+ * Named residual. Not covered: a `data:` or `blob:` response, which the engine answers itself (Fetch §4.3 "Scheme fetch"). Next diff
+ * builds: §3.3.4 "Do bytes match metadataList?" at that answer. Absence shows as: a script at a `data:` URL whose `integrity` names
+ * other bytes runs. */
 #ifndef ENGINE_HOST_BROWSER_CORE_FETCH_SUBRESOURCE_INTEGRITY_H
 #define ENGINE_HOST_BROWSER_CORE_FETCH_SUBRESOURCE_INTEGRITY_H
 #include <stdbool.h>

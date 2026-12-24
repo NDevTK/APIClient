@@ -41,6 +41,9 @@ Compare two builds by the processor time: the time follows the load of the machi
 never how long it takes.
 `testing/page_visits_native.mjs` visits thirty pages and states the engine processes and their memory after each.
 `testing/page_room_native.mjs` grows a page beside its solver in a memory cgroup too small for both.
+`testing/saved_pages_native.mjs` serves pages kept on disk to a development engine, whose stops it checks against a list of the
+known gaps, and to the shipped one, whose visible text and height it compares with Chrome's.
+`testing/integrity_native.mjs` loads scripts, styles and modules that state an `integrity` and compares each answer with Chrome's.
 `testing/two_sessions_native.mjs` uses it to open the panel, resize and close over sessions
 that share a profile:
 
