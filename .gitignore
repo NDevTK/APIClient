@@ -5,6 +5,7 @@ node_modules
 /renderer/target/
 /renderer_process/target/
 /messages/target/
+/cookies/target/
 /engine/host/out
 /engine/.work
 

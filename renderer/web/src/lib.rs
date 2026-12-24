@@ -5,6 +5,7 @@ pub mod abort;
 pub mod character_data;
 pub mod collection;
 pub mod convert;
+pub mod cookie;
 pub mod document;
 pub mod element;
 pub mod event;
@@ -40,6 +41,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<target::Listener>(),
     Kind::of::<abort::Signal>(),
     Kind::of::<storage::Area>(),
+    Kind::of::<cookie::Cookies>(),
 ];
 
 /// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
@@ -58,7 +60,7 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::Storage, &[storage::MEMBERS]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),
-    (Home::Document, &[document::MEMBERS, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
+    (Home::Document, &[document::MEMBERS, cookie::DOCUMENT, window::WRITES, parent::PARENT, select::PARENT, parent::BY_ID]),
     (Home::HTMLDocument, &[]),
     (Home::XMLDocument, &[]),
     (Home::DocumentType, &[character_data::DOCTYPE, parent::CHILD]),
