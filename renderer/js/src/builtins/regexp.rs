@@ -391,8 +391,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             s.get_name(from, Name::PROTOTYPE, NOW, 8)
         }
         8 => {
-            let above = s.at(NOW).as_object();
-            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, RegexpPrototype));
+            let above = s.class_above(NOW);
             let r = s.interpreter.regexp_under(s.mem, above, Value::HOLE);
             s.set(MADE, Value::object(r));
             let given = [s.at(MADE), s.at(PATTERN), s.at(FLAGS)];

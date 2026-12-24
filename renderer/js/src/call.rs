@@ -1,7 +1,7 @@
 //! ECMAScript §7.3.13 Call ( F, V ), §7.3.14 Construct ( F ) and the [[Call]] and [[Construct]] of each kind of function,
 //! as frames put on the world's stack; and where a result goes that a frame leaves behind.
 
-use crate::builtins::{Call, Home, Run, Stop};
+use crate::builtins::{Call, Home, Role, Run, Stop};
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{self, Machine, Next, native, operands};
@@ -9,7 +9,7 @@ use crate::object::{Class, Elements, Object, ObjectValue, Row, function};
 use crate::operate::Fault;
 use crate::property::{Got, Key};
 use crate::reads::{self, Read};
-use crate::realm::Intrinsic;
+use crate::realm::{Intrinsic, Realm};
 use crate::spot;
 use crate::store::{HIDDEN, Name, ShapeId};
 use crate::text;
@@ -163,6 +163,10 @@ impl<'s> Interpreter<'s> {
             }
             let object = mem.get(r);
             match object.class() {
+                Class::Function | Class::Native if self.leaves_realm(mem, object) => {
+                    let realm = self.realm_of(mem, object).expect("a function has one");
+                    self.cross(mem, stack, realm);
+                }
                 Class::Function => return self.invoke_function(mem, stack, r, call),
                 Class::Native => return self.invoke_native(mem, stack, r, &call),
                 Class::Bound => {
@@ -194,6 +198,37 @@ impl<'s> Interpreter<'s> {
                 _ => return self.not_callable(mem, &call),
             }
         }
+    }
+
+    /// ECMAScript §10.1.14 GetPrototypeFromConstructor ( constructor, intrinsicDefaultProto ), step 4, for an ordinary object: the
+    /// prototype that the constructor's realm has for them.
+    pub fn objects_above(&self, mem: &Mem, constructor: Value) -> Ref<Object> {
+        mem.get(self.realm_behind(mem, constructor))
+            .object_prototype
+    }
+
+    /// The same for the class of a built-in constructor, where the new.target is this.
+    pub fn class_above(
+        &self,
+        mem: &Mem,
+        constructor: Ref<Object>,
+        new_target: Value,
+    ) -> Ref<Object> {
+        let number = mem.get(constructor).own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in has its number") as u32;
+        let (Role::Constructor(home) | Role::Abstract(home)) =
+            self.store.tables.native(number).role
+        else {
+            unreachable!("a constructor asks for the prototype of what it makes")
+        };
+        let home = home.expect("its class has a prototype");
+        Realm::home(mem, self.realm_behind(mem, new_target), home)
+    }
+
+    fn realm_behind(&self, mem: &Mem, constructor: Value) -> Ref<Realm> {
+        let of = constructor.as_object().map(|r| mem.get(r));
+        let realm = of.and_then(|of| self.realm_of(mem, of));
+        realm.unwrap_or(self.realm)
     }
 
     fn not_callable(&mut self, mem: &mut Mem, call: &Invoke) -> Leave {
@@ -249,7 +284,7 @@ impl<'s> Interpreter<'s> {
                         return Leave::Call(Machine::ConstructWith, operands(given));
                     }
                 };
-                let above = above.unwrap_or(mem.get(self.realm).object_prototype);
+                let above = above.unwrap_or_else(|| self.objects_above(mem, call.new_target));
                 call.this = Value::object(self.new_object(mem, above));
             }
             self.push_machine(mem, stack, Machine::Constructed, &operands([call.this]));

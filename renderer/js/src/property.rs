@@ -10,7 +10,7 @@ use crate::object::{
     Accessor, Class, Elements, Environment, Object, ObjectValue, Row, array, flag, function, tag,
 };
 use crate::operate::{self, Kind};
-use crate::realm::Intrinsic;
+use crate::realm::{Intrinsic, Realm};
 use crate::spot::Spot;
 use crate::store::{
     ACCESSOR, CONFIGURABLE, DICTIONARY, ENUMERABLE, Name, PLAIN, ShapeId, Store, WRITABLE,
@@ -499,11 +499,13 @@ impl Interpreter<'_> {
         let object = mem.get(r);
         let number = object.own_cell(function::CODE).as_int();
         let number = number.expect("a function has its number") as u32;
-        let value = if index == function::NAME {
+        // A built-in has a cell more of its own.
+        let index_of = index - u32::from(object.is(Class::Native));
+        let value = if index_of == function::NAME {
             self.first_name(mem, r)
         } else if object.is(Class::Native) {
             let native = self.store.tables.native(number);
-            match index {
+            match index_of {
                 function::LENGTH => Value::int(i32::from(native.length)),
                 _ => panic!("a hole in the cell {index} of a built-in function"),
             }
@@ -524,7 +526,9 @@ impl Interpreter<'_> {
                         (true, true) => Intrinsic::AsyncGeneratorPrototype,
                     };
                     let constructs = function.kind != FunctionKind::Method && !function.generator;
-                    let above = self.intrinsic(mem, above);
+                    // Whoever asks first may be of another realm.
+                    let realm = self.realm_of(mem, mem.get(r)).expect("a function has one");
+                    let above = Realm::get(mem, realm, above);
                     let shape = self.roots[if constructs { 3 } else { 0 }];
                     let (prototype, new) = Object::make(mem, Class::Ordinary, shape, above, 4);
                     if constructs {

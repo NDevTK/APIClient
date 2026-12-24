@@ -40,8 +40,7 @@ pub const NATIVES: &[Native] = &[
             }
             return s.get_name(new, Name::PROTOTYPE, OWN, 1);
         }
-        let above = s.at(OWN).as_object();
-        let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, IteratorPrototype));
+        let above = s.class_above(OWN);
         Next::Return(Value::object(s.interpreter.new_object(s.mem, above)))
     })
     .constructor(IteratorConstructor, IteratorPrototype),

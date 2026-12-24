@@ -143,10 +143,7 @@ fn fill(s: &mut Step<'_, '_>, message: usize, options: usize, done: i32) -> Next
             s.get_name(from, Name::PROTOTYPE, NOW, 1)
         }
         1 => {
-            let callee = s.object(CALLEE);
-            let own = s.interpreter.own(s.mem, callee, Key::Name(Name::PROTOTYPE));
-            let own = own.and_then(|own| own.value.as_object());
-            let above = s.at(NOW).as_object().or(own).expect("an error's prototype");
+            let above = s.class_above(NOW);
             let shape = s.interpreter.roots[0];
             let (r, _) = Object::make(s.mem, Class::Error, shape, above, 3);
             s.set(MADE, Value::object(r));

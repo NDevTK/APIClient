@@ -182,9 +182,11 @@ pub fn made(call: &mut Call<'_, '_>, r: Ref<Object>) -> Result<Value, Stop> {
             .get(call.mem, target, Key::Name(Name::PROTOTYPE))
         {
             Got::Value(v) => {
-                if let Some(prototype) = v.as_object() {
-                    call.mem.edit(r).prototype = prototype;
-                }
+                let prototype = v.as_object().unwrap_or_else(|| {
+                    let interpreter = &call.interpreter;
+                    interpreter.class_above(call.mem, call.callee, call.new_target)
+                });
+                call.mem.edit(r).prototype = prototype;
             }
             Got::Absent => {}
             _ => return Err(Stop::Gap("a new.target whose `prototype` runs code")),

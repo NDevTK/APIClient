@@ -270,6 +270,8 @@ pub struct Tables {
     pub exotic: Exotic,
     /// The number of the function that a module's `import.meta` has as `resolve`, made with what its text was loaded as.
     pub resolve: Option<u32>,
+    /// The machine that asks in which realm the script stands that called it: see `Interpreter::caller`.
+    pub asks_caller: Option<Machine>,
     /// What the crate that added to the tables keeps beside them.
     pub more: Box<dyn Any + Send + Sync>,
     /// What each interpreter keeps for that crate: the scratch of its machines, and nothing of any world.
@@ -344,6 +346,7 @@ impl Tables {
                 deletes: |_, _, _, _| false,
             },
             resolve: None,
+            asks_caller: None,
             more: Box::new(()),
             thread: |_| Box::new(()),
         }
@@ -549,10 +552,11 @@ impl Call<'_, '_> {
     /// Residual: a `prototype` that is a getter or that a proxy answers is not asked. The diff that reads it as a step of
     /// every constructor calls it; until then such a new.target stops the path by name.
     pub fn prototype(&mut self, default: Intrinsic) -> Result<Ref<Object>, Stop> {
-        let default = self.interpreter.intrinsic(self.mem, default);
         let Some(from) = self.new_target.as_object() else {
-            return Ok(default);
+            return Ok(self.interpreter.intrinsic(self.mem, default));
         };
+        let interpreter = &self.interpreter;
+        let default = interpreter.class_above(self.mem, self.callee, self.new_target);
         let key = Key::Name(Name::PROTOTYPE);
         match self.interpreter.get(self.mem, from, key) {
             Got::Value(v) => Ok(v.as_object().unwrap_or(default)),

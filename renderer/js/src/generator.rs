@@ -54,6 +54,13 @@ impl Interpreter<'_> {
     ) -> Leave {
         let list = mem.get(Row::at(frame)).cells;
         let size = list.len() as usize + 1;
+        let function = list.get(mem, u32::from(cell::FUNCTION) - 1);
+        let function = function.and_then(|v| v.as_object());
+        let function = mem.get(function.expect("a frame names its function"));
+        if self.leaves_realm(mem, function) {
+            let realm = self.realm_of(mem, function).expect("a function has one");
+            self.cross(mem, stack, realm);
+        }
         stack.push(mem, size, Value::HOLE, 0, 0, 1);
         let cells = stack.frame();
         for (i, cell) in cells[1..size].iter_mut().enumerate() {

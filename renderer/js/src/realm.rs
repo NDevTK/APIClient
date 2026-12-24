@@ -1,17 +1,20 @@
 //! ECMAScript §9.3 Realms: the intrinsic objects, made at once from the tables of `builtins`.
 
 use crate::builtins::{self, Constant, Home, Native, Role};
-use crate::interpret::Interpreter;
+use crate::interpret::{Interpreter, environment_of};
+use crate::machine::{self, A, B, C, D, E, Machine, Next, OWN, Step, operands};
+use crate::modules;
 use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
 use crate::property::{Key, Place};
 use crate::store::{ACCESSOR, CONFIGURABLE, ENUMERABLE, HIDDEN, Name, ShapeId, WRITABLE};
 use renderer_content::store::{Symbol, SymbolSort};
-use renderer_heap::{List, Mem, Ref, Value, record};
+use renderer_heap::{Frame, List, Mem, Ref, Stack, Value, record};
 
 record! {
     pub struct Realm = 4 {
-        gap: u16,
-        gap2: u32,
+        /// 1 for one that is not the first of its path: see `Interpreter::enter_realm`.
+        pub is_inner: u16,
+        gap: u32,
         pub global: Ref<Object>,
         /// ECMAScript §9.1.1.4 Global Environment Records, [[DeclarativeRecord]]: an object without a prototype whose keys
         /// are the names that the scripts' `let`, `const` and `class` declare, and whose values are `Lexical`s.
@@ -232,7 +235,133 @@ pub fn key_of(store: &renderer_content::store::Store, text: &str) -> Name {
     }
 }
 
+#[inline]
+pub fn realm_value(realm: Ref<Realm>) -> Value {
+    Value::handle::<{ tag::STATE }, _>(realm)
+}
+
+/// Runs in the realm of `A` the machine of the number in `B` on what the cells behind it hold, or what `Interpreter::cross` puts in
+/// its place, and goes back to the realm that ran before.
+pub fn in_realm(s: &mut Step<'_, '_>) -> Next {
+    let realm = |s: &Step<'_, '_>, cell| {
+        s.at(cell)
+            .as_handle::<{ tag::STATE }, _>()
+            .expect("a realm")
+    };
+    if s.stage() == 0 {
+        s.set(HOME, realm_value(s.interpreter.realm));
+        s.catch_at(THREW);
+        let inside = realm(s, A);
+        s.interpreter.enter_realm(s.mem, inside);
+        let machine = Machine::of(s.at(B).as_int().expect("a machine's number"));
+        return s.run(machine, [C, D, E].map(|cell| s.at(cell)), GOT, RETURNED);
+    }
+    let home = realm(s, HOME);
+    s.interpreter.enter_realm(s.mem, home);
+    if s.stage() == RETURNED {
+        Next::Return(s.at(GOT))
+    } else {
+        Next::Throw(s.caught())
+    }
+}
+const HOME: usize = OWN;
+const GOT: usize = OWN + 1;
+const RETURNED: i32 = 1;
+const THREW: i32 = 2;
+
+/// A path has one realm that runs, whichever function that is of: ECMAScript §9.4 Execution Contexts keeps one in each context, and
+/// here a frame of `Machine::InRealm` lies between two that are of different ones. A path of one realm pays nothing for it.
 impl Interpreter<'_> {
+    pub fn enter_realm(&mut self, mem: &mut Mem, realm: Ref<Realm>) {
+        if realm != self.realm {
+            (self.realm, self.is_inner) = (realm, mem.get(realm).is_inner != 0);
+            mem.edit(self.path).realm = realm;
+        }
+    }
+
+    /// The object that is the global one of `old` becomes that of `new`, whose scripts did not run yet, and that of `new` takes what it was:
+    /// HTML §7.2.3 The WindowProxy exotic object, whose [[Window]] is another where a navigation gives the browsing context a new Window.
+    pub fn exchange_globals(&mut self, mem: &mut Mem, old: Ref<Realm>, new: Ref<Realm>) {
+        let [stays, other] = [old, new].map(|realm| mem.get(realm).global);
+        Object::exchange(mem, stays, other);
+        for (realm, global, before) in [(new, stays, other), (old, other, stays)] {
+            mem.edit(realm).global = global;
+            let list = mem.get(realm).intrinsics;
+            list.set(mem, Intrinsic::Global as u32, Value::object(global));
+            let own = self.own(mem, global, Key::Name(self.store.name("globalThis")));
+            if let Some(own) = own.filter(|own| own.value == Value::object(before)) {
+                self.write(mem, global, own.place, Value::object(global));
+            }
+        }
+    }
+
+    /// Whether the function is of another realm than the one that runs.
+    #[inline(always)]
+    pub fn leaves_realm(&self, mem: &Mem, function: &Object) -> bool {
+        (self.is_inner || function.has(flag::INNER)) && self.is_of_another(mem, function)
+    }
+
+    #[inline(never)]
+    fn is_of_another(&self, mem: &Mem, function: &Object) -> bool {
+        self.realm_of(mem, function)
+            .is_some_and(|realm| realm != self.realm)
+    }
+
+    /// ECMAScript §7.3.24 GetFunctionRealm ( obj ), or none for what is no function and for a proxy that was revoked.
+    pub fn realm_of(&self, mem: &Mem, function: &Object) -> Option<Ref<Realm>> {
+        let mut at = function;
+        loop {
+            match at.class() {
+                Class::Function => {
+                    let of = environment_of(at.own_cell(function::ENVIRONMENT));
+                    return Some(modules::realm_of(mem, of));
+                }
+                Class::Native => {
+                    let realm = at.own_cell(function::REALM);
+                    return Some(realm.as_handle::<{ tag::STATE }, _>().expect("a realm"));
+                }
+                Class::Bound | Class::Proxy => at = mem.get(at.own_cell(0).as_object()?),
+                _ => return None,
+            }
+        }
+    }
+
+    /// Whether the function is what its own realm has as this intrinsic.
+    pub fn is_own(&self, mem: &Mem, function: Ref<Object>, of: Intrinsic) -> bool {
+        let realm = self.realm_of(mem, mem.get(function));
+        realm.is_some_and(|realm| Realm::get(mem, realm, of) == function)
+    }
+
+    /// Has what is put on the stack next run in this realm, and the path in the one that it is in once that has returned.
+    #[cold]
+    pub fn cross(&mut self, mem: &mut Mem, stack: &mut Stack, realm: Ref<Realm>) {
+        let given = operands([realm_value(realm)]);
+        self.push_machine(mem, stack, Machine::InRealm, &given);
+        let frame = stack.frame();
+        frame[machine::cell::STAGE as usize] = Value::int(RETURNED);
+        frame[machine::cell::INTO as usize] = Value::int(GOT as i32);
+        frame[machine::cell::CATCH as usize] = Value::int(THREW);
+        frame[HOME] = realm_value(self.realm);
+        self.enter_realm(mem, realm);
+    }
+
+    /// The realm of the script that called what stands on top of the stack.
+    pub fn realm_before(&self, mem: &Mem, stack: &Stack) -> Ref<Realm> {
+        let below = |frame: &Frame| stack.caller(mem, *frame);
+        for frame in std::iter::successors(Some(stack.running()), below) {
+            let cell = |at| stack.cell(mem, frame, at);
+            match cell(machine::cell::MACHINE as usize).as_int() {
+                Some(number) if number == Machine::InRealm.number() => {
+                    let home = cell(HOME).as_handle::<{ tag::STATE }, _>();
+                    return home.expect("a realm");
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        self.realm
+    }
+
     #[inline]
     pub fn intrinsic(&self, mem: &Mem, of: Intrinsic) -> Ref<Object> {
         Realm::get(mem, self.realm, of)
@@ -241,16 +370,31 @@ impl Interpreter<'_> {
     /// A new built-in function, and what it is made with.
     pub fn native(&self, mem: &mut Mem, number: u32, with: Value) -> Ref<Object> {
         let above = mem.get(self.realm).function_prototype;
-        let (r, native) = Object::make(mem, Class::Native, self.roots[4], above, function::ROOM);
+        let (shape, room) = (self.roots[7], function::ROOM + 1);
+        let (r, native) = Object::make(mem, Class::Native, shape, above, room);
         native.set_own_cell(function::CODE, Value::int(number as i32));
         native.set_own_cell(1, with);
+        native.set_own_cell(function::REALM, realm_value(self.realm));
+        if self.is_inner {
+            native.raise(flag::INNER);
+        }
         r
     }
 
-    /// ECMAScript §9.3.1 InitializeHostDefinedRealm ( ), which it leaves as the interpreter's.
-    pub fn make_realm(&mut self, mem: &mut Mem) -> Ref<Realm> {
-        let (realm, _) = mem.make::<Realm>(0);
-        self.realm = realm;
+    /// A new realm beside the one that runs, and goes on to.
+    pub fn another_realm(&mut self, mem: &mut Mem) -> Ref<Realm> {
+        let home = (self.realm, self.is_inner);
+        let new = self.make_realm(mem, true);
+        (self.realm, self.is_inner) = home;
+        new
+    }
+
+    /// ECMAScript §9.3.1 InitializeHostDefinedRealm ( ), which it leaves as the interpreter's. `is_inner`: the path has others that
+    /// were there before.
+    pub fn make_realm(&mut self, mem: &mut Mem, is_inner: bool) -> Ref<Realm> {
+        let (realm, new) = mem.make::<Realm>(0);
+        new.is_inner = is_inner.into();
+        (self.realm, self.is_inner) = (realm, is_inner);
         let tables = &self.store.tables;
         let list = List::of_defaults(mem, tables.homes.len() as u32);
         for (this, home) in tables.homes.iter().enumerate() {
@@ -265,7 +409,7 @@ impl Interpreter<'_> {
                 above.expect("a prototype is made before what has it")
             });
             let shape = match class {
-                Class::Native => self.roots[4],
+                Class::Native => self.roots[7],
                 _ => ShapeId::root(class.own()),
             };
             let (r, new) = Object::make(
@@ -283,6 +427,10 @@ impl Interpreter<'_> {
             match this {
                 FUNCTION => {
                     new.set_own_cell(function::CODE, Value::int(builtins::NOTHING as i32));
+                    new.set_own_cell(function::REALM, realm_value(realm));
+                    if is_inner {
+                        new.raise(flag::INNER);
+                    }
                 }
                 TEXT => new.set_own_cell(0, Value::name(Name::EMPTY.0)),
                 NUMBER => new.set_own_cell(0, Value::int(0)),

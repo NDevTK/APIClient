@@ -740,6 +740,9 @@ pub fn next(stop: Stop) -> Next {
 /// js's tables with the interfaces behind them.
 pub fn tables() -> Tables {
     let mut tables = Tables::new();
+    // What a script without a page has, and none of a page.
+    let is_other = |native: &Native| !matches!(native.name, "createRealm" | "write");
+    tables.natives.retain(is_other);
     let machine = |tables: &mut Tables, name, own, run| {
         let number = tables.natives.len() as u32;
         let machine = Native::of(0, name, 0, Run::Steps(own, run)).role(Role::Loose);

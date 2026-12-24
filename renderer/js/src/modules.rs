@@ -8,7 +8,7 @@ use crate::map::Map;
 use crate::need;
 use crate::object::{Class, Environment, Object, ObjectValue, Row, flag, function, tag};
 use crate::property::{Key, Property};
-use crate::realm::Intrinsic;
+use crate::realm::{Intrinsic, Realm, realm_value};
 use crate::store::{Name, PLAIN};
 use crate::text;
 use crate::unknown::{self, Path, Question, as_unknown};
@@ -64,6 +64,22 @@ const EVALUATED: u16 = 5;
 
 fn handle(r: Ref<Module>) -> Value {
     Value::handle::<{ tag::STATE }, _>(r)
+}
+
+/// The environment that a script begins with, whichever of its functions this one is of.
+fn outermost(mem: &Mem, mut at: Ref<Environment>) -> Ref<Environment> {
+    while let Some(outer) = mem.get(at).outer.some() {
+        at = outer;
+    }
+    at
+}
+
+/// The realm of the script whose function has this environment around it.
+pub fn realm_of(mem: &Mem, inside: Ref<Environment>) -> Ref<Realm> {
+    let realm = Environment::get(mem, outermost(mem, inside), 3);
+    realm
+        .as_handle::<{ tag::STATE }, _>()
+        .expect("a script's realm")
 }
 
 fn module_of(v: Value) -> Ref<Module> {
@@ -435,7 +451,7 @@ impl<'s> Interpreter<'s> {
 
     /// The environment that every function of a text stands in at last: it says what the text was loaded as, and of a module
     /// which it is. `shown`: what the stack of an error says instead of that, a text, or a `Row` of the call that evaluated the text, or a
-    /// hole for the same.
+    /// hole for the same. The last cell is the realm of those functions.
     pub fn root(
         &self,
         mem: &mut Mem,
@@ -443,10 +459,11 @@ impl<'s> Interpreter<'s> {
         module: Value,
         shown: Value,
     ) -> Ref<Environment> {
-        let r = Environment::of(mem, Ref::NONE, 3);
+        let r = Environment::of(mem, Ref::NONE, 4);
         Environment::set(mem, r, 0, script);
         Environment::set(mem, r, 1, module);
         Environment::set(mem, r, 2, shown);
+        Environment::set(mem, r, 3, realm_value(self.realm));
         r
     }
 
@@ -461,11 +478,10 @@ impl<'s> Interpreter<'s> {
 
     fn root_of(&self, mem: &Mem, function: Value) -> Ref<Environment> {
         let function = function.as_object().expect("a frame names its function");
-        let mut at = environment_of(mem.get(function).own_cell(function::ENVIRONMENT));
-        while let Some(outer) = mem.get(at).outer.some() {
-            at = outer;
-        }
-        at
+        outermost(
+            mem,
+            environment_of(mem.get(function).own_cell(function::ENVIRONMENT)),
+        )
     }
 
     /// What the text of a function was loaded as: §16.2.1.10's referrer.

@@ -179,8 +179,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             if length > MOST || most.is_some_and(|most| most > MOST) {
                 return s.range_error("Array buffer allocation failed");
             }
-            let above = s.at(NOW).as_object();
-            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, BufferPrototype));
+            let above = s.class_above(NOW);
             s.work.charge(1 + (length / 64.0) as u64);
             let bytes = Bytes::of(s.mem, length as u32, most.map(|most| most as u32));
             Next::Return(Value::object(
@@ -391,8 +390,7 @@ fn construct_view(s: &mut Step<'_, '_>) -> Next {
                 length: (!resizable || wanted.is_some()).then_some(fixed),
                 element: Element::Uint8,
             };
-            let above = s.at(NOW).as_object();
-            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, DataViewPrototype));
+            let above = s.class_above(NOW);
             let r = s
                 .interpreter
                 .object_of(s.mem, Class::DataView, above, &view.cells());

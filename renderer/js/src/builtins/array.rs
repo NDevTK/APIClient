@@ -251,8 +251,13 @@ pub fn array_species(s: &mut Step<'_, '_>) -> Next {
         1 if made == Value::FALSE => s.give(C, Value::UNDEFINED, 3),
         1 => s.get_name(s.at(A), Name::CONSTRUCTOR, C, 2),
         2 => {
-            if made.as_object().is_none() {
+            let Some(r) = made.as_object() else {
                 return s.to(3);
+            };
+            // Step 4: the Array of another realm stands for this one's.
+            let of = s.mem.get(r);
+            if s.interpreter.leaves_realm(s.mem, of) && s.interpreter.is_own(s.mem, r, OF) {
+                return s.give(C, Value::UNDEFINED, 3);
             }
             s.get_name(made, Name::SPECIES, C, 3)
         }
@@ -285,8 +290,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
             s.get_name(from, Name::PROTOTYPE, OWN, 1)
         }
         _ => {
-            let above = s.at(OWN).as_object();
-            let above = above.unwrap_or(s.mem.get(s.interpreter.realm).array_prototype);
+            let above = s.class_above(OWN);
             let count = s.count();
             let mut one = s.at(A);
             if count == 1 && unknown::example(s.mem, one).is_some_and(|v| v.as_number().is_some()) {

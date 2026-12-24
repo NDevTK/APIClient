@@ -430,8 +430,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         }
         5 => s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, NOW, 6),
         6 => {
-            let above = s.at(NOW).as_object();
-            let above = above.unwrap_or(s.interpreter.intrinsic(s.mem, DatePrototype));
+            let above = s.class_above(NOW);
             let own = [s.at(TIME)];
             let r = s.interpreter.object_of(s.mem, Class::Date, above, &own);
             Next::Return(Value::object(r))

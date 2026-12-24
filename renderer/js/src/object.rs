@@ -109,6 +109,8 @@ pub mod flag {
     pub const CLASS: u8 = 16;
     /// Of a `Platform`: ECMAScript §B.3.6 The [[IsHTMLDDA]] Internal Slot. It can be called, as `Exotic::calls` says.
     pub const UNDETECTABLE: u8 = CLASS;
+    /// Of a function: it was made in a realm that is not the first of its path.
+    pub const INNER: u8 = CLASS;
 }
 
 macro_rules! classes {
@@ -125,8 +127,8 @@ classes! {
     Ordinary = 0,
     /// Its own cells are `function::CODE` and `function::ENVIRONMENT`.
     Function = 2,
-    /// The number of the native function, and what it was made with if anything.
-    Native = 2,
+    /// The number of the native function, what it was made with if anything, and its realm.
+    Native = 3,
     /// ECMAScript §10.4.1 Bound Function Exotic Objects: the target, `this` and a `Row` of the arguments.
     Bound = 3,
     /// Its `Elements`.
@@ -234,6 +236,8 @@ impl Class {
 pub mod function {
     pub const CODE: u32 = 0;
     pub const ENVIRONMENT: u32 = 1;
+    /// Of a native one, which has its length and its name a cell further on than the others.
+    pub const REALM: u32 = 2;
     pub const LENGTH: u32 = 2;
     pub const NAME: u32 = 3;
     pub const PROTOTYPE: u32 = 4;
@@ -341,6 +345,25 @@ impl Object {
     #[inline(always)]
     pub fn set_own_cell(&mut self, index: u32, value: Value) {
         self.cells[index as usize] = value;
+    }
+
+    /// Two objects of one class with rows of one length become each other: whoever names the one finds what the other was.
+    pub fn exchange(mem: &mut Mem, a: Ref<Object>, b: Ref<Object>) {
+        let of = |mem: &Mem, r: Ref<Object>| {
+            let object = mem.get(r);
+            let head = (object.class, object.flags, object.shape, object.prototype);
+            (head, object.cells.to_vec())
+        };
+        let (was_a, was_b) = (of(mem, a), of(mem, b));
+        debug_assert!(
+            was_a.0.0 == was_b.0.0 && was_a.1.len() == was_b.1.len(),
+            "objects that become each other are made alike"
+        );
+        for (r, (head, cells)) in [(a, was_b), (b, was_a)] {
+            let object = mem.edit(r);
+            (object.class, object.flags, object.shape, object.prototype) = head;
+            object.cells.copy_from_slice(&cells);
+        }
     }
 
     /// Cells the row itself holds.
