@@ -14,6 +14,7 @@ pub mod date;
 pub mod decimal;
 pub mod info;
 pub mod list;
+pub mod names;
 pub mod number;
 pub mod pattern;
 pub mod plural;

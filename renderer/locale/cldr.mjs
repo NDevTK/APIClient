@@ -4,7 +4,8 @@
 //   node renderer/locale/cldr.mjs <directory> <chrome>
 //
 // Under the name `version` it says which version of CLDR that is and the SHA-256 of what was read. The directory holds the npm packages
-// cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full and those of CALENDARS of one version, each unpacked in a directory of its name.
+// cldr-core, cldr-bcp47, cldr-numbers-full, cldr-dates-full, cldr-units-full, cldr-misc-full, cldr-localenames-full
+// and those of CALENDARS of one version, each unpacked in a directory of its name.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -24,6 +25,11 @@ const packages = [...read("cldr-core/availableLocales.json").availableLocales.fu
 // Chrome has those with a script and a region by their region alone too.
 const known = [...new Set([...packages, ...packages.map(tag => tag.replace(/^(\w+)-[A-Z][a-z]{3}-(\w+)$/, "$1-$2"))])];
 
+/** The codes that English has names for in CLDR, of which Chrome has fewer. */
+const codesOf = (file, key = file) => Object.keys(read(`cldr-localenames-full/main/en/${file}.json`).main.en.localeDisplayNames[key]).filter(code => !/-(alt|menu)-/.test(code) && code !== "alt");
+const codes = { language: codesOf("languages").concat("az-Arab"), region: codesOf("territories"), script: codesOf("scripts"), variant: codesOf("variants"),
+  calendar: Object.keys(read("cldr-bcp47/bcp47/calendar.json").keyword.u.ca).filter(code => !code.startsWith("_")).concat("ethiopic-amete-alem") };
+
 /** What the page's function gives in Chrome. */
 const ask = (what, ...given) => {
   const at = mkdtempSync(join(tmpdir(), "cldr-"));
@@ -36,7 +42,7 @@ const ask = (what, ...given) => {
     rmSync(at, { recursive: true, force: true });
   }
 };
-const has = ask(known => ({
+const has = ask((known, codes) => ({
   locales: known.filter(tag => Intl.DateTimeFormat.supportedLocalesOf(tag).length && Intl.NumberFormat(tag).resolvedOptions().locale === tag),
   units: Intl.supportedValuesOf("unit"),
   currencies: Intl.supportedValuesOf("currency"),
@@ -79,11 +85,39 @@ const has = ask(known => ({
     const less = format.formatToParts(-1234.5), more = format.formatToParts(1234.5);
     return [system, { minusSign: before(less), plusSign: before(more), decimal: find(less, "decimal"), group: find(less, "group"), exponential: find(less, "exponentSeparator") }];
   }))])),
+  // Its names of languages, regions, scripts, variants and calendars, the short ones where they are others, and of a language with a script
+  // or a region where that has a name of its own. In the last two are the names of what stands for itself.
+  names: Object.fromEntries(known.filter(tag => Intl.NumberFormat(tag).resolvedOptions().locale === tag).map(tag => {
+    const all = {}, formats = {};
+    const say = (type, style, code, languageDisplay = "standard", fallback = "none") => {
+      const format = formats[[type, style, languageDisplay, fallback]] ??= new Intl.DisplayNames(tag, { type, style, languageDisplay, fallback });
+      try {
+        return format.of(code);
+      } catch {}
+    };
+    for (const type of ["language", "region", "script", "calendar"]) {
+      for (const code of codes[type]) {
+        const long = say(type, "long", code, "dialect"), short = say(type, "short", code, "dialect");
+        const isPutTogether = (name, style) => type === "language" && code.includes("-") && name === say(type, style, code);
+        const isNamed = long !== undefined && !isPutTogether(long, "long");
+        if (isNamed) all[`${type}/${code}`] = long;
+        if (short !== undefined && (isNamed ? short !== long : !isPutTogether(short, "short"))) all[`${type}/${code}/short`] = short;
+      }
+    }
+    for (const variant of codes.variant) {
+      const name = say("language", "long", `xx-${variant}`, "standard", "code"), other = say("language", "long", `xx-${variant}`);
+      const [before, behind] = say("language", "long", "xx-QN", "standard", "code").split("QN");
+      if (other !== undefined || !name.toUpperCase().includes(variant.toUpperCase())) all[`variant/${variant.toLowerCase()}`] = name.slice(before.length, name.length - behind.length);
+    }
+    all.one = say("language", "long", "xx-QN", "standard", "code").replace("xx", "{0}").replace("QN", "{1}");
+    all.two = say("language", "long", "xx-Qabc-QN", "standard", "code").replace("xx", "{0}").replace("Qabc", "{1}").replace("QN", "{2}");
+    return [tag, all];
+  })),
   days: Object.fromEntries(known.map(tag => [tag, Intl.NumberFormat(`${tag}-u-nu-latn`, { style: "unit", unit: "day", unitDisplay: "long" }).format(5)])),
   dollars: Object.fromEntries(known.map(tag => [tag, Intl.NumberFormat(`${tag}-u-nu-latn`, { style: "currency", currency: "USD", currencyDisplay: "name", maximumFractionDigits: 0 }).format(5)])),
-}), known);
-const { numberless, dateless, days, dollars, glue, halves, hours, orders, regional, signs, tokyo } = has;
-for (const name of ["numberless", "dateless", "days", "dollars", "glue", "halves", "hours", "orders", "regional", "signs", "tokyo"]) delete has[name];
+}), known, codes);
+const { numberless, dateless, days, dollars, glue, halves, hours, names: displayed, orders, regional, signs, tokyo } = has;
+for (const name of ["numberless", "dateless", "days", "dollars", "glue", "halves", "hours", "names", "orders", "regional", "signs", "tokyo"]) delete has[name];
 
 // The time zones as Chrome's own tables have them: the seconds that each is ahead of UTC at first, then each change as the seconds since
 // the one before and the new seconds ahead, all in base 36 and with a letter where a name of the summer is used from then on, and where a change comes back each year from 2038 on two rules as the TZ
@@ -409,6 +443,7 @@ for (const tag of [...locales].sort((a, b) => depth(a) - depth(b))) {
     const isNamed = tag === "und" || [undefined, tokyo[tag]].includes(named?.metazone?.Japan?.long.standard);
     zones(isNamed ? named : main("dates", "timeZoneNames", tokyo[tag] === "Japan Standard Time" ? "en" : "und").dates.timeZoneNames, set);
     lists(main("misc", "listPatterns", tag).listPatterns, set);
+    for (const [name, text] of Object.entries(displayed[tag] ?? {})) set(`name/${name}`, text);
   }
   said.set(tag, all);
 }
@@ -441,8 +476,11 @@ if (names.length > 65535) throw new Error("more names than 16 bits count");
 const rows = [], keys = [], values = [];
 for (const [i, tag] of locales.entries()) {
   const above = said.get(parent(tag) ?? "und");
-  // The names of zones that the one above has and it has not are said to be none.
-  if (above && said.get(tag).size) for (const name of above.keys()) if (/^zone\/(names|of)\//.test(name) && !said.get(tag).has(name)) said.get(tag).set(name, "");
+  // The names of zones, and what Chrome names, that the one above has and it has not are said to be none.
+  const isSaid = begin => [...said.get(tag).keys()].some(name => name.startsWith("name/") === (begin === "name/"));
+  if (above) for (const begin of ["zone/names/", "zone/of/", "name/"].filter(isSaid)) {
+    for (const name of above.keys()) if (name.startsWith(begin) && !said.get(tag).has(name)) said.get(tag).set(name, "");
+  }
   const own = [...said.get(tag)].filter(([name, text]) => tag === "" || tag === "und" || above.get(name) !== text);
   own.sort((a, b) => place.get(a[0]) - place.get(b[0]));
   const up = tag === "" || tag === "und" ? 0xffff : locales.indexOf(parent(tag));

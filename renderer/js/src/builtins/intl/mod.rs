@@ -4,6 +4,7 @@ pub mod collator;
 pub mod date;
 pub mod list;
 pub mod locale;
+pub mod names;
 pub mod number;
 pub mod plural;
 pub mod relative;
@@ -157,6 +158,12 @@ pub const NATIVES: &[Native] = &[
     }),
     now(LocalePrototype, "getTextInfo", 0, locale::text_info),
     now(LocalePrototype, "getWeekInfo", 0, locale::week_info),
+    steps(Intl, "DisplayNames", 2, 2, construct)
+        .data(Service::DisplayNames as u16)
+        .constructor(DisplayNamesConstructor, DisplayNamesPrototype),
+    supported(DisplayNamesConstructor, Service::DisplayNames),
+    now(DisplayNamesPrototype, "resolvedOptions", 0, resolved).data(Service::DisplayNames as u16),
+    steps(DisplayNamesPrototype, "of", 1, 0, names::of),
     constructor("Segmenter", Service::Segmenter)
         .constructor(SegmenterConstructor, SegmenterPrototype),
     supported(SegmenterConstructor, Service::Segmenter),
@@ -219,7 +226,6 @@ pub const NATIVES: &[Native] = &[
     .getter(),
     steps(Global, "intl date", 1, 1, date::format).role(Role::Loose),
     steps(Global, "intl number", 1, 1, number::format).role(Role::Loose),
-    absent("DisplayNames"),
     absent("DurationFormat"),
     range(DateTimeFormatPrototype, "formatRange"),
     range(DateTimeFormatPrototype, "formatRangeToParts"),
@@ -240,6 +246,7 @@ pub const CONSTANTS: &[ConstantOf] = &[
     tag(RelativeTimeFormatPrototype, "Intl.RelativeTimeFormat"),
     tag(LocalePrototype, "Intl.Locale"),
     tag(SegmenterPrototype, "Intl.Segmenter"),
+    tag(DisplayNamesPrototype, "Intl.DisplayNames"),
     tag(SegmentIteratorPrototype, "Segmenter String Iterator"),
 ];
 
@@ -361,7 +368,7 @@ pub fn settle(
     into: usize,
     then: i32,
 ) -> Next {
-    if given == [Value::UNDEFINED; 2] {
+    if given == [Value::UNDEFINED; 2] && service != Service::DisplayNames {
         let usual = usual(s.interpreter, service);
         s.set_string(into, &usual);
         return s.to(then);
@@ -384,6 +391,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
         Service::Collator => CollatorPrototype,
         Service::ListFormat => ListFormatPrototype,
         Service::Segmenter => SegmenterPrototype,
+        Service::DisplayNames => DisplayNamesPrototype,
         Service::RelativeTimeFormat => RelativeTimeFormatPrototype,
         _ => DateTimeFormatPrototype,
     };
@@ -397,6 +405,7 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
                 | Service::ListFormat
                 | Service::RelativeTimeFormat
                 | Service::Segmenter
+                | Service::DisplayNames
         ) =>
         {
             s.type_error(&format!("Constructor {} requires 'new'", service.name()))

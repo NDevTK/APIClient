@@ -114,6 +114,7 @@ intrinsics! {
     RelativeTimeFormatPrototype = Ordinary ObjectPrototype,
     LocalePrototype = Ordinary ObjectPrototype,
     SegmenterPrototype = Ordinary ObjectPrototype,
+    DisplayNamesPrototype = Ordinary ObjectPrototype,
     SegmentsPrototype = Ordinary ObjectPrototype,
     SegmentIteratorPrototype = Ordinary IteratorPrototype,
     // The constructors, which their entries in the tables make.
@@ -155,6 +156,7 @@ intrinsics! {
     RelativeTimeFormatConstructor = Native FunctionPrototype,
     LocaleConstructor = Native FunctionPrototype,
     SegmenterConstructor = Native FunctionPrototype,
+    DisplayNamesConstructor = Native FunctionPrototype,
     BufferConstructor = Native FunctionPrototype,
     TypedArrayConstructor = Native FunctionPrototype,
     Int8ArrayConstructor = Native TypedArrayConstructor,
