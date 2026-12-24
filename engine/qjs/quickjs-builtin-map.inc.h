@@ -281,6 +281,19 @@ static JSMapRecord *map_next_record(JSMapState *s, struct list_head *el, uint64_
     return NULL;
 }
 
+/* Whether `mr` stands between the records with ordinals below and above its own. The empty shells beside it are no records: one
+   can be the shell of `mr` itself, held by a walk that rests on it, under the same ordinal. */
+static bool map_between_neighbours(const JSMapState *s, const JSMapRecord *mr)
+{
+    const struct list_head *el = mr->link.prev;
+
+    while (el != &s->records && list_entry(el, JSMapRecord, link)->empty) el = el->prev;
+    if (el != &s->records && list_entry(el, JSMapRecord, link)->ord >= mr->ord) return false;
+    el = mr->link.next;
+    while (el != &s->records && list_entry(el, JSMapRecord, link)->empty) el = el->next;
+    return el == &s->records || list_entry(el, JSMapRecord, link)->ord > mr->ord;
+}
+
 /* The last insertion's ordinal (JSMapRecord.ord). */
 static _Thread_local uint64_t g_map_ord;
 
@@ -484,8 +497,7 @@ void JS_MapAddRecord(JSContext *ctx, JSValueConst obj, JSValueConst key, JSValue
         CHECK(mr, "OOM re-adding a Set/Map record during a context switch — the baseline record would be gone "
                   "for every flow with nothing left that could put it back");
         if (ord) mr->ord = ord;
-        DCHECK(s->is_weak || ((mr->link.prev == &s->records || list_entry(mr->link.prev, JSMapRecord, link)->ord < mr->ord) &&
-                                (mr->link.next == &s->records || list_entry(mr->link.next, JSMapRecord, link)->ord > mr->ord)),
+        DCHECK(s->is_weak || map_between_neighbours(s, mr),
                "a Set/Map record was put back out of its insertion order, so a walk resting beside it would skip or "
                "repeat it");
     }
