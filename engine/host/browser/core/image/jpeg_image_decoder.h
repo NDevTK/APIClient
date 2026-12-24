@@ -17,7 +17,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "core/image/color_profile.h"
 #include "core/image/exif_metadata.h"
 #include "core/image/image_decoder.h"
 
@@ -29,9 +28,9 @@ JpegImageReader *jpeg_image_reader_new(const uint8_t *in, size_t n, ImageDecodeG
    MORE while it waits for bytes not yet revealed; any other answer ends the decode, and calling again is
    asserted against. */
 ImageDecodeStatus jpeg_image_reader_decode(JpegImageReader *r, size_t revealed);
-/* The image's APP2 colour profile once its header was read, handed to the caller; NULL before, when it has none
-   Blink would take, or once taken. */
-ColorProfile *jpeg_image_reader_take_profile(JpegImageReader *r);
+/* image_host.h's number for the conversion by the image's APP2 colour profile, once its header was read for a frame, handed to the
+   caller to end; 0 before, when it has none Blink would take or that changes a sample, or once taken. */
+uint32_t jpeg_image_reader_take_profile(JpegImageReader *r);
 /* The image's EXIF metadata once its header was read, owned by the reader; NULL before. */
 const ExifMetadata *jpeg_image_reader_exif(const JpegImageReader *r);
 /* The image's size once its header was read and Blink's SetSize took it; false before. */

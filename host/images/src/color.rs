@@ -14,7 +14,7 @@ mod curve;
 mod icc;
 mod matrix;
 
-use crate::Color;
+use crate::{Color, Samples};
 pub use convert::Conversion;
 use curve::{Curve, Kind, Transfer, transfer};
 use icc::{Profile, Space};
@@ -283,6 +283,19 @@ pub fn to_srgb(color: &Color, grey: bool) -> Vec<Conversion> {
         .unwrap_or_default()
 }
 
+/// The same for a JPEG's or WebP's.
+pub fn of_icc(icc: &[u8], samples: Samples) -> Vec<Conversion> {
+    let fits = |p: &Profile| match samples {
+        Samples::Rgb => p.space == Space::Rgb,
+        Samples::Grey => matches!(p.space, Space::Grey | Space::Rgb),
+        Samples::Cmyk => p.space == Space::Cmyk,
+    };
+    icc::parse(icc)
+        .filter(fits)
+        .map(|p| conversions(&p))
+        .unwrap_or_default()
+}
+
 /// The conversions from `p` to sRGB. One that skcms refuses to make is left out, as
 /// TransformInPlace's release build leaves the samples as they are.
 fn conversions(p: &Profile) -> Vec<Conversion> {
@@ -333,10 +346,9 @@ mod tests {
             let [name, file, chrome] = fields[..] else {
                 panic!("{case}")
             };
-            let (end, _, rgba) = decode(&hex(file), Goal::FirstFrame);
+            let (end, _, rgba, _) = decode(&hex(file), Goal::FirstFrame, usize::MAX);
             assert_eq!(end, End::Done, "{name}");
             let rgb: Vec<u8> = rgba
-                .expect("a picture")
                 .as_chunks::<4>()
                 .0
                 .iter()

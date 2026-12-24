@@ -8,6 +8,7 @@
 #include "core/html/input_value.h"      /* the person typing into a text control, a drive's typing act */
 #include "core/clipboard/data_transfer.h"   /* a drop act's drag data store */
 #include "core/events/drag_event.h"        /* a drop act's DragEvent */
+#include "core/image/image_decoding_store.h"   /* frames RAM pressure drops */
 #include "core/input/mouse_event_manager.h"   /* a click act: a person's click at the listener's target */
 #include "core/input/mouse_wheel_event_manager.h"
 #include "core/input/keyboard_event_manager.h"   /* the person's key act */
@@ -20425,7 +20426,10 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
     bool at_floor = false;
     JSGCCycleStats st;
 
-    if (g_force_layout_shed) engine_shed_layout_jobs(0);
+    if (g_force_layout_shed) {
+        image_decoding_store_shed();
+        engine_shed_layout_jobs(0);
+    }
     if (g_ram_limit == 0) return false;
     JS_GCCycleStats(rt, &st);
     live = (uint64_t)c_alloc_live();
@@ -20447,8 +20451,9 @@ static bool engine_relocate_under_pressure(JSRuntime *rt) {
         g_ram_fp_mark = fp;
     }
     if (live > line && line < g_pressure_target) g_pressure_target = line;
-    /* What is re-derivable goes first, and needs no collection: a job's records are the C heap's own blocks. */
-    if (live > g_pressure_target) engine_shed_layout_jobs(g_pressure_target);
+    /* What is re-derivable goes first, and needs no collection: a frame and a job's records are the C heap's own blocks. */
+    if (live > g_pressure_target) image_decoding_store_shed();
+    if ((uint64_t)c_alloc_live() > g_pressure_target) engine_shed_layout_jobs(g_pressure_target);
     live = (uint64_t)c_alloc_live();
     if (live <= g_pressure_target) {
         /* No episode, or the open one is met. */

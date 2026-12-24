@@ -25,13 +25,11 @@ use rows::Expander;
 /// Skia's kMaxPNGSize, on each side.
 const MAX_SIDE: u32 = 1_000_000;
 
-/// Bytes of a bitmap cleared at once, which is an eighth of the work of making them.
-const CLEARED: usize = 64 * 1024;
-
 /// A frame's rows on their way.
 struct Drawing {
-    frame: Frame,
-    expander: Expander,
+    place: Place,
+    /// None for an indexed image without a palette.
+    expander: Option<Expander>,
     data: Datastream,
     /// An interlaced frame's lines that are left, with the one being read; else how many rows are drawn.
     passes: Option<(Passes, Option<(Pass, u32)>)>,
@@ -46,8 +44,6 @@ pub struct Reader {
     chunks: Chunks,
     ihdr: Option<Ihdr>,
     to_srgb: Vec<Conversion>,
-    /// The most bytes a frame may take.
-    room: u64,
     /// How many frames there are to give: one, or as many as the animation states.
     left: u32,
     /// The next frame is the first. Whether the default image is passed over, which is no part of the animation.
@@ -69,13 +65,11 @@ fn poll<T>(answer: Result<T, Stop>) -> Poll<Result<T, End>> {
 }
 
 impl Reader {
-    /// A reader that makes no frame of more than `room` bytes.
-    pub fn new(bytes: Arc<[u8]>, room: u64) -> Reader {
+    pub fn new(bytes: Arc<[u8]>) -> Reader {
         Reader {
             chunks: Chunks::new(bytes),
             ihdr: None,
             to_srgb: Vec::new(),
-            room,
             left: 0,
             first: true,
             passing: false,
@@ -118,47 +112,38 @@ impl Reader {
         &self.to_srgb
     }
 
-    /// The next frame, once the reader is open; Done after the last, and else why the file has no more of them.
+    /// The next frame, once the reader is open and has drawn the one before; Done after the last, and else why the file has no more of
+    /// them.
     pub fn next_frame(&mut self, work: &mut usize) -> Poll<Result<Frame, End>> {
+        debug_assert!(self.drawing.is_none(), "a frame that is not drawn");
+        if self.left == 0 {
+            return Poll::Ready(Err(End::Done));
+        }
         self.chunks.work = *work;
-        let answer = self.advance();
+        let answer = poll(self.find_frame());
         *work = self.chunks.work;
+        if matches!(answer, Poll::Ready(Err(_))) {
+            self.left = 0;
+        }
         answer
     }
 
-    fn advance(&mut self) -> Poll<Result<Frame, End>> {
-        if self.drawing.is_none() {
-            if self.left == 0 {
-                return Poll::Ready(Err(End::Done));
-            }
-            match ready!(poll(self.find_frame())) {
-                Ok(drawing) => self.drawing = Some(drawing),
-                Err(end) => {
-                    self.left = 0;
-                    return Poll::Ready(Err(end));
-                }
-            }
-        }
-        let mut drawing = self.drawing.take().expect("a frame that is drawn");
-        let end = if drawing.frame.end == End::Done {
-            match poll(drawing.draw(&mut self.chunks)) {
-                Poll::Pending => {
-                    self.drawing = Some(drawing);
-                    return Poll::Pending;
-                }
-                Poll::Ready(answer) => answer.err().unwrap_or(End::Done),
-            }
-        } else {
-            drawing.frame.end
-        };
+    /// Draws the frame `next_frame` gave into `rgba`, transparent black at first, whose rows are `stride` bytes apart, not
+    /// premultiplied and in the file's colours. Answers how it ended. A frame that did not end Done is an animation's last.
+    pub fn draw(&mut self, work: &mut usize, rgba: &mut [u8], stride: usize) -> Poll<End> {
+        self.chunks.work = *work;
+        let drawing = self.drawing.as_mut().expect("a frame to draw");
+        let answer = poll(drawing.draw(&mut self.chunks, rgba, stride));
+        *work = self.chunks.work;
+        let end = ready!(answer).err().unwrap_or(End::Done);
         self.left = if end == End::Done { self.left - 1 } else { 0 };
         self.first = false;
-        drawing.frame.end = end;
-        Poll::Ready(Ok(drawing.frame))
+        self.drawing = None;
+        Poll::Ready(end)
     }
 
     /// Reads up to the next frame's data.
-    fn find_frame(&mut self) -> Result<Drawing, Stop> {
+    fn find_frame(&mut self) -> Result<Frame, Stop> {
         if self.passing {
             self.chunks.pass_image_data()?;
             (self.passing, self.found) = (false, false);
@@ -181,27 +166,10 @@ impl Reader {
         });
         let place = control.place;
         let palette = self.chunks.palette.as_deref();
-        let expander = Expander::new(&ihdr, palette, self.chunks.transparency.as_deref());
-        let rgba = crate::bitmap(place.width, place.height, self.room);
-        let end = match (&expander, &rgba) {
-            (None, _) => End::Corrupt("an indexed image without a palette"),
-            (_, None) => End::NoRoom,
-            _ => End::Done,
-        };
-        Ok(Drawing {
-            frame: Frame {
-                place,
-                duration_ms: control.duration_ms,
-                // PNG §11.3.6.2: before the first frame there is nothing to restore.
-                disposal: match control.disposal {
-                    Disposal::Restore if self.first => Disposal::Clear,
-                    d => d,
-                },
-                over: control.over && !self.first,
-                end,
-                rgba: rgba.unwrap_or_default(),
-            },
-            expander: expander.unwrap_or(Expander::Rgba),
+        let transparency = self.chunks.transparency.as_deref();
+        self.drawing = Some(Drawing {
+            place,
+            expander: Expander::new(&ihdr, palette, transparency),
             data: Datastream::new(ihdr.data_len(&place)),
             passes: ihdr.interlaced.then(|| {
                 let mut passes = Passes::new(place.width, place.height);
@@ -210,34 +178,37 @@ impl Reader {
             }),
             row: 0,
             drawn: false,
+        });
+        Ok(Frame {
+            place,
+            duration_ms: control.duration_ms,
+            // PNG §11.3.6.2: before the first frame there is nothing to restore.
+            disposal: match control.disposal {
+                Disposal::Restore if self.first => Disposal::Clear,
+                d => d,
+            },
+            over: control.over && !self.first,
         })
     }
 }
 
 impl Drawing {
-    /// Draws the rows of the image data into the frame.
-    fn draw(&mut self, chunks: &mut Chunks) -> Result<(), Stop> {
+    /// Draws the rows of the image data into the frame's, which are `stride` bytes apart.
+    fn draw(&mut self, chunks: &mut Chunks, rgba: &mut [u8], stride: usize) -> Result<(), Stop> {
+        let Some(expander) = &self.expander else {
+            return Err(Stop::Broken("an indexed image without a palette"));
+        };
         let ihdr = *chunks.ihdr();
         let distance = ihdr.filter_distance();
-        let place = self.frame.place;
+        let place = self.place;
         let line_len = place.width as usize * 4;
-        let rgba = &mut self.frame.rgba;
-        while rgba.len() < place.height as usize * line_len {
-            chunks.rest()?;
-            rgba.resize(
-                (rgba.len() + CLEARED).min(place.height as usize * line_len),
-                0,
-            );
-            chunks.work = chunks.work.saturating_sub(CLEARED / 8);
-        }
         while !self.drawn {
             chunks.rest()?;
             let Some((passes, line)) = &mut self.passes else {
                 let y = self.row as usize;
                 let len = ihdr.row_len(place.width);
                 let row = self.data.row(chunks, len, distance, y == 0)?;
-                self.expander
-                    .expand(row, &mut self.frame.rgba[y * line_len..][..line_len]);
+                expander.expand(row, &mut rgba[y * stride..][..line_len]);
                 chunks.work = chunks.work.saturating_sub(line_len);
                 self.row += 1;
                 self.drawn = self.row == place.height;
@@ -249,15 +220,15 @@ impl Drawing {
                 .data
                 .row(chunks, ihdr.row_len(columns), distance, at == 0)?;
             let mut reduced = vec![0; columns as usize * 4];
-            self.expander.expand(row, &mut reduced);
+            expander.expand(row, &mut reduced);
             // SkPngRustCodec draws a pixel over its whole block only where the frame's rows, each of the image's width, lie within the
             // bitmap.
             let blocks = place.x == 0 || place.y + place.height < ihdr.height;
             let (across, down) = if blocks { pass.block() } else { (1, 1) };
             let top = pass.top(at);
             let bottom = (top + down).min(place.height);
-            let lines = &mut self.frame.rgba[top as usize * line_len..bottom as usize * line_len];
-            for out in lines.chunks_mut(line_len) {
+            for y in top..bottom {
+                let out = &mut rgba[y as usize * stride..][..line_len];
                 let out = out.as_chunks_mut::<4>().0;
                 for (column, pixel) in reduced.as_chunks::<4>().0.iter().enumerate() {
                     let left = pass.left(column as u32);
@@ -277,7 +248,7 @@ impl Drawing {
 #[cfg(test)]
 mod tests {
     use crate::crc32::crc32;
-    use crate::{Decode, End, Goal, decode};
+    use crate::{End, Goal, decode};
 
     fn bytes(hex: &str) -> Vec<u8> {
         let digit = |b: u8| (b as char).to_digit(16).expect("a hexadecimal digit") as u8;
@@ -300,8 +271,8 @@ mod tests {
             let mut fields = case.split(' ');
             let mut field = || fields.next().expect("a field");
             let (name, file, size) = (field(), bytes(field()), field());
-            let (_, header, _) = decode(&file, Goal::Header);
-            let (_, image, rgba) = decode(&file, Goal::FirstFrame);
+            let (_, header, ..) = decode(&file, Goal::Header, usize::MAX);
+            let (_, image, rgba, _) = decode(&file, Goal::FirstFrame, usize::MAX);
             assert_eq!(
                 header.is_some(),
                 image.is_some(),
@@ -314,8 +285,6 @@ mod tests {
             assert_eq!(format!("{}x{}", image.width, image.height), size, "{name}");
             let pixels = field();
             if pixels != "-" {
-                let nothing = vec![0; image.width as usize * image.height as usize * 4];
-                let rgba = rgba.unwrap_or(nothing);
                 assert_eq!(format!("{:08x}", crc32(&rgba)), pixels, "{name}");
                 read += 1;
             }
@@ -333,39 +302,17 @@ mod tests {
             let mut fields = case.split(' ');
             let name = fields.next().expect("a name");
             let file = bytes(fields.next().expect("its bytes"));
-            let mut steps = 0;
-            let mut parts = Decode::new(file.as_slice().into(), Goal::FirstFrame, u64::MAX);
-            let end = loop {
-                if let Some(end) = parts.step(700) {
-                    break end;
-                }
-                steps += 1;
-                assert!(steps < 10_000, "{name}: no end");
-            };
-            let whole = decode(&file, Goal::FirstFrame);
-            assert_eq!((end, parts.image(), parts.take_rgba()), whole, "{name}");
+            let (end, image, rgba, _) = decode(&file, Goal::FirstFrame, usize::MAX);
+            let parts = decode(&file, Goal::FirstFrame, 700);
+            assert_eq!(
+                (&parts.0, &parts.1, &parts.2),
+                (&end, &image, &rgba),
+                "{name}"
+            );
             if end == End::Done {
-                let made = whole.2.map_or(0, |rgba| rgba.len());
-                assert!(
-                    steps >= made / 5000,
-                    "{name}: {steps} rests for {made} bytes"
-                );
+                assert!(parts.3 >= rgba.len() / 5000, "{name}: {} steps", parts.3);
             }
         }
-    }
-
-    /// A bitmap over the room given is not taken.
-    #[test]
-    fn no_room() {
-        let cases = include_str!("png/testdata/cases.txt");
-        let whole = cases
-            .lines()
-            .find(|l| l.starts_with("c6b8i0-0 "))
-            .expect("a file");
-        let file = bytes(whole.split(' ').nth(1).expect("its bytes"));
-        let mut small = Decode::new(file.as_slice().into(), Goal::FirstFrame, 16);
-        assert_eq!(small.step(usize::MAX), Some(End::NoRoom));
-        assert!(small.image().is_some() && small.take_rgba().is_none());
     }
 
     /// Cut anywhere, a file is Incomplete and keeps the rows of what is there.
@@ -377,18 +324,15 @@ mod tests {
             .find(|l| l.starts_with("c6b8i0-0 "))
             .expect("a whole file");
         let file = bytes(whole.split(' ').nth(1).expect("its bytes"));
-        let (end, full, rgba) = decode(&file, Goal::FirstFrame);
+        let (end, image, full, _) = decode(&file, Goal::FirstFrame, usize::MAX);
         assert_eq!(end, End::Done);
-        let full = full.expect("an image");
-        let height = full.height as usize;
-        let full = rgba.expect("a frame");
+        let height = image.expect("an image").height as usize;
         let mut rows = 0;
         for len in 0..file.len() - 12 {
-            let (end, image, rgba) = decode(&file[..len], Goal::FirstFrame);
+            let (end, image, rgba, _) = decode(&file[..len], Goal::FirstFrame, usize::MAX);
             assert_eq!(end, End::Incomplete, "cut at {len}");
             let Some(image) = image else { continue };
             let row = image.width as usize * 4;
-            let rgba = rgba.expect("a frame begun");
             let drawn = rgba
                 .chunks(row)
                 .zip(full.chunks(row))

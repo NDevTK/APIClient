@@ -41,7 +41,8 @@ JSValue bitmap_image_new(JSContext *ctx, const uint8_t *bytes, size_t n, const I
               idl_slots_put(ctx, img, "height", JS_NewFloat64(ctx, hdr->height)) >= 0 &&
               idl_slots_put(ctx, img, "orientation", JS_NewFloat64(ctx, (double)hdr->orientation)) >= 0 &&
               idl_slots_put(ctx, img, "corsSameOrigin", JS_NewBool(ctx, cors_same_origin)) >= 0 &&
-              idl_slots_put(ctx, img, "revealed", JS_NewFloat64(ctx, 0.0)) >= 0,
+              idl_slots_put(ctx, img, "steps", JS_NewFloat64(ctx, 0.0)) >= 0 &&
+              idl_slots_put(ctx, img, "decoded", JS_FALSE) >= 0,
           "bitmap image: OOM filling its record");
     return img;
 }
@@ -73,91 +74,123 @@ ImageOrientation bitmap_image_drawn_orientation(JSContext *ctx, JSValueConst img
     return bitmap_image_orientation(ctx, img);
 }
 
-bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img, ImageDecoder **cache)
+/* The frame of an SVG image, painted once: undefined before. */
+static JSValue bi_svg_pixels(JSContext *ctx, JSValueConst img, bool paint)
 {
-    JSValue buf, px;
-    const uint8_t *bytes;
-    size_t n = 0, revealed, len = 0;
-    uint32_t w, h, fw = 0, fh = 0;
+    JSValue px = JS_GetPropertyStr(ctx, img, "pixels");
+    LayoutJob *job;
     uint8_t *rgba;
-    ImageDecodeStatus st;
-    ImageDecoder *d;
+    uint32_t w, h;
 
-    DCHECK(JS_IsObject(img) && cache != NULL, "an image decode was stepped with no record or no cache slot");
-    px = JS_GetPropertyStr(ctx, img, "pixels");
-    if (!JS_IsUndefined(px)) {
-        JS_FreeValue(ctx, px);
-        return true;
-    }
-    if (svg_image_is(ctx, img)) {
-        LayoutJob *job = layout_job_take();   /* the paint reads the document's computed values */
+    if (!paint || !JS_IsUndefined(px)) return px;
+    job = layout_job_take();   /* the paint reads the document's computed values */
+    bitmap_image_size(ctx, img, &w, &h);
+    layout_job_enter(job);
+    rgba = svg_image_raster(ctx, img, w, h, (int)w, (int)h);
+    layout_job_leave(job);
+    layout_job_release(job);
+    px = rgba != NULL ? JS_NewArrayBuffer(ctx, rgba, (size_t)w * h * 4, bi_free_pixels, NULL, false) : JS_NULL;
+    CHECK(!JS_IsException(px) && JS_SetPropertyStr(ctx, img, "pixels", JS_DupValue(ctx, px)) >= 0,
+          "bitmap image: OOM holding an SVG image");
+    return px;
+}
 
-        bitmap_image_size(ctx, img, &w, &h);
-        layout_job_enter(job);
-        rgba = svg_image_raster(ctx, img, w, h, (int)w, (int)h);
-        layout_job_leave(job);
-        layout_job_release(job);
-        px = rgba != NULL ? JS_NewArrayBuffer(ctx, rgba, (size_t)w * h * 4, bi_free_pixels, NULL, false) : JS_NULL;
-        CHECK(!JS_IsException(px) && JS_SetPropertyStr(ctx, img, "pixels", px) >= 0, "bitmap image: OOM holding an SVG image");
-        return true;
-    }
-    buf = JS_GetPropertyStr(ctx, img, "bytes");
-    bytes = JS_GetArrayBuffer(ctx, &n, buf);
+static bool bi_decoded(JSContext *ctx, JSValueConst img)
+{
+    JSValue v = JS_GetPropertyStr(ctx, img, "decoded");
+
+    DCHECK(JS_IsBool(v), "a bitmap image record does not say whether its decode has ended; bitmap_image_new writes it");
+    return JS_VALUE_GET_BOOL(v);
+}
+
+/* The record's encoded bytes, which it holds. */
+static const uint8_t *bi_bytes(JSContext *ctx, JSValueConst img, size_t *n)
+{
+    JSValue buf = JS_GetPropertyStr(ctx, img, "bytes");
+    const uint8_t *bytes = JS_GetArrayBuffer(ctx, n, buf);
+
     JS_FreeValue(ctx, buf);
-    DCHECK(bytes != NULL && n > 0, "a bitmap image record holds no bytes; bitmap_image_new copies them in");
-    revealed = (size_t)bi_num(ctx, img, "revealed");
-    d = image_decoder_at(cache, bytes, n, IMAGE_DECODE_FIRST_FRAME, revealed);
-    st = image_decoder_step(d);
-    CHECK(JS_SetPropertyStr(ctx, img, "revealed", JS_NewFloat64(ctx, (double)image_decoder_revealed(d))) >= 0,
-          "bitmap image: OOM writing its decode's coordinate");
-    if (st == IMAGE_DECODE_MORE) return false;
-    /* The decode has ended: the frame, whole or with the rows the decoder wrote and transparent black elsewhere,
-       or none, which composites the same as transparent black. */
-    rgba = image_decoder_take_rgba(d, &len);
-    if (rgba != NULL) {
-        bitmap_image_size(ctx, img, &w, &h);
-        CHECK(image_decoder_size(d, &fw, &fh), "image decoder: a frame was begun with no size read");
-        DCHECKF(fw == w && fh == h && len == (size_t)w * h * 4, "an image's header decoded to the encoded size "
-                "%ux%u and its frame to %ux%u in %zu bytes; both are one decoder's answer over the same bytes", w, h,
-                fw, fh, len);
-        DCHECKF(image_decoder_orientation(d) == bitmap_image_orientation(ctx, img), "an image's header decoded to "
-                "orientation %d and its frame decode to %d over the same bytes", (int)bitmap_image_orientation(ctx, img),
-                (int)image_decoder_orientation(d));
-        px = JS_NewArrayBuffer(ctx, rgba, len, bi_free_pixels, NULL, false);
-        CHECK(!JS_IsException(px), "bitmap image: OOM holding a decoded frame");
-    } else {
-        px = JS_NULL;
+    DCHECK(bytes != NULL && *n > 0, "a bitmap image record holds no bytes; bitmap_image_new copies them in");
+    return bytes;
+}
+
+static void bi_check_header(JSContext *ctx, JSValueConst img, const ImageDecoding *d)
+{
+    uint32_t w, h;
+
+    bitmap_image_size(ctx, img, &w, &h);
+    CHECKF(d->rgba == NULL || (d->header.width == w && d->header.height == h), "an image's header decoded to %ux%u and its "
+           "frame to %ux%u; both are one decoder's answer over the same bytes", w, h, d->header.width, d->header.height);
+    DCHECK(d->rgba == NULL || d->header.orientation == bitmap_image_orientation(ctx, img),
+           "an image's header and its frame decoded to two orientations over the same bytes");
+}
+
+bool bitmap_image_decode_step(JSContext *ctx, JSValueConst img)
+{
+    const ImageDecoding *d;
+    const uint8_t *bytes;
+    uint32_t steps;
+    size_t n = 0;
+
+    DCHECK(JS_IsObject(img), "an image decode was stepped with no record");
+    if (svg_image_is(ctx, img)) {
+        JS_FreeValue(ctx, bi_svg_pixels(ctx, img, true));
+        return true;
     }
-    CHECK(JS_SetPropertyStr(ctx, img, "pixels", px) >= 0, "bitmap image: OOM writing its decoded frame");
-    image_decoder_free(d);
-    *cache = NULL;
+    if (bi_decoded(ctx, img)) return true;
+    bytes = bi_bytes(ctx, img, &n);
+    steps = (uint32_t)bi_num(ctx, img, "steps");
+    d = image_decoding_step(bytes, n, IMAGE_DECODE_FIRST_FRAME, &steps);
+    CHECK(JS_SetPropertyStr(ctx, img, "steps", JS_NewFloat64(ctx, steps)) >= 0, "bitmap image: OOM writing its decode's steps");
+    if (d == NULL) return false;
+    bi_check_header(ctx, img, d);
+    CHECK(JS_SetPropertyStr(ctx, img, "decoded", JS_TRUE) >= 0, "bitmap image: OOM writing its decode's end");
     return true;
 }
 
 bool bitmap_image_frame(JSContext *ctx, JSValueConst img, const uint8_t **rgba, uint32_t *w, uint32_t *h)
 {
-    JSValue px;
-    size_t len = 0;
+    const ImageDecoding *d;
+    const uint8_t *bytes;
+    size_t n = 0;
 
     DCHECK(JS_IsObject(img) && rgba != NULL, "a bitmap image's frame was asked of no record");
-    px = JS_GetPropertyStr(ctx, img, "pixels");
-    if (JS_IsUndefined(px)) return false;
     bitmap_image_size(ctx, img, w, h);
-    *rgba = JS_IsNull(px) ? NULL : JS_GetArrayBuffer(ctx, &len, px);
-    DCHECKF(JS_IsNull(px) || (*rgba != NULL && len == (size_t)*w * *h * 4),
-            "a bitmap image's frame holds %zu bytes for its %ux%u size; this file writes the decoder's whole frame",
-            len, *w, *h);
-    /* The record holds the buffer, so the borrowed pointer outlives this reference. */
-    JS_FreeValue(ctx, px);
+    if (svg_image_is(ctx, img)) {
+        JSValue px = bi_svg_pixels(ctx, img, false);
+        const bool painted = !JS_IsUndefined(px);
+
+        *rgba = !painted || JS_IsNull(px) ? NULL : JS_GetArrayBuffer(ctx, &n, px);
+        /* The record holds the buffer, so the borrowed pointer outlives this reference. */
+        JS_FreeValue(ctx, px);
+        return painted;
+    }
+    if (!bi_decoded(ctx, img)) return false;
+    bytes = bi_bytes(ctx, img, &n);
+    d = image_decoding_of(bytes, n, IMAGE_DECODE_FIRST_FRAME);
+    bi_check_header(ctx, img, d);
+    *rgba = d->rgba;
     return true;
 }
 
 JSValue bitmap_image_pixels(JSContext *ctx, JSValueConst img)
 {
-    JSValue px = JS_GetPropertyStr(ctx, img, "pixels");
+    const uint8_t *rgba;
+    uint32_t w, h;
 
-    DCHECK(!JS_IsUndefined(px), "a bitmap image's pixels were asked for before its decode ended");
-    return px;
+    CHECK(bitmap_image_frame(ctx, img, &rgba, &w, &h), "a bitmap image's pixels were asked for before its decode ended");
+    return rgba == NULL ? JS_NULL : JS_DupValue(ctx, img);
+}
+
+const uint8_t *bitmap_image_pixel_bytes(JSContext *ctx, JSValueConst pixels, size_t *n)
+{
+    const uint8_t *rgba;
+    uint32_t w, h;
+
+    if (JS_IsArrayBuffer(pixels)) return JS_GetArrayBuffer(ctx, n, pixels);
+    if (!bitmap_image_frame(ctx, pixels, &rgba, &w, &h)) return NULL;
+    *n = (size_t)w * h * 4;
+    return rgba;
 }
 
 bool bitmap_image_is_cors_same_origin(JSContext *ctx, JSValueConst img)

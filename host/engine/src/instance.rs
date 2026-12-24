@@ -13,6 +13,7 @@ use wasmtime::{
 use super::abi::{EXPORTS, ExportTable};
 use super::imports;
 use super::protocol::ENGINE_HEAP_MAX;
+use apiclient_images::edge::Edge;
 
 /// A function type spelled `<results>(<params>)` over i32, i64, f32, f64: `i32(i64,i32)`, `(i64)`. An import's
 /// declared type and a host entry's, and an export's and the host's call of it, are compared in this spelling.
@@ -38,6 +39,8 @@ pub struct Host {
     pub output: fn(u8, &[u8]),
     pub storage: Storage,
     pub fonts: Fonts,
+    /// The image decoders, which draw into the instance's memory.
+    pub images: Edge,
     /// The zone's last grant of the platform's room and the heap size it was made at (`grant_room`).
     room: Option<RoomGrant>,
     /// The most the instance's linear memory may hold, as the zone last stated it.
@@ -91,6 +94,7 @@ impl Host {
             output,
             storage,
             fonts,
+            images: Edge::new(),
             room: None,
             ceiling,
         }

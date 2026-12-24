@@ -13,15 +13,13 @@
 #include "quickjs-step.h"
 
 struct CanvasFlush;
-struct ImageDecoder;
 
 /* Whether `v` is an `img`, `video` or `canvas` element. */
 bool canvas_image_source_is(JSContext *ctx, JSValueConst v);
 
-/* The walk that makes the pixels: an image's decode or a canvas's painting, each a re-derivable cache. */
+/* The walk that makes a canvas's pixels, a re-derivable cache. */
 typedef struct {
-    struct ImageDecoder *decoder;
-    struct CanvasFlush  *flush;
+    struct CanvasFlush *flush;
 } CanvasImageWork;
 void canvas_image_work_visit(JSContext *ctx, CanvasImageWork *w, JSStepVisit *v);
 
@@ -33,7 +31,7 @@ typedef enum {
 } CanvasImageUsability;
 
 typedef struct {
-    JSValue pixels;           /* `width` by `height` RGBA, an ArrayBuffer nothing writes; owned */
+    JSValue pixels;           /* `width` by `height` RGBA, of bitmap_image_pixel_bytes; owned */
     JSValue inputs;           /* a canvas's, as canvas_inputs.h's list; owned */
     int     width, height;
     bool    straight;         /* its alpha is not premultiplied */

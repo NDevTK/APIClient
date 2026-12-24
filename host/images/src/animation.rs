@@ -3,8 +3,6 @@
 //!
 //! The numbers are the file's. A player shows a frame of 10 ms or less for 100 ms, as Chrome does.
 
-use crate::End;
-
 /// What becomes of a frame's place before the next one is drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Disposal {
@@ -25,17 +23,13 @@ pub struct Place {
     pub height: u32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
     pub place: Place,
     pub duration_ms: u32,
     pub disposal: Disposal,
     /// Drawn over what is there, and else in its place.
     pub over: bool,
-    /// How its decode ended. A frame that did not end Done is an animation's last.
-    pub end: End,
-    /// `place.width * place.height * 4` bytes, not premultiplied, in the file's colours. None where it has no room or no palette.
-    pub rgba: Vec<u8>,
 }
 
 /// The picture of an image of `width` by `height`.
@@ -49,16 +43,13 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// None where it takes more than `room` bytes.
-    pub fn new(width: u32, height: u32, room: u64) -> Option<Canvas> {
-        let mut rgba = crate::bitmap(width, height, room)?;
-        rgba.resize(width as usize * height as usize * 4, 0);
-        Some(Canvas {
+    pub fn new(width: u32, height: u32) -> Canvas {
+        Canvas {
             width,
-            rgba,
+            rgba: vec![0; width as usize * height as usize * 4],
             last: None,
             under: Vec::new(),
-        })
+        }
     }
 
     /// Each row of `place` in the picture.
@@ -72,8 +63,12 @@ impl Canvas {
             .map(move |row| &mut row[left..left + len])
     }
 
-    /// Draws the next frame and gives the picture it makes.
-    pub fn draw(&mut self, frame: &Frame) -> &[u8] {
+    /// Draws the next frame, whose own pixels are `rgba`, not premultiplied, and gives the picture it makes.
+    pub fn draw(&mut self, frame: &Frame, rgba: &[u8]) -> &[u8] {
+        debug_assert_eq!(
+            rgba.len(),
+            frame.place.width as usize * frame.place.height as usize * 4
+        );
         match self.last.take() {
             Some((place, Disposal::Clear)) => self.rows(place).for_each(|row| row.fill(0)),
             Some((place, Disposal::Restore)) => {
@@ -88,10 +83,7 @@ impl Canvas {
         if frame.disposal == Disposal::Restore {
             self.under = self.rows(place).flat_map(|row| row.to_vec()).collect();
         }
-        for (row, new) in self
-            .rows(place)
-            .zip(frame.rgba.chunks(place.width as usize * 4))
-        {
+        for (row, new) in self.rows(place).zip(rgba.chunks(place.width as usize * 4)) {
             if frame.over {
                 for (d, s) in row
                     .as_chunks_mut::<4>()
@@ -133,9 +125,9 @@ fn over(s: [u8; 4], d: [u8; 4]) -> [u8; 4] {
 mod tests {
     use super::*;
 
-    fn frame(place: [u32; 4], disposal: Disposal, over: bool, pixel: [u8; 4]) -> Frame {
+    fn frame(place: [u32; 4], disposal: Disposal, over: bool, pixel: [u8; 4]) -> (Frame, Vec<u8>) {
         let [x, y, width, height] = place;
-        Frame {
+        let frame = Frame {
             place: Place {
                 x,
                 y,
@@ -145,9 +137,8 @@ mod tests {
             duration_ms: 0,
             disposal,
             over,
-            end: End::Done,
-            rgba: pixel.repeat((width * height) as usize),
-        }
+        };
+        (frame, pixel.repeat((width * height) as usize))
     }
 
     #[test]
@@ -155,8 +146,10 @@ mod tests {
         const RED: [u8; 4] = [255, 0, 0, 255];
         const BLUE: [u8; 4] = [0, 0, 255, 255];
         const HALF: [u8; 4] = [0, 0, 255, 128];
-        let mut c = Canvas::new(2, 1, 8).expect("room for two pixels");
-        let picture = |c: &mut Canvas, f: Frame| c.draw(&f).as_chunks::<4>().0.to_vec();
+        let mut c = Canvas::new(2, 1);
+        let picture = |c: &mut Canvas, (f, rgba): (Frame, Vec<u8>)| {
+            c.draw(&f, &rgba).as_chunks::<4>().0.to_vec()
+        };
         let all = [0, 0, 2, 1];
         let right = [1, 0, 1, 1];
         assert_eq!(
