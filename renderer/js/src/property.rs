@@ -360,7 +360,7 @@ impl Interpreter<'_> {
         let number = object.own_cell(function::CODE).as_int();
         let number = number.expect("a function has its number") as u32;
         let value = if object.is(Class::Native) {
-            let native = crate::builtins::native(number);
+            let native = self.store.tables.native(number);
             match index {
                 function::LENGTH => Value::int(i32::from(native.length)),
                 function::NAME => Value::name(self.store.natives()[number as usize].0),

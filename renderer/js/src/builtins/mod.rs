@@ -8,12 +8,11 @@ use crate::machine::{Machine, Next, Operands, Step};
 use crate::object::{Class, Object, ObjectValue, function};
 use crate::operate::{self, Fault};
 use crate::property::{Got, Key};
-use crate::realm::Intrinsic;
+use crate::realm::{INTRINSICS, Intrinsic};
 use crate::store::{CONFIGURABLE, Name};
 use crate::unknown::as_unknown;
-use renderer_content::store::Store;
+use renderer_content::store as content;
 use renderer_heap::{Mem, Ref, Value};
-use std::sync::LazyLock;
 
 pub mod array;
 pub mod date;
@@ -56,20 +55,25 @@ pub enum Role {
     Getter,
     Setter,
     /// A constructor, which is a property of the global object, and its `prototype`.
-    Constructor(Option<Intrinsic>),
+    Constructor(Option<Home>),
     /// One that is no property of its home.
-    Abstract(Option<Intrinsic>),
+    Abstract(Option<Home>),
     /// Nobody's property.
     Loose,
 }
 
+/// The number of an object that a realm makes for itself: an `Intrinsic`, and from [`crate::realm::HOMES`] on those of the
+/// tables that other crates give.
+pub type Home = u16;
+
+#[derive(Clone, Copy)]
 pub struct Native {
-    pub home: Intrinsic,
+    pub home: Home,
     pub name: &'static str,
     pub length: u8,
     pub role: Role,
     /// The intrinsic it is, if algorithms ask for it.
-    pub is: Option<Intrinsic>,
+    pub is: Option<Home>,
     /// What `this`, the arguments and those behind them are converted to before it runs. One that converts any gives a
     /// result that follows from them alone.
     pub this: To,
@@ -77,6 +81,8 @@ pub struct Native {
     pub rest: To,
     /// Whether it finds units of `this`, a text, by their places: one in pieces is laid flat before.
     pub reads_units: bool,
+    /// What the function reads with [`Call::data`] or [`Step::data`], where many share one `run`.
+    pub data: u16,
     pub run: Run,
 }
 
@@ -84,7 +90,7 @@ pub struct Native {
 pub const CONVERTED: usize = 4;
 
 pub const fn now(home: Intrinsic, name: &'static str, length: u8, run: Now) -> Native {
-    define(home, name, length, Run::Now(run))
+    Native::of(home as Home, name, length, Run::Now(run))
 }
 
 pub const fn steps(
@@ -94,7 +100,7 @@ pub const fn steps(
     own: u8,
     run: fn(&mut Step<'_, '_>) -> Next,
 ) -> Native {
-    define(home, name, length, Run::Steps(own, run))
+    Native::of(home as Home, name, length, Run::Steps(own, run))
 }
 
 /// A machine that is not started where one step suffices.
@@ -106,32 +112,33 @@ pub const fn quick(
     own: u8,
     run: fn(&mut Step<'_, '_>) -> Next,
 ) -> Native {
-    define(home, name, length, Run::Quick(first, own, run))
-}
-
-const fn define(home: Intrinsic, name: &'static str, length: u8, run: Run) -> Native {
-    Native {
-        home,
-        name,
-        length,
-        role: Role::Method,
-        is: None,
-        this: To::Any,
-        takes: &[],
-        rest: To::Any,
-        reads_units: false,
-        run,
-    }
+    Native::of(home as Home, name, length, Run::Quick(first, own, run))
 }
 
 impl Native {
+    pub const fn of(home: Home, name: &'static str, length: u8, run: Run) -> Native {
+        Native {
+            home,
+            name,
+            length,
+            role: Role::Method,
+            is: None,
+            this: To::Any,
+            takes: &[],
+            rest: To::Any,
+            reads_units: false,
+            data: 0,
+            run,
+        }
+    }
+
     pub const fn role(mut self, role: Role) -> Native {
         self.role = role;
         self
     }
 
     pub const fn is(mut self, is: Intrinsic) -> Native {
-        self.is = Some(is);
+        self.is = Some(is as Home);
         self
     }
 
@@ -160,7 +167,7 @@ impl Native {
     }
 
     pub const fn constructor(self, is: Intrinsic, prototype: Intrinsic) -> Native {
-        self.role(Role::Constructor(Some(prototype))).is(is)
+        self.role(Role::Constructor(Some(prototype as Home))).is(is)
     }
 
     pub fn constructs(&self) -> bool {
@@ -189,51 +196,127 @@ pub type ConstantOf = (Intrinsic, &'static str, Constant, u8);
 
 /// %Function.prototype%, which does nothing.
 pub const NOTHING: u32 = 0;
-static ALL: LazyLock<Vec<&'static Native>> = LazyLock::new(|| {
-    [
-        global::NATIVES,
-        object::NATIVES,
-        function_::NATIVES,
-        error::NATIVES,
-        symbol::NATIVES,
-        iterator::NATIVES,
-        array::NATIVES,
-        text::NATIVES,
-        number::NATIVES,
-        map::NATIVES,
-        reflect::NATIVES,
-        promise::NATIVES,
-        regexp::NATIVES,
-        json::NATIVES,
-        date::NATIVES,
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
-});
 
-pub fn all() -> impl Iterator<Item = &'static Native> {
-    ALL.iter().copied()
+/// An object that a realm makes, and the one that is its prototype and stands before it, or none.
+#[derive(Clone, Copy)]
+pub struct Made {
+    pub class: Class,
+    pub above: Option<Home>,
 }
 
-pub fn constants() -> impl Iterator<Item = &'static ConstantOf> {
-    [
-        global::CONSTANTS,
-        error::CONSTANTS,
-        symbol::CONSTANTS,
-        iterator::CONSTANTS,
-        array::CONSTANTS,
-        text::CONSTANTS,
-        number::CONSTANTS,
-        map::CONSTANTS,
-        reflect::CONSTANTS,
-        promise::CONSTANTS,
-        regexp::CONSTANTS,
-        json::CONSTANTS,
-        date::CONSTANTS,
-    ]
-    .into_iter()
-    .flatten()
+/// What a realm is made of. ECMAScript's part is there by itself, and each crate with interfaces of its own adds to it.
+pub struct Tables {
+    pub homes: Vec<Made>,
+    pub natives: Vec<Native>,
+    pub constants: Vec<(Home, &'static str, Constant, u8)>,
+    /// The class of the global object, and its prototype, which stands behind it.
+    pub global: (Class, Home),
+}
+
+impl Tables {
+    pub fn new() -> Tables {
+        let natives = [
+            global::NATIVES,
+            object::NATIVES,
+            function_::NATIVES,
+            error::NATIVES,
+            symbol::NATIVES,
+            iterator::NATIVES,
+            array::NATIVES,
+            text::NATIVES,
+            number::NATIVES,
+            map::NATIVES,
+            reflect::NATIVES,
+            promise::NATIVES,
+            regexp::NATIVES,
+            json::NATIVES,
+            date::NATIVES,
+        ];
+        let constants = [
+            global::CONSTANTS,
+            error::CONSTANTS,
+            symbol::CONSTANTS,
+            iterator::CONSTANTS,
+            array::CONSTANTS,
+            text::CONSTANTS,
+            number::CONSTANTS,
+            map::CONSTANTS,
+            reflect::CONSTANTS,
+            promise::CONSTANTS,
+            regexp::CONSTANTS,
+            json::CONSTANTS,
+            date::CONSTANTS,
+        ];
+        let made = |&(this, class, above): &(Intrinsic, Class, Intrinsic)| Made {
+            class,
+            above: (this != above).then_some(above as Home),
+        };
+        let constant =
+            |&(home, name, value, attributes): &ConstantOf| (home as Home, name, value, attributes);
+        Tables {
+            homes: INTRINSICS.iter().map(made).collect(),
+            natives: natives.concat(),
+            constants: constants.concat().iter().map(constant).collect(),
+            global: (Class::Ordinary, Intrinsic::ObjectPrototype as Home),
+        }
+    }
+
+    #[inline]
+    pub fn native(&self, number: u32) -> &Native {
+        &self.natives[number as usize]
+    }
+
+    /// The number of the function that is nobody's property of this name.
+    pub fn number_of(&self, name: &str) -> u32 {
+        let is_it = |native: &Native| native.role == Role::Loose && native.name == name;
+        let at = self.natives.iter().position(is_it);
+        at.unwrap_or_else(|| panic!("no loose function is called {name}")) as u32
+    }
+
+    pub fn stepped(&self, number: u32) -> fn(&mut Step<'_, '_>) -> Next {
+        match self.native(number).run {
+            Run::Steps(_, run) | Run::Quick(_, _, run) => run,
+            Run::Now(_) => unreachable!("a built-in of one step has no frame"),
+        }
+    }
+
+    pub fn own_cells(&self, number: u32) -> usize {
+        match self.native(number).run {
+            Run::Steps(own, _) | Run::Quick(_, own, _) => own as usize,
+            Run::Now(_) => 0,
+        }
+    }
+
+    /// Whether a built-in function may take one step and no machine.
+    pub fn is_now(&self, object: &Object) -> bool {
+        debug_assert!(object.is(Class::Native), "asked of a built-in");
+        let number = object.own_cell(function::CODE).as_int();
+        let native = self.native(number.expect("its number") as u32);
+        matches!(native.run, Run::Now(_) | Run::Quick(..))
+    }
+
+    /// The names of the functions, as their `name` says: ECMAScript §18 ECMAScript Standard Built-in Objects.
+    pub fn names(&self, store: &content::Store) -> Vec<Name> {
+        let name = |native: &Native| {
+            let name = match native.name.strip_prefix("@@") {
+                Some(symbol) => format!("[Symbol.{symbol}]"),
+                None => native.name.to_owned(),
+            };
+            store.name(&match native.role {
+                Role::Getter => format!("get {name}"),
+                Role::Setter => format!("set {name}"),
+                Role::Loose => String::new(),
+                _ => name,
+            })
+        };
+        self.natives.iter().map(name).collect()
+    }
+}
+
+impl Default for Tables {
+    fn default() -> Tables {
+        Tables::new()
+    }
 }
 
 /// ECMAScript §23.1.3.41 Array.prototype [ %Symbol.unscopables% ].
@@ -255,59 +338,6 @@ pub const UNSCOPABLES: &[&str] = &[
     "toSpliced",
     "values",
 ];
-
-pub fn native(number: u32) -> &'static Native {
-    ALL[number as usize]
-}
-
-/// The number of the function that is nobody's property of this name.
-pub fn number_of(name: &str) -> u32 {
-    let at = ALL.iter().position(|native| {
-        matches!(native.role, Role::Loose | Role::Abstract(_)) && native.name == name
-    });
-    at.unwrap_or_else(|| panic!("no function beside the global object is called {name}")) as u32
-}
-
-pub fn stepped(number: u32) -> fn(&mut Step<'_, '_>) -> Next {
-    match native(number).run {
-        Run::Steps(_, run) | Run::Quick(_, _, run) => run,
-        Run::Now(_) => unreachable!("a built-in of one step has no frame"),
-    }
-}
-
-pub fn own_cells(number: u32) -> usize {
-    match native(number).run {
-        Run::Steps(own, _) | Run::Quick(_, own, _) => own as usize,
-        Run::Now(_) => 0,
-    }
-}
-
-/// Whether a built-in function may take one step and no machine.
-pub fn is_now(object: &Object) -> bool {
-    debug_assert!(object.is(Class::Native), "asked of a built-in");
-    let number = object.own_cell(function::CODE).as_int();
-    matches!(
-        native(number.expect("its number") as u32).run,
-        Run::Now(_) | Run::Quick(..)
-    )
-}
-
-/// The names of the functions, as their `name` says: ECMAScript §18 ECMAScript Standard Built-in Objects.
-pub fn names(store: &Store) -> Vec<Name> {
-    let name = |native: &&Native| {
-        let name = match native.name.strip_prefix("@@") {
-            Some(symbol) => format!("[Symbol.{symbol}]"),
-            None => native.name.to_owned(),
-        };
-        store.name(&match native.role {
-            Role::Getter => format!("get {name}"),
-            Role::Setter => format!("set {name}"),
-            Role::Loose => String::new(),
-            _ => name,
-        })
-    };
-    ALL.iter().map(name).collect()
-}
 
 /// Why a built-in of one step gives no value.
 pub enum Stop {
@@ -351,6 +381,13 @@ impl Call<'_, '_> {
         self.argument(i)
             .as_number()
             .expect("an argument that was converted to a number")
+    }
+
+    /// `Native::data` of the function.
+    pub fn data(&self) -> u16 {
+        let number = self.mem.get(self.callee).own_cell(function::CODE).as_int();
+        let number = number.expect("a built-in's number") as u32;
+        self.store().tables.native(number).data
     }
 
     pub fn store(&self) -> &'_ crate::store::Store {
@@ -449,7 +486,7 @@ impl Interpreter<'_> {
 
     /// A built-in that is nobody's property, made with a value.
     pub fn loose(&self, mem: &mut Mem, name: &str, with: Value) -> Value {
-        Value::object(self.native(mem, number_of(name), with))
+        Value::object(self.native(mem, self.store.tables.number_of(name), with))
     }
 }
 

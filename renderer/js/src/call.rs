@@ -1,7 +1,7 @@
 //! ECMAScript §7.3.13 Call ( F, V ), §7.3.14 Construct ( F ) and the [[Call]] and [[Construct]] of each kind of function,
 //! as frames put on the world's stack; and where a result goes that a frame leaves behind.
 
-use crate::builtins::{self, Call, Run, Stop};
+use crate::builtins::{Call, Home, Run, Stop};
 use crate::convert;
 use crate::interpret::{Interpreter, Leave, Rest};
 use crate::machine::{self, Machine, Next, native, operands};
@@ -133,7 +133,7 @@ pub fn is_constructor(interpreter: &Interpreter<'_>, mem: &Mem, v: Value) -> boo
                 .own_cell(function::CODE)
                 .as_int()
                 .expect("its number");
-            builtins::native(number as u32).constructs()
+            interpreter.store.tables.native(number as u32).constructs()
         }
         Class::Proxy => object.own_cell(2) == Value::int(3),
         _ => false,
@@ -337,7 +337,7 @@ impl<'s> Interpreter<'s> {
         machine: Machine,
         given: &machine::Operands,
     ) {
-        let cells = machine.cells();
+        let cells = machine.cells(self.store);
         stack.push(mem, cells, Value::HOLE, 0, 0, 1);
         let frame = &mut stack.frame()[1..cells];
         frame.copy_from_slice(&machine::frame(machine, given)[1..cells]);
@@ -374,7 +374,10 @@ impl<'s> Interpreter<'s> {
     ) -> Result<Option<Value>, Stop> {
         let object = mem.get(callee);
         let (number, with) = (object.own_cell(function::CODE), object.own_cell(1));
-        let native = builtins::native(number.as_int().expect("a built-in has its number") as u32);
+        let native = self
+            .store
+            .tables
+            .native(number.as_int().expect("a built-in has its number") as u32);
         if new_target != Value::UNDEFINED && !native.constructs() {
             let name = self.show(mem, Value::object(callee));
             return Err(Stop::Throw(
@@ -492,7 +495,7 @@ impl<'s> Interpreter<'s> {
     ) -> Option<Result<Value, Stop>> {
         let number = mem.get(native).own_cell(function::CODE).as_int();
         let number = number.expect("a built-in has its number") as u32;
-        if builtins::native(number).home != Intrinsic::TextPrototype {
+        if self.store.tables.native(number).home != Intrinsic::TextPrototype as Home {
             return None;
         }
         let name = self.store.natives()[number as usize];
@@ -661,7 +664,7 @@ impl<'s> Interpreter<'s> {
             .own_cell(function::CODE)
             .as_int()
             .expect("its number") as u32;
-        let cells = Machine::native(number).cells();
+        let cells = Machine::native(number).cells(self.store);
         stack.push(mem, cells, Value::HOLE, 0, 0, 1);
         stack.frame()[1..cells].copy_from_slice(&frame[1..cells]);
     }

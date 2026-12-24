@@ -173,6 +173,24 @@ classes! {
     AsyncFromSync = 2,
     /// ECMAScript §10.4.6 Module Namespace Exotic Objects.
     Namespace = 1,
+    /// DOM §4.9 Interface Element: the parent, the previous and the next sibling and the document, as every node has them;
+    /// then the first and the last child, the name and the attributes.
+    Element = 8,
+    /// DOM §4.10 Interface CharacterData: the links of a node, then the data and for an instruction the target.
+    TextNode = 5,
+    CDataSection = 5,
+    Comment = 5,
+    ProcessingInstruction = 6,
+    /// DOM §4.6 Interface DocumentType: the links, the name and the two identifiers.
+    DocumentType = 7,
+    /// DOM §4.5 Interface Document: the links, the first and the last child, the changes to its trees, and its state.
+    Document = 8,
+    /// DOM §4.7 Interface DocumentFragment: the links, and the first and the last child; a shadow root has its host and its
+    /// own state too (§4.8).
+    DocumentFragment = 6,
+    ShadowRoot = 8,
+    /// DOM §4.9.2 Interface Attr: the links, the element, the name and the value.
+    Attr = 7,
 }
 
 impl Class {

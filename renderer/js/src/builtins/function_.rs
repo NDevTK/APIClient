@@ -1,6 +1,6 @@
 //! ECMAScript §20.2 Function Objects.
 
-use crate::builtins::{Native, Role, now, steps, tail};
+use crate::builtins::{Home, Native, Role, now, steps, tail};
 use crate::call::Args;
 use crate::convert::{Unary, integer};
 use crate::machine::native::{A, B, NEW_TARGET, OWN, THIS};
@@ -24,17 +24,19 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "GeneratorFunction", 1, 3, |s| {
         dynamic(s, "", Form::Generator)
     })
-    .role(Role::Abstract(Some(GeneratorFunctionPrototype)))
+    .role(Role::Abstract(Some(GeneratorFunctionPrototype as Home)))
     .is(GeneratorFunctionConstructor),
     steps(Global, "AsyncFunction", 1, 3, |s| {
         dynamic(s, "async ", Form::Async)
     })
-    .role(Role::Abstract(Some(AsyncFunctionPrototype)))
+    .role(Role::Abstract(Some(AsyncFunctionPrototype as Home)))
     .is(AsyncFunctionConstructor),
     steps(Global, "AsyncGeneratorFunction", 1, 3, |s| {
         dynamic(s, "async ", Form::AsyncGenerator)
     })
-    .role(Role::Abstract(Some(AsyncGeneratorFunctionPrototype)))
+    .role(Role::Abstract(Some(
+        AsyncGeneratorFunctionPrototype as Home,
+    )))
     .is(AsyncGeneratorFunctionConstructor),
     // §19.2.1 eval ( x ), called as any function is.
     steps(Global, "eval", 1, 0, |s| match s.frame[A] {

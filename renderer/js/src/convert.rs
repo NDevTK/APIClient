@@ -341,7 +341,11 @@ pub fn coerce(s: &mut Step<'_, '_>) -> Next {
     let at = s.stage() as usize;
     let callee = s.object(A);
     let number = s.mem.get(callee).own_cell(crate::object::function::CODE);
-    let native = crate::builtins::native(number.as_int().expect("a built-in's number") as u32);
+    let native = s
+        .interpreter
+        .store
+        .tables
+        .native(number.as_int().expect("a built-in's number") as u32);
     let row = s.row(C);
     let takes = |i: usize| native.takes.get(i).copied().unwrap_or(native.rest);
     // Two stages for each value: its primitive value, and what is made of that.

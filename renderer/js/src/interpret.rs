@@ -3,7 +3,6 @@
 
 use crate::access::{Decided, above, compared, decide, plain, takes_key, wants_primitive};
 use crate::bigint;
-use crate::builtins;
 use crate::call::{Args, Invoke, is_constructor, receive};
 use crate::convert::Unary;
 use crate::date::Zone;
@@ -1507,7 +1506,7 @@ impl<'s> Interpreter<'s> {
                     }
                     if let (Some(r), Some(object)) = (r, object)
                         && object.is(Class::Native)
-                        && builtins::is_now(object)
+                        && self.store.tables.is_now(object)
                     {
                         let first = from as usize + 1;
                         let given = &frame[first..first + 1 + count as usize];

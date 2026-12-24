@@ -1,7 +1,7 @@
 //! The store of an instance as the JavaScript engine needs it: the names and code of renderer-content, and the shapes of
 //! objects, which are contents too.
 
-use crate::builtins;
+use crate::builtins::Tables;
 use crate::pattern::Patterns;
 use renderer_base::{Numbered, Shelf};
 use renderer_content::store as content;
@@ -63,6 +63,8 @@ pub struct Store {
     indexes: Mutex<Indexes>,
     /// The names of the built-in functions, by the function's number.
     natives: OnceLock<Box<[Name]>>,
+    /// What a realm is made of.
+    pub tables: Tables,
 }
 
 impl Deref for Store {
@@ -78,6 +80,13 @@ impl Store {
         Store::default()
     }
 
+    pub fn with(tables: Tables) -> Store {
+        Store {
+            tables,
+            ..Store::default()
+        }
+    }
+
     fn indexes(&self) -> MutexGuard<'_, Indexes> {
         self.indexes.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -90,7 +99,7 @@ impl Store {
     /// The names of the built-in functions.
     pub fn natives(&self) -> &[Name] {
         self.natives
-            .get_or_init(|| builtins::names(&self.content).into())
+            .get_or_init(|| self.tables.names(&self.content).into())
     }
 
     /// The shape of an object with no key, whose first `inside` cells are its class's own.
