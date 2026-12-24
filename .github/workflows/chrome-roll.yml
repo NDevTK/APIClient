@@ -1,5 +1,5 @@
-# What a roll of the followed Chrome (engine/followed_chromium.json, docs/spec/network-stack.md) has to look at:
-# engine/chrome_roll.mjs's list of the cited upstream files that differ, and the next version measured on each platform
+# What a roll of the followed Chrome (tools/followed_chromium.json, docs/spec/network-stack.md) has to look at:
+# tools/chrome_roll.mjs's list of the cited upstream files that differ, and the next version measured on each platform
 # beside the followed one (measure-chrome.yml). Once a day it looks at Chrome's stable channel and reports when its
 # major version has left the followed one's, once per stable version; started by hand it reports on the version named.
 # The report is committed to the ci-results branch as ci/chrome-<version>/<name>.md. The roll is a commit someone makes.
@@ -35,7 +35,7 @@ jobs:
         env:
           NAMED: ${{ inputs.chrome }}
         run: |
-          node engine/chrome_roll.mjs --stable > versions.txt
+          node tools/chrome_roll.mjs --stable > versions.txt
           followed=$(sed -n 's/^followed //p' versions.txt) stable=$(sed -n 's/^stable //p' versions.txt)
           next="${NAMED:-$stable}" roll=false
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
@@ -55,7 +55,7 @@ jobs:
           set +e
           . testing/ci/report.sh
           report_open "$RUNNER_TEMP/result/roll.md" "Chrome $FOLLOWED to $NEXT"
-          step "chrome_roll" bash -c 'node engine/chrome_roll.mjs "$1" "$2" --dir "$3" > "$3.txt"' - \
+          step "chrome_roll" bash -c 'node tools/chrome_roll.mjs "$1" "$2" --dir "$3" > "$3.txt"' - \
             "$FOLLOWED" "$NEXT" "$RUNNER_TEMP/roll"
           { echo '```'; cat "$RUNNER_TEMP/roll.txt"; echo '```'; } >> "$out"
           report_close

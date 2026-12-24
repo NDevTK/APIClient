@@ -1,6 +1,6 @@
 // Chrome's platform row on this OS and its brands, read from a capture of testing/fetch_metadata_site.mjs
 // (testing/wire_capture.mjs --chrome ... --site): the navigator values its page reported and the request fields
-// its navigation carried, in engine/followed_chromium.json's shapes, the row under this OS's key. It checks that
+// its navigation carried, in tools/followed_chromium.json's shapes, the row under this OS's key. It checks that
 // the capture is <version>'s, that a followed build reported the file's brands and row, and that what the page read
 // is what the wire said (User-Agent, Sec-CH-UA, Sec-CH-UA-Mobile, Sec-CH-UA-Platform), and exits 1 naming each
 // disagreement. <version> is the followed one where it is absent; a roll names the next.

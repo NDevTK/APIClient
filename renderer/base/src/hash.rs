@@ -1,6 +1,8 @@
-//! A hash for what the store finds by content: eight bytes at a time, since the texts of pages are long.
+//! Hashes: one for what the store finds by content, eight bytes at a time since the texts of pages are long, and one for
+//! tables whose keys are numbers.
 
-use std::hash::{BuildHasher, Hasher, RandomState};
+use std::collections::HashMap;
+use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
 
 /// Begins each hash with a number of its own, so that a page cannot know which texts collide.
 #[derive(Clone, Copy)]
@@ -57,6 +59,35 @@ impl Hasher for Mix {
         self.0
     }
 }
+
+/// For keys that are numbers: a table's order is never read.
+#[derive(Default)]
+pub struct NumberHasher(u64);
+
+impl Hasher for NumberHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0 ^ self.0 >> 32
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.write_u32(u32::from(*byte));
+        }
+    }
+
+    #[inline]
+    fn write_u32(&mut self, number: u32) {
+        self.write_u64(u64::from(number));
+    }
+
+    #[inline]
+    fn write_u64(&mut self, number: u64) {
+        self.0 = (self.0.rotate_left(5) ^ number).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+pub type Numbered<K, V> = HashMap<K, V, BuildHasherDefault<NumberHasher>>;
 
 #[cfg(test)]
 mod tests {

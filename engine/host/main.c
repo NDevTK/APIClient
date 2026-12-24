@@ -2419,8 +2419,7 @@ QJS_EXPORT unsigned qjs_paint_bytes(void)
 
 /* Whether the world `qjs_paint` last read had a painted frame: 0 is a world no rendering opportunity painted (the
    image is NULL), 1 a frame, whose region may still be empty. Two facts a NULL image cannot separate. Its reader
-   is test_forced.c's `abi_paint`, which says which of the two an empty image is; testing/render_raster.mjs does
-   not ask it. */
+   is test_forced.c's `abi_paint`, which says which of the two an empty image is. */
 QJS_EXPORT int qjs_paint_framed(void)
 {
     DCHECK(g_painted, "whether a frame was painted was asked before qjs_paint read one — the pair is ordered as "
@@ -3178,28 +3177,6 @@ QJS_EXPORT void qjs_request_park(void)
    cold_park_set_room). Stated again before each park, since another instance's park takes of the same store. */
 QJS_EXPORT void qjs_park_room(uint64_t bytes) { cold_park_set_room(bytes); }
 
-/* A host instrument's program, asked of every live timeline: how a driver obtains a JS value computed in the
-   analysed document's realm with this engine's unknowns on their concrete examples (solver/engine.h's
-   engine_request_dump states the contract). Asking is not running: this is called between steps, with the slice
-   closed, and preempt_hook aborts if the scheduler's policy is consulted outside a slice, so the scheduler
-   evaluates the ask, which also makes each answer a fact about a timeline. `program` is a NUL-terminated string,
-   unlike byte-carrying entries, because it is the zone's own text and a length would restate the terminator. A
-   production host does not call this: the program runs in the analysed realm and can write there, so a zone
-   reporting findings would be reporting on a document it changed. */
-QJS_EXPORT void qjs_request_dump(const char *program)
-{
-    DCHECK_TAKES_ARRIVALS();
-    DCHECK(g_begun, "a dump was asked of an engine whose frontier was never seeded — there is no timeline to "
-                    "run the program in, and the register the driver then reads reports a document that "
-                    "produced nothing rather than a question nobody was there to answer");
-    DCHECK(program != NULL && *program,
-           "a dump was asked with no program — the ABI's string parameters cross as addresses and address "
-           "zero converts to the EMPTY STRING, so a caller that composed nothing arrives here looking exactly "
-           "like one that asked for an empty program, and every live flow would be handed a row to compile");
-    engine_request_dump(program);
-}
-
-
 /* Paint every world this run mints (solver/engine.h states the population). It renders nothing, answers nothing,
    chooses no flow and switches nothing in. A host asks only between steps, so the arms this engine forks, runs and
    finishes inside one step are unreachable to any number of asks at the boundary; this standing mode returns the
@@ -3214,16 +3191,6 @@ QJS_EXPORT void qjs_request_paint_every_world(void)
                     "be the one world such a run never photographed");
     rendering_shows_frames();
     engine_request_paint_every_world();
-}
-
-/* The answers, drained: one `<world><TAB><json>` record per timeline that ran the program, newline separated, ""
-   when there are none. This file owns the pointer, as for qjs_result. It is not part of `qjs_result`: the result
-   document is the product's findings, and an instrument's artifact folded into it would be a measurement posing as
-   a finding (testing/render_diff.js refuses the same). */
-QJS_EXPORT const char *qjs_dumps(void)
-{
-    DCHECK(g_begun, "the dump register was read from an engine that never ran");
-    return engine_take_dumps();
 }
 
 /* Stream what is known so far: the same result document qjs_result returns, on the @RESULT line the smoke entry

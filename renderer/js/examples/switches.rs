@@ -20,7 +20,7 @@ fn processor() -> f64 {
 fn run(source: &str, worlds: usize, quantum: u32, total: u64) -> (f64, u64) {
     let store = Store::new();
     let code = compiler::compile(&store, source).expect("a script that is read");
-    let mut world = World::new(&heap());
+    let mut world = World::new(&heap(1 << 32));
     let mut interpreter = Interpreter::new(&store);
     let path = interpreter.path(&mut world.mem);
     world.set_anchor(path);
@@ -30,7 +30,7 @@ fn run(source: &str, worlds: usize, quantum: u32, total: u64) -> (f64, u64) {
     while let Rest::Missing(code) =
         interpreter.run(&mut world.mem, &mut world.stack, path, &mut work)
     {
-        renderer_js::make(&store, code, quantum);
+        renderer_js::make(&store, code, quantum).expect("built");
     }
     let mut others: VecDeque<_> = (1..worlds).map(|_| world.fork()).collect();
     let (mut done, mut turns) = (0, 0);
@@ -39,7 +39,7 @@ fn run(source: &str, worlds: usize, quantum: u32, total: u64) -> (f64, u64) {
         let mut work = Work::new(quantum);
         match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
             Rest::Quantum => {}
-            Rest::Missing(code) => renderer_js::make(&store, code, quantum),
+            Rest::Missing(code) => renderer_js::make(&store, code, quantum).expect("built"),
             Rest::Full => world.collect(),
             end => panic!("the script ended before {total} instructions: {end:?}"),
         }

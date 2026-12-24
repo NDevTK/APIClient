@@ -1,6 +1,6 @@
 /* ICU4C and its data as the followed Chromium ships them, built from pinned sources into the object store.
  *
- * The pin is the third_party/icu commit the DEPS of engine/followed_chromium.json's Chromium names, fetched by
+ * The pin is the third_party/icu commit the DEPS of tools/followed_chromium.json's Chromium names, fetched by
  * git and checked by its commit id; a build reads that DEPS again and refuses a pin it does not name. The
  * libraries are compiled from Chromium's own source lists (sources.gni) with its BUILD.gn's defines, and the
  * data is Chromium's desktop data file (common/icudtl.dat, already filtered by Chromium), linked in as ICU's
@@ -50,7 +50,7 @@ function must(r, what) {
   return r.stdout || "";
 }
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-const followed = () => JSON.parse(readFileSync(join(ENGINE, "followed_chromium.json"), "utf8")).fullVersion;
+const followed = () => JSON.parse(readFileSync(join(ENGINE, "..", "tools", "followed_chromium.json"), "utf8")).fullVersion;
 
 /* The ICU commit the followed Chromium's DEPS pins `src/third_party/icu` to; gitiles serves DEPS as base64. */
 function depsIcuCommit(tag) {

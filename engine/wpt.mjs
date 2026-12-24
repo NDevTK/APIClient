@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, readdirSync, mkdtempSync, openSync, readFileSync
 import { createHash } from "node:crypto";
 import { dirname, join, relative, sep } from "node:path";
 import { tmpdir, cpus, loadavg, constants as osConstants } from "node:os";
-import { gateRevision, revisionLines, revisionMoved } from "./gate_revision.mjs";
+import { gateRevision, revisionLines, revisionMoved } from "../tools/gate_revision.mjs";
 import { childCpuSeconds, childCpuDelta, cpuText } from "./gate_cpu.mjs";
 
 const ENGINE = import.meta.dirname;
@@ -1534,7 +1534,7 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       RESIZE OBSERVER §3.4.8 "Calculate box size, given target and observed box". Section numbers
                       and titles read out of the fetched draft at drafts.csswg.org/resize-observer-1/, not
                       recalled — and EVERY number here repeats its standard's name rather than leaning on the
-                      one before it, because engine/citegen.mjs carries `resize observer` as a FOREIGN row and its
+                      one before it, because tools/citegen.mjs carries `resize observer` as a FOREIGN row and its
                       own note records what a bare number in this component becomes: it legitimately cites HTML,
                       Web IDL, CSS 2.2, css-sizing and css-writing-modes, so the file vote read its numbers as
                       DOM's, and DOM §4.3.1 is "Interface MutationObserver". `AUDITED_EXT` admits `.mjs`, so that
@@ -1685,7 +1685,7 @@ const WPT_PATHS = ["resources", "fetch/api/headers", "fetch/api/response", "fetc
                       7 Security and Privacy considerations, 8 Acknowledgements — which reproduces the three
                       numbers this component already cites, independently, and is the whole of the evidence
                       available for them. THAT IS ALSO WHY `selection api` IS A FOREIGN ROW in
-                      engine/citegen.mjs rather than an indexed one: CLAUDE.md's rule is that a standard whose
+                      tools/citegen.mjs rather than an indexed one: CLAUDE.md's rule is that a standard whose
                       maintained edition exists only as unrendered source has NO fetchable form an index can be
                       built from, so its citations are counted and openly unchecked. Every number in this row
                       therefore repeats its standard's name, because a bare one would fall to this file's
@@ -1995,9 +1995,9 @@ const CORPUS_AT_START = corpusIdentity();
    submodule 88701bd's "still interned", superseded by 2268e0f twenty-three minutes later. The engine is a
    superproject plus a submodule and this checkout is edited continuously, so the revision is asked for BOTH
    halves and for the dirtiness of exactly the cone linked below, and it is printed BEFORE the build so the
-   reader has it even for a run that never reaches a summary. See engine/gate_revision.mjs. */
+   reader has it even for a run that never reaches a summary. See tools/gate_revision.mjs. */
 const REV_AT_START = gateRevision(["engine/host", "engine/qjs", "engine/lexbor", "host", "engine/wpt.mjs",
-                                   "engine/wptserve.py", "engine/wpt_testharnessreport.js", "engine/gate_revision.mjs"]);
+                                   "engine/wptserve.py", "engine/wpt_testharnessreport.js", "tools/gate_revision.mjs"]);
 for (const l of revisionLines(REV_AT_START)) console.log(l);
 
 /* WHICH FILES TO RUN — AND THE ANSWER IS THE CORPUS'S OWN, PORTED, not a set of endings this file grew one

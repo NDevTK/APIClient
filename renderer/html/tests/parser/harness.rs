@@ -82,7 +82,7 @@ impl<'s> Trees<'s> {
 
     /// The tree of `case`, as html5lib spells it.
     pub fn tree(&mut self, case: &Case, scripting: bool, way: Way) -> String {
-        let heap: std::sync::Arc<Heap> = renderer_html::heap();
+        let heap: std::sync::Arc<Heap> = renderer_html::heap(1 << 32);
         let mut world = World::new(&heap);
         let document = Node::document(&mut world.mem);
         // What goes into a template belongs to a document that runs no scripts.

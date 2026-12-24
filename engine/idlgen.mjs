@@ -382,7 +382,7 @@ const INTERFACES = {
                            harvested `.idl` THIS FILE ITSELF READS declares `crossOriginIsolated` on
                            `interface mixin WindowOrWorkerGlobalScope`, which is what §8.2 is titled for.
                            IT SURVIVED BECAUSE THE CITATION NAMED NO STANDARD, which matters more than the
-                           digit: a file vote placed it, so engine/citegen.mjs compared the quotation against
+                           digit: a file vote placed it, so tools/citegen.mjs compared the quotation against
                            nothing at all, and correcting the number alone would have left it unjudgeable for
                            ever. All three here now name HTML and carry the corpus's own title, so the next
                            run can contradict them. */
@@ -2266,7 +2266,7 @@ const memberOps = (iface) => {
     if ((x.type !== "operation" && x.type !== "constructor") || (x.type === "operation" && !x.name)) continue;
     if (x.type === "constructor" && !own.has(x)) continue;        /* a base's constructor is not this one's */
     /* The separator is the ESCAPE and never a raw NUL byte: a raw one makes `grep` call this file binary
-       and stop printing matches from that line on, to stdout, with status 0 — see engine/citegen.mjs's
+       and stop printing matches from that line on, to stdout, with status 0 — see tools/citegen.mjs's
        header, where the same three sites and the measurement are recorded. */
     const key = x.type === "constructor" ? "\u0000ctor" : x.name;
     if (!m.has(key)) m.set(key, []);
@@ -3238,7 +3238,7 @@ emitGenerated("idl_exposure.h", exposureH,
  * interface mixins do not create types". Keying the table by DECLARATION would put `before` on ChildNode,
  * which is not an object; keyed by placement it is on DocumentType, Element and CharacterData, which are the
  * three prototypes a page reaches it through.
- * THE QUOTATION ABOVE WAS CUT AND MIS-AIMED WHEN THIS BLOCK WAS FIRST WRITTEN, and engine/citegen.mjs is what
+ * THE QUOTATION ABOVE WAS CUT AND MIS-AIMED WHEN THIS BLOCK WAS FIRST WRITTEN, and tools/citegen.mjs is what
  * said so. What stood here flattened "used to declare" to "declares", dropped both parenthetical identifiers
  * with no elision mark, and hung the result under §3.7.3 — a section that does not contain the sentence at
  * all; the words are §2.3's. Recorded rather than quietly repaired, because the two halves of that are ONE

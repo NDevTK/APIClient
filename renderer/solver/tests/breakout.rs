@@ -9,7 +9,7 @@ use renderer_solver::breakouts;
 
 /// A document's parser that has read the texts, and its document.
 fn read(store: &Store, texts: &[&str], close: bool) -> (World, Ref<Parser>, Ref<Node>) {
-    let mut world = World::new(&renderer_html::heap());
+    let mut world = World::new(&renderer_html::heap(1 << 32));
     let document = Node::document(&mut world.mem);
     let start = Start {
         document,

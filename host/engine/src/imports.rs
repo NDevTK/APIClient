@@ -6,6 +6,8 @@
 
 use std::collections::BTreeSet;
 
+use apiclient_images::edge::Edge;
+use apiclient_images::glyph::{self, Asked};
 use wasmtime::{Caller, Error, Extern, Linker, Memory, Result, Store, WasmBacktrace};
 
 use super::instance::{Host, guest_c_string, guest_range, guest_range_mut};
@@ -367,6 +369,75 @@ fn image_convert(mut caller: Caller<'_, Host>, profile: i32, rgba: i64, len: i64
     host.images.convert(profile as u32, rgba);
 }
 
+/// Its image_host_glyph: the picture the `n` bytes of a font at `font` have of a glyph, stated at `out`.
+#[expect(clippy::too_many_arguments, reason = "the engine's signature")]
+fn image_glyph(
+    mut caller: Caller<'_, Host>,
+    id: i32,
+    font: i64,
+    n: i64,
+    index: i32,
+    glyph: i32,
+    size: f32,
+    place: i32,
+    out: i64,
+) -> i32 {
+    let (data, host) = memory(&mut caller).data_and_store_mut(&mut caller);
+    let (at, n) = (addr(font, "font"), addr(n, "font length"));
+    let asked = Asked::of(index as u32, glyph as u32, size, place as u32);
+    let (number, answer) = host
+        .images
+        .glyph(id as u32, guest_range(data, at, n, "a font"), asked);
+    let out = addr(out, "glyph");
+    let out = guest_range_mut(data, out, size_of_val(&answer) as u64, "a glyph's picture");
+    for (word, value) in out.as_chunks_mut::<4>().0.iter_mut().zip(answer) {
+        *word = value.to_le_bytes();
+    }
+    number as i32
+}
+
+/// Its image_host_glyph_draw, into the `len` bytes at `rgba`.
+fn image_glyph_draw(mut caller: Caller<'_, Host>, picture: i32, alpha: i32, rgba: i64, len: i64) {
+    let (data, host) = memory(&mut caller).data_and_store_mut(&mut caller);
+    let (at, len) = (addr(rgba, "picture"), addr(len, "picture length"));
+    let rgba = guest_range_mut(data, at, len, "a picture");
+    host.images.draw_glyph(picture as u32, alpha as u32, rgba);
+}
+
+/// Its image_host_glyph_advance.
+fn image_glyph_advance(
+    mut caller: Caller<'_, Host>,
+    font: i64,
+    n: i64,
+    index: i32,
+    glyph: i32,
+    size: f32,
+) -> f32 {
+    let data = memory(&mut caller).data(&caller);
+    let (at, n) = (addr(font, "font"), addr(n, "font length"));
+    let asked = Asked::of(index as u32, glyph as u32, size, 0);
+    glyph::advance(guest_range(data, at, n, "a font"), asked).unwrap_or(-1.0)
+}
+
+/// Its image_host_emoji, of the `n` characters at `text`, their kinds at `kinds`.
+fn image_emoji(mut caller: Caller<'_, Host>, text: i64, n: i64, from: i64, kinds: i64) -> i64 {
+    let data = memory(&mut caller).data_mut(&mut caller);
+    let (at, n, from) = (
+        addr(text, "text"),
+        addr(n, "text length"),
+        addr(from, "place"),
+    );
+    let bytes = n.checked_mul(4).expect("a text of the engine's memory");
+    let text = guest_range(data, at, bytes, "a text").as_chunks::<4>().0;
+    let of = Edge::emoji(
+        |i| text.get(i).map(|c| u32::from_le_bytes(*c)),
+        from as usize,
+    );
+    let kinds = addr(kinds, "kinds") + from;
+    guest_range_mut(data, kinds, of.len() as u64, "a text's kinds").copy_from_slice(&of);
+    (from + of.len() as u64) as i64
+}
+
 /// Its image_host_end.
 fn image_end(mut caller: Caller<'_, Host>, number: i32) {
     caller.data_mut().images.end(number as u32);
@@ -432,11 +503,6 @@ const HOST_TURN_WAIT: &str = "qjs_host_turn_wait is unbuilt: build the host's in
 const LOCALTIME: &str = "_localtime_js was asked: a C caller read the operating system's local time, which the \
                          engine answers from INTL_SYSTEM_TIME_ZONE and never from the host (ICU's default zone is \
                          adopted in intl_host_init before any service opens)";
-/// `exit` from inside the engine, which only the host may end. Its one caller is libjpeg-turbo's default
-/// error_exit (jerror.c), which jpeg_std_error installs and jpeg_image_decoder.c replaces before any libjpeg call
-/// can raise an error; the import exists because jpeg_std_error takes the default's address.
-const EXIT: &str = "exit was called inside the engine: libjpeg-turbo's default error_exit ran, so a decompressor \
-                    raised an error before jpeg_image_decoder.c installed its own handler; install it first";
 /// The C library's tzset, which gmtime_r, localtime_r, mktime and timegm call first and ICU's host zone detection
 /// calls, answers a zone of its own; the engine's one system time zone is Date's, which ICU adopts before any
 /// service opens.
@@ -471,6 +537,10 @@ pub const IMPORTS: &[&str] = &[
     "env.image_host_profile i32(i64,i64,i32)",
     "env.image_host_convert (i32,i64,i64)",
     "env.image_host_end (i32)",
+    "env.image_host_glyph i32(i32,i64,i64,i32,i32,f32,i32,i64)",
+    "env.image_host_glyph_draw (i32,i32,i64,i64)",
+    "env.image_host_glyph_advance f32(i64,i64,i32,i32,f32)",
+    "env.image_host_emoji i64(i64,i64,i64,i64)",
     "env.__asyncjs__qjs_host_turn_wait ()",
     "env._abort_js ()",
     "wasi_snapshot_preview1.clock_time_get i32(i32,i64,i64)",
@@ -479,7 +549,6 @@ pub const IMPORTS: &[&str] = &[
     "wasi_snapshot_preview1.fd_write i32(i32,i64,i64,i64)",
     "wasi_snapshot_preview1.random_get i32(i64,i64)",
     "wasi_snapshot_preview1.fd_seek i32(i32,i64,i32,i64)",
-    "env.exit (i32)",
     "env._tzset_js (i64,i64,i64,i64)",
     "env._localtime_js i32(i64,i64)",
     "wasi_snapshot_preview1.environ_sizes_get i32(i64,i64)",
@@ -643,6 +712,26 @@ pub fn define(l: &mut Linker<Host>) {
         "image_host_end",
     );
     define_or_die(
+        l.func_wrap(ENV, "image_host_glyph", image_glyph),
+        ENV,
+        "image_host_glyph",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_glyph_draw", image_glyph_draw),
+        ENV,
+        "image_host_glyph_draw",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_glyph_advance", image_glyph_advance),
+        ENV,
+        "image_host_glyph_advance",
+    );
+    define_or_die(
+        l.func_wrap(ENV, "image_host_emoji", image_emoji),
+        ENV,
+        "image_host_emoji",
+    );
+    define_or_die(
         l.func_wrap(ENV, "__asyncjs__qjs_host_turn_wait", || {
             unbuilt::<()>(HOST_TURN_WAIT)
         }),
@@ -679,11 +768,6 @@ pub fn define(l: &mut Linker<Host>) {
         l.func_wrap(WASI, "fd_seek", |_: i32, _: i64, _: i32, _: i64| WASI_SPIPE),
         WASI,
         "fd_seek",
-    );
-    define_or_die(
-        l.func_wrap(ENV, "exit", |_: i32| unbuilt::<()>(EXIT)),
-        ENV,
-        "exit",
     );
     define_or_die(
         l.func_wrap(ENV, "_tzset_js", |_: i64, _: i64, _: i64, _: i64| {

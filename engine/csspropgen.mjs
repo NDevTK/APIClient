@@ -10,7 +10,7 @@
  *   node engine/csspropgen.mjs --check    exits 1 when a committed table differs from the generated one */
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { curl, followedChromium } from "./chromium_dir.mjs";
+import { curl, followedChromium } from "../tools/chromium_dir.mjs";
 
 const HOST = join(import.meta.dirname, "host", "browser", "core");
 const BLINK = "third_party/blink/renderer/";

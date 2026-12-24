@@ -42,6 +42,7 @@ use apiclient_zone::egress_policy::{
 };
 use apiclient_zone::egress_url::widenable;
 use apiclient_zone::observed;
+use apiclient_zone::subresource_integrity::Integrity;
 
 use crate::answer_record::AnswerRecord;
 use crate::grant_store::GrantStore;
@@ -104,6 +105,8 @@ pub struct FetchRequest {
     pub unsafe_request: bool,
     /// Fetch §2.2.5's use-CORS-preflight flag: XHR §3.5.6 step 6 sets it when the upload listener is true.
     pub use_cors_preflight: bool,
+    /// Fetch §2.2.5's integrity metadata, empty for none.
+    pub integrity: String,
     /// Fetch §2.2.5's cache mode: "default" but for the person's reload (chrome_request.rs's CacheMode).
     pub cache_mode: CacheMode,
     /// When real time reaches the moment its asking world's clock stood at (session.rs's Instance::asked_at): it
@@ -913,7 +916,7 @@ struct Out {
 }
 
 /// An exchange waiting to start: on a key another observed send is writing (the HTTP cache's lock), or on an
-/// identical send that is out, whose answer it is to be answered from.
+/// identical act that is ahead (ZoneFetch::identical_ahead), whose answer it is to be answered from.
 struct Parked {
     fetch: FetchId,
     leg: Leg,
@@ -967,7 +970,7 @@ pub struct ZoneFetch {
     sends: HashMap<u64, Out>,
     /// Exchanges waiting on a key another observed send is writing.
     by_key: HashMap<Key, Vec<Parked>>,
-    /// The tool's exchanges waiting on an identical send that is out.
+    /// The tool's exchanges waiting on an identical act that is ahead (`identical_ahead`).
     behind_send: Vec<Parked>,
     /// Re-executions of observed-world acts the person's instance has not performed yet.
     awaiting_observed: Vec<Parked>,
@@ -1546,7 +1549,7 @@ impl ZoneFetch {
         }
     }
 
-    /// The exchanges of `act`, started again now its send was answered or failed: the tool's behind that send,
+    /// The exchanges of `act`, started again now its send was answered or failed: the tool's behind that act,
     /// and re-executions that waited for the person's instance to perform it, which wait again until it has.
     fn release_behind(&mut self, net: &mut NetProcess, act: &Act) {
         let mut now = Vec::new();
@@ -1650,9 +1653,20 @@ impl ZoneFetch {
         self.early.values().any(|p| p.fetch == id)
     }
 
+    /// Whether an identical act whose answer is to answer `x` is out, or is the person's and waits for its moment, which
+    /// the tool's does not overtake: the person's leaves whatever the tool sent, so the server would see it twice.
+    fn identical_ahead(&self, x: &Exchange) -> bool {
+        self.sends.values().any(|o| {
+            o.x.act == x.act && (o.x.answerer == Answerer::Person || x.answerer == Answerer::Tool)
+        }) || self
+            .early
+            .values()
+            .any(|p| p.x.answerer == Answerer::Person && p.x.act == x.act)
+    }
+
     /// One exchange started, as its answerer says. An act identical to one already answered is never sent
     /// again: the tool's is answered from that answer's record, the person's or the tool's own, or once an
-    /// identical send that is out is answered; a re-execution is answered only from the person's record, and
+    /// identical act that is ahead is answered; a re-execution is answered only from the person's record, and
     /// otherwise waits for the person's instance to perform it. The person's send leaves at each click. The person's own act goes by Fetch §4.6 HTTP-network-or-cache fetch, its
     /// fields composed with the HTTP cache's validators, and is recorded; the tool's admitted act by the network
     /// alone, as the person's send does, the observed world's cache neither read nor written. Whoever asks, an admitted act waits here until real
@@ -1668,10 +1682,7 @@ impl ZoneFetch {
                 self.relied(id, grant.as_ref());
                 return self.answered(net, id, leg, r.map(|a| (a, None)));
             }
-            if self.sends.values().any(|o| {
-                o.x.act == x.act
-                    && (o.x.answerer == Answerer::Person || x.answerer == Answerer::Tool)
-            }) {
+            if self.identical_ahead(&x) {
                 self.behind_send.push(Parked { fetch: id, leg, x });
                 return;
             }
@@ -2422,6 +2433,18 @@ impl ZoneFetch {
                 why: format!("{current} is blocked by its MIME type {essence:?}"),
             });
         }
+        // Fetch §4.1 Main fetch's last steps, as Chrome 159.0.8154.112 takes them: the null body of a 204 or of a HEAD is an empty
+        // one, and an opaque response fails a fetch() by any metadata and an element by what names a digest.
+        let integrity = Integrity::parse(&f.r.integrity);
+        let opaque_fails = f.tainting == Tainting::Opaque
+            && (integrity.asks() || (f.r.destination.is_empty() && !f.r.integrity.is_empty()));
+        if opaque_fails || !integrity.matches(&reply.body) {
+            return Next::Done(Outcome::NetworkError {
+                how,
+                grants,
+                why: format!("{current} is not what the request's integrity metadata names"),
+            });
+        }
         let computed_type = computed_type(&headers, &reply.body);
         if let Some(mut outside) = outside {
             let vary = vary_names(&headers);
@@ -3055,6 +3078,25 @@ pub(crate) mod tests {
         z.keep_answer(&tool, &answer(202));
         assert_eq!(served(&z, &tool), Some((Ok(200), None)));
         assert_eq!(served(&z, &replay), Some((Ok(200), None)));
+    }
+
+    /// The tool's act waits behind an identical act of the person's that waits for its moment, and behind no other world's.
+    #[test]
+    fn the_tool_does_not_overtake_the_persons_act() {
+        let mut z = zone_fetch();
+        let waits = |answerer| Parked {
+            fetch: FetchId(9),
+            leg: Leg::Actual,
+            x: exchange(answerer, None),
+        };
+        let tool = exchange(Answerer::Tool, None);
+        z.early.insert((Instant::now(), 0), waits(Answerer::Tool));
+        assert!(!z.identical_ahead(&tool));
+        z.early.insert((Instant::now(), 1), waits(Answerer::Person));
+        assert!(z.identical_ahead(&tool));
+        let mut other = exchange(Answerer::Tool, None);
+        other.act.credentialed = false;
+        assert!(!z.identical_ahead(&other));
     }
 
     /// A refused request is kept once per act and refusing value: a repeat is a sighting, a new judgement a

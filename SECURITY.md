@@ -54,6 +54,8 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
   (`host/zone/src/request_referrer.rs`, Referrer Policy §8.3 and Fetch §3.2), with the cookies the followed
   Chromium's defaults would send (`host/modules/cookie_jar`) and the fetch metadata it computes
   (`host/modules/fetch_metadata`).
+- A reply whose bytes are not the ones its request's integrity metadata names is a network error
+  (`host/zone/src/subresource_integrity.rs`), an opaque reply too.
 - A reply the page reads passes Fetch's CORS check (`host/zone/src/cors.rs`, `host/zone/src/cors_preflight.rs`),
   and the type a reply is ingested as is the zone's MIME sniff (`host/modules/mime_sniff`), never a renderer's.
 - The send leaves from the network process, whose stack is a port of the followed Chrome's (`host/net_stack`),
@@ -70,7 +72,7 @@ roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 ## Known residuals
 
 Each is a named residual at the site that would close it, stating what is not covered, what the next diff
-builds and how its absence shows. `node engine/residuals.mjs host` lists them; among them are credential
+builds and how its absence shows. `node tools/residuals.mjs host` lists them; among them are credential
 lineage (every request reads `lineage=unknown`), Local Network Access's address-space gate, the destructive-path
 deny list under the tool's own autonomy, and the Windows sandbox's unbuilt parts.
 

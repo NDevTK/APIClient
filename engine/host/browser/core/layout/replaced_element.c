@@ -186,6 +186,9 @@ static ReplacedElement rep_img(JSContext *ctx, lxb_dom_element_t *el)
        which the object is used". Under §4.1 the disjunct is vacuous here (rule 1's assert makes representing an
        image and having natural dimensions one fact); under HTML it is live for quirks-mode images. */
     if (!complete) return rep_bare();
+    /* Named residual. Not covered: Chrome 159.0.8154.112's broken image, an inline block round a 16 by 16 icon and the alt text: one
+       without an alt is 16 by 16, and one given both sides has them. Next diff builds: that block as the element's content. Absence
+       shows as: a broken `img height=40` 300 pixels wide, and the text of an alt not drawn. */
     if (!rep_attr_present(el, "alt")) return rep_bare();
 
     /* Rule 2's third disjunct belongs here and is not asked, so the quirks-mode case is asserted unreachable.

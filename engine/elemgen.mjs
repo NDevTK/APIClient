@@ -31,7 +31,7 @@
  *      beats one you build. It is consulted where the corpus is checked out and reported as UNCHECKED where it
  *      is not, because a check that silently skips itself is a clean bill from a run that asked nothing.
  *   3. html_element.c — every interface with a reflection set must be a row's interface.
- * `--regen` is the one command that reaches the network. It curls, like engine/citegen.mjs, because curl is
+ * `--regen` is the one command that reaches the network. It curls, like tools/citegen.mjs, because curl is
  * what carries this environment's proxy configuration.
  *
  * Usage:  node engine/elemgen.mjs [--regen]

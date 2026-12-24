@@ -379,6 +379,7 @@ pub(crate) fn collect(
     mem.forget();
     mem.young = mem.next;
     mem.fresh = 0;
+    mem.units.short = false;
     stack.mark_traced();
     kept
 }

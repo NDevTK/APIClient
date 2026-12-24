@@ -2,6 +2,8 @@
  * preparation algorithm, as Chromium's canvas does them (third_party/blink/renderer/modules/canvas/canvas2d).
  *
  * A context holds its font as the string its getter answers, whose size is absolute, and every use reads it back.
+ * Named residual. Not covered: an emoji's picture. Next diff builds: it as an image beside the text's path. Absence shows as: a
+ * black sign or a box where Chrome draws an emoji.
  * Named residual. Not covered: a text's preparation is one step. Next diff builds: it as a machine that rests per shaped
  * run. Absence shows as: one fillText of a long text holding its page's other tasks.
  * Named residual. Not covered: `italic` (the faces installed have none), `font-variant-caps`, `font-stretch` and

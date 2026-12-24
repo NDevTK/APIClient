@@ -21,7 +21,7 @@ pub use census::Census;
 pub use list::{Item, List};
 pub use mem::{Mem, Moment};
 pub use record::{Field, Head, Kind, Record, Ref, Tail};
-pub use stack::{FRAME, Stack};
+pub use stack::{FRAME, Frame, Stack};
 pub use value::Value;
 pub use world::{APART, Heap, Root, World};
 

@@ -4,24 +4,17 @@
 // and trusting that certificate, and `/g`'s cookie fields (each field named `cookie`, in order, and the field
 // before the first) are compared: RFC 9113 §8.2.3 lets a client send one field per cookie-pair.
 //
-//   (`--log <file>` writes the host's stderr there)
-//   node testing/cookie_h2_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.wasm>
-//                                     --store <object store>
+//   node testing/cookie_h2_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.cwasm>
 "use strict";
-import { spawn, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createSecureServer } from 'node:http2';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
+import { hostArguments, hostSession, report } from './host_session.mjs';
 
-const args = {};
-for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
-if (!args.chrome || !args.host || !args.engine || !args.store) {
-  console.log('usage: node testing/cookie_h2_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.wasm> ' +
-              '--store <object store>');
-  process.exit(2);
-}
+const args = hostArguments('cookie_h2_native.mjs', ['chrome', 'host']);
 
 const certs = mkdtempSync(join(tmpdir(), 'cookie-h2-cert-'));
 const made = spawnSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', join(certs, 'key.pem'),
@@ -56,21 +49,9 @@ run = chrome;
 }
 const host = [];
 run = host;
-let err = '', code;
-{
-  // The host's profile, fresh for this case (testing/README.md).
-  const userData = mkdtempSync(join(tmpdir(), 'cookie-h2-host-'));
-  const h = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
-                              '--additional-trust-anchors', join(certs, 'cert.pem'), '--store', args.store, '--user-data-dir', userData, '--seed', seed],
-                  { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NO_PROXY: 'localhost', no_proxy: 'localhost' } });
-  h.stdout.resume();
-  h.stderr.on('data', (d) => { err += d; });
-  code = await new Promise((r) => h.on('close', (c, sig) => r(sig || c)));
-  rmSync(userData, { recursive: true, force: true });
-}
+const session = await hostSession(args, seed, { done: ended, extra: ['--additional-trust-anchors', join(certs, 'cert.pem')] });
 server.close();
 rmSync(certs, { recursive: true, force: true });
-if (args.log) writeFileSync(args.log, err);
 
 const cookies = (raw) => {
   const out = [];
@@ -87,6 +68,4 @@ const rows = [
   ["the host's /g cookie fields are Chrome's", w !== null && g !== null && JSON.stringify(w) === JSON.stringify(g),
    g ? `host ${JSON.stringify(g)}` : 'the host never sent it'],
 ];
-for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
-console.log(`  host ended ${code}; its last line: ${err.trim().split('\n').pop()}`);
-process.exit(rows.every((r) => r[1]) ? 0 : 1);
+report(rows, session);

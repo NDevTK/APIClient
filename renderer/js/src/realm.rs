@@ -1,0 +1,420 @@
+//! ECMAScript §9.3 Realms: the intrinsic objects, made at once from the tables of `builtins`.
+
+use crate::builtins::{self, Constant, Native, Role};
+use crate::interpret::Interpreter;
+use crate::object::{Accessor, Class, Elements, Object, ObjectValue, array, flag, function, tag};
+use crate::property::{Key, Place};
+use crate::store::{ACCESSOR, CONFIGURABLE, HIDDEN, Name, WRITABLE};
+use renderer_content::store::{Symbol, SymbolSort};
+use renderer_heap::{List, Mem, Ref, Value, record};
+
+record! {
+    pub struct Realm = 4 {
+        gap: u16,
+        gap2: u32,
+        pub global: Ref<Object>,
+        /// ECMAScript §9.1.1.4 Global Environment Records, [[DeclarativeRecord]]: an object without a prototype whose keys
+        /// are the names that the scripts' `let`, `const` and `class` declare, and whose values are `Lexical`s.
+        pub lexicals: Ref<Object>,
+        // The intrinsics that instructions ask for, beside their place in the list.
+        pub object_prototype: Ref<Object>,
+        pub function_prototype: Ref<Object>,
+        pub array_prototype: Ref<Object>,
+        pub text_prototype: Ref<Object>,
+        /// By the number of the `Intrinsic`.
+        intrinsics: List,
+        /// What the last match of one of its regular expressions found, for the properties of the RegExp constructor.
+        pub last_match: Ref<crate::object::Row>,
+        /// Its `input`: the text of that match, or what a page wrote there.
+        pub last_input: Value,
+        /// ECMAScript §13.2.8.4 GetTemplateObject ( templateLiteral ): the object of each site, by its node's place.
+        pub templates: Ref<crate::map::Map>,
+    }
+}
+
+macro_rules! intrinsics {
+    ($($name:ident = $class:ident $above:ident,)*) => {
+        /// ECMAScript §6.1.7.4 Well-Known Intrinsic Objects.
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[repr(u8)]
+        pub enum Intrinsic { $($name,)* }
+        /// Each with its class and its prototype, which stands before it or is itself for none.
+        const INTRINSICS: &[(Intrinsic, Class, Intrinsic)] =
+            &[$((Intrinsic::$name, Class::$class, Intrinsic::$above),)*];
+        const NOT_BUILT: &[&str] = &[$(concat!("the intrinsic ", stringify!($name)),)*];
+    };
+}
+intrinsics! {
+    ObjectPrototype = Ordinary ObjectPrototype,
+    FunctionPrototype = Native ObjectPrototype,
+    Global = Ordinary ObjectPrototype,
+    ArrayPrototype = Array ObjectPrototype,
+    TextPrototype = Text ObjectPrototype,
+    NumberPrototype = Primitive ObjectPrototype,
+    BooleanPrototype = Primitive ObjectPrototype,
+    SymbolPrototype = Ordinary ObjectPrototype,
+    BigIntPrototype = Ordinary ObjectPrototype,
+    ErrorPrototype = Ordinary ObjectPrototype,
+    EvalErrorPrototype = Ordinary ErrorPrototype,
+    RangeErrorPrototype = Ordinary ErrorPrototype,
+    ReferenceErrorPrototype = Ordinary ErrorPrototype,
+    SyntaxErrorPrototype = Ordinary ErrorPrototype,
+    TypeErrorPrototype = Ordinary ErrorPrototype,
+    UriErrorPrototype = Ordinary ErrorPrototype,
+    AggregateErrorPrototype = Ordinary ErrorPrototype,
+    IteratorPrototype = Ordinary ObjectPrototype,
+    AsyncIteratorPrototype = Ordinary ObjectPrototype,
+    ArrayIteratorPrototype = Ordinary IteratorPrototype,
+    TextIteratorPrototype = Ordinary IteratorPrototype,
+    MapIteratorPrototype = Ordinary IteratorPrototype,
+    SetIteratorPrototype = Ordinary IteratorPrototype,
+    RegexpTextIteratorPrototype = Ordinary IteratorPrototype,
+    IteratorHelperPrototype = Ordinary IteratorPrototype,
+    WrappedIteratorPrototype = Ordinary IteratorPrototype,
+    AsyncFromSyncPrototype = Ordinary AsyncIteratorPrototype,
+    GeneratorFunctionPrototype = Ordinary FunctionPrototype,
+    GeneratorPrototype = Ordinary IteratorPrototype,
+    AsyncFunctionPrototype = Ordinary FunctionPrototype,
+    AsyncGeneratorFunctionPrototype = Ordinary FunctionPrototype,
+    AsyncGeneratorPrototype = Ordinary AsyncIteratorPrototype,
+    MapPrototype = Ordinary ObjectPrototype,
+    SetPrototype = Ordinary ObjectPrototype,
+    WeakMapPrototype = Ordinary ObjectPrototype,
+    WeakSetPrototype = Ordinary ObjectPrototype,
+    WeakRefPrototype = Ordinary ObjectPrototype,
+    FinalizationRegistryPrototype = Ordinary ObjectPrototype,
+    PromisePrototype = Ordinary ObjectPrototype,
+    RegexpPrototype = Ordinary ObjectPrototype,
+    DatePrototype = Ordinary ObjectPrototype,
+    BufferPrototype = Ordinary ObjectPrototype,
+    TypedArrayPrototype = Ordinary ObjectPrototype,
+    Int8ArrayPrototype = Ordinary TypedArrayPrototype,
+    Uint8ArrayPrototype = Ordinary TypedArrayPrototype,
+    Uint8ClampedArrayPrototype = Ordinary TypedArrayPrototype,
+    Int16ArrayPrototype = Ordinary TypedArrayPrototype,
+    Uint16ArrayPrototype = Ordinary TypedArrayPrototype,
+    Int32ArrayPrototype = Ordinary TypedArrayPrototype,
+    Uint32ArrayPrototype = Ordinary TypedArrayPrototype,
+    BigInt64ArrayPrototype = Ordinary TypedArrayPrototype,
+    BigUint64ArrayPrototype = Ordinary TypedArrayPrototype,
+    Float16ArrayPrototype = Ordinary TypedArrayPrototype,
+    Float32ArrayPrototype = Ordinary TypedArrayPrototype,
+    Float64ArrayPrototype = Ordinary TypedArrayPrototype,
+    DataViewPrototype = Ordinary ObjectPrototype,
+    Math = Ordinary ObjectPrototype,
+    Json = Ordinary ObjectPrototype,
+    Reflect = Ordinary ObjectPrototype,
+    // The constructors, which their entries in the tables make.
+    ObjectConstructor = Native FunctionPrototype,
+    FunctionConstructor = Native FunctionPrototype,
+    ArrayConstructor = Native FunctionPrototype,
+    TextConstructor = Native FunctionPrototype,
+    NumberConstructor = Native FunctionPrototype,
+    BooleanConstructor = Native FunctionPrototype,
+    SymbolConstructor = Native FunctionPrototype,
+    BigIntConstructor = Native FunctionPrototype,
+    ErrorConstructor = Native FunctionPrototype,
+    EvalErrorConstructor = Native ErrorConstructor,
+    RangeErrorConstructor = Native ErrorConstructor,
+    ReferenceErrorConstructor = Native ErrorConstructor,
+    SyntaxErrorConstructor = Native ErrorConstructor,
+    TypeErrorConstructor = Native ErrorConstructor,
+    UriErrorConstructor = Native ErrorConstructor,
+    AggregateErrorConstructor = Native ErrorConstructor,
+    IteratorConstructor = Native FunctionPrototype,
+    GeneratorFunctionConstructor = Native FunctionConstructor,
+    AsyncFunctionConstructor = Native FunctionConstructor,
+    AsyncGeneratorFunctionConstructor = Native FunctionConstructor,
+    MapConstructor = Native FunctionPrototype,
+    SetConstructor = Native FunctionPrototype,
+    WeakMapConstructor = Native FunctionPrototype,
+    WeakSetConstructor = Native FunctionPrototype,
+    WeakRefConstructor = Native FunctionPrototype,
+    FinalizationRegistryConstructor = Native FunctionPrototype,
+    PromiseConstructor = Native FunctionPrototype,
+    RegexpConstructor = Native FunctionPrototype,
+    DateConstructor = Native FunctionPrototype,
+    ProxyConstructor = Native FunctionPrototype,
+    BufferConstructor = Native FunctionPrototype,
+    TypedArrayConstructor = Native FunctionPrototype,
+    Int8ArrayConstructor = Native TypedArrayConstructor,
+    Uint8ArrayConstructor = Native TypedArrayConstructor,
+    Uint8ClampedArrayConstructor = Native TypedArrayConstructor,
+    Int16ArrayConstructor = Native TypedArrayConstructor,
+    Uint16ArrayConstructor = Native TypedArrayConstructor,
+    Int32ArrayConstructor = Native TypedArrayConstructor,
+    Uint32ArrayConstructor = Native TypedArrayConstructor,
+    BigInt64ArrayConstructor = Native TypedArrayConstructor,
+    BigUint64ArrayConstructor = Native TypedArrayConstructor,
+    Float16ArrayConstructor = Native TypedArrayConstructor,
+    Float32ArrayConstructor = Native TypedArrayConstructor,
+    Float64ArrayConstructor = Native TypedArrayConstructor,
+    DataViewConstructor = Native FunctionPrototype,
+    // Functions that algorithms ask for by themselves.
+    ArrayValues = Native FunctionPrototype,
+    ArrayIteratorNext = Native FunctionPrototype,
+    MapEntries = Native FunctionPrototype,
+    SetValues = Native FunctionPrototype,
+    MapIteratorNext = Native FunctionPrototype,
+    SetIteratorNext = Native FunctionPrototype,
+    TextIteratorNext = Native FunctionPrototype,
+    TextIterate = Native FunctionPrototype,
+    GeneratorNext = Native FunctionPrototype,
+    IteratorSelf = Native FunctionPrototype,
+    ThrowTypeError = Native FunctionPrototype,
+    Eval = Native FunctionPrototype,
+    PromiseThen = Native FunctionPrototype,
+    PromiseResolve = Native FunctionPrototype,
+    RegexpExec = Native FunctionPrototype,
+}
+
+impl Realm {
+    #[inline]
+    pub fn get(mem: &Mem, realm: Ref<Realm>, of: Intrinsic) -> Ref<Object> {
+        let v = mem.get(realm).intrinsics.get(mem, of as u32);
+        v.and_then(ObjectValue::as_object)
+            .unwrap_or_else(|| panic!("the intrinsic {of:?} is not made"))
+    }
+}
+
+/// Stands for an intrinsic that no table has: a path that calls it goes on no further, for the reason of its name.
+pub fn absent(call: &mut builtins::Call<'_, '_>) -> Result<Value, builtins::Stop> {
+    let i = call.with.as_int().expect("the intrinsic's number");
+    Err(builtins::Stop::Gap(NOT_BUILT[i as usize]))
+}
+
+/// The key a table writes: `@@iterator` for the symbol, or a text.
+pub fn key_of(store: &renderer_content::store::Store, text: &str) -> Name {
+    match text.strip_prefix("@@") {
+        Some(symbol) => store.symbol_of(Symbol {
+            description: Some(store.name(&format!("Symbol.{symbol}"))),
+            sort: SymbolSort::Known,
+        }),
+        None => store.name(text),
+    }
+}
+
+impl Interpreter<'_> {
+    #[inline]
+    pub fn intrinsic(&self, mem: &Mem, of: Intrinsic) -> Ref<Object> {
+        Realm::get(mem, self.realm, of)
+    }
+
+    /// A new built-in function, and what it is made with.
+    pub fn native(&self, mem: &mut Mem, number: u32, with: Value) -> Ref<Object> {
+        let above = mem.get(self.realm).function_prototype;
+        let (r, native) = Object::make(mem, Class::Native, self.roots[4], above, function::ROOM);
+        native.set_own_cell(function::CODE, Value::int(number as i32));
+        native.set_own_cell(1, with);
+        r
+    }
+
+    /// ECMAScript §9.3.1 InitializeHostDefinedRealm ( ), which it leaves as the interpreter's.
+    pub fn make_realm(&mut self, mem: &mut Mem) -> Ref<Realm> {
+        let (realm, _) = mem.make::<Realm>(0);
+        self.realm = realm;
+        let list = List::of_defaults(mem, INTRINSICS.len() as u32);
+        for &(this, class, above) in INTRINSICS {
+            if class == Class::Native && this != Intrinsic::FunctionPrototype {
+                continue;
+            }
+            let prototype = if this == above {
+                Ref::NONE
+            } else {
+                let above = list.get(mem, above as u32).and_then(ObjectValue::as_object);
+                above.expect("a prototype is made before what has it")
+            };
+            let shape = match class {
+                Class::Native => self.roots[4],
+                _ => self.store.root(class.own()),
+            };
+            let (r, new) = Object::make(
+                mem,
+                class,
+                shape,
+                prototype,
+                (class.own() as usize + 1).max(8),
+            );
+            match this {
+                Intrinsic::FunctionPrototype => {
+                    new.set_own_cell(function::CODE, Value::int(builtins::NOTHING as i32));
+                }
+                Intrinsic::TextPrototype => new.set_own_cell(0, Value::name(Name::EMPTY.0)),
+                Intrinsic::NumberPrototype => new.set_own_cell(0, Value::int(0)),
+                Intrinsic::BooleanPrototype => new.set_own_cell(0, Value::FALSE),
+                Intrinsic::ArrayPrototype => {
+                    let (elements, _) = mem.make::<Elements>(0);
+                    let elements = Value::handle::<{ tag::STATE }, _>(elements);
+                    mem.edit(r).set_own_cell(array::ELEMENTS, elements);
+                }
+                _ => {}
+            }
+            list.set(mem, this as u32, Value::object(r));
+        }
+        let made = |mem: &Mem, of: Intrinsic| {
+            let v = list.get(mem, of as u32).and_then(ObjectValue::as_object);
+            v.expect("made just now")
+        };
+        let object_prototype = made(mem, Intrinsic::ObjectPrototype);
+        let function_prototype = made(mem, Intrinsic::FunctionPrototype);
+        let (array, text) = (
+            made(mem, Intrinsic::ArrayPrototype),
+            made(mem, Intrinsic::TextPrototype),
+        );
+        let global = made(mem, Intrinsic::Global);
+        let empty = self.roots[0];
+        let (lexicals, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
+        let templates = crate::map::Map::new(mem);
+        let new = mem.edit(realm);
+        (new.global, new.lexicals, new.intrinsics) = (global, lexicals, list);
+        (new.object_prototype, new.function_prototype) = (object_prototype, function_prototype);
+        (new.array_prototype, new.text_prototype) = (array, text);
+        new.templates = templates;
+        for (number, native) in builtins::all().enumerate() {
+            self.install(mem, list, number as u32, native);
+        }
+        for i in 0..INTRINSICS.len() as u32 {
+            if list.get(mem, i).is_none_or(|v| v == Value::HOLE) {
+                let absent = self.loose(mem, "absent", Value::int(i as i32));
+                list.set(mem, i, absent);
+            }
+        }
+        for constant in builtins::constants() {
+            let (home, name, constant, attributes) = *constant;
+            let value = match constant {
+                Constant::Number(v) => Value::number(v),
+                Constant::Text(text) => Value::name(self.store.name(text).0),
+                Constant::Undefined => Value::UNDEFINED,
+                Constant::Symbol(name) => Value::name(name.0),
+                Constant::Object(of) => Value::object(made(mem, of)),
+                Constant::Same(home, name) => {
+                    let (from, name) = (made(mem, home), key_of(self.store, name));
+                    self.get_now(mem, from, Key::of(self.store, name))
+                }
+            };
+            let (home, name) = (made(mem, home), key_of(self.store, name));
+            self.define_own(mem, home, Key::of(self.store, name), value, attributes);
+        }
+        // §23.1.3.41 Array.prototype [ %Symbol.unscopables% ].
+        let (unscopables, _) = Object::make(mem, Class::Ordinary, empty, Ref::NONE, 8);
+        for name in builtins::UNSCOPABLES {
+            let key = Key::Name(self.store.name(name));
+            self.define_own(mem, unscopables, key, Value::TRUE, crate::store::PLAIN);
+        }
+        let (key, value) = (Key::Name(Name::UNSCOPABLES), Value::object(unscopables));
+        self.define_own(mem, array, key, value, CONFIGURABLE);
+        realm
+    }
+
+    fn install(&mut self, mem: &mut Mem, list: List, number: u32, native: &Native) {
+        let home = list
+            .get(mem, native.home as u32)
+            .and_then(ObjectValue::as_object);
+        let r = self.native(mem, number, Value::HOLE);
+        let name = key_of(self.store, native.name);
+        if let Some(this) = native.is {
+            let above = INTRINSICS[this as usize].2;
+            if above != Intrinsic::FunctionPrototype {
+                let above = list.get(mem, above as u32).and_then(ObjectValue::as_object);
+                mem.edit(r).prototype = above.expect("a parent class is made first");
+            }
+            list.set(mem, this as u32, Value::object(r));
+        }
+        let home = home.expect("a home is made before its functions");
+        let key = Key::of(self.store, name);
+        match native.role {
+            Role::Loose => {}
+            Role::Method => self.define_own(mem, home, key, Value::object(r), HIDDEN),
+            Role::Fixed(attributes) => {
+                self.define_own(mem, home, key, Value::object(r), attributes)
+            }
+            Role::Getter | Role::Setter => {
+                let old = self.own(mem, home, key);
+                let (mut get, mut set) = old.map_or((Value::UNDEFINED, Value::UNDEFINED), |old| {
+                    let accessor = mem.get(Accessor::at(old.value));
+                    (accessor.get, accessor.set)
+                });
+                if native.role == Role::Getter {
+                    get = Value::object(r);
+                } else {
+                    set = Value::object(r);
+                }
+                let accessor = Accessor::of(mem, get, set);
+                match old.map(|old| old.place) {
+                    Some(Place::Cell(cell)) => Object::set_cell(mem, home, cell, accessor),
+                    Some(place) => unreachable!("a new object's accessor lies at {place:?}"),
+                    None => {
+                        self.add(mem, home, key, accessor, CONFIGURABLE | ACCESSOR);
+                    }
+                }
+            }
+            Role::Constructor(prototype) | Role::Abstract(prototype) => {
+                if let Some(prototype) = prototype {
+                    let prototype = list.get(mem, prototype as u32).expect("made before");
+                    let of = Key::Name(Name::PROTOTYPE);
+                    self.define_own(mem, r, of, prototype, 0);
+                    let prototype = prototype.as_object().expect("a prototype is an object");
+                    let constructor = Key::Name(Name::CONSTRUCTOR);
+                    // Those of the generator functions cannot be written.
+                    let hidden = matches!(native.role, Role::Constructor(_));
+                    let attributes = if hidden { HIDDEN } else { CONFIGURABLE };
+                    self.define_own(mem, prototype, constructor, Value::object(r), attributes);
+                }
+                if matches!(native.role, Role::Constructor(_))
+                    && native.is != Some(Intrinsic::TypedArrayConstructor)
+                {
+                    self.define_own(mem, home, key, Value::object(r), HIDDEN);
+                }
+            }
+        }
+        debug_assert!(WRITABLE != 0 && !mem.get(r).has(flag::FIXED));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{INTRINSICS, NOT_BUILT};
+    use crate::interpret::Interpreter;
+    use crate::object::{ObjectValue, function};
+    use crate::store::Store;
+    use renderer_heap::{Value, World};
+
+    /// The intrinsics that no table has yet: the diff that builds one takes it out of this list.
+    #[test]
+    fn what_is_absent_is_said() {
+        let store = Store::new();
+        let mut world = World::new(&crate::heap(1 << 32));
+        let mut interpreter = Interpreter::new(&store);
+        interpreter.path(&mut world.mem);
+        let absent = Value::int(crate::builtins::number_of("absent") as i32);
+        let mem = &world.mem;
+        let list = mem.get(interpreter.realm).intrinsics;
+        let is_absent = |i: &u32| {
+            let r = list.get(mem, *i).and_then(ObjectValue::as_object);
+            let r = r.expect("every intrinsic is an object");
+            INTRINSICS[*i as usize].1 == crate::object::Class::Native
+                && mem.get(r).own_cell(function::CODE) == absent
+        };
+        let absent = (0..INTRINSICS.len() as u32).filter(is_absent);
+        let absent: Vec<&str> = absent.map(|i| &NOT_BUILT[i as usize][14..]).collect();
+        let expected = [
+            "IteratorConstructor",
+            "BufferConstructor",
+            "TypedArrayConstructor",
+            "Int8ArrayConstructor",
+            "Uint8ArrayConstructor",
+            "Uint8ClampedArrayConstructor",
+            "Int16ArrayConstructor",
+            "Uint16ArrayConstructor",
+            "Int32ArrayConstructor",
+            "Uint32ArrayConstructor",
+            "BigInt64ArrayConstructor",
+            "BigUint64ArrayConstructor",
+            "Float16ArrayConstructor",
+            "Float32ArrayConstructor",
+            "Float64ArrayConstructor",
+            "DataViewConstructor",
+        ];
+        assert_eq!(absent, expected);
+    }
+}

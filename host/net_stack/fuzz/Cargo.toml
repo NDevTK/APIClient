@@ -376,6 +376,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "jpeg_decoder"
+path = "fuzz_targets/jpeg_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "png_decoder"
 path = "fuzz_targets/png_decoder.rs"
 test = false
@@ -385,6 +392,13 @@ bench = false
 [[bin]]
 name = "color_profile"
 path = "fuzz_targets/color_profile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "glyph_picture"
+path = "fuzz_targets/glyph_picture.rs"
 test = false
 doc = false
 bench = false

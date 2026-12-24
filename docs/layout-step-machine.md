@@ -2,7 +2,7 @@
 
 Layout is a pass over page-grown input, so it yields at the work quantum and parks and resumes hot or cold like
 every other pass. This file states the design. The contracts are in `engine/host/browser/core/layout/layout_job.h`,
-and what is not built yet is in that file's named residuals (`engine/residuals.mjs` lists them).
+and what is not built yet is in that file's named residuals (`tools/residuals.mjs` lists them).
 
 ## The invariant
 
@@ -97,6 +97,6 @@ build or another. `engine/replaygate.mjs` checks it by parking each document hal
 
 ## How it is measured
 
-`engine/recgate.mjs` counts the cycles of the call graph in a dev binary, with `BF_BODIES`' entries as the drive loop's
+`tools/recgate.mjs` counts the cycles of the call graph in a dev binary, with `BF_BODIES`' entries as the drive loop's
 edges. A cycle that crosses the table is a frame that opens a drive of its own above a body. A cycle that does not is
 direct recursion, and `--why=NAME` prints the chain to cut: the box whose number closes it becomes a question.

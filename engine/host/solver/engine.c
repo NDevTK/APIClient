@@ -65,7 +65,6 @@
 #include "solver/concolic.h"
 #include "solver/cow.h"
 #include "solver/world.h"   /* the routed record's world vector: whose timeline a delivery belongs to */
-#include "solver/value_dump.h"   /* a host instrument's completion value, dumped with its examples resolved */
 #include "core/json_buf.h"   /* a parked request's header list and body, as the text a host reads */
 #include "core/dom/document.h"   /* which document a parked program belongs to: the realm it is compiled in */
 #include "core/html/script_blocking_style_sheet.h"   /* HTML §4.2.7: what a parse and a deferred script wait for */
@@ -910,6 +909,7 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
             req->body ? "a" : "no", (int)req->body_class);
     if (req->body) pending_set_bytes(e, PEND_BODY, req->body, req->body_len);
     pending_set_int(e, PEND_BODY_CLASS, (int)req->body_class);
+    pending_set(e, PEND_METADATA, request_metadata_hold(ctx, &req->metadata));
     recorded = reply_trail_recorded(ctx, f, e, req->method, use_url);
     /* The occurrence completes the identity before the pair keys it; a park its path's record answers is never
        keyed and states none. */
@@ -923,7 +923,6 @@ static void pending_park_request(JSContext *ctx, Flow *f, JSValue e, const Fetch
        absence shows: a fetch() whose method is an unknown's example is sent with `bytes` graded `concrete`. */
     pending_set_int(e, PEND_METHOD_CLASS, (int)req->method_class);
     pending_set(e, PEND_DESTINATION, JS_NewString(ctx, req->destination));
-    pending_set(e, PEND_METADATA, request_metadata_hold(ctx, &req->metadata));
     /* `fetch_credentials_token` owns the one wire spelling (core/fetch/fetch.h) and is fatal on the unplaced
        zero, the release backstop under the DCHECK above. Written unconditionally, so a record still carrying
        pending.h's JS_NULL is one this door never ran on. */
@@ -1289,6 +1288,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
     /* §4.12.1.1's three metadata members, off the element, so `<script nonce=x src=…>` under
        `script-src 'nonce-x'` is checked by step 7 at the park. */
     ScriptCspMeta meta;
+    char *mapped = NULL;
     JSValue e;
     DCHECK(f != NULL, "a <script src> was parked on outside a running flow");
     DCHECK(url != NULL && *url, "a <script src> was parked on with no URL");
@@ -1297,6 +1297,13 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
            "`importmap` or `speculationrules` element with a `src` and returns without fetching");
     meta = script_csp_meta(ctx, el);
     req.metadata = meta.m;
+    /* §4.12.1.1's `module` step: "If el does not have an integrity attribute, then set options's integrity metadata
+       to the result of resolving a module integrity metadata with url and settings object." */
+    if (stype == SCRIPT_TYPE_MODULE && !lxb_dom_element_has_attribute(el, (const lxb_char_t *)"integrity", 9)) {
+        mapped = import_map_module_integrity(ctx, url);
+        req.metadata.integrity = mapped;
+        req.metadata.integrity_len = strlen(mapped);
+    }
     /* The credentials mode, off the same element by §4.12.1.1's own step (see `script_credentials_mode`), so
        `<script crossorigin=use-credentials src>` is fetched with the mode it names. */
     req.credentials = script_credentials_mode(el);
@@ -1324,6 +1331,7 @@ static JSValue script_element_park(Flow *f, JSContext *ctx, int kind, const char
        its type, document and element. */
     pending_park_request(ctx, f, e, &req);
     script_csp_meta_free(ctx, &meta);
+    free(mapped);
     return e;
 }
 
@@ -1585,15 +1593,13 @@ static void engine_timer_stamp_before_task(void)
    not the realm, because a handle survives a park and a realm does not. */
 static uint32_t g_sess_doc;
 /* That document's navigable, by its WindowProxy (owned while the session is live): a top-level navigation in one
-   timeline, such as a fresh open of the page, gives the navigable another active document there, so a row about
-   "the page" names the navigable and resolves to its active document when it runs (DYN_DOC_TOP_LEVEL). */
+   timeline, such as a fresh open of the page, gives the navigable another active document there,
+   which is the one flow_dyn_doc answers past the last row. */
 static JSValue g_sess_proxy = JS_UNDEFINED;
 /* The root document's parse task (core/loader/document_parse_task.h), owned until the session ends, and the one
    handle every timeline's copy of it carries; undefined for a root whose host built its tree. */
 static JSValue g_root_parse_task = JS_UNDEFINED;
 static JSTaskHandle g_root_parse_handle;
-/* A row document meaning the active document of g_sess_proxy's navigable in the timeline running the row. */
-#define DYN_DOC_TOP_LEVEL UINT32_MAX
 /* The root document's script inventory: a seed, not a sequence. Every flow's programs are rows of its own dyn
    table, and this is only the template each flow of this document is seeded from when created;
    engine_seed_scripts is its one reader.
@@ -3019,13 +3025,6 @@ const char *engine_host_requests(void) {
    announces exists whatever becomes of the flow that created it. One buffer, appended to and drained whole. */
 static char  *g_notices;
 static size_t g_notices_n, g_notices_cap;
-
-/* The other one-way line, an instrument's: a host-instrument program's dumped completion value. It is not the
-   notices buffer, which carries platform events the trusted zone acts on (a navigable created, a world died),
-   and not the result document, which carries the product's findings; a test artifact belongs in neither. One
-   buffer, appended to and drained whole. */
-static char  *g_dumps;
-static size_t g_dumps_n, g_dumps_cap;
 
 void engine_host_notify(JSContext *ctx, const char *op) {
     size_t len;
@@ -5223,17 +5222,6 @@ const char *engine_host_notices(void) {
     return drained ? drained : "";
 }
 
-/* See engine.h. The same drain as the notices one, kept apart for the reason at the buffer: the platform speaks
-   to the zone that routes it, the instrument to the driver that asked. */
-const char *engine_take_dumps(void) {
-    static char *drained;
-    free(drained);
-    drained = g_dumps;
-    g_dumps = NULL;
-    g_dumps_n = g_dumps_cap = 0;
-    return drained ? drained : "";
-}
-
 /* Is this a method? Fetch §2.2.1 Methods: "a byte sequence that matches the method token production", RFC 9110
    §5.6.2 Tokens. Asked of what the host hands back at the provide edge: a delivery keyed on the pair cannot
    survive a key that is not the join's shape, and a host sending an address where the method goes would match
@@ -6282,6 +6270,22 @@ char *engine_pending_request(JSContext *ctx, const PendRequestKey *key) {
     json_buf_raw(&b, ",");
     json_buf_key(&b, "bodyClass");
     json_buf_str(&b, fetch_body_class_token((FetchBodyClass)cls));
+    json_buf_raw(&b, ",");
+    json_buf_key(&b, "integrity");
+    {
+        JSValue iv = pending_integrity(pe);
+        size_t in = 0;
+        const char *given = JS_ToCStringLen(ctx, &in, iv);
+        char *text = reclaim_malloc(in + 1);
+
+        CHECK(given != NULL && text != NULL, "engine: OOM reading a parked request's integrity metadata");
+        /* A NUL is in no hash expression, nor is what it crosses as. */
+        for (size_t i = 0; i < in; i++) text[i] = given[i] != 0 ? given[i] : 1;
+        json_buf_str_n(&b, text, in);
+        free(text);
+        JS_FreeCString(ctx, given);
+        JS_FreeValue(ctx, iv);
+    }
     json_buf_raw(&b, "}");
     JS_FreeValue(ctx, bv);
     JS_FreeValue(ctx, hl);
@@ -12314,9 +12318,6 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
     DCHECK(body != NULL, "a program was queued with no body — the caller has nothing to run and the queue "
                          "entry would be a slot the compile below dereferences");
     DCHECK(doc != 0, "a program was queued naming no document — the realm it compiles in is its document's");
-    DCHECK(doc != DYN_DOC_TOP_LEVEL || kind == DYN_VALUE_DUMP,
-           "a program other than a host instrument's was queued for whatever page its timeline shows — a page's own "
-           "program, and a fired candidate, belongs to the document that caused it");
     /* The kind and the token are one statement, asserted both ways at the one site that creates a row: a
        cross-agent operation's row carries the token of the peer parked on its completion, and no other kind's
        completion is read as an answer. */
@@ -12392,8 +12393,7 @@ static void engine_queue_into(Flow *f, uint32_t doc, DynBody *body, DynKind kind
        diff builds: the read under that member's own view of the navigable. How its absence would show: a realm
        torn down while such a row of its document is queued passes navigable.c's teardown assert uncounted. */
     {
-        JSContext *rr = doc != DYN_DOC_TOP_LEVEL && f == flow_running() ? window_proxy_realm_of_document(doc)
-                                                                         : NULL;
+        JSContext *rr = f == flow_running() ? window_proxy_realm_of_document(doc) : NULL;
 
         f->dyn_realm[at] = rr ? JS_GetContextSerial(rr) : 0;
     }
@@ -12967,11 +12967,9 @@ int engine_flow_rows_unparked(const Flow *f)
 /* Which document it belongs to, from the same cursor. Past the end there is no row, and the flow's own document is
    the session's. */
 static uint32_t flow_dyn_doc(const Flow *f) {
-    uint32_t d = f->script_i >= f->dyn_n ? DYN_DOC_TOP_LEVEL : f->dyn_doc[f->script_i];
-
     DCHECK(f == flow_running(), "a row's document was resolved for a flow that is not switched in — the top-level "
                                 "navigable's active document is a fact of the running timeline");
-    return d == DYN_DOC_TOP_LEVEL ? window_proxy_doc(g_sess_proxy) : d;
+    return f->script_i >= f->dyn_n ? window_proxy_doc(g_sess_proxy) : f->dyn_doc[f->script_i];
 }
 
 /* Which of §8.1.4.4 Calling scripts' two algorithms evaluates it, from the same cursor; the row answers for every
@@ -13160,55 +13158,13 @@ void engine_queue_javascript_url(uint32_t doc, const char *url, size_t url_n, bo
                  SCRIPT_TYPE_CLASSIC, NULL, TASK_SOURCE_NAVIGATION_AND_TRAVERSAL);
 }
 
-/* A host instrument's program, queued into every live timeline (engine.h). Nothing runs inside this call: it is
-   called between steps on the host's time, with no flow running and no slice open, and only appends a row to
-   each flow's sequence; the scheduler compiles and evaluates it later with that flow switched in, so the answer
-   is about that timeline's document: whichever page the session document's navigable shows there
-   (DYN_DOC_TOP_LEVEL), since a timeline may have navigated it (a child navigable is reached by walking into it
-   from the root, the instrument's business). Appended: two dumps asked in
-   turn are two questions, not two worlds. `flow_clear_host_owed` is part of the ask: the flow now holds work it
-   did not hold, and without the clear the flows parked on a reply, most of them on a real page, would never
-   answer. */
-void engine_request_dump(const char *program) {
-    int n, i;
-    DynBody *b;
-
-    DCHECK(program != NULL && *program,
-           "a host instrument asked for a dump with no program to run — there is nothing to evaluate and "
-           "nothing to take a completion value from, so every flow would be given an empty row to compile");
-    DCHECK(g_sess_live, "a dump was asked of an instance with no live session — there is no scheduler to run "
-                        "the program and no timeline whose document it would be about");
-    /* Its length is its `strlen` because the host wrote it: an instrument handed across an ABI of NUL-terminated
-       strings, not page bytes, a percent-decoding or an attacker payload. */
-    b = dyn_body_new(program, strlen(program));
-    CHECK(b != NULL, "engine: OOM making the body of a host instrument's program");
-    n = flow_count();
-    DCHECK(n > 0,
-           "a dump was asked of a document whose every timeline has finished — there is no flow to run the program");
-    for (i = 0; i < n; i++) {
-        Flow *f = flow_at(i);
-        if (f->restore) cold_restore_install(g_sess_ctx, f);   /* resident without running anything */
-        if (flow_cold(f)) {
-            DFAIL("a dump was asked while a member is cold-resident — its document is not materialized, and the "
-                  "program is the host's act, which no replay of the stub's recipe queues. Build: the row recorded "
-                  "on the stub and queued onto its body where the body takes the stub's standing");
-            continue;
-        }
-        engine_queue_into(f, DYN_DOC_TOP_LEVEL, b, DYN_VALUE_DUMP, SCRIPT_TYPE_CLASSIC,
-                          NULL, NULL, TASK_SOURCE_NOT_A_TASK, NULL,
-                          /*parser_inserted*/0);   /* the host's own text, and no element */
-        flow_clear_host_owed(f);
-    }
-    dyn_body_unref(b);   /* every row took its own reference */
-}
-
 /* An image of every live timeline (@PERWORLD; engine.h has the contract, flow.h's `paint_owed` the mark). Nothing
    runs inside this call: it writes N bits, and the host renders after the return the mark causes, so the solver
-   neither paints nor holds a picture. The walk is engine_request_dump's, for its reason (the DOM is per flow), but
-   without its `flow_clear_host_owed`: a picture is of the state a member is already in and adds no work, so
-   clearing the mark would re-admit a member that still cannot progress, to be stepped, answer FLOW_STEP_OWED and
+   neither paints nor holds a picture. Every member, since the DOM is per flow, and
+   none has its host-owed mark cleared: a picture is of the state a member is already in and adds no work, so
+   clearing it would re-admit a member that still cannot progress, to be stepped, answer FLOW_STEP_OWED and
    be re-marked (the re-admission engine_sched_slice removed from the top of every slice). A member waiting on the
-   host is photographed when the host answers it. A drained frontier is a DCHECK, for engine_request_dump's reason.
+   host is photographed when the host answers it. A drained frontier is a DCHECK: it holds no document.
    The member whose finish is deferred is skipped: the discharge at FLOW_STEP_DONE clears its mark and returns
    with it still in the frontier, so re-marking it would photograph an ended world, which the deferred-finish
    path asserts against. The host already holds that member's picture, and cannot see g_sess_finish_owed, so the
@@ -13404,53 +13360,6 @@ static void flow_perform(JSContext *ctx, Flow *f)
     JS_FreeValue(ctx, rv);
     JS_FreeValue(ctx, tv);
     JS_FreeValue(ctx, e);
-}
-
-/* A host instrument's program has completed, and its value is the product: dumped as JSON with every unknown on its
-   own example, recorded as `<world><TAB><json>`. The world is part of the answer: the program ran in every timeline,
-   so the host gets N answers, and unnamed they would be interchangeable claims about one document.
-   The name is `world_name`'s, not `world_serialize`'s (solver/world.h: "one names a world to a PEER and records that
-   it did, the other names it to a READER and records nothing"). `world_serialize` reaches `world_ancestry`, which
-   sets `sent` ("a peer MAY hold a segment keyed by this name"), and a world marked sent by being printed would join
-   the ancestry of every vector minted below it and be announced dead to peers that never held it
-   (`world_flow_gone`, `world_session_gone`). A driver needs no vector: testing/render_engine.mjs splits on the first
-   tab and uses the field as an opaque key. The two share one field writer, so both name one timeline.
-   The JSON has no tab or newline by construction (value_dump.h; json_buf.c escapes), so it is the last field; it is
-   asserted because a separator inside a field passes a field count. The realm is the program's: Web IDL §3.7
-   Interfaces gives every realm its own intrinsics. */
-static void flow_emit_dump(JSContext *ctx, Flow *f, JSValueConst cv)
-{
-    char *world = world_name(f->world);   /* @WORLDSHOT: a reader's name (see above) */
-    char *json;
-    size_t wn, jn;
-
-    json = value_dump_json(doc_realm(flow_dyn_doc(f)), cv);
-    CHECK(json != NULL, "engine: a host instrument's completion value could not be dumped — value_dump_json "
-                        "aborts rather than answering nothing, so a null here is that contract broken");
-    DCHECK(strchr(json, '\n') == NULL && strchr(json, '\t') == NULL,
-           "a dumped completion value carries a record separator — every string it holds goes through "
-           "json_buf_str, which escapes every C0 byte, so a raw tab or newline in it means the dump wrote "
-           "bytes some other way and the host would read this record's tail as a second one under no world");
-    wn = strlen(world);
-    jn = strlen(json);
-    if (g_dumps_n + wn + jn + 3 > g_dumps_cap) {
-        size_t cap = g_dumps_cap ? g_dumps_cap * 2 : 1024;
-        char *g;
-        while (cap < g_dumps_n + wn + jn + 3) cap *= 2;
-        g = realloc(g_dumps, cap);
-        CHECK(g != NULL, "engine: OOM recording a host instrument's dump");
-        g_dumps = g;
-        g_dumps_cap = cap;
-    }
-    memcpy(g_dumps + g_dumps_n, world, wn);
-    g_dumps_n += wn;
-    g_dumps[g_dumps_n++] = '\t';
-    memcpy(g_dumps + g_dumps_n, json, jn);
-    g_dumps_n += jn;
-    g_dumps[g_dumps_n++] = '\n';
-    g_dumps[g_dumps_n] = 0;
-    free(json);
-    free(world);   /* world_name allocates; see solver/world.h */
 }
 
 /* The answer record, written in one place. Its two callers (the program's completion in flow_answer_perform, and
@@ -14707,7 +14616,8 @@ static int classic_compile(DynBody *pb, JSContext *realm, const char *name, int 
        [`again`, `again + ownDecode`]. */
     if (dyn_body_is_own_decode(pb)) g_classic_compile_own_decode++;
     if (cr < 0) return -1;
-    dyn_body_parse_hold(pb, realm, name, flags, fn);
+    /* An observed world is one timeline, and runs a program once; its document may be left, whose realm a parse holds. */
+    if (g_sess_forking) dyn_body_parse_hold(pb, realm, name, flags, fn);
     *pfn = fn;
     return 1;
 }
@@ -16804,7 +16714,7 @@ static int flow_step(JSContext *ctx, Flow *f) {
                         g_module_compiles++;
                         g_module_compile_bytes += (int64_t)body_n;
                         (void)dyn_body_note_parsed(pb);
-                        dyn_body_parse_hold(pb, prog_ctx, prog_name, src_flags, rec);
+                        if (g_sess_forking) dyn_body_parse_hold(pb, prog_ctx, prog_name, src_flags, rec);
                         have = 1;
                     }
                 }
@@ -16951,22 +16861,16 @@ static int flow_step(JSContext *ctx, Flow *f) {
                    (`<a href="javascript:{{{">` is a link that does nothing). */
                 /* A cross-agent operation's program is the engine's own text (core/frame/remote_op.c), so it parses
                    or this engine wrote it wrong, and skipping it would leave the peer's flow parked on an answer
-                   never coming. A host instrument's program is text the host wrote, so it parses or the instrument
-                   is wrong; skipping it would leave the driver an empty register. The asserts carry the
-                   SyntaxError: `exc` holds the message and, through the error's stack slot, the position. */
+                   never coming. The assert carries the SyntaxError: `exc` holds the message and, through the error's
+                   stack slot, the position. */
 #if APICLIENT_DEV
-                if (kind == DYN_CROSS_AGENT_OP || kind == DYN_CROSS_AGENT_REPLAY || kind == DYN_VALUE_DUMP) {
+                if (kind == DYN_CROSS_AGENT_OP || kind == DYN_CROSS_AGENT_REPLAY) {
                     char et[320];
 
                     result_error_text(ctx, exc, et, sizeof et);
-                    DFAILF("%s — the compile reported: %s",
-                           kind == DYN_CROSS_AGENT_OP || kind == DYN_CROSS_AGENT_REPLAY
-                               ? "the program that performs a cross-agent operation did not compile — it is "
-                                 "this engine's own text, and skipping it parks the asking flow on an answer "
-                                 "nothing will send"
-                               : "a host instrument's program did not compile — its text crossed the ABI from "
-                                 "the driver that asked for the dump (engine_request_dump), so this is that "
-                                 "instrument's own SyntaxError and not the page's",
+                    DFAILF("the program that performs a cross-agent operation did not compile — it is this engine's own "
+                           "text, and skipping it parks the asking flow on an answer nothing will send — the compile "
+                           "reported: %s",
                            *et ? et : "(a throw this engine could not describe)");
                 }
 #endif
@@ -17120,14 +17024,6 @@ static int flow_step(JSContext *ctx, Flow *f) {
             else if (r == 0 && is_program && flow_dyn_kind(f) == DYN_CROSS_AGENT_REPLAY) {
                 if (JS_IsException(cv)) JS_FreeValue(ctx, JS_GetException(ctx));
             }
-            /* A host instrument's completion is its answer, taken before every throw arm for the same reason: each
-               would report it as this document's page error and hand the driver an empty register. Its throw is
-               not handled here: an instrument's program is the host's own text over the page's platform, so a
-               throw escaping it is a capability this engine lacks, a crash naming what to build rather than a
-               value to report. It falls through to the classic script's report arm below, which records the thrown
-               value's own text in the result document's `pageErrors`. */
-            else if (r == 0 && is_program && flow_dyn_kind(f) == DYN_VALUE_DUMP)
-                flow_emit_dump(ctx, f, cv);
             /* The report itself completing abruptly is this engine's defect, asked first because a report frame is
                a call root and so is a driven orphan's: the orphan arm below would read it as the exploration
                surface and swallow an engine bug. Nothing the page writes reaches here: DOM §2.9's inner invoke step

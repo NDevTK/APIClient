@@ -3,7 +3,8 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use apiclient_images::edge::{Answer, Edge};
+use apiclient_images::edge::{Answer, Edge, GlyphAnswer};
+use apiclient_images::glyph::{self, Asked};
 
 static EDGE: Mutex<Edge> = Mutex::new(Edge::new());
 
@@ -53,7 +54,7 @@ pub unsafe extern "C" fn image_host_step(
     // SAFETY: the engine's, which waits for the call.
     let rgba = unsafe { write(rgba, len) };
     let answer = edge().step(decode, work, rgba);
-    // SAFETY: an ImageHostStep of the engine's, five words.
+    // SAFETY: an ImageHostStep of the engine's, an `Answer`'s words.
     unsafe { out.write(answer) };
 }
 
@@ -78,4 +79,72 @@ pub unsafe extern "C" fn image_host_convert(profile: u32, rgba: *mut u8, len: us
 #[unsafe(no_mangle)]
 pub extern "C" fn image_host_end(number: u32) {
     edge().end(number);
+}
+
+/// # Safety
+/// As image_host.h states of its arguments.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn image_host_glyph(
+    id: u32,
+    font: *const u8,
+    n: usize,
+    index: u32,
+    glyph: u32,
+    size: f32,
+    place: u32,
+    out: *mut GlyphAnswer,
+) -> u32 {
+    // SAFETY: the engine's, which waits for the call.
+    let font = unsafe { read(font, n) };
+    let (number, answer) = edge().glyph(id, font, Asked::of(index, glyph, size, place));
+    // SAFETY: an ImageHostGlyph of the engine's, five words.
+    unsafe { out.write(answer) };
+    number
+}
+
+/// # Safety
+/// As image_host.h states of its arguments.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn image_host_glyph_draw(
+    picture: u32,
+    alpha: u32,
+    rgba: *mut u8,
+    len: usize,
+) {
+    // SAFETY: the engine's, which waits for the call.
+    let rgba = unsafe { write(rgba, len) };
+    edge().draw_glyph(picture, alpha, rgba);
+}
+
+/// # Safety
+/// As image_host.h states of its arguments.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn image_host_glyph_advance(
+    font: *const u8,
+    n: usize,
+    index: u32,
+    glyph: u32,
+    size: f32,
+) -> f32 {
+    // SAFETY: the engine's, which waits for the call.
+    let font = unsafe { read(font, n) };
+    glyph::advance(font, Asked::of(index, glyph, size, 0)).unwrap_or(-1.0)
+}
+
+/// # Safety
+/// As image_host.h states of its arguments; `text` is aligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn image_host_emoji(
+    text: *const u32,
+    n: usize,
+    from: usize,
+    kinds: *mut u8,
+) -> usize {
+    // SAFETY: the engine's, which waits for the call, and asks of no empty text.
+    let text = unsafe { std::slice::from_raw_parts(text, n) };
+    // SAFETY: the engine's, which waits for the call.
+    let kinds = unsafe { write(kinds, n) };
+    let of = Edge::emoji(|i| text.get(i).copied(), from);
+    kinds[from..from + of.len()].copy_from_slice(&of);
+    from + of.len()
 }

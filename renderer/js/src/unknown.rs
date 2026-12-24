@@ -5,8 +5,9 @@
 
 use crate::matching;
 use crate::measure::{self, Measure};
-use crate::object::{Realm, tag};
-use crate::operate;
+use crate::object::tag;
+use crate::operate::{self, Fault};
+use crate::realm::Realm;
 use crate::store::{Name, Store};
 use crate::text;
 use renderer_content::code::Compare;
@@ -75,6 +76,16 @@ record! {
         answer: u16,
         gap: u32,
         pub realm: Ref<Realm>,
+        /// Symbols and private names the path has made.
+        pub symbols: u64,
+        /// ECMAScript §9.5 Jobs and Host Operations to Enqueue Jobs: a `Row` of the jobs in their order, and how many of them
+        /// have run.
+        pub jobs: Ref<crate::object::Row>,
+        pub jobs_run: u64,
+        /// Milliseconds since 1970 in UTC: what the path's clock shows.
+        pub time: f64,
+        /// A `Row` of the arrays whose elements are being joined, the innermost last.
+        pub joining: Ref<crate::object::Row>,
     }
 }
 
@@ -116,13 +127,19 @@ const _: () = {
 };
 
 impl Question {
-    fn of_known(self, store: &Store, mem: &Mem) -> bool {
+    /// The answer for values that are known, or why a machine finds it.
+    pub fn of_known(self, store: &Store, mem: &Mem) -> Result<bool, Fault> {
         match self {
-            Question::Truth(v) => operate::truthy(store, mem, v),
-            Question::Nullish(v) => v == Value::UNDEFINED || v == Value::NULL,
+            Question::Truth(v) => Ok(operate::truthy(store, mem, v)),
+            Question::Nullish(v) => Ok(v == Value::UNDEFINED || v == Value::NULL),
             Question::Compare(compare, a, b) => operate::compare(store, mem, compare, a, b),
-            Question::Match(pattern, v, at) => matching::at_once(store, mem, pattern, v, at),
+            Question::Match(pattern, v, at) => Ok(matching::at_once(store, mem, pattern, v, at)),
         }
+    }
+
+    /// The question with what the path has settled in the place of the unknowns, if it has settled all.
+    pub fn known(self, mem: &Mem) -> Option<Question> {
+        self.map(|v| known(mem, v))
     }
 
     fn map(self, mut f: impl FnMut(Value) -> Option<Value>) -> Option<Question> {
@@ -137,7 +154,7 @@ impl Question {
     /// The answer the examples give, if every value has one.
     pub fn likely(self, store: &Store, mem: &Mem) -> Option<bool> {
         self.map(|v| example(mem, v))
-            .map(|question| question.of_known(store, mem))
+            .and_then(|question| question.of_known(store, mem).ok())
     }
 }
 
@@ -155,14 +172,6 @@ pub fn known(mem: &Mem, v: Value) -> Option<Value> {
         Value::HOLE => measure::settled(mem, r),
         settled => Some(settled),
     }
-}
-
-/// Puts what the path has settled in the place of each unknown. Whether none is left.
-pub fn take_known(mem: &Mem, values: &mut [Value]) -> bool {
-    for v in values.iter_mut() {
-        *v = known(mem, *v).unwrap_or(*v);
-    }
-    values.iter().all(|v| as_unknown(*v).is_none())
 }
 
 /// A value it may have: itself, what it was settled to be, or its example.
@@ -186,12 +195,12 @@ pub fn from_outside(store: &Store, mem: &mut Mem, source: Name, example: Value) 
 }
 
 /// Runs `operation` on the values if the path knows them. Otherwise the result is an unknown made of them, whose example
-/// is what the operation gives on theirs.
+/// is what the operation gives on theirs, if they have some and it gives anything.
 pub fn operate<const N: usize>(
     mem: &mut Mem,
     of: [Value; N],
-    operation: impl Fn(&mut Mem, [Value; N]) -> Value,
-) -> Value {
+    operation: impl Fn(&mut Mem, [Value; N]) -> Result<Value, Fault>,
+) -> Result<Value, Fault> {
     let all = |values: [Option<Value>; N]| {
         values
             .iter()
@@ -202,8 +211,10 @@ pub fn operate<const N: usize>(
         return operation(mem, values);
     }
     let examples = all(of.map(|v| example(mem, v)));
-    let example = examples.map_or(Value::HOLE, |values| operation(mem, values));
-    derived(mem, &of, example)
+    let example = examples.map_or(Value::HOLE, |values| {
+        operation(mem, values).unwrap_or(Value::HOLE)
+    });
+    Ok(derived(mem, &of, example))
 }
 
 /// An unknown with this example, made of the values that the path does not know.
@@ -214,6 +225,11 @@ pub fn derived(mem: &mut Mem, of: &[Value], example: Value) -> Value {
         from.next().unwrap_or_default(),
         from.next().unwrap_or_default(),
     );
+    // An example is a value the path could have, and no unknown.
+    let example = match as_unknown(example) {
+        Some(_) => Value::HOLE,
+        None => example,
+    };
     let (r, unknown) = mem.make::<Unknown>(0);
     unknown.example = example;
     unknown.first = first;
@@ -317,7 +333,8 @@ pub fn behind(mem: &Mem, question: Question) -> (Question, bool) {
 /// The answer to `question` where the path knows its values or was asked it before.
 pub(crate) fn fixed(store: &Store, mem: &Mem, question: Question) -> Option<bool> {
     match question.map(|v| known(mem, v)) {
-        Some(known) => Some(known.of_known(store, mem)),
+        // An answer that was kept is one that did not throw, whatever the path learned of its values since.
+        Some(known) => Some(known.of_known(store, mem).unwrap_or(false)),
         None => settled(mem, question),
     }
 }

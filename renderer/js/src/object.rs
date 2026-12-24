@@ -1,6 +1,7 @@
 //! The records of JavaScript values.
 
-use crate::store::ShapeId;
+use crate::map::Map;
+use crate::store::{DICTIONARY, ShapeId, Store};
 use renderer_heap::{List, Mem, Ref, Value, record};
 
 record! {
@@ -9,7 +10,7 @@ record! {
     /// `More` that the last cell then names.
     pub struct Object = 1 {
         class: u8,
-        more: u8,
+        flags: u8,
         shape: u32,
         /// [[Prototype]]; none stands for null.
         pub prototype: Ref<Object>,
@@ -18,16 +19,22 @@ record! {
 }
 
 record! {
-    /// The cells of an object that has more than its row holds, from the last of the row on.
+    /// What an object has beside its row.
     pub struct More = 2 {
         gap: u16,
         gap2: u32,
+        /// Its cells from the last of the row on.
         cells: List,
+        /// Its properties whose keys are array indices, if the class has no other place for them.
+        pub elements: Ref<Elements>,
+        /// The properties of an object whose shape is `DICTIONARY`: each entry has the attributes beside the value.
+        pub names: Ref<Map>,
     }
 }
 
 record! {
-    /// ECMAScript §9.1.1.1 Declarative Environment Records: the bindings of one scope that a function inside it uses.
+    /// ECMAScript §9.1.1.1 Declarative Environment Records: the bindings of one scope that a function inside it uses. Where
+    /// there are more than `Environment::NEAR`, the cell behind those names the `Row` of the others.
     pub struct Environment = 3 {
         gap: u16,
         gap2: u32,
@@ -37,44 +44,142 @@ record! {
 }
 
 record! {
-    /// ECMAScript §9.3 Realms.
-    pub struct Realm = 4 {
+    /// A list that a value names.
+    pub struct Row = 29 {
         gap: u16,
         gap2: u32,
-        pub global: Ref<Object>,
-        pub object_prototype: Ref<Object>,
-        pub function_prototype: Ref<Object>,
-        pub array_prototype: Ref<Object>,
-        pub string_prototype: Ref<Object>,
-        pub error_prototype: Ref<Object>,
-        pub type_error_prototype: Ref<Object>,
-        pub reference_error_prototype: Ref<Object>,
+        pub cells: List,
+    }
+}
+
+record! {
+    /// The properties of an object whose keys are array indices: a list of plain values with holes, or once they are far
+    /// apart or have attributes of their own a map.
+    pub struct Elements = 26 {
+        /// The attributes a value of the list has not any more since the object was sealed or frozen.
+        pub lost: u16,
+        /// ECMAScript §10.4.2 Array Exotic Objects: "length", which is at least that of the list.
+        pub length: u32,
+        pub list: List,
+        /// Of index to value, with the attributes beside it.
+        pub sparse: Ref<Map>,
+        /// Whether an array's "length" can be written no more.
+        pub fixed_length: u32,
+        pub gap: u32,
+    }
+}
+
+record! {
+    /// ECMAScript §6.1.7.1 Property Attributes of an accessor property: [[Get]] and [[Set]], functions or undefined.
+    pub struct Accessor = 27 {
+        gap: u16,
+        gap2: u32,
+        pub get: Value,
+        pub set: Value,
     }
 }
 
 /// The handle tags of a `Value`.
 pub mod tag {
     pub const OBJECT: u64 = 1;
-    pub const MORE: u64 = 2;
+    /// ECMAScript §6.1.6.2 The BigInt Type.
+    pub const BIGINT: u64 = 2;
     pub const ENVIRONMENT: u64 = 3;
     pub const UNKNOWN: u64 = 4;
     /// A text made at run time, one of the records of `text.rs`.
     pub const TEXT: u64 = 5;
-    /// A record that a machine or another record keeps its state in.
+    /// A record of the engine's own, which no script holds.
     pub const STATE: u64 = 6;
 }
 
-/// What an object is beyond its properties.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[repr(u8)]
-pub enum Class {
+/// Of an object, beside its shape.
+pub mod flag {
+    /// The last cell of the row names a `More`.
+    pub const MORE: u8 = 1;
+    /// As `Shape::special`, of an object whose shape is `DICTIONARY` too.
+    pub const SPECIAL: u8 = 2;
+    /// [[Extensible]] is false.
+    pub const FIXED: u8 = 4;
+    /// It has a property whose key is an array index and that is an accessor or not writable.
+    pub const SPECIAL_INDEX: u8 = 8;
+}
+
+macro_rules! classes {
+    ($($(#[$doc:meta])* $name:ident = $own:literal,)*) => {
+        /// What an object is beyond its properties, and how many of its first cells are its class's own.
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        #[repr(u8)]
+        pub enum Class { $($(#[$doc])* $name,)* }
+        const OWN: &[u32] = &[$($own,)*];
+        const CLASSES: &[Class] = &[$(Class::$name,)*];
+    };
+}
+classes! {
     Ordinary = 0,
     /// Its own cells are `function::CODE` and `function::ENVIRONMENT`.
-    Function = 1,
-    /// Its own cell is the number of the native function.
+    Function = 2,
+    /// The number of the native function, and what it was made with if anything.
     Native = 2,
-    Array = 3,
-    Error = 4,
+    /// ECMAScript §10.4.1 Bound Function Exotic Objects: the target, `this` and a `Row` of the arguments.
+    Bound = 3,
+    /// Its `Elements`.
+    Array = 1,
+    Error = 0,
+    /// ECMAScript §10.4.4 Arguments Exotic Objects: the environment of the parameters, and a `Row` with the cell there of
+    /// each element that is one, or a hole. Such an element is a hole among the object's own.
+    Arguments = 2,
+    /// ECMAScript §20.3.4, §20.4.4, §21.1.4 and §21.2.4: the primitive value.
+    Primitive = 1,
+    /// ECMAScript §10.4.3 String Exotic Objects: the text.
+    Text = 1,
+    /// ECMAScript §24.1.4 and §24.2.5: the `Map` of its entries.
+    Map = 1,
+    Set = 1,
+    WeakMap = 1,
+    WeakSet = 1,
+    /// ECMAScript §23.1.5, §22.1.5, §24.1.5 and §24.2.6 iterators: what is iterated, how far, and in which form.
+    ArrayIterator = 3,
+    TextIterator = 2,
+    MapIterator = 4,
+    /// ECMAScript §22.2.8 Properties of RegExp Instances: the source, the flags, and the program's place in the store.
+    Regexp = 1,
+    /// What JSON.rawJSON gives.
+    RawJson = 0,
+    /// ECMAScript §22.2.9 RegExp String Iterator Objects: the matcher, the text, and whether it is global, unicode or done.
+    RegexpTextIterator = 3,
+    /// ECMAScript §27.5 Generator Objects: the `Row` of its frame while it rests, and its state.
+    Generator = 2,
+    AsyncGenerator = 4,
+    /// ECMAScript §27.2.6 Properties of Promise Instances: the state, the result, the reactions, and whether it is handled.
+    Promise = 4,
+    /// ECMAScript §10.5 Proxy Object Internal Methods and Internal Slots: the target and the handler, null once it is
+    /// revoked, and whether it can be called (1) and constructs (2).
+    Proxy = 3,
+    /// ECMAScript §21.4.6 Properties of Date Instances: the time value.
+    Date = 1,
+    /// ECMAScript §27.1.3 iterator helpers and the wrapper of Iterator.from: the iterator, its `next`, and the helper's own.
+    IteratorHelper = 7,
+    WrappedIterator = 2,
+    /// ECMAScript §25.1.6 Properties of ArrayBuffer Instances.
+    Buffer = 1,
+    /// ECMAScript §10.4.5 TypedArray Exotic Objects and §25.3.5 Properties of DataView Instances: the buffer, the offset,
+    /// the length and the kind of element.
+    TypedArray = 4,
+    DataView = 4,
+    /// ECMAScript §26.1.5 and §26.2.4: what it holds weakly.
+    WeakRef = 1,
+    FinalizationRegistry = 2,
+    /// ECMAScript §27.1.6.1 Async-from-Sync Iterator Objects: the iterator and its `next`.
+    AsyncFromSync = 2,
+    /// ECMAScript §10.4.6 Module Namespace Exotic Objects.
+    Namespace = 1,
+}
+
+impl Class {
+    /// Cells the class keeps for itself.
+    pub const fn own(self) -> u32 {
+        OWN[self as usize]
+    }
 }
 
 /// The cells of a function: two of its own, then the properties every function begins with (ECMAScript §10.2.9
@@ -82,7 +187,6 @@ pub enum Class {
 pub mod function {
     pub const CODE: u32 = 0;
     pub const ENVIRONMENT: u32 = 1;
-    pub const OWN: u32 = 2;
     pub const LENGTH: u32 = 2;
     pub const NAME: u32 = 3;
     pub const PROTOTYPE: u32 = 4;
@@ -90,10 +194,9 @@ pub mod function {
     pub const ROOM: usize = 3;
 }
 
-/// The own cell of an array: the `More` that holds its elements.
+/// The own cell of an array: its `Elements`.
 pub mod array {
     pub const ELEMENTS: u32 = 0;
-    pub const OWN: u32 = 1;
 }
 
 pub trait ObjectValue: Copy {
@@ -124,12 +227,17 @@ impl Object {
         room: usize,
     ) -> (Ref<Object>, &mut Object) {
         debug_assert!(
-            room > 0,
-            "an object without a cell has no place to name more"
+            room > class.own() as usize,
+            "an object without a cell for a property has no place to name more"
         );
         let (r, object) = mem.make::<Object>(room);
         object.prototype = prototype;
         object.class = class as u8;
+        // The name and the length of a function cannot be written, and a proxy says itself.
+        object.flags = match class {
+            Class::Function | Class::Native | Class::Bound | Class::Proxy => flag::SPECIAL,
+            _ => 0,
+        };
         object.shape = shape.0;
         (r, object)
     }
@@ -144,20 +252,50 @@ impl Object {
         self.class == class as u8
     }
 
+    #[inline(always)]
+    pub fn class(&self) -> Class {
+        CLASSES[self.class as usize]
+    }
+
+    #[inline(always)]
+    pub fn has(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
+
+    pub fn raise(&mut self, flag: u8) {
+        self.flags |= flag;
+    }
+
+    /// ECMAScript §7.2.3 IsCallable ( argument ).
     pub fn is_callable(&self) -> bool {
-        self.is(Class::Function) || self.is(Class::Native)
+        match self.class() {
+            Class::Function | Class::Native | Class::Bound => true,
+            Class::Proxy => self.own_cell(2) != Value::int(0),
+            _ => false,
+        }
+    }
+
+    /// A cell the class keeps for itself.
+    #[inline(always)]
+    pub fn own_cell(&self, index: u32) -> Value {
+        self.cells[index as usize]
+    }
+
+    #[inline(always)]
+    pub fn set_own_cell(&mut self, index: u32, value: Value) {
+        self.cells[index as usize] = value;
     }
 
     /// Cells the row itself holds.
     #[inline(always)]
     fn direct(&self) -> usize {
-        self.cells.len() - self.more as usize
+        self.cells.len() - (self.flags & flag::MORE) as usize
     }
 
     /// The cell `index`, if the row itself holds it.
     #[inline(always)]
     pub fn near(&self, index: u32) -> Option<Value> {
-        if self.more == 0 {
+        if self.flags & flag::MORE == 0 {
             self.cells.get(index as usize).copied()
         } else {
             self.cells[..self.cells.len() - 1]
@@ -186,15 +324,22 @@ impl Object {
         }
     }
 
+    /// What the object has beside its row, if anything.
+    #[inline]
+    pub fn more(&self) -> Option<Ref<More>> {
+        if self.flags & flag::MORE == 0 {
+            return None;
+        }
+        let more = self.cells[self.cells.len() - 1].as_handle::<{ tag::STATE }, More>();
+        Some(more.expect("an object with more cells names them"))
+    }
+
     #[cold]
     fn far(&self, mem: &Mem, index: u32) -> Value {
-        if self.more == 0 {
+        let Some(more) = self.more() else {
             return Value::HOLE;
-        }
-        let more = self.cells[self.cells.len() - 1].as_handle::<{ tag::MORE }, More>();
-        let cells = mem
-            .get(more.expect("an object with more cells names them"))
-            .cells;
+        };
+        let cells = mem.get(more).cells;
         cells
             .get(mem, index - self.direct() as u32)
             .unwrap_or(Value::HOLE)
@@ -208,26 +353,34 @@ impl Object {
         }
     }
 
-    #[cold]
-    fn set_far(mem: &mut Mem, r: Ref<Object>, index: u32, value: Value) {
+    /// The `More` of the object, made if it has none: the last cell of the row moves into it.
+    pub fn make_more(mem: &mut Mem, r: Ref<Object>) -> Ref<More> {
         let object = mem.get(r);
+        if let Some(more) = object.more() {
+            return more;
+        }
         let last = object.cells.len() - 1;
-        let more = if object.more == 0 {
-            let moved = object.cells[last];
-            let (more, _) = mem.make::<More>(0);
+        debug_assert!(
+            last as u32 >= object.class().own(),
+            "a class's own cells stay in the row"
+        );
+        let moved = object.cells[last];
+        let (more, _) = mem.make::<More>(0);
+        if moved != Value::HOLE {
             let cells = List::default().push(mem, moved);
             mem.edit(more).cells = cells;
-            let object = mem.edit(r);
-            object.more = 1;
-            object.cells[last] = Value::handle::<{ tag::MORE }, _>(more);
-            more
-        } else {
-            object.cells[last]
-                .as_handle::<{ tag::MORE }, More>()
-                .expect("an object with more cells names them")
-        };
+        }
+        let object = mem.edit(r);
+        object.flags |= flag::MORE;
+        object.cells[last] = Value::handle::<{ tag::STATE }, _>(more);
+        more
+    }
+
+    #[cold]
+    fn set_far(mem: &mut Mem, r: Ref<Object>, index: u32, value: Value) {
+        let more = Self::make_more(mem, r);
         let mut cells = mem.get(more).cells;
-        let index = index - last as u32;
+        let index = index - mem.get(r).direct() as u32;
         while cells.len() <= index {
             cells = cells.push(mem, Value::HOLE);
         }
@@ -235,7 +388,7 @@ impl Object {
         mem.edit(more).cells = cells;
     }
 
-    /// Gives the object the shape its cells were just written for.
+    /// Gives a new object the shape its cells were just written for.
     #[inline(always)]
     pub fn reshape(&mut self, shape: ShapeId) {
         self.shape = shape.0;
@@ -247,22 +400,126 @@ impl Object {
         self.cells[..values.len()].copy_from_slice(values);
     }
 
-    pub fn set_shape(mem: &mut Mem, r: Ref<Object>, shape: ShapeId) {
-        mem.edit(r).shape = shape.0;
+    pub fn set_shape(store: &Store, mem: &mut Mem, r: Ref<Object>, shape: ShapeId) {
+        let special = shape != DICTIONARY && store.shape(shape).special;
+        let object = mem.edit(r);
+        object.shape = shape.0;
+        if special {
+            object.flags |= flag::SPECIAL;
+        }
+    }
+
+    /// Lets go of every cell but the class's own, which a map then holds.
+    pub fn empty(mem: &mut Mem, r: Ref<Object>) {
+        let object = mem.edit(r);
+        let (own, direct) = (object.class().own() as usize, object.direct());
+        object.cells[own..direct].fill(Value::HOLE);
+        if let Some(more) = object.more() {
+            mem.edit(more).cells = List::default();
+        }
     }
 }
 
-impl More {
-    /// A new list of an object's own, such as the elements of an array.
-    pub fn of(mem: &mut Mem, cells: List) -> Ref<More> {
-        let (r, more) = mem.make::<More>(0);
-        more.cells = cells;
+impl Row {
+    pub fn of(mem: &mut Mem, cells: List) -> Ref<Row> {
+        let (r, row) = mem.make::<Row>(0);
+        row.cells = cells;
         r
     }
-    pub fn cells(&self) -> List {
-        self.cells
+
+    /// The row a value of the engine's own names.
+    pub fn at(v: Value) -> Ref<Row> {
+        v.as_handle::<{ tag::STATE }, Row>()
+            .expect("a value that names a row")
     }
-    pub fn set_cells(&mut self, cells: List) {
-        self.cells = cells;
+
+    pub fn value(r: Ref<Row>) -> Value {
+        Value::handle::<{ tag::STATE }, _>(r)
+    }
+
+    pub fn push(mem: &mut Mem, r: Ref<Row>, value: Value) {
+        let cells = mem.get(r).cells.push(mem, value);
+        mem.edit(r).cells = cells;
+    }
+}
+
+impl Accessor {
+    pub fn of(mem: &mut Mem, get: Value, set: Value) -> Value {
+        let (r, accessor) = mem.make::<Accessor>(0);
+        (accessor.get, accessor.set) = (get, set);
+        Value::handle::<{ tag::STATE }, _>(r)
+    }
+
+    /// The accessor that a property's value is.
+    pub fn at(v: Value) -> Ref<Accessor> {
+        v.as_handle::<{ tag::STATE }, Accessor>()
+            .expect("an accessor property's value")
+    }
+}
+
+impl Environment {
+    /// Cells the record itself holds.
+    pub const NEAR: usize = 28;
+
+    pub fn of(mem: &mut Mem, outer: Ref<Environment>, cells: usize) -> Ref<Environment> {
+        let (r, new) = mem.make::<Environment>(cells.min(Self::NEAR + 1));
+        new.outer = outer;
+        if cells > Self::NEAR {
+            let far = List::of_defaults(mem, (cells - Self::NEAR) as u32);
+            let far = Row::value(Row::of(mem, far));
+            mem.edit(r).cells[Self::NEAR] = far;
+        }
+        r
+    }
+
+    /// ECMAScript §14.7.4.4 CreatePerIterationEnvironment ( perIterationBindings ): one with the same values.
+    pub fn copy(mem: &mut Mem, old: Ref<Environment>) -> Ref<Environment> {
+        let count = mem.get(old).cells.len();
+        let (r, _) = mem.make::<Environment>(count);
+        let mut cells = [Value::HOLE; Self::NEAR + 1];
+        let from = mem.get(old);
+        let outer = from.outer;
+        cells[..count].copy_from_slice(&from.cells);
+        if count > Self::NEAR {
+            let from = mem.get(Row::at(cells[Self::NEAR])).cells;
+            let mut far = List::with_room(mem, from.len());
+            for i in 0..from.len() {
+                let value = from.get(mem, i).unwrap_or_default();
+                far = far.push(mem, value);
+            }
+            cells[Self::NEAR] = Row::value(Row::of(mem, far));
+        }
+        let new = mem.edit(r);
+        new.outer = outer;
+        new.cells.copy_from_slice(&cells[..count]);
+        r
+    }
+
+    #[inline(always)]
+    pub fn get(mem: &Mem, r: Ref<Environment>, index: u16) -> Value {
+        if (index as usize) < Self::NEAR {
+            mem.get(r).cells[index as usize]
+        } else {
+            Self::far(mem, r)
+                .0
+                .get(mem, u32::from(index) - Self::NEAR as u32)
+                .unwrap_or_default()
+        }
+    }
+
+    #[inline(always)]
+    pub fn set(mem: &mut Mem, r: Ref<Environment>, index: u16, value: Value) {
+        if (index as usize) < Self::NEAR {
+            mem.edit(r).cells[index as usize] = value;
+        } else {
+            let (list, _) = Self::far(mem, r);
+            list.set(mem, u32::from(index) - Self::NEAR as u32, value);
+        }
+    }
+
+    #[cold]
+    fn far(mem: &Mem, r: Ref<Environment>) -> (List, Ref<Row>) {
+        let row = Row::at(mem.get(r).cells[Self::NEAR]);
+        (mem.get(row).cells, row)
     }
 }

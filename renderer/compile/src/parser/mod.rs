@@ -11,13 +11,13 @@ mod pattern;
 mod statement;
 
 use crate::lexer::{Legacy, Lexer, SyntaxError, Token, Unit, mark};
-use crate::names::{Conflict, Names, Numbered};
+use crate::names::{Conflict, Names};
 use expression::Paren;
 use goal::{Ends, Goal, Make};
 use member::{Member, OpenClass, OpenObject};
 use module::Clause;
 use pattern::Convert;
-use renderer_base::{Text, Work};
+use renderer_base::{Numbered, Text, Work};
 use renderer_content::source::{Around, Entry};
 use renderer_content::store::{Name, Store};
 use renderer_content::tree::{
@@ -515,7 +515,16 @@ impl<U: Unit> Parser<U> {
     fn name_value(&mut self, value: At, name: Name) {
         let own = match self.tree.node(self.tree.bare(value)) {
             Node::Function(function) => &mut self.tree.functions[function as usize].name,
-            Node::Class(class) => &mut self.tree.classes[class as usize].name,
+            Node::Class(class) => {
+                let constructor = self.tree.classes[class as usize].constructor;
+                if let Node::Function(function) = self.tree.node(constructor) {
+                    let own = &mut self.tree.functions[function as usize].name;
+                    if *own == Name::EMPTY {
+                        *own = name;
+                    }
+                }
+                &mut self.tree.classes[class as usize].name
+            }
             _ => return,
         };
         if *own == Name::EMPTY {

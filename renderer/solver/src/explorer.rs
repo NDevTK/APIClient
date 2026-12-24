@@ -75,8 +75,9 @@ impl Aim {
 
 /// A search for the text that leads to an arm, a part of it at a time.
 struct Seek {
-    /// For the plan's next part.
-    search: Search,
+    /// For the plan's next part, from its first turn on: it is as large as all that the path was asked, and most of those that
+    /// wait have had none.
+    search: Option<Search>,
     plan: Plan,
     /// What the plan's source holds, with the parts that were found.
     held: Text,
@@ -107,6 +108,8 @@ pub struct End {
     pub given: u32,
     /// How many of its scripts threw what nothing caught.
     pub thrown: u32,
+    /// What it needed that is not built, where it went on no further.
+    pub gap: Option<&'static str>,
 }
 
 /// What came of the other answers.
@@ -153,7 +156,7 @@ impl<'s> Explorer<'s> {
         let mut pages = Pages::new(store);
         pages.interpreter.asks_sources = true;
         pages.asks_writes = true;
-        let mut world = World::new(&renderer_page::heap());
+        let mut world = World::new(&renderer_page::heap(1 << 32));
         let empty = world.fork();
         pages.open(&mut world, sources);
         let parser = Pages::parser(&world);
@@ -218,7 +221,16 @@ impl<'s> Explorer<'s> {
     }
 
     fn search(&mut self, mut seek: Box<Seek>, work: &mut Work) {
-        match seek.search.step(work) {
+        let Seek {
+            search,
+            plan,
+            held,
+            arm,
+            aim,
+            ..
+        } = &mut *seek;
+        let search = search.get_or_insert_with(|| self::search(plan, held, arm, aim));
+        match search.step(work) {
             // The arm does not wait for its text: it goes on without an example, and once more if one is found.
             Answer::More => {
                 self.give_arm(&mut seek.aim);
@@ -226,8 +238,8 @@ impl<'s> Explorer<'s> {
             }
             Answer::Text(text) => {
                 seek.held = seek.plan.found(&seek.held, &text);
+                seek.search = None;
                 if !seek.plan.is_at_end() {
-                    seek.search = search(&seek.plan, &seek.held, &seek.arm, &seek.aim);
                     return self.wait(seek);
                 }
                 if !seek.aim.has_tried(seek.plan.source, &seek.held) {
@@ -251,7 +263,7 @@ impl<'s> Explorer<'s> {
             Some(plan) => {
                 let source = seek.of.source(plan.source);
                 seek.held = source.expect("a plan is for a source").held.clone();
-                seek.search = search(&plan, &seek.held, &seek.arm, &seek.aim);
+                seek.search = None;
                 seek.plan = plan;
                 self.wait(seek);
             }
@@ -363,7 +375,19 @@ impl<'s> Explorer<'s> {
             match self.pages.run(&mut self.world, &mut work) {
                 Rest::Full | Rest::Script(Script::Full) => self.world.collect(),
                 Rest::Script(Script::Missing(code)) => {
-                    renderer_js::make(self.store, code, u32::MAX >> 1);
+                    if renderer_js::make(self.store, code, u32::MAX >> 1).is_err() {
+                        break false;
+                    }
+                }
+                Rest::Script(Script::Pattern(id)) => {
+                    renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
+                }
+                Rest::Script(Script::Read { text, entry }) => {
+                    let quantum = u32::MAX >> 1;
+                    let world = &mut self.world;
+                    if renderer_js::read(self.store, world, text, entry, quantum).is_err() {
+                        break false;
+                    }
                 }
                 Rest::Script(Script::Source { source, example }) => {
                     self.read(&mut here, source, example);
@@ -407,6 +431,7 @@ impl<'s> Explorer<'s> {
         let mut here = Here { way, from, aim };
         self.enter(root);
         self.pages.interpreter.printed = std::mem::take(&mut here.way.printed);
+        let mut gap = None;
         let thrown = loop {
             match self.pages.run(&mut self.world, work) {
                 Rest::Full | Rest::Script(Script::Full) => self.world.collect(),
@@ -425,7 +450,25 @@ impl<'s> Explorer<'s> {
                 Rest::Script(Script::Missing(code)) => {
                     // Residual: the function is compiled in one go. A compiler that rests is an item of the queue once the
                     // scheduler orders it; until then a function of megabytes holds every world up when it is first called.
-                    renderer_js::make(self.store, code, u32::MAX >> 1);
+                    if let Err(what) = renderer_js::make(self.store, code, u32::MAX >> 1) {
+                        gap = Some(what);
+                        break Pages::thrown(&self.world);
+                    }
+                }
+                Rest::Script(Script::Pattern(id)) => {
+                    renderer_js::pattern::make(self.store, id, u32::MAX >> 1);
+                }
+                Rest::Script(Script::Read { text, entry }) => {
+                    let quantum = u32::MAX >> 1;
+                    let read = renderer_js::read(self.store, &mut self.world, text, entry, quantum);
+                    if let Err(what) = read {
+                        gap = Some(what);
+                        break Pages::thrown(&self.world);
+                    }
+                }
+                Rest::Script(Script::Gap(what)) => {
+                    gap = Some(what);
+                    break Pages::thrown(&self.world);
                 }
                 Rest::Script(Script::Fork {
                     question, likely, ..
@@ -461,6 +504,7 @@ impl<'s> Explorer<'s> {
                 .collect(),
             given: here.way.given(),
             thrown,
+            gap,
         });
         if let Some(mut aim) = here.aim {
             if aim.attack.is_some() {
@@ -514,10 +558,7 @@ impl<'s> Explorer<'s> {
     /// The program of the pattern that all texts of a source match, if not every text is one.
     fn language(&self, source: Name) -> Option<Arc<Program>> {
         let pattern = source_of(&self.store.text(source).to_string()).texts?;
-        let id = self.store.pattern_of(self.store.name(pattern), Name::EMPTY);
-        if self.store.pattern(id).made().is_none() {
-            pattern::make(self.store, id, u32::MAX >> 1);
-        }
+        let id = pattern::ready(self.store, pattern, "");
         let made = self.store.pattern(id).made().map(|made| &made.program);
         let Some(Ok(program)) = made else {
             panic!("the pattern of a source is one: {pattern}");
@@ -642,7 +683,7 @@ impl<'s> Explorer<'s> {
         };
         let source = from.source(plan.source).expect("a plan is for a source");
         self.wait(Box::new(Seek {
-            search: search(&plan, &source.held, way, &aim),
+            search: None,
             plan,
             held: source.held.clone(),
             otherwise,

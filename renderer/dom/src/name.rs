@@ -89,6 +89,7 @@ impl QName {
     }
 
     pub fn of_value(v: Value) -> Option<QName> {
-        v.as_name().map(QName)
+        // The highest bit of the namespace is where a script's value would say that it is a symbol.
+        v.as_name().or(v.as_symbol()).map(QName)
     }
 }

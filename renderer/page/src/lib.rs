@@ -39,18 +39,19 @@ record! {
 /// The records of this crate.
 pub const KINDS: &[Kind] = &[Kind::of::<Page>()];
 
-pub fn heap() -> Arc<Heap> {
+/// A heap for pages, of so many bytes at most.
+pub fn heap(ceiling: usize) -> Arc<Heap> {
     let kinds = [
         renderer_js::KINDS,
         renderer_dom::KINDS,
         renderer_html::KINDS,
         KINDS,
     ];
-    Heap::new(&kinds.concat())
+    Heap::new(&kinds.concat(), ceiling)
 }
 
 /// Why a page rests.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Rest {
     /// A script rests, for a reason of its own that ends no script.
     Script(interpret::Rest),
@@ -94,7 +95,7 @@ impl<'s> Pages<'s> {
     /// Residual: they are read once, before the first script, since the engine has no getters yet. The diff that binds the
     /// Location interface reads each where a script does; until then a driver that asks for sources sees a read of each on every
     /// page.
-    pub fn open(&self, world: &mut World, sources: &[(&str, &str)]) {
+    pub fn open(&mut self, world: &mut World, sources: &[(&str, &str)]) {
         let path = self.interpreter.path(&mut world.mem);
         let document = Node::document(&mut world.mem);
         let parser = Parser::new(
@@ -109,7 +110,12 @@ impl<'s> Pages<'s> {
         let (page, new) = world.mem.make::<Page>(0);
         (new.begins, new.path, new.document, new.parser) = (1, path, document, parser);
         world.set_anchor(page);
-        let mut own = "var document = { write: write }, location = {}, name;".to_owned();
+        // HTML §7.2.2.1 Accessing related windows: of a page that is in no other, every name is its own window.
+        //
+        // Residual: they are values that a page can replace. The diff that binds the Window interface makes them getters.
+        let mut own = "var window = this, self = this, frames = this, parent = this, top = this,
+            document = { write: write }, location = {}, name;"
+            .to_owned();
         for (source, text) in sources {
             let place = source.strip_prefix("window.").unwrap_or(source);
             own += &format!("{place} = unknown({source:?}, {text:?});");
@@ -237,8 +243,14 @@ impl<'s> Pages<'s> {
         match rest {
             interpret::Rest::Done(_) | interpret::Rest::Thrown(_) => {
                 let page = world.anchor::<Page>();
+                let threw = matches!(rest, interpret::Rest::Thrown(_));
+                world.mem.edit(page).thrown += u32::from(threw);
+                // HTML §8.1.4.3 "clean up after running script": the jobs run before anything else does.
+                let (mem, stack) = (&mut world.mem, &mut world.stack);
+                if self.interpreter.enter_job(mem, stack, path) {
+                    return None;
+                }
                 let page = world.mem.edit(page);
-                page.thrown += u32::from(matches!(rest, interpret::Rest::Thrown(_)));
                 if std::mem::take(&mut page.begins) == 0 {
                     Self::script_ran(world);
                 }

@@ -11,7 +11,7 @@ use renderer_page::{Pages, Rest};
 fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
     let store = Store::new();
     let mut pages = Pages::new(&store);
-    let mut world = World::new(&renderer_page::heap());
+    let mut world = World::new(&renderer_page::heap(1 << 32));
     pages.open(&mut world, &[("location.hash", "#b"), ("window.name", "w")]);
     let mut texts = markup.split('|');
     let mut fired = 0;
@@ -19,7 +19,9 @@ fn run(markup: &str, quantum: u32) -> (Vec<String>, u32, usize) {
         match pages.run(&mut world, &mut Work::new(quantum)) {
             Rest::Quantum | Rest::Script(interpret::Rest::Quantum) => {}
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
-            Rest::Script(interpret::Rest::Missing(code)) => renderer_js::make(&store, code, 1000),
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, 1000).expect("built")
+            }
             Rest::Input => {
                 let parser = Pages::parser(&world);
                 match texts.next() {

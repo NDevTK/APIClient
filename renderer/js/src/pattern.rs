@@ -58,6 +58,15 @@ impl Store {
     }
 }
 
+/// The pattern of these texts with its program, made in one go: the solver's own patterns are short.
+pub fn ready(store: &Store, source: &str, flags: &str) -> u32 {
+    let id = store.pattern_of(store.name(source), store.name(flags));
+    if store.pattern(id).made().is_none() {
+        make(store, id, u32::MAX >> 1);
+    }
+    id
+}
+
 /// Makes the program of a pattern, `quantum` units of work at a time.
 pub fn make(store: &Store, id: u32, quantum: u32) {
     let pattern = store.pattern(id);

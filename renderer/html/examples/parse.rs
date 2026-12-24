@@ -55,7 +55,7 @@ fn parse(html: &mut Html<'_>, store: &Store, heap: &Arc<Heap>, bytes: &[u8]) -> 
 fn main() {
     let store = Store::new();
     let mut html = Html::new(&store);
-    let heap = renderer_html::heap();
+    let heap = renderer_html::heap(1 << 32);
     for path in std::env::args().skip(1) {
         let bytes = std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
         let used = heap.held();

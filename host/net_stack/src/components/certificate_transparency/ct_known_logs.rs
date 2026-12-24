@@ -1,7 +1,7 @@
 //! Chromium components/certificate_transparency/ct_known_logs.cc at 159.0.8154.112: the log list Chrome builds
 //! in, every log that is or was qualified.
 //!
-//! The list is data/log_list_inc.rs, which engine/ct_known_logs_list.mjs generates from log_list.json at the
+//! The list is data/log_list_inc.rs, which tools/ct_known_logs_list.mjs generates from log_list.json at the
 //! followed tag, so it is a build constant, as the Chrome Root Store is (docs/net-stack-verify-design.md §4):
 //! it changes when the followed Chromium does, by regenerating the table. Chrome also replaces it at run time
 //! with lists from the PKI Metadata component, which the product does not fetch: that is a request the browser

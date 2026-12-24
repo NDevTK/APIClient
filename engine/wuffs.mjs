@@ -1,7 +1,7 @@
 /* Wuffs, the memory-safe codec library the followed Chromium decodes GIF with, built from pinned sources into
  * the object store.
  *
- * The pin is the wuffs-mirror-release-c commit the DEPS of engine/followed_chromium.json's Chromium names
+ * The pin is the wuffs-mirror-release-c commit the DEPS of tools/followed_chromium.json's Chromium names
  * (`wuffs_revision`, cloned from Skia's mirror as Chromium's DEPS clones it), fetched by git and checked by its
  * commit id; a build reads that DEPS again and refuses a pin it does not name. Wuffs ships as one generated C
  * file per version, its own documented distribution ("single file C library", release/c/README.md), and the
@@ -29,7 +29,7 @@ const VERSION_STRING = "0.4.0-alpha.11+4041.20261018";
 const DEPS_URL = (tag) => "https://chromium.googlesource.com/chromium/src/+/refs/tags/" + tag + "/DEPS?format=TEXT";
 
 /* The modules compiled: the decoders core/image/image_decoder.c runs Wuffs for (GIF, BMP; WebP, JPEG and PNG are
-   libwebp's, libjpeg-turbo's and host/images') with what each depends on, and the two checksums the engine's own
+   libwebp's and host/images') with what each depends on, and the two checksums the engine's own
    compression formats use. A consumer and the archive read the one list through include/wuffs.h. */
 const MODULES = ["BASE", "ADLER32", "CRC32", "LZW", "GIF", "BMP"];
 /* Chromium's BUILD.gn compiles Wuffs at its default optimization with no extra defines beyond the module list;
@@ -44,7 +44,7 @@ function must(r, what) {
   return r.stdout || "";
 }
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
-const followed = () => JSON.parse(readFileSync(join(ENGINE, "followed_chromium.json"), "utf8")).fullVersion;
+const followed = () => JSON.parse(readFileSync(join(ENGINE, "..", "tools", "followed_chromium.json"), "utf8")).fullVersion;
 
 /* The wuffs-mirror-release-c commit the followed Chromium's DEPS names as `wuffs_revision`. */
 function depsWuffsCommit(tag) {

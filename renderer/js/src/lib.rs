@@ -1,22 +1,37 @@
 //! JavaScript (ECMA-262) on the renderer's heap: objects, and an interpreter whose whole state is the world's records and frames.
 #![forbid(unsafe_code)]
 
+pub mod access;
+pub mod bigint;
+pub mod builtins;
+pub mod call;
+pub mod convert;
+pub mod date;
+pub mod generator;
 pub mod interpret;
+pub mod iterate;
+pub mod keys;
 pub mod machine;
+pub mod map;
 pub mod matching;
 pub mod measure;
+pub mod number;
 pub mod object;
 pub mod operate;
 pub mod origin;
 pub mod pattern;
+pub mod property;
+pub mod proxy;
 pub mod reads;
+pub mod realm;
 pub mod store;
 pub mod text;
 pub mod unknown;
 
-use renderer_base::Work;
+use renderer_base::{Text, Work};
 use renderer_compile::compiler::{Compiler, Step};
-use renderer_heap::{Heap, Kind, World};
+use renderer_content::source::Entry;
+use renderer_heap::{Heap, Kind, Value, World};
 use std::sync::Arc;
 
 /// The records of this crate.
@@ -24,7 +39,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<object::Object>(),
     Kind::of::<object::More>(),
     Kind::of::<object::Environment>(),
-    Kind::of::<object::Realm>(),
+    Kind::of::<realm::Realm>(),
     Kind::of::<unknown::Unknown>(),
     Kind::of::<unknown::Path>(),
     Kind::of::<unknown::Domain>(),
@@ -40,42 +55,96 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<origin::Window>(),
     Kind::of::<matching::Matching>(),
     Kind::of::<measure::Measure>(),
+    Kind::of::<object::Row>(),
+    Kind::of::<object::Elements>(),
+    Kind::of::<object::Accessor>(),
+    Kind::of::<map::Map>(),
+    Kind::of::<access::Lexical>(),
+    Kind::of::<bigint::BigInt>(),
 ];
 
-/// A heap of the records of this crate.
-pub fn heap() -> Arc<Heap> {
-    Heap::new(KINDS)
+/// A heap of the records of this crate, of so many bytes at most.
+pub fn heap(ceiling: usize) -> Arc<Heap> {
+    Heap::new(KINDS, ceiling)
 }
 
-/// Runs the world's script to its end, `quantum` units of work at a time, tracing where it asks and making the code of
-/// each function that is called for the first time.
-///
-/// Panics where a function needs what the compiler does not build.
+/// Runs the world's script to its end and the jobs it left, `quantum` units of work at a time, tracing where it asks and
+/// making the code of each function that is called for the first time.
 pub fn finish(
     interpreter: &mut interpret::Interpreter<'_>,
     world: &mut World,
     quantum: u32,
 ) -> interpret::Rest {
     loop {
+        if let Some(end) = finish_within(interpreter, world, quantum, u32::MAX) {
+            return end;
+        }
+    }
+}
+
+/// The same as far as `quanta` rests go; `None` where it has not ended then.
+pub fn finish_within(
+    interpreter: &mut interpret::Interpreter<'_>,
+    world: &mut World,
+    quantum: u32,
+    quanta: u32,
+) -> Option<interpret::Rest> {
+    for _ in 0..quanta {
         let mut work = Work::new(quantum);
         let path = world.anchor();
         match interpreter.run(&mut world.mem, &mut world.stack, path, &mut work) {
             interpret::Rest::Quantum => {}
             interpret::Rest::Full => world.collect(),
-            interpret::Rest::Missing(code) => make(interpreter.store, code, quantum),
-            end => return end,
+            interpret::Rest::Missing(code) => {
+                if let Err(gap) = make(interpreter.store, code, quantum) {
+                    return Some(interpret::Rest::Gap(gap));
+                }
+            }
+            interpret::Rest::Pattern(id) => pattern::make(interpreter.store, id, quantum),
+            interpret::Rest::Read { text, entry } => {
+                if let Err(gap) = read(interpreter.store, world, text, entry, quantum) {
+                    return Some(interpret::Rest::Gap(gap));
+                }
+            }
+            interpret::Rest::Done(_)
+                if interpreter.enter_job(&mut world.mem, &mut world.stack, path) => {}
+            end => return Some(end),
         }
     }
+    None
 }
 
-/// Makes the code of a function, which its text was read for.
-pub fn make(store: &store::Store, code: u32, quantum: u32) {
+/// Reads the text that the path evaluates and gives the machine that rests there what came of it, or names what of the text is
+/// not built.
+pub fn read(
+    store: &store::Store,
+    world: &mut World,
+    text: Arc<Text>,
+    entry: Entry,
+    quantum: u32,
+) -> Result<(), &'static str> {
+    let mut compiler = Compiler::text(text, entry);
+    let made = loop {
+        match compiler.step(store, &mut Work::new(quantum)) {
+            Step::More => {}
+            Step::Done(code) => break Value::int(code as i32),
+            Step::Gap(gap) => return Err(gap.what),
+            Step::Wrong(error) => break text::of_str(&mut world.mem, &error.reason),
+        }
+    };
+    machine::give_code(&mut world.stack, made);
+    Ok(())
+}
+
+/// Makes the code of a function, which its text was read for, or names what of it is not built.
+pub fn make(store: &store::Store, code: u32, quantum: u32) -> Result<(), &'static str> {
     let mut compiler = Compiler::function(store, code);
     loop {
         match compiler.step(store, &mut Work::new(quantum)) {
             Step::More => {}
-            Step::Done(_) => return,
-            step => panic!("a function that was read is not compiled: {step:?}"),
+            Step::Done(_) => return Ok(()),
+            Step::Gap(gap) => return Err(gap.what),
+            Step::Wrong(error) => unreachable!("a text that was read is wrong: {error:?}"),
         }
     }
 }

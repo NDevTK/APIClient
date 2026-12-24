@@ -46,7 +46,7 @@ fn fires(markup: &str, finding: &Finding) -> bool {
         .map(|(name, text)| (*name, &text[..]))
         .collect();
     let store = Store::new();
-    let mut world = World::new(&renderer_page::heap());
+    let mut world = World::new(&renderer_page::heap(1 << 32));
     let mut pages = Pages::new(&store);
     pages.open(&mut world, &sources);
     let parser = Pages::parser(&world);
@@ -56,7 +56,9 @@ fn fires(markup: &str, finding: &Finding) -> bool {
         match pages.run(&mut world, &mut Work::new(1 << 20)) {
             Rest::Quantum | Rest::Script(Script::Quantum) => {}
             Rest::Full | Rest::Script(Script::Full) => world.collect(),
-            Rest::Script(Script::Missing(code)) => renderer_js::make(&store, code, 1 << 20),
+            Rest::Script(Script::Missing(code)) => {
+                renderer_js::make(&store, code, 1 << 20).expect("built")
+            }
             Rest::Script(Script::Fork { likely, .. }) => {
                 let path = Pages::path(&world);
                 world

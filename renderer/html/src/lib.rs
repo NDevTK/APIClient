@@ -52,8 +52,11 @@ pub enum Rest {
 pub const KINDS: &[Kind] = &[Kind::of::<Parser>(), Kind::of::<state::Tree>()];
 
 /// A heap of the records a parser needs.
-pub fn heap() -> Arc<Heap> {
-    Heap::new(&[renderer_js::KINDS, renderer_dom::KINDS, KINDS].concat())
+pub fn heap(ceiling: usize) -> Arc<Heap> {
+    Heap::new(
+        &[renderer_js::KINDS, renderer_dom::KINDS, KINDS].concat(),
+        ceiling,
+    )
 }
 
 /// What a thread needs to run parsers, nothing of any one of them.

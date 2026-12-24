@@ -7,25 +7,15 @@
 // each act and not a zone that never answers locally. With `--chrome`, real Chrome loads the same page from a
 // fresh profile instead, the oracle the rows are read against.
 //
-//   (`--log <file>` writes the host's stderr there)
-//   node testing/observed_repeat_native.mjs --host <apiclient-host> --engine <qjs.wasm> --store <object store>
-//                                           [--additional-trust-anchors <pem>]
+//   node testing/observed_repeat_native.mjs --host <apiclient-host> --engine <qjs.cwasm>
 //   node testing/observed_repeat_native.mjs --chrome <binary>
 "use strict";
-import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
 import { launchChrome } from './chrome_launch.mjs';
+import { hostArguments, hostSession, report } from './host_session.mjs';
 
-const args = {};
-for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, '')] = process.argv[i + 1];
-if (!args.chrome && (!args.host || !args.engine || !args.store)) {
-  console.log('usage: node testing/observed_repeat_native.mjs --host <apiclient-host> --engine <qjs.wasm> ' +
-              '--store <object store> [--additional-trust-anchors <pem>] | --chrome <binary>');
-  process.exit(2);
-}
+const chromeAt = process.argv.indexOf('--chrome');
+const args = chromeAt > 0 ? { chrome: process.argv[chromeAt + 1] } : hostArguments('observed_repeat_native.mjs', ['host'], ' | --chrome <binary>');
 
 const PAGE = '<!doctype html><html><head><title>repeat</title></head><body><script>' +
   'function text(r) { return r.text(); }' +
@@ -67,30 +57,18 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const seed = `http://127.0.0.1:${server.address().port}/`;
 
-let code, err = '';
+const done = () => reports.some((r) => r.startsWith('/control?'));
+let session = null;
 if (args.chrome) {
   // Chrome does not exit on its own; the page's last fetch is its end.
   const chrome = launchChrome(args.chrome, seed, ['--no-proxy-server']);
   const until = Date.now() + 30000;
-  while (!reports.some((r) => r.startsWith('/control?')) && Date.now() < until) {
-    await new Promise((r) => setTimeout(r, 200));
-  }
+  while (!done() && Date.now() < until) await new Promise((r) => setTimeout(r, 200));
   await chrome.stop();
 } else {
-  // The host's profile, fresh for this case (testing/README.md).
-  const userData = mkdtempSync(join(tmpdir(), 'observed-repeat-host-'));
-  const host = spawn(args.host, ['--engine', args.engine, '--net-process', join(dirname(args.host), 'apiclient-net-process'),
-                                 ...(args['additional-trust-anchors'] ? ['--additional-trust-anchors', args['additional-trust-anchors']] : []),
-                                 '--store', args.store, '--user-data-dir', userData, '--seed', seed],
-                     { stdio: ['ignore', 'pipe', 'pipe'],
-                       env: { ...process.env, NO_PROXY: '127.0.0.1', no_proxy: '127.0.0.1' } });
-  host.stdout.resume();
-  host.stderr.on('data', (d) => { err += d; });
-  code = await new Promise((r) => host.on('close', (c, sig) => r(sig || c)));
-  rmSync(userData, { recursive: true, force: true });
+  session = await hostSession(args, seed, { done });
 }
 server.close();
-if (args.log) writeFileSync(args.log, err);
 
 const n = hits.get('GET /n') || 0, c = hits.get('GET /c') || 0, f = hits.get('GET /f') || 0;
 const control = reports.find((r) => r.startsWith('/control?'));
@@ -104,7 +82,4 @@ const rows = [
   ['control: the fresh /f is answered by the cache', f === 1 && control === '/control?a=1&b=1',
    `GET /f reached the server ${f} times; control report ${control}`],
 ];
-for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);
-// Chrome runs until stopped (chrome_launch.mjs), and its output is not kept.
-console.log(args.chrome ? '  chrome was stopped' : `  host ended ${code}; its last line: ${err.trim().split('\n').pop()}`);
-process.exit(rows.every((r) => r[1]) ? 0 : 1);
+report(rows, session);

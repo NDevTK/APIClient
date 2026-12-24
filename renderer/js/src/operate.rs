@@ -2,6 +2,8 @@
 //! conversions they use, on values that are known. An operation matches the kind of its value here, and the match does
 //! not compile without the unknown.
 
+use crate::bigint::{self, BigInt};
+use crate::number;
 use crate::object::{Object, tag};
 use crate::store::{Name, Store};
 use crate::text::{self, PIECE};
@@ -18,8 +20,30 @@ pub enum Kind {
     Boolean(bool),
     Number(f64),
     Text(Value),
+    Symbol(Name),
+    BigInt(Ref<BigInt>),
     Object(Ref<Object>),
     Unknown(Ref<Unknown>),
+}
+
+/// Why an operation gives no value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fault {
+    /// It converts an object first, which may run the page's code: a machine does.
+    Object,
+    /// It throws a TypeError, a RangeError or a SyntaxError with this message.
+    Type(&'static str),
+    Range(&'static str),
+    Syntax(&'static str),
+    /// It asks an unknown what nobody asks the path.
+    Unknown,
+}
+
+impl Fault {
+    const SYMBOL_NUMBER: Fault = Fault::Type("Cannot convert a Symbol value to a number");
+    const SYMBOL_TEXT: Fault = Fault::Type("Cannot convert a Symbol value to a string");
+    const BIGINT_NUMBER: Fault = Fault::Type("Cannot convert a BigInt value to a number");
+    const MIXED: Fault = Fault::Type("Cannot mix BigInt and other types, use explicit conversions");
 }
 
 pub fn kind(v: Value) -> Kind {
@@ -37,6 +61,10 @@ pub fn kind(v: Value) -> Kind {
         Kind::Text(v)
     } else if let Some(r) = v.as_handle::<{ tag::OBJECT }, _>() {
         Kind::Object(r)
+    } else if let Some(name) = v.as_symbol() {
+        Kind::Symbol(Name(name))
+    } else if let Some(r) = v.as_handle::<{ tag::BIGINT }, _>() {
+        Kind::BigInt(r)
     } else if let Some(r) = v.as_handle::<{ tag::UNKNOWN }, _>() {
         Kind::Unknown(r)
     } else {
@@ -44,8 +72,12 @@ pub fn kind(v: Value) -> Kind {
     }
 }
 
+pub fn is_callable(mem: &Mem, v: Value) -> bool {
+    matches!(kind(v), Kind::Object(r) if mem.get(r).is_callable())
+}
+
 /// ECMAScript §7.1.6 ToInt32: modulo 2^32.
-fn int32(v: f64) -> i32 {
+pub fn int32(v: f64) -> i32 {
     if v.abs() < 2f64.powi(63) {
         v as i64 as i32
     } else if v.is_finite() {
@@ -57,57 +89,17 @@ fn int32(v: f64) -> i32 {
 }
 
 /// ECMAScript §7.1.4 ToNumber ( argument ).
-fn number(v: Value) -> f64 {
+pub fn number(store: &Store, mem: &Mem, v: Value) -> Result<f64, Fault> {
     match kind(v) {
-        Kind::Number(v) => v,
-        Kind::Undefined => f64::NAN,
-        Kind::Null | Kind::Boolean(false) => 0.0,
-        Kind::Boolean(true) => 1.0,
-        Kind::Text(_) => panic!(
-            "ECMAScript §7.1.4.1.1 StringToNumber is not built: port Blink's reader of a number"
-        ),
-        Kind::Object(_) => {
-            panic!("ECMAScript §7.1.1 ToPrimitive is not built: a step machine that calls the page")
-        }
-        Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
-    }
-}
-
-/// ECMAScript §6.1.6.1.20 Number::toString ( x, radix ) for radix 10: Rust writes the shortest digits that read back as
-/// the number, as the section asks, and the form follows from where the point is.
-pub fn number_text(v: f64) -> String {
-    if v.is_nan() {
-        return "NaN".to_owned();
-    }
-    if v.is_infinite() {
-        return if v > 0.0 { "Infinity" } else { "-Infinity" }.to_owned();
-    }
-    if v == 0.0 {
-        return "0".to_owned();
-    }
-    let text = format!("{:e}", v.abs());
-    let (digits, exponent) = text.split_once('e').expect("Rust writes an exponent");
-    let digits = digits.replace('.', "");
-    let (k, n) = (
-        digits.len() as i32,
-        exponent.parse::<i32>().expect("an exponent") + 1,
-    );
-    let sign = if v < 0.0 { "-" } else { "" };
-    if k <= n && n <= 21 {
-        format!("{sign}{digits}{}", "0".repeat((n - k) as usize))
-    } else if 0 < n && n <= 21 {
-        format!("{sign}{}.{}", &digits[..n as usize], &digits[n as usize..])
-    } else if -6 < n && n <= 0 {
-        format!("{sign}0.{}{digits}", "0".repeat(-n as usize))
-    } else {
-        let e = n - 1;
-        let (first, rest) = digits.split_at(1);
-        let point = if rest.is_empty() { "" } else { "." };
-        format!(
-            "{sign}{first}{point}{rest}e{}{}",
-            if e < 0 { '-' } else { '+' },
-            e.abs()
-        )
+        Kind::Number(v) => Ok(v),
+        Kind::Undefined => Ok(f64::NAN),
+        Kind::Null | Kind::Boolean(false) => Ok(0.0),
+        Kind::Boolean(true) => Ok(1.0),
+        Kind::Text(v) => Ok(number::of_text(store, mem, v)),
+        Kind::Symbol(_) => Err(Fault::SYMBOL_NUMBER),
+        Kind::BigInt(_) => Err(Fault::BIGINT_NUMBER),
+        Kind::Object(_) => Err(Fault::Object),
+        Kind::Unknown(_) => Err(Fault::Unknown),
     }
 }
 
@@ -127,60 +119,79 @@ fn int_text(mem: &mut Mem, v: i32) -> Value {
     text::short(mem, &units[at..])
 }
 
+/// ECMAScript §7.1.17 ToString ( argument ) of what is neither a symbol, an object nor unknown.
+pub fn to_text(mem: &mut Mem, v: Value) -> Value {
+    text_of(mem, v).expect("a value that has a text")
+}
+
 /// ECMAScript §7.1.17 ToString ( argument ).
-fn to_text(mem: &mut Mem, v: Value) -> Value {
-    let name = |name: Name| Value::name(name.0);
+pub fn text_of(mem: &mut Mem, v: Value) -> Result<Value, Fault> {
+    let name = |name: Name| Ok(Value::name(name.0));
     match kind(v) {
-        Kind::Text(v) => v,
+        Kind::Text(v) => Ok(v),
         Kind::Undefined => name(Name::UNDEFINED),
         Kind::Null => name(Name::NULL),
         Kind::Boolean(v) => name(if v { Name::TRUE } else { Name::FALSE }),
-        Kind::Number(number) => match v.as_int() {
+        Kind::Number(number) => Ok(match v.as_int() {
             Some(int) => int_text(mem, int),
-            None => {
-                let units: Vec<u16> = number_text(number).encode_utf16().collect();
-                text::short(mem, &units)
-            }
-        },
-        Kind::Object(_) => {
-            panic!("ECMAScript §7.1.1 ToPrimitive is not built: a step machine that calls the page")
+            None => text::row(mem, number::text(number).as_bytes()),
+        }),
+        Kind::BigInt(r) => {
+            let digits = bigint::text(mem, r, 10);
+            Ok(text::of_latin1(mem, digits.as_bytes()))
         }
-        Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
+        Kind::Symbol(_) => Err(Fault::SYMBOL_TEXT),
+        Kind::Object(_) => Err(Fault::Object),
+        Kind::Unknown(_) => Err(Fault::Unknown),
     }
 }
 
 /// The operator on two known values: ECMAScript §13.15.3 ApplyStringOrNumericBinaryOperator ( lVal, opText, rVal ).
-pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Value {
-    if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
-        let (a, b) = (to_text(mem, a), to_text(mem, b));
-        return text::join(store, mem, a, b);
+pub fn math(store: &Store, mem: &mut Mem, math: Math, a: Value, b: Value) -> Result<Value, Fault> {
+    let is_object = |v| matches!(kind(v), Kind::Object(_));
+    if is_object(a) || is_object(b) {
+        return Err(Fault::Object);
     }
-    let (a, b) = (number(a), number(b));
+    if math == Math::Add && (text::is_text(a) || text::is_text(b)) {
+        let (a, b) = (text_of(mem, a)?, text_of(mem, b)?);
+        return Ok(text::join(store, mem, a, b));
+    }
+    if let (Kind::BigInt(a), Kind::BigInt(b)) = (kind(a), kind(b)) {
+        return bigint::math(mem, math, a, b);
+    }
+    if matches!(kind(a), Kind::BigInt(_)) || matches!(kind(b), Kind::BigInt(_)) {
+        // The other operand's own conversion comes before the mixing is seen.
+        for v in [a, b] {
+            if !matches!(kind(v), Kind::BigInt(_)) {
+                number(store, mem, v)?;
+            }
+        }
+        return Err(Fault::MIXED);
+    }
+    let (a, b) = (number(store, mem, a)?, number(store, mem, b)?);
     let (x, y) = (int32(a), int32(b));
-    match math {
+    Ok(match math {
         Math::Add => Value::number(a + b),
         Math::Sub => Value::number(a - b),
         Math::Mul => Value::number(a * b),
         Math::Div => Value::number(a / b),
         Math::Mod => Value::number(a % b),
-        Math::Exp => panic!(
-            "ECMAScript §6.1.6.1.3 Number::exponentiate is not built: port the pow that Chromium runs"
-        ),
+        Math::Exp => Value::number(renderer_base::math::pow(a, b)),
         Math::And => Value::int(x & y),
         Math::Or => Value::int(x | y),
         Math::Xor => Value::int(x ^ y),
         Math::Shl => Value::int(x.wrapping_shl(y as u32)),
         Math::Sar => Value::int(x.wrapping_shr(y as u32)),
         Math::Shr => Value::number(f64::from((x as u32).wrapping_shr(y as u32))),
-    }
+    })
 }
 
 /// ECMAScript §7.1.3 ToNumeric ( value ).
-pub fn numeric(v: Value) -> Value {
-    if v.as_number().is_some() {
-        v
+pub fn numeric(store: &Store, mem: &Mem, v: Value) -> Result<Value, Fault> {
+    if v.as_number().is_some() || matches!(kind(v), Kind::BigInt(_)) {
+        Ok(v)
     } else {
-        Value::number(number(v))
+        number(store, mem, v).map(Value::number)
     }
 }
 
@@ -191,7 +202,8 @@ pub fn truthy(store: &Store, mem: &Mem, v: Value) -> bool {
         Kind::Boolean(v) => v,
         Kind::Number(v) => v != 0.0 && !v.is_nan(),
         Kind::Text(v) => v != Value::name(Name::EMPTY.0) && text::len(store, mem, v) != 0,
-        Kind::Object(_) => true,
+        Kind::BigInt(r) => !bigint::is_zero(mem, r),
+        Kind::Object(_) | Kind::Symbol(_) => true,
         Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),
     }
 }
@@ -210,7 +222,7 @@ pub fn are_long_texts(store: &Store, mem: &Mem, compare: Compare, a: Value, b: V
 }
 
 /// How two texts stand to each other. A step asks it of short ones; of long ones the solver does, for an example.
-fn text_order(store: &Store, mem: &Mem, a: Value, b: Value) -> Ordering {
+pub fn text_order(store: &Store, mem: &Mem, a: Value, b: Value) -> Ordering {
     let (x, y) = (
         text::len(store, mem, a) as usize,
         text::len(store, mem, b) as usize,
@@ -234,7 +246,27 @@ pub fn strictly_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
     }
     match (a.as_number(), b.as_number()) {
         (Some(a), Some(b)) => a == b,
+        _ if a.tag() == tag::BIGINT => match (kind(a), kind(b)) {
+            (Kind::BigInt(a), Kind::BigInt(b)) => bigint::order(mem, a, b) == Ordering::Equal,
+            _ => false,
+        },
         _ => a == b,
+    }
+}
+
+/// ECMAScript §7.2.9 SameValue ( x, y ).
+pub fn same_value(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
+    match (a.as_number(), b.as_number()) {
+        (Some(a), Some(b)) => a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan(),
+        _ => strictly_equal(store, mem, a, b),
+    }
+}
+
+/// ECMAScript §7.2.10 SameValueZero ( x, y ).
+pub fn same_value_zero(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
+    match (a.as_number(), b.as_number()) {
+        (Some(a), Some(b)) => a == b || a.is_nan() && b.is_nan(),
+        _ => strictly_equal(store, mem, a, b),
     }
 }
 
@@ -250,38 +282,67 @@ fn texts_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
 }
 
 /// ECMAScript §7.2.14 IsLooselyEqual ( x, y ).
-fn loosely_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> bool {
-    match (kind(a), kind(b)) {
+fn loosely_equal(store: &Store, mem: &Mem, a: Value, b: Value) -> Result<bool, Fault> {
+    Ok(match (kind(a), kind(b)) {
         (Kind::Undefined | Kind::Null, Kind::Undefined | Kind::Null) => true,
         (Kind::Undefined | Kind::Null, _) | (_, Kind::Undefined | Kind::Null) => false,
         (Kind::Number(_), Kind::Number(_))
         | (Kind::Text(_), Kind::Text(_))
         | (Kind::Boolean(_), Kind::Boolean(_))
+        | (Kind::Symbol(_), Kind::Symbol(_))
+        | (Kind::BigInt(_), Kind::BigInt(_))
         | (Kind::Object(_), Kind::Object(_)) => strictly_equal(store, mem, a, b),
-        _ => number(a) == number(b),
-    }
+        (Kind::Object(_), _) | (_, Kind::Object(_)) => return Err(Fault::Object),
+        (Kind::Symbol(_), _) | (_, Kind::Symbol(_)) => false,
+        (Kind::BigInt(r), _) => bigint::order_with(store, mem, r, b) == Some(Ordering::Equal),
+        (_, Kind::BigInt(r)) => bigint::order_with(store, mem, r, a) == Some(Ordering::Equal),
+        _ => number(store, mem, a)? == number(store, mem, b)?,
+    })
 }
 
 /// ECMAScript §7.2.13 IsLessThan ( x, y, LeftFirst ), as the order it asks for; none where a side is NaN.
-fn order(store: &Store, mem: &Mem, a: Value, b: Value) -> Option<Ordering> {
+fn order(store: &Store, mem: &Mem, a: Value, b: Value) -> Result<Option<Ordering>, Fault> {
     if text::is_text(a) && text::is_text(b) {
-        return Some(text_order(store, mem, a, b));
+        return Ok(Some(text_order(store, mem, a, b)));
     }
-    number(a).partial_cmp(&number(b))
+    let is_object = |v| matches!(kind(v), Kind::Object(_));
+    if is_object(a) || is_object(b) {
+        return Err(Fault::Object);
+    }
+    let not_symbol = |v| match kind(v) {
+        Kind::Symbol(_) => Err(Fault::SYMBOL_NUMBER),
+        _ => Ok(()),
+    };
+    not_symbol(a)?;
+    not_symbol(b)?;
+    match (kind(a), kind(b)) {
+        (Kind::BigInt(r), _) => return Ok(bigint::order_with(store, mem, r, b)),
+        (_, Kind::BigInt(r)) => {
+            return Ok(bigint::order_with(store, mem, r, a).map(Ordering::reverse));
+        }
+        _ => {}
+    }
+    Ok(number(store, mem, a)?.partial_cmp(&number(store, mem, b)?))
 }
 
-pub fn compare(store: &Store, mem: &Mem, compare: Compare, a: Value, b: Value) -> bool {
+pub fn compare(
+    store: &Store,
+    mem: &Mem,
+    compare: Compare,
+    a: Value,
+    b: Value,
+) -> Result<bool, Fault> {
     let order = || order(store, mem, a, b);
-    match compare {
-        Compare::Less => order() == Some(Ordering::Less),
-        Compare::Greater => order() == Some(Ordering::Greater),
-        Compare::LessEqual => matches!(order(), Some(Ordering::Less | Ordering::Equal)),
-        Compare::GreaterEqual => matches!(order(), Some(Ordering::Greater | Ordering::Equal)),
+    Ok(match compare {
+        Compare::Less => order()? == Some(Ordering::Less),
+        Compare::Greater => order()? == Some(Ordering::Greater),
+        Compare::LessEqual => matches!(order()?, Some(Ordering::Less | Ordering::Equal)),
+        Compare::GreaterEqual => matches!(order()?, Some(Ordering::Greater | Ordering::Equal)),
         Compare::StrictEqual => strictly_equal(store, mem, a, b),
         Compare::StrictNotEqual => !strictly_equal(store, mem, a, b),
-        Compare::Equal => loosely_equal(store, mem, a, b),
-        Compare::NotEqual => !loosely_equal(store, mem, a, b),
-    }
+        Compare::Equal => loosely_equal(store, mem, a, b)?,
+        Compare::NotEqual => !loosely_equal(store, mem, a, b)?,
+    })
 }
 
 /// ECMAScript §13.5.3 The typeof Operator.
@@ -293,6 +354,8 @@ pub fn type_of(mem: &Mem, v: Value) -> Value {
             Kind::Boolean(_) => Name::BOOLEAN,
             Kind::Number(_) => Name::NUMBER,
             Kind::Text(_) => Name::STRING,
+            Kind::Symbol(_) => Name::SYMBOL,
+            Kind::BigInt(_) => Name::BIGINT,
             Kind::Object(r) if mem.get(r).is_callable() => Name::FUNCTION,
             Kind::Object(_) => Name::OBJECT,
             Kind::Unknown(_) => unreachable!("an unknown is taken apart before the operation"),

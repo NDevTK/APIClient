@@ -153,9 +153,8 @@ QJS_EXPORT const char *qjs_pending(void);
    that send's record or refuses it, and never sends it. */
 QJS_EXPORT const char *qjs_pending_awaits(void);
 /* The header list and body of one line of qjs_pending, named by the line's identity fields: the JSON text
-   `{"headers":[[name,value,class],…],"body":<RFC 4648 §4 base64>|null,"bodyClass":<word>}`, or `null` for an
-   identity
-   with no outstanding park. Valid until the next call. */
+   `{"headers":[[name,value,class],…],"body":<RFC 4648 §4 base64>|null,"bodyClass":<word>,"integrity":<text>}`, or `null` for an
+   identity with no outstanding park. Valid until the next call. */
 QJS_EXPORT const char *qjs_request(const char *method, const char *mode, const char *referrer_policy,
                                    const char *referrer, const char *headers, const char *body,
                                    const char *occurrence, const char *url);
@@ -352,13 +351,6 @@ QJS_EXPORT const char *qjs_paint_world(void);
    are — including, as a NAMED RESIDUAL, the one thing this is NOT: an answer to whether this is the
    appearance a browser would have produced. It is NECESSARY for that and it is not sufficient. */
 QJS_EXPORT const char *qjs_paint_forced(void);
-
-/* THE INSTRUMENT SEAM — a program a DRIVER wants evaluated in the analysed document's realm, and the dumped
-   completion values coming back, one per live timeline. Its contract is at its body in main.c and its whole
-   design at solver/engine.h's engine_request_dump; what is worth knowing from a declaration is that the two
-   are a PAIR and that neither is part of the product's finding surface. */
-QJS_EXPORT void qjs_request_dump(const char *program);
-QJS_EXPORT const char *qjs_dumps(void);
 
 
 /* …AND EVERY WORLD THIS RUN GOES ON TO MINT, WHICH THE ASK ABOVE CANNOT COVER AT ANY CADENCE — @PERWORLD. The
