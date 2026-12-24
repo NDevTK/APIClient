@@ -146,7 +146,11 @@ fn offset_parent(view: &View<'_>, r: Ref<Node>) -> Ref<Node> {
         document::body(mem, document),
     );
     let position = |r: Ref<Node>| word(&view.style(r), "position");
-    if !view.is_shown(r) || r == root || r == body || position(r) == "fixed" {
+    if !view.is_shown(r)
+        || r == root
+        || r == body
+        || position(r) == "fixed" && view.container(r).is_none()
+    {
         return Ref::NONE;
     }
     let is_static = position(r) == "static";

@@ -74,11 +74,8 @@ pub fn places(html: &str, css: &str, faces: &mut dyn Faces, piece: u32) -> Found
     laid_out(html, css, faces, piece, |laid, elements, times| {
         let (store, mem) = (laid.store, laid.laid.mem);
         let line = |r: Ref<Node>| {
-            let all = laid.laid.areas(r);
-            let area = |[at, size]: &[[LayoutUnit; 2]; 2]| {
-                let numbers = [at[0], at[1], size[0], size[1]].map(|v| v.pixels().to_string());
-                numbers.join(",")
-            };
+            let all = laid.laid.rects(r, Default::default());
+            let area = |sides: &[f64; 4]| sides.map(|side| side.to_string()).join(",");
             let all: Vec<String> = all.iter().map(area).collect();
             format!(
                 "{} {}",

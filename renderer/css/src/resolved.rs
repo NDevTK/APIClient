@@ -9,6 +9,7 @@ use crate::properties::{LONGHANDS, Property};
 use crate::shorthand_text::Longhands;
 use crate::style::{Computed, Style};
 use crate::styles::{Registry, variable};
+use crate::transform::{Matrix, arguments};
 use crate::value::{Item, Values};
 use crate::value_text;
 use renderer_content::store::Store;
@@ -217,7 +218,6 @@ impl Resolved<'_> {
             return !is_known && !is_word("position", "static");
         }
         match name {
-            "transform" => !is_word("transform", "none"),
             _ if begins("grid") => is_word("display", "grid") || is_word("display", "inline-grid"),
             _ => self.used.is_none(),
         }
@@ -280,22 +280,45 @@ impl Resolved<'_> {
                 values.items = all.take(count).collect::<Vec<_>>().join(&Item::Comma);
             }
             // css-transforms-1 §8: a matrix of a box, of which there is none here.
-            "transform" if !self.has_box => values.items = vec![Item::Keyword(kw::NONE)],
+            "transform" if !self.has_box && !self.in_lines => {
+                values.items = vec![Item::Keyword(kw::NONE)]
+            }
+            "transform" if self.used.is_some() || self.in_lines => {
+                let size = self.used.map_or([0.0; 2], |used| used.whole);
+                let Some(matrix) = Matrix::of(value, size) else {
+                    return value.clone();
+                };
+                let [x, y, _, shift] = matrix.0;
+                let (name, numbers) = match matrix.is_plane() {
+                    true => ("matrix", vec![x[0], x[1], y[0], y[1], shift[0], shift[1]]),
+                    false => ("matrix3d", matrix.0.concat()),
+                };
+                values.items = vec![Item::Function(
+                    self.word(name),
+                    numbers.len() as u32 * 2 - 1,
+                )];
+                for (at, number) in numbers.into_iter().enumerate() {
+                    if at > 0 {
+                        values.items.push(Item::Comma);
+                    }
+                    // No number is written as less than nothing.
+                    let number = values.wide(number + 0.0, Unit::Number);
+                    values.items.push(number);
+                }
+            }
             // css-transforms-1 §4 and css-transforms-2 §5: shares are of the border box.
             "transform-origin" | "perspective-origin" if self.used.is_some() || self.in_lines => {
                 let whole = self.used.map_or([0.0; 2], |used| used.whole);
-                let mut items = values.copy(value.values(), value.items());
-                for (item, whole) in items.iter_mut().zip(whole) {
-                    if let Some((share, Unit::Percent)) = values.number(*item) {
-                        let mut share = share / 100.0 * whole;
-                        // Chrome 159 has the second one in the units of layout.
-                        if name == "perspective-origin" {
-                            share = (share * 64.0).floor() / 64.0;
-                        }
-                        *item = values.wide(share, Unit::Px);
+                let sides = arguments(value.values(), value.items());
+                for (at, side) in sides.iter().enumerate() {
+                    let mut side = side.length(whole.get(at).copied().unwrap_or_default());
+                    // Chrome 159 has the second one in the units of layout.
+                    if name == "perspective-origin" {
+                        side = (side * 64.0).floor() / 64.0;
                     }
+                    let side = values.wide(side, Unit::Px);
+                    values.items.push(side);
                 }
-                values.items = items;
             }
             "caret-color" if auto(value) => return self.style.named("color").clone(),
             "offset-rotate" => {

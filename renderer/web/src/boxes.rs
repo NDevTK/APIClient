@@ -1,10 +1,9 @@
 //! The boxes of the page's document and where they are, over `sheets::Styled`: made when a size or a place is asked for, and kept with
 //! the styles that they are of (docs/renderer-design.md §15).
 //!
-//! Residual. Not covered: a transform, which moves no rectangle; an unknown in a text or a style, whose example is laid out and then
-//! measured as a number; and a smooth change of either. The next diffs build: transforms, in `Laid`; and a fragment that says that an
-//! unknown went into it. Absence shows as: a panel moved out of the window by `translate` that is said to be in it, and a page that takes
-//! one arm for a width that goes by a text it was sent.
+//! Residual. Not covered: an unknown in a text or a style, whose example is laid out and then measured as a number; and a smooth change
+//! of either. The next diff builds: a fragment that says that an unknown went into it. Absence shows as: a page that takes one arm for
+//! a width that goes by a text it was sent.
 
 use crate::member::thread;
 use crate::select::Answers;
@@ -27,7 +26,8 @@ use renderer_js::unknown::Question;
 use renderer_layout::flow::{Layouter, Run, Window, left_of};
 use renderer_layout::fragment::Point;
 use renderer_layout::lines::{Faces, There};
-use renderer_layout::place::{Area, Laid, Own};
+pub use renderer_layout::place::Rect;
+use renderer_layout::place::{Laid, Own};
 use renderer_layout::store::Contents;
 use renderer_layout::style::{
     BOTTOM, BoxStyle, Holds, LEFT, Length, Outer, Position, RIGHT, TOP, word,
@@ -553,13 +553,6 @@ pub fn keep(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Node>, to: 
     platform::keep(interpreter, mem, r, key, row);
 }
 
-/// A rectangle: left, top, width and height.
-pub type Rect = [f64; 4];
-
-fn rect([at, size]: Area) -> Rect {
-    [at[0], at[1], size[0], size[1]].map(|side| side.pixels())
-}
-
 /// The box of an element that a scroll moves, or the window's.
 #[derive(Clone, Copy)]
 pub struct Port {
@@ -601,7 +594,7 @@ impl<'a> View<'a> {
 
     /// `rects` as if nothing were scrolled.
     pub fn resting_rects(&self, r: Ref<Node>) -> Vec<Rect> {
-        self.resting().areas(r).into_iter().map(rect).collect()
+        self.resting().rects(r, Point::default())
     }
 
     pub fn mem(&self) -> &'a Mem {
@@ -650,10 +643,7 @@ impl<'a> View<'a> {
 
     /// cssom-view-1 §6 getClientRects(): from the corner of what the window shows.
     pub fn rects(&self, r: Ref<Node>) -> Vec<Rect> {
-        let [left, top] = self.window().at;
-        let areas = self.laid.areas(r).into_iter();
-        let areas = areas.map(|[at, size]| [[at[0] - left, at[1] - top], size]);
-        areas.map(rect).collect()
+        self.laid.rects(r, self.window().at)
     }
 
     /// "Getting the bounding box".

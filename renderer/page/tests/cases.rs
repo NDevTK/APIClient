@@ -515,6 +515,11 @@ fn positioned_boxes_are_where_chrome_has_them() {
 }
 
 #[test]
+fn transforms_move_boxes_as_in_chrome() {
+    check("transforms");
+}
+
+#[test]
 fn quirks_and_overflow_are_those_of_chrome() {
     check("overflow");
 }

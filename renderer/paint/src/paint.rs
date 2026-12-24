@@ -10,11 +10,12 @@ use crate::decoration;
 use crate::glyphs;
 use crate::order::{Atomic, Clip, Contents, Context, Found, Lines, Positioned, Space, Unit, Walk};
 use crate::style::{color, is, is_visible, opacity, unpainted};
-use crate::transform;
 use raster::list::{self, Item, List, Paint, Shape};
+use raster::matrix::Matrix;
 use raster::path::{Rect, Rule};
 use renderer_base::Work;
 use renderer_css::style::Style;
+use renderer_css::transform;
 use renderer_dom::{Node, Tree};
 use renderer_faces::FaceTable;
 use renderer_heap::Ref;
@@ -274,10 +275,22 @@ impl Painter {
             return None;
         }
         let mut space = unit.space;
-        let size = unit.fragment(laid).size.map(LayoutUnit::float);
-        let at = unit.at.map(LayoutUnit::float);
+        let size = unit.fragment(laid).size.map(LayoutUnit::pixels);
         let list = &mut self.painted.list;
-        if let Some(matrix) = transform::of(style, at, size, &mut self.painted.gaps) {
+        if let Some(own) = transform::of(style, size) {
+            let own = own.flat().at(unit.at.map(LayoutUnit::pixels));
+            let [x, y, shift] = own.0.map(|column| column.map(|side| side as f32));
+            if [x[2], y[2], shift[2]] != [0.0, 0.0, 1.0] {
+                self.painted.gaps.insert("a transform with a perspective");
+            }
+            let matrix = Matrix {
+                a: x[0],
+                b: x[1],
+                c: y[0],
+                d: y[1],
+                e: shift[0],
+                f: shift[1],
+            };
             let parent = space.transform;
             list.transforms.push(list::Transform { parent, matrix });
             space.transform = Some(list.transforms.len() as u32 - 1);
