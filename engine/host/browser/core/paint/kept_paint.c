@@ -91,7 +91,7 @@ bool kept_paint_written_on_plane(const KeptPaint *k)
     for (size_t i = 0; i < k->written.cap; i++) {
         if (k->written.v[i] == NULL) continue;
         for (lxb_dom_element_t *el = css_parent_element(k->written.v[i]); el != NULL; el = css_parent_element(el))
-            if (css_transform_paints_apart(el) && !element_table_has(&k->written, el)) return true;
+            if (!element_table_has(&k->written, el) && !kp_is_in_svg(el) && css_transform_paints_apart(el)) return true;
     }
     return false;
 }
