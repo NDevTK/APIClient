@@ -88,6 +88,8 @@ pub struct Pages<'s> {
     pub asks_writes: bool,
     /// Whether what a script throws that nothing catches is printed.
     pub prints_errors: bool,
+    /// What scripts threw that nothing caught, on whatever path, until the driver takes it.
+    pub threw: Vec<String>,
 }
 
 impl<'s> Pages<'s> {
@@ -97,6 +99,7 @@ impl<'s> Pages<'s> {
             interpreter: Interpreter::new(store),
             asks_writes: false,
             prints_errors: false,
+            threw: Vec::new(),
         }
     }
 
@@ -226,6 +229,7 @@ impl<'s> Pages<'s> {
                     .enter(&mut world.mem, &mut world.stack, path, code);
             }
             Err(error) => {
+                self.threw.push(format!("SyntaxError: {}", error.reason));
                 let page = world.anchor::<Page>();
                 world.mem.edit(page).thrown += 1;
                 if self.prints_errors {
@@ -245,14 +249,14 @@ impl<'s> Pages<'s> {
         match rest {
             interpret::Rest::Done(_) | interpret::Rest::Thrown(_) => {
                 let page = world.anchor::<Page>();
-                let threw = matches!(rest, interpret::Rest::Thrown(_));
-                if let interpret::Rest::Thrown(error) = rest
-                    && self.prints_errors
-                {
-                    let line = format!("Uncaught {}", self.interpreter.show(&world.mem, error));
-                    self.interpreter.printed.push(line);
+                if let interpret::Rest::Thrown(error) = rest {
+                    let what = self.interpreter.show(&world.mem, error);
+                    if self.prints_errors {
+                        self.interpreter.printed.push(format!("Uncaught {what}"));
+                    }
+                    self.threw.push(what);
+                    world.mem.edit(page).thrown += 1;
                 }
-                world.mem.edit(page).thrown += u32::from(threw);
                 // HTML §8.1.4.3 "clean up after running script": the jobs run before anything else does.
                 let (mem, stack) = (&mut world.mem, &mut world.stack);
                 if self.interpreter.enter_job(mem, stack, path) {
