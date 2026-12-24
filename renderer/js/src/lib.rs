@@ -17,27 +17,30 @@ use renderer_compile::compiler::{Compiler, Step};
 use renderer_heap::{Heap, Kind, World};
 use std::sync::Arc;
 
+/// The records of this crate.
+pub const KINDS: &[Kind] = &[
+    Kind::of::<object::Object>(),
+    Kind::of::<object::More>(),
+    Kind::of::<object::Environment>(),
+    Kind::of::<object::Realm>(),
+    Kind::of::<unknown::Unknown>(),
+    Kind::of::<unknown::Path>(),
+    Kind::of::<unknown::Domain>(),
+    Kind::of::<unknown::Asked>(),
+    Kind::of::<text::Leaf>(),
+    Kind::of::<text::Flat>(),
+    Kind::of::<text::Join>(),
+    Kind::of::<text::Pieces>(),
+    Kind::of::<text::Cut>(),
+    Kind::of::<text::Part>(),
+    Kind::of::<text::Laying>(),
+    Kind::of::<origin::Window>(),
+    Kind::of::<matching::Matching>(),
+];
+
 /// A heap of the records of this crate.
 pub fn heap() -> Arc<Heap> {
-    Heap::new(&[
-        Kind::of::<object::Object>(),
-        Kind::of::<object::More>(),
-        Kind::of::<object::Environment>(),
-        Kind::of::<object::Realm>(),
-        Kind::of::<unknown::Unknown>(),
-        Kind::of::<unknown::Path>(),
-        Kind::of::<unknown::Domain>(),
-        Kind::of::<unknown::Asked>(),
-        Kind::of::<text::Leaf>(),
-        Kind::of::<text::Flat>(),
-        Kind::of::<text::Join>(),
-        Kind::of::<text::Pieces>(),
-        Kind::of::<text::Cut>(),
-        Kind::of::<text::Part>(),
-        Kind::of::<text::Laying>(),
-        Kind::of::<origin::Window>(),
-        Kind::of::<matching::Matching>(),
-    ])
+    Heap::new(KINDS)
 }
 
 /// Runs the world's script to its end, `quantum` units of work at a time, tracing where it asks and making the code of

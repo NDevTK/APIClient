@@ -192,6 +192,56 @@ pub fn short(mem: &mut Mem, units: &[u16]) -> Value {
     handle(r)
 }
 
+/// A new short text of these Latin-1 bytes, at most `PIECE`.
+pub fn row(mem: &mut Mem, bytes: &[u8]) -> Value {
+    if bytes.is_empty() {
+        return Value::name(Name::EMPTY.0);
+    }
+    debug_assert!(bytes.len() <= PIECE, "a long text is a flat one");
+    let (r, leaf) = mem.make::<Leaf>(bytes.len().div_ceil(8));
+    leaf.len = bytes.len() as u32;
+    for (word, bytes) in leaf.words.iter_mut().zip(bytes.chunks(8)) {
+        let mut eight = [0; 8];
+        eight[..bytes.len()].copy_from_slice(bytes);
+        *word = u64::from_le_bytes(eight);
+    }
+    handle(r)
+}
+
+/// A new text of these units, however many.
+pub fn of_units(mem: &mut Mem, units: &[u16]) -> Value {
+    if units.len() <= PIECE {
+        return short(mem, units);
+    }
+    let len = u32::try_from(units.len()).expect("a text has at most 2^32 units");
+    let wide = units.iter().any(|unit| *unit > 0xFF);
+    let (r, flat) = mem.make::<Flat>(0);
+    (flat.wide, flat.len) = (u16::from(wide), len);
+    if wide {
+        let list = List::with_room(mem, len).extend(mem, units.iter().copied());
+        mem.edit(r).units = list;
+    } else {
+        let list = List::with_room(mem, len).extend(mem, units.iter().map(|unit| *unit as u8));
+        mem.edit(r).latin1 = list;
+    }
+    handle(r)
+}
+
+/// The name `v` is, or is a cut of, and which units of it: a text whose units the store keeps in a row.
+pub fn content(store: &Store, mem: &Mem, v: Value) -> Option<(Name, u32, u32)> {
+    let length = len(store, mem, v);
+    match form(mem, v) {
+        Form::Name(name) => Some((name, 0, length)),
+        Form::Cut { of, start } => of.as_name().map(|name| (Name(name), start, length)),
+        _ => None,
+    }
+}
+
+/// Whether some of its units came from an unknown.
+pub fn has_parts(store: &Store, mem: &Mem, v: Value) -> bool {
+    head(store, mem, v).1 & PARTS != 0
+}
+
 /// `left` and `right` as one text: ECMAScript §6.1.4 "string-concatenation".
 pub fn join(store: &Store, mem: &mut Mem, left: Value, right: Value) -> Value {
     let ((a, some), (b, other)) = (head(store, mem, left), head(store, mem, right));

@@ -166,6 +166,38 @@ impl<T: Item> List<T> {
         list
     }
 
+    /// The list with `items` at its end, a word of them at a time.
+    #[must_use]
+    pub fn extend(self, mem: &mut Mem, items: impl IntoIterator<Item = T>) -> List<T> {
+        let mut list = self;
+        let mut items = items.into_iter();
+        loop {
+            if list.len == list.room {
+                let Some(item) = items.next() else {
+                    return list;
+                };
+                list = list.push(mem, item);
+            }
+            let first = list.len % Self::EACH;
+            let at = list.place + u64::from(list.len / Self::EACH);
+            let mut word = if first == 0 { 0 } else { mem.word(at) };
+            let mut taken = first;
+            while taken < Self::EACH {
+                let Some(item) = items.next() else { break };
+                let shift = taken * T::BITS;
+                word = word & !(Self::MASK << shift) | item.bits() << shift;
+                taken += 1;
+            }
+            if taken > first {
+                mem.set_run_word(list.place, list.len / Self::EACH, word);
+                list.len += taken - first;
+            }
+            if taken < Self::EACH {
+                return list;
+            }
+        }
+    }
+
     /// The first `len` items, with the room of all of them. Values that are cut off let go of what they name.
     #[must_use]
     pub fn cut(self, mem: &mut Mem, len: u32) -> List<T> {
