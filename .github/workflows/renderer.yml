@@ -1,0 +1,49 @@
+# The checks of renderer/ (its README.md) on Linux and Windows: tests, clippy and fmt. Started by hand, like the others:
+#   gh api repos/<owner>/<repo>/actions/workflows/renderer.yml/dispatches -f ref=main -f 'inputs[ref]=<revision>'
+# The verdict is the jobs' own; no file is written.
+name: renderer
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Revision to test (branch, tag or SHA)"
+        required: true
+        default: main
+
+run-name: "renderer ${{ inputs.ref }}"
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: renderer
+    steps:
+      # actions/checkout takes no abbreviated SHA, so git resolves the input, whatever its spelling.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Revision
+        working-directory: .
+        env:
+          REF: ${{ inputs.ref }}
+        run: git checkout -q --detach "$(git rev-parse --verify "$REF^{commit}")"
+      # The version and its components are rust-toolchain.toml's.
+      - name: Toolchain
+        run: rustup toolchain install && cargo --version
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked
