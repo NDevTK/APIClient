@@ -75,7 +75,7 @@ bool percentage_height_question_run(LayoutQuestion q, LayoutAnswer *a)
             continue;
         if (ph_is_percentage(el)) {
             a->percentage_height = true;
-            return true;
+            return ready;
         }
         descend = css_computed_display_is(el, CSS_KEYWORD_CONTENTS) ||
                   (d.kind == CSS_DISPLAY_PAIR && d.outer == CSS_KEYWORD_INLINE && d.inner == CSS_KEYWORD_FLOW);
@@ -84,7 +84,7 @@ bool percentage_height_question_run(LayoutQuestion q, LayoutAnswer *a)
             ready = false;
         } else if (below) {
             a->percentage_height = true;
-            return true;
+            return ready;
         }
     }
 }

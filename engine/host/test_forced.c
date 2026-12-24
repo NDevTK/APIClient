@@ -3019,6 +3019,7 @@ static int fixture_provide(JSContext *ctx) {
 #include "fixture/hitorder.h"
 #include "fixture/hitevery.h"
 #include "fixture/rootcontainer.h"
+#include "fixture/percentpeer.h"
 #include "fixture/scrollroot.h"
 #include "fixture/encodehole.h"
 #include "fixture/transitionhidden.h"
@@ -4025,6 +4026,7 @@ TF_DOCS[] = {
     { "hitorder", HTML_HITORDER },
     { "hitevery", HTML_HITEVERY },
     { "rootcontainer", HTML_ROOTCONTAINER },
+    { "percentpeer", HTML_PERCENTPEER },
     { "scrollroot", HTML_SCROLLROOT },
     { "encodehole", HTML_ENCODEHOLE },
     { "transitionhidden", HTML_TRANSITIONHIDDEN },
