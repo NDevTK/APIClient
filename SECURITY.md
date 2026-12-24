@@ -74,5 +74,8 @@ builds and how its absence shows. `node engine/residuals.mjs host` lists them; a
 lineage (every request reads `lineage=unknown`), Local Network Access's address-space gate, the destructive-path
 deny list under the tool's own autonomy, and the Windows sandbox's unbuilt parts.
 
+No reply is compared with its request's `integrity` yet (Subresource Integrity §3.3.4 "Do bytes match metadataList?"), so a file changed
+at its server is used where a browser refuses it.
+
 Novelty against the product, the Level 1 order across documents and the acceptance of a result document by
 its census rows are such residuals, in `host/src/session.rs`.
