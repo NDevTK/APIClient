@@ -9,7 +9,7 @@ use crate::body::{Composed, Span};
 use crate::endpoint::{GroupKey, GroupRow, ObservedRow, Operation, RequestKind};
 use crate::identity::Identity;
 
-/// How the engine came to know a value (solver/engine.h's engine_provenance_token).
+/// How the engine came to know a value.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Provenance {
     Observed,
@@ -79,7 +79,7 @@ pub enum AddressRoot {
     Concrete,
     /// A concolic address whose bytes entered through nothing the engine minted as a source.
     Unrooted,
-    /// The sources, as solver/concolic.h's `concolic_root_c` spells them, possibly a set.
+    /// The sources, by their names, possibly a set.
     Sources(String),
 }
 
@@ -300,7 +300,7 @@ pub struct SentHere {
 pub struct LeftRequest {
     pub method: String,
     pub url: String,
-    /// What the URL's bytes are (core/fetch/fetch.h's address class): `concrete` or `example`.
+    /// What the URL's bytes are: `concrete` or `example`.
     pub address_class: String,
     /// Fetch §2.2.5 Requests' destination, the empty string included, and the egress policy's destination signal
     /// over it.
@@ -332,10 +332,10 @@ pub struct FindingRow {
     /// The minimal input class per attacker source, sorted by source bytewise.
     pub input_class: Vec<SourceInput>,
     /// What differs between the request for the address the attack opens and the one that fetched this page
-    /// (solver/attack.h's `notAsked`): that the server answers it with this page is claimed and was not observed.
+    ///: that the server answers it with this page is claimed and was not observed.
     /// Empty where the attack opens what this visit fetched.
     pub not_asked: Vec<RequestPart>,
-    /// The attack (solver/attack.h's JSON text), and the recipe it fired from in hex with its SHA-256.
+    /// The attack, and the recipe it fired from in hex with its SHA-256.
     pub attack: String,
 }
 
@@ -375,20 +375,18 @@ pub struct RefusedWitness {
     pub signals: String,
 }
 
-/// A gap's construct: the DFAIL site's file and its literal message (solver/gap_report.h's identity).
+/// What a page came to that is not built, in the renderer's words.
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub struct Construct {
-    pub site_file: String,
     pub message: String,
 }
 
-/// A DFAIL construct a run crossed, in a partition.
+/// A gap that a page of a partition came to.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct GapRow {
     pub partition: String,
     pub construct: Construct,
-    pub site_line: u32,
-    /// How many crossings the instances of this partition reported.
+    /// How many pages of it did.
     pub reached: u64,
 }
 
@@ -526,14 +524,12 @@ impl Feed {
 mod tests {
     use super::*;
 
-    fn gap(file: &str, reached: u64) -> Row {
+    fn gap(message: &str, reached: u64) -> Row {
         Row::Gap(GapRow {
             partition: "https://a.test".to_owned(),
             construct: Construct {
-                site_file: file.to_owned(),
-                message: "unbuilt".to_owned(),
+                message: message.to_owned(),
             },
-            site_line: 7,
             reached,
         })
     }
@@ -565,25 +561,25 @@ mod tests {
     #[test]
     fn changes_since_a_revision() {
         let mut f = Feed::default();
-        f.upsert(gap("a.c", 1));
-        f.upsert(gap("b.c", 1));
+        f.upsert(gap("a", 1));
+        f.upsert(gap("b", 1));
         let seen = f.revision();
         assert_eq!(seen, 2);
-        f.upsert(gap("a.c", 1));
+        f.upsert(gap("a", 1));
         assert_eq!(f.revision(), 2, "an equal row is no change");
         assert!(f.changes_since(seen).is_empty());
-        f.upsert(gap("a.c", 2));
-        f.upsert(gap("a.c", 3));
-        f.remove(&gap("b.c", 1).key());
-        f.remove(&gap("c.c", 1).key());
+        f.upsert(gap("a", 2));
+        f.upsert(gap("a", 3));
+        f.remove(&gap("b", 1).key());
+        f.remove(&gap("c", 1).key());
         assert_eq!(
             f.changes_since(seen),
             vec![
-                Change::Upsert(gap("a.c", 3)),
-                Change::Removed(gap("b.c", 1).key())
+                Change::Upsert(gap("a", 3)),
+                Change::Removed(gap("b", 1).key())
             ]
         );
         assert_eq!(f.changes_since(0).len(), 2);
-        assert_eq!(f.rows().collect::<Vec<_>>(), vec![&gap("a.c", 3)]);
+        assert_eq!(f.rows().collect::<Vec<_>>(), vec![&gap("a", 3)]);
     }
 }

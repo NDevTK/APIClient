@@ -8,7 +8,7 @@
 //! an answer is no sooner than. It shows as a page with a long poll that rests while its timers are due.
 
 use crate::breakout::NOTHING;
-use crate::explorer::{Explorer, Here, Item, Waiting};
+use crate::explorer::{Explorer, Here, Waiting};
 use crate::trail::Trail;
 use crate::way::Way;
 use renderer_page::{Aim, Answer, Asked, Leaves, Pages, Sent};
@@ -44,6 +44,8 @@ pub struct Ask {
     pub number: u32,
     pub marks: Marks,
     pub sent: Rc<Sent>,
+    /// When it was asked, in milliseconds since the page began, by its own clock.
+    pub at: f64,
 }
 
 /// What came of one.
@@ -130,8 +132,8 @@ pub(crate) enum Then {
 }
 
 impl Network {
-    /// The place of the entry for the request of a path. `asks`: one that nobody asked yet is asked.
-    fn entry(&mut self, way: &mut Way, marks: Marks, sent: Sent, asks: bool) -> Option<u32> {
+    /// The place of the entry for the request of a path, which asks at this moment. Without one, none is asked that nobody asked yet.
+    fn entry(&mut self, way: &mut Way, marks: Marks, sent: Sent, at: Option<f64>) -> Option<u32> {
         let sent = Rc::new(sent);
         let next = u32::try_from(self.equal.len()).expect("requests that are in memory");
         let equal = self.equal.entry(sent.clone()).or_insert(Equal {
@@ -155,9 +157,7 @@ impl Network {
         if let Some(found) = mine.min_by_key(is_worse) {
             return Some(found);
         }
-        if !asks {
-            return None;
-        }
+        let at = at?;
         let number = u32::try_from(self.entries.len()).expect("requests that are in memory");
         of.push(number);
         self.entries.push(Entry {
@@ -171,6 +171,7 @@ impl Network {
             number,
             marks,
             sent,
+            at,
         });
         Some(number)
     }
@@ -190,8 +191,9 @@ impl Explorer<'_> {
         of.came = Some(came);
         let (marks, sent, before) = (of.marks, of.sent.clone(), of.before);
         let waiting = std::mem::take(&mut of.waiting);
-        self.queue
-            .extend(waiting.into_iter().map(|path| Item::World(path.into())));
+        for path in waiting {
+            self.goes_on(path.into());
+        }
         if !is_answered {
             return;
         }
@@ -203,7 +205,7 @@ impl Explorer<'_> {
             }
             for mut path in std::mem::take(&mut of.waiting) {
                 path.stand.way.requests.finds(other, number);
-                self.queue.push_back(Item::World(path.into()));
+                self.goes_on(path.into());
             }
         }
     }
@@ -216,13 +218,16 @@ impl Explorer<'_> {
             return true;
         }
         let marks = Marks::of(&here.way);
-        let entry = self.network.entry(&mut here.way, marks, sent, asks);
+        let at = self.time();
+        let since = at - self.pages.interpreter.start;
+        let entry = self
+            .network
+            .entry(&mut here.way, marks, sent, asks.then_some(since));
         if asks && !here.is_made_again() {
             self.assumes(here);
             self.record(here, asked, entry);
         }
         if let Some(entry) = entry {
-            let at = self.time();
             here.way.requests.open.push(Open {
                 id: asked.id,
                 entry,

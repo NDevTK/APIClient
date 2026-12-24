@@ -25,6 +25,8 @@ pub struct Visit<'a> {
     pub entry: Entry<'a>,
     /// When it opens, in milliseconds since 1970, or none for the interpreter's own time.
     pub time: Option<f64>,
+    /// What its random numbers are drawn from, or none for the interpreter's own seed.
+    pub seed: Option<u64>,
     /// Whether nothing on its path is unknown, so that no question is asked.
     pub is_plain: bool,
 }
@@ -102,6 +104,7 @@ pub fn open(interpreter: &mut Interpreter<'_>, mem: &mut Mem, visit: &Visit<'_>)
     let of = mem.edit(path);
     of.is_plain = visit.is_plain.into();
     of.time = visit.time.unwrap_or(of.time);
+    of.draws = visit.seed.unwrap_or(of.draws);
     let document = window::open(interpreter, mem, visit.sources);
     cookie::fill(interpreter, mem, visit.cookies);
     storage::fill(interpreter, mem, Kind::Local, visit.local);

@@ -195,6 +195,8 @@ mod tests {
             document: Document(1),
             address: Str::new("a".repeat(ToRenderer::ADDRESS)).unwrap(),
             name: Str::new("n".repeat(ToRenderer::NAME)).unwrap(),
+            time: 0,
+            seed: 0,
             work: 4,
         };
         assert!(frame(&commit).len() - LENGTH <= ToRenderer::MOST);

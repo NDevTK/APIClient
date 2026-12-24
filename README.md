@@ -11,15 +11,15 @@ own copy of the page that can be paused and resumed. One run gives two views:
 - **Security findings**: cross-site scripting and requests an attacker can redirect, each proven by running the attack
   the engine built.
 
-![The solver panel beside a page with a script-injection hole](docs/screenshots/solver-panel-surface.png)
+![The window: a request that the solver found, sent by the person, with its reply](docs/screenshots/solver-panel-surface.png)
 
 By default it sends only what the page itself would send. A request it worked out by exploring is listed, not sent,
 until you allow it for that origin. `SECURITY.md` has the full model.
 
 ## The window
 
-The toolbar has back, forward, reload or stop, and an address bar. The page takes your clicks, typing and scrolling. The
-count at the right of the address bar, or F12, opens the solver panel, which fills in while the run goes on:
+The first line has back, forward, reload or stop, and the address, which you can type in. Below it stands the solver panel,
+which fills in while the run goes on. The page itself is not shown yet, since the engine does not draw, and takes no clicks.
 
 | Tab | What it lists |
 |---|---|
@@ -32,8 +32,6 @@ A record opens to its details: the request with the values to fill in, where eac
 can choose, and the steps that lead there. A request can be copied as an address, `curl`, `fetch()` or HTTP, or filled in and
 sent from the panel.
 
-![A proven finding, with the steps that reproduce it](docs/screenshots/solver-panel-record.png)
-
 **PoC page** copies the steps as one HTML file an attacker would host. Its buttons open the page and post the messages. What
 the victim has to do, such as a click, is written out for you to do by hand, and nothing in the file runs on the site under
 test. Its first lines say whether the attack has fired, what no run asked the server and where the file has to be hosted.
@@ -45,11 +43,6 @@ Not built yet: more than one tab, and a view of the worlds a run forked.
 There is a package for Linux (x64), Windows (x64) and macOS (Apple silicon). Each presents itself as Chrome 159 on the
 system it runs on. On a system with no measured Chrome, such as an Intel Mac or Windows on Arm, it refuses to start and
 says what is missing.
-
-On Linux a page is drawn in the fonts of the machine, as Chrome draws it there. On Windows and macOS it is drawn in the ones the
-browser brings, DejaVu, Liberation and Noto Sans CJK, so text looks different from Chrome's until those systems' fonts are read too. Emoji are
-drawn in colour on Linux where the machine's emoji font holds pictures, as Noto Color Emoji does. On the others, and in a canvas, a
-black sign, a box or a gap stands in their place, as the font of the text has it.
 
 ### Linux
 
@@ -89,7 +82,7 @@ The package `apiclient-windows-x64-<revision>` runs on 64-bit Windows 10 or 11 o
 4. `.\run.cmd https://example.com/` (or `run.cmd https://example.com/` from `cmd`) opens the window on that seed.
    The profile is kept in `%LOCALAPPDATA%\APIClient` (`APICLIENT_DATA` moves it). Behind a
    TLS-intercepting proxy, `APICLIENT_CA_BUNDLE` names a PEM file holding its CA. Closing the window ends the
-   session. `.\apiclient-host.exe --sandbox-selftest` starts the engine role under the Windows sandbox and says
+   session. `.\apiclient-host.exe --sandbox-selftest` starts the network process and a renderer under the Windows sandbox and says
    whether it held.
 
 ### macOS
@@ -125,11 +118,10 @@ The packages for Linux, Windows and macOS are built by GitHub (`.github/workflow
 ### Running it
 
 ```
-out/apiclient-host --user-data-dir <profile directory> --net-process out/apiclient-net-process [--additional-trust-anchors <pem>] \
-  --window --seed https://example.com/
+out/apiclient-host --user-data-dir <profile directory> [--additional-trust-anchors <pem>] --window --seed https://example.com/
 ```
 
-The engine is new and does not draw pages yet, so the window shows none; what a run found is on the command line.
+The engine is new and does not draw pages yet: the window shows what the solver finds on the page, as text.
 
 Without `--window` it runs headless. `--user-data-dir` is the profile, as Chromium names it: what the host keeps across sessions lives there.
 

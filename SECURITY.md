@@ -1,6 +1,6 @@
 # Security model
 
-The analyzer runs untrusted web bundles to learn their API surface, so the page, its bundle and the engine that
+The analyzer runs untrusted web bundles to learn their API surface, so the page, its bundle and the renderer that
 executes it are all assumed hostile. This file is the threat model of the native host (`host/`): what is
 trusted, each boundary and the code that enforces it, and where the residuals are stated. CLAUDE.md's
 Architecture and Security sections are the rules; where this file and they disagree, CLAUDE.md governs.
@@ -13,41 +13,34 @@ either the mechanism or its absence, and an absence is a finding about this file
 | Zone | Trust | What confines it |
 |------|-------|------------------|
 | Web page and its bundle | untrusted | attacker code, run only inside a renderer process |
-| Renderer process (`apiclient-renderer-process`, `renderer_process`) | untrusted | solves one page: our own memory-safe Rust, whose one crate with `unsafe` is the heap, in a process of its own under the OS sandbox (`host/sandbox`), handed no file and no connection; it speaks typed messages (`messages/`) that `host/renderer` checks, and a request it asks for is the tool's act, which the default sends nowhere |
+| Renderer process (`apiclient-renderer-process`, `renderer_process`) | untrusted | runs and solves one page: our own memory-safe Rust, whose one crate with `unsafe` is the heap, in a process of its own under the OS sandbox (`host/sandbox`), handed no file and no connection; it speaks typed messages (`messages/`) that `host/renderer` checks, and of the requests it asks for the default sends only those of the path that the visit takes |
 | Network process (`apiclient-net-process`, `host/net_process`) | untrusted input, sandboxed | handed one fully computed request by the zone and returning the reply's raw bytes; no renderer reaches it |
 | DNS socket process (`apiclient-net-process --type=dns-sockets`) | untrusted input, sandboxed | writes the zone's DNS queries and reads the replies over sockets the zone opened, each to one nameserver, and parses nothing; it is not the network process, so what that one reads cannot decide where a name resolves (`host/net_process/src/dns_sockets.rs`) |
-| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the registry, the cookie jar, the HTTP cache and every document record |
+| Trusted zone (`apiclient-host`, `host/src`, `host/zone`, `host/modules`) | trusted | memory-safe Rust; holds the egress decision, the cookie jar, the HTTP cache and every document record |
 
 The sandbox backends (`host/sandbox`) follow Chromium's model per OS: on Linux namespaces, an empty root, no
 capabilities, Landlock and a seccomp-bpf allowlist; on Windows a restricted token or an AppContainer, a job object,
 low or untrusted integrity and mitigation policies; on macOS a Seatbelt profile. The Windows backend's table of
 roles (`host/sandbox/src/windows/policy.rs`) states what it does not build yet.
 
-## What an engine states is input
+## What a renderer states is input
 
-- The instance registry (`host/src/registry.rs`) keys every instance by the agent cluster the zone computed and
-  holds the zone's own record of each document. An engine names an asking document by its world name, and the
-  registry answers from that instance's records alone, so a dishonest engine is bounded by its own instance and
-  never reaches what another instance's records grant.
-- Every notice (`host/src/notice.rs`, `judge`) and every pending line (`host/zone/src/pending.rs`) is parsed as
-  untrusted input and refused when outside its grammar; a refusal ends the session rather than defaulting a
-  field. The notice tables are held to `core/frame/navigable_notice.h` by `tables_are_the_headers`.
-- A cross-agent operation or post (`host/src/operations.rs`, `host/src/session.rs`) is routed as typed text to
-  the instance holding its target and stamped with the sender's origin from the zone's record, never one the
-  engine states.
-- Every random value page script reads (`Math.random`, Web Crypto, a UUID, a blob URL) is an HMAC-SHA-256 of the
-  draw's name under a key the zone states to the instance (`host/src/random_key.rs`,
-  `core/crypto/random_source.h`). The zone draws that key from the system for each instance, so no reload repeats a value, no
-  instance can compute another's, and nothing keeps it.
+- The zone keeps its own record of each document that it gave a renderer (`host/src/visit.rs`, `host/src/solving/mod.rs`): its
+  address and origin decide every request that the renderer asks for, and no message names another document.
+- Every message is read as untrusted input (`host/renderer/src/conversation.rs`) and what it asks is checked against Fetch
+  (`host/src/solving/requests.rs`); one that no renderer of ours says ends its process.
+- Whether a request is the visit's own or another path's is the renderer's statement, and nothing else witnesses it. A renderer
+  that lies has the visit's permissions, which are those of the one document in its process: it sends what a script of that
+  page could, with that document's origin, cookies and referrer, and reads what Fetch lets that document read.
 
 ## Every send is judged by one rule
 
-- The egress decision (`host/zone/src/egress_policy.rs`, `Zone::decide` and `decide_cross_document`) is one rule
+- The egress decision (`host/zone/src/egress_policy.rs`, `Zone::decide`) is one rule
   over one computed signal vector for every act that reaches another party. The unconfigured default admits
   only the page's own act on its unforced run, the attacker site the zone answers, and the load the person
   asked for; a request with a part that has no example never leaves; anything else leaves only where the person
   permitted every gating signal's value at its origin. The unit test
-  `the_default_sends_the_page_own_unforced_act_only` holds the default and its refusals.
+  `the_default_sends_the_person_own_act_only` holds the default and its refusals.
 - A request speaks as a document only with the Origin and Referer the zone derives from its own record
   (`host/zone/src/request_referrer.rs`, Referrer Policy §8.3 and Fetch §3.2), with the cookies the followed
   Chromium's defaults would send (`host/modules/cookie_jar`) and the fetch metadata it computes

@@ -1,4 +1,4 @@
-//! The operations a request the page sent states, as solver/operation.h states them of a record: GraphQL over HTTP's
+//! The operations a request the page sent states: GraphQL over HTTP's
 //! `operationName`, else the name of the one operation its `query` document defines, else
 //! `extensions.persistedQuery.sha256Hash`; and JSON-RPC 2.0's `method`; for each request of a batch.
 

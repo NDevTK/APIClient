@@ -41,10 +41,8 @@ fn identity(kind: Kind, fields: &[&[u8]]) -> Identity {
     Identity { kind, digest }
 }
 
-/// The place in the page's code that a gap is told by: the renderer names no file.
 pub fn gap(what: &str) -> Construct {
     Construct {
-        site_file: String::new(),
         message: what.to_owned(),
     }
 }
@@ -192,7 +190,8 @@ fn attackers(record: &Record, runs: &[Run]) -> Option<String> {
     (!names.is_empty()).then(|| names.into_iter().collect::<Vec<_>>().join(" and "))
 }
 
-/// An address with each unknown part's label in braces, as the panel's row has it, and its parameters.
+/// An address up to its query, with each unknown part's label in braces, as the panel's row has it, and its parameters: those of
+/// the query as the page spelled them.
 struct Address {
     text: String,
     spans: Vec<Segment>,
@@ -205,77 +204,64 @@ fn address(record: &Record, provenance: Provenance) -> Address {
         spans: Vec::new(),
         params: Vec::new(),
     };
-    // The query as the page wrote it, cut into its fields, each with whether an unknown stands in its value.
-    let mut fields: Vec<(String, String, Option<Root>)> = Vec::new();
-    let mut is_query = false;
-    let mut in_value = false;
+    // The query cut into its fields, each with whether an unknown stands in its value.
+    let mut query: Option<Vec<(String, bool)>> = None;
+    // An unknown that holds the `?` says no more of what is behind it: all of the address stands as it is.
+    let mut is_whole = false;
     for run in record.address.iter() {
         let root = root(record, run);
-        let shown = match &root {
-            Root::Literal => example(run).to_owned(),
-            _ => format!("{{{}}}", label(record, run)),
+        let is_unknown = root != Root::Literal;
+        let mut rest = example(run);
+        if query.is_none() {
+            let (path, behind) = match rest.split_once('?') {
+                Some((path, behind)) if !is_whole && !is_unknown => (path, Some(behind)),
+                Some(_) => {
+                    is_whole = true;
+                    (rest, None)
+                }
+                None => (rest, None),
+            };
+            let shown = match is_unknown {
+                true => format!("{{{}}}", label(record, run)),
+                false => path.to_owned(),
+            };
+            if is_unknown {
+                let name = label(record, run);
+                if !of.params.iter().any(|param| param.name == name) {
+                    of.params.push(param(name, "path", path, true, provenance));
+                }
+            }
+            of.text.push_str(&shown);
+            of.spans.push(Segment {
+                text: shown,
+                provenance,
+                root,
+            });
+            let Some(behind) = behind else { continue };
+            query = Some(vec![(String::new(), false)]);
+            rest = behind;
+        }
+        let fields = query.as_mut().expect("it begins above");
+        let (text, is_last) = match rest.split_once('#') {
+            Some((text, _)) => (text, true),
+            None => (rest, false),
         };
-        of.text.push_str(&shown);
-        of.spans.push(Segment {
-            text: shown,
-            provenance,
-            root: root.clone(),
-        });
-        if root != Root::Literal && !is_query {
-            let name = label(record, run);
-            if !of.params.iter().any(|param| param.name == name) {
-                of.params
-                    .push(param(name, "path", example(run), true, provenance));
+        for (k, part) in text.split('&').enumerate() {
+            if k > 0 {
+                fields.push((String::new(), false));
             }
+            let field = fields.last_mut().expect("a query has a field");
+            field.0.push_str(part);
+            field.1 |= is_unknown;
         }
-        for c in example(run).chars() {
-            match (is_query, c) {
-                (false, '?') => {
-                    is_query = true;
-                    fields.push((String::new(), String::new(), None));
-                }
-                (false, '#') | (true, '#') => return named(of, fields, provenance),
-                (false, _) => {}
-                (true, '&') => {
-                    in_value = false;
-                    fields.push((String::new(), String::new(), None));
-                }
-                (true, '=') if !in_value => in_value = true,
-                (true, c) => {
-                    let field = fields.last_mut().expect("a query has a field");
-                    if in_value {
-                        field.1.push(c);
-                    } else {
-                        field.0.push(c);
-                    }
-                }
-            }
-        }
-        if is_query
-            && in_value
-            && root != Root::Literal
-            && let Some(field) = fields.last_mut()
-        {
-            field.2 = Some(root);
+        if is_last {
+            break;
         }
     }
-    named(of, fields, provenance)
-}
-
-fn named(
-    mut of: Address,
-    fields: Vec<(String, String, Option<Root>)>,
-    provenance: Provenance,
-) -> Address {
-    for (name, value, root) in fields {
-        let decoded = |text: &str| {
-            let pair = format!("{text}=");
-            let mut pairs = url::form::parsed(&pair);
-            pairs.next().map_or(String::new(), |pair| pair.0)
-        };
-        let (name, value) = (decoded(&name), decoded(&value));
+    for (field, is_unknown) in query.unwrap_or_default() {
+        let (name, value) = field.split_once('=').unwrap_or((&field, ""));
         if !name.is_empty() {
-            let new = param(name, "query", &value, root.is_some(), provenance);
+            let new = param(name.to_owned(), "query", value, is_unknown, provenance);
             of.params.push(new);
         }
     }

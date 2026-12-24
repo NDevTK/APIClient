@@ -178,6 +178,10 @@ pub struct Explorer<'s> {
     pub(crate) heap: Arc<Heap>,
     /// The page before its first step.
     first: Option<Root>,
+    /// The path that a visit of the page takes, where it can go on, and whether it had the last turn. It has every second one: who
+    /// opened the page waits for it, and a script of it that never ends holds no other path.
+    pub(crate) visit: Option<Box<Waiting>>,
+    had_visit: bool,
     pub(crate) queue: VecDeque<Item>,
     pub(crate) again: VecDeque<Box<Seek>>,
     pub ended: Vec<End>,
@@ -213,6 +217,11 @@ impl<'s> Explorer<'s> {
         visit: &Visit<'_>,
     ) -> Explorer<'s> {
         let mut pages = Pages::new(store);
+        let of = &mut pages.interpreter;
+        (of.start, of.seed) = (
+            visit.time.unwrap_or(of.start),
+            visit.seed.unwrap_or(of.seed),
+        );
         pages.interpreter.asks_sources = true;
         pages.asks_writes = true;
         let heap = renderer_page::heap(ceiling);
@@ -237,7 +246,9 @@ impl<'s> Explorer<'s> {
             empty: None,
             heap,
             first: Some(kept),
-            queue: [Item::World(first.into())].into(),
+            visit: Some(first.into()),
+            had_visit: false,
+            queue: VecDeque::new(),
             again: VecDeque::new(),
             ended: Vec::new(),
             counts: Counts::default(),
@@ -262,8 +273,13 @@ impl<'s> Explorer<'s> {
     /// Takes the next in turn on by as much work. What still waits.
     pub fn turn(&mut self, quantum: u32) -> Waits {
         let mut work = Work::new(quantum);
+        self.had_visit = self.visit.is_some() && (!self.had_visit || self.queue.is_empty());
+        let next = match self.had_visit {
+            true => self.visit.take().map(Item::World),
+            false => self.queue.pop_front(),
+        };
         let again = || Some(Item::Seek(self.again.pop_front()?));
-        match self.queue.pop_front().or_else(again) {
+        match next.or_else(again) {
             None => {}
             Some(Item::World(waiting))
                 if waiting.stand.way.is_replaced() || self.is_done(waiting.aim.as_ref()) => {}
@@ -273,7 +289,7 @@ impl<'s> Explorer<'s> {
             Some(Item::Attack(attack)) => self.seek_attack(*attack),
         }
         match self.again.front() {
-            _ if !self.queue.is_empty() => Waits::New,
+            _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
             _ if self.awaits() => Waits::Answers,
             Some(seek) => Waits::Again(seek.aim.tried.len()),
             None => Waits::Nothing,
@@ -563,10 +579,22 @@ impl<'s> Explorer<'s> {
             owed,
             ..Stand::at(root, way)
         };
-        let item = Item::World(Box::new(Waiting { stand, from, aim }));
+        let waiting = Box::new(Waiting { stand, from, aim });
         match owed > 0 {
-            true => self.queue.push_front(item),
-            false => self.queue.push_back(item),
+            true => self.queue.push_front(Item::World(waiting)),
+            false => self.goes_on(waiting),
+        }
+    }
+
+    /// Puts a path where it waits for its next turn.
+    pub(crate) fn goes_on(&mut self, waiting: Box<Waiting>) {
+        let Stand { way, replay, .. } = &waiting.stand;
+        let is_visits = Marks::of(way) == Marks::default() && way.later.is_empty();
+        if is_visits && replay.is_none() {
+            let other = self.visit.replace(waiting);
+            debug_assert!(other.is_none(), "two paths go where the visit does");
+        } else {
+            self.queue.push_back(Item::World(waiting));
         }
     }
 

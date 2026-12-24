@@ -4,7 +4,7 @@
 // port, and each request's head (Node's rawHeaders: names as sent, in order, with their values) is compared
 // between the two. Chrome's `/favicon.ico` has no host counterpart and is not compared.
 //
-//   node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host> --engine <qjs.cwasm>
+//   node testing/wire_h1_native.mjs --chrome <binary> --host <apiclient-host>
 "use strict";
 import { createServer } from 'node:http';
 import { launchChrome } from './chrome_launch.mjs';

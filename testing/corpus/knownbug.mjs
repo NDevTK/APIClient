@@ -3,23 +3,21 @@
 //
 //   node testing/corpus/knownbug.mjs pin [case...]                  fetch every asset and print its digest
 //   node testing/corpus/knownbug.mjs stage <case> <variant>         fetch, verify and stage one page; print dir
-//   node testing/corpus/knownbug.mjs run --bin <qjs-native-none> [--budget <s>] [--jobs <n>] [case[:variant]...]
+//   node testing/corpus/knownbug.mjs run --host <apiclient-host> [--budget <s>] [--jobs <n>] [case[:variant]...]
 //
 // Use NODE_USE_ENV_PROXY=1 behind a proxy. No library is in the repository: each asset is fetched by exact
-// version and refused unless its sha256 matches the case list; all of it lives under engine/.work/knownbug/.
+// version and refused unless its sha256 matches the case list; all of it lives under out/knownbug/.
 // `stage` writes a variant's files for two origins plus `served.json` (each file's path, sha256 and headers from
 // knownbug/headers.tsv), the data another host needs to serve the case. `run` serves that manifest on two
-// loopback ports and drives the page with the native host (engine/host/out/apiclient-host and its network process)
-// beside the binary, running it as the engine process, so zone and engine are one revision. A run ends when the
-// host exits or at the wall-clock backstop, which hands the machine back and is not a bound on the engine; the
-// row says which ended it.
+// loopback ports and drives the page with the native host. A run ends when the host exits or at the wall-clock backstop, which
+// hands the machine back and is not a bound on the solver; the row says which ended it.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer as createHttpServer } from 'node:http';
 import { createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, posix } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import { solverResult } from '../solver_result.mjs';
@@ -27,7 +25,7 @@ import { trustAnchorArgs } from '../../tools/host_build.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '..', '..');
-const WORK = join(REPO, 'engine', '.work', 'knownbug');
+const WORK = join(REPO, 'out', 'knownbug');
 const CACHE = join(WORK, 'cache');
 const VARIANTS = ['vulnerable', 'fixed'];
 const COLUMNS = ['case', 'advisory', 'cve', 'package', 'vulnerable', 'fixed', 'source', 'sink', 'advisory_url',
@@ -362,27 +360,24 @@ async function runOne(row, variant, opts) {
   const attacker = await serveOrigin(base, 'attacker', manifest.attacker);
   const url = `http://127.0.0.1:${page.port}/` +
               row.entry.replaceAll('{attacker}', `http://127.0.0.1:${attacker.port}`);
-  const out = join(opts.root, 'engine', 'host', 'out');
   const stem = join(WORK, 'logs', `${row.case}.${variant}`);
   mkdirSync(dirname(stem), { recursive: true });
   const log = createWriteStream(`${stem}.log`);
-  log.write(`# ${url}\n# host ${join(out, 'apiclient-host')}\n# bin ${opts.bin}\n`);
+  log.write(`# ${url}\n# host ${opts.host}\n`);
   const solver = solverResult();
   const aborts = [];
   const onLine = (line) => {
     const r = /^\[host\] (@[A-Z]+) (\{.*)$/.exec(line);
     if (r) try { solver.take(r[1], JSON.parse(r[2])); } catch (e) { fail(`the host's record ${line.slice(0, 200)}: ${e.message}`); }
-    if (opts.abortRecord(line) !== null) aborts.push(line);
+    if (/^@E |panicked at /.test(line)) aborts.push(line);
     log.write(line + '\n');
   };
   const outReader = lineReader(onLine), errReader = lineReader(onLine);
   const started = Date.now();
   /* The host's profile, fresh for this case. */
   const userData = mkdtempSync(join(tmpdir(), 'knownbug-host-'));
-  const child = spawn(join(out, 'apiclient-host'),
-                      ['--engine-native', opts.bin, '--net-process', join(out, 'apiclient-net-process'),
-                       ...trustAnchorArgs(), '--user-data-dir', userData, '--seed', url],
-                      { cwd: opts.root, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(opts.host, [...trustAnchorArgs(), '--user-data-dir', userData, '--seed', url],
+                      { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
   child.stdout.setEncoding('utf8');
   child.stderr.setEncoding('utf8');
   child.stdout.on('data', (d) => outReader.push(d));
@@ -414,9 +409,7 @@ async function runOne(row, variant, opts) {
     threw: result.threw, fired: result.solving ? result.found.length > 0 : null,
     pocs: result.found.map((s) => ({ sink: s.sink, source: s.source, poc: s.poc })),
     attackerServed: manifest.attacker, attackerRequests: attacker.log(),
-    /* The backstop's own SIGTERM is this driver's act, not a crash; an abort record still is one. */
     abort: aborts[0] ?? null,
-    crash: opts.crashIdentity(aborts.join('\n'), backstop && end.signal === 'SIGTERM' ? null : end.signal),
     log: relative(REPO, `${stem}.log`), served: relative(REPO, join(base, 'served.json')),
   };
 }
@@ -431,7 +424,7 @@ function table(rows) {
                 'abort'];
   const cell = (v) => (v === null || v === undefined ? '-' : v === true ? 'yes' : v === false ? 'no' : String(v));
   const body = rows.map((r) => [r.case, r.variant, r.version, r.ended, r.solved === r.pages, r.records, r.gaps.length,
-                                verdict(r), r.expected, r.crash ?? ''].map(cell));
+                                verdict(r), r.expected, r.abort ?? ''].map(cell));
   const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
   const fmt = (cols) => '| ' + cols.map((c, i) => c.padEnd(w[i])).join(' | ') + ' |';
   return [fmt(head), '|' + w.map((n) => '-'.repeat(n + 2)).join('|') + '|', ...body.map(fmt)].join('\n');
@@ -467,24 +460,16 @@ async function main(argv) {
     return;
   }
   if (cmd === 'run') {
-    const opts = { budget: 300, jobs: 1, bin: null };
+    const opts = { budget: 300, jobs: 1, host: null };
     const names = [];
     for (let i = 0; i < rest.length; i++) {
-      if (rest[i] === '--bin') opts.bin = resolve(rest[++i]);
+      if (rest[i] === '--host') opts.host = resolve(rest[++i]);
       else if (rest[i] === '--budget') opts.budget = +rest[++i];
       else if (rest[i] === '--jobs') opts.jobs = +rest[++i];
       else names.push(rest[i]);
     }
-    if (!opts.bin || !existsSync(opts.bin)) fail('`run` needs --bin <path to qjs-native-none>');
+    if (!opts.host || !existsSync(opts.host)) fail('`run` needs --host <apiclient-host>');
     if (!(opts.budget > 0) || !(opts.jobs >= 1)) fail('--budget and --jobs take positive numbers');
-    /* The host that drives the binary is the one built in the same tree: <root>/engine/host/out. */
-    opts.root = resolve(dirname(opts.bin), '..', '..', '..');
-    for (const f of ['apiclient-host', 'apiclient-net-process', 'apiclient-renderer-process'])
-      if (!existsSync(join(opts.root, 'engine', 'host', 'out', f)))
-        fail(`${opts.bin} does not sit beside engine/host/out/${f}; build it with \`node engine/build.mjs native-host\``);
-    const ar = await import(pathToFileURL(join(opts.root, 'engine', 'abort_record.mjs')).href);
-    opts.abortRecord = ar.abortRecord;
-    opts.crashIdentity = ar.crashIdentity;
     const todo = pick(rows, names);
     const out = new Array(todo.length);
     const resultsFile = join(WORK, 'results.jsonl');
@@ -503,7 +488,7 @@ async function main(argv) {
     console.log('\n' + table(out));
     return;
   }
-  fail('usage: knownbug.mjs pin [case...] | stage <case> <variant> | run --bin <path> [--budget s] [--jobs n] [case[:variant]...]');
+  fail('usage: knownbug.mjs pin [case...] | stage <case> <variant> | run --host <path> [--budget s] [--jobs n] [case[:variant]...]');
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url))

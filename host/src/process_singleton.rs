@@ -29,7 +29,6 @@ const FINISHING: &str = "finishing";
 const MESSAGE_MAX: u64 = 2 << 20;
 
 const OPENED: &str = "opened";
-const WAIT: &str = "wait";
 const REFUSED: &str = "refused ";
 
 /// What a start asks for, which the holder does in its place.
@@ -126,8 +125,7 @@ enum Answer {
     Silent,
 }
 
-/// `start` handed to the holder at `s`, and its answer. A holder that says to wait has the start and does it once
-/// its person decided what they are asked.
+/// `start` handed to the holder at `s`, and its answer.
 fn hand(mut s: Stream, start: &Start) -> Answer {
     let (tx, rx) = channel();
     let message = start.message();
@@ -143,11 +141,7 @@ fn hand(mut s: Stream, start: &Start) -> Answer {
             }
         }
     });
-    let mut said = rx.recv_timeout(ANSWER_TIMEOUT);
-    while said.as_deref() == Ok(WAIT) {
-        said = rx.recv().map_err(|_| RecvTimeoutError::Disconnected);
-    }
-    match said {
+    match rx.recv_timeout(ANSWER_TIMEOUT) {
         Ok(l) if l == OPENED => Answer::Opened,
         Ok(l) => Answer::Refused(l.strip_prefix(REFUSED).unwrap_or(&l).to_owned()),
         Err(RecvTimeoutError::Disconnected) => Answer::Ended,
@@ -166,11 +160,6 @@ impl SecondStart {
     // A start whose process ended meanwhile reads no answer.
     fn say(&mut self, line: &str) {
         let _ = self.stream.write_all(format!("{line}\n").as_bytes());
-    }
-
-    /// It waits on something the person was asked, for as long as they take.
-    pub fn wait(&mut self) {
-        self.say(WAIT);
     }
 
     pub fn opened(mut self) {
@@ -378,8 +367,7 @@ mod tests {
         assert!(matches!(second.join().expect("the start"), Asked::Handed));
         let dir = d.0.clone();
         let second = std::thread::spawn(move || ask(&dir, &start("b")));
-        let mut s = next(&p);
-        s.wait();
+        let s = next(&p);
         s.refused("no window\nhere");
         let Asked::Refused(why) = second.join().expect("the start") else {
             panic!("a refused start states why")

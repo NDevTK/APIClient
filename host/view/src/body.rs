@@ -1,4 +1,4 @@
-//! A request body as the structure the page composed it from (solver/body_node.h's `body`). The nodes stand in one list,
+//! A request body as the structure the page composed it from. The nodes stand in one list,
 //! a container before what it holds, since the page decides how deep they nest.
 
 use crate::surface::{Domain, Root};
@@ -14,7 +14,7 @@ pub enum Encoding {
     Text,
     /// The body is the bytes of a buffer.
     Bytes,
-    /// A Protocol Buffers message (solver/body_wire.h).
+    /// A Protocol Buffers message.
     Protobuf,
     /// gRPC's length-prefixed messages, as gRPC-Web and Connect's streaming calls send them.
     Grpc,

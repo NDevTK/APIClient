@@ -1,7 +1,7 @@
 /* The standing real-site census (CLAUDE.md, Build and testing): the shipped host's run of each seed at one SHA,
  * one seed at a time under `nice -n 19`, and the crashes and DFAIL sites those runs reached, by construct.
  *   census.mjs build <sha> <artifacts-root> [--lane <name>]  freeze and build native-host, copy its artifacts out
- *                                              (or reuse); the lane picks the build slot (frozen_snapshot.sh)
+ *                                              (or reuse); the lane names the worktree it is built in
  *   census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m]
  *              [--chrome-loads n]                each seed's Chrome loads, its engine run, then the oracle
  *   census.mjs table <out-dir>                   the crash table again, from the per-seed summaries
@@ -30,7 +30,6 @@ function ownMemoryCgroup() {
   return line ? join('/sys/fs/cgroup/memory', line.split(':')[2]) : null;
 }
 const CGROUP = process.env.CENSUS_CGROUP || ownMemoryCgroup();
-const STORE = process.env.APICLIENT_OBJ_STORE || '/tmp/apiclient-frozen/objstore';
 const GRACE_S = 300;
 
 const die = (msg) => { console.error('[census] ' + msg); process.exit(2); };
@@ -101,54 +100,44 @@ function observedResultOf(line) {
   return null;
 }
 
-/* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed).
-   engine/qjs's DCHECK and DFAIL share one plain record, `@WHY <reason> (<file>:<line>)` (quickjs-check.h),
-   which is read with no `cond`, since the line does not say which of the two it was. */
+/* One stderr line as {name, body} when it is a record (`@NAME {json}`, the zone's `[host] ` prefix removed). */
 function recordOf(line) {
-  const q = /^@WHY (.*) \(([^()\s]+:\d+)\)$/.exec(line);
-  if (q) return { name: '@WHY', body: { phase: 'assert', cond: null, at: q[2], reason: q[1] } };
   const m = /^(?:\[host\] )?(@[A-Z][A-Z0-9_]*) (\{.*)$/.exec(line);
   if (!m) return null;
   try { return { name: m[1], body: JSON.parse(m[2]) }; } catch { return { name: m[1], body: null, raw: m[2].slice(0, 2000) }; }
 }
 
 /* ── build ── */
+/* The commit the programs of a directory are of, and null for a directory that `build` did not make. */
 function stampOf(dir) {
-  const f = join(dir, 'qjs.mjs.build.json');
-  return existsSync(f) ? JSON.parse(readFileSync(f, 'utf8')) : null;
+  const f = join(dir, 'COMMIT');
+  return existsSync(f) ? readFileSync(f, 'utf8').trim() : null;
 }
 
+const PROGRAMS = ['apiclient-host', 'apiclient-net-process', 'apiclient-renderer-process'];
+
+/* A release build of a commit, from a worktree of its own. */
 function build(sha, artifactsRoot, lane) {
   const full = spawnSync('git', ['-C', ROOT, 'rev-parse', '--verify', sha + '^{commit}'], { encoding: 'utf8' });
   if (full.status !== 0) die(`${sha} is not a commit here: ${full.stderr}`);
   const head = full.stdout.trim();
   const out = join(artifactsRoot, 'census-' + head.slice(0, 8));
-  /* A census is a release build: a dev build aborts each seed at the first unbuilt construct its page reaches
-     (a stylesheet declaring a property Chrome ships and this engine has not built is most pages), while a release
-     run records every crossed DFAIL site in the seed's gap list and continues, which is what the census reports. */
-  const have = stampOf(out);
-  if (have && have.head === head && have.assertRegime !== 'release')
-    die(`${out} holds a ${have.assertRegime} build of ${head}; a census reads a release build — remove it or name another root`);
-  if (have && have.head === head && ['apiclient-host', 'apiclient-net-process', 'apiclient-renderer-process', 'qjs.cwasm', 'qjs.wasm'].every((f) => existsSync(join(out, f)))) {
-    console.log(`[census] reusing ${out} (${have.assertRegime})`);
+  if (stampOf(out) === head && PROGRAMS.every((f) => existsSync(join(out, f)))) {
+    console.log(`[census] reusing ${out}`);
     return out;
   }
-  const r = spawnSync(join(ROOT, 'engine', 'frozen_snapshot.sh'),
-                      [head, lane, 'prlimit', '--data=6442450944:', 'node', 'engine/build.mjs', 'native-host', 'release'],
-                      { cwd: ROOT, stdio: 'inherit',
-                        env: { ...process.env, APICLIENT_OBJ_STORE: STORE } });
-  const snap = join(process.env.FROZEN_SNAPSHOT_ROOT || '/tmp/apiclient-frozen', `snap-${lane}-${head.slice(0, 8)}`);
-  const files = { 'apiclient-host': 'engine/host/out/apiclient-host', 'apiclient-net-process': 'engine/host/out/apiclient-net-process',
-                  'apiclient-renderer-process': 'engine/host/out/apiclient-renderer-process',
-                  'qjs.cwasm': 'engine/host/out/abi/qjs.cwasm', 'qjs.wasm': 'engine/host/out/abi/qjs.wasm', 'qjs.mjs.build.json': 'engine/host/out/abi/qjs.mjs.build.json' };
-  const missing = Object.values(files).filter((f) => !existsSync(join(snap, f)));
-  if (missing.length) die(`the build of ${head} (exit ${r.status}) left no ${missing.join(', ')} in ${snap}`);
+  const tree = join(os.tmpdir(), `census-${lane}-${head.slice(0, 8)}`);
+  const git = (...args) => spawnSync('git', ['-C', ROOT, 'worktree', ...args], { stdio: 'inherit' });
+  if (git('add', '--detach', tree, head).status !== 0) die(`no worktree of ${head} at ${tree}`);
+  const r = spawnSync('node', ['tools/host_build.mjs'], { cwd: tree, stdio: 'inherit' });
   mkdirSync(out, { recursive: true });
-  for (const [to, from] of Object.entries(files)) copyFileSync(join(snap, from), join(out, to));
-  const stamp = stampOf(out);
-  if (stamp.head !== head) die(`${out}'s stamp names ${stamp.head}, not ${head}`);
-  if (stamp.assertRegime !== 'release') die(`the build of ${head} stamped ${stamp.assertRegime}, not release`);
-  console.log(`[census] built ${head} (${stamp.assertRegime}, build exit ${r.status}) -> ${out}`);
+  if (r.status === 0) {
+    for (const f of PROGRAMS) copyFileSync(join(tree, 'out', f), join(out, f));
+    writeFileSync(join(out, 'COMMIT'), head + '\n');
+  }
+  git('remove', '--force', tree);
+  if (r.status !== 0) die(`the build of ${head} ended with ${r.status}`);
+  console.log(`[census] built ${head} -> ${out}`);
   return out;
 }
 
@@ -166,22 +155,15 @@ async function waitForRoom(needMiB, id) {
 /* One seed's engine run, started once the cgroup's room exceeds the cap plus 500 MiB, under a soft
    `prlimit --data` of the cap. At the wall backstop the zone is asked to stop (SIGTERM, its own way to an
    end) and GRACE_S later its process group is killed; each is its own terminal event, never DONE. The backstop
-   counts from the seed's document (`@SEED`): the host's first run of an engine compiles its module, tens of seconds of
-   CPU before any engine runs, so a clock from the spawn would measure the compiler (`seedS` states what came before).
-   A host that states no seed within SEED_S is stopped by that. */
+   counts from the seed's document (`@SEED`), and `seedS` states what came before. A host that states no seed within SEED_S
+   is stopped by that. */
 const SEED_S = 600;
-/* The compiled module the host was built with, or, beside a host built alone, the engine module it compiles itself. */
-function engineArgs(art) {
-  const compiled = join(art, 'qjs.cwasm');
-  return existsSync(compiled) ? ['--engine', compiled] : ['--engine', join(art, 'qjs.wasm'), '--store', STORE];
-}
 async function runSeed(art, seed, outDir, backstopS, capMiB) {
   const { room, waitedS } = await waitForRoom(capMiB + 500, seed.id);
   /* The host's profile, fresh for each seed, so no seed's run starts from another's product. */
   const userData = mkdtempSync(join(os.tmpdir(), `census-${seed.id}-`));
   const args = ['-n', '19', 'prlimit', `--data=${capMiB * 1048576}:`, join(art, 'apiclient-host'),
-                ...engineArgs(art), '--user-data-dir', userData,
-                '--net-process', join(art, 'apiclient-net-process'), ...trustAnchorArgs(), '--seed', seed.url];
+                '--user-data-dir', userData, ...trustAnchorArgs(), '--seed', seed.url];
   const t0 = Date.now();
   let seedS = null;
   const child = spawn('nice', args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -265,8 +247,7 @@ async function runSeed(art, seed, outDir, backstopS, capMiB) {
     byKind[r.kind] = (byKind[r.kind] || 0) + 1;
   }
   const summary = {
-    id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art).head,
-    regime: stampOf(art).assertRegime, started: new Date(t0).toISOString(), wallS, seedS, backstopS, capMiB,
+    id: seed.id, url: seed.url, control: !!seed.control, artifacts: art, revision: stampOf(art), started: new Date(t0).toISOString(), wallS, seedS, backstopS, capMiB,
     roomAtStartMiB: room, waitedForRoomS: waitedS, load1AtStart: os.loadavg()[0],
     exit: { code, signal }, stop: { askedS: stopAskedS, killedS, byCensus: stoppedByCensus }, terminal,
     seed: (records.find((r) => r.name === '@SEED') || {}).body || null,
@@ -394,7 +375,7 @@ export function table(outDir) {
   }
   const bySeeds = (a, b) => b.seeds.length - a.seeds.length || a.file?.localeCompare?.(b.file) || 0;
   const doc = {
-    revisions, regimes: [...new Set(seeds.map((s) => s.regime))], seeds: seeds.length, terminals,
+    revisions, seeds: seeds.length, terminals,
     crashes: [...crashes.values()].sort(bySeeds),
     gaps: [...gaps.values()].sort((a, b) => b.seeds.length - a.seeds.length || b.reached - a.reached)
       .map((g) => g.details ? { ...g, details: [...g.details.values()]
@@ -408,7 +389,7 @@ export function table(outDir) {
   };
   writeFileSync(join(outDir, 'census.json'), JSON.stringify(doc, null, 1));
   const L = [];
-  L.push(`# Real-site census at ${revisions.join(', ')} (${doc.regimes.join(', ')})`, '');
+  L.push(`# Real-site census at ${revisions.join(', ')}`, '');
   L.push(`${seeds.length} seeds; terminal events: ${Object.entries(terminals).map(([k, n]) => `${k} ${n}`).join(', ')}.`, '');
   L.push('## Crash table (construct identity: kind | file | cond | message, digits folded)', '');
   L.push('| seeds | kind | file | cond | message | reached by |', '|---|---|---|---|---|---|');
@@ -425,7 +406,7 @@ export function table(outDir) {
   for (const [f, v] of [...byFile].sort((a, b) => b[1].seeds.size - a[1].seeds.size))
     L.push(`| ${v.seeds.size} | ${v.rows} | ${f} |`);
   L.push('', '## What the runs came to that is not built: gaps of the solver, and DFAIL sites of the engine that runs the pages (release builds only)', '');
-  if (!doc.gaps.length) L.push(doc.regimes.includes('release') ? 'None.' : 'Not stated: a dev build aborts at its first DFAIL, so its documents carry an empty list.');
+  if (!doc.gaps.length) L.push('None.');
   else {
     L.push('| seeds | reached | siteFile | message | reached by |', '|---|---|---|---|---|');
     for (const g of doc.gaps) L.push(`| ${g.seeds.length} | ${g.reached} | ${g.siteFile} | ${g.message.slice(0, 200)} | ${g.seeds.join(' ')} |`);
@@ -460,7 +441,7 @@ if (cmd === 'build') {
   const chromeLoads = Number(flag('--chrome-loads', '2'));
   const [art, outDir] = rest;
   if (!art || !outDir) die('usage: census.mjs run <artifacts-dir> <out-dir> [--seeds f] [--only a,b] [--backstop-s s] [--cap-mb m] [--chrome-loads n]');
-  if (!stampOf(art)) die(`${art} holds no qjs.mjs.build.json`);
+  if (!stampOf(art)) die(`${art} holds no COMMIT, which build writes`);
   const list = JSON.parse(readFileSync(seedsFile, 'utf8')).seeds
     .filter((s) => only === null || only.split(',').includes(s.id));
   mkdirSync(outDir, { recursive: true });

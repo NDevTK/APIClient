@@ -72,9 +72,12 @@ fn run(from: &Receiver<ToRenderer>) -> ! {
                 document,
                 address,
                 name,
+                time,
+                seed,
                 work,
             }) => {
-                let new = Document::new(&address, &name, work);
+                let clock = (time as f64, seed);
+                let new = Document::new(&address, &name, clock, work);
                 let was = documents.insert(document, new);
                 assert!(was.is_none(), "{document:?} was committed twice");
             }

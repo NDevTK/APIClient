@@ -12,7 +12,7 @@ use apiclient_view::surface::{
     RowKey,
 };
 
-use crate::panel_document::{RowRef, RowTone, RowView, Section};
+use crate::panel_state::{RowRef, RowTone, RowView, Section};
 use crate::record_detail;
 use crate::request_text::RequestText;
 
