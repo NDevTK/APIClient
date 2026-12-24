@@ -134,6 +134,7 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
         redirect,
         integrity,
         destination,
+        is_prefetch,
         // Residual: the zone is not told, so what is under way ends with the page. The message that says it comes with those of a page's
         // end; until then what a page sends as it is left may not arrive.
         keepalive: _,
@@ -192,6 +193,7 @@ fn asking(document: Document, request: Request, ask: &Ask) -> Option<Vec<ToHost>
             For::Track => Destination::Track,
             For::Document => unreachable!("a page leaves for a document"),
         },
+        is_prefetch: *is_prefetch,
         integrity: Str::new(integrity)?,
         headers: u32::try_from(headers.len()).ok()?,
         bytes: body.as_ref().map(|_| count as u32),

@@ -166,16 +166,19 @@ pub fn request_referrer(
 }
 
 /// Fetch §3.2 for a request whose serialized origin is `origin` (already "null" for a tainted redirect): the
-/// Origin value, or None where Fetch appends none. `mode` is the request's mode.
+/// Origin value, or None where Fetch appends none. `mode` is the request's mode. `is_scripted`: `fetch()` or an XMLHttpRequest asks,
+/// whose GET of the page's own origin has none; the standard says so of every request, and Chrome 159 sends it with what an element,
+/// an import or a link asks in CORS mode.
 pub fn request_origin_header(
     origin: &str,
     method: &str,
     mode: &str,
     url: &str,
     policy: ReferrerPolicy,
+    is_scripted: bool,
 ) -> Option<String> {
     let same_origin = origin_of(url) == origin;
-    if !same_origin && mode == "cors" {
+    if mode == "cors" && !(same_origin && is_scripted) {
         return Some(origin.to_owned());
     }
     if method == "GET" || method == "HEAD" {
@@ -242,12 +245,18 @@ mod tests {
     /// otherwise sends none; outside cors the policy decides whether it is "null".
     #[test]
     fn origin_header() {
-        let o = |m, mode, url, p| request_origin_header("https://a.test", m, mode, url, p);
+        let o = |m, mode, url, p| request_origin_header("https://a.test", m, mode, url, p, true);
         let a = Some("https://a.test".to_owned());
         let null = Some("null".to_owned());
         assert_eq!(o("GET", "cors", "https://b.test/", NoReferrer), a);
         assert_eq!(o("GET", "cors", "https://a.test/", NoReferrer), None);
         assert_eq!(o("GET", "no-cors", "https://b.test/", UnsafeUrl), None);
+        // What an element asks of the page's own origin: `<script crossorigin>`, a module, a font, and a script without the attribute.
+        let element = |mode| {
+            let to = "https://a.test/";
+            request_origin_header("https://a.test", "GET", mode, to, NoReferrer, false)
+        };
+        assert_eq!((element("cors"), element("no-cors")), (a.clone(), None));
         assert_eq!(o("POST", "cors", "https://a.test/", NoReferrer), a);
         assert_eq!(o("POST", "no-cors", "https://b.test/", NoReferrer), null);
         assert_eq!(

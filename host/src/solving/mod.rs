@@ -560,6 +560,7 @@ impl Solver {
         self.open += 1;
         let of = AskedFor {
             destination: asked.destination.name(),
+            is_prefetch: asked.is_prefetch,
             credentials: match asked.credentials {
                 Credentials::Omit => "omit",
                 Credentials::SameOrigin => "same-origin",

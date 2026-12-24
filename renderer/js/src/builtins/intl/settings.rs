@@ -3,6 +3,7 @@
 
 use crate::assumed::Assumed;
 use crate::convert::Unary;
+use crate::date::Person;
 use crate::machine::native::{A, B, C, OWN};
 use crate::machine::{Next, Step};
 use crate::need;
@@ -25,6 +26,9 @@ pub enum Service {
     NumberFormat,
     PluralRules,
     DateTimeFormat,
+    Collator,
+    ListFormat,
+    RelativeTimeFormat,
     /// ECMA-402 §20.4 Properties of the Date Prototype Object: toLocaleString, toLocaleDateString and toLocaleTimeString.
     Date,
     Day,
@@ -32,10 +36,13 @@ pub enum Service {
 }
 
 impl Service {
-    const ALL: [Service; 6] = [
+    const ALL: [Service; 9] = [
         Service::NumberFormat,
         Service::PluralRules,
         Service::DateTimeFormat,
+        Service::Collator,
+        Service::ListFormat,
+        Service::RelativeTimeFormat,
         Service::Date,
         Service::Day,
         Service::Time,
@@ -53,6 +60,9 @@ impl Service {
         match self {
             Service::NumberFormat => "Intl.NumberFormat",
             Service::PluralRules => "Intl.PluralRules",
+            Service::Collator => "Intl.Collator",
+            Service::ListFormat => "Intl.ListFormat",
+            Service::RelativeTimeFormat => "Intl.RelativeTimeFormat",
             _ => "Intl.DateTimeFormat",
         }
     }
@@ -61,6 +71,9 @@ impl Service {
         match self {
             Service::NumberFormat => NUMBER,
             Service::PluralRules => PLURAL,
+            Service::Collator => COLLATOR,
+            Service::ListFormat => LIST,
+            Service::RelativeTimeFormat => RELATIVE,
             _ => DATE,
         }
     }
@@ -230,6 +243,34 @@ const DATE: &[Read] = &[
     read("formatMatcher", Want::Word(&["basic", "best fit"])),
     read("dateStyle", WIDTHS),
     read("timeStyle", WIDTHS),
+];
+
+const COLLATOR: &[Read] = &[
+    read("usage", Want::Word(&["sort", "search"])),
+    MATCHER,
+    read("collation", Want::Type),
+    read("numeric", Want::Truth),
+    read("caseFirst", Want::Word(&["upper", "lower", "false"])),
+    read(
+        "sensitivity",
+        Want::Word(&["base", "accent", "case", "variant"]),
+    ),
+    read("ignorePunctuation", Want::Truth),
+];
+
+const STYLE: Want = Want::Word(&["long", "short", "narrow"]);
+
+const LIST: &[Read] = &[
+    MATCHER,
+    read("type", Want::Word(&["conjunction", "disjunction", "unit"])),
+    read("style", STYLE),
+];
+
+const RELATIVE: &[Read] = &[
+    MATCHER,
+    read("numberingSystem", Want::Type),
+    read("style", STYLE),
+    read("numeric", Want::Word(&["always", "auto"])),
 ];
 
 /// Names with values, in an order: what was read, and what an object of `Intl` has in its slots. Its text is what the heap keeps.
@@ -471,6 +512,10 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
             s.call(locales, Value::UNDEFINED, &given, TAGS, 1)
         }
         1 if s.at(B) == Value::UNDEFINED => s.to(9),
+        // ECMA-402 §9.2.11 GetOptionsObject ( options ).
+        1 if service == Service::ListFormat && s.at(B).as_object().is_none() => {
+            s.type_error("invalid_argument")
+        }
         1 => {
             let of = need!(s.to_object(s.at(B), service.name()));
             s.set(OF, Value::object(of));
@@ -547,12 +592,7 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
             let tags: Vec<&str> = tags.lines().collect();
             let person = &s.interpreter.person;
             let read = Settings::of(&read);
-            let settings = match service {
-                Service::NumberFormat => super::number::settled(&tags, person, &read),
-                Service::PluralRules => super::plural::settled(&tags, person, &read),
-                _ => super::date::settled(&tags, person, &read, service),
-            };
-            match settings {
+            match settled(service, &tags, person, &read) {
                 Ok(settings) => {
                     let settled = &mut s.interpreter.formats.settled;
                     let text = super::remember(settled, &key, || settings.text());
@@ -561,6 +601,23 @@ pub fn settings(s: &mut Step<'_, '_>) -> Next {
                 Err(why) => s.refused(why),
             }
         }
+    }
+}
+
+/// What holds for the canonical tags of locales and what was read of the options.
+pub fn settled(
+    service: Service,
+    tags: &[&str],
+    person: &Person,
+    read: &Settings,
+) -> Result<Settings, Refused> {
+    match service {
+        Service::NumberFormat => super::number::settled(tags, person, read),
+        Service::PluralRules => super::plural::settled(tags, person, read),
+        Service::Collator => super::collator::settled(tags, person, read),
+        Service::ListFormat => super::list::settled(tags, person, read),
+        Service::RelativeTimeFormat => super::relative::settled(tags, person, read),
+        _ => super::date::settled(tags, person, read, service),
     }
 }
 
@@ -601,7 +658,11 @@ fn chosen(read: &Read, given: &str, service: Service) -> Result<Option<Setting>,
             _ => Err(out_of_range(given, service, name)),
         },
         Want::Type if tag::is_type(given) => {
-            let key = if name == "calendar" { "ca" } else { "nu" };
+            let key = match name {
+                "calendar" => "ca",
+                "collation" => "co",
+                _ => "nu",
+            };
             word(&tag::canonical_type(key, given))
         }
         Want::Type => Err(Refused::Range(format!("Invalid {name} : {given}"))),

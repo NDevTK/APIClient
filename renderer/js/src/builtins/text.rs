@@ -4,7 +4,8 @@
 //! of them; until then a search through a million units takes one step.
 
 use crate::builtins::symbol::this_primitive;
-use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, now, steps};
+use crate::builtins::{Call, Constant, ConstantOf, Native, Stop, intl, now, steps};
+use crate::call::{Args, Invoke};
 use crate::convert::{To, Unary};
 use crate::machine::native::{A, B, CALLEE, NEW_TARGET, OWN, THIS};
 use crate::machine::{Next, Step};
@@ -128,11 +129,10 @@ pub const NATIVES: &[Native] = &[
         Ok(index(found))
     }),
     method("localeCompare", 1, &[To::Text], |call| {
-        let (a, b) = (call.units(call.this), call.units(call.argument(0)));
-        let order = collate(&a, &b).ok_or(Stop::Gap(
-            "localeCompare of texts beyond ASCII: the root collation's table",
-        ))?;
-        Ok(Value::int(order as i32))
+        if [1, 2].iter().all(|i| call.argument(*i) == Value::UNDEFINED) {
+            return Ok(intl::collator::compare_here(call));
+        }
+        Err(in_language(call, "intl compare"))
     }),
     steps(PROTOTYPE, "match", 1, 2, |s| {
         by_symbol(s, Name::MATCH, "match")
@@ -221,8 +221,12 @@ pub const NATIVES: &[Native] = &[
             .map_or(length, |v| v.clamp(0.0, length));
         Ok(call.cut(from.min(to), from.max(to)))
     }),
-    method("toLocaleLowerCase", 0, &[], |call| Ok(cased(call, false))),
-    method("toLocaleUpperCase", 0, &[], |call| Ok(cased(call, true))),
+    method("toLocaleLowerCase", 0, &[], |call| {
+        Err(in_language(call, "intl small"))
+    }),
+    method("toLocaleUpperCase", 0, &[], |call| {
+        Err(in_language(call, "intl capital"))
+    }),
     method("toLowerCase", 0, &[], |call| Ok(cased(call, false))),
     now(PROTOTYPE, "toString", 0, |call| {
         this_text(call, "String.prototype.toString")
@@ -283,14 +287,7 @@ pub const CONSTANTS: &[ConstantOf] = &[
 impl Call<'_, '_> {
     /// See `code_points`.
     fn of_code_points(&mut self, of: &[u32]) -> Value {
-        let mut units = Vec::with_capacity(of.len());
-        for c in of {
-            match char::from_u32(*c) {
-                Some(c) => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
-                None => units.push(*c as u16),
-            }
-        }
-        text::of_units(self.mem, &units)
+        of_code_points(self.mem, of)
     }
 
     /// The length of `this`, which was converted to a text.
@@ -841,6 +838,22 @@ fn repeated(call: &mut Call<'_, '_>, v: Value, count: u32) -> Result<Value, Stop
 /// SpecialCasing.txt, of which only the sigma at the end of a word looks around itself.
 fn cased(call: &mut Call<'_, '_>, upper: bool) -> Value {
     let units = call.units(call.this);
+    cased_units(call.mem, call.this, &units, upper)
+}
+
+/// The function of `Intl` that does it with the locales that are given.
+fn in_language(call: &mut Call<'_, '_>, name: &str) -> Stop {
+    let callee = call.interpreter.loose(call.mem, name, Value::UNDEFINED);
+    Stop::Invoke(Invoke {
+        callee,
+        this: call.this,
+        new_target: Value::UNDEFINED,
+        arguments: Args::of_slice(call.mem, call.arguments),
+    })
+}
+
+/// A text of these units in the case.
+pub fn cased_units(mem: &mut Mem, this: Value, units: &[u16], upper: bool) -> Value {
     if units.iter().all(|unit| *unit < 0x80) {
         let map = |unit: &u16| {
             let byte = *unit as u8;
@@ -852,12 +865,12 @@ fn cased(call: &mut Call<'_, '_>, upper: bool) -> Value {
         };
         let mapped: Vec<u16> = units.iter().map(map).collect();
         return if mapped == units {
-            call.this
+            this
         } else {
-            text::of_units(call.mem, &mapped)
+            text::of_units(mem, &mapped)
         };
     }
-    let of: Vec<u32> = code_points(&units).collect();
+    let of: Vec<u32> = code_points(units).collect();
     let mut out = Vec::with_capacity(of.len());
     for (at, c) in of.iter().copied().enumerate() {
         let mapped = if upper { uppercase(c) } else { lowercase(c) };
@@ -867,7 +880,7 @@ fn cased(call: &mut Call<'_, '_>, upper: bool) -> Value {
             None => out.push(c),
         }
     }
-    call.of_code_points(&out)
+    of_code_points(mem, &out)
 }
 
 /// The Unicode Standard §3.13 Default Case Algorithms, the condition Final_Sigma: a cased letter stands before it and none behind
@@ -918,30 +931,14 @@ fn html(call: &mut Call<'_, '_>, tag: &str, attribute: &str) -> Result<Value, St
     call.join(v, close)
 }
 
-/// The order of two texts by the root collation of the Unicode Collation Algorithm, as ICU has it: the characters that are
-/// no letters in this order, then digits, then letters whatever their case, and a small one first where nothing else
-/// differs. None where a character is not of ASCII.
-fn collate(a: &[u16], b: &[u16]) -> Option<std::cmp::Ordering> {
-    const ORDER: &[u8] = b"\t\n\x0B\x0C\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789";
-    let weigh = |unit: &u16| -> Option<Option<(u8, bool)>> {
-        let byte = u8::try_from(*unit).ok().filter(u8::is_ascii)?;
-        if byte.is_ascii_alphabetic() {
-            let letter = byte.to_ascii_lowercase() - b'a' + ORDER.len() as u8;
-            return Some(Some((letter, byte.is_ascii_uppercase())));
+/// A text of these code points, of which one half of a pair stands as it is.
+pub fn of_code_points(mem: &mut Mem, of: &[u32]) -> Value {
+    let mut units = Vec::with_capacity(of.len());
+    for c in of {
+        match char::from_u32(*c) {
+            Some(c) => units.extend_from_slice(c.encode_utf16(&mut [0; 2])),
+            None => units.push(*c as u16),
         }
-        // The other control characters weigh nothing.
-        Some(
-            ORDER
-                .iter()
-                .position(|c| *c == byte)
-                .map(|at| (at as u8, false)),
-        )
-    };
-    let weights = |units: &[u16]| -> Option<Vec<(u8, bool)>> {
-        let all: Option<Vec<_>> = units.iter().map(weigh).collect();
-        Some(all?.into_iter().flatten().collect())
-    };
-    let (a, b) = (weights(a)?, weights(b)?);
-    let first = a.iter().map(|w| w.0).cmp(b.iter().map(|w| w.0));
-    Some(first.then_with(|| a.iter().map(|w| w.1).cmp(b.iter().map(|w| w.1))))
+    }
+    text::of_units(mem, &units)
 }

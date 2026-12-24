@@ -1,0 +1,26 @@
+# From boxes and where they are to what is drawn: the display list that `raster` draws.
+[package]
+name = "renderer-paint"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+fonts = { path = "../../fonts" }
+math = { path = "../../math" }
+raster = { path = "../../raster" }
+renderer-base.workspace = true
+renderer-css.workspace = true
+renderer-layout = { path = "../layout" }
+renderer-dom.workspace = true
+renderer-faces = { path = "../faces" }
+renderer-heap.workspace = true
+
+[dev-dependencies]
+renderer-content.workspace = true
+renderer-html.workspace = true
+renderer-js.workspace = true
+url.workspace = true

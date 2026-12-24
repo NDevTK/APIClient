@@ -204,7 +204,7 @@ pub fn numeral(s: &mut Step<'_, '_>, v: Value) -> Number {
     }
 }
 
-fn of_double(v: f64) -> Number {
+pub fn of_double(v: f64) -> Number {
     if v == 0.0 && v.is_sign_negative() {
         return Number::parse("-0");
     }

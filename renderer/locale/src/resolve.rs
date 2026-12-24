@@ -1,6 +1,7 @@
 //! ECMA-402 §9.2 Abstract Operations: which locale of the table a request gets, and what its keywords choose.
 
 use crate::calendar;
+use crate::collate;
 use crate::data::{ALL, Locale};
 use crate::tag::{Tag, canonical_type};
 
@@ -62,14 +63,19 @@ fn own(locale: Locale, key: &str) -> Option<String> {
                 .expect("a first");
             Some(canonical_type("ca", first))
         }
+        "co" => Some(collate::usual_type(&locale.tags()))
+            .filter(|usual| *usual != "standard")
+            .map(str::to_owned),
         _ => None,
     }
 }
 
-fn is_allowed(key: &str, value: &str) -> bool {
+fn is_allowed(locale: Locale, key: &str, value: &str) -> bool {
     match key {
         "nu" => list("systems").any(|system| system == value),
         "ca" => list("calendars").any(|calendar| calendar == value),
+        // The type that a locale has by itself is one that it may be asked for.
+        "co" => !matches!(value, "standard" | "search") && collate::has_type(&locale.tags(), value),
         "hc" => calendar::HOUR_CYCLES.contains(&value),
         "kn" => matches!(value, "true" | "false"),
         "kf" => matches!(value, "upper" | "lower" | "false"),
@@ -96,9 +102,16 @@ pub fn resolve(requested: &[&str], default: &str, keys: &[(&str, Option<&str>)])
         let keyword = asked
             .keyword(key)
             .map(|value| if value.is_empty() { "true" } else { value });
-        let keyword = keyword.filter(|value| is_allowed(key, value));
+        let keyword = keyword.filter(|value| is_allowed(locale, key, value));
         let option = option.map(|value| canonical_type(key, value));
-        let option = option.filter(|value| is_allowed(key, value));
+        let option = option.map(|value| {
+            if value.is_empty() {
+                "true".to_owned()
+            } else {
+                value
+            }
+        });
+        let option = option.filter(|value| is_allowed(locale, key, value));
         let holds =
             keyword.is_some_and(|value| option.as_deref().is_none_or(|option| option == value));
         if let Some(value) = keyword.filter(|_| holds) {

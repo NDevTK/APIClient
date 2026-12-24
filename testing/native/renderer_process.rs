@@ -742,6 +742,7 @@ fn stand_in(mode: &str) -> ! {
             cache: Cache::Default,
             redirect: Redirect::Follow,
             destination: Destination::None,
+            is_prefetch: false,
             integrity: Str::new("").expect("short"),
             headers,
             bytes,

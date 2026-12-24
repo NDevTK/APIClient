@@ -1,0 +1,10 @@
+<!doctype html><style>
+html { background: #eef; overflow: hidden } body { margin: 0; font: 20px/1 Ahem }
+div { width: 60px; height: 40px } .a { background: #c00 } .b { background: #0a0; margin: -20px 0 0 20px } .c { background: #00c; margin: -20px 0 0 40px }
+.under { position: relative; z-index: -1; background: #fa0; left: 10px; top: 6px } .over { position: relative; z-index: 2; background: #0ff; top: -10px; left: 5px; width: 20px }
+.same { position: relative; z-index: 1; background: #f0f; top: -30px; left: 12px } .auto { position: relative; background: #888; top: -36px; left: 30px }
+.auto div { position: relative; z-index: 3; width: 10px; background: #000 } .shift { position: relative; left: 90px; top: -120px; height: 100px; width: 90px; background: #fff }
+span { background: #ff0 } .block { display: inline-block; background: #0f0; width: 20px; height: 10px; margin: -5px } .clip { overflow: hidden; width: 50px; height: 30px; background: #ccc; padding: 3px; border: 2px solid #333 }
+.clip div { width: 90px; height: 20px; background: #36c; margin: 5px }
+</style><body><div class=a></div><div class=b></div><div class=c></div><div class=under></div><div class=same></div><div class=over></div><div class=auto><div></div></div>
+<div class=shift><span>a<i class=block></i>b</span><div class=clip><div></div></div></div>

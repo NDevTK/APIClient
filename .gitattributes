@@ -15,8 +15,8 @@ hooks/* text eol=lf
 *.ttf binary
 *.ttc binary
 *.otf binary
-# The table of the locales, which renderer/locale/cldr.mjs writes.
-renderer/locale/src/data.bin binary
+# The tables of the locales, which renderer/locale/cldr.mjs and collation.mjs write.
+renderer/locale/src/*.bin binary
 # Fuzz corpora are server bytes: a seed's CRLF is its content.
 host/net_stack/fuzz/corpus/** -text
 # The Brotli decoder's corpus and the RFC 7932 dictionary are bytes it is checked against, byte for byte.

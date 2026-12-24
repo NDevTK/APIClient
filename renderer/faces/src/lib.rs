@@ -11,12 +11,13 @@
 
 mod cluster;
 
-use fonts::{Face, Run};
+use fonts::{Face, Placed, Run};
 use renderer_base::hash::Seeded;
 use renderer_layout::lines::{Faces, Metrics, There};
 use renderer_layout::style::{Family, Font as Asked, TextStyle};
 use renderer_layout::unit::LayoutUnit;
 use std::collections::HashMap;
+use std::ops::Range;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// How a face looks: a weight from 1 to 1000, a width by the nine steps of `font-stretch` from 1 on, and whether it is slanted.
@@ -297,6 +298,65 @@ impl FaceTable {
 
 const THERE: &str = "a text is measured once its faces are there";
 
+/// A glyph of a text, whose origin on the baseline is so many pixels right of the text's beginning and below its baseline.
+#[derive(Debug)]
+pub struct Drawn {
+    pub face: Arc<Face>,
+    pub glyph: u16,
+    pub at: [f32; 2],
+}
+
+impl FaceTable {
+    /// The glyphs of a range of a text, each where `advances` has it.
+    pub fn glyphs(&mut self, style: &TextStyle, units: &[u16], range: Range<usize>) -> Vec<Drawn> {
+        let mut drawn = Vec::new();
+        let mut pen = 0.0;
+        self.shape(style, units, range, |face, glyph, advance| {
+            let at = [pen + glyph.offset[0], glyph.offset[1]];
+            drawn.push(Drawn {
+                face: face.clone(),
+                glyph: glyph.glyph,
+                at,
+            });
+            pen += advance;
+        });
+        drawn
+    }
+
+    /// Each glyph of a range of a text in its order, with how far the next one is from it.
+    fn shape(
+        &mut self,
+        style: &TextStyle,
+        units: &[u16],
+        range: Range<usize>,
+        mut each: impl FnMut(&Arc<Face>, Placed, f32),
+    ) {
+        // The faces of the range alone: what is around it may be of another style.
+        let parts = self.parts(&style.font, &units[range.clone()]);
+        for part in parts.unwrap_or_else(|Waits| panic!("{THERE}")) {
+            let range = range.start + part.start..range.start + part.end;
+            let Some(face) = part.face else {
+                continue;
+            };
+            let shaped = face.shape(&Run {
+                text: units,
+                range,
+                size: style.font.size.get(),
+                rounds: false,
+                features: &[],
+            });
+            for glyph in shaped.glyphs {
+                let word = match units[glyph.cluster as usize] {
+                    0x20 => style.word_spacing.get(),
+                    _ => 0.0,
+                };
+                let advance = glyph.advance[0] + style.letter_spacing.get() + word;
+                each(&face, glyph, advance);
+            }
+        }
+    }
+}
+
 impl Faces for FaceTable {
     fn there(&mut self, style: &TextStyle, units: &[u16]) -> There {
         if !self.has(style, units) {
@@ -334,26 +394,8 @@ impl Faces for FaceTable {
     fn advances(&mut self, style: &TextStyle, units: &[u16], to: &mut Vec<f32>) {
         let start = to.len();
         to.resize(start + units.len(), 0.0);
-        let parts = self.parts(&style.font, units);
-        for part in parts.unwrap_or_else(|Waits| panic!("{THERE}")) {
-            let Some(face) = part.face else {
-                continue;
-            };
-            let shaped = face.shape(&Run {
-                text: units,
-                range: part.start..part.end,
-                size: style.font.size.get(),
-                rounds: false,
-                features: &[],
-            });
-            for glyph in shaped.glyphs {
-                let at = glyph.cluster as usize;
-                let word = match units[at] {
-                    0x20 => style.word_spacing.get(),
-                    _ => 0.0,
-                };
-                to[start + at] += glyph.advance[0] + style.letter_spacing.get() + word;
-            }
-        }
+        self.shape(style, units, 0..units.len(), |_, glyph, advance| {
+            to[start + glyph.cluster as usize] += advance;
+        });
     }
 }

@@ -27,6 +27,7 @@ pub struct Exchange {
     /// The URL as the zone's parser serialized it, with no fragment.
     pub url: String,
     pub destination: String,
+    pub is_prefetch: bool,
     pub redirected: bool,
     pub requester: Option<(String, String)>,
     pub headers: Vec<(String, String)>,
@@ -37,6 +38,10 @@ pub struct Exchange {
 }
 
 fn kind_of(x: &Exchange) -> RequestKind {
+    // A file of a page that may come next, or that page itself: no script reads the answer.
+    if x.is_prefetch {
+        return RequestKind::Asset;
+    }
     match x.destination.as_str() {
         // A form's POST is composed by the page; a link's address and a form's GET name a document.
         "document" | "embed" | "frame" | "iframe" | "object" if x.body.is_none() => {
@@ -431,6 +436,7 @@ pub mod tests {
             method: method.to_owned(),
             url: url.to_owned(),
             destination: destination.to_owned(),
+            is_prefetch: false,
             redirected: false,
             requester: Some((
                 "https://www.a.test/".to_owned(),

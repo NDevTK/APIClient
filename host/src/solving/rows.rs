@@ -300,6 +300,7 @@ fn input_class(needs: &[&Need]) -> InputClass {
 pub struct AskedFor {
     /// Fetch §2.2.5 "destination".
     pub destination: &'static str,
+    pub is_prefetch: bool,
     pub credentials: &'static str,
 }
 
@@ -399,8 +400,8 @@ pub fn record(page: &Solved<'_>, record: &Record, asked: Option<&AskedFor>) -> A
         } else {
             RecordClass::PlainApi
         },
-        kind: match asked.map(|asked| asked.destination) {
-            Some(destination) if !destination.is_empty() => RequestKind::Asset,
+        kind: match asked {
+            Some(asked) if asked.is_prefetch || !asked.destination.is_empty() => RequestKind::Asset,
             _ if resolved.is_none() => RequestKind::Undetermined,
             _ => RequestKind::Call,
         },

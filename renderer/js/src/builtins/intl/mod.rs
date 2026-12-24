@@ -1,8 +1,11 @@
 //! ECMA-402, the ECMAScript Internationalization API: §8 The Intl Object and what its objects share.
 
+pub mod collator;
 pub mod date;
+pub mod list;
 pub mod number;
 pub mod plural;
+pub mod relative;
 pub mod settings;
 
 use crate::builtins::{Call, Constant, ConstantOf, Native, Role, Stop, now, steps, tag};
@@ -64,13 +67,52 @@ pub const NATIVES: &[Native] = &[
         .constructor(NumberFormatConstructor, NumberFormatPrototype),
     constructor("PluralRules", Service::PluralRules)
         .constructor(PluralRulesConstructor, PluralRulesPrototype),
+    constructor("Collator", Service::Collator).constructor(CollatorConstructor, CollatorPrototype),
+    constructor("ListFormat", Service::ListFormat)
+        .constructor(ListFormatConstructor, ListFormatPrototype),
+    constructor("RelativeTimeFormat", Service::RelativeTimeFormat)
+        .constructor(RelativeTimeFormatConstructor, RelativeTimeFormatPrototype),
     supported(DateTimeFormatConstructor, Service::DateTimeFormat),
     supported(NumberFormatConstructor, Service::NumberFormat),
     supported(PluralRulesConstructor, Service::PluralRules),
+    supported(CollatorConstructor, Service::Collator),
+    supported(ListFormatConstructor, Service::ListFormat),
+    supported(RelativeTimeFormatConstructor, Service::RelativeTimeFormat),
     now(DateTimeFormatPrototype, "resolvedOptions", 0, resolved)
         .data(Service::DateTimeFormat as u16),
     now(NumberFormatPrototype, "resolvedOptions", 0, resolved).data(Service::NumberFormat as u16),
     now(PluralRulesPrototype, "resolvedOptions", 0, resolved).data(Service::PluralRules as u16),
+    now(CollatorPrototype, "resolvedOptions", 0, resolved).data(Service::Collator as u16),
+    now(ListFormatPrototype, "resolvedOptions", 0, resolved).data(Service::ListFormat as u16),
+    now(RelativeTimeFormatPrototype, "resolvedOptions", 0, resolved)
+        .data(Service::RelativeTimeFormat as u16),
+    now(CollatorPrototype, "compare", 0, |call| {
+        bound(call, Service::Collator, "intl order")
+    })
+    .getter(),
+    steps(Global, "intl order", 2, 0, collator::compare).role(Role::Loose),
+    steps(Global, "intl compare", 3, 1, collator::compare_in).role(Role::Loose),
+    steps(Global, "intl small", 1, 1, collator::cased_in).role(Role::Loose),
+    steps(Global, "intl capital", 1, 1, collator::cased_in)
+        .role(Role::Loose)
+        .data(1),
+    steps(ListFormatPrototype, "format", 1, 4, list::format),
+    steps(ListFormatPrototype, "formatToParts", 1, 4, list::format).data(1),
+    steps(
+        RelativeTimeFormatPrototype,
+        "format",
+        2,
+        0,
+        relative::format,
+    ),
+    steps(
+        RelativeTimeFormatPrototype,
+        "formatToParts",
+        2,
+        0,
+        relative::format,
+    )
+    .data(1),
     steps(DateTimeFormatPrototype, "formatToParts", 1, 1, date::parts),
     steps(NumberFormatPrototype, "formatToParts", 1, 1, number::parts),
     now(DateTimeFormatPrototype, "format", 0, |call| {
@@ -83,12 +125,9 @@ pub const NATIVES: &[Native] = &[
     .getter(),
     steps(Global, "intl date", 1, 1, date::format).role(Role::Loose),
     steps(Global, "intl number", 1, 1, number::format).role(Role::Loose),
-    absent("Collator"),
     absent("DisplayNames"),
     absent("DurationFormat"),
-    absent("ListFormat"),
     absent("Locale"),
-    absent("RelativeTimeFormat"),
     absent("Segmenter"),
     range(DateTimeFormatPrototype, "formatRange"),
     range(DateTimeFormatPrototype, "formatRangeToParts"),
@@ -104,6 +143,9 @@ pub const CONSTANTS: &[ConstantOf] = &[
     tag(DateTimeFormatPrototype, "Intl.DateTimeFormat"),
     tag(NumberFormatPrototype, "Intl.NumberFormat"),
     tag(PluralRulesPrototype, "Intl.PluralRules"),
+    tag(CollatorPrototype, "Intl.Collator"),
+    tag(ListFormatPrototype, "Intl.ListFormat"),
+    tag(RelativeTimeFormatPrototype, "Intl.RelativeTimeFormat"),
 ];
 
 const fn constructor(name: &'static str, service: Service) -> Native {
@@ -136,6 +178,7 @@ const fn range(home: Intrinsic, name: &'static str) -> Native {
 pub struct Formats {
     numbers: HashMap<String, Arc<renderer_locale::number::NumberFormat>>,
     dates: HashMap<String, Arc<renderer_locale::date::DateTimeFormat>>,
+    collators: HashMap<String, Arc<renderer_locale::collate::Collator>>,
     settled: HashMap<String, String>,
 }
 
@@ -203,6 +246,18 @@ fn locales_of(s: &mut Step<'_, '_>, from: usize, into: usize, then: i32) -> Next
     s.call(locales, Value::UNDEFINED, &given, into, then)
 }
 
+/// The settings of a service without locales and options.
+pub fn usual(interpreter: &mut Interpreter<'_>, service: Service) -> String {
+    let (person, formats) = (&interpreter.person, &mut interpreter.formats);
+    remember(&mut formats.settled, &format!("{service:?}"), || {
+        let settings = settings::settled(service, &[], person, &Settings::default());
+        let Ok(settings) = settings else {
+            unreachable!("a service that is asked for nothing refuses nothing");
+        };
+        settings.text()
+    })
+}
+
 /// Settles what is given for locales and options into the text of `Settings`.
 pub fn settle(
     s: &mut Step<'_, '_>,
@@ -211,6 +266,11 @@ pub fn settle(
     into: usize,
     then: i32,
 ) -> Next {
+    if given == [Value::UNDEFINED; 2] {
+        let usual = usual(s.interpreter, service);
+        s.set_string(into, &usual);
+        return s.to(then);
+    }
     let settings = s
         .interpreter
         .loose(s.mem, "intl settings", Value::UNDEFINED);
@@ -222,19 +282,25 @@ pub fn settle(
 fn construct(s: &mut Step<'_, '_>) -> Next {
     const PROTOTYPE: usize = OWN;
     const TEXT: usize = OWN + 1;
-    let (service, prototype) = match s.data() {
-        data if data == Service::NumberFormat as u16 => {
-            (Service::NumberFormat, NumberFormatPrototype)
-        }
-        data if data == Service::PluralRules as u16 => (Service::PluralRules, PluralRulesPrototype),
-        _ => (Service::DateTimeFormat, DateTimeFormatPrototype),
+    let service = Service::of(Value::int(s.data().into()));
+    let prototype = match service {
+        Service::NumberFormat => NumberFormatPrototype,
+        Service::PluralRules => PluralRulesPrototype,
+        Service::Collator => CollatorPrototype,
+        Service::ListFormat => ListFormatPrototype,
+        Service::RelativeTimeFormat => RelativeTimeFormatPrototype,
+        _ => DateTimeFormatPrototype,
     };
     match s.stage() {
         0 if s.at(NEW_TARGET) != Value::UNDEFINED => {
             s.get_name(s.at(NEW_TARGET), Name::PROTOTYPE, PROTOTYPE, 1)
         }
-        0 if service == Service::PluralRules => {
-            s.type_error("Constructor Intl.PluralRules requires 'new'")
+        0 if matches!(
+            service,
+            Service::PluralRules | Service::ListFormat | Service::RelativeTimeFormat
+        ) =>
+        {
+            s.type_error(&format!("Constructor {} requires 'new'", service.name()))
         }
         0 => {
             // §11.1.1.1 ChainDateTimeFormat ( dateTimeFormat, newTarget, this ).
@@ -314,6 +380,7 @@ fn this_of(mem: &Mem, this: Value, service: Service) -> Option<Ref<Object>> {
 fn incompatible(service: Service, method: &str, shown: &str) -> String {
     let method = match service {
         Service::NumberFormat => "UnwrapNumberFormat".to_owned(),
+        Service::Collator if method == "format" => "get Intl.Collator.prototype.compare".to_owned(),
         _ => format!("{}.prototype.{method}", service.name()),
     };
     format!("Method {method} called on incompatible receiver {shown}")

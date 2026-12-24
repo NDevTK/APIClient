@@ -638,6 +638,8 @@ pub struct Sent {
     pub redirect: &'static str,
     pub integrity: String,
     pub destination: Destination,
+    /// §2.2.5 "initiator" is "prefetch".
+    pub is_prefetch: bool,
     /// Whether it goes on where the page ends.
     pub keepalive: bool,
 }
@@ -658,6 +660,7 @@ impl Sent {
             redirect: REDIRECTS[usize::from(how.redirect)],
             integrity: text(of.integrity),
             keepalive: of.keepalive != 0,
+            is_prefetch: of.purpose() == Use::Prefetch,
             destination: match of.purpose() {
                 Use::Fetch | Use::Exchange | Use::Pauses | Use::Beacon | Use::Prefetch => {
                     Destination::None

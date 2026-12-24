@@ -56,11 +56,25 @@ fn priority(destination: &str) -> (RequestPriority, bool) {
     }
 }
 
+/// The `Accept` of a prefetch, which may name a document or a file: Chrome 159's for a link without and with `crossorigin`.
+fn accept_of_prefetch(is_cors: bool) -> &'static str {
+    if is_cors {
+        "application/signed-exchange;v=b3;q=0.7,*/*;q=0.8"
+    } else {
+        ACCEPT_DOCUMENT
+    }
+}
+
+/// `VeryLow` in Blink, and `u=4, i` on the wire.
+const PREFETCH_PRIORITY: (RequestPriority, bool) = (RequestPriority::Idle, true);
+
 /// What one request's list is composed from. Every field the zone computed is already its final value;
 /// `page_headers` are the page's own, none of them a forbidden request-header.
 pub struct Composition<'a> {
     pub url: &'a str,
     pub destination: &'a str,
+    /// Its initiator is "prefetch" (Fetch §2.2.5 Requests).
+    pub is_prefetch: bool,
     /// A navigation request (Fetch §2.2.5 Requests: its destination is document, embed, frame, iframe or
     /// object).
     pub navigation: bool,
@@ -116,8 +130,11 @@ pub fn compose(c: &Composition<'_>) -> Composed {
     let origin_after_metadata = !c.navigation && c.destination.is_empty() && c.redirected;
     // User-Agent Client Hints are sent over a secure transport only.
     let hints = url_potentially_trustworthy(c.url);
-    let accept = accept(c.destination);
-    let (priority, priority_incremental) = priority(c.destination);
+    let (accept, (priority, priority_incremental)) = if c.is_prefetch {
+        (accept_of_prefetch(c.origin.is_some()), PREFETCH_PRIORITY)
+    } else {
+        (accept(c.destination), priority(c.destination))
+    };
     let page = |put: &mut dyn FnMut(&str, &[u8])| {
         for (n, v) in c.page_headers {
             put(&String::from_utf8_lossy(n), v);
@@ -165,7 +182,7 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         if let Some(n) = c.body_length {
             put("Content-Length", n.to_string().as_bytes());
         }
-        let fetch = c.destination.is_empty();
+        let fetch = c.destination.is_empty() && !c.is_prefetch;
         if let (Some(o), false) = (c.origin, fetch) {
             put("Origin", o.as_bytes());
         }
@@ -175,6 +192,9 @@ pub fn compose(c: &Composition<'_>) -> Composed {
         put("User-Agent", id.user_agent.as_bytes());
         if hints {
             put("sec-ch-ua", id.sec_ch_ua.as_bytes());
+        }
+        if c.is_prefetch {
+            put("Sec-Purpose", b"prefetch");
         }
         page(&mut put);
         if hints {
@@ -301,6 +321,7 @@ mod tests {
         let nav = compose(&Composition {
             url: "https://wire.test:48491/",
             destination: "document",
+            is_prefetch: false,
             navigation: true,
             page_headers: &[],
             body_length: None,
@@ -329,6 +350,7 @@ mod tests {
         let script = compose(&Composition {
             url: "https://wire.test:48491/a.js",
             destination: "script",
+            is_prefetch: false,
             navigation: false,
             page_headers: &[],
             body_length: None,
@@ -369,6 +391,7 @@ mod tests {
         let reload = compose(&Composition {
             url: "http://127.0.0.1:8796/probe.html",
             destination: "document",
+            is_prefetch: false,
             navigation: true,
             page_headers: &[],
             body_length: None,
@@ -391,6 +414,7 @@ mod tests {
         let hard = compose(&Composition {
             url: "http://127.0.0.1:8796/probe.html",
             destination: "document",
+            is_prefetch: false,
             navigation: true,
             page_headers: &[],
             body_length: None,
@@ -409,6 +433,51 @@ mod tests {
              Accept-Language"
         );
         assert_eq!(hard.headers[1].1, b"no-cache");
+    }
+
+    /// A link's prefetch as Chrome 159.0.8154.112 sends it over HTTP/2, without and with `crossorigin`.
+    #[test]
+    fn measured_prefetch() {
+        let md = [
+            ("Sec-Fetch-Dest", "empty".to_owned()),
+            ("Sec-Fetch-Mode", "no-cors".to_owned()),
+            ("Sec-Fetch-Site", "same-origin".to_owned()),
+        ];
+        let of = |origin| {
+            compose(&Composition {
+                url: "https://wire.test:48491/a.js",
+                destination: "",
+                is_prefetch: true,
+                navigation: false,
+                page_headers: &[],
+                body_length: None,
+                origin,
+                redirected: false,
+                fetch_metadata: &md,
+                referer: Some("https://wire.test:48491/"),
+                cookie: None,
+                validators: &[],
+                cache_mode: CacheMode::Default,
+            })
+        };
+        let rest = "sec-ch-ua-platform,User-Agent,sec-ch-ua,Sec-Purpose,sec-ch-ua-mobile,Accept,Sec-Fetch-Site,Sec-Fetch-Mode,\
+                    Sec-Fetch-Dest,Referer,Accept-Encoding,Accept-Language";
+        let (plain, cors) = (of(None), of(Some("https://wire.test:48491")));
+        assert_eq!(names(&plain).join(","), rest);
+        assert_eq!(names(&cors).join(","), format!("Origin,{rest}"));
+        let accept = |of: &Composed| {
+            let is_accept = |at: &&(Vec<u8>, Vec<u8>)| at.0 == b"Accept";
+            of.headers.iter().find(is_accept).expect("one").1.clone()
+        };
+        assert_eq!(accept(&plain), ACCEPT_DOCUMENT.as_bytes());
+        assert_eq!(
+            accept(&cors),
+            b"application/signed-exchange;v=b3;q=0.7,*/*;q=0.8"
+        );
+        assert_eq!(
+            (plain.priority, plain.priority_incremental),
+            (RequestPriority::Idle, true)
+        );
     }
 
     /// The capture's cross-origin and fetch rows, field for field: a cross-site font, a cross-site `fetch()`, a
@@ -439,6 +508,7 @@ mod tests {
             names(&compose(&Composition {
                 url: "https://other.test:48460/x",
                 destination,
+                is_prefetch: false,
                 navigation: false,
                 page_headers: page,
                 body_length: body,
