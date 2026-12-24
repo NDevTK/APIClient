@@ -26,8 +26,8 @@ pub use renderer_web::storage::Kind as Area;
 use renderer_web::tasks::{self, Ready};
 pub use renderer_web::visit::{Browser, Changed, Entry, Happened, Hints, How, Visit};
 use renderer_web::{
-    body, custom_elements, document, element, exchange, history, javascript, markup, rendering,
-    reopen, scan, visit, window,
+    body, channel, custom_elements, document, element, exchange, history, javascript, markup,
+    rendering, reopen, scan, visit, window,
 };
 use std::sync::Arc;
 
@@ -226,6 +226,14 @@ pub struct Pages<'s> {
 /// brings it; until then `Pages::interpreter` can be given another, and every page is loaded on one day.
 const START: f64 = 1_798_070_400_000.0;
 
+/// The names of the sources that the message of this number is and the origin of who posts it.
+pub fn message(number: u32) -> [String; 2] {
+    [
+        format!("message {number}"),
+        format!("message {number} origin"),
+    ]
+}
+
 impl<'s> Pages<'s> {
     pub fn new(store: &'s Store) -> Pages<'s> {
         let mut interpreter = Interpreter::new(store);
@@ -366,6 +374,23 @@ impl<'s> Pages<'s> {
         self.interpreter.stand(&world.mem, Self::path(world));
         history::go_on(&self.interpreter, &mut world.mem, delta.into());
         self.waits_again(world);
+    }
+
+    /// A page of another origin posts a message to this one: that of the number `number`, whose data and whose sender's origin are the
+    /// sources of these names (`message`). `origin`: one that it may have.
+    pub fn post(&mut self, world: &mut World, number: u32, origin: &str) {
+        let [data, from] = message(number);
+        let given = [&data[..], &from, origin].map(|text| Value::name(self.store.name(text).0));
+        self.interpreter.stand(&world.mem, Self::path(world));
+        let machine = web(self.store).message;
+        tasks::queue(&self.interpreter, &mut world.mem, machine, given);
+        self.waits_again(world);
+    }
+
+    /// Whether the page listens for messages of others.
+    pub fn hears_messages(&mut self, world: &mut World) -> bool {
+        self.interpreter.stand(&world.mem, Self::path(world));
+        channel::hears(&mut self.interpreter, &mut world.mem)
     }
 
     /// The texts of what the page asks for, which say where their units came from.

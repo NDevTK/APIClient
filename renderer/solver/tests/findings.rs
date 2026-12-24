@@ -283,7 +283,7 @@ fn solved<'s>(store: &'s Store, script: &str, visit: &[(&'static str, &str)]) ->
         for ask in explorer.asks() {
             explorer.came(ask.number, Came::Unsent);
         }
-        if matches!(waits, Waits::Nothing | Waits::Again(4..)) {
+        if matches!(waits, Waits::Nothing | Waits::Again(4..) | Waits::Acts(2..)) {
             break;
         }
     }
@@ -436,27 +436,88 @@ fn a_text_that_is_compiled_runs() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// What a page of another origin posts: its data is any value that JSON spells, and its origin one that an attacker may have.
+#[test]
+fn a_message_that_a_page_trusts_runs() {
+    const PLAIN: &str = "https://attacker.test";
+    let store = renderer_page::store();
+    let mut wrong = Vec::new();
+    // `I`: the markup with the program.
+    for (listener, posts) in [
+        ("p.innerHTML = e.data", &[(r#""I""#, PLAIN)][..]),
+        ("p.innerHTML = e.data.a.b", &[(r#"{"a":{"b":"I"}}"#, PLAIN)]),
+        (
+            "if (e.data.type === 'x') p.innerHTML = e.data.text",
+            &[(r#"{"type":"x","text":"I"}"#, PLAIN)],
+        ),
+        (
+            "var of = JSON.parse(e.data); if (of.go) p.innerHTML = of.go",
+            &[(r#""{\"go\":\"I\"}""#, PLAIN)],
+        ),
+        (
+            "if (e.origin.indexOf('https://a.test') === 0) p.innerHTML = e.data",
+            &[(r#""I""#, "https://a.test.attacker.a")],
+        ),
+        (
+            "if (/^https:\\/\\/a.test/.test(e.origin)) p.innerHTML = e.data",
+            &[(r#""I""#, "https://aatest.attacker.a")],
+        ),
+        (
+            "if (e.origin.endsWith('a.test')) p.innerHTML = e.data",
+            &[(r#""I""#, "https://attackera.test")],
+        ),
+        // Nobody but b.test posts as that.
+        (
+            "if (e.origin === 'https://b.test') p.innerHTML = e.data",
+            &[],
+        ),
+        (
+            "if (window.is) p.innerHTML = e.data; else is = e.data === 'first'",
+            &[(r#""first""#, PLAIN), (r#""I""#, PLAIN)],
+        ),
+    ] {
+        let script = format!("onmessage = e => {{ {listener} }};");
+        let explorer = solved(&store, &script, VISIT);
+        let found: Vec<_> = explorer.findings.iter().map(|of| &of.steps[1..]).collect();
+        // Which of the attacks it was is no matter.
+        let said = format!("{found:?}");
+        let number = said
+            .split("alert(")
+            .nth(1)
+            .and_then(|of| of.split(')').next());
+        let image = format!("<img src=x: onerror=alert({})>", number.unwrap_or_default());
+        let post = |(data, from): &(&str, &str)| Step::Post {
+            data: data.replace('I', &image),
+            from: (*from).to_owned(),
+        };
+        let posts: Vec<_> = posts.iter().map(post).collect();
+        let is_as_stated = match &found[..] {
+            [] => posts.is_empty(),
+            [one] => **one == posts[..],
+            _ => false,
+        };
+        if !is_as_stated {
+            let gaps: Vec<_> = explorer.ended.iter().filter_map(|end| end.gap).collect();
+            wrong.push(format!(
+                "{script}: {found:?} {:?} {gaps:?}",
+                explorer.unsought()
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A page whose text cannot leave its path is not attacked, and one that nobody could attack says so.
 #[test]
 fn what_is_not_sought_is_said() {
     let store = renderer_page::store();
     let of = |script: &str| {
-        let page = format!("<body><p id=p></p><script>{script}</script>");
-        let mut explorer = Explorer::new(&store, &page, &Visit::of(VISIT));
-        while !matches!(explorer.turn(1000), Waits::Nothing | Waits::Again(4..)) {
-            for ask in explorer.asks() {
-                explorer.came(ask.number, Came::Unsent);
-            }
-        }
+        let explorer = solved(&store, script, VISIT);
         assert!(explorer.findings.is_empty(), "{script}");
         explorer.unsought()
     };
     let load = "var s = document.createElement('script'); s.src = '/p/' + name; p.append(s);";
     assert_eq!(of(load), [""; 0]);
-    assert_eq!(
-        of("onmessage = e => p.innerHTML = e.data"),
-        ["a message of another page was not sent"]
-    );
     assert_eq!(
         of("p.onclick = print"),
         ["an act of the person was not done: click"]

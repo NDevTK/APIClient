@@ -248,6 +248,9 @@ choice! {
         Open { address: Text, name: Option<Text>, } = 1,
         /// The server answers the address with this script.
         Serve { address: Text, body: Text, } = 2,
+        /// The page posts to the one that it opened, once that stands, the value that this JSON text spells. `from`: the origin that it
+        /// has to have.
+        Post { data: Text, from: Text, } = 3,
     }
 }
 

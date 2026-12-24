@@ -29,7 +29,7 @@ impl Marks {
     pub(crate) fn of(way: &Way) -> Marks {
         Marks {
             forced: way.given() > 0,
-            pinned: way.read().any(|of| of.held != of.visit),
+            pinned: !way.acts.is_empty() || way.read().any(|of| of.held != of.visit),
         }
     }
 

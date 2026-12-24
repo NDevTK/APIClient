@@ -42,6 +42,18 @@ pub(crate) struct Waiting {
     pub aim: Option<Aim>,
 }
 
+impl Waiting {
+    /// A path that goes on from where it stands, and seeks the other answers of what it is asked from now on.
+    pub fn at(stand: Stand) -> Waiting {
+        Waiting {
+            from: stand.way.questions(),
+            stand,
+            others: Vec::new(),
+            aim: None,
+        }
+    }
+}
+
 /// Why a text was given: the path is to come to the question numbered so with these answers, and to have this one there by
 /// itself. Where it does not, the arm runs with the answer given to it, if it has not yet.
 pub(crate) struct Aim {
@@ -220,6 +232,8 @@ pub enum Waits {
     Again(usize),
     /// The answers to requests that were said, or what all paths share, and what waits beside these is no more than searches.
     Answers,
+    /// Nothing but paths that do one more thing to the page, behind so many that were done.
+    Acts(usize),
     New,
 }
 
@@ -238,6 +252,12 @@ pub struct Explorer<'s> {
     had_visit: bool,
     pub(crate) queue: VecDeque<Item>,
     pub(crate) again: VecDeque<Box<Seek>>,
+    /// The paths that go on with an act from outside, those with fewer acts first, and whether one had the last turn that was left to
+    /// them and to `again`.
+    pub(crate) later: VecDeque<Box<Waiting>>,
+    had_later: bool,
+    /// Whether a message was posted to the page.
+    pub(crate) has_posted: bool,
     /// The paths that rest until what all of them share has more in it: see [`Explorer::hears`].
     pub(crate) outside: Vec<Waiting>,
     pub ended: Vec<End>,
@@ -316,6 +336,9 @@ impl<'s> Explorer<'s> {
             had_visit: false,
             queue: VecDeque::new(),
             again: VecDeque::new(),
+            later: VecDeque::new(),
+            had_later: false,
+            has_posted: false,
             outside: Vec::new(),
             ended: Vec::new(),
             counts: Counts::default(),
@@ -362,7 +385,8 @@ impl<'s> Explorer<'s> {
         let events = self.listens.iter().filter_map(|kind| {
             let kind = self.store.text(*kind).to_string();
             if kind == "message" {
-                return Some("a message of another page was not sent".to_owned());
+                let what = "a message of another page was not sent";
+                return (!self.has_posted).then(|| what.to_owned());
             }
             let is_persons = ACTS.contains(&&kind[..]);
             is_persons.then(|| format!("an act of the person was not done: {kind}"))
@@ -380,8 +404,14 @@ impl<'s> Explorer<'s> {
             true => self.visit.take().map(Item::World),
             false => self.queue.pop_front(),
         };
-        let again = || Some(Item::Seek(self.again.pop_front()?));
-        match next.or_else(again) {
+        let next = next.or_else(|| {
+            self.had_later = !self.later.is_empty() && (!self.had_later || self.again.is_empty());
+            match self.had_later {
+                true => self.later.pop_front().map(Item::World),
+                false => self.again.pop_front().map(Item::Seek),
+            }
+        });
+        match next {
             None => {}
             Some(Item::World(waiting))
                 if waiting.stand.way.is_replaced() || self.is_done(waiting.aim.as_ref()) => {}
@@ -393,9 +423,20 @@ impl<'s> Explorer<'s> {
         self.listens.extend(self.pages.listens());
         match self.again.front() {
             _ if self.visit.is_some() || !self.queue.is_empty() => Waits::New,
+            // The first act of a path is as much a part of the page as its scripts are.
+            _ if self
+                .later
+                .front()
+                .is_some_and(|path| path.stand.way.all_acts(0).len() < 2) =>
+            {
+                Waits::New
+            }
             _ if self.awaits() || !self.outside.is_empty() => Waits::Answers,
             Some(seek) => Waits::Again(seek.aim.led),
-            None => Waits::Nothing,
+            None => match self.later.front() {
+                Some(path) => Waits::Acts(path.stand.way.all_acts(1).len()),
+                None => Waits::Nothing,
+            },
         }
     }
 
@@ -554,7 +595,7 @@ impl<'s> Explorer<'s> {
         let read = of.source(source).expect("a plan is for a source");
         let read = read.read.clone();
         let Some(kept) = read.root.borrow_mut().take() else {
-            return Stand::behind(&read.way, &of.sources, source, held);
+            return Stand::behind(&read.way, of, source, held);
         };
         self.enter(kept);
         let other = self.world.fork();
@@ -566,6 +607,7 @@ impl<'s> Explorer<'s> {
         let later = of.read().map(|of| (of.name, of.held.clone()));
         let later = later.filter(|(other, _)| *other != source && way.source(*other).is_none());
         way.later = later.collect();
+        way.due = of.all_acts(way.acts.len());
         let known = of.source(source).expect("a plan is for a source");
         way.sources.push(Source {
             held,
@@ -671,6 +713,7 @@ impl<'s> Explorer<'s> {
                         break false;
                     }
                 }
+                Rest::Done if self.acts(&mut here) => {}
                 _ => break false,
             }
         };
@@ -876,11 +919,19 @@ impl<'s> Explorer<'s> {
                 Rest::Leaves(leaves) => self.leaves(&mut here, leaves, is_visit),
                 Rest::Waits { time, .. } => {
                     if let Then::Rests(entry) = self.waits(&mut here, time) {
+                        // One that rests for good stands as one that has nothing left.
+                        if self.is_unsent(entry) && self.acts(&mut here) {
+                            continue;
+                        }
                         return self.pause(here, entry);
                     }
                 }
                 Rest::Missed(what) => here.way.missed = Some(what),
-                Rest::Done => break Pages::thrown(&self.world),
+                Rest::Done if self.acts(&mut here) => {}
+                Rest::Done => {
+                    self.invites(&here);
+                    break Pages::thrown(&self.world);
+                }
                 rest => unreachable!("a page whose document was given whole rests for {rest:?}"),
             }
         };
@@ -907,6 +958,7 @@ impl<'s> Explorer<'s> {
         self.pages.waits_again(&mut self.world);
         here.way.printed = std::mem::take(&mut self.pages.interpreter.printed);
         if self.is_unsent(entry) {
+            self.invites(&here);
             self.end(&here, thrown, true);
             self.miss(here.aim.take());
         }
@@ -1249,7 +1301,7 @@ pub(crate) struct Here {
     owed: u64,
     from: u32,
     others: Vec<(u32, u32)>,
-    aim: Option<Aim>,
+    pub aim: Option<Aim>,
 }
 
 impl Here {

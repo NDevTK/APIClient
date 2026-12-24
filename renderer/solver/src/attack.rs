@@ -4,6 +4,7 @@
 //! of the source is sought that brings it there with every answer the path took. Then the page runs with that text, and only
 //! the program itself says that it ran.
 
+use crate::act;
 use crate::breakout::breakouts;
 use crate::explorer::{Aim, Explorer, Here};
 use crate::fact::{Fact, Learned, Step, steps};
@@ -372,7 +373,11 @@ impl Explorer<'_> {
             steps: steps
                 .iter()
                 .filter(|step| !is_cut(step))
-                .map(without_text)
+                .map(|step| match step {
+                    // Which of the messages it is says nothing of what the page does with it.
+                    Step::Of(name) => Step::Of(act::of_any(self.store, *name)),
+                    step => without_text(step),
+                })
                 .collect(),
         });
         let tried = Tried {
@@ -501,6 +506,7 @@ impl Explorer<'_> {
             address: opened(&self.address, &set),
             name: name.map(|(_, text)| text.clone()),
         });
+        steps.extend(path.acts(self.store));
         Some(Finding {
             sink,
             not_asked: of.iter().any(|of| of.class == Class::Address),

@@ -1,12 +1,13 @@
 //! What the driver knows of a path beside its world. The two sides of a fork share all of it but the last question.
 
+use crate::act::Act;
 use crate::fact::{Fact, Held, Learned, Step, Wanted};
 use crate::network::Requests;
 use crate::step;
 use crate::trail::Trail;
 use renderer_base::{Text, decode, json};
 use renderer_heap::Root;
-use renderer_js::store::Name;
+use renderer_js::store::{Name, Store};
 use renderer_page::source::Class;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -59,6 +60,9 @@ pub(crate) struct Way {
     pub marks: Trail<Mark>,
     /// What it was asked of values in JSON that are no texts.
     pub values: Trail<Rc<Wanted>>,
+    /// What was done to the page from outside, each once it stood, and what is to be done as it stands again.
+    pub acts: Vec<Act>,
+    pub due: Vec<Act>,
     pub printed: Vec<String>,
     /// What the page did on it.
     pub work: u64,
@@ -199,12 +203,19 @@ impl Way {
         (self.given == 0).then_some(Unforced(self))
     }
 
-    /// The path before its first step, which is to find these texts.
+    /// All that is done to the page on the path, from the first act on or behind so many.
+    pub fn all_acts(&self, behind: usize) -> Vec<Act> {
+        let all = self.acts.iter().chain(&self.due);
+        all.skip(behind).copied().collect()
+    }
+
+    /// The path before its first step, which is to find these texts, and is due the acts of `self`.
     pub fn start(&self, later: Vec<(Name, Text)>) -> Way {
         let marks = self.marks.clone();
         Way {
             marks,
             later,
+            due: self.all_acts(0),
             ..Way::default()
         }
     }
@@ -263,6 +274,10 @@ pub(crate) struct Unforced<'a>(&'a Way);
 impl Unforced<'_> {
     pub fn served(&self) -> &[step::Step] {
         &self.0.served
+    }
+
+    pub fn acts(&self, store: &Store) -> impl Iterator<Item = step::Step> {
+        self.0.acts.iter().map(|act| act.step(store, self.0))
     }
 
     /// The sources whose texts an attacker has to set for it, or `None` where one that is not theirs to set differs from the

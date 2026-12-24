@@ -15,9 +15,10 @@ use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step};
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::operate::{self, Fault};
 use renderer_js::property::{Got, Key};
+use renderer_js::spot;
 use renderer_js::store::{Name, Store};
 use renderer_js::text;
-use renderer_js::unknown::{self, as_unknown};
+use renderer_js::unknown::{self, Question, as_unknown};
 
 /// What a conversion came to without the page's code.
 pub enum Now {
@@ -27,6 +28,8 @@ pub enum Now {
     /// Why the value is none of the type, for a message that begins with which argument it is.
     Wrong(String),
     Gap(&'static str),
+    /// What the path is to be asked before the value is looked at once more.
+    Asks(Question),
 }
 
 impl From<Result<Value, Fault>> for Now {
@@ -213,6 +216,10 @@ fn of_unknown(store: &Store, mem: &mut Mem, of: Type, v: Value) -> Now {
             }
             _ => return Now::Gap("Web IDL: an unknown as an argument that is no text"),
         }
+    }
+    // Of a value in JSON that is no text at hand, another text may have one there.
+    if let Some(asks) = spot::as_text(store, mem, v) {
+        return Now::Asks(asks);
     }
     let Some(example) = unknown::example(mem, v) else {
         return Now::Gap("Web IDL: an unknown without an example as a text");
@@ -474,6 +481,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
             Now::Is(v) => Next::Return(v),
             Now::Wrong(why) => wrong(s, &why),
             Now::Gap(gap) => Next::Gap(gap),
+            Now::Asks(question) => Next::Ask(question),
             Now::Runs => s.to(1),
         };
     }
@@ -525,7 +533,7 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                             }
                             None => failed(s, &why),
                         },
-                        Now::Runs => {
+                        Now::Runs | Now::Asks(_) => {
                             let machine = web(s.interpreter.store).convert;
                             s.run(machine, [v, Value::int(to.into()), s.at(C)], NOW, 4)
                         }
@@ -621,7 +629,9 @@ pub fn convert(s: &mut Step<'_, '_>) -> Next {
                         }
                     }
                     Now::Wrong(why) => return wrong(s, &why),
-                    Now::Runs | Now::Gap(_) => unreachable!("a key is a text or a symbol"),
+                    Now::Runs | Now::Gap(_) | Now::Asks(_) => {
+                        unreachable!("a key is a text or a symbol")
+                    }
                 }
                 s.get(from, key, NOW, 3)
             }

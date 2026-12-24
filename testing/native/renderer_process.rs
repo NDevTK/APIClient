@@ -297,7 +297,7 @@ fn rows_are_as_stated() {
                     let name = name.as_ref().map(|name| name.to_string());
                     Some((address.to_string(), name))
                 }
-                Step::Serve { .. } => None,
+                Step::Serve { .. } | Step::Post { .. } => None,
             });
             let opened = opened.expect("an attack opens the page");
             match of {

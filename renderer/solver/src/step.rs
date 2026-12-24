@@ -1,7 +1,7 @@
 //! How a path comes to be, as somebody makes it again in a browser: what the attacker's page and server do, in their order.
 //!
-//! Residual: a message that the attacker's page sends and an act of the person are no steps yet, since no path has one. They come with the diffs
-//! that make them; until then the result says of a page that listens for one that it was not done.
+//! Residual: an act of the person is no step yet, since no path has one. It comes with the diff that makes them; until then the result says of a
+//! page that listens for one that it was not done.
 
 /// Where an attacker's server answers. The name is of those that RFC 6761 §6.2 keeps for tests, so that no request of an attack that
 /// left by mistake would reach anybody.
@@ -16,4 +16,7 @@ pub enum Step {
     },
     /// The attacker's server answers the address with this script.
     Serve { address: String, body: String },
+    /// The attacker's page posts a message to the page that it opened, once that stands: the value that this JSON text spells. `from`: the
+    /// origin that it has to have.
+    Post { data: String, from: String },
 }

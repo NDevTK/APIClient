@@ -3,7 +3,7 @@
 
 use crate::explorer::{Explorer, Item};
 use crate::network::Given;
-use crate::way::{Source, Way};
+use crate::way::Way;
 use renderer_base::Text;
 use renderer_heap::Root;
 use renderer_js::store::Name;
@@ -16,6 +16,8 @@ pub(crate) struct Replay {
     given: u32,
     /// The answers to its requests that it had, the first first.
     came: Vec<Given>,
+    /// How many acts were done to it.
+    acts: usize,
     /// What the page did until there.
     work: u64,
 }
@@ -30,6 +32,7 @@ impl Replay {
             answers,
             given: way.given(),
             came,
+            acts: way.acts.len(),
             work: way.work,
         })
     }
@@ -39,6 +42,7 @@ impl Replay {
         way.questions() as usize >= self.answers.len()
             && way.work >= self.work
             && way.requests.count as usize >= self.came.len()
+            && way.acts.len() >= self.acts
     }
 
     /// The next answer to a request, if the path had one more.
@@ -80,15 +84,17 @@ impl Stand {
         }
     }
 
-    /// The path as it was when it read the source first, where it finds this text, and in others what `of` holds.
-    pub fn behind(way: &Way, of: &[Source], source: Name, held: Text) -> Stand {
-        let read = of.iter().filter(|of| of.within.is_none());
+    /// The path `of` as it was when it read the source first, `way`, where it finds this text, and in others what it held.
+    pub fn behind(way: &Way, of: &Way, source: Name, held: Text) -> Stand {
+        let read = of.read();
         let others = read.map(|of| (of.name, of.held.clone()));
         let others = others.filter(|other| other.0 != source);
         let later = others.chain([(source, held)]).collect();
+        let mut start = way.start(later);
+        start.due = of.all_acts(0);
         Stand {
             root: None,
-            way: way.start(later),
+            way: start,
             replay: Some(Replay::of(way)),
             owed: 0,
         }
@@ -142,6 +148,12 @@ impl Explorer<'_> {
         };
         for seek in self.again.iter_mut().rev() {
             seek.let_go();
+            if has_room() {
+                return true;
+            }
+        }
+        for path in self.later.iter_mut().rev() {
+            path.stand.let_go();
             if has_room() {
                 return true;
             }

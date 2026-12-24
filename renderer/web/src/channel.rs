@@ -7,7 +7,7 @@ use crate::given::Given;
 use crate::handler;
 use crate::member::{Act, Built, NEW, does, steps, web};
 use crate::platform;
-use crate::target::OUTSIDE;
+use crate::target::{self, OUTSIDE};
 use crate::tasks;
 use crate::window;
 use renderer_heap::{List, Mem, Ref, Value, record};
@@ -16,7 +16,7 @@ use renderer_js::builtins::Call;
 use renderer_js::builtins::buffer::buffer_of;
 use renderer_js::bytes::Bytes;
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{A, B, C, Next, OWN, Step};
+use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::object::{Object, ObjectValue, Row, tag};
 use renderer_js::realm::Intrinsic;
 use renderer_js::text;
@@ -132,6 +132,48 @@ pub fn deliver(s: &mut Step<'_, '_>) -> Next {
     let new = event::create(s.interpreter, s.mem, home, "message", 0, &given);
     let given = [Value::object(new), target, Value::int(OUTSIDE)];
     s.run_last(web(s.interpreter.store).dispatch, given)
+}
+
+/// A message of a page of another origin comes to the window. `A` and `B`: the names of the sources that the message and the origin of who
+/// sent it are, and `C`: an origin that may be. What a page posts is held as the JSON text that spells it.
+///
+/// Residual: `source` is null, where it is the window of who sent it. The diff that has windows of other agents gives it. It shows as a
+/// handler that throws where it answers with `event.source.postMessage()`. What no JSON spells, as undefined or a Map, is not sent.
+pub fn from_outside(s: &mut Step<'_, '_>) -> Next {
+    const DATA: usize = OWN;
+    const ORIGIN: usize = OWN + 1;
+    match s.stage() {
+        0 => {
+            let empty = Value::name(s.interpreter.store.name("\"\"").0);
+            s.run(Machine::ReadSource, [s.at(A), empty], DATA, 1)
+        }
+        1 => s.run(Machine::ReadJson, [s.at(DATA)], DATA, 2),
+        2 => s.run(Machine::ReadSource, [s.at(B), s.at(C)], ORIGIN, 3),
+        _ => {
+            let ports = Row::value(Row::of(s.mem, List::default()));
+            let given = [
+                ("data", s.at(DATA)),
+                ("ports", ports),
+                ("origin", s.at(ORIGIN)),
+            ];
+            let home = Home::MessageEvent;
+            let new = event::create(s.interpreter, s.mem, home, "message", 0, &given);
+            let global = Value::object(s.interpreter.intrinsic(s.mem, Intrinsic::Global));
+            let given = [Value::object(new), global, Value::int(OUTSIDE)];
+            s.run_last(web(s.interpreter.store).dispatch, given)
+        }
+    }
+}
+
+/// Whether the window has a listener of messages.
+pub fn hears(interpreter: &mut Interpreter<'_>, mem: &mut Mem) -> bool {
+    let (global, kind) = (
+        interpreter.intrinsic(mem, Intrinsic::Global),
+        interpreter.store.name("message"),
+    );
+    let list = target::heard(interpreter, mem, global, kind);
+    let kind = Value::name(kind.0);
+    list.is_some_and(|list| target::all(mem, list).any(|r| mem.get(r).kind == kind))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

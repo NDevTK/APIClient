@@ -62,6 +62,11 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
         Step::Serve { address, body } => serde_json::json!({
             "step": "serve", "method": "GET", "url": **address, "body": **body
         }),
+        Step::Post { data, from } => {
+            // What no reader takes is told as its text.
+            let data = serde_json::from_str(data).unwrap_or_else(|_| data.to_string().into());
+            serde_json::json!({"step": "post", "data": data, "origin": **from})
+        }
     });
     let attack: Vec<serde_json::Value> = attack.collect();
     let path = page.address.split(['?', '#']).next().unwrap_or_default();
@@ -70,7 +75,7 @@ pub fn finding(page: &Solved<'_>, finding: &Finding) -> FindingRow {
     // What of the attack a person looks for in the page's address or its window's name.
     let opened = finding.steps.iter().find_map(|step| match step {
         Step::Open { address, name } => Some(name.as_ref().map_or(&**address, |name| &**name)),
-        Step::Serve { .. } => None,
+        Step::Serve { .. } | Step::Post { .. } => None,
     });
     FindingRow {
         partition: page.partition.to_owned(),

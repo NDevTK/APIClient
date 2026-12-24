@@ -213,6 +213,10 @@ pub fn finding(of: &renderer_solver::Finding) -> Option<Long> {
                 address: text(address)?,
                 body: text(body)?,
             },
+            renderer_solver::Step::Post { data, from } => Step::Post {
+                data: text(data)?,
+                from: text(from)?,
+            },
         })
     };
     let finding = Finding {
