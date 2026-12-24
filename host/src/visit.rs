@@ -1,6 +1,7 @@
 //! The person's visit of an address: the request that asks for its document, and what came of it.
 
 use apiclient_messages::Credentials;
+use apiclient_net_stack::json_object;
 use std::time::Instant;
 
 use apiclient_zone::chrome_request::CacheMode;
@@ -125,8 +126,8 @@ pub fn document(address: &str, outcome: Outcome) -> Result<Option<Document>, Str
     let origin = origin_of_url(&Url::parse(&url, None).expect("the zone asked for it"));
     eprintln!(
         "[host] @SEED {}",
-        serde_json::json!({"seed": address, "url": url, "status": response.status,
-                           "computedType": response.computed_type, "bytes": response.body.len()})
+        json_object!("seed": address, "url": &url, "status": response.status,
+                           "computedType": &response.computed_type, "bytes": response.body.len())
     );
     if matches!(response.status, 204 | 205) || is_attachment(&response.headers) {
         return Ok(None);

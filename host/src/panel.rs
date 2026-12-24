@@ -3,6 +3,7 @@
 
 use std::sync::mpsc::Receiver;
 
+use apiclient_net_stack::json_object;
 use apiclient_view::surface::Feed;
 use apiclient_window::Key;
 use apiclient_zone::record_store::RecordStore;
@@ -336,7 +337,7 @@ impl PanelView {
             Grant::None(why) => {
                 eprintln!(
                     "[host] @PANELREFUSED {}",
-                    serde_json::json!({"intent": "Grant", "why": why})
+                    json_object!("intent": "Grant", "why": why)
                 );
                 return;
             }
@@ -371,7 +372,7 @@ impl PanelView {
         let Some(asked) = self.asked.take_if(|k| k.ask == a.ask) else {
             eprintln!(
                 "[host] @PANELREFUSED {}",
-                serde_json::json!({"intent": "Answer", "why": "the surface answered an ask it no longer shows"})
+                json_object!("intent": "Answer", "why": "the surface answered an ask it no longer shows")
             );
             return false;
         };
@@ -386,7 +387,7 @@ impl PanelView {
             .collect();
         eprintln!(
             "[host] @EGRESSGRANT {}",
-            serde_json::json!({"origin": asked.origin, "permits": words})
+            json_object!("origin": asked.origin, "permits": words)
         );
         true
     }

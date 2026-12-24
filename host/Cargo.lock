@@ -222,7 +222,6 @@ dependencies = [
  "apiclient-view",
  "fetch_metadata",
  "mime_sniff",
- "serde_json",
  "sha",
  "url",
 ]

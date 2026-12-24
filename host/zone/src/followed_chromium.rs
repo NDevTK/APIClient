@@ -6,7 +6,8 @@
 
 use std::sync::OnceLock;
 
-use serde_json::Value;
+use apiclient_net_stack::base::json::json_reader::{ABSOLUTE_MAX_DEPTH, JSON_PARSE_RFC, read_dict};
+use apiclient_net_stack::base::values::{DictValue, Value};
 
 const FOLLOWED: &str = include_str!("../../../tools/followed_chromium.json");
 
@@ -57,66 +58,64 @@ pub struct Hints {
 /// The identity of `platform` in the followed Chromium's file `text`, or why it has none. The file is this
 /// repository's own, so a field of the wrong shape is a defect in it and is asserted on.
 fn identity_of(text: &str, platform: &str) -> Result<Identity, String> {
-    let f: Value = serde_json::from_str(text).expect("tools/followed_chromium.json is JSON");
-    let str_of = |v: &Value, what: &str| -> String {
-        v.as_str()
-            .unwrap_or_else(|| panic!("followed_chromium.json's {what} is not a string"))
+    let f = read_dict(text.as_bytes(), JSON_PARSE_RFC, ABSOLUTE_MAX_DEPTH)
+        .expect("tools/followed_chromium.json is JSON");
+    let str_of = |v: &DictValue, name: &str| -> String {
+        v.find_string(name)
+            .unwrap_or_else(|| panic!("followed_chromium.json's {name} is not a string"))
             .to_owned()
     };
-    let rows = f["platforms"]
-        .as_object()
+    let rows = f
+        .find_dict("platforms")
         .expect("followed_chromium.json states its platform rows");
-    let Some(row) = rows.get(platform) else {
+    let Some(row) = rows.find_dict(platform) else {
         return Err(format!(
             "the followed Chrome is not measured on {platform}: tools/followed_chromium.json's platform rows \
              are {:?}, and the host presents only the OS it runs on. Run host-matrix's measure job on a {platform} \
              runner (testing/ci/measure_chrome.sh) and add the row its chrome-<platform>.md states",
-            rows.keys().collect::<Vec<_>>()
+            rows.iter().map(|(name, _)| name).collect::<Vec<_>>()
         ));
     };
-    let brands = f["brands"]
-        .as_array()
-        .expect("followed_chromium.json states its brands");
+    let brands: Vec<&DictValue> = f
+        .find_list("brands")
+        .expect("followed_chromium.json states its brands")
+        .iter()
+        .map(Value::get_dict)
+        .collect();
     let sec_ch_ua = brands
         .iter()
-        .map(|b| {
-            format!(
-                "\"{}\";v=\"{}\"",
-                str_of(&b["brand"], "brand"),
-                str_of(&b["version"], "brand version")
-            )
-        })
+        .map(|b| format!("\"{}\";v=\"{}\"", str_of(b, "brand"), str_of(b, "version")))
         .collect::<Vec<_>>()
         .join(", ");
-    let mobile = row["mobile"]
-        .as_bool()
+    let mobile = row
+        .find_bool("mobile")
         .expect("a platform row states `mobile`");
     Ok(Identity {
-        user_agent: str_of(&row["userAgent"], "userAgent"),
-        platform: str_of(&row["platform"], "platform"),
+        user_agent: str_of(row, "userAgent"),
+        platform: str_of(row, "platform"),
         sec_ch_ua,
         sec_ch_ua_mobile: if mobile { "?1" } else { "?0" },
-        sec_ch_ua_platform: format!("\"{}\"", str_of(&row["uaPlatform"], "uaPlatform")),
+        sec_ch_ua_platform: format!("\"{}\"", str_of(row, "uaPlatform")),
         hints: Hints {
             brands: brands
                 .iter()
-                .map(|of| ["brand", "version", "fullVersion"].map(|name| str_of(&of[name], name)))
+                .map(|of| ["brand", "version", "fullVersion"].map(|name| str_of(of, name)))
                 .collect(),
-            full_version: str_of(&f["fullVersion"], "fullVersion"),
-            platform: str_of(&row["uaPlatform"], "uaPlatform"),
-            platform_version: str_of(&row["platformVersion"], "platformVersion"),
-            architecture: str_of(&row["architecture"], "architecture"),
-            bitness: str_of(&row["bitness"], "bitness"),
-            model: str_of(&row["model"], "model"),
-            form_factors: row["formFactors"]
-                .as_array()
+            full_version: str_of(&f, "fullVersion"),
+            platform: str_of(row, "uaPlatform"),
+            platform_version: str_of(row, "platformVersion"),
+            architecture: str_of(row, "architecture"),
+            bitness: str_of(row, "bitness"),
+            model: str_of(row, "model"),
+            form_factors: row
+                .find_list("formFactors")
                 .expect("a platform row states `formFactors`")
                 .iter()
-                .map(|of| str_of(of, "form factor"))
+                .map(|of| of.get_string().to_owned())
                 .collect(),
             mobile,
-            wow64: row["wow64"]
-                .as_bool()
+            wow64: row
+                .find_bool("wow64")
                 .expect("a platform row states `wow64`"),
         },
     })

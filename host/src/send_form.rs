@@ -8,6 +8,8 @@
 //! first. Next diff: the record's recipe re-executed with the person's inputs in its sources, the page's own code
 //! composing the request. Its absence shows as a server refusing a signed request whose body the person changed.
 
+use apiclient_net_stack::base::json::json_reader;
+use apiclient_net_stack::base::values::Value;
 use apiclient_view::body::{Encoding, Leaf, LeafKind, NodeValue, Span};
 use apiclient_view::endpoint::ObservedRequest;
 use apiclient_view::surface::{ApiRow, Body, BodyContent, Example, Header, Param, Root, Segment};
@@ -153,15 +155,23 @@ fn known(spans: &[Span]) -> Option<String> {
     spans.iter().map(|s| s.text.as_deref()).collect()
 }
 
+fn json(text: &str) -> Option<Value> {
+    json_reader::read(
+        text.as_bytes(),
+        json_reader::JSON_PARSE_RFC,
+        json_reader::ABSOLUTE_MAX_DEPTH,
+    )
+}
+
 /// What `value` typed for a leaf that is not known to be a string is: JSON's own number, `true`, `false`, `null` or quoted
 /// string, else a string of what was typed.
 fn typed_kind(value: String) -> (LeafKind, String) {
-    match serde_json::from_str::<serde_json::Value>(&value) {
-        Ok(serde_json::Value::Number(_)) => (LeafKind::Number, value),
-        Ok(serde_json::Value::Bool(_)) => (LeafKind::Boolean, value),
-        Ok(serde_json::Value::Null) => (LeafKind::Null, value),
-        Ok(serde_json::Value::String(s)) => (LeafKind::String, s),
-        Ok(_) | Err(_) => (LeafKind::String, value),
+    match json(&value) {
+        Some(Value::Int(_) | Value::Double(_)) => (LeafKind::Number, value),
+        Some(Value::Bool(_)) => (LeafKind::Boolean, value),
+        Some(Value::None) => (LeafKind::Null, value),
+        Some(Value::String(s)) => (LeafKind::String, s),
+        Some(Value::Dict(_) | Value::List(_)) | None => (LeafKind::String, value),
     }
 }
 
@@ -758,7 +768,7 @@ fn reply_head(l: &mut Lines, r: &Reply) {
 
 /// `t` with each member and element of the JSON it is on a line of its own, its tokens untouched, or `t` where it is none.
 fn indented(t: &str) -> std::borrow::Cow<'_, str> {
-    if serde_json::from_str::<serde_json::Value>(t).is_err() {
+    if json(t).is_none() {
         return t.into();
     }
     let (mut out, mut depth, mut quoted, mut escaped) = (String::new(), 0usize, false, false);
