@@ -2,8 +2,8 @@
 //!
 //! Residual: of the encodings UTF-8, UTF-16 and windows-1252 are decoded. A page that names another ends its path by that name
 //! until its index is built.
-//! Residual: a text that is encoded is written as its example, so what of it is unknown is not known of its bytes. It comes with
-//! bytes that say where they came from.
+//! Residual: bytes say where they came from only as those of one whole text (`Bytes::said`). Bytes that a page puts together of several,
+//! or an encoder writes into an array, are known by their example alone, until each byte has a source of its own.
 
 use crate::given::{Given, GivenText};
 use crate::member::{Built, NEW, does, type_error};
@@ -17,7 +17,7 @@ use renderer_js::interpret::Interpreter;
 use renderer_js::object::{Class, Object, ObjectValue, Row};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
-use renderer_js::store::PLAIN;
+use renderer_js::store::{PLAIN, Store};
 use renderer_js::text;
 
 pub const ENCODER: &[Built] = &[
@@ -29,6 +29,13 @@ pub const ENCODER: &[Built] = &[
         Ok(Value::name(call.store().name("utf-8").0))
     }),
     does("encode", |call| {
+        let store: &Store = call.interpreter.store;
+        let given = call.given(0);
+        if given != Value::HOLE && text::has_parts(store, call.mem, given) {
+            let bytes = crate::body::encoded(store, call.mem, given);
+            let r = array_of_text(call.interpreter, call.mem, bytes);
+            return Ok(Value::object(r));
+        }
         let given = call
             .text_of(0)
             .map_or(String::new(), |given| given.to_string());
@@ -184,6 +191,80 @@ pub fn buffer(interpreter: &Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Ref
     buffer
 }
 
+/// A new buffer of the bytes that are the units of a text, which knows what of that is unknown.
+pub fn buffer_of_text(interpreter: &Interpreter<'_>, mem: &mut Mem, given: Value) -> Ref<Object> {
+    let store: &Store = interpreter.store;
+    let bytes: Vec<u8> = text::units(store, mem, given)
+        .iter()
+        .map(|unit| *unit as u8)
+        .collect();
+    let r = buffer(interpreter, mem, &bytes);
+    if text::has_parts(store, mem, given) {
+        let bytes = Bytes::at(mem, r);
+        mem.edit(bytes).said = given;
+    }
+    r
+}
+
+/// The same as a Uint8Array.
+pub fn array_of_text(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    given: Value,
+) -> Ref<Object> {
+    let count = text::len(interpreter.store, mem, given);
+    let window = Window {
+        buffer: buffer_of_text(interpreter, mem, given),
+        offset: 0,
+        length: Some(count),
+        element: Element::Uint8,
+    };
+    interpreter.typed_array(mem, window)
+}
+
+/// The bytes of a buffer or a view of one as the units of a text: that which they were made of where something of it is unknown.
+pub fn units_of(store: &Store, mem: &mut Mem, given: Value) -> Value {
+    if let Some(said) = said(store, mem, given) {
+        return said;
+    }
+    let bytes = bytes_of(mem, given);
+    text::of_latin1(mem, &bytes)
+}
+
+fn said(store: &Store, mem: &mut Mem, given: Value) -> Option<Value> {
+    let (buffer, start, count) = match buffer_of(mem, given) {
+        Some(buffer) => (buffer, 0, mem.get(Bytes::at(mem, buffer)).length()),
+        None => {
+            let window = Window::of(mem, given.as_object()?);
+            (
+                window.buffer,
+                window.offset,
+                window.now(mem)? * window.element.size(),
+            )
+        }
+    };
+    let said = mem.get(Bytes::at(mem, buffer)).said;
+    if said == Value::HOLE {
+        return None;
+    }
+    Some(text::cut(store, mem, said, start, count))
+}
+
+/// What a decoder makes of bytes that say it themselves, if it holds nothing back: see `said`.
+pub fn decoded(store: &Store, mem: &mut Mem, state: List<Value>, given: Value) -> Option<Value> {
+    let holds =
+        state.get(mem, LEFT) != Some(Value::HOLE) && state.get(mem, GOES_ON) == Some(Value::TRUE);
+    if holds || encoding(mem, state).starts_with("utf-16") {
+        return None;
+    }
+    // Each unit is then what the bytes say in any encoding but UTF-16.
+    let said = said(store, mem, given)?;
+    let is_ascii = text::units(store, mem, said)
+        .iter()
+        .all(|unit| *unit < 0x80);
+    is_ascii.then_some(said)
+}
+
 /// A new Uint8Array of the bytes.
 pub fn array(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> Ref<Object> {
     let window = Window {
@@ -198,11 +279,12 @@ pub fn array(interpreter: &mut Interpreter<'_>, mem: &mut Mem, given: &[u8]) -> 
 /// The cells of a decoder's `Row`: the place of its encoding in `LABELS`, "error mode" is fatal, "ignore BOM", "do not flush", "BOM
 /// seen", and the bytes of a character that has not ended.
 const ENCODING: u32 = 0;
-const FATAL: u32 = 1;
-const IGNORES_MARK: u32 = 2;
+pub const FATAL: u32 = 1;
+pub const IGNORES_MARK: u32 = 2;
 const GOES_ON: u32 = 3;
 const SAW_MARK: u32 = 4;
 const LEFT: u32 = 5;
+pub const CELLS: u32 = 6;
 
 fn cells(call: &Call<'_, '_>) -> List<Value> {
     let this: Ref<Object> = call.this_node();
@@ -213,48 +295,59 @@ fn cell(call: &Call<'_, '_>, i: u32) -> Value {
     cells(call).get(call.mem, i).expect("each of its cells")
 }
 
-fn encoding(call: &Call<'_, '_>) -> &'static str {
-    LABELS[cell(call, ENCODING).as_int().expect("a place") as usize].0
+fn encoding(mem: &Mem, state: List<Value>) -> &'static str {
+    let place = state.get(mem, ENCODING).and_then(|v| v.as_int());
+    LABELS[place.expect("a place") as usize].0
 }
 
 pub const DECODER: &[Built] = &[
     does(NEW, |call| {
-        let given = call.text_of(0).expect("a text").to_string();
-        let found = named(&given);
-        let found = found.and_then(|name| LABELS.iter().position(|of| of.0 == name));
-        let Some(place) = found.filter(|place| LABELS[*place].0 != "replacement") else {
-            let why = format!("The encoding label provided ('{given}') is invalid.");
-            let web = crate::member::web(call.interpreter.store);
-            let context = web.context_of(call.interpreter.store, call.mem, call.callee);
-            return Err(call.range_error(&web.refusal(context, &why)));
-        };
-        if !matches!(
-            LABELS[place].0,
-            "utf-8" | "utf-16le" | "utf-16be" | "windows-1252"
-        ) {
-            return Err(Stop::Gap("TextDecoder: an encoding that is not built"));
-        }
-        let [fatal, ignores] = [0, 1].map(|i| call.given_field(1, i));
-        let state = [
-            Value::int(place as i32),
-            fatal,
-            ignores,
-            Value::FALSE,
-            Value::FALSE,
-            Value::HOLE,
-        ];
-        let state = List::default().extend(call.mem, state);
+        let state = decoder(call)?;
         let state = Row::value(Row::of(call.mem, state));
         let r = platform::make(call.interpreter, call.mem, Home::TextDecoder, state);
         platform::made(call, r)
     }),
     does("encoding", |call| {
-        Ok(Value::name(call.store().name(encoding(call)).0))
+        Ok(name_of(call.store(), call.mem, cells(call)))
     }),
     does("fatal", |call| Ok(cell(call, FATAL))),
     does("ignoreBOM", |call| Ok(cell(call, IGNORES_MARK))),
     does("decode", decode),
 ];
+
+/// The cells of a decoder for what its constructor was given: a label, and options.
+pub fn decoder(call: &mut Call<'_, '_>) -> Result<List<Value>, Stop> {
+    let given = call.text_of(0).expect("a text").to_string();
+    let found = named(&given);
+    let found = found.and_then(|name| LABELS.iter().position(|of| of.0 == name));
+    let Some(place) = found.filter(|place| LABELS[*place].0 != "replacement") else {
+        let why = format!("The encoding label provided ('{given}') is invalid.");
+        let web = crate::member::web(call.interpreter.store);
+        let context = web.context_of(call.interpreter.store, call.mem, call.callee);
+        return Err(call.range_error(&web.refusal(context, &why)));
+    };
+    if !matches!(
+        LABELS[place].0,
+        "utf-8" | "utf-16le" | "utf-16be" | "windows-1252"
+    ) {
+        return Err(Stop::Gap("TextDecoder: an encoding that is not built"));
+    }
+    let [fatal, ignores] = [0, 1].map(|i| call.given_field(1, i));
+    let state = [
+        Value::int(place as i32),
+        fatal,
+        ignores,
+        Value::FALSE,
+        Value::FALSE,
+        Value::HOLE,
+    ];
+    Ok(List::default().extend(call.mem, state))
+}
+
+/// The name of a decoder's encoding.
+pub fn name_of(store: &Store, mem: &Mem, state: List<Value>) -> Value {
+    Value::name(store.name(encoding(mem, state)).0)
+}
 
 /// The units that windows-1252 has for 0x80 to 0x9F: Encoding, index-windows-1252.txt.
 const LATIN: [u16; 32] = [
@@ -322,48 +415,75 @@ fn of_utf16(given: &[u8], unit: fn([u8; 2]) -> u16) -> (Vec<u16>, usize, &[u8]) 
 
 /// decode ( input , options ).
 fn decode(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
-    let more = call.given_field(1, 0);
+    let more = call.given_field(1, 0) == Value::TRUE;
     let state = cells(call);
+    if call.given(0) != Value::HOLE
+        && !more
+        && let Some(said) = decoded(call.interpreter.store, call.mem, state, call.given(0))
+    {
+        state.set(call.mem, GOES_ON, Value::FALSE);
+        return Ok(said);
+    }
+    let given = match call.given(0) {
+        Value::HOLE => Vec::new(),
+        given => bytes_of(call.mem, given),
+    };
+    let Some(units) = go_on(call.interpreter.store, call.mem, state, given, more) else {
+        return Err(type_error(call, "The encoded data was not valid."));
+    };
+    Ok(text::of_units(call.mem, &units))
+}
+
+/// The units of the bytes behind those that a decoder's `state` holds back, or none where some are no text and that is an error.
+/// `more`: other bytes follow.
+pub fn go_on(
+    store: &Store,
+    mem: &mut Mem,
+    state: List<Value>,
+    new: Vec<u8>,
+    more: bool,
+) -> Option<Vec<u16>> {
+    let cell = |mem: &Mem, i| state.get(mem, i).expect("each of its cells");
     let mut given: Vec<u8> = Vec::new();
-    if cell(call, GOES_ON) == Value::TRUE {
-        let left = cell(call, LEFT).as_name();
-        let left = left.map(|_| text::units(call.store(), call.mem, cell(call, LEFT)));
+    if cell(mem, GOES_ON) == Value::TRUE {
+        let left = cell(mem, LEFT);
+        let left = left.as_name().map(|_| text::units(store, mem, left));
         given.extend(left.unwrap_or_default().iter().map(|unit| *unit as u8));
     } else {
-        state.set(call.mem, SAW_MARK, Value::FALSE);
+        state.set(mem, SAW_MARK, Value::FALSE);
     }
-    if call.given(0) != Value::HOLE {
-        given.extend(bytes_of(call.mem, call.given(0)));
-    }
-    let read = read(encoding(call), &given).expect("the constructor refuses what is not built");
+    given.extend(new);
+    let name = encoding(mem, state);
+    let read = read(name, &given).expect("the constructor refuses what is not built");
     let (mut units, mut wrong, left) = read;
-    let has_end = more != Value::TRUE;
-    let left = if has_end {
+    let left = if more {
+        let left: Vec<u16> = left.iter().map(|byte| u16::from(*byte)).collect();
+        Value::name(store.intern(renderer_base::Text::from_units(&left)).0)
+    } else {
         if !left.is_empty() {
             units.push(BAD);
             wrong += 1;
         }
         Value::HOLE
-    } else {
-        let left: Vec<u16> = left.iter().map(|byte| u16::from(*byte)).collect();
-        Value::name(
-            call.store()
-                .intern(renderer_base::Text::from_units(&left))
-                .0,
-        )
     };
-    state.set(call.mem, LEFT, left);
-    state.set(call.mem, GOES_ON, more);
-    if wrong > 0 && cell(call, FATAL) == Value::TRUE {
-        return Err(type_error(call, "The encoded data was not valid."));
+    state.set(mem, LEFT, left);
+    state.set(mem, GOES_ON, Value::boolean(more));
+    if wrong > 0 && cell(mem, FATAL) == Value::TRUE {
+        return None;
     }
-    let is_first = cell(call, SAW_MARK) == Value::FALSE && !units.is_empty();
+    let is_first = cell(mem, SAW_MARK) == Value::FALSE && !units.is_empty();
     if is_first {
-        state.set(call.mem, SAW_MARK, Value::TRUE);
-        let has_marks = encoding(call).starts_with("utf");
-        if has_marks && units[0] == 0xFEFF && cell(call, IGNORES_MARK) != Value::TRUE {
+        state.set(mem, SAW_MARK, Value::TRUE);
+        let has_marks = name.starts_with("utf");
+        if has_marks && units[0] == 0xFEFF && cell(mem, IGNORES_MARK) != Value::TRUE {
             units.remove(0);
         }
     }
-    Ok(text::of_units(call.mem, &units))
+    Some(units)
+}
+
+/// Whether the value is a buffer or a view of one.
+pub fn is_bytes(mem: &Mem, v: Value) -> bool {
+    let is = |r: Ref<Object>| mem.get(r).is(Class::TypedArray) || mem.get(r).is(Class::DataView);
+    buffer_of(mem, v).is_some() || v.as_object().is_some_and(is)
 }

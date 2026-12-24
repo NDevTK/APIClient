@@ -143,10 +143,7 @@ fn made(s: &mut Step<'_, '_>, blob: Ref<blob::Blob>) -> Value {
     let kind = text::whole(store, s.mem, kind).to_string();
     match s.number(C) as i32 % 4 {
         BINARY => whole,
-        BUFFER => {
-            let bytes = body::bytes(store, s.mem, whole);
-            Value::object(encoding::buffer(s.interpreter, s.mem, &bytes))
-        }
+        BUFFER => Value::object(encoding::buffer_of_text(s.interpreter, s.mem, whole)),
         DATA => {
             let kind = match kind.is_empty() {
                 true => "application/octet-stream",

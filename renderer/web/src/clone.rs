@@ -6,6 +6,7 @@ use crate::member::web;
 use crate::platform;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_idl::Home;
+use renderer_js::bytes::{Bytes, Window};
 use renderer_js::keys;
 use renderer_js::machine::{A, B, C, Machine, Next, OWN, Step};
 use renderer_js::map::Map;
@@ -36,9 +37,6 @@ const PLACE: u32 = 4;
 
 /// StructuredSerializeWithTransfer and StructuredDeserialize of the value in `A`, for the member whose context `B` has. `C` is a
 /// `Map` of objects to those that stand for them, which are what was transferred, or a hole.
-///
-/// Residual: an ArrayBuffer and its views. They come with the typed arrays of the language; until then a path that clones one ends
-/// by that name.
 pub fn clone(s: &mut Step<'_, '_>) -> Next {
     /// A `Map` of the objects that were copied to their copies.
     const SEEN: usize = OWN;
@@ -271,8 +269,21 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
             let new = s.interpreter.object_of(s.mem, Class::Ordinary, above, &[]);
             (new, Some(Filling::Properties), Value::HOLE)
         }
-        Class::Buffer | Class::TypedArray | Class::DataView => {
-            return Err(Next::Gap("the clone of a buffer"));
+        Class::Buffer => return buffer(s, seen, r).map(Value::object),
+        Class::TypedArray | Class::DataView => {
+            let window = Window::of(s.mem, r);
+            let window = Window {
+                buffer: buffer(s, seen, window.buffer)?,
+                ..window
+            };
+            let new = if class == Class::TypedArray {
+                s.interpreter.typed_array(s.mem, window)
+            } else {
+                let above = intrinsic(s, Intrinsic::DataViewPrototype);
+                s.interpreter
+                    .object_of(s.mem, class, above, &window.cells())
+            };
+            (new, None, Value::HOLE)
         }
         Class::Platform if platform::implements(store, s.mem, r, Home::Blob) => {
             let (state, home) = (
@@ -311,6 +322,29 @@ fn copy(s: &mut Step<'_, '_>, seen: usize, open: usize, v: Value) -> Result<Valu
         Row::push(s.mem, open, frame);
     }
     s.work.charge(4);
+    Ok(new)
+}
+
+/// The buffer that stands for this one: what was transferred, or a copy.
+fn buffer(s: &mut Step<'_, '_>, seen: Ref<Map>, r: Ref<Object>) -> Result<Ref<Object>, Next> {
+    let (store, me) = (s.interpreter.store, Value::object(r));
+    if let Some(entry) = Map::get(store, s.mem, seen, me) {
+        return Ok(entry.value.as_object().expect("a copy is an object"));
+    }
+    let old = Bytes::at(s.mem, r);
+    let of = s.mem.get(old);
+    if of.is_detached() {
+        let context = s.at(B).as_int().expect("the member's context");
+        let why = "An ArrayBuffer is detached and could not be cloned.";
+        return Err(exception::next_of(s, context, "DataCloneError", why));
+    }
+    let (length, most) = (of.length(), of.is_resizable().then_some(of.most));
+    let new = Bytes::of(s.mem, length, most);
+    s.work.charge(1 + u64::from(length / 8));
+    Bytes::copy(s.mem, old, 0, new, 0, length);
+    let above = s.interpreter.intrinsic(s.mem, Intrinsic::BufferPrototype);
+    let new = s.interpreter.buffer_under(s.mem, new, above);
+    Map::add(store, s.mem, seen, me, Value::object(new), Value::HOLE);
     Ok(new)
 }
 

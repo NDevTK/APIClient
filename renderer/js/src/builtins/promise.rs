@@ -191,6 +191,8 @@ pub enum Reaction {
     Resumes,
     /// An asynchronous generator that has ended, for the value of its `return`.
     Ended,
+    /// A machine of the host: its number, and what it is given in front of the value and of whether that was thrown.
+    Runs,
 }
 
 /// The kinds of a job, which its `Row` begins with.
@@ -203,6 +205,11 @@ const RUNS: i32 = 3;
 
 pub fn is_promise(mem: &Mem, v: Value) -> bool {
     v.as_object().is_some_and(|r| mem.get(r).is(Class::Promise))
+}
+
+pub fn is_pending(mem: &Mem, promise: Value) -> bool {
+    let r = promise.as_object().expect("a promise");
+    mem.get(r).own_cell(STATE) == Value::int(PENDING)
 }
 
 /// Whether nobody handles the promise, and what it was settled with.
@@ -287,6 +294,11 @@ impl Interpreter<'_> {
                 &[Value::int(REACTS), reaction, Value::int(state), value],
             );
         }
+    }
+
+    /// Settles a pending promise with a value that is no object, or one that the host knows to have no `then`.
+    pub fn fulfil(&self, mem: &mut Mem, promise: Value, value: Value) {
+        self.conclude(mem, promise, FULFILLED, value);
     }
 
     pub fn reject(&self, mem: &mut Mem, promise: Value, reason: Value) {
@@ -459,6 +471,10 @@ pub fn job(s: &mut Step<'_, '_>) -> Next {
                     .set_own_cell(generator::STATE, Value::int(generator::ENDED));
                 let how = Value::int(if rejected { THROW } else { NEXT });
                 return s.run_last(Machine::Drain, [first, value, Value::TRUE, how]);
+            }
+            if kind == Value::int(Reaction::Runs as i32) {
+                let machine = Machine::of(first.as_int().expect("a machine's number"));
+                return s.run_last(machine, [part(2), value, Value::boolean(rejected)]);
             }
             let handler = part(if rejected { 3 } else { 2 });
             s.set(REJECT, Value::boolean(rejected));

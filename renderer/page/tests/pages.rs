@@ -362,3 +362,62 @@ fn an_unknown_that_has_no_example_is_named_where_a_text_is_taken() {
         "{rest:?}"
     );
 }
+
+/// What is unknown stays so on its way through bytes: an encoder, a stream, and a decoder.
+#[test]
+fn bytes_say_what_of_them_is_unknown() {
+    let store = renderer_page::store();
+    let mut pages = Pages::new(&store);
+    pages.asks_writes = true;
+    let mut world = World::new(&renderer_page::heap(1 << 32));
+    let sources = [
+        ("location.href", "http://a.example/p"),
+        ("window.name", "held"),
+    ];
+    pages.open(&mut world, &Visit::of(&sources));
+    let markup = r#"<script>(async () => {
+        const text = "/x?" + name, decode = bytes => new TextDecoder().decode(bytes);
+        location = decode(new TextEncoder().encode(text));
+        location = decode((await new Response(text).body.getReader().read()).value);
+        location = await new Response(new Blob([text]).stream()).text();
+        location = decode(await new Response(new Uint8Array(await new Response(text).arrayBuffer())).bytes());
+        const reader = new Blob([text]).stream().pipeThrough(new TextDecoderStream()).getReader();
+        location = (await reader.read()).value;
+        const bytes = new TextEncoder().encode(text); bytes[0] = 47; location = decode(bytes);
+    })();</script>"#;
+    let parser = Pages::parser(&world);
+    let markup = Value::name(store.name(markup).0);
+    Parser::feed(&mut world.mem, parser, markup);
+    Parser::close(&mut world.mem, parser);
+    let mut told = Vec::new();
+    loop {
+        match pages.run(&mut world, &mut Work::new(1 << 20)) {
+            Rest::Goes { text, .. } => {
+                let len = text::len(&store, &world.mem, text);
+                let runs = text::runs(&store, &world.mem, text, 0, len);
+                let text = text::whole(&store, &world.mem, text).to_string();
+                told.push(format!("{text} from {}", runs[0].at));
+            }
+            Rest::Leaves(Leaves::To(of)) => {
+                let address = world.mem.get(of.request).address;
+                if !text::has_parts(&store, &world.mem, address) {
+                    told.push("nothing".to_owned());
+                }
+            }
+            Rest::Waits { .. } => {}
+            Rest::Done => break,
+            Rest::Script(interpret::Rest::Missing(code)) => {
+                renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            Rest::Script(interpret::Rest::Read { text, entry }) => {
+                renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
+            }
+            rest => panic!("{rest:?}"),
+        }
+    }
+    assert_eq!(pages.threw(), [""; 0]);
+    let mut expected = vec!["/x?held from 3"; 5];
+    // Who writes one byte has bytes of its own.
+    expected.push("nothing");
+    assert_eq!(told, expected);
+}

@@ -419,6 +419,10 @@ impl<'s> Interpreter<'s> {
         self.error(mem, Intrinsic::TypeErrorPrototype, text)
     }
 
+    pub fn range_error(&mut self, mem: &mut Mem, text: &str) -> Value {
+        self.error(mem, Intrinsic::RangeErrorPrototype, text)
+    }
+
     /// ECMAScript §7.1.19 ToPropertyKey ( argument ) of a primitive value.
     ///
     /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the

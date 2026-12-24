@@ -260,6 +260,11 @@ fn a_rejection_that_nobody_handles_is_told_as_in_chrome() {
 }
 
 #[test]
+fn streams_carry_bodies_as_in_chrome() {
+    check("streams");
+}
+
+#[test]
 fn a_document_is_opened_again_as_in_chrome() {
     check("reopened");
 }

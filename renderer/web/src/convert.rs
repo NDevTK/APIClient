@@ -150,7 +150,10 @@ pub fn now(interpreter: &mut Interpreter<'_>, mem: &mut Mem, to: TypeId, v: Valu
             Ok(v) => of_word(store, mem, name, words, v),
             other => other.into(),
         },
-        Type::Fields(of) if is_nothing => Now::Is(defaults(store, mem, of)),
+        Type::Fields(of) if is_nothing => match fields(of).find(|of| of.2 == Given::Required) {
+            Some(_) => Now::Wrong(format!("The provided value is not of type '{}'.", of.name)),
+            None => Now::Is(defaults(store, mem, of)),
+        },
         Type::Fields(_) if v.as_object().is_some() => Now::Runs,
         Type::Fields(of) => Now::Wrong(format!("The provided value is not of type '{}'.", of.name)),
         Type::Sequence(_) | Type::Frozen(_) | Type::Observable(_) | Type::Record(..) => {
