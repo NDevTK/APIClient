@@ -1,8 +1,8 @@
 /* What a document's last whole paint leaves for the frames after it: CSS 2.1 §E.2's offers in their order, and which marks of the
  * frame each laid. A change that reaches ink alone (core/css/css_property_consumer.h) leaves the boxes and their order, so the
  * next frame lays the marks of the offers it reached and takes every other's from that frame, as Blink's PaintController takes a
- * valid display item client's. So does one a transform was written for that was a transform before, whose box is on a plane of its
- * own both times: nothing outside it stands elsewhere, unless a scroll bar came or went for how far it reaches.
+ * valid display item client's. So does one that moves a box by its transform and leaves it the root of a stacking
+ * context: nothing outside that box stands elsewhere, unless a scroll bar came or went for how far it reaches.
  *
  * It is part of the running flow's kept layout (core/layout/layout_job.h), and is of the elements that layout is of: a write that
  * drops the layout drops it, so no element it names was removed. */
@@ -23,6 +23,7 @@ typedef struct {
     lxb_dom_element_t *el;
     PaintStep          step;
     uint32_t           from, to;
+    bool               forms;     /* it is of the box of `el` as the root of a stacking context (kept_paint_add writes it) */
 } KeptOffer;
 
 typedef struct {
@@ -45,7 +46,8 @@ void kept_paint_add(KeptPaint *k, const KeptOffer *offer);
    `writes`. */
 void kept_paint_written(KeptPaint *k, lxb_dom_element_t *el, uint64_t writes);
 /* Whether the next frame may take marks of it after the flow's `writes` ink writes: it saw each, none was of everything, and they
-   leave the order as it is, none of the elements having become a group of its own or stopped being one. Reads their styles. */
+   leave the order as it is, none of the elements having become the root of a stacking context or a group of its own, or
+   stopped being one. Reads their styles. */
 bool kept_paint_order_stands(const KeptPaint *k, uint64_t writes);
 /* Whether an offer of `el` lays what it laid: neither it, nor anything above or below it in the flat tree, was written. A box's
    lines hold the text of the inline boxes on them, and a table's borders its cells'. Asked after kept_paint_index, which is made
