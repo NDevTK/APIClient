@@ -10,7 +10,7 @@ use crate::map::Map;
 use crate::number;
 use crate::object::{Class, Object, ObjectValue, Row, tag as tags};
 use crate::operate::{self, Kind};
-use crate::property::Key;
+use crate::property::{Descriptor, Key};
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN};
 use crate::text::{self, Flat, View};
@@ -628,17 +628,10 @@ pub fn revive(s: &mut Step<'_, '_>) -> Next {
                 let given = [s.at(VALUE), key.kept(), Value::FALSE];
                 return s.run(Machine::Delete, given, NOW, 5);
             }
-            // A property that is not to be written is left as it is.
-            s.catch_at(7);
-            s.create(s.object(VALUE), key, v, 8)
-        }
-        7 => {
-            s.caught();
-            s.to(5)
-        }
-        8 => {
-            s.catch_no_more();
-            s.to(5)
+            // A property that refuses the value is left as it is.
+            let to = crate::convert::descriptor_row(s.mem, &Descriptor::data(v, PLAIN));
+            let given = [s.at(VALUE), key.kept(), to, Value::TRUE];
+            s.run(Machine::Define, given, NOW, 5)
         }
         _ => {
             let above = s.mem.get(s.interpreter.realm).object_prototype;

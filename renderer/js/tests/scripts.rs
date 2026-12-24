@@ -671,6 +671,51 @@ fn built_ins_of_texts_and_arrays() {
 }
 
 #[test]
+fn bytes_are_read_from_and_written_as_text() {
+    check(
+        r#"
+            var A=Uint8Array; for (var f of [()=>A.fromHex("0aFf"), ()=>A.fromHex(1), ()=>A.fromBase64("AQID"), ()=>A.fromBase64("AQ=="), ()=>A.fromBase64("AQ"), ()=>A.fromBase64(" A Q ="), ()=>A.fromBase64("AR=="), ()=>A.fromBase64("AR==",{lastChunkHandling:"strict"}), ()=>A.fromBase64("AQ",{lastChunkHandling:"strict"}), ()=>A.fromBase64("AQIDBA",{lastChunkHandling:"stop-before-partial"}), ()=>A.fromBase64("-_-_"), ()=>A.fromBase64("-_-_",{alphabet:"base64url"}), ()=>A.fromBase64("a",{alphabet:"x"}), ()=>A.fromBase64("a",{lastChunkHandling:"x"}), ()=>A.fromBase64("AQ==A"), ()=>A.fromBase64("AQID=" ), ()=>A.fromBase64("=" ), ()=>A.fromBase64(5), ()=>A.fromBase64("a",5), ()=>new A([1,2]).toBase64(), ()=>new A([1,2]).toBase64({omitPadding:true}), ()=>new A([251,255]).toBase64({alphabet:"base64url"}), ()=>new A([1,255]).toHex(), ()=>JSON.stringify(new A(2).setFromHex("010203")), ()=>JSON.stringify(new A(2).setFromBase64("AQIDBA")), ()=>JSON.stringify(new A(4).setFromBase64("AQIDBA")), ()=>JSON.stringify(new A(5).setFromBase64("AQIDBA",{lastChunkHandling:"stop-before-partial"})), ()=>new Int8Array(1).toHex.call(new Int8Array(1)), ()=>A.prototype.toHex.call(new Int8Array(1)), ()=>{var a=new A(3);try{a.setFromHex("01zz")}catch(e){return a+String(e)}}, ()=>{var a=new A(4);try{a.setFromBase64("AQID!!")}catch(e){return a+String(e)}}, ()=>A.prototype.setFromHex.call(1), ()=>A.fromBase64("AQI=\\n"), ()=>A.fromBase64("AQI",{}).length]) try { print("ok", String(f())) } catch (e) { print(String(f).slice(4), e) }
+            "#,
+        &[
+            "ok 10,255",
+            "A.fromHex(1) TypeError: input argument must be a string",
+            "ok 1,2,3",
+            "ok 1",
+            "ok 1",
+            "A.fromBase64(\" A Q =\") SyntaxError: Found a character that cannot be part of a valid base64 string.",
+            "ok 1",
+            "A.fromBase64(\"AR==\",{lastChunkHandling:\"strict\"}) SyntaxError: The base64 input terminates with non-zero padding bits.",
+            "A.fromBase64(\"AQ\",{lastChunkHandling:\"strict\"}) SyntaxError: The base64 input terminates with a single character, excluding padding (=).",
+            "ok 1,2,3",
+            "A.fromBase64(\"-_-_\") SyntaxError: Found a character that cannot be part of a valid base64 string.",
+            "ok 251,255,191",
+            "A.fromBase64(\"a\",{alphabet:\"x\"}) TypeError: invalid option x",
+            "A.fromBase64(\"a\",{lastChunkHandling:\"x\"}) TypeError: invalid option x",
+            "A.fromBase64(\"AQ==A\") SyntaxError: Found a character that cannot be part of a valid base64 string.",
+            "A.fromBase64(\"AQID=\" ) SyntaxError: Found a character that cannot be part of a valid base64 string.",
+            "A.fromBase64(\"=\" ) SyntaxError: Found a character that cannot be part of a valid base64 string.",
+            "A.fromBase64(5) TypeError: input argument must be a string",
+            "A.fromBase64(\"a\",5) TypeError: invalid_argument",
+            "ok AQI=",
+            "ok AQI",
+            "ok -_8=",
+            "ok 01ff",
+            "ok {\"read\":4,\"written\":2}",
+            "ok {\"read\":0,\"written\":0}",
+            "ok {\"read\":6,\"written\":4}",
+            "ok {\"read\":4,\"written\":3}",
+            "new Int8Array(1).toHex.call(new Int8Array(1)) TypeError: Cannot read properties of undefined (reading 'call')",
+            "A.prototype.toHex.call(new Int8Array(1)) TypeError: Method Uint8Array.prototype.toHex called on incompatible receiver [object Int8Array]",
+            "ok 1,0,0SyntaxError: Input string must contain hex characters in even length",
+            "ok 1,2,3,0SyntaxError: Found a character that cannot be part of a valid base64 string.",
+            "A.prototype.setFromHex.call(1) TypeError: this is not a typed array.",
+            "A.fromBase64(\"AQI=\\\\n\") SyntaxError: Found a character that cannot be part of a valid base64 string.",
+            "ok 2",
+        ],
+    );
+}
+
+#[test]
 fn classes_have_fields_accessors_and_a_heritage() {
     check(
         r#"
@@ -954,6 +999,178 @@ fn json_is_read_and_written() {
 }
 
 #[test]
+fn messages_show_values() {
+    check(
+        r#"
+            var U = Uint8Array, P = U.prototype, p=print;
+            function t(f){try{p('ok',String(f()))}catch(e){p(String(f).slice(6),e)}}
+            class K{}; class L extends U{}
+            for (let r of [[],{},new K,new L(1),1,'a',null,undefined,new Map,()=>1,Symbol('q'),new Date(0),{[Symbol.toStringTag]:'Z'},Object.create(null),b=>1,new ArrayBuffer(1),new DataView(new ArrayBuffer(1)), /a/, new Error('x'), Promise.resolve(), function*(){}(), 1n, true, new Proxy({},{}), (function(){return arguments})(), Math, JSON, Object.assign(function(){}, {})]) {
+             t(()=>P.at.call(r)); t(()=>Map.prototype.get.call(r)); t(()=>Object.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r)); t(()=>BigInt.asIntN(8,r)); t(()=>BigInt(r)); }
+            t(()=>new BigInt64Array([undefined])); t(()=>new BigInt64Array(['x'])); t(()=>new BigInt64Array([1.5])); t(()=>new BigInt64Array(1).fill(1)); t(()=>BigInt(1.5));
+            t(()=>Object.seal(new U(1))); t(()=>Object.freeze(new U(0))); t(()=>Object.preventExtensions(new U(1))); t(()=>Object.defineProperty(new U(1), -1, { value: 1 })); t(()=>Object.defineProperty(new U(1), '-0', { value: 1 })); t(()=>Object.defineProperty(new U(1), 0, { value: 1, enumerable:false })); t(()=>{'use strict'; Reflect.set(new U(1),0,1n)}); t(()=>{'use strict'; delete new U(1)[0]}); t(()=>Object.seal(new U(new ArrayBuffer(1,{maxByteLength:2})))); t(()=>Object.preventExtensions(new U(new ArrayBuffer(1,{maxByteLength:2}))));
+            "#,
+        &[
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object Array]",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver [object Array]",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Array]",
+            "ok 0",
+            "ok 0",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Object>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<Object>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Object>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Object] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Object] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<K>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<K>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<K>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Object] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Object] to a BigInt",
+            "ok 0",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver [object Uint8Array]",
+            "ok 1",
+            "ok 0",
+            "ok 0",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver 1",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver 1",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver 1",
+            "gInt.asIntN(8,r) TypeError: Cannot convert 1 to a BigInt",
+            "ok 1",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver a",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver a",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver a",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert a to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert a to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver null",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver null",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver null",
+            "gInt.asIntN(8,r) TypeError: Cannot convert null to a BigInt",
+            "gInt(r) TypeError: Cannot convert null to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver undefined",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver undefined",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver undefined",
+            "gInt.asIntN(8,r) TypeError: Cannot convert undefined to a BigInt",
+            "gInt(r) TypeError: Cannot convert undefined to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Map>",
+            "ok undefined",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Map>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Map] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Map] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver ()=>1",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver ()=>1",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver ()=>1",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert ()=>1 to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert ()=>1 to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver Symbol(q)",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver Symbol(q)",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver Symbol(q)",
+            "gInt.asIntN(8,r) TypeError: Cannot convert Symbol(q) to a BigInt",
+            "gInt(r) TypeError: Cannot convert Symbol(q) to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object Date]",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver [object Date]",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Date]",
+            "gInt.asIntN(8,r) TypeError: Cannot convert 0 to a BigInt",
+            "ok 0",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Object>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<Object>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Object>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Z] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Z] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object Object]",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver [object Object]",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Object]",
+            "gInt.asIntN(8,r) TypeError: Cannot convert object to primitive value",
+            "gInt(r) TypeError: Cannot convert object to primitive value",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver b=>1",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver b=>1",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver b=>1",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert b=>1 to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert b=>1 to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<ArrayBuffer>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<ArrayBuffer>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<ArrayBuffer>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object ArrayBuffer] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object ArrayBuffer] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<DataView>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<DataView>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<DataView>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object DataView] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object DataView] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object RegExp]",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver [object RegExp]",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object RegExp]",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert /a/ to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert /a/ to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver Error: x",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver Error: x",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver Error: x",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert Error: x to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert Error: x to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Promise>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<Promise>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Promise>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Promise] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Promise] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object Generator]",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver [object Generator]",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Generator]",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Generator] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Generator] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver 1",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver 1",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver 1",
+            "ok 1",
+            "ok 1",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver true",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver true",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver true",
+            "ok 1",
+            "ok 1",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Object>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<Object>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Object>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Object] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Object] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Object>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<Object>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Object>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Arguments] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Arguments] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Object>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<Object>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Object>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object Math] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object Math] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver #<Object>",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver #<Object>",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver #<Object>",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert [object JSON] to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert [object JSON] to a BigInt",
+            "at.call(r) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver function(){}",
+            "p.prototype.get.call(r) TypeError: Method Map.prototype.get called on incompatible receiver function(){}",
+            "ject.getOwnPropertyDescriptor(Object.getPrototypeOf(P),'length').get.call(r) TypeError: Method get TypedArray.prototype.length called on incompatible receiver function(){}",
+            "gInt.asIntN(8,r) SyntaxError: Cannot convert function(){} to a BigInt",
+            "gInt(r) SyntaxError: Cannot convert function(){} to a BigInt",
+            "w BigInt64Array([undefined]) TypeError: Cannot convert undefined to a BigInt",
+            "w BigInt64Array(['x']) SyntaxError: Cannot convert x to a BigInt",
+            "w BigInt64Array([1.5]) TypeError: Cannot convert 1.5 to a BigInt",
+            "w BigInt64Array(1).fill(1) TypeError: Cannot convert 1 to a BigInt",
+            "gInt(1.5) RangeError: The number 1.5 cannot be converted to a BigInt because it is not an integer",
+            "ject.seal(new U(1)) TypeError: Cannot seal array buffer views with elements",
+            "ok ",
+            "ok 0",
+            "ject.defineProperty(new U(1), -1, { value: 1 }) TypeError: Invalid typed array index",
+            "ject.defineProperty(new U(1), '-0', { value: 1 }) TypeError: Invalid typed array index",
+            "ject.defineProperty(new U(1), 0, { value: 1, enumerable:false }) TypeError: Cannot redefine property: 0",
+            "use strict'; Reflect.set(new U(1),0,1n)} TypeError: Cannot convert a BigInt value to a number",
+            "use strict'; delete new U(1)[0]} TypeError: Cannot delete property '0' of [object Uint8Array]",
+            "ject.seal(new U(new ArrayBuffer(1,{maxByteLength:2}))) TypeError: Cannot seal",
+            "ject.preventExtensions(new U(new ArrayBuffer(1,{maxByteLength:2}))) TypeError: Cannot prevent extensions",
+        ],
+    );
+}
+
+#[test]
 fn regular_expressions_find_and_replace() {
     check(
         r#"
@@ -1031,6 +1248,241 @@ fn templates_join_and_tag() {
             "true false",
             "TypeError: Cannot convert a Symbol value to a string",
             "a\\n1b kt",
+        ],
+    );
+}
+
+#[test]
+fn typed_array_methods_name_themselves() {
+    check(
+        r#"
+            function t(f){try{print('ok',String(f()))}catch(e){print(String(f).slice(6),e)}}
+            var U=Uint8Array, P=U.prototype, T=Object.getPrototypeOf(P), gone=new U(4); gone.buffer.transfer();
+            for (let k of Object.getOwnPropertyNames(T).sort()) if (!['constructor', 'keys', 'reduce', 'findLastIndex'].includes(k) && typeof Object.getOwnPropertyDescriptor(T,k).value=='function') { try { print(k, T[k].call([])) } catch (e) { print(k, e+'') } try { print(k, T[k].call(gone, x=>1)) } catch (e) { print(k, e+'') } }
+            class S extends U { static get [Symbol.species]() { return S.k } } S.k=function(){return []}; var s=new S(2);
+            for (let k of ['map','filter','slice','subarray']) { try { print(k, s[k](x=>1)) } catch (e) { print(k, e+'') } }
+            S.k=function(){return new U(0)}; for (let k of ['map','filter','slice','subarray']) { try { print(k, s[k](x=>1)) } catch (e) { print(k, e+'') } }
+            S.k=function(){return new BigInt64Array(9)}; for (let k of ['map','filter','slice','subarray']) { try { print(k, s[k](x=>1)) } catch (e) { print(k, e+'') } }
+            S.k=function(){return gone}; for (let k of ['map','filter','slice','subarray']) { try { print(k, s[k](x=>1)) } catch (e) { print(k, e+'') } }
+            S.k=5; t(()=>s.map(x=>1)); S.k=()=>1; t(()=>s.map(x=>1)); t(()=>U.of.call(function(){return []})); t(()=>U.of.call(function(){return new U(0)},1)); t(()=>U.from.call(function(){return new U(0)},[1]));
+            t(()=>U.of.call(Array,1)); t(()=>U.from.call({},1)); t(()=>U.from([],1)); t(()=>U.from([1n])); t(()=>new U({length:-1}).length); t(()=>new U([1,2],5).length);
+            print(typeof (function*(){}).constructor, Object.getPrototypeOf(function*(){}).constructor.name, String(BigInt(new Date(0))));
+            "#,
+        &[
+            "at TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object Array]",
+            "at TypeError: Cannot perform %TypedArray%.prototype.at on a detached or out-of-bounds ArrayBuffer",
+            "copyWithin TypeError: this is not a typed array.",
+            "copyWithin TypeError: Cannot perform %TypedArray%.prototype.copyWithin on a detached or out-of-bounds ArrayBuffer",
+            "entries TypeError: this is not a typed array.",
+            "entries TypeError: Cannot perform %TypedArray%.prototype.entries on a detached or out-of-bounds ArrayBuffer",
+            "every TypeError: this is not a typed array.",
+            "every TypeError: Cannot perform %TypedArray%.prototype.every on a detached or out-of-bounds ArrayBuffer",
+            "fill TypeError: this is not a typed array.",
+            "fill TypeError: Cannot perform %TypedArray%.prototype.fill on a detached or out-of-bounds ArrayBuffer",
+            "filter TypeError: this is not a typed array.",
+            "filter TypeError: Cannot perform %TypedArray%.prototype.filter on a detached or out-of-bounds ArrayBuffer",
+            "find TypeError: this is not a typed array.",
+            "find TypeError: Cannot perform %TypedArray%.prototype.find on a detached or out-of-bounds ArrayBuffer",
+            "findIndex TypeError: this is not a typed array.",
+            "findIndex TypeError: Cannot perform %TypedArray%.prototype.findIndex on a detached or out-of-bounds ArrayBuffer",
+            "findLast TypeError: this is not a typed array.",
+            "findLast TypeError: Cannot perform %TypedArray%.prototype.findLast on a detached or out-of-bounds ArrayBuffer",
+            "forEach TypeError: this is not a typed array.",
+            "forEach TypeError: Cannot perform %TypedArray%.prototype.forEach on a detached or out-of-bounds ArrayBuffer",
+            "includes TypeError: this is not a typed array.",
+            "includes TypeError: Cannot perform %TypedArray%.prototype.includes on a detached or out-of-bounds ArrayBuffer",
+            "indexOf TypeError: this is not a typed array.",
+            "indexOf TypeError: Cannot perform %TypedArray%.prototype.indexOf on a detached or out-of-bounds ArrayBuffer",
+            "join TypeError: Method %TypedArray%.prototype.join called on incompatible receiver [object Array]",
+            "join TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer",
+            "lastIndexOf TypeError: this is not a typed array.",
+            "lastIndexOf TypeError: Cannot perform %TypedArray%.prototype.lastIndexOf on a detached or out-of-bounds ArrayBuffer",
+            "map TypeError: this is not a typed array.",
+            "map TypeError: Cannot perform %TypedArray%.prototype.map on a detached or out-of-bounds ArrayBuffer",
+            "reduceRight TypeError: this is not a typed array.",
+            "reduceRight TypeError: Cannot perform %TypedArray%.prototype.reduceRight on a detached or out-of-bounds ArrayBuffer",
+            "reverse TypeError: this is not a typed array.",
+            "reverse TypeError: Cannot perform %TypedArray%.prototype.reverse on a detached or out-of-bounds ArrayBuffer",
+            "set TypeError: this is not a typed array.",
+            "set TypeError: Cannot perform %TypedArray%.prototype.set on a detached or out-of-bounds ArrayBuffer",
+            "slice TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver [object Array]",
+            "slice TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer",
+            "some TypeError: this is not a typed array.",
+            "some TypeError: Cannot perform %TypedArray%.prototype.some on a detached or out-of-bounds ArrayBuffer",
+            "sort TypeError: Method %TypedArray%.prototype.sort called on incompatible receiver [object Array]",
+            "sort TypeError: Cannot perform %TypedArray%.prototype.sort on a detached or out-of-bounds ArrayBuffer",
+            "subarray TypeError: Method %TypedArray%.prototype.subarray called on incompatible receiver [object Array]",
+            "subarray TypeError: Cannot perform Construct on a detached ArrayBuffer",
+            "toLocaleString TypeError: Method %TypedArray%.prototype.toLocaleString called on incompatible receiver [object Array]",
+            "toLocaleString TypeError: Cannot perform %TypedArray%.prototype.toLocaleString on a detached or out-of-bounds ArrayBuffer",
+            "toReversed TypeError: Method %TypedArray%.prototype.toReversed called on incompatible receiver [object Array]",
+            "toReversed TypeError: Cannot perform %TypedArray%.prototype.toReversed on a detached or out-of-bounds ArrayBuffer",
+            "toSorted TypeError: Method %TypedArray%.prototype.toSorted called on incompatible receiver [object Array]",
+            "toSorted TypeError: Cannot perform %TypedArray%.prototype.toSorted on a detached or out-of-bounds ArrayBuffer",
+            "toString ",
+            "toString TypeError: Cannot perform %TypedArray%.prototype.join on a detached or out-of-bounds ArrayBuffer",
+            "values TypeError: this is not a typed array.",
+            "values TypeError: Cannot perform %TypedArray%.prototype.values on a detached or out-of-bounds ArrayBuffer",
+            "with TypeError: this is not a typed array.",
+            "with TypeError: Cannot perform %TypedArray%.prototype.with on a detached or out-of-bounds ArrayBuffer",
+            "map TypeError: Method %TypedArray%.prototype.map called on incompatible receiver [object Array]",
+            "filter TypeError: Method %TypedArray%.prototype.filter called on incompatible receiver [object Array]",
+            "slice TypeError: Method %TypedArray%.prototype.slice called on incompatible receiver [object Array]",
+            "subarray TypeError: Method %TypedArray%.prototype.subarray called on incompatible receiver [object Array]",
+            "map TypeError: Derived TypedArray constructor created an array which was too small",
+            "filter TypeError: Derived TypedArray constructor created an array which was too small",
+            "slice TypeError: Derived TypedArray constructor created an array which was too small",
+            "subarray ",
+            "map TypeError: Cannot convert 1 to a BigInt",
+            "filter TypeError: Cannot convert 0 to a BigInt",
+            "slice TypeError: Cannot mix BigInt and other types, use explicit conversions",
+            "subarray 0,0,0,0,0,0,0,0,0",
+            "map TypeError: Cannot perform %TypedArray%.prototype.map on a detached or out-of-bounds ArrayBuffer",
+            "filter TypeError: Cannot perform %TypedArray%.prototype.filter on a detached or out-of-bounds ArrayBuffer",
+            "slice TypeError: Cannot perform %TypedArray%.prototype.slice on a detached or out-of-bounds ArrayBuffer",
+            "subarray TypeError: Cannot perform %TypedArray%.prototype.subarray on a detached or out-of-bounds ArrayBuffer",
+            "map(x=>1) TypeError: object.constructor[Symbol.species] is not a constructor",
+            "map(x=>1) TypeError: object.constructor[Symbol.species] is not a constructor",
+            "of.call(function(){return []}) TypeError: Method %TypedArray%.of called on incompatible receiver [object Array]",
+            "of.call(function(){return new U(0)},1) TypeError: Derived TypedArray constructor created an array which was too small",
+            "from.call(function(){return new U(0)},[1]) TypeError: Derived TypedArray constructor created an array which was too small",
+            "of.call(Array,1) TypeError: Method %TypedArray%.of called on incompatible receiver [object Array]",
+            "from.call({},1) TypeError: #<Object> is not a constructor",
+            "from([],1) TypeError: number 1 is not a function",
+            "from([1n]) TypeError: Cannot convert a BigInt value to a number",
+            "ok 0",
+            "ok 2",
+            "function GeneratorFunction 0",
+        ],
+    );
+}
+
+#[test]
+fn typed_arrays_and_buffers() {
+    check(
+        r#"
+            var a = new Uint8Array([1, 2, 300, -1, 'x', 2.7]); print(a, a.length, a[2], a[9], a['-0'], '1.5' in a, 0 in a, Object.keys(a).join(), Object.prototype.toString.call(a), a.byteLength, a.buffer.byteLength, a.constructor.name);
+            var f = new Float64Array(a.buffer.slice(0).transfer(16)); f[1] = Math.PI; print(f[1], new Uint8Array(f.buffer, 8).join(), new Float32Array([1.1, NaN, -0]).join(), Object.is(new Float32Array([-0])[0], -0), new Float16Array([1.1, 65504, 1e9]).join());
+            print(new Uint8ClampedArray([1.5, 2.5, -1, 300, NaN]).join(), new Int16Array([40000, -40000]).join(), new Uint32Array([-1]).join(), new BigInt64Array([2n ** 63n, -1n]).join(), new BigUint64Array([-1n])[0]);
+            print(a.map(x => x * 2).join(), a.filter(x => x > 1).join(), a.slice(1, 3).join(), a.subarray(-2).join(), a.toSorted().join(), a.toReversed().join(), a.with(0, 9).join(), a.fill(7, 1, 3).join(), a.copyWithin(0, 3).join(), a.reverse().join(), a.indexOf(7), a.includes(255), a.reduce((x, y) => x + y), a.find(x => x > 100), a.at(-1), [...a.entries()].join('|'));
+            var b = new Int32Array(4); b.set([1, 2], 1); b.set(new Uint8Array([9]), 3); print(b, Int32Array.from('123').join(), Int32Array.from([1, 2], x => x * 2).join(), Int32Array.of(1, 2.9).join(), new Float64Array([3, NaN, -0, 0, -5]).sort().join(), new Int8Array([3, 1, 2]).sort((x, y) => y - x).join(), Array.isArray(b), ArrayBuffer.isView(b));
+            var d = new DataView(new ArrayBuffer(16), 1); d.setInt16(0, 258); d.setFloat32(3, 1.5, true); d.setBigInt64(7, -2n); print(d.getUint8(0), d.getInt16(0, true), d.getFloat32(3, true), d.getBigUint64(7), d.byteOffset, d.byteLength, d.getInt8(14), d.getFloat16(3));
+            var r = new ArrayBuffer(4, { maxByteLength: 8 }), t = new Uint8Array(r); t[3] = 5; r.resize(8); print(t.length, t[3], t[7]); r.resize(2); print(t.length, t[3], r.resizable, r.maxByteLength); r.resize(8); print(t[3]); class U extends Uint8Array {} print(new U(3) instanceof U, new U(3).map(x => 1).constructor.name, JSON.stringify(new U(2)), Object.getOwnPropertyDescriptor(new U(1), 0).writable);
+            a = new Uint8Array(3); a.foo = 1; a[5] = 1; a['1.5'] = 2; print(Object.keys(a).join(), delete a[0], delete a[7], Reflect.defineProperty(a, 0, { value: 3 }), a[0], Reflect.set(a, 9, 1), Reflect.has(a, 9)); for (var i of a) print(i);
+            "#,
+        &[
+            "1,2,44,255,0,2 6 44 undefined undefined false true 0,1,2,3,4,5 [object Uint8Array] 6 6 Uint8Array",
+            "3.141592653589793 24,45,68,84,251,33,9,64 1.100000023841858,NaN,0 true 1.099609375,65504,Infinity",
+            "2,2,0,255,0 -25536,25536 4294967295 -9223372036854775808,-1 18446744073709551615",
+            "2,4,88,254,0,4 2,44,255,2 2,44 0,2 0,1,2,2,44,255 2,0,255,44,2,1 9,2,44,255,0,2 1,7,7,255,0,2 255,0,2,255,0,2 2,0,255,2,0,255 -1 true 514 255 255 0,2|1,0|2,255|3,2|4,0|5,255",
+            "0,1,2,9 1,2,3 2,4 1,2 -5,0,0,3,NaN 3,2,1 false true",
+            "1 513 1.5 18446744073709551614 1 15 -2 0",
+            "8 5 0",
+            "2 undefined true 8",
+            "0",
+            "true U {\"0\":0,\"1\":0} true",
+            "0,1,2,foo false true true 3 true false",
+            "3",
+            "0",
+            "0",
+        ],
+    );
+}
+
+#[test]
+fn typed_arrays_are_fixed_as_in_chrome() {
+    check(
+        r#"
+            function t(f){try{print('ok',String(f()))}catch(e){print(String(f).slice(6),e)}}
+            var U=Uint8Array, R=()=>new U(new ArrayBuffer(1,{maxByteLength:2}));
+            t(()=>Object.isFrozen(new U(1))); t(()=>Object.isSealed(Object.preventExtensions(new U(1)))); t(()=>Object.isSealed(new U(1))); t(()=>Object.isFrozen(Object.preventExtensions(new U(0)))); t(()=>Object.isFrozen(Object.freeze(new U(0))));
+            t(()=>Object.freeze(R())); t(()=>Object.seal(R())); t(()=>Object.preventExtensions(R())); t(()=>Reflect.preventExtensions(R()));
+            t(()=>{var a=new U(1); a.x=1; try{Object.freeze(a)}catch(e){} return Object.isExtensible(a)+JSON.stringify(Object.getOwnPropertyDescriptor(a,'x'))});
+            t(()=>{var a=new U(1); a.x=1; try{Object.seal(a)}catch(e){} return Object.isExtensible(a)+JSON.stringify(Object.getOwnPropertyDescriptor(a,'x'))});
+            t(()=>Object.freeze(new Proxy({},{defineProperty(){return false},ownKeys(){return ['a']},getOwnPropertyDescriptor(){return {value:1,configurable:true}}})));
+            t(()=>Object.freeze(new Proxy({},{preventExtensions(){return false}}))); t(()=>Object.seal(new Proxy({},{preventExtensions(){return false}}))); t(()=>Object.preventExtensions(new Proxy({},{preventExtensions(){return false}})));
+            "#,
+        &[
+            "ok false",
+            "ok true",
+            "ok false",
+            "ok true",
+            "ok true",
+            "ject.freeze(R()) TypeError: Cannot freeze",
+            "ject.seal(R()) TypeError: Cannot seal",
+            "ject.preventExtensions(R()) TypeError: Cannot prevent extensions",
+            "ok false",
+            "ok false{\"value\":1,\"writable\":false,\"enumerable\":true,\"configurable\":false}",
+            "ok false{\"value\":1,\"writable\":true,\"enumerable\":true,\"configurable\":false}",
+            "ject.freeze(new Proxy({},{defineProperty(){return false},ownKeys(){return ['a']},getOwnPropertyDescriptor(){return {value:1,configurable:true}}})) TypeError: 'ownKeys' on proxy: trap returned extra keys but proxy target is non-extensible",
+            "ject.freeze(new Proxy({},{preventExtensions(){return false}})) TypeError: 'preventExtensions' on proxy: trap returned falsish",
+            "ject.seal(new Proxy({},{preventExtensions(){return false}})) TypeError: 'preventExtensions' on proxy: trap returned falsish",
+            "ject.preventExtensions(new Proxy({},{preventExtensions(){return false}})) TypeError: 'preventExtensions' on proxy: trap returned falsish",
+        ],
+    );
+}
+
+#[test]
+fn typed_arrays_refuse_what_chrome_refuses() {
+    check(
+        r#"
+            var U = Uint8Array, P = U.prototype, b8 = new ArrayBuffer(8), gone = new ArrayBuffer(8), held = new U(gone); gone.transfer();
+            for (var f of [() => U(1), () => new U(-1), () => new U(1.5), () => new U(Symbol()), () => new Uint16Array(b8, 1), () => new Uint16Array(new ArrayBuffer(3)), () => new U(b8, 9), () => new U(b8, 4, 5), () => new U(gone), () => new BigInt64Array([1]), () => new U([1n])[0]])
+                try { print('ok', String(f())) } catch (e) { print(String(f).slice(6), e) }
+            for (var f of [() => P.length, () => P.at.call([]), () => P.fill.call(1), () => held.length, () => held.byteOffset, () => held.fill(1), () => held.map(x => x), () => held[0], () => new U(2).set([1, 2, 3]), () => new U(2).set([1], -1), () => new U(2).with(5, 1), () => new U(2).map(1), () => new U(0).reduce((a, b) => a), () => new U(2).sort(1), () => new U(new BigInt64Array(1))])
+                try { print('ok', String(f())) } catch (e) { print(String(f).slice(6), e) }
+            for (var f of [() => ArrayBuffer(1), () => new ArrayBuffer(-1), () => new ArrayBuffer(9, { maxByteLength: 8 }), () => b8.resize(1), () => gone.slice(0), () => gone.byteLength, () => ArrayBuffer.prototype.slice.call(1), () => DataView(b8), () => new DataView(1), () => new DataView(b8, 9), () => new DataView(b8, 1, 8), () => new DataView(b8).getInt32(6), () => new DataView(b8).getInt8(-1), () => new DataView(gone), () => new DataView(b8).setBigInt64(0, 1), () => DataView.prototype.getInt8.call(1), () => U.from(1), () => U.from.call(Array, []), () => U.of.call(1), () => Object.freeze(new U(1)), () => Object.defineProperty(new U(1), 0, { get() { } }), () => Object.defineProperty(new U(1), 5, { value: 1 })])
+                try { print('ok', String(f())) } catch (e) { print(String(f).slice(6), e) }
+            "#,
+        &[
+            "U(1) TypeError: Constructor Uint8Array requires 'new'",
+            "new U(-1) RangeError: Invalid typed array length: -1",
+            "ok 0",
+            "new U(Symbol()) TypeError: Cannot convert a Symbol value to a number",
+            "new Uint16Array(b8, 1) RangeError: start offset of Uint16Array should be a multiple of 2",
+            "new Uint16Array(new ArrayBuffer(3)) RangeError: byte length of Uint16Array should be a multiple of 2",
+            "new U(b8, 9) RangeError: Start offset 9 is outside the bounds of the buffer",
+            "new U(b8, 4, 5) RangeError: Invalid typed array length: 5",
+            "new U(gone) TypeError: Cannot perform Construct on a detached ArrayBuffer",
+            "new BigInt64Array([1]) TypeError: Cannot convert 1 to a BigInt",
+            "new U([1n])[0] TypeError: Cannot convert a BigInt value to a number",
+            "P.length TypeError: Method get TypedArray.prototype.length called on incompatible receiver [object Object]",
+            "P.at.call([]) TypeError: Method %TypedArray%.prototype.at called on incompatible receiver [object Array]",
+            "P.fill.call(1) TypeError: this is not a typed array.",
+            "ok 0",
+            "ok 0",
+            "held.fill(1) TypeError: Cannot perform %TypedArray%.prototype.fill on a detached or out-of-bounds ArrayBuffer",
+            "held.map(x => x) TypeError: Cannot perform %TypedArray%.prototype.map on a detached or out-of-bounds ArrayBuffer",
+            "ok undefined",
+            "new U(2).set([1, 2, 3]) RangeError: offset is out of bounds",
+            "new U(2).set([1], -1) RangeError: offset is out of bounds",
+            "new U(2).with(5, 1) RangeError: Invalid typed array index",
+            "new U(2).map(1) TypeError: 1 is not a function",
+            "new U(0).reduce((a, b) => a) TypeError: Reduce of empty array with no initial value",
+            "new U(2).sort(1) TypeError: The comparison function must be either a function or undefined: 1",
+            "new U(new BigInt64Array(1)) TypeError: Cannot mix BigInt and other types, use explicit conversions",
+            "ArrayBuffer(1) TypeError: Constructor ArrayBuffer requires 'new'",
+            "new ArrayBuffer(-1) RangeError: Invalid array buffer length",
+            "new ArrayBuffer(9, { maxByteLength: 8 }) RangeError: Invalid array buffer max length",
+            "b8.resize(1) TypeError: Method ArrayBuffer.prototype.resize called on incompatible receiver #<ArrayBuffer>",
+            "gone.slice(0) TypeError: Cannot perform ArrayBuffer.prototype.slice on a detached ArrayBuffer",
+            "ok 0",
+            "ArrayBuffer.prototype.slice.call(1) TypeError: Method ArrayBuffer.prototype.slice called on incompatible receiver 1",
+            "DataView(b8) TypeError: Constructor DataView requires 'new'",
+            "new DataView(1) TypeError: First argument to DataView constructor must be an ArrayBuffer",
+            "new DataView(b8, 9) RangeError: Start offset 9 is outside the bounds of the buffer",
+            "new DataView(b8, 1, 8) RangeError: Invalid DataView length 8",
+            "new DataView(b8).getInt32(6) RangeError: Offset is outside the bounds of the DataView",
+            "new DataView(b8).getInt8(-1) RangeError: Offset is outside the bounds of the DataView",
+            "new DataView(gone) TypeError: Cannot perform DataView constructor on a detached ArrayBuffer",
+            "new DataView(b8).setBigInt64(0, 1) TypeError: Cannot convert 1 to a BigInt",
+            "DataView.prototype.getInt8.call(1) TypeError: Method DataView.prototype.getInt8 called on incompatible receiver 1",
+            "ok ",
+            "U.from.call(Array, []) TypeError: Method %TypedArray%.from called on incompatible receiver [object Array]",
+            "U.of.call(1) TypeError: 1 is not a constructor",
+            "Object.freeze(new U(1)) TypeError: Cannot freeze array buffer views with elements",
+            "Object.defineProperty(new U(1), 0, { get() { } }) TypeError: Cannot redefine property: 0",
+            "Object.defineProperty(new U(1), 5, { value: 1 }) TypeError: Invalid typed array index",
         ],
     );
 }

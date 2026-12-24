@@ -161,6 +161,8 @@ pub enum Refusal {
     ByProxy,
     /// A property that is not configurable is to become another.
     Redefined,
+    /// ECMAScript §10.4.5.3 [[DefineOwnProperty]] ( P, Desc ): a typed array has no such element.
+    NoIndex,
 }
 
 /// Keys past which an object that gets them by computed names keeps them in a map.
@@ -240,7 +242,7 @@ fn unshare(mem: &mut Mem, r: Ref<Object>, index: u32) {
     mem.get(of).list.set(mem, index, value);
 }
 
-fn attributes_of(beside: Value) -> u8 {
+pub fn attributes_of(beside: Value) -> u8 {
     beside.as_int().expect("an entry has its attributes") as u8
 }
 
@@ -365,11 +367,12 @@ impl Interpreter<'_> {
         let object = mem.get(r);
         let number = object.own_cell(function::CODE).as_int();
         let number = number.expect("a function has its number") as u32;
-        let value = if object.is(Class::Native) {
+        let value = if index == function::NAME {
+            self.first_name(mem, r)
+        } else if object.is(Class::Native) {
             let native = self.store.tables.native(number);
             match index {
                 function::LENGTH => Value::int(i32::from(native.length)),
-                function::NAME => Value::name(self.store.natives()[number as usize].0),
                 _ => panic!("a hole in the cell {index} of a built-in function"),
             }
         } else {
@@ -382,7 +385,6 @@ impl Interpreter<'_> {
             let function = &source.tree.functions[number as usize];
             match index {
                 function::LENGTH => Value::number(f64::from(function.length)),
-                function::NAME => Value::name(function.name.0),
                 function::PROTOTYPE => {
                     let above = match (function.generator, function.is_async) {
                         (false, _) => Intrinsic::ObjectPrototype,
@@ -531,8 +533,14 @@ impl Interpreter<'_> {
             if mem.get(r).is(Class::Proxy) {
                 return Put::Proxy(r);
             }
-            if mem.get(r).is(Class::TypedArray) && typed_array::index(self.store, key).is_some() {
-                return Put::Element(r, key);
+            if mem.get(r).is(Class::TypedArray)
+                && let Some(index) = typed_array::index(self.store, key)
+            {
+                // §10.4.5.3 [[DefineOwnProperty]] ( P, Desc ) refuses an element that is not there.
+                return match typed_array::element(self.store, mem, r, index) {
+                    Some(_) => Put::Element(r, key),
+                    None => Put::Refused(Refusal::Redefined),
+                };
             }
             if let Some(own) = self.own(mem, r, key) {
                 if own.is_accessor() || !own.has(WRITABLE) {
@@ -765,9 +773,11 @@ impl Interpreter<'_> {
             let differs = to.is_accessor()
                 || to.configurable == Some(false)
                 || to.enumerable == Some(false)
-                || to.writable == Some(false)
-                || typed_array::element(self.store, mem, r, index).is_none();
-            return if differs {
+                || to.writable == Some(false);
+            let absent = typed_array::element(self.store, mem, r, index).is_none();
+            return if absent {
+                Put::Refused(Refusal::NoIndex)
+            } else if differs {
                 Put::Refused(Refusal::Redefined)
             } else if to.value.is_some() {
                 Put::Element(r, key)

@@ -16,6 +16,8 @@ use renderer_heap::{Mem, Ref, Value};
 use std::any::Any;
 
 pub mod array;
+pub mod base64;
+pub mod buffer;
 pub mod date;
 pub mod error;
 pub mod function_;
@@ -247,6 +249,9 @@ impl Tables {
             regexp::NATIVES,
             json::NATIVES,
             date::NATIVES,
+            buffer::NATIVES,
+            typed_array::NATIVES,
+            base64::NATIVES,
         ];
         let constants = [
             global::CONSTANTS,
@@ -262,6 +267,8 @@ impl Tables {
             regexp::CONSTANTS,
             json::CONSTANTS,
             date::CONSTANTS,
+            buffer::CONSTANTS,
+            typed_array::CONSTANTS,
         ];
         let made = |&(this, class, above): &(Intrinsic, Class, Intrinsic)| Made {
             class,

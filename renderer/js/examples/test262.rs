@@ -22,8 +22,13 @@ const QUANTA: u32 = 300;
 const QUANTUM: u32 = 1_000_000;
 const HELD: usize = 1 << 30;
 
-/// Features that Chrome 159 does not have either; whatever else the corpus names is run.
+/// Features that a page of Chrome 159 does not have either, SharedArrayBuffer where the page is not isolated; whatever else the
+/// corpus names is run.
 const LEFT_OUT: &[&str] = &[
+    "SharedArrayBuffer",
+    "ShadowRealm",
+    "await-dictionary",
+    "immutable-arraybuffer",
     "decorators",
     "import-defer",
     "import-bytes",
@@ -282,7 +287,8 @@ fn main() {
     }
     harness.insert(
         "$262".to_string(),
-        "var $262 = { global: globalThis, gc() {} };".to_string(),
+        "var $262 = { global: globalThis, gc() {}, detachArrayBuffer(b) { b.transfer() } };"
+            .to_string(),
     );
     collect(&root.join("test"), &mut all);
     all.sort();

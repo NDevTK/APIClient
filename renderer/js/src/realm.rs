@@ -152,6 +152,9 @@ intrinsics! {
     DataViewConstructor = Native FunctionPrototype,
     // Functions that algorithms ask for by themselves.
     ArrayValues = Native FunctionPrototype,
+    ArrayFrom = Native FunctionPrototype,
+    ObjectToText = Native FunctionPrototype,
+    ErrorToText = Native FunctionPrototype,
     ArrayIteratorNext = Native FunctionPrototype,
     MapEntries = Native FunctionPrototype,
     SetValues = Native FunctionPrototype,
@@ -380,7 +383,8 @@ impl Interpreter<'_> {
                     let prototype = prototype.as_object().expect("a prototype is an object");
                     let constructor = Key::Name(Name::CONSTRUCTOR);
                     // Those of the generator functions cannot be written.
-                    let hidden = matches!(native.role, Role::Constructor(_));
+                    let hidden = matches!(native.role, Role::Constructor(_))
+                        || native.is == Some(Intrinsic::TypedArrayConstructor as Home);
                     let attributes = if hidden { HIDDEN } else { CONFIGURABLE };
                     self.define_own(mem, prototype, constructor, Value::object(r), attributes);
                 }
@@ -421,24 +425,7 @@ mod tests {
         };
         let absent = (0..INTRINSICS.len() as u32).filter(is_absent);
         let absent: Vec<&str> = absent.map(|i| &NOT_BUILT[i as usize][14..]).collect();
-        let expected = [
-            "IteratorConstructor",
-            "BufferConstructor",
-            "TypedArrayConstructor",
-            "Int8ArrayConstructor",
-            "Uint8ArrayConstructor",
-            "Uint8ClampedArrayConstructor",
-            "Int16ArrayConstructor",
-            "Uint16ArrayConstructor",
-            "Int32ArrayConstructor",
-            "Uint32ArrayConstructor",
-            "BigInt64ArrayConstructor",
-            "BigUint64ArrayConstructor",
-            "Float16ArrayConstructor",
-            "Float32ArrayConstructor",
-            "Float64ArrayConstructor",
-            "DataViewConstructor",
-        ];
+        let expected = ["IteratorConstructor"];
         assert_eq!(absent, expected);
     }
 }

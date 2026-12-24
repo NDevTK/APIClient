@@ -261,6 +261,8 @@ machines! {
     ReadJson = builtins::json::read, 1;
     /// ECMAScript §25.5.1.1 InternalizeJSONProperty ( holder, name, reviver ).
     Revive = builtins::json::revive, 4;
+    /// ECMAScript §23.2.4.1 TypedArraySpeciesCreate ( exemplar, argumentList ).
+    TypedSpecies = builtins::typed_array::species, 1;
     /// Finds a pattern of the store in a text.
     Find = builtins::regexp::find, 1;
     /// ECMAScript §22.2.7.2 RegExpBuiltinExec ( R, S ), without the array.
@@ -309,6 +311,12 @@ impl Machine {
     }
 
     #[inline]
+    /// The built-in function that it is, if it is one.
+    pub fn native_of(self, store: &Store) -> Option<&builtins::Native> {
+        let number = self.0.checked_sub(NATIVE).filter(|number| *number >= 0);
+        number.map(|number| store.tables.native(number as u32))
+    }
+
     pub fn number(self) -> i32 {
         self.0
     }
@@ -543,6 +551,16 @@ impl Step<'_, '_> {
         then: i32,
     ) -> Next {
         let arguments = Args::of_slice(self.mem, given);
+        self.construct_with(constructor, arguments, into, then)
+    }
+
+    pub fn construct_with(
+        &mut self,
+        constructor: Value,
+        arguments: Args,
+        into: usize,
+        then: i32,
+    ) -> Next {
         self.expect(into, then);
         Next::Invoke(Invoke {
             callee: constructor,
@@ -668,6 +686,20 @@ impl Step<'_, '_> {
         }
         let text = format!("{} is not a function", self.show(v));
         Err(self.type_error(&text))
+    }
+
+    /// The TypeError of a value that a built-in would call and cannot, with what kind of value it is.
+    pub fn uncallable(&mut self, v: Value) -> Next {
+        let kind = operate::type_of(self.mem, v);
+        let (kind, shown) = (self.show(kind), self.show(v));
+        let text = match operate::kind(v) {
+            Kind::Text(_) => format!("string \"{shown}\" is not a function"),
+            Kind::Null | Kind::Boolean(_) | Kind::Number(_) => {
+                format!("{kind} {shown} is not a function")
+            }
+            _ => format!("{kind} is not a function"),
+        };
+        self.type_error(&text)
     }
 
     /// ECMAScript §7.1.18 ToObject ( argument ).

@@ -484,13 +484,10 @@ pub fn of_value(store: &Store, mem: &mut Mem, v: Value) -> Result<Value, Fault> 
         Kind::Boolean(v) => Ok(of_int(mem, i64::from(v))),
         Kind::Text(v) => {
             let units = text::units(store, mem, v);
-            let v = of_units(&units).ok_or(Fault::Syntax("Cannot convert the text to a BigInt"))?;
-            write(mem, v)
+            let big = of_units(&units).ok_or(Fault::NoBigInt(v))?;
+            write(mem, big)
         }
-        Kind::Undefined => Err(Fault::Type("Cannot convert undefined to a BigInt")),
-        Kind::Null => Err(Fault::Type("Cannot convert null to a BigInt")),
-        Kind::Number(_) => Err(Fault::Type("Cannot convert a Number to a BigInt")),
-        Kind::Symbol(_) => Err(Fault::Type("Cannot convert a Symbol to a BigInt")),
+        Kind::Undefined | Kind::Null | Kind::Number(_) | Kind::Symbol(_) => Err(Fault::NoBigInt(v)),
         Kind::Object(_) => Err(Fault::Object),
         Kind::Unknown(_) => Err(Fault::Unknown),
     }
@@ -498,10 +495,8 @@ pub fn of_value(store: &Store, mem: &mut Mem, v: Value) -> Result<Value, Fault> 
 
 /// ECMAScript §21.2.1.1.1 NumberToBigInt ( number ).
 pub fn of_number(mem: &mut Mem, v: f64) -> Result<Value, Fault> {
-    if v.is_nan() || v.trunc() != v {
-        return Err(Fault::Range(
-            "The number cannot be converted to a BigInt because it is not an integer",
-        ));
+    if !v.is_finite() || v.trunc() != v {
+        return Err(Fault::Fraction(v));
     }
     write(mem, Big::of_number(v))
 }

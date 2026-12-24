@@ -26,7 +26,7 @@ pub const NATIVES: &[Native] = &[
     steps(Global, "URIError", 1, 3, construct).constructor(UriErrorConstructor, UriErrorPrototype),
     steps(Global, "AggregateError", 2, 3, construct_aggregate)
         .constructor(AggregateErrorConstructor, AggregateErrorPrototype),
-    steps(ErrorPrototype, "toString", 0, 2, to_text),
+    steps(ErrorPrototype, "toString", 0, 2, to_text).is(ErrorToText),
     // Error.isError ( arg ), which Chrome has.
     now(ErrorConstructor, "isError", 1, |call| {
         let v = call.known(call.argument(0))?;

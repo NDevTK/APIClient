@@ -385,61 +385,6 @@ impl<'s> Interpreter<'s> {
         self.error(mem, Intrinsic::TypeErrorPrototype, text)
     }
 
-    /// What a message writes for a value, and `print` for an unknown.
-    pub fn show(&self, mem: &Mem, v: Value) -> String {
-        match operate::kind(v) {
-            Kind::Undefined => "undefined".to_owned(),
-            Kind::Null => "null".to_owned(),
-            Kind::Boolean(v) => v.to_string(),
-            Kind::Number(v) => crate::number::text(v),
-            Kind::Text(v) => text::whole(self.store, mem, v).to_string(),
-            Kind::BigInt(r) => crate::bigint::text(mem, r, 10),
-            Kind::Symbol(name) => {
-                let description = self.store.symbol(name).description;
-                let text =
-                    description.map_or(String::new(), |name| self.store.text(name).to_string());
-                format!("Symbol({text})")
-            }
-            Kind::Object(r) if mem.get(r).is(Class::Error) => {
-                let part = |name| {
-                    let mut at = Some(r);
-                    while let Some(r) = at {
-                        let object = mem.get(r);
-                        let own = (object.shape() != DICTIONARY)
-                            .then(|| self.store.find(object.shape(), name))
-                            .flatten();
-                        if let Some((cell, _)) = own {
-                            let v = Object::cell(mem, r, cell);
-                            return match operate::kind(v) {
-                                Kind::Text(v) => text::whole(self.store, mem, v).to_string(),
-                                _ => String::new(),
-                            };
-                        }
-                        at = object.prototype.some();
-                    }
-                    String::new()
-                };
-                format!("{}: {}", part(Name::NAME), part(Name::MESSAGE))
-            }
-            Kind::Object(r) if mem.get(r).is_callable() => "function".to_owned(),
-            Kind::Object(r) if mem.get(r).is(Class::Array) => "[object Array]".to_owned(),
-            Kind::Object(_) => "#<Object>".to_owned(),
-            Kind::Unknown(r) => {
-                let source = mem.get(r).source();
-                let source = source.map_or(String::new(), |name| self.store.text(name).to_string());
-                let example = unknown::example(mem, v).map(|v| match operate::kind(v) {
-                    Kind::Unknown(_) => String::new(),
-                    Kind::Text(v) => text::whole(self.store, mem, v).to_string(),
-                    Kind::Number(v) => crate::number::text(v),
-                    Kind::Boolean(v) => v.to_string(),
-                    _ => format!("{v:?}"),
-                });
-                let example = example.unwrap_or_default();
-                format!("unknown({source}) {example}").trim_end().to_owned()
-            }
-        }
-    }
-
     /// ECMAScript §7.1.19 ToPropertyKey ( argument ) of a primitive value.
     ///
     /// Residual: a long text is read in one step, since interning it is one act of the store. The diff that gives the

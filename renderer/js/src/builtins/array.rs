@@ -1,6 +1,7 @@
 //! ECMAScript §23.1 Array Objects. Each method works on any object with a length, as the standard says it, one element a
 //! step where the element may run code.
 
+use crate::builtins::typed_array;
 use crate::builtins::{Constant, ConstantOf, Native, iterator, now, quick, steps, tail};
 use crate::call::{Args, is_constructor};
 use crate::convert::Unary;
@@ -11,16 +12,16 @@ use crate::object::{Class, Object, ObjectValue, Row, flag};
 use crate::operate;
 use crate::property::{Got, Key, array_elements};
 use crate::realm::Intrinsic::{
-    ArrayConstructor as OF, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
+    ArrayConstructor as OF, ArrayFrom, ArrayPrototype as PROTOTYPE, ArrayValues, Global,
 };
 use crate::store::{HIDDEN, Name};
 use crate::text;
-use crate::unknown::as_unknown;
+use crate::unknown::{self, Question, as_unknown};
 use renderer_heap::{List, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
     steps(Global, "Array", 1, 2, construct).constructor(OF, PROTOTYPE),
-    steps(OF, "from", 1, 7, from),
+    steps(OF, "from", 1, 7, from).is(ArrayFrom),
     steps(OF, "isArray", 1, 1, |s| match s.stage() {
         0 => s.run(Machine::IsArray, [s.at(A)], OWN, 1),
         _ => Next::Return(s.at(OWN)),
@@ -95,6 +96,10 @@ const TOO_LONG: &str = "Pushing elements past the largest length an object can h
 /// Reads `this` as an object and its length: ECMAScript §7.3.19 LengthOfArrayLike ( obj ), in the stages 0 and 1.
 fn begin(s: &mut Step<'_, '_>, name: &str, then: i32) -> Next {
     match s.stage() {
+        0 if typed_array::is_method(s) => {
+            let (_, length) = need!(typed_array::validate(s, s.frame[THIS]));
+            s.give(LENGTH, Value::number(f64::from(length)), then)
+        }
         0 => {
             let r = need!(s.to_object(s.frame[THIS], name));
             s.set(O, Value::object(r));
@@ -121,6 +126,8 @@ impl Step<'_, '_> {
         let r = of.as_object().expect("an object with elements");
         match self.interpreter.get(self.mem, r, key) {
             Got::Value(v) => self.give(into, v, then),
+            // An element that a typed array lost on the way is undefined to its own methods.
+            Got::Absent if typed_array::is_method(self) => self.give(into, Value::UNDEFINED, then),
             Got::Absent => self.give(into, Value::HOLE, then),
             Got::Getter(getter) => self.call(getter, of, &[], into, then),
             Got::Proxy(_) => self.run(Machine::GetIfHas, [of, key.kept()], into, then),
@@ -170,7 +177,7 @@ impl Step<'_, '_> {
     }
 
     /// An index counted from the end if it is negative, inside of 0 to `length`.
-    fn relative(&self, cell: usize, length: f64, otherwise: f64) -> f64 {
+    pub fn relative(&self, cell: usize, length: f64, otherwise: f64) -> f64 {
         match self.at(cell) {
             Value::UNDEFINED => otherwise,
             _ => {
@@ -185,7 +192,7 @@ impl Step<'_, '_> {
     }
 
     /// Converts an argument to an integer unless it is undefined.
-    fn maybe_integer(&mut self, cell: usize, then: i32) -> Next {
+    pub fn maybe_integer(&mut self, cell: usize, then: i32) -> Next {
         if self.at(cell) == Value::UNDEFINED {
             return self.to(then);
         }
@@ -458,7 +465,7 @@ fn of(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.1 Array.prototype.at ( index ).
-fn at(s: &mut Step<'_, '_>) -> Next {
+pub fn at(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.at", 2),
         2 => s.convert(Unary::Integer, A, 3),
@@ -612,7 +619,7 @@ fn iterate(s: &mut Step<'_, '_>, how: i32) -> Next {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Visit {
+pub enum Visit {
     Every,
     Some,
     Each,
@@ -626,7 +633,7 @@ enum Visit {
 
 /// The methods that call a function for each element: §23.1.3.6 every, §23.1.3.8 filter, §23.1.3.12.1 FindViaPredicate (
 /// O, len, direction, predicate, thisArg ), §23.1.3.15 forEach, §23.1.3.21 map and §23.1.3.29 some.
-fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
+pub fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
     const COUNT: usize = OWN + 4;
     const ANSWER: usize = OWN + 5;
     let finds = matches!(
@@ -677,6 +684,8 @@ fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
         }
         _ => {
             let (at, v, answer) = (s.number(AT), s.at(NOW), s.at(ANSWER));
+            let asks = !matches!(how, Visit::Each | Visit::Map);
+            let yes = asks && need!(truth(s, answer));
             s.set_number(AT, if back { at - 1.0 } else { at + 1.0 });
             match how {
                 Visit::Each => return s.to(3),
@@ -686,7 +695,6 @@ fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
                 }
                 _ => {}
             }
-            let yes = need!(truth(s, answer));
             match how {
                 Visit::Every if !yes => Next::Return(Value::FALSE),
                 Visit::Some if yes => Next::Return(Value::TRUE),
@@ -703,15 +711,14 @@ fn visit(s: &mut Step<'_, '_>, how: Visit) -> Next {
     }
 }
 
-/// Whether an answer of the page is truthy.
-///
-/// Residual: an unknown answer is not asked, which stops the path by name. The diff that lets a machine rest with a question
-/// runs a world for each answer.
+/// Whether an answer of the page is truthy. The path is asked of an unknown one, and the step that asks runs again then: it
+/// has changed nothing yet.
 pub fn truth(s: &Step<'_, '_>, v: Value) -> Result<bool, Next> {
-    if as_unknown(v).is_some() {
-        return Err(Next::Gap("a callback's answer that is unknown"));
+    if as_unknown(v).is_none() {
+        return Ok(operate::truthy(s.interpreter.store, s.mem, v));
     }
-    Ok(operate::truthy(s.interpreter.store, s.mem, v))
+    let question = Question::Truth(v);
+    unknown::fixed(s.interpreter.store, s.mem, question).ok_or(Next::Ask(question))
 }
 
 /// §23.1.3.7 Array.prototype.fill ( value [ , start [ , end ] ] ).
@@ -850,14 +857,14 @@ pub fn flatten_into(s: &mut Step<'_, '_>) -> Next {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Search {
+pub enum Search {
     First,
     Last,
     Includes,
 }
 
 /// §23.1.3.16 Array.prototype.includes ( searchElement [ , fromIndex ] ), §23.1.3.17 indexOf and §23.1.3.20 lastIndexOf.
-fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
+pub fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
     let v = s.at(A);
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.indexOf", 2),
@@ -898,6 +905,12 @@ fn index_of(s: &mut Step<'_, '_>, how: Search) -> Next {
                 let key = s.key_at(at);
                 s.work.charge(1);
                 return s.get(s.at(O), key, NOW, 5);
+            }
+            if typed_array::is_method(s) {
+                let (store, r) = (s.interpreter.store, s.object(O));
+                s.work.charge(1);
+                let v = typed_array::element(store, s.mem, r, at);
+                return s.give(NOW, v.unwrap_or(Value::HOLE), 5);
             }
             s.element(s.frame[O], at, NOW, 5)
         }
@@ -1019,7 +1032,7 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.18 Array.prototype.join ( separator ).
-fn join(s: &mut Step<'_, '_>) -> Next {
+pub fn join(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.join", 2),
         2 if s.at(A) == Value::UNDEFINED => {
@@ -1036,7 +1049,7 @@ fn join(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.32 Array.prototype.toLocaleString ( ).
-fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
+pub fn to_locale_text(s: &mut Step<'_, '_>) -> Next {
     match s.stage() {
         0 | 1 => begin(s, "Array.prototype.toLocaleString", 2),
         2 => {
@@ -1173,7 +1186,7 @@ fn push(s: &mut Step<'_, '_>) -> Next {
 }
 
 /// §23.1.3.24 Array.prototype.reduce ( callback [ , initialValue ] ) and §23.1.3.25 reduceRight.
-fn reduce(s: &mut Step<'_, '_>, back: bool) -> Next {
+pub fn reduce(s: &mut Step<'_, '_>, back: bool) -> Next {
     const SUM: usize = OWN + 3;
     let callback = s.at(A);
     match s.stage() {
@@ -1212,7 +1225,7 @@ fn reduce(s: &mut Step<'_, '_>, back: bool) -> Next {
 }
 
 /// §23.1.3.26 Array.prototype.reverse ( ).
-fn reverse(s: &mut Step<'_, '_>) -> Next {
+pub fn reverse(s: &mut Step<'_, '_>) -> Next {
     const LOW: usize = OWN + 3;
     const HIGH: usize = OWN + 4;
     match s.stage() {
