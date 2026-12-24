@@ -7,14 +7,16 @@ use crate::keys::{TEXTS, VISIBLE};
 use crate::machine::native::{A, B, C, OWN};
 use crate::machine::{self, Machine, Next, Step, flatten};
 use crate::map::Map;
+use crate::need;
 use crate::number;
 use crate::object::{Class, Object, ObjectValue, Row, tag as tags};
 use crate::operate::{self, Kind};
+use crate::pattern;
 use crate::property::{Descriptor, Key};
 use crate::realm::Intrinsic::*;
 use crate::store::{Name, PLAIN};
 use crate::text::{self, Flat, View};
-use crate::unknown::as_unknown;
+use crate::unknown::{self, Question};
 use renderer_heap::{List, Mem, Ref, Value};
 
 pub const NATIVES: &[Native] = &[
@@ -673,6 +675,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
     /// Whether the innermost has a member already.
     const ANY: usize = OWN + 9;
     const SEEN: usize = OWN + 10;
+    /// The text up to the last unknown, which the one in `OUT` goes on.
+    const BEFORE: usize = OWN + 11;
     let store = s.interpreter.store;
     match s.stage() {
         0 => {
@@ -768,9 +772,6 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
         // §25.5.2.2 SerializeJSONProperty ( state, key, holder ).
         10 => {
             let v = s.at(VALUE);
-            if as_unknown(v).is_some() {
-                return Next::Gap("JSON.stringify of an unknown: its text in the text it makes");
-            }
             match operate::kind(v) {
                 Kind::Object(_) | Kind::BigInt(_) => s.get_name(v, Name::TO_JSON, NOW, 11),
                 _ => s.to(12),
@@ -801,6 +802,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let raw = |mem: &Mem| v.as_object().filter(|r| mem.get(*r).is(Class::RawJson));
             let mut units: Vec<u16> = Vec::new();
             let mut opens = false;
+            // What an unknown is written as, behind the units.
+            let mut piece = None;
             let mut say = |text: &str| units.extend(text.bytes().map(u16::from));
             let written;
             let nothing = match operate::kind(v) {
@@ -824,9 +827,8 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 }
                 Kind::BigInt(_) => return s.type_error("Do not know how to serialize a BigInt"),
                 Kind::Unknown(_) => {
-                    return Next::Gap(
-                        "JSON.stringify of an unknown: its text in the text it makes",
-                    );
+                    piece = need!(of_unknown(s, v));
+                    piece.is_none()
                 }
                 Kind::Object(r) => match raw(s.mem) {
                     Some(r) => {
@@ -872,6 +874,13 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
                 units = before;
             }
             write(s, OUT, &units);
+            if let Some(piece) = piece {
+                let before = need!(so_far(s, OUT, BEFORE));
+                let before = need!(s.join(before, piece));
+                s.set(BEFORE, before);
+                let out = Flat::begin(s.mem);
+                s.set(OUT, Value::handle::<{ tags::STATE }, _>(out));
+            }
             if !opens {
                 return s.to(20);
             }
@@ -919,11 +928,7 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             let open = s.mem.get(row).cells;
             let depth = open.len() / 4;
             if depth == 0 {
-                let out = s
-                    .at(OUT)
-                    .as_handle::<{ tags::STATE }, Flat>()
-                    .expect("the text");
-                return Next::Return(Flat::end(s.mem, out));
+                return Next::Return(need!(so_far(s, OUT, BEFORE)));
             }
             let part = |i| open.get(s.mem, (depth - 1) * 4 + i).expect("four for each");
             let (of, keys, count, at) = (part(0), part(1), part(2), part(3));
@@ -959,6 +964,61 @@ fn stringify(s: &mut Step<'_, '_>) -> Next {
             s.to(20)
         }
     }
+}
+
+/// The text up to here: what stands in the cell `before`, if anything does, and the units in `out`.
+fn so_far(s: &mut Step<'_, '_>, out: usize, before: usize) -> Result<Value, Next> {
+    let out = s.at(out).as_handle::<{ tags::STATE }, Flat>();
+    let text = Flat::end(s.mem, out.expect("the text"));
+    match s.at(before) {
+        Value::HOLE => Ok(text),
+        before => s.join(before, text),
+    }
+}
+
+/// The texts whose quoted form is themselves between two quotes.
+const UNESCAPED: &str = r#"^[^"\\\x00-\x1f\ud800-\udfff]*$"#;
+
+/// §25.5.2.2 SerializeJSONProperty of an unknown primitive, `None` where nothing is written for it.
+///
+/// A text is written as its units where none has to be escaped, which is asked of the path: whatever text it is, it stands
+/// between the quotes then. Of another text, and of a value that is none, the quoted form is the example's.
+fn of_unknown(s: &mut Step<'_, '_>, v: Value) -> Result<Option<Value>, Next> {
+    let store = s.interpreter.store;
+    let Some(example) = unknown::example(s.mem, v) else {
+        let text = unknown::derived(s.mem, &[v], Value::HOLE);
+        return Ok(Some(text));
+    };
+    if unknown::known(s.mem, v).is_none() && text::is_text(example) {
+        let plain = Question::Match(pattern::ready(store, UNESCAPED, ""), v, 0);
+        match unknown::fixed(store, s.mem, plain) {
+            None => return Err(Next::Ask(plain)),
+            Some(true) => {
+                let mark = text::of_str(s.mem, "\"");
+                let text = s.join(mark, v)?;
+                return s.join(text, mark).map(Some);
+            }
+            Some(false) => {}
+        }
+    }
+    let mut units: Vec<u16> = Vec::new();
+    match operate::kind(example) {
+        Kind::Undefined | Kind::Symbol(_) => return Ok(None),
+        Kind::Text(v) => quote(&text::units(store, s.mem, v), &mut units),
+        Kind::Object(_) | Kind::Unknown(_) | Kind::BigInt(_) => {
+            return Err(Next::Gap("JSON.stringify of an unknown object"));
+        }
+        kind => {
+            let finite = !matches!(kind, Kind::Number(v) if !v.is_finite());
+            let text = operate::text_of(s.mem, example).ok().filter(|_| finite);
+            match text {
+                Some(text) => units = text::units(store, s.mem, text),
+                None => units.extend("null".bytes().map(u16::from)),
+            }
+        }
+    }
+    let text = text::of_units(s.mem, &units);
+    Ok(Some(unknown::derived(s.mem, &[v], text)))
 }
 
 /// The primitive value of a Number, String, Boolean or BigInt object, or the value itself where it is no object.

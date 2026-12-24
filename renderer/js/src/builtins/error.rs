@@ -126,7 +126,7 @@ fn fill(s: &mut Step<'_, '_>, message: usize, options: usize, done: i32) -> Next
             if s.at(message) == Value::UNDEFINED {
                 return s.to(3);
             }
-            s.convert(Unary::Text, message, 2)
+            s.text_of(message, 2)
         }
         2 => {
             let (r, v) = (s.object(MADE), s.at(message));

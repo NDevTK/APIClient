@@ -1037,14 +1037,10 @@ pub fn join_all(s: &mut Step<'_, '_>) -> Next {
             }
             if as_unknown(v).is_some() {
                 // The text of an unknown is one, and what it is joined into is.
-                let v = s.interpreter.unary(s.mem, Unary::Text, v);
-                return match v {
-                    Ok(v) => s.give(NOW, v, 5),
-                    Err(fault) => s.fault(fault),
-                };
+                return s.text_of(NOW, 5);
             }
             if s.at(D) != Value::TRUE {
-                return s.convert(Unary::Text, NOW, 5);
+                return s.text_of(NOW, 5);
             }
             let name = s.interpreter.store.name("toLocaleString");
             s.get_name(v, name, OWN + 3, 3)

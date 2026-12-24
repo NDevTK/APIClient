@@ -375,11 +375,8 @@ fn construct(s: &mut Step<'_, '_>) -> Next {
                 let v = s.show(s.at(A));
                 return Next::Return(text::of_str(s.mem, &v));
             }
-            if called && crate::unknown::as_unknown(s.at(A)).is_some() {
-                return match s.interpreter.unary(s.mem, Unary::Text, s.frame[A]) {
-                    Ok(v) => Next::Return(v),
-                    Err(fault) => s.fault(fault),
-                };
+            if called {
+                return s.text_of(A, 1);
             }
             s.convert(Unary::Text, A, 1)
         }

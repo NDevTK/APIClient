@@ -163,7 +163,7 @@ machines! {
     Math = convert::math, 0;
     /// The comparison of the number of a `Compare` on the first two cells.
     Compare = convert::compare, 0;
-    /// The operator of the number of a `convert::Unary` on the first cell.
+    /// The operator of the number of a `convert::Unary` on the first cell. Where the third is true it may give an unknown.
     Unary = convert::unary, 0;
     /// Converts the arguments of the built-in in the first cell, a `Row` that `this` begins, and calls it.
     Coerce = convert::coerce, 3;
@@ -719,9 +719,14 @@ impl Step<'_, '_> {
         self.type_error(&text)
     }
 
-    /// Two texts as one.
+    /// Two texts as one, either of which may be an unknown's.
     pub fn join(&mut self, left: Value, right: Value) -> Early<Value> {
-        let joined = text::join(self.interpreter.store, self.mem, left, right);
+        let joined = match [left, right].into_iter().any(|v| as_unknown(v).is_some()) {
+            true => self
+                .interpreter
+                .math(self.mem, renderer_content::code::Math::Add, left, right),
+            false => text::join(self.interpreter.store, self.mem, left, right),
+        };
         joined.map_err(|fault| self.fault(fault))
     }
 
@@ -748,6 +753,22 @@ impl Step<'_, '_> {
         match convert::at_once(self.interpreter.store, self.mem, how, v) {
             Ok(v) => self.give(cell, v, then),
             Err(Fault::Object) => self.run(Machine::Unary, [v, Value::int(how as i32)], cell, then),
+            // Residual: a built-in that takes no unknown gets what the example is converted to, and nothing it makes of that
+            // says so. The diff that gives such a built-in its question asks it there; until then a path never forks at what
+            // the built-in would do with another value.
+            Err(Fault::Unknown) if let Some(example) = unknown::example(self.mem, v) => {
+                let store = self.interpreter.store;
+                match convert::at_once(store, self.mem, how, example) {
+                    Ok(v) => self.give(cell, v, then),
+                    Err(Fault::Object) => self.run(
+                        Machine::Unary,
+                        [example, Value::int(how as i32)],
+                        cell,
+                        then,
+                    ),
+                    Err(fault) => self.fault(fault),
+                }
+            }
             Err(fault) => self.fault(fault),
         }
     }
@@ -756,16 +777,26 @@ impl Step<'_, '_> {
     /// example is a text.
     pub fn text_of(&mut self, cell: usize, then: i32) -> Next {
         let v = self.at(cell);
+        if v.as_object().is_some() {
+            // An object may give an unknown for its text.
+            let how = Value::int(convert::Unary::Text as i32);
+            return self.run(Machine::Unary, [v, how, Value::TRUE], cell, then);
+        }
         if as_unknown(v).is_none() {
             return self.convert(convert::Unary::Text, cell, then);
         }
-        if unknown::example(self.mem, v).is_some_and(text::is_text) {
-            return self.give(cell, v, then);
-        }
-        match self.interpreter.unary(self.mem, convert::Unary::Text, v) {
+        match self.text_of_unknown(v) {
             Ok(v) => self.give(cell, v, then),
             Err(fault) => self.fault(fault),
         }
+    }
+
+    /// ToString of an unknown.
+    pub fn text_of_unknown(&mut self, v: Value) -> Result<Value, Fault> {
+        if unknown::example(self.mem, v).is_some_and(text::is_text) {
+            return Ok(v);
+        }
+        self.interpreter.unary(self.mem, convert::Unary::Text, v)
     }
 
     pub fn return_boolean(&self, v: bool) -> Next {

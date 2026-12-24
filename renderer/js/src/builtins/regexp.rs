@@ -15,7 +15,6 @@ use crate::store::{Name, PLAIN, Store, WRITABLE};
 use crate::text;
 use crate::unknown::{self, Question, as_unknown};
 use renderer_base::Text;
-use renderer_content::code::Math;
 use renderer_heap::{List, Mem, Ref, Value};
 use renderer_regexp::{Flags, Outcome, Program};
 
@@ -25,14 +24,14 @@ pub const NATIVES: &[Native] = &[
     now(RegexpConstructor, "escape", 1, escape),
     steps(RegexpPrototype, "exec", 1, 1, |s| match s.stage() {
         0 if !is_regexp(s.mem, s.frame[THIS]) => incompatible(s, "exec"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.run(Machine::BuiltinExec, [s.at(THIS), s.at(A)], OWN, 2),
         _ => array_of(s, OWN),
     })
     .is(RegexpExec),
     steps(RegexpPrototype, "test", 1, 1, |s| match s.stage() {
         0 if s.at(THIS).as_object().is_none() => incompatible(s, "test"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.run(Machine::RegexpTest, [s.at(THIS), s.at(A)], OWN, 2),
         _ => Next::Return(s.at(OWN)),
     }),
@@ -421,13 +420,19 @@ pub fn initialize(s: &mut Step<'_, '_>) -> Next {
     let empty = Value::name(Name::EMPTY.0);
     match s.stage() {
         0 if s.at(B) == Value::UNDEFINED => s.give(B, empty, 1),
-        0 => s.convert(Unary::Text, B, 1),
+        0 => s.text_of(B, 1),
         1 if s.at(C) == Value::UNDEFINED => s.give(C, empty, 2),
-        1 => s.convert(Unary::Text, C, 2),
+        1 => s.text_of(C, 2),
         2 => {
+            // Residual: the pattern of an unknown text is its example's. The diff that asks of the path which characters a
+            // pattern has gives worlds where it is another; until then a search page whose pattern comes from its address shows
+            // one world for all patterns, and no SyntaxError unless the example is one.
             for cell in [B, C] {
                 if as_unknown(s.at(cell)).is_some() {
-                    return Next::Gap("a regular expression whose pattern is an unknown");
+                    let Some(example) = unknown::example(s.mem, s.at(cell)) else {
+                        return Next::Gap("a pattern that is an unknown without an example");
+                    };
+                    s.set(cell, example);
                 }
             }
             let store = s.interpreter.store;
@@ -699,8 +704,7 @@ fn piece(store: &Store, mem: &mut Mem, of: Value, from: u32, to: u32) -> Value {
 
 /// Two texts as one, either of which may be an unknown's.
 fn joined(s: &mut Step<'_, '_>, a: Value, b: Value) -> Result<Value, Next> {
-    let v = s.interpreter.math(s.mem, Math::Add, a, b);
-    v.map_err(|fault| s.fault(fault))
+    s.join(a, b)
 }
 
 /// Returns the array of the match in a cell, or null: §22.2.7.2 RegExpBuiltinExec, steps 18 to 34.
@@ -802,7 +806,7 @@ fn match_(s: &mut Step<'_, '_>) -> Next {
     let this = s.at(THIS);
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@match"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.get_name(this, Name::FLAGS, FLAGS, 2),
         2 => s.convert(Unary::Text, FLAGS, 3),
         3 if !has_letter(s, FLAGS, b'g') => s.run(Machine::RegexpExec, [this, s.at(A)], FOUND, 4),
@@ -814,7 +818,7 @@ fn match_(s: &mut Step<'_, '_>) -> Next {
             out => out,
         }),
         6 => matched(s, FOUND, NOW, 7),
-        7 => s.convert(Unary::Text, NOW, 8),
+        7 => s.text_of(NOW, 8),
         8 => {
             if s.at(OUT) == Value::HOLE {
                 let out = s.array(List::default());
@@ -850,7 +854,7 @@ fn match_all(s: &mut Step<'_, '_>) -> Next {
     let this = s.at(THIS);
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@matchAll"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => {
             let default = Value::object(s.interpreter.intrinsic(s.mem, RegexpConstructor));
             s.run(Machine::Species, [this, default], CONSTRUCTOR, 2)
@@ -918,7 +922,7 @@ fn next(s: &mut Step<'_, '_>) -> Next {
             }
             matched(s, FOUND, NOW, 2)
         }
-        2 => s.convert(Unary::Text, NOW, 3),
+        2 => s.text_of(NOW, 3),
         3 if is_empty(s, s.at(NOW)) => s.get(of(s, 0), LAST_INDEX, NOW, 4),
         3 => give(s),
         4 => s.convert(Unary::Length, NOW, 5),
@@ -940,7 +944,7 @@ fn search(s: &mut Step<'_, '_>) -> Next {
     let this = s.at(THIS);
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@search"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => s.get(this, LAST_INDEX, BEFORE, 2),
         2 => {
             if operate::same_value(s.interpreter.store, s.mem, s.at(BEFORE), Value::int(0)) {
@@ -994,9 +998,9 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
     let store = s.interpreter.store;
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@replace"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 if operate::is_callable(s.mem, with) => s.to(2),
-        1 => s.convert(Unary::Text, B, 2),
+        1 => s.text_of(B, 2),
         2 => s.get_name(this, Name::FLAGS, FLAGS, 3),
         3 => s.convert(Unary::Text, FLAGS, 4),
         4 => {
@@ -1022,7 +1026,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             }
             matched(s, FOUND, NOW, 7)
         }
-        7 => s.convert(Unary::Text, NOW, 8),
+        7 => s.text_of(NOW, 8),
         8 if is_empty(s, s.at(NOW)) => s.get(this, LAST_INDEX, NOW, 9),
         8 => s.to(5),
         9 => s.convert(Unary::Length, NOW, 19),
@@ -1032,6 +1036,8 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             s.put(s.object(THIS), LAST_INDEX, Value::number(at), 5)
         }
         // The results are there: each replaces its place in the text.
+        // Nothing is replaced: the text itself, of which more may be known than of one put together from its parts.
+        10 if s.mem.get(s.row(RESULTS)).cells.is_empty() => Next::Return(s.at(A)),
         10 => {
             s.set(OUT, Value::name(Name::EMPTY.0));
             s.set(DONE, Value::int(0));
@@ -1090,7 +1096,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             s.get(s.at(FOUND), key, NOW, 15)
         }
         15 if s.at(NOW) == Value::UNDEFINED && s.number(GROUP) > 0.0 => s.to(16),
-        15 => s.convert(Unary::Text, NOW, 16),
+        15 => s.text_of(NOW, 16),
         16 => {
             let (groups, v) = (s.row(GROUPS), s.at(NOW));
             Row::push(s.mem, groups, v);
@@ -1118,7 +1124,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             let given = crate::call::Args::of_row(s.mem, s.frame[GROUPS]);
             s.call_with(with, Value::UNDEFINED, given, NOW, 21)
         }
-        21 => s.convert(Unary::Text, NOW, 30),
+        21 => s.text_of(NOW, 30),
         20 => {
             let values = Row::of(s.mem, List::default());
             s.set(VALUES, Row::value(values));
@@ -1140,7 +1146,7 @@ fn replace(s: &mut Step<'_, '_>) -> Next {
             }
         }
         23 if s.at(NOW) == Value::UNDEFINED => s.give(NOW, Value::name(Name::EMPTY.0), 24),
-        23 => s.convert(Unary::Text, NOW, 24),
+        23 => s.text_of(NOW, 24),
         24 => {
             let (values, v) = (s.row(VALUES), s.at(NOW));
             Row::push(s.mem, values, v);
@@ -1258,7 +1264,7 @@ fn split(s: &mut Step<'_, '_>) -> Next {
     };
     match s.stage() {
         0 if this.as_object().is_none() => incompatible(s, "@@split"),
-        0 => s.convert(Unary::Text, A, 1),
+        0 => s.text_of(A, 1),
         1 => {
             let default = Value::object(s.interpreter.intrinsic(s.mem, RegexpConstructor));
             s.run(Machine::Species, [this, default], NOW, 2)

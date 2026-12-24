@@ -406,8 +406,13 @@ impl<'s> Interpreter<'s> {
                 return read.map(Some);
             }
         }
-        if native.is_pure() && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v)))
-        {
+        // A machine of a text's own runs no code of the page where nothing it is given is an object.
+        let is_plain =
+            |v: &Value| unknown::example(mem, *v).is_some_and(|v| v.as_object().is_none());
+        let follows = native.is_pure()
+            || native.home == Intrinsic::TextPrototype as Home
+                && std::iter::once(&this).chain(given).all(is_plain);
+        if follows && (is_unknown(mem, &this) || given.iter().any(|v| is_unknown(mem, v))) {
             return self.lift(mem, callee, this, given).map(Some);
         }
         let mut converted = Vec::new();
@@ -602,6 +607,19 @@ impl<'s> Interpreter<'s> {
         if native.is_none() && unknown::example(mem, callee).is_some() {
             let gap = "the call of an unknown whose example is a function of the page";
             return Err(Stop::Gap(gap));
+        }
+        let pattern = given.get(1).and_then(|v| v.as_object());
+        if let Some(callee) = native
+            && pattern.is_some_and(|r| mem.get(r).is(Class::Regexp))
+            && unknown::example(mem, given[0]).is_some_and(text::is_text)
+        {
+            // What a pattern finds is asked where it is looked for, so the method runs on the unknown itself.
+            return Err(Stop::Invoke(Invoke {
+                callee: Value::object(callee),
+                this: given[0],
+                new_target: Value::UNDEFINED,
+                arguments: Args::of_slice(mem, &given[1..]),
+            }));
         }
         if let Some(native) = native
             && let Some(read) = self.read_of_text(mem, native, given)

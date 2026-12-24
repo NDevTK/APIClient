@@ -328,7 +328,15 @@ pub fn unary(s: &mut Step<'_, '_>) -> Next {
         }
     }
     let v = s.at(A);
-    match at_once(s.interpreter.store, s.mem, how, v) {
+    let made = match as_unknown(v) {
+        Some(_) if s.at(C) == Value::TRUE => s.text_of_unknown(v),
+        // The same residual as in `Step::convert`.
+        Some(_) if let Some(example) = crate::unknown::example(s.mem, v) => {
+            at_once(s.interpreter.store, s.mem, how, example)
+        }
+        _ => at_once(s.interpreter.store, s.mem, how, v),
+    };
+    match made {
         Ok(v) => Next::Return(v),
         Err(fault) => s.fault(fault),
     }

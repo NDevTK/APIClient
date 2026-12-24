@@ -72,6 +72,7 @@ fn run(pages: &mut Pages<'_>, world: &mut World, held: &[(String, String)]) {
                 renderer_js::read(store, world, text, entry, 1 << 20).expect("built")
             }
             Rest::Waits { .. } => {}
+            Rest::Script(Script::Pattern(id)) => renderer_js::pattern::make(store, id, 1 << 20),
             Rest::Script(Script::Source { source, .. }) => {
                 let source = store.text(source).to_string();
                 let (_, text) = held
@@ -411,6 +412,57 @@ fn a_library_that_reads_the_address_is_solved() {
             .held;
         println!("{held:?} leads to {printed}");
     }
+}
+
+/// ECMAScript §22.2.6 Properties of the RegExp Prototype Object: whoever looks for a pattern in a text from outside asks the path,
+/// and what it cuts out is a part of that text.
+#[test]
+fn what_a_pattern_finds_is_solved() {
+    let source = "var h = unknown('h', ''), tab = h.match(/^#tab-(\\w+)$/), n = /^#(\\d)$/.exec(h);
+        if (tab) print(tab[1] === 'x' ? 'x' : 'tab');
+        else if (n) print(n[1] === '7' ? 'seven' : 'digit');
+        else print(h.replace(/^#/, '') === 'b' ? 'b' : 'other');";
+    let expected = [
+        ("", "other"),
+        ("#", "other"),
+        ("#0", "digit"),
+        ("#7", "seven"),
+        ("#tab-a", "tab"),
+        ("#tab-x", "x"),
+        ("b", "b"),
+    ];
+    let (free, _, _) = solve(source);
+    let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
+    assert_eq!(free, expected);
+}
+
+/// Built-ins that take an unknown text among others say what they make of it, and none stops the script.
+#[test]
+fn built_ins_take_an_unknown() {
+    let (free, _, _) = solve(
+        "var h = unknown('h', 'x');
+        print([h, 'b'].join('+') === 'x+b', String([h]) === 'x', '' + [[h]] === 'x', 'axe'.includes(h));
+        print(new Error(h).message === 'x', 'abc'.replace('b', h), 'x'.repeat(h.length), encodeURIComponent(h));",
+    );
+    assert!(free.iter().any(|(held, _)| held == "x"), "{free:?}");
+}
+
+/// ECMAScript §25.5.2.2 SerializeJSONProperty: a text that needs no escape stands in the JSON text as it is, wherever it stands.
+#[test]
+fn a_text_inside_json_is_solved() {
+    let source = "var h = unknown('h', 'a'), all = JSON.stringify({ to: h, list: [1] });
+        if (all === '{\"to\":\"me\",\"list\":[1]}') print('me');
+        else if (JSON.stringify(h) === '\"you\"') print('you'); else print('other');";
+    let (free, counts, given) = solve(source);
+    let free: Vec<_> = free.iter().map(|(h, p)| (&h[..], &p[..])).collect();
+    let expected = [
+        ("\"", "other"),
+        ("a", "other"),
+        ("me", "me"),
+        ("you", "you"),
+    ];
+    assert_eq!(free, expected);
+    println!("{counts:?} {given}");
 }
 
 /// Chooses by a fixed row of numbers.
