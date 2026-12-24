@@ -1159,10 +1159,17 @@ impl<'s> Interpreter<'s> {
                             .and_then(Value::as_int)
                             .expect("a native has its number");
                         let first = from as usize + 1;
-                        let given = &frame[first..first + 1 + count as usize];
-                        match NATIVES[native as usize].2(self, mem, given) {
-                            Answer::Now(value) => at!(to) = value,
-                            Answer::Run(machine, operands) => machine!(machine, operands),
+                        let given = &mut frame[first..first + 1 + count as usize];
+                        let (home, _, run) = NATIVES[native as usize];
+                        // A global one of the engine's own takes unknowns as they are; any other sees none.
+                        if home == Home::Global || unknown::take_known(mem, given) {
+                            match run(self, mem, given) {
+                                Answer::Now(value) => at!(to) = value,
+                                Answer::Run(machine, operands) => machine!(machine, operands),
+                            }
+                        } else {
+                            let given = given.to_vec();
+                            at!(to) = self.call_unknown(mem, callee, &given);
                         }
                         made!();
                     } else if as_unknown(callee).is_some() {
@@ -1460,7 +1467,11 @@ impl<'s> Interpreter<'s> {
             let answer = NATIVES[native as usize].2(self, mem, &given);
             self.at_once(mem, answer)
         });
-        unknown::operate(mem, [callee, given[0]], |_, _| example)
+        let from = std::iter::once(&callee).chain(given).copied();
+        let mut from = from.filter(|v| unknown::known(mem, *v).is_none());
+        let first = from.next().expect("one of them is an unknown");
+        let second = from.next().unwrap_or_default();
+        unknown::operate(mem, [first, second], |_, _| example)
     }
 
     /// A property of an unknown: another unknown, whose example is the example's property. The page's own run would throw

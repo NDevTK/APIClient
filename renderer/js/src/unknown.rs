@@ -106,6 +106,14 @@ pub fn known(mem: &Mem, v: Value) -> Option<Value> {
     }
 }
 
+/// Puts what the path has settled in the place of each unknown. Whether none is left.
+pub fn take_known(mem: &Mem, values: &mut [Value]) -> bool {
+    for v in values.iter_mut() {
+        *v = known(mem, *v).unwrap_or(*v);
+    }
+    values.iter().all(|v| as_unknown(*v).is_none())
+}
+
 /// A value it may have: itself, what it was settled to be, or its example.
 pub fn example(mem: &Mem, v: Value) -> Option<Value> {
     known(mem, v).or_else(|| Some(mem.get(as_unknown(v)?).example).filter(|v| *v != Value::HOLE))
