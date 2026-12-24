@@ -1,7 +1,7 @@
 // A page the person sees grows while its solver fills what room it is given, in a memory cgroup too small for both:
 // apiclient-host --scripted-window shows a loopback page whose code branches over its address and keeps something on each path;
 // once the solver has had its time the page takes 50 MiB in pieces of 4 KiB and asks for /grown. The rows pass when the page
-// lives, the solver is what ended, its frontier written down, and the session ends with status 0.
+// lives, the solver is what ended, and the session ends with status 0.
 //
 //   node testing/page_room_native.mjs --host <apiclient-host> --engine <qjs.cwasm> [--memory <MiB>] [--fill <s>] [--log <file>]
 //
@@ -71,10 +71,10 @@ await settles(() => { try { rmdirSync(group); return true; } catch { return fals
 if (args.log) writeFileSync(args.log, err);
 rmSync(dir, { recursive: true, force: true });
 const lost = err.split('\n').filter((l) => l.includes('@INSTANCEGONE') || l.includes('@E ')).map((l) => l.slice(0, 300));
-const parked = err.split('\n').filter((l) => l.includes('@PARKING') && l.includes('"person":false')).length;
+const paused = err.split('\n').filter((l) => l.includes('@SOLVERPAUSED')).length;
 const rows = [
   ['the page grows by 50 MiB beside its solver', lives, `peak ${peak} of ${args.memory} MiB; ${room.join(' ')}`],
-  ['the solver is what gave the room', parked > 0 && room.some((l) => l.includes('"given":true')), `${parked} parked`],
+  ['the solver is what gave the room', paused > 0 && room.some((l) => l.includes('"given":true')), `${paused} ended`],
   ['the session ends with status 0 and loses no instance', code === '0' && lost.length === 0, `status ${code}; ${JSON.stringify(lost)}`],
 ];
 for (const [what, ok, detail] of rows) console.log(`  ${ok ? 'PASS' : 'FAIL'} ${what} (${detail})`);

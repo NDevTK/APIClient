@@ -207,17 +207,7 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         Call::HostRequests => Event::Bytes(inst.qjs_host_requests()),
         Call::HostNotices => Event::Bytes(inst.qjs_host_notices()),
         Call::Result => Event::Bytes(inst.qjs_result()),
-        Call::Surface => Event::Bytes(inst.qjs_surface()),
-        Call::NoveltyTake => Event::Bytes(inst.qjs_novelty_take()),
-        Call::RecordTake => Event::Bytes(inst.qjs_record_take()),
-        Call::Level1Account => Event::Bytes(inst.qjs_level1_account()),
         Call::ResultNext => Event::Bytes(inst.qjs_result_next()),
-        Call::ParkNext => Event::Bytes(inst.qjs_park_next()),
-        Call::ParkBlob(i) => Event::Bytes(inst.qjs_park_blob(i)),
-        Call::ParkBlobPut(bytes) => {
-            inst.qjs_park_blob_put(&bytes);
-            Event::Unit
-        }
         Call::SetAttackerSite(site) => {
             inst.qjs_set_attacker_site(&site);
             Event::Unit
@@ -251,10 +241,6 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         }
         Call::Decline { line, reason } => {
             inst.qjs_decline(&line, &reason);
-            Event::Unit
-        }
-        Call::NoveltyLearn(text) => {
-            inst.qjs_novelty_learn(&text);
             Event::Unit
         }
         Call::HostReply {
@@ -325,14 +311,6 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_request_park();
             Event::Unit
         }
-        Call::ParkRoom(bytes) => {
-            inst.qjs_park_room(bytes);
-            Event::Unit
-        }
-        Call::RequestPaintEveryWorld => {
-            inst.qjs_request_paint_every_world();
-            Event::Unit
-        }
         Call::SetObservedWorld => {
             inst.qjs_set_observed_world();
             Event::Unit
@@ -375,14 +353,6 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
             inst.qjs_person_command(&command);
             Event::Unit
         }
-        Call::SetSeen(seen) => {
-            inst.qjs_set_seen(&seen);
-            Event::Unit
-        }
-        Call::SetReaders(lines) => {
-            inst.qjs_set_readers(&lines);
-            Event::Unit
-        }
         Call::WatchProof(marker) => {
             inst.qjs_watch_proof(&marker);
             Event::Unit
@@ -410,16 +380,6 @@ fn answer(inst: &mut EngineInstance, call: Call) -> Option<Event> {
         }
         Call::PersonResize(lines) => Event::Bytes(inst.qjs_person_resize(&lines)),
         Call::PersonHitIntent => Event::Bytes(inst.qjs_person_hit_intent()),
-        Call::SetReplaysPerson => {
-            inst.qjs_set_replays_person();
-            Event::Unit
-        }
-        Call::PersonAct(record) => Event::Bytes(inst.qjs_person_act(&record)),
-        Call::PersonEnded => {
-            inst.qjs_person_ended();
-            Event::Unit
-        }
-        Call::PersonDisplay(lines) => Event::Bytes(inst.qjs_person_display(&lines)),
         Call::ApplyViewState(records) => {
             inst.qjs_apply_view_state(&records);
             Event::Unit

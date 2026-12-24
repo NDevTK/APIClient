@@ -95,8 +95,8 @@ What those forks could teach was little, and it was known early:
 
 So a world is worth what its last fork can still show: a branch outcome new for its site and call path. This is an order and no bound: the later parts stay in the frontier, behind everything that can still teach.
 
-## Level 1: documents, site then document
+## Level 1: pages
 
-Where a window shows a page, the person's attention orders the solving instances before Level 1 does (session.rs's `stage`): one whose frontier is being written down goes first, since it gives memory back; then the page in view and the routes; and one that solves a page the person left only where nothing else is ready to step. With four steps out at once, the pages left take the steps the page in view leaves free. An older page's processes end, its frontier written to the park store, once the system's room is short (process.rs's `room_is_short`), the oldest first, and a page come back to resumes it. The order and the division of the room (DiskTier::room_parts: each process that serves the person one part, all that work one part between them) are the coordinator's judgment, with no site evidence yet. That they hold memory level is shown by testing/page_visits_native.mjs.
+Each page that is solved has a renderer of its own, which is given work in slices and rests behind each (host/src/solving, `give_work` in session.rs). As many work at once as there are processors, less one for the page the person sees. The page in view goes first, then the one that was given the fewest slices. A page is taken to have nothing left once it has no path that is new, no answer is owed to it, and its searches were given eight texts in vain. One that the person left ends then; when the system's room is short the oldest of those ends first, and the page in view last.
 
-The current Level 1 policy is UCB1 over that tree: a node's index is an upper confidence bound on its novel value per pull (counts, so a Poisson KL bound, unit-free), over its pulls against its parent's, discounted so value the product has since absorbed stops predicting.
+The slice, the number of texts and the order are placeholders without evidence from real sites. What a page found is not weighed yet: the next policy divides the work by it, and `docs/spec/scheduler.md` says what that one has to keep.

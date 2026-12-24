@@ -1,5 +1,5 @@
-// The known-vulnerability driver: every row of knownbugs.tsv, run through the native engine in its vulnerable
-// and its first fixed version, scored on what the engine's own result says it reached, searched and fired.
+// The known-vulnerability driver: every row of knownbugs.tsv, run through the native host in its vulnerable
+// and its first fixed version, scored on what the solver says it proved.
 //
 //   node testing/corpus/knownbug.mjs pin [case...]                  fetch every asset and print its digest
 //   node testing/corpus/knownbug.mjs stage <case> <variant>         fetch, verify and stage one page; print dir
@@ -22,7 +22,7 @@ import { dirname, join, relative, resolve, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
-import { resultFold } from '../census/result_delta.mjs';
+import { solverResult } from '../solver_result.mjs';
 import { trustAnchorArgs } from '../../engine/native_host.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -343,8 +343,7 @@ async function serveOrigin(base, origin, entries) {
   return { port: srv.address().port, log: () => log, stop: () => new Promise((r) => srv.close(r)) };
 }
 
-/* The host's output, read as lines as it arrives: a productive run prints a growing @RESULT document per
-   census sample, which is far too much to hold. */
+/* The host's output, read as lines as it arrives. */
 function lineReader(onLine) {
   let tail = '';
   return {
@@ -357,8 +356,6 @@ function lineReader(onLine) {
   };
 }
 
-const fired = (s) => !('search' in s);
-
 async function runOne(row, variant, opts) {
   const { base, manifest } = await stage(row, variant);
   const page = await serveOrigin(base, 'page', manifest.page);
@@ -368,25 +365,13 @@ async function runOne(row, variant, opts) {
   const out = join(opts.root, 'engine', 'host', 'out');
   const stem = join(WORK, 'logs', `${row.case}.${variant}`);
   mkdirSync(dirname(stem), { recursive: true });
-  /* The log keeps every line verbatim except @RESULT and @RESULTDELTA, which it records by size; the root's
-     whole @RESULT, or where the host printed none its partials folded, is written beside the log. */
   const log = createWriteStream(`${stem}.log`);
   log.write(`# ${url}\n# host ${join(out, 'apiclient-host')}\n# bin ${opts.bin}\n`);
-  /* The root's whole result is the @RESULT line on stdout; its partials are @RESULTDELTA lines. */
-  let rootEntry = null, results = 0, deltas = 0;
-  const fold = resultFold();
+  const solver = solverResult();
   const aborts = [];
   const onLine = (line) => {
-    if (line.startsWith('@RESULTDELTA ')) {
-      fold.apply(line.slice(13));
-      log.write(`@RESULTDELTA#${++deltas} (${line.length - 13} bytes)\n`);
-      return;
-    }
-    if (line.startsWith('@RESULT ')) {
-      rootEntry = { n: ++results, text: line.slice(8) };
-      log.write(`@RESULT#${results} (${line.length - 8} bytes)\n`);
-      return;
-    }
+    const r = /^\[host\] (@[A-Z]+) (\{.*)$/.exec(line);
+    if (r) try { solver.take(r[1], JSON.parse(r[2])); } catch (e) { fail(`the host's record ${line.slice(0, 200)}: ${e.message}`); }
     if (opts.abortRecord(line) !== null) aborts.push(line);
     log.write(line + '\n');
   };
@@ -417,28 +402,17 @@ async function runOne(row, variant, opts) {
   log.write(`# ---- page origin requests\n${page.log().join('\n')}\n# ---- attacker origin requests\n` +
             `${attacker.log().join('\n')}\n`);
   await new Promise((r) => log.end(r));
-  if (!rootEntry && deltas) rootEntry = { n: 0, text: JSON.stringify(fold.document()) };
-  if (rootEntry) writeFileSync(`${stem}.result.json`, rootEntry.text);
-  const root = rootEntry ? JSON.parse(rootEntry.text) : null;
-  const sinks = root ? root.securitySinks : null;
-  const num = (k) => (root && Number.isInteger(root[k]) ? root[k] : null);
+  const result = solver.document();
+  writeFileSync(`${stem}.result.json`, JSON.stringify(result));
   return {
     case: row.case, variant, version: row[variant], advisory: row.advisory, source: row.source, sink: row.sink,
     expected: variant === 'vulnerable' ? row.expected : 'not fired',
     /* A signal this driver did not send (the OOM killer, say) ended the host from outside. */
     url, ended: backstop ? 'backstop' : end.signal ? `signal ${end.signal}` : 'host-exit', exit: end.code, signal: end.signal,
     seconds: Math.round((Date.now() - started) / 1000), budget: opts.budget,
-    results: rootEntry ? rootEntry.n : 0, deltas,
-    sourceReads: num('_sourceReads'), sinkReached: num('_sinkReached'), sinkTainted: num('_sinkTainted'),
-    candidates: num('_candidates'), flows: num('_flows'),
-    reached: root ? num('_sinkReached') > 0 : null,
-    tainted: root ? num('_sinkTainted') > 0 : null,
-    candidate: root ? (num('_candidates') > 0 || sinks.some((s) => fired(s) || s.tried > 0)) : null,
-    fired: root ? sinks.some(fired) : null,
-    pocs: sinks ? sinks.filter(fired).map((s) => ({ sink: s.sink, source: s.source, poc: s.poc })) : null,
-    parked: sinks ? sinks.filter((s) => !fired(s)).map((s) => ({ sink: s.sink, source: s.source, tried: s.tried,
-      reached: s.reached, substituted: s.substituted, sinkStrings: s.sinkStrings })) : null,
-    pageErrors: root ? root.pageErrors : null,
+    pages: result.solving, solved: result.solved, records: result.records.length, gaps: result.gaps, gone: result.gone,
+    threw: result.threw, fired: result.solving ? result.found.length > 0 : null,
+    pocs: result.found.map((s) => ({ sink: s.sink, source: s.source, poc: s.poc })),
     attackerServed: manifest.attacker, attackerRequests: attacker.log(),
     /* The backstop's own SIGTERM is this driver's act, not a crash; an abort record still is one. */
     abort: aborts[0] ?? null,
@@ -453,10 +427,10 @@ function verdict(r) {
 }
 
 function table(rows) {
-  const head = ['case', 'variant', 'version', 'ended', 'reached', 'tainted', 'candidate', 'verdict', 'expected',
+  const head = ['case', 'variant', 'version', 'ended', 'solved', 'records', 'gaps', 'verdict', 'expected',
                 'abort'];
   const cell = (v) => (v === null || v === undefined ? '-' : v === true ? 'yes' : v === false ? 'no' : String(v));
-  const body = rows.map((r) => [r.case, r.variant, r.version, r.ended, r.reached, r.tainted, r.candidate,
+  const body = rows.map((r) => [r.case, r.variant, r.version, r.ended, r.solved === r.pages, r.records, r.gaps.length,
                                 verdict(r), r.expected, r.crash ?? ''].map(cell));
   const w = head.map((h, i) => Math.max(h.length, ...body.map((b) => b[i].length)));
   const fmt = (cols) => '| ' + cols.map((c, i) => c.padEnd(w[i])).join(' | ') + ' |';
@@ -505,7 +479,7 @@ async function main(argv) {
     if (!(opts.budget > 0) || !(opts.jobs >= 1)) fail('--budget and --jobs take positive numbers');
     /* The host that drives the binary is the one built in the same tree: <root>/engine/host/out. */
     opts.root = resolve(dirname(opts.bin), '..', '..', '..');
-    for (const f of ['apiclient-host', 'apiclient-net-process'])
+    for (const f of ['apiclient-host', 'apiclient-net-process', 'apiclient-renderer-process'])
       if (!existsSync(join(opts.root, 'engine', 'host', 'out', f)))
         fail(`${opts.bin} does not sit beside engine/host/out/${f}; build it with \`node engine/build.mjs native-host\``);
     const ar = await import(pathToFileURL(join(opts.root, 'engine', 'abort_record.mjs')).href);

@@ -17,22 +17,19 @@
 use apiclient_window::clipboard::Selection;
 use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
-    DocRecord, Driven, Marks, Pinned, Reach, Stated, marks_contract,
+    DocRecord, Driven, Marks, Pinned, Reach, Role, Stated, marks_contract,
 };
 use apiclient_zone::pending::clock_of;
 
 use std::collections::VecDeque;
 
 use apiclient_engine::process::EngineFailure;
-use apiclient_view::identity::{Identity, Kind};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 
-use fetch_metadata::Origin;
 use url::Url;
 
 use crate::context_menu::Place;
-use crate::fetch::DocumentRecord;
 use crate::navigation_controller::{Application, Applied};
 use crate::permissions_policy::InheritedPolicy;
 use crate::registry::{InstanceId, Registry};
@@ -339,28 +336,12 @@ pub struct Nesting {
     pub frame_owner: String,
 }
 
-/// solver/route_seed.h's `document.seed` record: the address HTML §7.4.4's URL and history update steps moved
-/// the issuing document to without a load, with the declaring flow's marks.
-pub struct RouteSeed {
-    pub address: Url,
-    pub provenance: Reach,
-    pub driven: Driven,
-    pub pinned: Pinned,
-    /// The zone's own record of the declaring document, never the engine's claim about it.
-    pub issuer: DocumentRecord,
-    /// The finding whose attack claims the server answers `address` with the issuing document, or None for an address
-    /// the page declared.
-    pub finding: Option<Identity>,
-}
-
 /// What a notice asks of the session beyond this instance.
 pub enum Effect {
     None,
     Create(Box<Create>),
     Child(Box<Child>),
     Open(Box<Open>),
-    /// `document.seed`: an address the page declared one of its pages, judged by its issuer's record.
-    Seed(Box<RouteSeed>),
     /// `windowproxy.post`, `windowproxy.load`, `windowproxy.resize`, `messageport.post` or `messageport.close`: the
     /// routed record (the notice up to its clock), the target
     /// document, the sending timeline's world vector and marks, the sending document named by that world, and the
@@ -395,8 +376,8 @@ pub enum Effect {
     ContextMenu(Place),
     /// `cursor`: what the pointer looks like over a document, whose record page_cursor.rs reads.
     Cursor(String),
-    /// `person.act`: an act of the person this instance's world states it performed, which the zone relays to the
-    /// instance re-executing that world only as one it handed (attest_person_act).
+    /// `person.act`: an act of the person this instance's world states it performed, which the zone believes only of one it
+    /// handed (attest_person_act).
     PersonAct(PersonActNotice),
     /// `world.parked`: a foreign world a park of this instance carried to its residue, by its vector.
     WorldParked(String),
@@ -484,18 +465,15 @@ fn pinned_of(w: &str) -> Option<Pinned> {
     })
 }
 
-/// The typed contract over marks instance `at` stated about its own act of `act`'s kind (egress_policy.rs's
-/// marks_contract), against the role the zone stamps on it and its records of the acting documents; an Err is
-/// the instance's bad message.
+/// The typed contract over marks an instance of the person's stated about its own act of `act`'s kind
+/// (egress_policy.rs's marks_contract), against the zone's records of the acting documents; an Err is its bad message.
 pub fn stated_marks(
-    reg: &Registry,
-    at: InstanceId,
     act: Stated,
     m: Marks,
     docs: &[DocRecord],
     line: &str,
 ) -> Result<(), EngineFailure> {
-    marks_contract(reg.role(at), act, m, docs)
+    marks_contract(Role::Person, act, m, docs)
         .map_err(|why| EngineFailure(format!("{why}: {line:?}")))
 }
 
@@ -850,59 +828,6 @@ pub fn world_document(world: &str) -> Option<&str> {
     (!doc.is_empty() && digits(session) && digits(serial)).then_some(doc)
 }
 
-/// A `document.seed` notice of instance `at` (solver/route_seed.h), judged by the zone's record of its issuer.
-/// §7.4.4's steps only reach an address the document can have its URL rewritten to, and HTML §7.2.5 The History
-/// interface refuses a target URL whose scheme, username, password, host or port differ from the document's,
-/// so an address of another origin than the issuer's record, or no absolute URL, is a statement no page makes.
-fn judge_route_seed(
-    reg: &Registry,
-    at: InstanceId,
-    f: &[&str],
-    line: &str,
-) -> Result<Effect, EngineFailure> {
-    let bad = |what: &str| EngineFailure(format!("a document.seed notice states {what}: {line:?}"));
-    if f.len() != 7 {
-        return Err(bad(&format!("{} fields where the record has 7", f.len())));
-    }
-    let finding = match f[6] {
-        "" => None,
-        id => Some(
-            Identity::parse(id)
-                .filter(|i| i.kind == Kind::Finding)
-                .ok_or_else(|| bad("a claim of no finding"))?,
-        ),
-    };
-    let Some(issuer) = reg.asker(at, f[5]) else {
-        declined(
-            &format!("document.seed {}", f[1]),
-            "blocked-asker:issuer-unprovisioned",
-        );
-        return Ok(Effect::None);
-    };
-    let address = Url::parse(f[1], None).ok_or_else(|| bad("an address that is no URL"))?;
-    let origin = crate::fetch::origin_of_url(&address);
-    if !matches!(origin, Origin::Tuple { .. }) || origin != issuer.record.origin {
-        return Err(bad(
-            "an address of another origin than its issuer's, which §7.4.4 never moves a document to",
-        ));
-    }
-    let seed = RouteSeed {
-        address,
-        provenance: reach_of(f[2]).ok_or_else(|| bad("an unknown provenance"))?,
-        driven: driven_of(f[3]).ok_or_else(|| bad("an unknown drive mark"))?,
-        pinned: pinned_of(f[4]).ok_or_else(|| bad("an unknown witness mark"))?,
-        issuer: issuer.record.clone(),
-        finding,
-    };
-    let m = Marks {
-        provenance: seed.provenance,
-        driven: seed.driven,
-        pinned: seed.pinned,
-    };
-    stated_marks(reg, at, Stated::Document, m, &[issuer.record.record], line)?;
-    Ok(Effect::Seed(Box::new(seed)))
-}
-
 pub fn declined(notice: &str, token: &str) {
     eprintln!(
         "[host] @DECLINED {}",
@@ -950,7 +875,7 @@ pub struct HandedAct {
     pub act: u32,
 }
 
-/// The record relayed to the instance re-executing a person's world for notice `n` of that world's instance, whose
+/// The zone's own record of the act that notice `n` of an instance of the person's states, whose
 /// documents descend from the seed `seed` and of which `holds` answers whether the instance holds a document: the
 /// oldest act in `handed` of the notice's kind and document, with the acts handed before it taken as performing
 /// nothing (an act on a document that is no longer active, a move the page could not observe). The kind,
@@ -1060,8 +985,7 @@ pub fn judge_person(line: &str) -> Result<Option<Effect>, EngineFailure> {
             });
     }
     if verb == "person.act" {
-        // `person.act <kind> <document> <target> <detail> <after> <readiness>`: the instance re-executing the
-        // person's world is the one reader of its grammar, and its refusal fails this instance.
+        // `person.act <kind> <document> <target> <detail> <after> <readiness>`.
         // The seed document's creation path is empty; every other field holds a word.
         if f.len() != 7 || f.iter().enumerate().any(|(k, x)| x.is_empty() && k != 2) {
             return Err(EngineFailure(format!(
@@ -1130,7 +1054,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             driven: create.driven,
             pinned: create.pinned,
         };
-        stated_marks(reg, at, Stated::Document, m, creator.as_slice(), line)?;
+        stated_marks(Stated::Document, m, creator.as_slice(), line)?;
         return Ok(Effect::Create(Box::new(create)));
     }
     if verb == "windowproxy.post" {
@@ -1153,7 +1077,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
         };
         // A sender no document of this instance accounts for is declined where the post is routed.
         let sent = reg.asker(at, sender).map(|s| s.record.record);
-        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        stated_marks(Stated::Act, marks, sent.as_slice(), line)?;
         return Ok(Effect::Post {
             record: record.to_owned(),
             target: f[1].to_owned(),
@@ -1181,7 +1105,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             )));
         };
         let sent = reg.asker(at, sender).map(|s| s.record.record);
-        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        stated_marks(Stated::Act, marks, sent.as_slice(), line)?;
         return Ok(Effect::Activation {
             record: record.to_owned(),
             target: f[1].to_owned(),
@@ -1214,7 +1138,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             )));
         };
         let sent = reg.asker(at, sender).map(|s| s.record.record);
-        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        stated_marks(Stated::Act, marks, sent.as_slice(), line)?;
         if let Err(token) = reg.child_of(at, f[1], f[4]) {
             declined(&format!("{verb} -> {}", f[1]), token);
             return Ok(Effect::None);
@@ -1256,7 +1180,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             )));
         };
         let sent = reg.asker(at, sender).map(|s| s.record.record);
-        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        stated_marks(Stated::Act, marks, sent.as_slice(), line)?;
         return Ok(Effect::Post {
             record: record.to_owned(),
             target: f[1].to_owned(),
@@ -1302,7 +1226,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             )));
         };
         let sent = reg.asker(at, sender).map(|s| s.record.record);
-        stated_marks(reg, at, Stated::Act, marks, sent.as_slice(), line)?;
+        stated_marks(Stated::Act, marks, sent.as_slice(), line)?;
         return Ok(Effect::Post {
             record: record.to_owned(),
             target: f[1].to_owned(),
@@ -1467,7 +1391,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             )));
         };
         // The answering timeline's document is the performer's own, which the zone handed the operation to.
-        stated_marks(reg, at, Stated::Act, marks, &[], line)?;
+        stated_marks(Stated::Act, marks, &[], line)?;
         return Ok(Effect::RemoteAnswer {
             token: p[1].to_owned(),
             world: p[2].to_owned(),
@@ -1488,8 +1412,9 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             Effect::RemoteRetracted(f[1].to_owned())
         });
     }
+    // An address the page declares as one of its own is a solver's to visit, and the person's world runs none.
     if verb == "document.seed" {
-        return judge_route_seed(reg, at, &f, line);
+        return Ok(Effect::None);
     }
     if verb == "navigable.child" {
         let child = parse_child(&f, line)?;
@@ -1508,7 +1433,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             driven: child.driven,
             pinned: child.pinned,
         };
-        stated_marks(reg, at, Stated::Document, m, creator.as_slice(), line)?;
+        stated_marks(Stated::Document, m, creator.as_slice(), line)?;
         return Ok(Effect::Child(Box::new(child)));
     }
     if verb == "navigable.open" {
@@ -1520,7 +1445,7 @@ pub fn judge(reg: &Registry, at: InstanceId, line: &str) -> Result<Effect, Engin
             driven: open.driven,
             pinned: open.pinned,
         };
-        stated_marks(reg, at, Stated::Document, m, creator.as_slice(), line)?;
+        stated_marks(Stated::Document, m, creator.as_slice(), line)?;
         return Ok(Effect::Open(Box::new(open)));
     }
     apiclient_check::dfail!(&format!(
@@ -1704,7 +1629,7 @@ mod tests {
     /// container, is not seated; one minted from its creator is.
     #[test]
     fn dishonest_child() {
-        let r = two_worlds();
+        let r = two_groups();
         let child = |name: &str, creator: &str, policy: &str| {
             line(&[
                 "navigable.child",
@@ -1745,15 +1670,14 @@ mod tests {
         );
     }
 
-    /// A registry holding the person's instance 1 (document `p1`) and a solving instance 2 (document `d1`).
-    fn two_worlds() -> Registry {
+    /// A registry of two instances, each of a group of its own: 1 holds document `p1` and 2 document `d1`.
+    fn two_groups() -> Registry {
         use crate::pay::observed_record;
         use crate::registry::{Navigable, Seated};
-        use apiclient_zone::egress_policy::Role;
         let mut r = Registry::new();
         let a = url::Url::parse("https://a.test/", None).unwrap();
-        for (id, role, name) in [(1, Role::Person, "p1"), (2, Role::Solving, "d1")] {
-            let g = r.new_group(role);
+        for (id, name) in [(1, "p1"), (2, "d1")] {
+            let g = r.new_group();
             let k = r.agent_cluster_key(g, &a, false);
             r.add_instance(InstanceId(id), g, k, crate::fetch::origin_of_url(&a));
             r.seat(
@@ -1770,11 +1694,10 @@ mod tests {
         r
     }
 
-    /// The person's instance stating a forced, driven or pinned act, and any instance stating a document-making
-    /// act `observed`, is a bad message; the same marks from a solving instance are its own act's.
+    /// An instance stating a forced, driven or pinned act, or a document-making act `observed`, is a bad message.
     #[test]
-    fn stated_marks_answer_to_the_role() {
-        let r = two_worlds();
+    fn an_instance_states_no_forced_act() {
+        let r = two_groups();
         let open = |creator: &str, marks: [&str; 3]| {
             let child = format!("{creator}.1-0123456789abcdef");
             line(&[
@@ -1842,20 +1765,12 @@ mod tests {
             ["derived", "undriven", "pinned"],
         ] {
             assert!(judge(&r, InstanceId(1), &open("p1", marks)).is_err());
-            assert!(matches!(
-                judge(&r, InstanceId(2), &open("d1", marks)),
-                Ok(Effect::Open(_))
-            ));
             let word = marks.join(",");
             assert!(judge(&r, InstanceId(1), &post("p1", &word)).is_err());
             assert!(judge(&r, InstanceId(1), &activation("p1", &word)).is_err());
-            assert!(matches!(
-                judge(&r, InstanceId(2), &post("d1", &word)),
-                Ok(Effect::Post { .. })
-            ));
         }
         let seen = ["observed", "undriven", "unpinned"];
-        assert!(judge(&r, InstanceId(2), &open("d1", seen)).is_err());
+        assert!(judge(&r, InstanceId(1), &open("p1", seen)).is_err());
     }
 
     /// A child's load report (HTML §7.5.8 steps 3-4) is routed as a post is when the zone's frame tree says its
@@ -1865,9 +1780,8 @@ mod tests {
         use crate::pay::observed_record;
         use crate::permissions_policy::InheritedPolicy;
         use crate::registry::{Navigable, Seated};
-        use apiclient_zone::egress_policy::Role;
         let mut r = Registry::new();
-        let g = r.new_group(Role::Person);
+        let g = r.new_group();
         let child = "p1.1-0123456789abcdef";
         for (id, url, name, navigable) in [
             (1, "https://a.test/", "p1", Navigable::TopLevel(None)),
@@ -1964,9 +1878,8 @@ mod tests {
     fn create_parent_is_the_creator() {
         use crate::pay::observed_record;
         use crate::registry::{Navigable, Seated};
-        use apiclient_zone::egress_policy::Role;
         let mut r = Registry::new();
-        let g = r.new_group(Role::Solving);
+        let g = r.new_group();
         let u = url::Url::parse("https://a.test/", None).unwrap();
         let k = r.agent_cluster_key(g, &u, true);
         r.add_instance(InstanceId(1), g, k, crate::fetch::origin_of_url(&u));
@@ -2080,7 +1993,7 @@ mod tests {
     /// A port pair's disentangle record (HTML §9.4.4) is routed as a post is, with no message field.
     #[test]
     fn port_disentangle_is_a_routed_record() {
-        let r = two_worlds();
+        let r = two_groups();
         let marks = "derived,undriven,unpinned";
         let close = |extra: &[&str]| {
             let mut f = vec![
@@ -2100,68 +2013,6 @@ mod tests {
         assert_eq!(target, "x1");
         assert_eq!(record.split('\t').nth(4), Some("0123456789abcdef.1"));
         assert!(judge(&r, InstanceId(2), &close(&["eA=="])).is_err());
-    }
-
-    /// A route seed is judged by the zone's record of its issuer: an address of another origin is a bad message,
-    /// an issuer the instance does not hold is declined, and the person's world states no forced route.
-    #[test]
-    fn route_seeds_answer_to_the_issuer_record() {
-        let r = two_worlds();
-        let seed = |address: &str, prov: &str, issuer: &str| {
-            line(&[
-                "document.seed",
-                address,
-                prov,
-                "undriven",
-                "unpinned",
-                issuer,
-                "",
-            ])
-        };
-        let Ok(Effect::Seed(s)) = judge(
-            &r,
-            InstanceId(2),
-            &seed("https://a.test/b", "derived", "d1"),
-        ) else {
-            panic!("a same-origin route of a seated issuer is a seed");
-        };
-        assert_eq!(
-            (s.address.as_str(), s.issuer.name.as_str()),
-            ("https://a.test/b", "d1")
-        );
-        assert!(judge(&r, InstanceId(2), &seed("https://b.test/", "derived", "d1")).is_err());
-        assert!(judge(&r, InstanceId(2), &seed("not a url", "derived", "d1")).is_err());
-        assert!(
-            judge(
-                &r,
-                InstanceId(2),
-                &seed("https://a.test/b", "observed", "d1")
-            )
-            .is_err()
-        );
-        assert!(matches!(
-            judge(
-                &r,
-                InstanceId(2),
-                &seed("https://a.test/b", "derived", "p1")
-            ),
-            Ok(Effect::None)
-        ));
-        assert!(judge(&r, InstanceId(1), &seed("https://a.test/b", "forced", "p1")).is_err());
-        let claim = |finding: &str| {
-            let l = seed("https://a.test/b", "forced", "d1");
-            judge(&r, InstanceId(2), &format!("{l}{finding}"))
-        };
-        let id = "finding 0123456789abcdef0123456789abcdef";
-        assert!(
-            matches!(claim(id), Ok(Effect::Seed(s)) if s.finding.unwrap().to_string() == id),
-            "a finding's claim names it"
-        );
-        assert!(claim("endpoint 0123456789abcdef0123456789abcdef").is_err());
-        assert!(matches!(
-            judge(&r, InstanceId(2), &seed("https://a.test/b", "forced", "d1")),
-            Ok(Effect::Seed(_))
-        ));
     }
 
     #[test]

@@ -5,6 +5,7 @@ use apiclient_messages::{
 };
 use renderer_html::Decoder;
 use renderer_js::store::Store;
+use renderer_solver::record::{Record, Sighting};
 use renderer_solver::{Ask, Came, Explorer};
 use std::collections::HashSet;
 
@@ -108,6 +109,14 @@ impl<'s> Document<'s> {
         self.solver().asks()
     }
 
+    /// What the solver says of the requests that the paths made, since this was asked last: records, and records again with other
+    /// texts.
+    pub fn records(&mut self) -> (Vec<Record>, Vec<Sighting>) {
+        let solver = self.solver();
+        let records = std::mem::take(&mut solver.records);
+        (records, std::mem::take(&mut solver.sightings))
+    }
+
     /// Says what came of one of them.
     pub fn came(&mut self, number: u32, came: Came) {
         self.solver().came(number, came);
@@ -128,6 +137,14 @@ impl<'s> Document<'s> {
         for end in explorer.ended.drain(..) {
             if let Some(what) = end.gap.filter(|what| self.gaps.insert(what)) {
                 say(gap(what));
+            }
+        }
+        for what in explorer.assumed() {
+            // The analysis is not whole there, as at what is not built.
+            if self.gaps.insert(what) {
+                say(gap(&format!(
+                    "an unknown was taken for the text it held: {what}"
+                )));
             }
         }
         for what in explorer.threw() {

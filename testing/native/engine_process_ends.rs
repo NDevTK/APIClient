@@ -374,7 +374,7 @@ fn fill_the_zone(pump: &Pump) {
     let t = Instant::now();
     failed(failure(spawn(pump, "torrent").qjs_step()), "over the");
     failed(failure(spawn(pump, "asker").qjs_step()), "asked again");
-    let pages = spawn(pump, "pages").qjs_novelty_taken();
+    let pages = spawn(pump, "pages").qjs_result_document();
     failed(pages.expect_err("a document without end").0, "no end");
     assert!(t.elapsed() < 10 * END_GRACE, "{:?}", t.elapsed());
 

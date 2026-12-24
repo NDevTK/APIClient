@@ -158,3 +158,20 @@ fn worlds_that_are_made_again_have_their_answers() {
     println!("{} turns, and {} with less memory", free.turns, short.turns);
     assert!(short.turns > free.turns, "no path ran again");
 }
+
+/// Each name as its first header was written.
+#[test]
+fn header_names_are_sent_as_they_were_written() {
+    let source = "var a = new Request('a', { method: 'POST', body: 'b', headers: { 'X-One': '1' } });
+        a.headers.append('x-ONE', '2'); a.headers.set('x-Two', '3'); fetch(a); fetch('b', { headers: { ACCEPT: 'c' } });";
+    let says = |ask: &Ask| {
+        let headers: Vec<String> = ask.sent.headers.iter().map(|of| of.0.clone()).collect();
+        let expected: &[&str] = match ask.sent.body {
+            Some(_) => &["X-One", "Content-Type", "X-One", "x-Two"],
+            None => &["ACCEPT"],
+        };
+        assert_eq!(headers, expected);
+        echo(ask)
+    };
+    check(source, says, &[&[]], &["a", "b"]);
+}

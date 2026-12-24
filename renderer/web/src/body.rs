@@ -86,13 +86,11 @@ pub fn decoded(store: &Store, mem: &mut Mem, body: Value) -> Value {
 /// What came over the network, as `request::answer` takes it.
 pub fn reply(interpreter: &Interpreter<'_>, mem: &mut Mem, reply: &Reply) -> Value {
     let store = interpreter.store;
-    let mut list = Vec::new();
+    let mut all = Vec::new();
     for (name, value) in &reply.headers {
-        list.push(Value::name(store.name(&name.to_ascii_lowercase()).0));
-        list.push(text::of_str(mem, value));
+        all.push((Value::name(store.name(name).0), text::of_str(mem, value)));
     }
-    let list = List::default().extend(mem, list);
-    let headers = Headers::new(mem, Guard::Immutable, list);
+    let headers = Headers::of_pairs(store, mem, all.into_iter());
     let (url, status_text) = (
         text::of_str(mem, &reply.url),
         text::of_str(mem, &reply.status_text),
@@ -465,8 +463,8 @@ pub const RESPONSE: &[Built] = &[
         }
         let store = call.interpreter.store;
         let name = Value::name(store.name("location").0);
-        let list = List::default().extend(call.mem, [name, place]);
-        let headers = Headers::new(call.mem, Guard::Immutable, list);
+        let pair = std::iter::once((name, place));
+        let headers = Headers::of_pairs(store, call.mem, pair);
         let empty = Value::name(Name::EMPTY.0);
         let (r, new) = call.mem.make::<Response>(0);
         (new.kind, new.status) = (Filter::Default as u16, status);

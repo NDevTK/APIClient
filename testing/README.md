@@ -8,7 +8,7 @@ qjs.mjs.build.json), which the native host and every wasm driver load.
 
 The shipped host's run of a seed address is the native host over the WASM engine. `node engine/build.mjs
 native-host` compiles that engine for this platform (`qjs.cwasm`, which only the host built with it runs) and builds
-`engine/host/out/apiclient-host` and `apiclient-net-process`:
+`engine/host/out/apiclient-host`, `apiclient-net-process` and, beside them, `apiclient-renderer-process`, which solves pages:
 
 ```
 engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm \
@@ -39,7 +39,7 @@ the process stays.
 Compare two builds by the processor time: the time follows the load of the machine. Neither can be read inside a page, since
 `performance.now()`, `Date.now()` and the timers of our pages count work, so a page measures what an operation is charged and
 never how long it takes.
-`testing/page_visits_native.mjs` visits thirty pages and states the engine processes and their memory after each.
+`testing/page_visits_native.mjs` visits thirty pages and states the processes that run and solve them and their memory after each.
 `testing/page_room_native.mjs` grows a page beside its solver in a memory cgroup too small for both.
 `testing/saved_pages_native.mjs` serves pages kept on disk to a development engine, whose stops it checks against a list of the
 known gaps, and to the shipped one, whose visible text and height it compares with Chrome's.
@@ -51,14 +51,10 @@ that share a profile:
 node testing/two_sessions_native.mjs --host engine/host/out/apiclient-host --engine engine/host/out/abi/qjs.cwasm
 ```
 
-`testing/random_key_native.mjs` loads, presses and reloads a page over three such sessions and states that no random value is
-drawn twice and that the solver draws what the page drew.
-
-Five more read what a server is asked by a session without a window, each run as
+Four more read what a server is asked by a session without a window, each run as
 `node testing/<name>.mjs --host <apiclient-host> --engine <qjs.cwasm>`, the last two with `--chrome <binary>` too.
 `cors_preflight_native` counts the preflights of a page's cross-origin requests, and `observed_repeat_native` the sends of a
 request the page makes twice; given `--chrome` alone, each reads the same page in Chrome.
-`forced_redirect_native` counts a redirected load that only a forced path makes, with its origin granted and with nothing granted.
 `cookie_h2_native` compares the HTTP/2 frames of a page's cookies with Chrome's, and `wire_h1_native` the HTTP/1.1 bytes of a page's
 requests.
 

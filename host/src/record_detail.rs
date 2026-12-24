@@ -1,29 +1,21 @@
-//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled
-//! lines of a fixed width the panel pages through. A request record states its egress signals, what an attacker
-//! source roots, its minimal input classes, the state it assumed, its params, and each witness with its
-//! verification, its steps (poc_steps.rs) and the recipe; an entry point states its act, its listener, the
-//! sources the act hands it and each path that reached it with its steps; a finding states its sink, source, the exact payload that fired, a request finding the
-//! request that left with its egress signals, its delivery and its steps. Values are the engine's statements, so
-//! a JSON text that does not parse is shown as its text, never asserted.
+//! A record's detail as the solver panel shows it: every computed fact of one record store row, in labelled lines of a fixed width
+//! the panel pages through. A request record states its egress signals, what an attacker's source roots, its minimal input classes
+//! and its params; a finding states its sink, source, the exact payload that fired, its steps (poc_steps.rs) and for a request finding
+//! the request that left with its egress signals.
 
 use std::collections::BTreeSet;
-use std::sync::Arc;
 
 use apiclient_view::body::{Encoding, LeafKind, NodeValue};
 use apiclient_view::endpoint::{Basis, ObservedRequest, ObservedRow, Outcome, Part};
 use apiclient_view::surface::{
-    AddressRoot, ApiRow, Body, BodyContent, Domain, EntryRow, EntryValue, FindingDelivery,
-    FindingRow, InputClass, LeftRequest, ParkedRow, PartKind, Performer, Proof, Provenance,
-    RecordClass, Root, Row, SenderPin, UrlAuthority, Verification, Witness,
+    AddressRoot, ApiRow, Body, BodyContent, Domain, FindingRow, InputClass, LeftRequest,
+    Provenance, RecordClass, Root, Row, UrlAuthority,
 };
 
-use crate::conditions;
-use crate::person_send::Speaker;
 use crate::plain_words;
-use crate::poc_page::{AttackPage, Look, WITNESS_BYTES};
+use crate::poc_page::{AttackPage, Look};
 use crate::poc_steps::{self, Actor};
 use crate::record_row::{self, counted};
-use crate::registry::serialized_origin;
 use crate::request_text::{Input, Mark, RequestText, unnamed_part};
 use crate::send_form::LineAct;
 
@@ -287,18 +279,6 @@ fn steps(l: &mut Lines, acts: Option<&str>, attack: Option<&str>) {
     }
 }
 
-/// endpoint.h's `witnessClass` (ENDPOINT_WITNESS_CLASSES) by what it answers: whether the address may rest on a
-/// value the engine pinned on the sighting's path rather than bytes a server sent. It is not the sighting's
-/// verification, which each Sighting states. A word outside the list is shown as the engine wrote it.
-fn pinned_value(word: &str) -> &str {
-    match word {
-        "unasked" => "not asked: no flow stood when the address was recorded",
-        "no-witness" => "none: the path pinned no source's value",
-        "may-rest-on" => "the address may rest on a value the engine pinned",
-        w => w,
-    }
-}
-
 /// The URL-authority signal: the marker found, or unknown.
 fn authority(u: &UrlAuthority) -> &str {
     match u {
@@ -324,14 +304,6 @@ fn left_request(l: &mut Lines, r: &LeftRequest) {
     );
     l.field("credentials", &r.credentials);
     l.field("URL authority", authority(&r.url_authority));
-}
-
-/// A recipe in hex, as its digest and size.
-fn recipe(l: &mut Lines, digest: &str, hex: &str) {
-    l.field(
-        "recipe",
-        &format!("sha256 {digest}, {} bytes", hex.len() / 2),
-    );
 }
 
 /// What the page's checks and the form control ask of a value, a claim each.
@@ -585,19 +557,6 @@ fn reach(l: &mut Lines, a: &ApiRow) {
             l.field("method", &said);
         }
     }
-    // Those of a part no run has shown they bring about are the solver's own business.
-    let triggers = a.part.triggers.iter();
-    let triggers = triggers.filter(|_| a.part.part == PartKind::Triggered);
-    for (way, d) in triggers.enumerate() {
-        for (k, takes) in plain_words::trigger(d, &a.partition).iter().enumerate() {
-            let label = match (way, k) {
-                (0, 0) => "takes",
-                (_, 0) => "or takes",
-                _ => "and",
-            };
-            l.field(label, takes);
-        }
-    }
     if let Some(r) = &a.attacker {
         let words = |root: &str| plain_words::source(root, &a.partition);
         if let Some(root) = &r.address {
@@ -621,38 +580,6 @@ fn reach(l: &mut Lines, a: &ApiRow) {
     }
     l.heading("When the page sends it");
     l.field("found", plain_words::provenance(a.provenance));
-    if a.driven {
-        l.field("", "in code this visit did not run");
-    }
-    let shown = a.simplest();
-    let checks = shown.map_or_else(Vec::new, |w| w.assumed.assumed());
-    let own = checks.iter().map(|x| conditions::of(x, &a.partition));
-    let (needs, inside) = conditions::said(own.collect());
-    for x in &needs {
-        l.field("needs", x);
-    }
-    // Each set of states is one way there; a way a new visitor has is no need.
-    let mut or = false;
-    for set in a.assumes.iter().flatten() {
-        let states = set.priced();
-        let states = states.iter().map(|x| conditions::of_state(x, &a.partition));
-        let (mut ways, _) = conditions::said(states.collect());
-        ways.retain(|w| !needs.contains(w));
-        for (i, x) in ways.iter().enumerate() {
-            let label = match (i, or) {
-                (0, false) => "needs",
-                (0, true) => "or needs",
-                _ => "and",
-            };
-            l.field(label, x);
-        }
-        or |= !ways.is_empty();
-    }
-    if inside > 0 {
-        let n = counted(inside as u64, "choice");
-        let what = format!("{n} inside the code it runs, listed in the engine record");
-        l.field("and", &what);
-    }
     let reachable = record_row::attacker_part(a).is_some();
     if reachable {
         let inputs = a.input_class.iter().flatten().map(|i| {
@@ -662,13 +589,6 @@ fn reach(l: &mut Lines, a: &ApiRow) {
         for said in inputs.collect::<BTreeSet<_>>() {
             l.field("input", &said);
         }
-    }
-    let shown = if reachable { attacked(a) } else { shown };
-    if let Some(w) = shown
-        && let Some(acts) = w.acts.as_deref()
-    {
-        l.heading("Steps");
-        steps(l, Some(acts), attack_of(w));
     }
 }
 
@@ -705,10 +625,8 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             Provenance::Forced => "forced",
         },
     );
-    l.field("driven", if a.driven { "yes" } else { "no" });
     l.field("door", &a.door);
     l.field("address class", &a.address_class);
-    l.field("pinned value", pinned_value(&a.witness_class));
     l.field(
         "address root",
         &match &a.address_root {
@@ -753,28 +671,6 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             if r.victim_act { "needed" } else { "not needed" },
         );
     }
-    if let Some(n) = &a.needs {
-        l.heading("Delivery");
-        l.field(
-            "address only",
-            if n.common {
-                "some sighting"
-            } else {
-                "no sighting"
-            },
-        );
-        for (k, d) in n.deliveries.iter().enumerate() {
-            let act = if d.victim_act {
-                "with a victim act"
-            } else {
-                "with no victim act"
-            };
-            l.field(
-                &format!("delivery {}", k + 1),
-                &format!("{act}: {}", d.sources),
-            );
-        }
-    }
     match &a.input_class {
         None => {}
         Some(s) => {
@@ -787,135 +683,11 @@ fn engine_record(l: &mut Lines, a: &ApiRow) {
             }
         }
     }
-    if let Some(sets) = &a.assumes {
-        l.heading("Assumed state");
-        for (k, set) in sets.iter().enumerate() {
-            let v: Vec<String> = set
-                .priced()
-                .iter()
-                .map(|x| format!("{} {}", x.kind, x.name))
-                .collect();
-            let v = if v.is_empty() {
-                "nothing: observed state".to_owned()
-            } else {
-                v.join(", ")
-            };
-            l.field(&format!("way {}", k + 1), &v);
-        }
-    }
     l.heading("Sightings");
     l.field(
         "seen",
         &format!("at least {}", counted(a.sightings, "time")),
     );
-    l.field("listed", "those that need the least");
-    for (k, w) in a.witnesses.values().enumerate() {
-        l.heading(&format!("Sighting {}", k + 1));
-        let Some(w) = w else {
-            l.field("verification", "no flow stood at the sighting");
-            continue;
-        };
-        l.field(
-            "verification",
-            match w.verification {
-                Verification::Verified => "fire-verified",
-                Verification::Candidate => "a candidate, not fired",
-                Verification::NoCandidate => "no candidate",
-            },
-        );
-        l.field("world", &format!("{} at work {}", w.world, w.work));
-        let attack = match &w.proof {
-            Some(Proof::Proven { attack, .. }) => Some(attack.as_str()),
-            _ => None,
-        };
-        match &w.acts {
-            Some(j) => steps(l, Some(j), attack),
-            None => l.field("steps", "a called member has no act a person performs"),
-        }
-        for x in &w.assumed.assumed() {
-            l.field("assumed", &plain_words::assumed(x, &a.partition));
-        }
-        match &w.proof {
-            None => {}
-            Some(Proof::Proven {
-                recipe_digest,
-                recipe: r,
-                ..
-            }) => recipe(l, recipe_digest, r),
-            Some(Proof::Refused(why)) => l.field("not a PoC", why),
-        }
-    }
-}
-
-/// What an event someone else can cause is, as one sentence.
-pub fn entry_sentence(e: &EntryRow) -> String {
-    if e.act == e.event_type {
-        format!("on {}", e.target)
-    } else {
-        format!("{} on {}", e.event_type, e.target)
-    }
-}
-
-fn entry(l: &mut Lines, e: &EntryRow) {
-    if e.reached {
-        l.heading("What someone else can do");
-        l.toned(
-            &e.act,
-            &entry_sentence(e),
-            match e.by {
-                Performer::Attacker => Tone::Attacker,
-                Performer::Victim => Tone::Plain,
-            },
-        );
-        l.field(
-            "who",
-            match e.by {
-                Performer::Attacker => "another page can do it by itself",
-                Performer::Victim => "a person using the page, whom an attacker gets to do it",
-            },
-        );
-    } else {
-        l.heading("Not attacker reachable");
-        l.field(&e.act, &entry_sentence(e));
-        l.field(
-            "needs",
-            "the page to do something it did not do on this visit",
-        );
-    }
-    for s in &e.sources {
-        let v = match &s.value {
-            EntryValue::Js(types) => types.join(" or "),
-            EntryValue::Bytes => "text".to_owned(),
-        };
-        let from = plain_words::source(&s.name, &e.partition);
-        l.field("hands it", &format!("{from}: {v}"));
-    }
-    // Each path that reached it: the acts that reached it as steps, and the class it held of each source.
-    let n = e.paths.len();
-    for (k, path) in e.paths.iter().enumerate() {
-        l.heading(&if n == 1 {
-            "Steps".to_owned()
-        } else {
-            format!("Steps, way {}", k + 1)
-        });
-        match &path.acts {
-            Some(acts) => steps(l, Some(acts), None),
-            None => l.field("steps", "a called member has no act a person performs"),
-        }
-        for (s, c) in e.sources.iter().zip(&path.classes) {
-            let from = plain_words::source(&s.name, &e.partition);
-            l.field("needs", &format!("{from}: {}", plain_words::input(*c)));
-        }
-        l.opt("not composed", &path.compose_refused);
-    }
-    l.engine_record();
-    l.field("class", class_name(e.class));
-    l.opt("handler", &e.handler);
-    l.field("listener", &e.listener);
-    l.field("origin", &e.origin);
-    l.field("identity", &e.identity.to_string());
-    l.opt("route", &e.route);
-    l.opt("route refused", &e.route_refused);
 }
 
 /// `row`'s title.
@@ -926,12 +698,7 @@ pub fn title(row: &Row) -> String {
             let own = r.template.strip_prefix(&a.partition);
             format!("{} {}", r.method, own.unwrap_or(&r.template))
         }
-        Row::Entry(e) => format!("{} {}", e.act, entry_sentence(e)),
         Row::Finding(f) => finding_title(f),
-        Row::Parked(p) if record_row::only_forced(p) => {
-            format!("Input reaches {}, not attacker reachable", p.search.sink)
-        }
-        Row::Parked(p) => format!("Input reaches {}, not proven", p.search.sink),
         Row::Observed(o) => format!("{} {}", o.key.method, observed_address(o)),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {
             unreachable!("a row with no detail was titled")
@@ -1052,110 +819,6 @@ pub fn finding_sentence(f: &FindingRow) -> String {
     }
 }
 
-/// What a search that proved nothing is about, as one sentence.
-pub fn parked_sentence(p: &ParkedRow) -> String {
-    let from = plain_words::entrance(&p.search.source, &p.partition);
-    match p.class {
-        RecordClass::RequestFinding => format!("A request's address may come from {from}"),
-        _ => format!("{} takes text from {from}", p.search.sink),
-    }
-}
-
-/// The messages one path needs together, by the origin each sender must have. An origin compared after a computation is
-/// named with what was compared, since the sender's own may be spelled otherwise.
-pub fn senders(together: &[SenderPin]) -> String {
-    let one = |p: &SenderPin| match &p.subject {
-        Some(s) if *s == p.principal => p.equals.clone(),
-        Some(s) => format!("a sender whose {s} is {}", p.equals),
-        None => format!(
-            "a sender for whom a value computed from {} is {}",
-            p.principal, p.equals
-        ),
-    };
-    let v: Vec<String> = together.iter().map(one).collect();
-    match &v[..] {
-        [one] => format!("a message from {one}"),
-        all => format!("messages from {}", all.join(" and ")),
-    }
-}
-
-/// A search that proved nothing as a person reads how far it got while the solver `works`, or once it does not; the engine's own
-/// words are last.
-fn parked(l: &mut Lines, p: &ParkedRow, works: bool) {
-    let forced = record_row::only_forced(p);
-    if forced {
-        l.heading("Not attacker reachable");
-        l.field("", &parked_sentence(p));
-    } else {
-        l.heading("Reached, not proven");
-        l.toned("", &parked_sentence(p), Tone::Attacker);
-        if record_row::forced_on(p).is_none() {
-            l.field(
-                "means",
-                "input an attacker chooses gets this far and no payload has run yet; that does not make it safe",
-            );
-        }
-    }
-    for (k, need) in record_row::forced_on(p).iter().flatten().enumerate() {
-        l.field(if k == 0 { "needs" } else { "and" }, need);
-    }
-    if record_row::forced_on(p).is_some() {
-        l.field(
-            "means",
-            if forced {
-                "a payload ran only with that in place, which an attacker's page cannot bring about"
-            } else {
-                "input an attacker chooses gets this far; a payload ran with that in place, and a way to it without that is not ruled out"
-            },
-        );
-    }
-    let n = p.searches.len();
-    for (k, s) in p.searches.iter().enumerate() {
-        l.heading(&if n == 1 {
-            "What was tried".to_owned()
-        } else {
-            format!("What run {} of {n} tried", k + 1)
-        });
-        l.field("payloads", &s.tried.to_string());
-        l.field(
-            "arrived",
-            &format!("{} got to {}", s.reached, p.search.sink),
-        );
-        l.field(
-            "state",
-            if s.over {
-                "nothing left to try"
-            } else {
-                plain_words::open_search(works)
-            },
-        );
-        let why = plain_words::stopped_search(s, &p.search.sink);
-        l.opt("stopped by", &why);
-        for (k, together) in s.sender_demand.iter().enumerate() {
-            l.field(if k == 0 { "needs" } else { "or" }, &senders(together));
-        }
-        for b in &s.policy_blocks {
-            l.heading("Blocked by the page's policy");
-            l.field("directive", &b.directive);
-            l.field("policy", &b.policy);
-            l.field("payload", &b.poc);
-            l.field(
-                "means",
-                "the payload got there and this directive refused to run it",
-            );
-        }
-        l.opt("only where", &s.delivery.precondition);
-        transform(l, &s.delivery);
-    }
-    l.engine_record();
-    l.field("sink", &p.search.sink);
-    l.field("source", &p.search.source);
-    l.field("origin", &p.partition);
-    for s in &p.searches {
-        delivery(l, &s.delivery);
-    }
-}
-
 /// A finding as a person proves and repeats it: what it is, the address that proves it, who does what, and the way
 /// from the attacker's input to the sink. The engine's own record of it is last.
 fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
@@ -1188,75 +851,11 @@ fn finding(l: &mut Lines, f: &FindingRow, run: Option<ProofRun>) {
     if let Some(r) = &f.request {
         left_request(l, r);
     }
-    transform(l, &f.delivery);
     l.engine_record();
     l.field("class", class_name(f.class));
     l.field("source", &f.source);
     l.field("origin", &f.partition);
     l.field("identity", &f.identity.to_string());
-    l.field("search", &format!("{} document re-runs", f.searched));
-    if let Some(n) = f.delivery_probed {
-        l.field("delivery probe", &format!("reached the sink in {n} runs"));
-    }
-    l.opt("pinned sources", &f.pinned_sources);
-    delivery(l, &f.delivery);
-    recipe(l, &f.recipe_digest, &f.recipe);
-}
-
-/// A set of bytes solve.c states as their characters (`sourceEncodes`, the bytes the source's transform encodes,
-/// and `sourceDelivers`, those a run saw arrive), one by one with the space named, and the empty set as such.
-fn byte_set(s: &str) -> String {
-    if s.is_empty() {
-        return "no byte".to_owned();
-    }
-    s.chars()
-        .map(|c| match c {
-            ' ' => "space".to_owned(),
-            c => c.to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-/// The bytes the browser encodes in the source, and those a run saw reach the sink.
-fn transform(l: &mut Lines, d: &FindingDelivery) {
-    // The browser's encoding of the source and what a run saw reach the sink are two facts: a page that decodes the
-    // source hands the sink the characters the browser had encoded.
-    l.opt(
-        "browser encodes",
-        &d.source_encodes.as_deref().map(byte_set),
-    );
-    l.opt(
-        "sink receives",
-        &d.source_delivers.as_deref().map(|s| {
-            let decoded = d
-                .source_encodes
-                .as_deref()
-                .is_some_and(|e| s.chars().any(|c| e.contains(c)));
-            let by = if decoded {
-                ", which the page decodes"
-            } else {
-                ""
-            };
-            format!("{}{by}", byte_set(s))
-        }),
-    );
-}
-
-/// The source's declared delivery a finding or a parked search states, under its heading.
-fn delivery(l: &mut Lines, d: &FindingDelivery) {
-    l.heading("Delivery");
-    l.opt("kind", &d.kind);
-    l.opt("prefix", &d.prefix);
-    l.opt("key", &d.key);
-    if let Some(r) = &d.message_routes {
-        l.field("message routes", &r.join(", "));
-    }
-    l.opt("attacker policy", &d.attacker_policy);
-    l.opt("precondition", &d.precondition);
-    l.opt("principal", &d.principal_demand);
-    l.opt("principal pins", &d.principal_pins);
-    l.opt("origin candidates", &d.origin_candidates);
 }
 
 /// A form a record's request can be copied in.
@@ -1266,7 +865,7 @@ pub enum CopyForm {
     Curl,
     Fetch,
     Http,
-    /// A proof or an entry point as the page an attacker hosts (poc_page.rs).
+    /// A proof as the page an attacker hosts (poc_page.rs).
     Page,
 }
 
@@ -1329,97 +928,14 @@ pub fn proof_run(run: ProofRun) -> (&'static str, Tone) {
     }
 }
 
-/// The witness whose steps show what an attacker does with `a`: one a run verified, or else the one with the fewest, of
-/// those whose path assumed nothing.
-fn attacked(a: &ApiRow) -> Option<&Witness> {
-    let proven = |w: &Witness| matches!(w.proof, Some(Proof::Proven { .. }));
-    let all = a.witnesses.values().flatten().map(Arc::as_ref);
-    all.filter(|w| w.acts.is_some() && w.assumed.is_empty())
-        .min_by_key(|w| (!proven(w), w.relies))
-}
-
-/// The attack a run verified `w` by.
-fn attack_of(w: &Witness) -> Option<&str> {
-    match &w.proof {
-        Some(Proof::Proven { attack, .. }) => Some(attack),
-        _ => None,
-    }
-}
-
-/// The request `a` as what to look for once its steps are done: what an attacker chooses of it, whether it takes the
-/// person's cookies along, and what no run has shown. `attack` is what a verifying run delivered.
-fn request_to_look_for(a: &ApiRow, attack: Option<&str>) -> String {
-    let r = RequestText::new(a);
-    let words = |root: &str| plain_words::source(root, &a.partition);
-    let mut said = format!(
-        "Look for the request {} {} from the target's page.",
-        r.method, r.address
-    );
-    let mut chosen: BTreeSet<String> = r
-        .inputs
-        .iter()
-        .filter(|i| i.attacker)
-        .map(|i| format!("<{}>, from {}", i.name, i.from))
-        .collect();
-    if let Some(roots) = a.attacker.as_ref().filter(|_| chosen.is_empty()) {
-        let part = |what: String, root: &str| format!("{what}, from {}", words(root));
-        let address = roots.address.iter();
-        chosen.extend(address.map(|x| part("a part of its address".to_owned(), x)));
-        let headers = roots.headers.iter();
-        chosen.extend(headers.map(|(n, x)| part(format!("its header {n}"), x)));
-        let body = roots.body.iter();
-        chosen.extend(body.map(|x| part("a part of its body".to_owned(), x)));
-    }
-    let chosen: Vec<String> = chosen.into_iter().collect();
-    said.push_str(&if chosen.is_empty() {
-        " Your page makes the target's page send it, and you choose no part of it.".to_owned()
-    } else {
-        format!(" What you choose of it: {}.", chosen.join("; and "))
-    });
-    if !a.safe_method {
-        let method = &a.method;
-        said.push_str(&format!(" {method} may change something on the server."));
-    }
-    if attack.is_some_and(|x| x.contains(WITNESS_BYTES)) {
-        said.push_str(&format!(
-            " The steps carry {WITNESS_BYTES} in that place: put your own text there."
-        ));
-    }
-    let own = a.destinations.iter().all(|d| d == "same-origin") && !a.destinations.is_empty();
-    let mode = |m: &str| {
-        !a.credentials.is_empty() && a.credentials.iter().all(|c| c.as_deref() == Some(m))
-    };
-    said.push_str(if mode("include") || (mode("same-origin") && own) {
-        " It takes the person's cookies along."
-    } else if mode("omit") {
-        " It takes no cookies along."
-    } else {
-        " Whether it takes cookies along is not known."
-    });
-    said.push_str(" The solver saw it leave the page's code and did not send it: what the server does with it is not proven.");
-    said
-}
-
-/// The attacker's page that performs `row`'s steps (poc_page.rs): a finding's, as they fired; those of a request an
-/// attacker chooses a part of or makes the page send, by the witness that stands best; and an entry point's an attacker
-/// reaches, which nothing fired. Its page is the one of the record's origin among `speakers`. None for a record no
-/// attacker's page reaches, and for a parked search.
-fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
-    let page = |origin: &str| {
-        speakers
-            .iter()
-            .map(|s| &s.record)
-            .find(|r| serialized_origin(&r.origin) == origin)
-            .map(|r| r.url.as_str())
-    };
+/// The attacker's page that performs the steps of finding `row` (poc_page.rs), as they fired. None for a record that is none.
+fn attack_page(row: &Row) -> Option<String> {
     match row {
         Row::Finding(f) => AttackPage {
             acts: f.acts.as_deref(),
             attack: Some(&f.attack),
             page: &f.partition,
             origin: &f.partition,
-            policy: f.delivery.attacker_policy.as_deref(),
-            unfired: None,
             not_asked: plain_words::not_asked(&f.not_asked),
             look: match (&f.request, proof_marker(&f.poc)) {
                 (Some(r), _) => Look::Request(format!(
@@ -1427,50 +943,18 @@ fn attack_page(row: &Row, speakers: &[Speaker]) -> Option<String> {
                     r.method, r.url
                 )),
                 (None, Some(m)) => Look::Marker(m),
-                (None, None) => Look::Unseen,
+                (None, None) => Look::Alert,
             },
-        }
-        .page(),
-        Row::Api(a) => {
-            record_row::attacker_part(a)?;
-            let w = attacked(a)?;
-            let attack = attack_of(w);
-            let unfired = match &w.proof {
-                Some(Proof::Proven { .. }) => None,
-                Some(Proof::Refused(why)) => Some(plain_words::no_proof(why)),
-                None => Some(plain_words::no_proof("candidate")),
-            };
-            AttackPage {
-                acts: Some(w.acts.as_deref()?),
-                attack,
-                page: page(&a.partition).unwrap_or(&a.partition),
-                origin: &a.partition,
-                policy: None,
-                unfired,
-                not_asked: None,
-                look: Look::Request(request_to_look_for(a, attack)),
-            }
-            .page()
-        }
-        Row::Entry(e) if e.reached => AttackPage {
-            acts: Some(e.paths.iter().find_map(|p| p.acts.as_deref())?),
-            attack: None,
-            page: page(&e.origin)?,
-            origin: &e.origin,
-            policy: None,
-            unfired: Some(plain_words::no_proof("entry-point")),
-            not_asked: None,
-            look: Look::Unseen,
         }
         .page(),
         _ => None,
     }
 }
 
-/// `row`'s request in `form`, or None where it has none in it; `speakers` are the documents of the person's page.
-pub fn copy(row: &Row, form: CopyForm, speakers: &[Speaker]) -> Option<String> {
+/// `row`'s request in `form`, or None where it has none in it.
+pub fn copy(row: &Row, form: CopyForm) -> Option<String> {
     if form == CopyForm::Page {
-        return attack_page(row, speakers);
+        return attack_page(row);
     }
     let r = match row {
         Row::Api(a) => RequestText::new(a),
@@ -1490,19 +974,11 @@ pub fn copy(row: &Row, form: CopyForm, speakers: &[Speaker]) -> Option<String> {
 
 /// `row`'s detail lines, those of the engine's own record where it is `opened`, and what became of the proof the person
 /// opened of it; a row whose list details it (a gap, a refused request) has none.
-pub fn lines(
-    row: &Row,
-    opened: bool,
-    run: Option<ProofRun>,
-    works: bool,
-    columns: usize,
-) -> Vec<DetailLine> {
+pub fn lines(row: &Row, opened: bool, run: Option<ProofRun>, columns: usize) -> Vec<DetailLine> {
     let mut l = Lines::new(columns);
     match row {
         Row::Api(a) => api(&mut l, a),
-        Row::Entry(e) => entry(&mut l, e),
         Row::Finding(f) => finding(&mut l, f, run),
-        Row::Parked(p) => parked(&mut l, p, works),
         Row::Observed(o) => observed(&mut l, o),
         Row::Gap(_) | Row::Group(_) | Row::Refused(_) => {}
     }
@@ -1542,29 +1018,23 @@ pub fn tests_row() -> ApiRow {
             span("?v=1", Root::Literal),
         ],
         provenance: Provenance::Observed,
-        driven: false,
         door: "fetch".to_owned(),
         address_class: "concolic".to_owned(),
-        witness_class: "observed".to_owned(),
         address_root: AddressRoot::Sources("location.search:id".to_owned()),
         attacker: None,
         credentials: vec![],
         destinations: vec![],
         url_authority: UrlAuthority::Unknown,
-        needs: None,
         part: apiclient_view::surface::AttackerPart {
             part: apiclient_view::surface::PartKind::Opened,
             victim_act: Some(false),
-            triggers: vec![],
         },
         safe_method: true,
-        assumes: None,
         input_class: None,
         params: vec![],
         headers: vec![],
         body: None,
         sightings: 1,
-        witnesses: std::collections::BTreeMap::new(),
     }
 }
 
@@ -1574,27 +1044,6 @@ mod tests {
 
     const COLUMNS: usize = 45;
     use apiclient_view::surface::Segment;
-
-    /// Senders one path needs together are named together.
-    #[test]
-    fn senders_of_one_path_are_named_together() {
-        let pin = |equals: &str, subject: Option<&str>| SenderPin {
-            principal: "message origin".to_owned(),
-            equals: equals.to_owned(),
-            kind: "string".to_owned(),
-            loose: false,
-            subject: subject.map(str::to_owned),
-        };
-        let a = pin("https://a.example", Some("message origin"));
-        assert_eq!(
-            senders(std::slice::from_ref(&a)),
-            "a message from https://a.example"
-        );
-        assert_eq!(
-            senders(&[a, pin("b.example", Some("message origin.host"))]),
-            "messages from https://a.example and a sender whose message origin.host is b.example"
-        );
-    }
 
     /// An address some sources supplied states each span with the source it came from; a concrete one states no
     /// span.
@@ -1630,30 +1079,6 @@ mod tests {
         );
         a.address_spans = vec![span("/api/users/42", Root::Literal)];
         assert_eq!(bytes(&a), []);
-    }
-
-    /// `witnessClass` reads as whether a pinned value may stand under the address, never as a verification, and
-    /// a word outside endpoint.h's list as the engine wrote it.
-    #[test]
-    fn witness_class_reads_as_a_pinned_value() {
-        assert_eq!(
-            pinned_value("no-witness"),
-            "none: the path pinned no source's value"
-        );
-        assert_eq!(
-            pinned_value("may-rest-on"),
-            "the address may rest on a value the engine pinned"
-        );
-        assert_eq!(pinned_value("observed"), "observed");
-        // Every word endpoint.h's list spells is read.
-        let h = include_str!("../../engine/host/solver/endpoint.h");
-        let words: Vec<&str> = h
-            .lines()
-            .filter_map(|l| l.trim().strip_prefix("X(EPW_"))
-            .filter_map(|l| l.split('"').nth(1))
-            .collect();
-        assert_eq!(words, ["unasked", "no-witness", "may-rest-on"]);
-        assert!(words.iter().all(|w| pinned_value(w) != *w));
     }
 
     /// A request finding states the request that left and its egress signals, the destination as the signal
@@ -1703,30 +1128,6 @@ mod tests {
             assert_eq!(proof_marker(&w(m)), None);
         }
         assert_eq!(proof_marker("alert(1)"), None);
-    }
-
-    /// A delivery's byte sets read one byte at a time, the space named, and an empty set as no byte.
-    #[test]
-    fn byte_sets() {
-        let mut l = Lines::new(COLUMNS);
-        let d = FindingDelivery {
-            source_encodes: Some(" \"<>`".to_owned()),
-            source_delivers: Some(String::new()),
-            ..FindingDelivery::default()
-        };
-        transform(&mut l, &d);
-        let sets: Vec<(&str, &str)> =
-            l.0.iter()
-                .filter(|x| !x.heading)
-                .map(|x| (x.label.as_str(), x.value.as_str()))
-                .collect();
-        assert_eq!(
-            sets,
-            [
-                ("browser encodes", "space \" < > `"),
-                ("sink receives", "no byte")
-            ]
-        );
     }
 
     /// A value's exact bytes stay readable: control characters and the backslash are escaped.
@@ -1823,23 +1224,6 @@ mod tests {
         ] {
             assert_eq!(opened_address(&other), None, "{other}");
         }
-    }
-
-    /// The characters a browser encodes and those the sink receives are told apart where the page decodes them.
-    #[test]
-    fn a_source_the_page_decodes() {
-        let received = |encodes: &str, delivers: &str| {
-            let mut l = Lines::new(COLUMNS);
-            let d = FindingDelivery {
-                source_encodes: Some(encodes.to_owned()),
-                source_delivers: Some(delivers.to_owned()),
-                ..FindingDelivery::default()
-            };
-            transform(&mut l, &d);
-            l.0.last().expect("a line").value.clone()
-        };
-        assert_eq!(received("<>", "<"), "<, which the page decodes");
-        assert_eq!(received("<>", "'"), "'");
     }
 
     /// A PoC's steps are numbered with who performs each, and texts outside their grammar stand as written.

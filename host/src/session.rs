@@ -1,5 +1,5 @@
 //! One top-level session's instances: an engine process per agent cluster the registry holds, stepped together
-//! until every one is done or stalled with nothing owed, every request paid through the zone and every notice
+//! until the session stops, every request paid through the zone and every notice
 //! judged. A `navigable.create` the egress decision admits seats its document in a new instance of its cluster
 //! (HTML §8.1.2.2 obtain a similar-origin window agent: one agent per cluster, one engine instance per agent),
 //! and a `windowproxy.post` is routed as typed text to the instance holding its target, stamped with the sending
@@ -12,24 +12,16 @@
 //! A top-level traversable's document of another agent cluster (a `navigable.navigate`, a `navigable.swap`, or
 //! a create with no parent) is seated the same way in its browsing context group, with the opener the zone
 //! recorded when the auxiliary navigable was opened (`navigable.open`), never the one the engine claims.
-
 //!
 //! Named residual. Not covered: a due point for `world.gone`, a join and an operation's answer (written before
 //! the receiver's next step), and a record reaching a receiver past its due point, which takes it late. Next
 //! diffs: those due points, then a late record taken by the receiver re-executed to its due point. Absence shows
 //! as an operation's answer landing in the asker before a reply that arrived earlier on the cluster's line.
 //!
-//! Novelty against the product: each instance reports to the record store in its stamp's partition. It is
-//! handed the partition's identities before its document is parsed and before each step, and what it filed
-//! (qjs_novelty_take) is folded in after each step, so what one instance learns reaches its peers at their next
-//! step boundary, whatever the wall clock reads; the surface rows that changed (qjs_record_take) are folded into
-//! the store's rows beside it.
-//!
-//! Solving instances are stepped in Level 1's order (level1.rs), up to PICK_LAG + 1 steps out at once, each
-//! step's account and identities absorbed in pick order; the person's world is stepped apart from that order.
+//! The person's pages run here. A page that is solved is given to a renderer of its own (solving/), whose rows the record store
+//! takes; what is solved delays nothing of the person's.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io::Write;
 #[cfg(target_os = "linux")]
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,7 +30,6 @@ use std::time::{Duration, Instant};
 
 use apiclient_zone::egress_url::origin_serialization;
 use fetch_metadata::{Mode, Origin};
-use sha2::{Digest, Sha256};
 use url::Url;
 
 use apiclient_compositor::{Frame, Ink, flatten, surface_at};
@@ -47,7 +38,7 @@ use apiclient_engine::abi::{
     EVENT_LOOP_WORK_PER_MS, InitFacts,
 };
 use apiclient_engine::ahead::{Ahead, AheadInk};
-use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text, room_is_short};
+use apiclient_engine::process::{EngineFailure, EngineProcess, Limits, engine_text};
 use apiclient_engine::protocol::{
     Grade, PERSON_KEY_ALT, PERSON_KEY_ALT_GRAPH, PERSON_KEY_CAPS_LOCK, PERSON_KEY_CONTROL,
     PERSON_KEY_META, PERSON_KEY_NUM_LOCK, PERSON_KEY_SHIFT, PaintLayer, PersonKey, PersonWheel,
@@ -56,15 +47,14 @@ use apiclient_engine::protocol::{
 use apiclient_engine::spill_store::Standing;
 use apiclient_net::{Header, NetProcess};
 use apiclient_sandbox::CodeFile;
-use apiclient_sandbox::pump::{Next, Pump};
-use apiclient_view::identity::Identity;
+use apiclient_sandbox::pump::{Next, PeerEvent, Pump};
 use apiclient_window::clipboard::{self, Selection};
 use apiclient_window::{Cursor, CursorIcon, Key, Modifiers};
 use apiclient_zone::chrome_request::CacheMode;
 use apiclient_zone::document_name::name_parent;
 use apiclient_zone::egress_policy::{
-    Actor, Admission, Answerer, Body, Bytes, Decision, DocRecord, Driven, Marks, Pinned, Reach,
-    Role, Stated, signal_name, signal_value_name,
+    Actor, Admission, Body, Bytes, Decision, DocRecord, Driven, Marks, Pinned, Reach, Role, Stated,
+    signal_name, signal_value_name,
 };
 use apiclient_zone::request_referrer::{ReferrerPolicy, request_referrer};
 
@@ -82,12 +72,11 @@ use crate::fetch::{
     site_of_url,
 };
 use crate::gap_list::GapList;
-use crate::level1::{self, Level1, Pick};
 use crate::navigation_controller::{
     Application, Applied, NavigationController, NavigationId, Source, Traversal,
 };
 use crate::notice::{
-    self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision, RouteSeed,
+    self, Child, Create, Effect, HandedAct, Local, Open, PersonActNotice, Provision,
     SANDBOXED_ORIGIN, attest_person_act, declined, navigable_identity, sandbox_word,
     world_document,
 };
@@ -96,14 +85,13 @@ use crate::page_cursor;
 use crate::panel_document::{self, PanelIntent, PanelState, RowRef, Section, Solver, Tab};
 use crate::panel_document::{Panel, Room};
 use crate::panel_width::PanelWidth;
-use crate::park_store::{ParkStore, Residue, blob_digest, blob_names};
 use crate::pay::{Paying, Payment};
 use crate::permissions_policy::{DeclaredPolicy, DocumentPolicy, InheritedPolicy};
 use crate::person_send::{Speaker, stripped};
 use crate::poc_page::ATTACKER_SITE;
 use crate::pointer::PointerInput;
-use crate::process_singleton::{ProcessSingleton, SecondStart, StoreLock};
-use crate::random_key::{self, PageSecret, RandomKey};
+use crate::process_singleton::{ProcessSingleton, SecondStart};
+use crate::random_key::RandomKey;
 use crate::record_detail::ProofRun;
 use crate::record_list::{self, RecordList};
 use crate::registry::{
@@ -111,9 +99,9 @@ use crate::registry::{
     serialized_origin,
 };
 use crate::requests::{self, Asked, Held, Owed, Rendezvous};
-use crate::result_delta;
 use crate::scrolled::Scrolled;
 use crate::send_form::{Reply, Sent};
+use crate::solving::{self, Solving};
 use crate::text_edit::TextEdit;
 use crate::text_filter::TextFilter;
 use crate::ui::PersonAct;
@@ -124,18 +112,12 @@ use apiclient_view::surface::{Feed, RefusedRow, RefusedWitness, Row, RowKey};
 use apiclient_zone::omnibox::{self, Typed};
 use apiclient_zone::pending::PendingLine;
 use apiclient_zone::record_store::{RecordStore, Reporter};
-use apiclient_zone::state_chain::Proposal;
 
 /// PEER_RECORD_LATENCY_WORK, equal to the engine's ENGINE_REPLY_LATENCY_WORK: the
 /// latency of a record one instance causes in a peer, in engine work. A placeholder heuristic with no evidence
 /// (HTML §9.3.3 Posting messages names no delay); the evidence that would set it is the delivery time of
 /// cross-origin messages measured in Chrome, converted at core/timing/event_loop.h's EVENT_LOOP_WORK_PER_MS.
 const PEER_RECORD_LATENCY_WORK: u64 = 5_000_000;
-
-/// How many solving picks may stand between a pick and the last one whose account and identities it reads, so
-/// up to PICK_LAG + 1 solving steps are out at once. A constant, so no host's core count sets what a step is paid.
-/// A placeholder: no measurement chose it.
-const PICK_LAG: u64 = 3;
 
 /// How long the page in view works without a rest before the window says so: the length from which Long Tasks API §1
 /// Introduction counts a task as one the person notices.
@@ -174,34 +156,21 @@ enum State {
     Stalled,
     /// Its frontier is done.
     Done,
-    /// Its frontier was written down with members left in it: at the person's stop, or as every one rested on a refusal.
-    Parked,
     /// It failed, or answered what the zone refuses, and was shut down (bad_message.rs); its failure is in the
     /// session's `gone`.
     Gone,
 }
 
 impl State {
-    /// Whether the instance takes nothing more: its frontier is done or written down, or it is gone.
+    /// Whether the instance takes nothing more: its frontier is done, or it is gone.
     fn ended(self) -> bool {
-        matches!(self, State::Done | State::Parked | State::Gone)
+        matches!(self, State::Done | State::Gone)
     }
 }
 
 /// The memory kept free for the page the person sees while its solvers run, for the calls it cannot wait in: a frame's pictures and
 /// their copy, some times over. A choice: a window of 1400 by 825 is 4.4 MiB.
 const PAGE_RESERVE: u64 = 64 << 20;
-
-/// What the solvers did for a page that waits for room (solver_yields).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Yield {
-    /// A process of theirs ended, so there is more now.
-    Freed,
-    /// One is writing its frontier down, and its process ends after that.
-    Waits,
-    /// None of them holds any.
-    None,
-}
 
 /// What an instance rested on as its frontier came to be written down.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -281,10 +250,6 @@ enum Delivery {
         facts: Vec<Vec<u8>>,
         arrival: String,
     },
-    /// The person's act the person's world stated, relayed to the solving instance re-executing that world
-    /// (qjs_person_act), and that world's end (qjs_person_ended).
-    PersonAct(String),
-    PersonEnded,
     /// The person's navigation of the presented traversable began (qjs_person_navigate), and the person left it for
     /// another instance's document (qjs_person_leave): written before the presented instance's next step, so no
     /// call reaches a process whose step is out.
@@ -305,9 +270,6 @@ enum Delivery {
     PersonLeave {
         closed: bool,
     },
-    /// The display's next reading the person's window stated with a resize (qjs_person_display), which the
-    /// solving instance re-executing the person's world adopts before that world's resize act is relayed.
-    PersonDisplay(String),
     /// The answer a fetch of the zone ended with, and the line it answers, owed until it is written.
     Owed {
         owed: Owed,
@@ -321,17 +283,6 @@ enum Clears {
     Line(String),
     /// A rendezvous, by its id.
     Req(u32),
-}
-
-/// Whose request a waiting route's load makes (`load_route`).
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum RouteAsk {
-    /// The attack's own open of a claimed address.
-    Outside,
-    /// The person's navigation from another page, made again.
-    Navigated,
-    /// A person typing the address.
-    Typed,
 }
 
 /// How a document's load ended, as seating reads it: the zone's refusal, Fetch's network error, or the
@@ -482,19 +433,10 @@ enum Then {
     Provision(Box<Provisioning>),
     /// Seats a top-level traversable's document.
     TopLevel(Box<TopLevel>),
-    /// Seats a route's document (`load_route`) as a new solving root: its site, name, address and record.
-    Route {
-        site: String,
-        name: String,
-        address: String,
-        record: DocRecord,
-        claim: Option<(String, Identity)>,
-        /// How it is asked for.
-        ask: RouteAsk,
-        chain: Option<Proposal>,
-    },
     /// Shows the reply of the person's send of this number in the solver panel's form.
     PersonSend(u64),
+    /// Answers a request of a page that is solved.
+    Solving(solving::Owed),
     /// Seats the person's top-level document in a new engine process: the seed, or a navigation of the person's
     /// traversable the window's session history began.
     Seed {
@@ -656,39 +598,10 @@ fn facts_view(v: &[Vec<u8>]) -> InitFacts<'_> {
     }
 }
 
-/// A route a page declared, before Level 1 picks it: everything its load states, and nothing sent or seated.
-struct WaitingRoute {
-    /// The declaring instance and its document, for the line its load prints.
-    from: InstanceId,
-    issuer: String,
-    /// The site its document ranks under.
-    site: String,
-    address: String,
-    provenance: Reach,
-    driven: Driven,
-    pinned: Pinned,
-    record: DocRecord,
-    claim: Option<(String, Identity)>,
-    /// The run of a chain across pages it is loaded for (`join_chains`).
-    chain: Option<Proposal>,
-}
-
-/// The cadence an instance's surface is read at while its frontier runs, since a real page's rarely drains: an output
-/// cadence, which orders nothing the scheduler runs. The step that ends a frontier is read at once.
-const PARTIAL_EVERY: Duration = Duration::from_millis(750);
-
-/// The share of its time an instance's surface reads may take, as one part in this many: a surface that costs more to
-/// read than the cadence allows is read less often, so what a run finds never slows what it runs.
-const PARTIAL_SHARE: u32 = 20;
-
 struct Instance {
     id: InstanceId,
     process: EngineProcess,
-    /// The instance runs the person's own world (qjs_set_observed_world): one world, forking nothing.
-    observed: bool,
     url: String,
-    /// The key its park is kept under in the park store: its first document's name and address (residue_key).
-    residue: String,
     /// The instance's origin as a receiving page reads a sender's (HTML §7.1.1: `null` for an opaque one).
     stamp: String,
     /// Where the instance's reply clocks start on the cluster's line (reply-schedule.js's path origin).
@@ -698,16 +611,8 @@ struct Instance {
     parking: bool,
     /// What it rested on when the person's stop reached it; None before one.
     rest: Option<Rest>,
-    /// Its last step answered ENGINE_STEP_PARKING: members of its frontier are written, so nothing is handed to it
-    /// until a step answers DONE.
+    /// Its last step answered ENGINE_STEP_PARKING: nothing is handed to it until a step answers DONE.
     writing: bool,
-    /// When its surface document was last read (surface_partial), and whether a step has run since.
-    /// Where the page's own run stands in it, as its last surface document said (solver/engine.h's engine_page_run_json).
-    page_run: serde_json::Value,
-    last_partial: Instant,
-    /// …and what that read took, composing, decoding and folding it.
-    partial_took: Duration,
-    partial_owed: bool,
     inbox: Vec<Delivery>,
     /// Its account with the record store, in the partition of its stamp.
     reporter: Reporter,
@@ -722,17 +627,9 @@ struct Instance {
     busy: Option<Instant>,
     /// Its page is left and unloaded, so its frontier is written down and its process ends (end_left).
     ends: bool,
-    /// Its room was taken for a page the person sees (make_room), so it ended before it had run what it could.
-    yielded: bool,
     /// Where the person's close stands in it (person_closed), and when it no longer waits for the page's unloading.
     close: Close,
     close_until: Option<Instant>,
-    /// The last display reading of the environment it resumed a residue under; None for one that resumed none.
-    resumed_reading: Option<u32>,
-    /// The history entry its first document was seated at, which its park keeps (park_store.rs's Residue).
-    seated_at: Option<String>,
-    /// The run of a chain across pages it makes (`join_chains`).
-    chain: Option<Proposal>,
     /// The quits handed to it whose `quit.checked` it has not stated.
     quits_owed: u32,
     /// The person's instance whose document this one's navigation replaced, while that document's unload runs:
@@ -746,7 +643,7 @@ struct Instance {
     crossed: BTreeSet<String>,
     /// When it was seated, the instant its clock's 0 stands for while nothing paces it.
     seated: Instant,
-    /// How its clock keeps real time; None for a solving instance, whose clock is work alone.
+    /// How its clock keeps real time; None in web-test mode, whose clock is work alone.
     pace: Option<Pace>,
     /// The serial and the content of the last frame the zone took of each document it holds (qjs_paint_serial), "" its
     /// root's: a child document's frame is of its embedder's content alone.
@@ -794,20 +691,10 @@ impl Pace {
 impl Instance {
     /// When real time reaches the moment `clock` of its clock, before which nothing its worlds asked then leaves
     /// (fetch.rs's FetchRequest::not_before).
-    /// Named residual. Not covered: a solving session resumed from a park, whose timelines' moments are counted from its
-    /// new seating, so a request asked late in the page's life waits that long again. Next diff builds: the real time
-    /// the earlier sessions reached, kept with the park. Its absence shows as a granted request of a resumed session
-    /// that leaves later than its page's own clock says.
     fn asked_at(&self, clock: u64) -> Instant {
         let ms = clock as f64 / EVENT_LOOP_WORK_PER_MS;
         let (at, base) = self.pace.as_ref().map_or((self.seated, 0.0), |p| p.from);
         at + Duration::from_secs_f64((ms - base).max(0.0) / 1000.0)
-    }
-
-    /// When its owed partial is read: PARTIAL_EVERY after its last one, or as long after as keeps the reads within
-    /// PARTIAL_SHARE.
-    fn partial_at(&self) -> Instant {
-        self.last_partial + PARTIAL_EVERY.max(self.partial_took * (PARTIAL_SHARE - 1))
     }
 
     /// Its frontier is written down from its next step on (send_step), and its process then ends.
@@ -823,39 +710,8 @@ impl Instance {
         let rest = *self.rest.get_or_insert(rest);
         eprintln!(
             "[host] @PARKING {}",
-            serde_json::json!({"instance": self.id.0, "person": self.observed, "rest": format!("{rest:?}")})
+            serde_json::json!({"instance": self.id.0, "person": true, "rest": format!("{rest:?}")})
         );
-    }
-
-    /// The state its last step ended it in, by the count its last result document `doc` states of what a park wrote,
-    /// each park begun or written stated as `[host] @PARKED <json>`, `members` the ones
-    /// written and `left` the ones the store had no room for.
-    fn end_park(
-        &self,
-        doc: &serde_json::Map<String, serde_json::Value>,
-    ) -> Result<State, EngineFailure> {
-        let count = |k: &str| {
-            let n = doc.get(k).and_then(serde_json::Value::as_u64);
-            n.ok_or_else(|| EngineFailure(format!("the result document states no count {k}")))
-        };
-        let (records, bytes, left, members) = (
-            count("_parkRecords")?,
-            count("_parkBytes")?,
-            count("_parkLeft")?,
-            count("_parkMembers")?,
-        );
-        if self.parking || records > 0 {
-            eprintln!(
-                "[host] @PARKED {}",
-                serde_json::json!({"instance": self.id.0, "person": self.observed, "members": members,
-                                   "records": records, "bytes": bytes, "left": left})
-            );
-        }
-        Ok(if records > 0 {
-            State::Parked
-        } else {
-            State::Done
-        })
     }
 
     /// Whether it rests until real time reaches its next timer or frame.
@@ -1005,96 +861,6 @@ const MOVE_EVERY: Duration = Duration::from_micros(16_667);
 /// or less, and a page's frame for it takes a second or two at the most on the largest pages measured.
 const AHEAD_WINDOWS: u32 = 1;
 
-/// A person's world and the solving browsing context group re-executing it (ROOT_NAME's group). Each document of
-/// the person's world has its counterpart there under the same creation path below the root (operations.rs's
-/// observed_name reads the two namespaces alike), so a document's acts go to the solving instance its counterpart
-/// is seated in, whichever of the person's instances performed them.
-struct Replay {
-    person: GroupId,
-    /// None while the trunk waits for the park store (WaitingTrunk).
-    solving: Option<GroupId>,
-    display: ReplayedDisplay,
-    /// The records of acts on documents whose counterpart no solving instance has seated yet, by that counterpart's
-    /// name, in the person's order: the re-execution has not created it yet.
-    held: BTreeMap<String, Vec<String>>,
-}
-
-/// The window's display readings as the solving root of a replay counts them. One that resumes a residue runs under the
-/// environment of the run that parked it, whose own later readings come before every one of this window's.
-struct ReplayedDisplay {
-    /// The window's reading the person's world began on; each later one is an act of that world.
-    first: u32,
-    /// The last of the window's readings the trunk's record holds.
-    held: u32,
-    /// How far the trunk's calls are ahead of the window's.
-    ahead: i64,
-    /// The later readings handed to the person's world while the trunk waits, in order.
-    waiting: Vec<(u32, String)>,
-}
-
-impl ReplayedDisplay {
-    fn call(&self, window: u32) -> u32 {
-        u32::try_from(i64::from(window) + self.ahead)
-            .expect("a reading after the first is after the trunk's first")
-    }
-
-    /// The trunk seated: `resumed` is the last reading of the residue's environment, and None for a trunk of this
-    /// session's, which holds the window's up to `window`. Answers the waiting readings it is still to be handed.
-    fn seated(&mut self, resumed: Option<u32>, window: u32) -> Vec<String> {
-        let waiting = std::mem::take(&mut self.waiting);
-        let Some(last) = resumed else {
-            self.held = window;
-            return Vec::new();
-        };
-        self.ahead = i64::from(last) - i64::from(self.first);
-        self.held = waiting.last().map_or(self.first, |(call, _)| *call);
-        waiting
-            .iter()
-            .map(|(call, r)| environment::as_call(r, self.call(*call)))
-            .collect()
-    }
-
-    /// The window's reading `call` handed to the person's world: what the trunk, `seated` or not, is handed of it now.
-    fn next(&mut self, call: u32, reading: &str, seated: bool) -> Option<String> {
-        if !seated {
-            self.waiting.push((call, reading.to_owned()));
-            return None;
-        }
-        if call <= self.held {
-            return None;
-        }
-        self.held = call;
-        Some(environment::as_call(reading, self.call(call)))
-    }
-
-    /// An attested act's record as the trunk performs it: a resize names the reading by the trunk's own call.
-    fn act(&self, record: String) -> String {
-        if self.ahead == 0 || !record.starts_with("resize\t") {
-            return record;
-        }
-        let mut fields: Vec<&str> = record.split('\t').collect();
-        let detail: serde_json::Value =
-            serde_json::from_str(fields[3]).expect("the zone composed the detail");
-        let window = detail["displayCall"]
-            .as_u64()
-            .and_then(|c| u32::try_from(c).ok())
-            .expect("the zone states a resize's reading");
-        let detail = serde_json::json!({"displayCall": self.call(window)}).to_string();
-        fields[3] = &detail;
-        fields.join("\t")
-    }
-}
-
-/// A document of the person's whose solving instance is not seated yet: the frontier that instance resumes is still being
-/// written down, by the finishing host of the last session or by the instance of an earlier visit (seat_waiting).
-struct WaitingTrunk {
-    doc: pay::SeedDocument,
-    /// The person's root instance it re-executes; None for one that failed as it was seated.
-    person: Option<InstanceId>,
-    /// The replay, where the person's world ended first.
-    ended: Option<Replay>,
-}
-
 /// The person's navigation of the presented traversable from the browser UI while HTML §7.4.2.2 navigate's
 /// in-parallel check if unloading is canceled (§7.4.2.4) runs in the instance presenting the document it leaves:
 /// the fetch begins on the instance's answer or once UNLOAD_TIMEOUT passed, and the navigation's document is
@@ -1133,16 +899,6 @@ struct Prompt {
     at: InstanceId,
     req: u32,
     ask: u64,
-}
-
-/// A trunk's unload prompts against the person's answers: the rendezvous it asked that no relayed answer has met yet,
-/// the answers relayed before it asked, each in order, and whether the person's world ended, after which no person
-/// answers one.
-#[derive(Default)]
-struct TrunkPrompts {
-    asked: VecDeque<u32>,
-    answered: VecDeque<bool>,
-    ended: bool,
 }
 
 /// HTML §6.4.2's activation triggering input events one press of the person's dispatches: `pointerdown` with
@@ -1222,7 +978,6 @@ struct PanelView {
     filter: TextFilter,
     /// Where the solving stood as the last turn saw it.
     solver: Solver,
-    behind: Option<(u64, u64)>,
     /// The state the panel was last handed; None before it first opened.
     shown: Option<PanelState>,
     /// Whether the panel has the person's keys: they clicked in it last, and not in the page or the toolbar.
@@ -1443,17 +1198,12 @@ impl PanelView {
                 Tab::NotSent => self.egress.view(room, &|o, s, v| zone.grant(o, s, v)),
                 Tab::Gaps => self.gaps.view(room),
             };
-            let (requests, ways_in) = (
-                self.api.count(Section::Requests),
-                self.api.count(Section::EntryPoints),
-            );
             state.counts = [
                 self.findings.count(Section::Proven),
-                (requests.0 + ways_in.0, requests.1 + ways_in.1),
+                self.api.count(Section::Requests),
                 self.egress.count(),
                 self.gaps.count(),
             ];
-            state.unproven = self.findings.count(Section::Unproven).0;
             state.filter = self.filter.text().to_owned();
             let halves = |e: &TextEdit| {
                 let (before, after) = e.halves();
@@ -1461,7 +1211,6 @@ impl PanelView {
             };
             state.typing = self.filter.editing.as_ref().map(halves);
             state.solver = self.solver;
-            state.behind = self.behind;
             let edge = match self.cursor {
                 Some(RowCursor::First) => state.rows.first(),
                 Some(RowCursor::Last) => state.rows.last(),
@@ -1937,16 +1686,9 @@ pub struct Session {
     pub reg: Registry,
     /// The merged surface of every document and session, which each instance's result grows.
     store: RecordStore,
-    /// The profile's park documents, which a solving root resumes from and its park is kept in; none for a run
-    /// with no profile's residues (keep_parks).
-    parks: Option<ParkStore>,
-    /// The lock `parks` stands under, held to the session's end; or, while the finishing host of the last session
-    /// holds it, where it arrives, and the trunks waiting for it.
-    park_lock: Option<StoreLock>,
-    park_lock_owed: Option<Receiver<StoreLock>>,
-    waiting_trunks: Vec<WaitingTrunk>,
-    /// The person's group each solving group was seated to re-execute, kept once the person left it.
-    visits: BTreeMap<GroupId, GroupId>,
+    solving: Solving,
+    /// The page that is solved beside the person's, if theirs is one.
+    solved: Option<solving::PageId>,
     /// This process's hold on the profile until release_profile, and the starts it was handed while the person
     /// decides whether to close the browser.
     singleton: Option<ProcessSingleton>,
@@ -1957,8 +1699,6 @@ pub struct Session {
     speakers: Vec<Speaker>,
     /// The zone's revision of its refused requests (ZoneFetch::refused_since) the store holds.
     refused_seen: u64,
-    /// The order solving instances are stepped in, one step at a time.
-    level1: Level1,
     held: Held,
     /// Where the person's request to close the browser stands, and how many of the platform's close requests the
     /// session has taken (platform::close_requests).
@@ -1970,36 +1710,10 @@ pub struct Session {
     /// the session ended: every frontier is written down as at the person's stop.
     rested: bool,
     instances: Vec<Instance>,
-    /// The solving browsing context group re-executing each person's world that still runs, by that world's
-    /// root instance: the person's acts its instances state are relayed to it (relay_person_act).
-    replays: BTreeMap<InstanceId, Replay>,
-    /// The unload prompts (HTML §7.4.2.4) of each solving instance that re-executes a person's world, against the
-    /// person's answers relayed to it.
-    trunk_prompts: BTreeMap<InstanceId, TrunkPrompts>,
     /// The documents the zone refused to make, with the refusal: a post naming one is declined with it.
     unmade: BTreeMap<Named, String>,
     /// The documents it seated for a create or a provision, by the group whose instance asked.
     made: BTreeSet<Named>,
-    /// How many route documents of each address this session has named (`route_name`).
-    routes: BTreeMap<String, u64>,
-    /// The declared routes Level 1 has not picked, in declaration order, each under its number.
-    waiting_routes: BTreeMap<u64, WaitingRoute>,
-    /// How many routes were declared this session.
-    routes_declared: u64,
-    /// The address each route's load ended at, where a redirect made it another: its document's.
-    route_landed: BTreeMap<String, String>,
-    /// What each route document seated began from (`route_start`), as digests: the same start is the same run.
-    routes_seated: BTreeSet<[u8; 32]>,
-    /// The pages the person's world navigated to or moved its address to, by address, and the last of each instance of that
-    /// world, which the person is on (`page_behind`).
-    person_pages: BTreeSet<String>,
-    person_on: BTreeMap<InstanceId, String>,
-    /// The findings' claims about a server that were put to the egress decision, by origin, each with whether it was
-    /// refused. None is put to it twice, however its load ended, except a refused one after the person's next grant.
-    claims: BTreeMap<(String, Identity), bool>,
-    /// The foreign world vectors each instance's park carried to its residue (engine.c's
-    /// engine_notify_worlds_parked).
-    parked_worlds: Vec<(InstanceId, String)>,
     /// The cross-agent operations handed to a performing instance, by the token the zone minted.
     operations: operations::Table,
     /// HTML §9.4.4's entangled pairs that span two instances, by the pair name a routed `windowproxy.post`
@@ -2026,25 +1740,11 @@ pub struct Session {
     /// product.
     web_test: Option<(web_test::Report, Option<InstanceId>)>,
     /// The session's environment, `api call value` lines (environment.rs) stated to every instance before
-    /// `qjs_init`: the zone's wall clock and the window's display where a window shows the session, or the
-    /// environment a recorded run read (`state_recorded_environment`).
+    /// `qjs_init`: the zone's wall clock and the window's display where a window shows the session.
     environment: String,
-    /// The random key of every instance and what it is derived from.
-    random: random_key::Keys,
     /// The failures of the instances that went (bad_message.rs), in the order they went, which the session's end
     /// states.
     gone: Vec<EngineFailure>,
-    /// What the solving root's `@RESULTDELTA` partials have stated (result_delta.rs).
-    partials: result_delta::Ledger,
-}
-
-/// The record store's set texts `texts` stated to `inst`. Before qjs_init they precede the document, so the
-/// markup its parse records is judged against them.
-pub fn learn(inst: &mut EngineProcess, texts: &[String]) -> Result<(), EngineFailure> {
-    for text in texts {
-        inst.qjs_novelty_learn(text.as_bytes())?;
-    }
-    Ok(())
 }
 
 /// A document as the instances of a browsing context group name it: every group's first document has the name its world's
@@ -2244,79 +1944,38 @@ pub fn seat_document(
     // host's chrome and that check through the zone's fetch. Its absence shows as every run stating this site.
     inst.qjs_set_attacker_site(ATTACKER_SITE.as_bytes())?;
     inst.qjs_set_binary_digest(begin.digest)?;
-    for blob in begin.blobs {
-        inst.qjs_park_blob_put(blob)?;
-    }
     if let Some(marker) = begin.proof {
         inst.qjs_watch_proof(marker)?;
     }
     if let Some(record) = begin.history {
         inst.qjs_seat_history_entry(record)?;
     }
-    if let Some(seen) = begin.seen {
-        inst.qjs_set_seen(seen)?;
-    }
-    if let Some(readers) = begin.readers {
-        inst.qjs_set_readers(readers)?;
-    }
-    inst.qjs_begin(begin.recipes, begin.writer)
+    inst.qjs_begin(b"", b"")
 }
 
-/// What qjs_begin seeds an instance with: the digest of the module it runs, and a residue (its records, the
-/// blobs they name and the digest of the module that parked them) or none (all empty).
+/// What an instance is told of its document before it begins.
 pub struct Begin<'a> {
+    /// The digest of the module it runs.
     pub digest: &'a [u8],
-    pub recipes: &'a [u8],
-    pub blobs: &'a [Vec<u8>],
-    pub writer: &'a [u8],
     /// The marker of the proof the person opened in the document.
     pub proof: Option<&'a str>,
     /// The session history entry the document stands at (navigation_controller.rs's `seat_record`).
     pub history: Option<&'a str>,
-    /// How the server was seen to tell the document's load from an attack's open of it (pay.rs's seen_text); None for a
-    /// document that open loaded.
-    pub seen: Option<&'a str>,
-    /// The pages that use what this one stores (`readers_text`).
-    pub readers: Option<&'a str>,
 }
 
 impl<'a> Begin<'a> {
-    /// No residue: the frontier seeds its boot flow.
     pub fn fresh(digest: &'a [u8]) -> Begin<'a> {
         Begin {
             digest,
-            recipes: b"",
-            blobs: &[],
-            writer: b"",
             proof: None,
             history: None,
-            seen: None,
-            readers: None,
-        }
-    }
-
-    /// `residue`, where there is one, else none.
-    pub fn of(digest: &'a [u8], residue: Option<&'a Residue>) -> Begin<'a> {
-        match residue {
-            Some(r) => Begin {
-                digest,
-                recipes: &r.recipes,
-                blobs: &r.blobs,
-                writer: r.writer.as_bytes(),
-                proof: None,
-                history: r.history.as_deref(),
-                seen: None,
-                readers: None,
-            },
-            None => Begin::fresh(digest),
         }
     }
 }
 
-/// The park store's key for an instance whose first document is named `name` at `url`: the engine names a
-/// resumed instance by the root its residue was parked under (cold_resume checks it), so the name is part of it.
-fn residue_key(name: &str, url: &str) -> String {
-    format!("{name} {url}")
+/// What an instance stated is of a window's page, and no window presents one.
+fn no_window() -> EngineFailure {
+    EngineFailure("a window's page is spoken of by an instance that no window presents".to_owned())
 }
 
 /// The record of a document created by a navigation the record `own` states, from a document whose record is
@@ -2329,17 +1988,10 @@ fn join(creator: DocRecord, own: DocRecord) -> DocRecord {
     }
 }
 
-/// The world and marks fields of an answer the zone computed from its record (qjs_host_answer_remote): no peer
-/// timeline computed it, so it commits the asker to none (solver/engine.h's ENGINE_ADDRESSEE_NONE).
-const ZONE_ANSWER: &str = "-";
-
-/// The refusal token of a cross-document act's decision, or None where the act is delivered. A solving
-/// instance's re-execution of the person's world's act (Answerer::Record) is delivered although it never leaves:
-/// its target is an instance of the same solving world (Session::peer_holder), the re-execution of the document
-/// the person's act reached, so it reaches no party outside that world, as a record answers a request.
+/// The refusal token of a cross-document act's decision, or None where the act is delivered.
 fn cross_document_refusal(d: &Decision) -> Option<String> {
     match d.admitted {
-        Admission::Refused(s) if d.answerer != Answerer::Record => Some(format!(
+        Admission::Refused(s) => Some(format!(
             "blocked-signal:{}={}",
             signal_name(s),
             signal_value_name(s, d.vector[s as usize])
@@ -2472,36 +2124,21 @@ impl Session {
             zone,
             reg: Registry::new(),
             store,
-            parks: None,
-            park_lock: None,
-            park_lock_owed: None,
-            waiting_trunks: Vec::new(),
-            visits: BTreeMap::new(),
+            solving: Solving::default(),
+            solved: None,
             singleton: None,
             clipboard_reads: std::sync::mpsc::channel(),
             starts: Vec::new(),
             speakers: Vec::new(),
             refused_seen: 0,
-            level1: Level1::default(),
             held: Held::default(),
             quit: Quit::Idle,
             exit_sends: None,
             closes_taken: 0,
             rested: false,
             instances: Vec::new(),
-            replays: BTreeMap::new(),
-            trunk_prompts: BTreeMap::new(),
             unmade: BTreeMap::new(),
             made: BTreeSet::new(),
-            routes: BTreeMap::new(),
-            waiting_routes: BTreeMap::new(),
-            routes_declared: 0,
-            route_landed: BTreeMap::new(),
-            routes_seated: BTreeSet::new(),
-            person_pages: BTreeSet::new(),
-            person_on: BTreeMap::new(),
-            claims: BTreeMap::new(),
-            parked_worlds: Vec::new(),
             operations: operations::Table::default(),
             port_pairs: BTreeMap::new(),
             waiting: BTreeMap::new(),
@@ -2514,21 +2151,8 @@ impl Session {
             web_test: None,
             environment: environment::wall_clock(std::time::SystemTime::now())
                 + &environment::platform(),
-            random: random_key::Keys::default(),
             gone: Vec::new(),
-            partials: result_delta::Ledger::default(),
         }
-    }
-
-    /// A new browsing context group for the document `name`, which one of instance `at`'s opened.
-    fn group_opened(&mut self, at: InstanceId, name: &str) -> GroupId {
-        let opener = self
-            .reg
-            .group(at)
-            .expect("the registry holds the opening instance");
-        let group = self.reg.new_group(self.reg.role(at));
-        self.random.opened(opener, name, group);
-        group
     }
 
     /// Web-test mode (web_test.rs): the top-level document's report lines printed, and its harness's verdict
@@ -2579,27 +2203,10 @@ impl Session {
         }
     }
 
-    /// The profile let go of once nothing of this session changes it any more: the person's pages unloaded, and each
-    /// solving step begun before the stop was folded into the record store. The solving instances write their
-    /// frontiers down after this, under the park store's own lock, so a host started now waits for neither.
+    /// The profile let go of once nothing of this session changes it any more: the person's pages unloaded.
     fn release_profile(&mut self) {
-        self.store.release();
         self.singleton = None;
         eprintln!("[host] @PROFILERELEASED {{}}");
-    }
-
-    /// How many bytes of solving instance `i`'s park the store can keep beside the other solving instances', None for a
-    /// session that keeps none.
-    fn park_room(&self, i: usize) -> Option<u64> {
-        let stopping = self.stopping();
-        let sharing = self
-            .instances
-            .iter()
-            .filter(|x| !x.observed && (x.ends || stopping) && x.process.peer_id().is_some())
-            .count() as u64;
-        self.parks
-            .as_ref()
-            .map(|p| p.room(&self.instances[i].residue, self.limits.tier.budget()) / sharing.max(1))
     }
 
     /// The person asked the host to stop, the session came to rest (`rested`), or in web-test mode the harness printed
@@ -2635,7 +2242,7 @@ impl Session {
         let asked: VecDeque<InstanceId> = self
             .instances
             .iter()
-            .filter(|x| self.view.is_some() && x.observed && !x.state.ended() && !x.left)
+            .filter(|x| self.view.is_some() && !x.state.ended() && !x.left)
             .map(|x| x.id)
             .collect();
         eprintln!(
@@ -2768,24 +2375,6 @@ impl Session {
         );
     }
 
-    /// Resume each solving instance from its first document's residue in `parks`, and keep its park there.
-    /// The store is this host's under `lock`; one a finishing host still holds arrives later, and no solving
-    /// instance is seated before it, since its own park would replace the frontier that host is writing down.
-    pub fn keep_parks(&mut self, parks: ParkStore, lock: Result<StoreLock, Receiver<StoreLock>>) {
-        assert!(
-            self.instances.is_empty(),
-            "the park store is attached before any document is seated"
-        );
-        self.parks = Some(parks);
-        match lock {
-            Ok(l) => self.park_lock = Some(l),
-            Err(owed) => {
-                eprintln!("[host] @PARKSTOREHELD {{}}");
-                self.park_lock_owed = Some(owed);
-            }
-        }
-    }
-
     /// Shows the person's world in a window: each picture of the person's top-level document is handed to
     /// `show`, and every instance runs under the page area's `display` (environment.rs). Asked before the first
     /// document is seated.
@@ -2850,7 +2439,6 @@ impl Session {
                 api: RecordList::new(Tab::Api),
                 filter: TextFilter::default(),
                 solver: Solver::Running,
-                behind: None,
                 shown: None,
                 focused: false,
                 cursor: None,
@@ -2883,90 +2471,29 @@ impl Session {
         }
     }
 
-    /// A re-execution of a recorded run: every instance runs under `environment`, the `api call value` lines of
-    /// that run's result's `environment`, in place of the zone's draw, so the run reads the values the recorded
-    /// one read on whatever engine build runs it. Asked before the first document is seated, and only of a
-    /// session no window shows, since a window states the person's own display.
-    pub fn state_recorded_environment(&mut self, environment: String) {
-        assert!(
-            self.instances.is_empty(),
-            "a recorded environment is stated before the first document is seated"
-        );
-        assert!(
-            self.view.is_none(),
-            "a recorded environment was stated to a session a window shows, whose display is the person's"
-        );
-        self.environment = environment;
-    }
-
-    /// A new engine process of the session's engine, running the person's own world (`observed`) or solving;
-    /// the system refusing to sandbox it ends the host. Its random values are drawn from `random`.
-    pub fn spawn(
-        &mut self,
-        observed: bool,
-        random: RandomKey,
-    ) -> Result<EngineProcess, EngineFailure> {
-        self.spawn_in(observed, None, random)
-    }
-
-    /// `spawn`, running under `residue`'s recorded environment where it resumes one: its recipe replays the run
-    /// that parked it, so it reads that run's clock and display and draws its random values.
-    fn spawn_in(
-        &mut self,
-        observed: bool,
-        residue: Option<&Residue>,
-        random: RandomKey,
-    ) -> Result<EngineProcess, EngineFailure> {
-        let random = residue
-            .and_then(|r| RandomKey::of_environment(&r.environment))
-            .unwrap_or(random);
-        let mut process = self.spawn_process(observed);
-        if let Some(id) = process.peer_id() {
-            let role = match observed {
-                true => Role::Person,
-                false => Role::Solving,
-            };
-            self.random.handed(InstanceId(id), role, random.clone());
-        }
-        match self.prepare(&mut process, observed, residue, &random) {
+    /// A new engine process of the session's engine, running the person's world; the system refusing to sandbox it ends the host.
+    fn spawn(&mut self) -> Result<EngineProcess, EngineFailure> {
+        let mut process = self.spawn_process();
+        match self.prepare(&mut process) {
             Ok(()) => Ok(process),
-            Err(f) => Err(self.unseated(process, observed, f)),
+            Err(f) => Err(self.unseated(process, f)),
         }
     }
 
-    /// `process`, a new instance of the person's world (`observed`) or a solving one that failed with `f`
-    /// before the zone seated it, shut down and recorded (bad_message.rs) by the rule a seated one goes by.
-    fn unseated(
-        &mut self,
-        mut process: EngineProcess,
-        observed: bool,
-        f: EngineFailure,
-    ) -> EngineFailure {
+    /// `process`, a new instance that failed with `f` before the zone seated it, shut down and recorded (bad_message.rs) by the rule
+    /// a seated one goes by.
+    fn unseated(&mut self, mut process: EngineProcess, f: EngineFailure) -> EngineFailure {
         let id = process.peer_id();
-        let f = received_bad_message(&mut process, world_of(observed), id, f);
+        let f = received_bad_message(&mut process, World::Person, id, f);
         self.gone.push(f.clone());
         f
     }
 
-    /// A new process made an instance of the session: the person's world or solving, under its environment.
-    fn prepare(
-        &self,
-        process: &mut EngineProcess,
-        observed: bool,
-        residue: Option<&Residue>,
-        random: &RandomKey,
-    ) -> Result<(), EngineFailure> {
-        if observed {
-            process.qjs_set_observed_world()?;
-        }
-        // Every request the network sees for a page is asked by its person's world, windowed or headless: a
-        // re-execution is answered from that world's record or waits for it (ZoneFetch::start). So that world alone
-        // keeps real time. Web-test mode's world does not: its one server is the test's own.
-        // Named residual. Not covered: a request the tool composed or a forced path made, which leaves only where
-        // the person widened its origin, at the solving clock's speed. Next diff builds: the asker's moment on the
-        // pending line, and the zone holding the send until real time since the session began reaches it. Absence
-        // shows as: a widened origin's server counting a forced world's poll faster than its interval.
-        if observed && self.web_test.is_none() {
+    /// A new process made an instance of the session, under its environment.
+    fn prepare(&self, process: &mut EngineProcess) -> Result<(), EngineFailure> {
+        process.qjs_set_observed_world()?;
+        // The person's world keeps real time, but for web-test mode's, whose one server is the test's own.
+        if self.web_test.is_none() {
             process.qjs_pace_clock()?;
         }
         // Web-test mode's profile allows popups, as wptrunner's Chrome profile sets the `popups` content setting
@@ -2974,22 +2501,13 @@ impl Session {
         if self.web_test.is_some() {
             process.qjs_set_popups_allowed()?;
         }
-        // The person's world and every solving world run under one clock and the display the person sees; with
-        // no window each instance draws the modelled display, which is one value everywhere.
-        let environment = match residue {
-            None => self.environment.clone() + &random.line(),
-            Some(r) if RandomKey::of_environment(&r.environment).is_some() => r.environment.clone(),
-            Some(r) => r.environment.clone() + &random.line(),
-        };
+        // With no window each instance draws the modelled display, which is one value everywhere.
+        let environment = self.environment.clone() + &RandomKey::draw().line();
         process.qjs_adopt_environment(environment.as_bytes())
     }
 
-    /// The person waits on their own world's instances alone; the solving ones run on what those leave of the cores.
-    fn spawn_process(&self, observed: bool) -> EngineProcess {
-        let priority = match observed {
-            true => apiclient_sandbox::Priority::UserBlocking,
-            false => apiclient_sandbox::Priority::BestEffort,
-        };
+    fn spawn_process(&self) -> EngineProcess {
+        let priority = apiclient_sandbox::Priority::UserBlocking;
         match &self.engine {
             EngineBinary::Wasm(compiled) => EngineProcess::spawn(
                 &self.pump,
@@ -3010,35 +2528,20 @@ impl Session {
         }
     }
 
-    /// A new instance's account with the record store, for a document of origin `origin`, and its first
-    /// handover, which seat_document states before the document.
-    pub fn reporter(&mut self, origin: &Origin) -> (Reporter, Vec<String>) {
-        let mut r = self.store.reporter(&stamp_of(origin));
-        let learn = self.store.owed(&mut r);
-        (r, learn)
-    }
-
-    /// A top-level traversable's document, seated in `process`, in a browsing context group of its own whose
-    /// instances run in `role`: the person's own world, which the window shows, or a solving one. A solving
-    /// instance with no person's world beside it (a document record's run) performs none of the page's acts:
-    /// nobody navigated to its document, so no act of its unforced run is the person's.
-    pub fn add_root(
+    /// The person's top-level document, seated in `process`, in a browsing context group of its own.
+    fn add_root(
         &mut self,
         mut process: EngineProcess,
         seated: Seated,
         oac: bool,
         reporter: Reporter,
-        role: Role,
-        secret: PageSecret,
     ) -> Result<(), EngineFailure> {
-        let observed = role == Role::Person;
         let id = InstanceId(process.peer_id().ok_or_else(|| {
             EngineFailure("the engine process ended while it was seated".to_owned())
         })?);
         let mut left = None;
         if let Some(v) = &mut self.view
             && v.root.is_none()
-            && observed
         {
             v.root = Some(id);
             v.page = Some(seated.record.name.clone());
@@ -3053,18 +2556,14 @@ impl Session {
             left = v.leaving.take().map(|l| l.at);
         }
         if let Some((_, root)) = &mut self.web_test {
-            assert!(
-                observed && root.is_none(),
-                "web-test mode seats one top-level document, the person's own"
-            );
+            assert!(root.is_none(), "web-test mode seats one top-level document");
             *root = Some(id);
             process.tap_console();
         }
         let url = Url::parse(&seated.record.url, None)
             .expect("the seated document's URL is one the zone parsed");
         // HTML §7.3.1.2's create a fresh top-level traversable: a null opener, so a new browsing context group.
-        let group = self.reg.new_group(role);
-        self.random.page(group, secret);
+        let group = self.reg.new_group();
         // An opaque origin's cluster is its own (HTML §8.1.2.2, keyed by origin), as registry.rs's opaque_origin
         // keys one.
         let cluster = match &seated.record.origin {
@@ -3079,17 +2578,12 @@ impl Session {
             stamp,
             "an instance reports in its own stamp's partition"
         );
-        let site = level1::site(&seated.record.origin);
-        if !observed {
-            self.level1.seat(&site, &seated.record.url, id);
-        }
+        let site = site_of_origin(&seated.record.origin);
         let same_site = left.is_some_and(|old| self.instances[self.index_of(old)].site == site);
         self.instances.push(Instance {
             id,
             process,
-            observed,
             url: seated.record.url.clone(),
-            residue: residue_key(&seated.record.name, &seated.record.url),
             reporter,
             stamp,
             path_origin: 0,
@@ -3097,27 +2591,19 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
-            page_run: serde_json::Value::Null,
-            last_partial: Instant::now(),
-            partial_took: Duration::ZERO,
-            partial_owed: false,
             inbox: Vec::new(),
             site,
             left: false,
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
-            resumed_reading: None,
-            seated_at: None,
-            chain: None,
             after_unload: None,
             unloaded: false,
             busy: None,
             ends: false,
-            yielded: false,
             crossed: BTreeSet::new(),
             seated: Instant::now(),
-            pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
+            pace: self.web_test.is_none().then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
             clipboard: Access::default(),
@@ -3151,7 +2637,7 @@ impl Session {
     fn unload_done(&mut self, i: usize) -> Result<(), EngineFailure> {
         let x = &self.instances[i];
         refuse_unless(
-            x.observed && x.left && x.close == Close::NotHanded,
+            x.left && x.close == Close::NotHanded,
             "an unload.done from an instance the person did not navigate away from".to_owned(),
         )?;
         let at = x.id;
@@ -3196,10 +2682,7 @@ impl Session {
         // The unload of a page runs in every instance that holds a document of it, and its own ends last.
         let leaving = || {
             self.instances.iter().any(|x| {
-                x.observed
-                    && x.left
-                    && !(x.unloaded || x.state.ended())
-                    && self.reg.group(x.id) == group
+                x.left && !(x.unloaded || x.state.ended()) && self.reg.group(x.id) == group
             })
         };
         !shown
@@ -3220,8 +2703,7 @@ impl Session {
             let x = &self.instances[i];
             let rests =
                 x.state.ended() || x.unloaded || x.state == State::Stalled && x.inbox.is_empty();
-            if !x.observed
-                || x.process.peer_id().is_none()
+            if x.process.peer_id().is_none()
                 || !rests
                 || (x.ends && !x.state.ended())
                 || stepping(i)
@@ -3239,111 +2721,24 @@ impl Session {
         }
     }
 
-    /// Whether the page at `address` is one the person was on and left, or that replaced itself before they could act on it.
-    fn page_behind(&self, address: &str) -> bool {
-        self.person_pages.contains(address)
-            && !self
-                .instances
-                .iter()
-                .filter(|x| x.observed && !x.left)
-                .any(|x| self.person_on.get(&x.id).unwrap_or(&x.url) == address)
-    }
-
-    /// Whether the solving of the page at `address` is about a page the person left: that page, or for a chain's run every page
-    /// it goes on to.
-    fn solves_behind(&self, address: &str, chain: Option<&Proposal>) -> bool {
-        chain.map_or_else(
-            || self.page_behind(address),
-            |p| p.reads.iter().all(|(_, page)| self.page_behind(page)),
-        )
-    }
-
-    /// When solving instance `i` is stepped, against the others: 0 as its frontier is written down, 2 as it solves a page the
-    /// person left, else 1. The person's own attention orders these, before Level 1 ranks what stands alike.
-    fn stage(&self, i: usize) -> u8 {
-        let x = &self.instances[i];
-        let left = self.solves_behind(&x.url, x.chain.as_ref());
-        let visit = self
-            .reg
-            .group(x.id)
-            .is_some_and(|g| self.visits.contains_key(&g));
-        match (x.ends, left || visit && self.behind(i)) {
-            (true, _) => 0,
-            (false, false) => 1,
-            (false, true) => 2,
-        }
-    }
-
-    /// Whether solving instance `i` solves a page that is not the one in view: one the person left, whose unloading is over,
-    /// or a route.
-    fn behind(&self, i: usize) -> bool {
-        let x = &self.instances[i];
-        let root = self.view.as_ref().and_then(|v| v.root);
-        let group = self.reg.group(x.id);
-        let of = group.and_then(|g| self.visits.get(&g));
-        !x.observed
-            && root.is_some_and(|r| self.reg.group(r).as_ref() != of)
-            && !group.is_some_and(|g| self.replays_person(g))
-    }
-
-    /// The solving instances behind the page in view (`behind`). They go on while the system has room for them; once it
-    /// is short of it (process.rs's room_is_short) the oldest browsing context group's frontier is written down and its
-    /// processes end, one group at a time, the next once their room is given back. A group whose every frontier is done or
-    /// written down ends at once. Seating order is the order of the visits.
-    fn end_behind(&mut self, stepping: impl Fn(usize) -> bool) {
-        if self.parks.is_none() || self.park_lock_owed.is_some() {
-            return;
-        }
-        let live: Vec<(usize, GroupId)> = (0..self.instances.len())
-            .filter(|&i| self.instances[i].process.peer_id().is_some() && self.behind(i))
-            .filter_map(|i| Some((i, self.reg.group(self.instances[i].id)?)))
-            .collect();
-        for &(i, group) in &live {
-            let mut of = live.iter().filter(|(_, g)| *g == group);
-            if of.all(|&(k, _)| self.instances[k].state.ended() && !stepping(k)) {
-                self.end_instance(i);
-            }
-        }
-        let ending = self.instances.iter().any(|x| x.ends && !x.state.ended());
-        let mut on = live
-            .iter()
-            .filter(|(i, _)| !self.instances[*i].state.ended());
-        if let Some(&(_, oldest)) = on.next()
-            && !ending
-            && room_is_short(&self.limits.tier)
-        {
-            self.end_solving(oldest);
-        }
-    }
-
     /// The instances that wait inside their step for memory the platform refused them are given it: the rule is that a page the
     /// person sees is refused only when nothing else of ours holds any. Its wait stands while a solver gives its room back, and
     /// what else asks, or asks as the session ends, is given what there is. What `ahead` asks, the instance drawing the page past
     /// the window's edges, is a convenience: it takes from nobody and leaves PAGE_RESERVE. Such a picture is the first to go.
-    fn make_room(&mut self, ahead: Option<usize>, stepping: impl Fn(usize) -> bool) {
+    fn make_room(&mut self, ahead: Option<usize>) {
         for i in 0..self.instances.len() {
             let Some(bytes) = self.instances[i].process.room_wanted() else {
                 continue;
             };
             let drawn_ahead = ahead == Some(i);
             let kept = if drawn_ahead { PAGE_RESERVE } else { 0 };
-            let seen = self.instances[i].observed
-                && !self.instances[i].left
-                && !drawn_ahead
-                && !self.stopping();
+            let seen = !self.instances[i].left && !drawn_ahead && !self.stopping();
             let mut fits = self.instances[i].process.room_fits(bytes + kept);
             if seen && !fits && self.view.as_mut().is_some_and(|v| v.scrolled.let_go()) {
                 fits = self.instances[i].process.room_fits(bytes);
             }
-            let mut waits = false;
-            while seen && !fits && !waits {
-                match self.solver_yields(&stepping) {
-                    Yield::Freed => fits = self.instances[i].process.room_fits(bytes),
-                    Yield::Waits => waits = true,
-                    Yield::None => break,
-                }
-            }
-            if waits {
+            if seen && !fits && self.solving.end_one(self.solved) {
+                // Its process gives its room back as it ends, and the page waits for that.
                 continue;
             }
             eprintln!(
@@ -3360,87 +2755,25 @@ impl Session {
         });
         let let_go = short && self.view.as_mut().is_some_and(|v| v.scrolled.let_go());
         if short && !let_go && !self.stopping() {
-            let _ = self.solver_yields(&stepping);
+            self.solving.end_one(self.solved);
         }
     }
 
-    /// One step of taking room from the solvers for a page the person sees, one browsing context group after another: those
-    /// behind it first, the oldest first, and its own last. Each writes its frontier down, and its process then ends.
-    ///
-    /// Named residual. Not covered: the solver of the page in view going on once there is room again. Next diff builds: its
-    /// park resumed by end_behind's rule read the other way. Its absence shows as a panel that says the solver is paused beside
-    /// a machine with memory to spare, until the person reloads.
-    fn solver_yields(&mut self, stepping: &impl Fn(usize) -> bool) -> Yield {
-        let live: Vec<usize> = (0..self.instances.len())
-            .filter(|&k| {
-                !self.instances[k].observed && self.instances[k].process.peer_id().is_some()
-            })
-            .collect();
-        let over = |s: &Session, k: usize| s.instances[k].state.ended() && !stepping(k);
-        if let Some(&k) = live.iter().find(|&&k| over(self, k)) {
-            self.end_instance(k);
-            return Yield::Freed;
-        }
-        if live.iter().any(|&k| self.instances[k].ends) {
-            return Yield::Waits;
-        }
-        let first = live.iter().min_by_key(|&&k| (!self.behind(k), k));
-        let Some(group) = first.and_then(|&k| self.reg.group(self.instances[k].id)) else {
-            return Yield::None;
-        };
-        self.end_solving(group);
-        for k in live {
-            self.instances[k].yielded |= self.reg.group(self.instances[k].id) == Some(group);
-        }
-        Yield::Waits
-    }
-
-    /// How many of the requests the page in view made the solver's own run of it has made again, and how many the page did,
-    /// while it is behind (solver/engine.h's engine_page_run_json).
-    fn behind_page(&self) -> Option<(u64, u64)> {
-        let root = self.view.as_ref()?.root?;
-        let made = |x: &Instance| x.page_run.get("requests")?.as_u64();
-        let page = made(&self.instances[self.index_of(root)])?;
-        let mut of = (0..self.instances.len())
-            .filter(|&i| !self.instances[i].observed && self.stage(i) != 2);
-        let solver = made(&self.instances[of.next()?])?;
-        (solver < page).then_some((solver, page))
-    }
-
-    /// The frontier of every solving instance of `group` is written down from its next step on, for its process to end.
-    fn end_solving(&mut self, group: GroupId) {
-        for x in &mut self.instances {
-            if !x.observed && !x.state.ended() && !x.ends && self.reg.group(x.id) == Some(group) {
-                x.write_down();
-            }
-        }
-    }
-
-    /// Where the work on the page in view stands, the one state the toggle and the panel show. The solving instances of pages
-    /// the person left count for nothing here; one that rests until something new reaches it has run what it could.
+    /// Where the work on the page in view stands, the one state the toggle and the panel show.
     fn solver(&self) -> Solver {
         let loading = self.view.as_ref().is_some_and(|v| v.shown.loading);
-        let of = |i: &usize| !self.instances[*i].observed && self.stage(*i) != 2;
-        let own: Vec<State> = (0..self.instances.len())
-            .filter(of)
-            .map(|i| self.instances[i].state)
-            .collect();
-        let yielded = (0..self.instances.len())
-            .filter(of)
-            .any(|i| self.instances[i].yielded);
         let busy = |x: &Instance| x.busy.is_some_and(|t| t.elapsed() >= LONG_TASK);
-        if !self.waiting_trunks.is_empty() {
-            Solver::Waiting
-        } else if own.is_empty() || own.contains(&State::Running) {
-            Solver::Running
-        } else if own.iter().all(|s| *s == State::Gone) {
-            Solver::Stopped
-        } else if yielded {
-            Solver::Paused
-        } else if loading || self.instances.iter().any(busy) {
-            Solver::Page
-        } else {
-            Solver::Done
+        let page = self.solved.map(|page| self.solving.standing(page));
+        match page {
+            None if loading => Solver::Running,
+            None => Solver::Done,
+            Some(solving::Standing::Works) => Solver::Running,
+            Some(solving::Standing::Gone) => Solver::Stopped,
+            Some(solving::Standing::Paused) => Solver::Paused,
+            Some(solving::Standing::Done) if loading || self.instances.iter().any(busy) => {
+                Solver::Page
+            }
+            Some(solving::Standing::Done) => Solver::Done,
         }
     }
 
@@ -3458,14 +2791,14 @@ impl Session {
     /// what has none.
     fn stand(&mut self) {
         for x in &mut self.instances {
-            x.busy = (x.observed && !x.left && x.state == State::Running)
-                .then(|| x.busy.unwrap_or_else(Instant::now));
+            x.busy =
+                (!x.left && x.state == State::Running).then(|| x.busy.unwrap_or_else(Instant::now));
             if x.process.peer_id().is_none() {
                 continue;
             }
             x.process.stand(match x.state {
                 s if s.ended() => Standing::Resting,
-                _ if x.observed && !x.left => Standing::Served,
+                _ if !x.left => Standing::Served,
                 State::Stalled => Standing::Resting,
                 _ => Standing::Working,
             });
@@ -3546,7 +2879,7 @@ impl Session {
         self.discard_arriving();
         for i in 0..self.instances.len() {
             let x = &self.instances[i];
-            if !x.observed || x.state.ended() || x.left || out.values().any(|&k| k == i) {
+            if x.state.ended() || x.left || out.values().any(|&k| k == i) {
                 continue;
             }
             let at = x.id;
@@ -3579,8 +2912,7 @@ impl Session {
             && !apiclient_sandbox::platform::session_ending()
             && self.view.is_some()
             && self.instances.iter().any(|x| {
-                x.observed
-                    && !x.state.ended()
+                !x.state.ended()
                     && match x.close {
                         Close::NotHanded => !x.left,
                         Close::Running => x.close_until.is_some_and(|t| t > Instant::now()),
@@ -3607,19 +2939,11 @@ impl Session {
     pub fn run(&mut self) -> Result<(), EngineFailure> {
         self.settle()?;
         let mut out: BTreeMap<u64, usize> = BTreeMap::new();
-        // Solving picks in order: `picks` issued, `absorbed` of them folded in; each unabsorbed pick's number by
-        // its instance, and each answered one held, by number, until the picks before it are folded in.
-        let (mut picks, mut absorbed) = (0u64, 0u64);
-        let mut pick_of: BTreeMap<usize, u64> = BTreeMap::new();
-        // A held pick's step, or None for an instance that failed on it, whose pick is absorbed with no turn.
-        let mut held: BTreeMap<u64, (usize, Option<i32>)> = BTreeMap::new();
         let mut reading: Option<Reading> = None;
         loop {
             self.take_close_requests();
             self.take_second_starts();
             self.take_clipboard_reads();
-            self.take_park_lock();
-            self.seat_waiting()?;
             let quit_due = self.quit_due();
             if self.stopping() {
                 // The person's stop: the window closes, the presented traversable is closed behind it, and a
@@ -3639,14 +2963,11 @@ impl Session {
                 if let Some(s) = &mut self.singleton {
                     s.finishing();
                     self.starts.clear();
-                    if pick_of.is_empty() && !self.person_closing() {
+                    if !self.person_closing() {
                         self.release_profile();
                     }
                 }
             }
-            // The profile is let go of before the first solving instance is stepped to write its frontier down.
-            let releasing = self.stopping() && self.singleton.is_some();
-            let partial_due = self.pay_partials(&out, &pick_of);
             let paced_due = self.pay_waits(&out);
             let early_due = self.zone.start_due(&mut self.net, Instant::now());
             self.hand_person_acts(&out);
@@ -3658,81 +2979,27 @@ impl Session {
                 .and_then(|v| v.mouse.next_move)
                 .filter(|&t| t > Instant::now());
             self.unload_check_progress()?;
-            self.join_chains();
             // A navigation the person's act began may have ended at once, answered with no send (the HTTP cache):
             // nothing else would hand it on.
             self.settle()?;
-            let stepping = |i: usize| out.values().any(|&k| k == i) || pick_of.contains_key(&i);
+            let stepping = |i: usize| out.values().any(|&k| k == i);
             let ahead = reading.as_ref().and_then(|r| out.get(&r.peer).copied());
-            self.make_room(ahead, stepping);
+            self.make_room(ahead);
             if !self.stopping() && matches!(self.quit, Quit::Idle) {
                 self.end_left(stepping);
-                self.end_behind(stepping);
             }
             self.stand();
-            // The person's world is served apart and never ranked: each of its instances is stepped as soon as its
-            // last turn finished. Solving steps are picked in Level 1's order with a fixed lag: pick k is made
-            // once the picks before k - PICK_LAG are absorbed, and those only, since a pick is absorbed in pick
-            // order whenever its step finished. So pick k reads exactly their accounts and identities, the
-            // instances out are exactly the later picks, and the order and what a step is paid are a function of
-            // work, never of the host's core count or of which step finished first.
+            // Each instance is stepped as soon as its last turn finished.
             loop {
                 let ready = |x: &Instance, i: usize| {
                     x.state == State::Running
                         && x.after_unload.is_none()
-                        && !pick_of.contains_key(&i)
                         && !out.values().any(|&k| k == i)
                 };
-                let next = match self
-                    .instances
-                    .iter()
-                    .enumerate()
-                    .find(|(i, x)| x.observed && ready(x, *i))
-                {
-                    Some((i, _)) => Some(i),
-                    None if picks <= absorbed + PICK_LAG && !releasing => {
-                        let candidate = |x: &Instance| level1::Candidate {
-                            site: x.site.clone(),
-                            address: x.url.clone(),
-                            pick: Pick::Step(x.id),
-                        };
-                        // One whose frontier is written down to give its room back goes first, and one that solves a
-                        // page the person left is stepped only where nothing else is ready.
-                        let of = |stage: u8| {
-                            let all = self.instances.iter().enumerate();
-                            all.filter(|(i, x)| {
-                                !x.observed && ready(x, *i) && self.stage(*i) == stage
-                            })
-                            .map(|(_, x)| candidate(x))
-                            .collect::<Vec<_>>()
-                        };
-                        let mut candidates = of(0);
-                        if candidates.is_empty() {
-                            candidates = of(1);
-                            candidates.extend(self.route_candidates(false));
-                        }
-                        if candidates.is_empty() {
-                            candidates = of(2);
-                            candidates.extend(self.route_candidates(true));
-                        }
-                        match self.level1.pick(&candidates, self.store.profile_size()) {
-                            Some(Pick::Step(id)) => Some(self.index_of(id)),
-                            // A load holds no pick: its instance is one once it is seated.
-                            Some(Pick::Load(n)) => {
-                                self.load_route(n);
-                                self.settle()?;
-                                continue;
-                            }
-                            None => None,
-                        }
-                    }
-                    None => None,
+                let mut all = self.instances.iter().enumerate();
+                let Some((i, _)) = all.find(|(i, x)| ready(x, *i)) else {
+                    break;
                 };
-                let Some(i) = next else { break };
-                if !self.instances[i].observed {
-                    pick_of.insert(i, picks);
-                    picks += 1;
-                }
                 let sent = self.named(i, |s| {
                     s.send_step(i)?;
                     s.instances[i]
@@ -3744,57 +3011,38 @@ impl Session {
                     Ok(peer) => {
                         out.insert(peer, i);
                     }
-                    Err(f) => {
-                        self.fail_instance(i, f);
-                        if let Some(&k) = pick_of.get(&i) {
-                            held.insert(k, (i, None));
-                            self.absorb_picks(&mut held, &mut absorbed, &mut pick_of);
-                        }
-                    }
+                    Err(f) => self.fail_instance(i, f),
                 }
             }
-            // A re-execution waits for the act the person's instance performs; once the person's world rests, every
-            // act still awaited is one it never performed: the trunk read an input the person's instance did not. A
-            // session that seats no person's world (a document record's run) has no record to wait for, and one
-            // whose person's instance failed performed only what it reached before, so what its re-execution asks
-            // past that is unobserved too. A path resumed from a park performs the acts of its own earlier visit again.
+            // A solver's path of the visit waits for the answer that the person's page had. Once that page rests, a request that it
+            // never made has none: the two engines differ there, or the page is another at each load.
             if self.zone.awaits_observed() && self.person_rests() {
-                debug_assert!(
-                    self.stopping()
-                        || !self.instances.iter().any(|x| x.observed)
-                        || self
-                            .instances
-                            .iter()
-                            .any(|x| x.observed && x.state == State::Gone)
-                        || self.instances.iter().any(|x| x.resumed_reading.is_some()),
-                    "the solving trunk re-executing the person's world asked {}, which the person's world, at rest \
-                     with nothing owed, never asked: the trunk read an input the person's record does not hold",
-                    self.zone.first_awaited_observed()
+                eprintln!(
+                    "[host] @UNOBSERVED {}",
+                    serde_json::json!({"act": self.zone.first_awaited_observed()})
                 );
                 self.zone.decline_unobserved_replays(&mut self.net);
                 self.settle()?;
                 continue;
             }
             // An instance can fail while its step is out, for an answer another instance's turn asked of it: its
-            // step answers nothing now, and its pick is folded in with no turn.
-            let lost: Vec<(u64, usize)> = out
+            // step answers nothing now.
+            let lost: Vec<u64> = out
                 .iter()
                 .filter(|&(_, &i)| self.instances[i].state == State::Gone)
-                .map(|(&peer, &i)| (peer, i))
+                .map(|(&peer, _)| peer)
                 .collect();
-            for (peer, i) in lost {
+            for peer in lost {
                 out.remove(&peer);
                 reading.take_if(|r| r.peer == peer);
-                if let Some(&k) = pick_of.get(&i) {
-                    held.insert(k, (i, None));
-                }
             }
-            self.absorb_picks(&mut held, &mut absorbed, &mut pick_of);
-            debug_assert!(
-                !out.is_empty() || held.is_empty(),
-                "a solving step stayed held with no pick before it out"
-            );
-            if out.is_empty() && !self.owes() && !self.presenting() && paced_due.is_none() {
+            self.give_work();
+            if out.is_empty()
+                && !self.solving.is_busy()
+                && !self.owes()
+                && !self.presenting()
+                && paced_due.is_none()
+            {
                 if self.rested || self.instances.iter().all(|x| x.state.ended()) {
                     return Ok(());
                 }
@@ -3803,9 +3051,8 @@ impl Session {
             }
             // With no process left (the network process too has ended), a window still takes the person's acts
             // and stop; a session no window shows has returned above.
-            let due = partial_due
+            let due = paced_due
                 .into_iter()
-                .chain(paced_due)
                 .chain(move_due)
                 .chain(ahead_due)
                 .chain(early_due)
@@ -3838,7 +3085,7 @@ impl Session {
                     self.net.connected();
                     continue;
                 }
-                // An owed partial, a paced instance's wait or a request's asking moment, which the loop's head pays.
+                // A paced instance's wait or a request's asking moment, which the loop's head pays.
                 Next::Due => continue,
                 Next::Peer(peer, ev) => (peer, ev),
             };
@@ -3846,6 +3093,11 @@ impl Session {
                 for (send, answer) in self.net.take(ev) {
                     self.zone.on_answer(&mut self.net, send, answer);
                 }
+                self.settle()?;
+                continue;
+            }
+            if let Some(page) = self.solving.page(peer) {
+                self.hear_solver(page, ev);
                 self.settle()?;
                 continue;
             }
@@ -3892,31 +3144,9 @@ impl Session {
                 }
             };
             out.remove(&peer);
-            let Some(&k) = pick_of.get(&i) else {
-                if let Some(step) = step {
-                    self.turn(i, step);
-                }
-                continue;
-            };
-            held.insert(k, (i, step));
-            self.absorb_picks(&mut held, &mut absorbed, &mut pick_of);
-        }
-    }
-
-    /// Each held pick folded in, in pick order from `absorbed`, while the next is held: its instance's turn
-    /// taken, or none for an instance that failed on it.
-    fn absorb_picks(
-        &mut self,
-        held: &mut BTreeMap<u64, (usize, Option<i32>)>,
-        absorbed: &mut u64,
-        pick_of: &mut BTreeMap<usize, u64>,
-    ) {
-        while let Some((j, step)) = held.remove(absorbed) {
             if let Some(step) = step {
-                self.turn(j, step);
+                self.turn(i, step);
             }
-            pick_of.remove(&j);
-            *absorbed += 1;
         }
     }
 
@@ -3943,7 +3173,7 @@ impl Session {
             x.id.0,
             f.0
         );
-        let f = received_bad_message(&mut x.process, world_of(x.observed), Some(x.id.0), f);
+        let f = received_bad_message(&mut x.process, World::Person, Some(x.id.0), f);
         x.state = State::Gone;
         x.inbox.clear();
         let worlds = std::mem::take(&mut x.crossed);
@@ -3956,7 +3186,6 @@ impl Session {
         }
         self.held.end(at);
         self.gone.push(f);
-        self.person_world_ended(at);
         self.unload_ended(at);
         self.prompts_ended(at);
         self.quit_instance_ended(at);
@@ -3993,11 +3222,9 @@ impl Session {
     /// The person's acts the window handed over, each given to the instance holding its document (a pointer act's as the
     /// zone's hit test routed it, `documents_at`) in the order the person performed them, between two of its
     /// steps; one whose step is out takes them after it. An act given wakes a resting instance, since it is the
-    /// person's answer to the wait. The instance states each act it performs as `person.act`, at its target and
-    /// due point, which `relay_person_act` hands the solving instance re-executing that world.
+    /// person's answer to the wait. The instance states each act it performs as `person.act` (`person_act`).
     fn hand_person_acts(&mut self, out: &BTreeMap<u64, usize>) {
         let solver = self.solver();
-        let behind = self.behind_page().filter(|_| solver == Solver::Running);
         let Some(v) = &mut self.view else {
             return;
         };
@@ -4185,8 +3412,7 @@ impl Session {
             v.panel.show(feed, &self.zone, &self.speakers);
         }
         let opened = v.panel.findings.take_opened(feed);
-        if v.panel.findings.copied(feed, &self.speakers) | v.panel.api.copied(feed, &self.speakers)
-        {
+        if v.panel.findings.copied(feed) | v.panel.api.copied(feed) {
             v.panel.show(feed, &self.zone, &self.speakers);
         }
         if let Some(g) = v.panel.egress.take_asked() {
@@ -4200,7 +3426,6 @@ impl Session {
             } else if v.panel.answered_send(&mut self.zone, a) {
                 v.panel.show(feed, &self.zone, &self.speakers);
             } else if v.panel.answered(&mut self.zone, a) {
-                self.claims.retain(|_, refused| !*refused);
                 v.panel.show(feed, &self.zone, &self.speakers);
             }
         }
@@ -4212,18 +3437,15 @@ impl Session {
         // The record store's novelty since the last turn, which the panel and its toggle's counts show live.
         let refused = v.panel.egress.fold(feed);
         let gaps = v.panel.gaps.fold(feed);
-        let folded = v.panel.findings.fold(feed);
-        let findings = v.panel.findings.solver_works(solver.works(), feed) || folded;
+        let findings = v.panel.findings.fold(feed);
         let page = v.history.current_url();
         let moved = page.is_some_and(|url| v.panel.api.on_page(url));
         let api = v.panel.api.fold(feed) || moved;
-        let stood = (v.panel.solver, v.panel.behind);
-        (v.panel.solver, v.panel.behind) = (solver, behind);
-        let turned = stood != (solver, behind);
+        let turned = v.panel.solver != solver;
+        v.panel.solver = solver;
         if api || refused || gaps || findings || turned {
             let findings = v.panel.findings.count(Section::Proven).0;
-            let requests = v.panel.api.count(Section::Requests).0;
-            let found = requests + v.panel.api.count(Section::EntryPoints).0;
+            let found = v.panel.api.count(Section::Requests).0;
             let state = (solver, found, findings);
             if state != (v.shown.solver, v.shown.found, v.shown.findings) {
                 (v.shown.solver, v.shown.found, v.shown.findings) = state;
@@ -4278,10 +3500,6 @@ impl Session {
                 continue;
             };
             let i = self.index_of(at);
-            assert!(
-                self.instances[i].observed,
-                "the zone routed the person's act to {doc}, which a solving instance holds"
-            );
             // Nor does one on a world that ended or is being written down.
             if self.instances[i].state.ended() || self.instances[i].writing {
                 continue;
@@ -4389,16 +3607,6 @@ impl Session {
                                 .qjs_person_resize(reading.as_bytes())?;
                             let detail = serde_json::json!({"displayCall": call});
                             s.handed_person(i, "resize", None, detail);
-                            // The person's world states the act only once it performs it, so the reading
-                            // reaches the solving instance first.
-                            if let Some(key) = s.replay_of(i) {
-                                let trunk = s.counterpart(i, key, &doc).ok();
-                                let r = s.replays.get_mut(&key).expect("replay_of found it");
-                                let stated = r.display.next(call, &reading, r.solving.is_some());
-                                if let (Some(to), Some(lines)) = (trunk, stated) {
-                                    s.deliver(to, Delivery::PersonDisplay(lines));
-                                }
-                            }
                         }
                     }
                     PersonAct::Key(k) => {
@@ -4542,7 +3750,7 @@ impl Session {
         if !std::mem::take(&mut me.clipboard.menu) {
             eprintln!(
                 "[host] @MENUREFUSED {}",
-                serde_json::json!({"instance": me.id.0, "person": me.observed})
+                serde_json::json!({"instance": me.id.0})
             );
             return;
         }
@@ -4563,7 +3771,7 @@ impl Session {
     /// Instance `i` stated the cursor over a document it holds. One the pointer has left since says nothing of it.
     fn page_cursor(&mut self, i: usize, record: &str) -> Result<(), EngineFailure> {
         let me = &self.instances[i];
-        let Some(v) = self.view.as_mut().filter(|_| me.observed) else {
+        let Some(v) = self.view.as_mut() else {
             return Err(EngineFailure(
                 "a cursor was stated by an instance no window shows".to_owned(),
             ));
@@ -4815,12 +4023,8 @@ impl Session {
     /// not confirm the page navigation"). Answers whether it was answered now.
     fn unload_prompt(&mut self, i: usize, req: u32) -> Result<bool, EngineFailure> {
         let at = self.instances[i].id;
-        let replays = self.reg.group(at).is_some_and(|g| self.replays_person(g));
-        if !self.instances[i].observed && (replays || self.trunk_prompts.contains_key(&at)) {
-            return self.trunk_prompt(i, req);
-        }
         refuse_unless(
-            self.instances[i].observed && self.view.is_some(),
+            self.view.is_some(),
             "an unload.prompt from an instance outside the person's world".to_owned(),
         )?;
         if self.stopping() {
@@ -4855,65 +4059,6 @@ impl Session {
         }
         self.quit_prompt(at);
         Ok(false)
-    }
-
-    /// The unload prompt solving instance `i`'s trunk, the path re-executing the person's world, asked as rendezvous
-    /// `req`: the person's answer, which the person's world states as its act and the zone relays to the instance
-    /// holding the document's counterpart (relay_person_act), answers it, now when it was relayed before the ask.
-    /// Answers whether it was answered now.
-    fn trunk_prompt(&mut self, i: usize, req: u32) -> Result<bool, EngineFailure> {
-        let at = self.instances[i].id;
-        let q = self.trunk_prompts.entry(at).or_default();
-        let owed = match q.answered.pop_front() {
-            Some(confirmed) => Owed::HostAnswer {
-                req,
-                answer: confirmed.to_string(),
-            },
-            None if q.ended => Owed::HostDecline {
-                req,
-                reason: "the person's world ended with the prompt unanswered".to_owned(),
-            },
-            None => {
-                q.asked.push_back(req);
-                self.owed_reqs.insert((at, req));
-                return Ok(false);
-            }
-        };
-        owed.write(&mut self.instances[i].process)?;
-        Ok(true)
-    }
-
-    /// The person's act `record` relayed to solving instance `to`, and an unload prompt's answer after it: the oldest
-    /// prompt `to` asked takes it, or it waits for `to`'s next ask.
-    fn deliver_person_act(&mut self, to: InstanceId, record: String) {
-        let confirmed = record.starts_with("unload-prompt\t").then(|| {
-            let detail = record
-                .split('\t')
-                .nth(3)
-                .expect("an attested act is six fields");
-            serde_json::from_str::<serde_json::Value>(detail).expect("the zone composed the detail")
-                ["confirmed"]
-                == serde_json::Value::Bool(true)
-        });
-        self.deliver(to, Delivery::PersonAct(record));
-        let Some(confirmed) = confirmed else {
-            return;
-        };
-        let q = self.trunk_prompts.entry(to).or_default();
-        let Some(req) = q.asked.pop_front() else {
-            q.answered.push_back(confirmed);
-            return;
-        };
-        self.deliver(
-            to,
-            Delivery::Owed {
-                owed: Owed::HostAnswer {
-                    req,
-                    answer: confirmed.to_string(),
-                },
-                clears: Clears::Req(req),
-            },
-        );
     }
 
     /// The person answered the prompt shown: written into its instance before its next step, and the next prompt
@@ -5018,14 +4163,7 @@ impl Session {
     /// person is leaving it or not.
     fn history_entry(&mut self, i: usize, kept: String) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        refuse_unless(
-            self.instances[i].observed,
-            "a history.entry from an instance no window presents".to_owned(),
-        )?;
-        let v = self
-            .view
-            .as_mut()
-            .expect("an observed instance runs under a window");
+        let v = self.view.as_mut().ok_or_else(no_window)?;
         if v.root == Some(at) || v.leaving.as_ref().is_some_and(|l| l.at == at) {
             v.history.stated(kept);
         }
@@ -5043,14 +4181,7 @@ impl Session {
         url: &str,
     ) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        refuse_unless(
-            self.instances[i].observed,
-            "a history.step from an instance no window presents".to_owned(),
-        )?;
-        let v = self
-            .view
-            .as_mut()
-            .expect("an observed instance runs under a window");
+        let v = self.view.as_mut().ok_or_else(no_window)?;
         if v.root != Some(at) {
             eprintln!(
                 "[host] @HISTORYSTEPDROPPED {}",
@@ -5083,10 +4214,6 @@ impl Session {
         url: &str,
     ) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        refuse_unless(
-            self.instances[i].observed,
-            "a history.load from an instance no window presents".to_owned(),
-        )?;
         let parsed = Url::parse(url, None).expect("notice.rs judged the URL");
         let of_the_instance = self.reg.origin(at).map(serialized_origin)
             == Some(serialized_origin(&origin_of_url(&parsed)));
@@ -5094,10 +4221,7 @@ impl Session {
             of_the_instance || parsed.scheme() == "about",
             format!("history.load states {url}, which is not of the instance's origin"),
         )?;
-        let v = self
-            .view
-            .as_mut()
-            .expect("an observed instance runs under a window");
+        let v = self.view.as_mut().ok_or_else(no_window)?;
         if v.root != Some(at) {
             eprintln!(
                 "[host] @HISTORYLOADDROPPED {}",
@@ -5181,14 +4305,7 @@ impl Session {
     /// zone's history says: the entry's document is loaded as for the person's Back.
     fn page_traverses(&mut self, i: usize, delta: i32) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
-        refuse_unless(
-            self.instances[i].observed,
-            "a history.go from an instance no window presents".to_owned(),
-        )?;
-        let v = self
-            .view
-            .as_mut()
-            .expect("an observed instance runs under a window");
+        let v = self.view.as_mut().ok_or_else(no_window)?;
         if v.root != Some(at) {
             return Ok(());
         }
@@ -5214,7 +4331,7 @@ impl Session {
                     || v.check.is_some()
                     || v.root.is_some_and(|r| {
                         let state = self.instances[self.index_of(r)].state;
-                        !matches!(state, State::Done | State::Parked)
+                        state != State::Done
                     })
             })
     }
@@ -5222,7 +4339,7 @@ impl Session {
     /// Who asks for a navigation instance `at` stated at `clock` of its clock, and when real time reaches that moment.
     fn asker(&self, at: InstanceId, clock: u64) -> (Role, Instant) {
         (
-            self.reg.role(at),
+            Role::Person,
             self.instances[self.index_of(at)].asked_at(clock),
         )
     }
@@ -5230,14 +4347,13 @@ impl Session {
     /// Whether the person's world rests: none of its instances runs or waits for a timer and nothing is owed to one, so it asks
     /// nothing more until the person acts. A seed, provision or top-level load out may be the person's.
     fn person_rests(&self) -> bool {
-        let observed = |at: &InstanceId| self.instances[self.index_of(*at)].observed;
         self.instances
             .iter()
-            .all(|x| !x.observed || (x.state != State::Running && !x.waits_for_time()))
+            .all(|x| x.state != State::Running && !x.waits_for_time())
             && !self.waiting.values().any(|t| match t {
                 Then::Seed { .. } | Then::Provision(_) | Then::TopLevel(_) => true,
-                Then::Route { .. } | Then::PersonSend(_) => false,
-                Then::Pay { at, .. } | Then::Rendezvous { at, .. } => observed(at),
+                Then::PersonSend(_) | Then::Solving(_) => false,
+                Then::Pay { .. } | Then::Rendezvous { .. } => true,
             })
     }
 
@@ -5254,18 +4370,17 @@ impl Session {
                 .keys()
                 .any(|&id| !self.zone.early(id) && !self.zone.written(&self.net, id));
         }
-        !self.waiting_trunks.is_empty()
-            || self.waiting.values().any(|t| match t {
-                Then::Seed { .. }
-                | Then::PersonSend(_)
-                | Then::Provision(_)
-                | Then::TopLevel(_)
-                | Then::Route { .. } => true,
-                Then::Pay { at, payment, .. } => {
-                    payment.keepalive() || !self.instances[self.index_of(*at)].state.ended()
-                }
-                Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
-            })
+        self.waiting.values().any(|t| match t {
+            Then::Seed { .. }
+            | Then::PersonSend(_)
+            | Then::Solving(_)
+            | Then::Provision(_)
+            | Then::TopLevel(_) => true,
+            Then::Pay { at, payment, .. } => {
+                payment.keepalive() || !self.instances[self.index_of(*at)].state.ended()
+            }
+            Then::Rendezvous { at, .. } => !self.instances[self.index_of(*at)].state.ended(),
+        })
     }
 
     /// What each instance rests on, kept before the stop wakes it.
@@ -5282,7 +4397,7 @@ impl Session {
                 State::Stalled if x.waits_for_time() => Rest::Time,
                 State::Stalled if asked.contains(&x.id) => Rest::Reply,
                 State::Stalled => Rest::Nothing,
-                State::Done | State::Parked | State::Gone => continue,
+                State::Done | State::Gone => continue,
             };
             x.rest.get_or_insert(rest);
         }
@@ -5316,10 +4431,20 @@ impl Session {
                         self.owe(at, owed, Clears::Line(key));
                     }
                     Then::Rendezvous { at, r } => {
+                        let mut solved = None;
                         if let Some(v) = &mut self.view
                             && v.navigates == Some(id)
                         {
                             v.page_navigates(None);
+                            if let Outcome::Response(a) = &outcome {
+                                let url = a
+                                    .url_list
+                                    .last()
+                                    .expect("a response's URL list is never empty");
+                                let record = pay::observed_record(pay::PERSON_ROOT_NAME, url);
+                                let record = record.expect("the zone's response URL is a URL");
+                                solved = Some((record, a.computed_type.clone(), a.body.clone()));
+                            }
                             if let (Outcome::Response(a), Some(source)) =
                                 (&outcome, r.document().and_then(|d| v.sources.get_mut(d)))
                             {
@@ -5330,7 +4455,12 @@ impl Session {
                         let owed =
                             requests::answered(r, outcome, &mut self.reg, &mut self.held, at);
                         self.owe(at, owed, Clears::Req(req));
+                        // The page that the person's page goes on to is solved as one that they opened.
+                        if let Some((record, kind, body)) = solved {
+                            self.solve(record, &kind, body);
+                        }
                     }
+                    Then::Solving(owed) => self.solving.answered(owed, outcome),
                     Then::Provision(p) => self.provisioned(*p, Load::of(outcome))?,
                     Then::TopLevel(t) => self.top_level_loaded(*t, Load::of(outcome))?,
                     Then::PersonSend(n) => {
@@ -5356,23 +4486,6 @@ impl Session {
                             _ => self.seat_seed(&seed, navigation, outcome)?,
                         }
                     }
-                    Then::Route {
-                        site: _,
-                        name,
-                        address,
-                        record,
-                        claim,
-                        ask,
-                        chain,
-                    } => {
-                        let out = chain.clone();
-                        self.seat_route(&name, &address, record, claim, (ask, chain), outcome)?;
-                        if let Some(p) = out
-                            && !self.instances.iter().any(|x| x.chain.as_ref() == Some(&p))
-                        {
-                            self.store.chains.ended(&p);
-                        }
-                    }
                 }
             }
         }
@@ -5396,11 +4509,9 @@ impl Session {
         debug_assert!(was, "an answer clears a line the instance was owed");
     }
 
-    /// The seed's document seated twice, from the one reply: in the person's own instance, which runs the observed
-    /// world and is what the window shows, and in a solving instance, which re-executes it (CLAUDE.md: "The world
-    /// the person sees is served apart from solving, by its own instance"). HTML §7.4.2.2 Beginning navigation of
-    /// a typed address (no initiator, user-activated), the reply seated at its response URL, each agent's cookie
-    /// store holding the zone's document-visible view for that URL (main.c's qjs_receive_cookies). A top-level
+    /// The seed's document seated in the person's own instance, which the window shows, and given to a solver. HTML §7.4.2.2
+    /// Beginning navigation of a typed address (no initiator, user-activated), the reply seated at its response URL, each agent's
+    /// cookie store holding the zone's document-visible view for that URL (main.c's qjs_receive_cookies). A top-level
     /// document a person names has the facts engine/top_level_facts.mjs states for one: nothing inherited, no
     /// parent, opener or container, the empty creation sandboxing flag set, no peer reference, and the arrival
     /// `observed,undriven,unpinned`. Under a window a failed load commits the error document instead
@@ -5443,142 +4554,131 @@ impl Session {
             v.committed(id, &doc.url);
             doc.history = v.history.seat_record();
         }
-        let person = pay::observed_record(pay::PERSON_ROOT_NAME, &doc.url)
-            .expect("the zone's response URL is a URL");
-        let seated =
-            |s: &Self, before: usize| (s.instances.len() > before).then(|| s.instances[before].id);
-        let before = self.instances.len();
-        self.seat_root(&doc, person, Role::Person, false)?;
-        let person = seated(self, before);
-        // Web-test mode's verdict is the person's world's report alone, which the person's instance runs as a
-        // browser does (one world, forking nothing). A solving instance would add nothing the verdict reads, and
-        // its failure (a forced flow's DCHECK) would end the session before the harness printed its verdict.
-        if self.web_test.is_some() {
-            return Ok(());
+        self.seat_root(&doc)?;
+        // Web-test mode's verdict is the person's world's report alone, which the person's instance runs as a browser does.
+        if self.web_test.is_none() {
+            self.solve(doc.record.clone(), &doc.computed_type, doc.body.clone());
         }
-        // The solving root's group re-executes the person's presented world, taking the person's acts as that
-        // world performs them.
-        let person = person.filter(|_| self.view.is_some());
-        let first = self.view.as_ref().map_or(0, |v| v.root_call);
-        if let Some(p) = person {
-            let replay = Replay {
-                person: self.reg.group(p).expect("a seated instance is in a group"),
-                solving: None,
-                display: ReplayedDisplay {
-                    first,
-                    held: first,
-                    ahead: 0,
-                    waiting: Vec::new(),
-                },
-                held: BTreeMap::new(),
-            };
-            self.replays.insert(p, replay);
-        }
-        let trunk = WaitingTrunk {
-            doc,
-            person,
-            ended: None,
-        };
-        self.waiting_trunks.push(trunk);
-        self.seat_waiting()
+        Ok(())
     }
 
-    /// The park store's lock, once the finishing host of the last session let go of it, unless the session stops by
-    /// then: it wrote no frontier, so it leaves that host's in place.
-    fn take_park_lock(&mut self) {
-        let Some(owed) = self.park_lock_owed.as_ref().filter(|_| !self.stopping()) else {
+    /// Gives the page that the person has before them from now on to a solver, where it is one that runs code: the zone's record of
+    /// it, the MIME type of its response and its bytes.
+    fn solve(&mut self, document: DocumentRecord, kind: &str, body: Vec<u8>) {
+        self.solved = None;
+        // MIME Sniffing §4 its essence, before its parameters.
+        if kind.split(';').next() != Some("text/html") {
             return;
+        }
+        let url = document.url.clone();
+        let page = solving::Page {
+            top_level_site: site_of_origin(&document.origin),
+            document,
+            body,
         };
-        let Ok(lock) = owed.try_recv() else {
-            return;
+        self.solved = match self.solving.open(&self.pump, page) {
+            Ok(page) => page,
+            Err(why) => crate::refused(&why),
         };
-        self.park_lock = Some(lock);
-        self.park_lock_owed = None;
-        eprintln!("[host] @PARKSTORETAKEN {{}}");
+        eprintln!(
+            "[host] @SOLVING {}",
+            serde_json::json!({"url": url, "solved": self.solved.is_some()})
+        );
     }
 
-    /// Each trunk that waits seated, once the frontier its document's last visit left is in the park store: a visit of this
-    /// session still being solved is written down first, so coming back to a page goes on with it.
-    fn seat_waiting(&mut self) -> Result<(), EngineFailure> {
-        if self.stopping() {
-            self.waiting_trunks.clear();
+    /// What a page that is solved said.
+    fn hear_solver(&mut self, page: solving::PageId, event: PeerEvent) {
+        let mut zone = solving::Zone {
+            net: &mut self.net,
+            fetch: &mut self.zone,
+        };
+        let document = self.solving.document(page).clone();
+        let heard = self.solving.hear(page, event, &mut zone);
+        for (fetch, owed) in heard.owed {
+            self.waiting.insert(fetch, Then::Solving(owed));
         }
-        // While the browser may be about to end, none is started; a page may still keep it.
-        if self.park_lock_owed.is_some() || apiclient_sandbox::platform::closing() {
-            return Ok(());
+        if let Some(why) = heard.gone {
+            eprintln!(
+                "[host] @SOLVERGONE {}",
+                serde_json::json!({"url": document.url, "why": why})
+            );
         }
-        for t in std::mem::take(&mut self.waiting_trunks) {
-            let key = residue_key(&t.doc.record.name, &t.doc.record.url);
-            let last = self
-                .instances
-                .iter()
-                .find(|x| !x.observed && x.residue == key && x.process.peer_id().is_some());
-            let last = last.map(|x| x.id).filter(|_| self.parks.is_some());
-            match last {
-                Some(at) => {
-                    let group = self.reg.group(at);
-                    let group = group.expect("a seated instance is in a group");
-                    // Its record of the visit ends with the unloading of the page.
-                    if !self.replays_person(group) {
-                        self.end_solving(group);
-                    }
-                    self.waiting_trunks.push(t);
+        for said in heard.said {
+            self.keep(document.clone(), said);
+        }
+        if let Some(slices) = heard.done {
+            eprintln!(
+                "[host] @SOLVED {}",
+                serde_json::json!({"url": document.url, "slices": slices})
+            );
+        }
+    }
+
+    fn keep(&mut self, document: DocumentRecord, said: solving::Said) {
+        match said {
+            solving::Said::Found(row) => {
+                eprintln!(
+                    "[host] @FOUND {}",
+                    serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "sink": row.sink, "source": row.source,
+                                       "poc": row.poc, "attack": row.attack, "notAsked": !row.not_asked.is_empty()})
+                );
+                self.store.proven(*row);
+            }
+            solving::Said::Record(row) => {
+                eprintln!(
+                    "[host] @RECORD {}",
+                    serde_json::json!({"url": document.url, "identity": row.identity.to_string(), "kind": format!("{:?}", row.kind),
+                                       "method": row.method, "address": row.address, "resolved": row.resolved,
+                                       "provenance": format!("{:?}", row.provenance)})
+                );
+                let speaker = Speaker {
+                    top_level_site: site_of_origin(&document.origin),
+                    record: document,
+                    place: "the page".to_owned(),
+                };
+                let speaker = numbered(&mut self.speakers, speaker);
+                self.store.solved(*row, speaker);
+            }
+            solving::Said::Gap(construct) => {
+                let partition = serialized_origin(&document.origin);
+                let what = construct.message.clone();
+                if self.store.lacks(&partition, construct) == 1 {
+                    eprintln!(
+                        "[host] @GAP {}",
+                        serde_json::json!({"url": document.url, "what": what})
+                    );
                 }
-                None => self.seat_trunk(t)?,
             }
+            solving::Said::Threw(what) => eprintln!(
+                "[host] @THREW {}",
+                serde_json::json!({"url": document.url, "what": what})
+            ),
         }
-        Ok(())
     }
 
-    /// The seed's solving instance seated, and the acts the person's world performed meanwhile handed to it. One
-    /// whose person's world ended, or never began, is told that none follow.
-    fn seat_trunk(&mut self, t: WaitingTrunk) -> Result<(), EngineFailure> {
-        let before = self.instances.len();
-        let replays = self.view.is_some();
-        self.seat_root(&t.doc, t.doc.record.clone(), Role::Solving, replays)?;
-        let Some(trunk) = self.instances.get(before).map(|x| x.id) else {
-            if let Some(p) = t.person {
-                self.replays.remove(&p);
-            }
-            return Ok(());
-        };
-        let Some(window) = self.view.as_ref().map(|v| v.display_call) else {
-            return Ok(());
-        };
-        let resumed = self.instances[before].resumed_reading;
-        let group = self
-            .reg
-            .group(trunk)
-            .expect("a seated instance is in a group");
-        if let Some(p) = &t.ended {
-            self.visits.insert(group, p.person);
+    /// Gives the pages that are solved their next work, as many at once as there are processors beside the one that the person's
+    /// page has: the page that they have before them first, and then the one that had least.
+    fn give_work(&mut self) {
+        if self.stopping() {
+            self.solving.end_all();
+            return;
         }
-        if let Some(r) = t.person.and_then(|p| self.replays.get_mut(&p)) {
-            r.solving = Some(group);
-            self.visits.insert(group, r.person);
-            for lines in r.display.seated(resumed, window) {
-                self.deliver(trunk, Delivery::PersonDisplay(lines));
-            }
-            self.release_held_acts(group, &t.doc.record.name);
-            return Ok(());
+        self.solving.end_done(self.solved);
+        let most = std::thread::available_parallelism().map_or(1, |n| n.get().max(2) - 1);
+        while self.solving.running() < most {
+            let shown = self.solved;
+            let next = self.solving.ready();
+            let Some((page, _)) = next.min_by_key(|(page, had)| (Some(*page) != shown, *had))
+            else {
+                return;
+            };
+            self.solving.solve(page);
         }
-        if let Some(mut r) = t.ended {
-            for lines in r.display.seated(resumed, window) {
-                self.deliver(trunk, Delivery::PersonDisplay(lines));
-            }
-            for record in r.held.remove(&t.doc.record.name).unwrap_or_default() {
-                self.deliver_person_act(trunk, r.display.act(record));
-            }
-            never_performed(&r.held);
-        }
-        self.deliver(trunk, Delivery::PersonEnded);
-        Ok(())
     }
 
     /// The person's navigation of `address` whose load failed with `why`: HTML §7.4.5 populates its entry with the
     /// error document (error_page.rs), a new opaque origin's, which commits as any document does, so the left
-    /// document unloads and the omnibox shows the address. It is the person's alone: there is no page for a
-    /// solving instance to re-execute.
+    /// document unloads and the omnibox shows the address. There is no page of anyone's to solve.
     fn seat_error_document(
         &mut self,
         address: &str,
@@ -5622,29 +4722,14 @@ impl Session {
             body: crate::error_page::document(address, why),
             referrer: None,
             history: self.view.as_ref().and_then(|v| v.history.seat_record()),
-            record: record.clone(),
-            outside: false,
-            chain: None,
-            secret: PageSecret::draw(),
+            record,
         };
-        self.seat_root(&doc, record, Role::Person, false)
+        self.seat_root(&doc)
     }
 
-    /// The person's act `n` the person's instance `i` stated, relayed to the solving instance holding the
-    /// counterpart of its document (`counterpart`) before that instance's next step, as the zone's own record of the
-    /// act it handed `i` composes it (attest_person_act); a statement of an act the zone never handed is `i`'s
-    /// failure. Every instance of the person's world is relayed by this one rule, its root's and a cross-origin
-    /// frame's alike. An act on a document the re-execution has not created yet is held until its counterpart is
-    /// seated (`seat_in_cluster`). The requests the relayed act leads to stay the page's unforced run (actor `page`,
-    /// unpinned), so the egress policy answers each from the person's record of the identical request and sends
-    /// none (Answerer::Record). An instance of a world no solving group re-executes (one seated with no window)
-    /// relays nothing.
-    fn relay_person_act(&mut self, i: usize, n: PersonActNotice) -> Result<(), EngineFailure> {
-        if !self.instances[i].observed {
-            return Err(EngineFailure(format!(
-                "a solving instance stated a person's act, which only the person's world performs: {n:?}"
-            )));
-        }
+    /// The person's act `n` that instance `i` stated as the one it performs, as the zone's own record of the act it handed `i`
+    /// composes it (attest_person_act); a statement of an act the zone never handed is `i`'s failure.
+    fn person_act(&mut self, i: usize, n: PersonActNotice) -> Result<(), EngineFailure> {
         if self.view.is_none() {
             return Ok(());
         }
@@ -5660,66 +4745,18 @@ impl Session {
         )
         .map_err(EngineFailure)?;
         self.instances[i].clipboard = clipboard_access::of_act(&record);
-        let Some(key) = self.replay_of(i) else {
-            return Ok(());
-        };
-        let doc = format!("{}{}", pay::PERSON_ROOT_NAME, n.doc);
-        match self.counterpart(i, key, &doc) {
-            Ok(to) => {
-                let record = self.replays[&key].display.act(record);
-                self.deliver_person_act(to, record);
-            }
-            Err(name) => {
-                let r = self.replays.get_mut(&key).expect("replay_of found it");
-                r.held.entry(name).or_default().push(record);
-            }
-        }
         Ok(())
     }
 
-    /// The person's world instance `i` runs, by its root instance (a key of `replays`): None for a solving
-    /// instance and for a world no solving group re-executes.
-    fn replay_of(&self, i: usize) -> Option<InstanceId> {
-        let group = self.reg.group(self.instances[i].id)?;
-        self.replays
-            .iter()
-            .find(|(_, r)| r.person == group)
-            .map(|(&k, _)| k)
-    }
-
-    /// The solving instance of the replay `key` holding the counterpart of `doc`, a document the person's
-    /// instance `i` holds: the counterpart of the document seated in `i` that `doc` is or was minted from, since a
-    /// same-origin child is minted inside its parent's instance in both worlds. Err with the counterpart's name
-    /// while no solving instance has seated it.
-    fn counterpart(&self, i: usize, key: InstanceId, doc: &str) -> Result<InstanceId, String> {
-        let at = self.instances[i].id;
-        let r = &self.replays[&key];
-        let mut seated = doc;
-        while self.reg.seated_in(r.person, seated) != Some(at) {
-            seated = name_parent(seated).unwrap_or_else(|| {
-                panic!(
-                    "the person's act names {doc}, which instance {} does not hold",
-                    at.0
-                )
-            });
-        }
-        let name = operations::replayed_name(seated).unwrap_or_else(|| {
-            panic!("the person's document {seated} is not named below its root")
-        });
-        let solving = r.solving.and_then(|g| self.reg.seated_in(g, &name));
-        solving.ok_or(name)
-    }
-
     /// The person's clipboard, or `primary`, read for the paste instance `i`'s world performs, asked as rendezvous `req`; its text is
-    /// written into `i` alone. Any other ask, a solving instance's re-execution of the paste among them, is refused at
-    /// once with nothing read: that paste enters nothing there. Answers whether it was answered now.
+    /// written into `i` alone. Any other ask is refused at once with nothing read. Answers whether it was answered now.
     fn clipboard_read(&mut self, i: usize, req: u32, on: Selection) -> Result<bool, EngineFailure> {
         let me = &mut self.instances[i];
         let at = me.id;
         if me.clipboard.read != Some(on) {
             eprintln!(
                 "[host] @CLIPBOARDREFUSED {}",
-                serde_json::json!({"instance": at.0, "of": "read", "on": format!("{on:?}"), "person": me.observed})
+                serde_json::json!({"instance": at.0, "of": "read", "on": format!("{on:?}")})
             );
             let refused = Owed::HostDecline {
                 req,
@@ -5763,7 +4800,7 @@ impl Session {
     /// performs, else refused.
     fn clipboard_write(&mut self, i: usize, on: Selection, text: &str) {
         let me = &mut self.instances[i];
-        let whose = serde_json::json!({"instance": me.id.0, "person": me.observed});
+        let whose = serde_json::json!({"instance": me.id.0});
         clipboard_access::write(&mut me.clipboard, on, text, whose);
     }
 
@@ -5787,7 +4824,7 @@ impl Session {
         detail: serde_json::Value,
         act: u32,
     ) {
-        if self.view.is_some() && self.instances[i].observed {
+        if self.view.is_some() {
             self.instances[i].handed.push_back(HandedAct {
                 kind,
                 doc,
@@ -5797,132 +4834,19 @@ impl Session {
         }
     }
 
-    /// The person's instance `at` ended: where it was the last of its world, every solving instance re-executing that
-    /// world takes no act after those relayed, and an act whose document the re-execution never created is stated unperformed.
-    fn person_world_ended(&mut self, at: InstanceId) {
-        let group = self.reg.group(at);
-        // The page's own navigations keep its world in the group: it goes on in the instances still running there.
-        let goes_on = self
-            .instances
-            .iter()
-            .any(|x| x.id != at && x.observed && !x.state.ended() && self.reg.group(x.id) == group);
-        let key = self
-            .replays
-            .iter()
-            .find(|(_, r)| Some(r.person) == group)
-            .map(|(&k, _)| k)
-            .filter(|_| !goes_on);
-        let Some(r) = key.and_then(|k| self.replays.remove(&k)) else {
-            return;
+    /// `doc` seated as the document of the person's top-level traversable.
+    fn seat_root(&mut self, doc: &pay::SeedDocument) -> Result<(), EngineFailure> {
+        let record = doc.record.clone();
+        // An instance that fails before it is seated is gone (`spawn`, `unseated`), and the person sees the crashed tab.
+        let Ok(mut process) = self.spawn() else {
+            self.root_gone();
+            return Ok(());
         };
-        let Some(solving) = r.solving else {
-            let mut waiting = self.waiting_trunks.iter_mut();
-            if let Some(t) = waiting.find(|t| t.person == Some(at)) {
-                t.person = None;
-                t.ended = Some(r);
-            }
-            return;
-        };
-        never_performed(&r.held);
-        let ended: Vec<InstanceId> = self
-            .instances
-            .iter()
-            .filter(|x| self.reg.group(x.id) == Some(solving))
-            .map(|x| x.id)
-            .collect();
-        for id in ended {
-            self.deliver(id, Delivery::PersonEnded);
-            // A prompt the person's world never answered is one no person confirmed.
-            let q = self.trunk_prompts.entry(id).or_default();
-            q.ended = true;
-            for req in std::mem::take(&mut q.asked) {
-                self.deliver(
-                    id,
-                    Delivery::Owed {
-                        owed: Owed::HostDecline {
-                            req,
-                            reason: "the person's world ended with the prompt unanswered"
-                                .to_owned(),
-                        },
-                        clears: Clears::Req(req),
-                    },
-                );
-            }
-        }
-    }
-
-    /// The acts held for `name`, a document just seated in the solving group `group`, delivered to its instance
-    /// after the document, in the person's order.
-    fn release_held_acts(&mut self, group: GroupId, name: &str) {
-        let Some(records) = self
-            .replays
-            .values_mut()
-            .find(|r| r.solving == Some(group))
-            .and_then(|r| {
-                let held = r.held.remove(name)?;
-                Some(
-                    held.into_iter()
-                        .map(|a| r.display.act(a))
-                        .collect::<Vec<_>>(),
-                )
-            })
-        else {
-            return;
-        };
-        let to = self
-            .reg
-            .seated_in(group, name)
-            .expect("the document was just seated");
-        for record in records {
-            self.deliver_person_act(to, record);
-        }
-    }
-
-    /// Whether a solving instance newly spawned in `group` re-executes a person's world still running, so it
-    /// takes the acts relayed to it (qjs_set_replays_person).
-    fn replays_person(&self, group: GroupId) -> bool {
-        self.replays.values().any(|r| r.solving == Some(group))
-    }
-
-    /// `doc` seated under `record` as a new top-level traversable's document, in an instance of `role`; a solving
-    /// one re-executes the person's presented world where `replays_person`.
-    fn seat_root(
-        &mut self,
-        doc: &pay::SeedDocument,
-        record: DocumentRecord,
-        role: Role,
-        replays_person: bool,
-    ) -> Result<(), EngineFailure> {
-        let replays = role == Role::Solving;
-        debug_assert!(
-            replays || !replays_person,
-            "the person's own instance was seated as re-executing the person's world"
-        );
-        // An instance that fails before it is seated is gone (`spawn`, `unseated`): the person's shows the
-        // crashed tab.
-        // A solving root resumes the residue its document's last run parked, under that run's environment.
-        // A chain's run begins its page anew, since an earlier visit's paths were not told of its readers.
-        let resumes = replays && doc.chain.is_none();
-        let residue = self.residue(&residue_key(&record.name, &record.url), resumes);
-        let mut process = match self.spawn_in(!replays, residue.as_ref(), doc.secret.root_key()) {
-            Ok(p) => p,
-            Err(_) => {
-                self.root_gone(replays);
-                return Ok(());
-            }
-        };
-        let (reporter, oac) = match self.seat_root_document(
-            &mut process,
-            doc,
-            &record,
-            replays,
-            replays_person,
-            residue.as_ref(),
-        ) {
+        let (reporter, oac) = match self.seat_root_document(&mut process, doc, &record) {
             Ok(r) => r,
             Err(f) => {
-                self.unseated(process, !replays, f);
-                self.root_gone(replays);
+                self.unseated(process, f);
+                self.root_gone();
                 return Ok(());
             }
         };
@@ -5938,20 +4862,7 @@ impl Session {
             navigable: Navigable::TopLevel(None),
             declared,
         };
-        let resumed = residue
-            .as_ref()
-            .map(|r| environment::last_reading(&r.environment));
-        let seated_at = residue.map_or(doc.history.clone(), |r| r.history);
-        self.add_root(process, seated, oac, reporter, role, doc.secret.clone())?;
-        let root = self.instances.last_mut().expect("the root was just added");
-        root.resumed_reading = resumed;
-        root.seated_at = seated_at;
-        root.chain.clone_from(&doc.chain);
-        if let Some(p) = &doc.chain {
-            let pages = p.reads.iter().map(|(_, page)| page.clone()).collect();
-            self.reg.goes_on_to(root.id, pages);
-        }
-        Ok(())
+        self.add_root(process, seated, oac, reporter)
     }
 
     /// `doc` seated under `record` in `process`; answers the instance's account with the record store and
@@ -5961,18 +4872,10 @@ impl Session {
         process: &mut EngineProcess,
         doc: &pay::SeedDocument,
         record: &DocumentRecord,
-        replays: bool,
-        replays_person: bool,
-        residue: Option<&Residue>,
     ) -> Result<(Reporter, bool), EngineFailure> {
-        // The window presents the person's top-level traversable, whose world then lives while it is open, and
-        // the solving root re-executes that world, taking the person's acts as it performs them. A route's root
-        // runs a world of its own.
-        if !replays && self.view.is_some() {
+        // The window presents the person's top-level traversable, whose world then lives while it is open.
+        if self.view.is_some() {
             process.qjs_set_presented()?;
-        }
-        if replays_person {
-            process.qjs_set_replays_person()?;
         }
         let facts = top_level_facts(
             doc.url.as_bytes(),
@@ -5989,23 +4892,12 @@ impl Session {
             Origin::Tuple { .. } => self.zone.document_view_pairs(&doc.url, true),
         };
         let digest = self.digest.clone();
-        // Named residual. Not covered: this visit's own entry in an instance that resumes an earlier visit's paths, whose
-        // recordings began at that visit's. Next diff builds: the seat as the first input of a path, in the engine, so both
-        // visits' paths stand in one instance. Absence shows as: a solved page come back to by Reload branching on the
-        // `history.state` or the scroll position of its first visit.
-        let seat = residue.map_or(doc.history.as_deref(), |r| r.history.as_deref());
-        let seen = (replays && !doc.outside)
-            .then(|| self.seen_as(&doc.url))
-            .flatten();
-        let readers = doc.chain.as_ref().map(|p| self.readers_text(p));
-        let view = self.view.as_ref().filter(|_| !replays);
+        let view = self.view.as_ref();
         let proof = view
             .and_then(|v| v.proof.as_ref())
             .filter(|p| p.seated)
             .map(|p| p.marker.clone());
-        let (mut reporter, known) = self.reporter(&doc.record.origin);
-        reporter.page_is(&doc.url);
-        learn(process, &known)?;
+        let reporter = Reporter::new(&stamp_of(&doc.record.origin));
         seat_document(
             process,
             &doc.body,
@@ -6015,10 +4907,8 @@ impl Session {
             Some(cookies.as_bytes()),
             &Begin {
                 proof: proof.as_deref(),
-                history: seat,
-                seen: seen.as_deref(),
-                readers: readers.as_deref().filter(|r| !r.is_empty()),
-                ..Begin::of(digest.as_bytes(), residue)
+                history: doc.history.as_deref(),
+                ..Begin::fresh(digest.as_bytes())
             },
         )?;
         // A top-level document's top-level creation URL is its own.
@@ -6028,38 +4918,11 @@ impl Session {
         ))
     }
 
-    /// A top-level traversable's root that failed as it was seated: the person's shows the crashed tab, which
-    /// waits for the person's reload or navigation; a solving one's failure is in `gone`.
-    fn root_gone(&mut self, replays: bool) {
-        if !replays && let Some(v) = &mut self.view {
+    /// The person's top-level document failed as it was seated: the crashed tab waits for their reload or navigation.
+    fn root_gone(&mut self) {
+        if let Some(v) = &mut self.view {
             v.crashed();
         }
-    }
-
-    /// What a solving instance of the document at `url` is told of how its server tells the load from an attack's open
-    /// (pay.rs's seen_text), or None where no load of it is known.
-    fn seen_as(&self, url: &str) -> Option<String> {
-        Some(pay::seen_text(&self.zone.navigation(url)?.outside))
-    }
-
-    /// The residue kept under `key` for an instance about to be seated, where it is a solving one (`solving`): the
-    /// person's world runs its page once and resumes nothing.
-    fn residue(&self, key: &str, solving: bool) -> Option<Residue> {
-        let r = self.parks.as_ref().filter(|_| solving)?.residue(key)?;
-        if environment::fonts_of(&r.environment) != environment::fonts_of(&self.environment) {
-            // Named residual. Not covered: a park made on another font table, whose text may have been laid out in fonts the
-            // machine no longer has, so its document is explored anew. Next diff builds: the table's answers and the files they
-            // named kept with the park. Absence shows as: this record after the person installs a font.
-            eprintln!("[host] @RESIDUEFONTS {}", serde_json::json!({"key": key}));
-            return None;
-        }
-        eprintln!(
-            "[host] @RESIDUE {}",
-            serde_json::json!({"key": key, "bytes": r.recipes.len(), "writer": r.writer,
-                               "blobs": r.blobs.len(),
-                               "blobBytes": r.blobs.iter().map(Vec::len).sum::<usize>()})
-        );
-        Some(r)
     }
 
     /// `f`'s failure, naming instance `i`.
@@ -6119,19 +4982,6 @@ impl Session {
                     );
                 }
                 Delivery::Exhausted(req) => me.process.qjs_host_answers_exhausted(req)?,
-                // The person's instance stated the record; the zone relays it unread, so a refusal is the failure of
-                // the world taking it, named with the record.
-                Delivery::PersonAct(record) => {
-                    let why = me.process.qjs_person_act(&record)?;
-                    refuse_unless(
-                        why.is_empty(),
-                        format!(
-                            "the person's world stated the act {record:?}, which its re-execution refused: {}",
-                            String::from_utf8_lossy(&why)
-                        ),
-                    )?;
-                }
-                Delivery::PersonEnded => me.process.qjs_person_ended()?,
                 Delivery::PersonNavigate => {
                     me.process.qjs_person_navigate()?;
                     self.unload_check_asked(i);
@@ -6158,9 +5008,6 @@ impl Session {
                     me.process.qjs_person_leave(closed)?;
                     self.handed_person(i, "leave", None, serde_json::json!({"closed": closed}));
                 }
-                Delivery::PersonDisplay(lines) => {
-                    me.process.qjs_person_display(lines.as_bytes())?
-                }
                 Delivery::Join {
                     html,
                     facts,
@@ -6180,25 +5027,13 @@ impl Session {
         }
         let stopping = self.stopping();
         let closing = self.person_closing();
-        // The solving instances that stop together share what the store can keep, evenly.
-        let me = &self.instances[i];
-        let room = ((stopping || me.ends) && !me.parking && !me.observed)
-            .then(|| self.park_room(i))
-            .flatten();
         let me = &mut self.instances[i];
         // Stepped for another reason, it states its wait again when it next rests.
         if let Some(pace) = &mut me.pace {
             pace.wait = None;
         }
-        learn(&mut me.process, &self.store.owed(&mut me.reporter))?;
-        // The person asked the host to stop. A resting member is paged, never dropped, so the frontier is
-        // written down from the next step boundary until a step answers DONE (main.c's qjs_request_park), and the
-        // result is printed as at any end, then the park document (qjs_park_next), which finish keeps in the
-        // profile's park store for the next run's qjs_begin.
-        if !me.parking && (me.ends || stopping && !(me.observed && closing)) {
-            if let Some(bytes) = room {
-                me.process.qjs_park_room(bytes)?;
-            }
+        // The person asked the host to stop: the instance winds its timelines down from its next step on, until one answers DONE.
+        if !me.parking && (me.ends || stopping && !closing) {
             me.process.qjs_request_park()?;
             me.begin_park(Rest::Work);
         }
@@ -6210,7 +5045,7 @@ impl Session {
     fn present(&mut self, i: usize) -> Result<(), EngineFailure> {
         let at = self.instances[i].id;
         // A notice of this step may have failed the instance, which then has no picture to read.
-        if self.instances[i].state == State::Gone || !self.instances[i].observed {
+        if self.instances[i].state == State::Gone {
             return Ok(());
         }
         let Some(v) = &mut self.view else {
@@ -6444,8 +5279,6 @@ impl Session {
             &self.reg,
         );
         fold_refused(&mut self.store, &self.zone, &mut self.refused_seen);
-        // The profile's size when this step was paid, before what it filed is absorbed: Level 1's discount clock.
-        let paid_at = self.store.profile_size();
         let me = &mut self.instances[i];
         if step == ENGINE_STEP_PARKING {
             // A frontier whose every member rests on a refusal is written down without the zone asking.
@@ -6456,23 +5289,6 @@ impl Session {
             return self.notices(i);
         }
         me.writing = false;
-        if !me.observed {
-            speak(&mut self.speakers, &self.reg, me);
-            absorb(&mut self.store, me)?;
-            let account = level1::Account::parse(&me.process.qjs_level1_account()?)
-                .map_err(|why| EngineFailure(format!("qjs_level1_account: {why}")))?;
-            self.level1
-                .account(&me.site, me.id, account, paid_at)
-                .map_err(EngineFailure)?;
-        }
-        me.partial_owed = true;
-        let mut end = State::Done;
-        if step == ENGINE_STEP_DONE {
-            let doc = self.surface_partial(i)?;
-            end = self.instances[i].end_park(&doc)?;
-        } else if me.partial_at() <= Instant::now() {
-            self.surface_partial(i)?;
-        }
         let me = &mut self.instances[i];
         if let Some((report, Some(root))) = &mut self.web_test
             && *root == at
@@ -6484,9 +5300,8 @@ impl Session {
         self.notices(i)?;
         self.present(i)?;
         if step == ENGINE_STEP_DONE {
-            self.instances[i].state = end;
+            self.instances[i].state = State::Done;
             self.held.end(at);
-            self.person_world_ended(at);
             self.unload_ended(at);
             self.prompts_ended(at);
             self.quit_instance_ended(at);
@@ -6613,71 +5428,6 @@ impl Session {
         Ok(())
     }
 
-    /// Instance `i`'s surface document read: its gaps and, for a solving instance, its parked searches folded into
-    /// the record store, which the panel shows, and the solving root's surface printed as what changed since its
-    /// last partial (`@RESULTDELTA`); its whole document is printed once, at the end, and a peer's and the person's
-    /// world's are other documents.
-    ///
-    /// Named residual. Not covered: the engine composes the whole surface document for each partial. Next diff
-    /// builds: qjs_surface_document answering only the records changed since its last answer. Absence shows as: the
-    /// zone's time per partial growing with the surface while its delta stays small.
-    ///
-    /// Answers the document's members.
-    fn surface_partial(
-        &mut self,
-        i: usize,
-    ) -> Result<serde_json::Map<String, serde_json::Value>, EngineFailure> {
-        let root = self.solving_root() == Some(i);
-        let began = Instant::now();
-        let me = &mut self.instances[i];
-        let mut doc = result_members(&me.process.qjs_surface_document()?)?;
-        fold_gaps(&mut self.store, me, &doc)?;
-        if !me.observed {
-            fold_parked(&mut self.store, me, &doc);
-        }
-        me.page_run = doc
-            .get("pageRun")
-            .cloned()
-            .ok_or_else(|| EngineFailure("a surface document states no pageRun".to_owned()))?;
-        if root {
-            state_person_run(&mut doc, &self.instances)?;
-        }
-        let me = &mut self.instances[i];
-        if root && let Some(delta) = self.partials.delta(&doc) {
-            put_delta(&delta);
-        }
-        me.last_partial = Instant::now();
-        me.partial_took = me.last_partial - began;
-        me.partial_owed = false;
-        Ok(doc)
-    }
-
-    /// Reads the partial each instance at rest owes whose time has come, and answers when the next one falls due, at
-    /// which the loop's wait ends: an instance whose steps all ran before its next partial fell due takes no
-    /// later step to read them after. One whose step is out (`out`) or not yet folded in (`pick_of`) is read after
-    /// that step, and one whose frontier is being written down after the step that ends it.
-    fn pay_partials(
-        &mut self,
-        out: &BTreeMap<u64, usize>,
-        pick_of: &BTreeMap<usize, u64>,
-    ) -> Option<Instant> {
-        let mut next: Option<Instant> = None;
-        for i in 0..self.instances.len() {
-            let x = &self.instances[i];
-            let stepping = pick_of.contains_key(&i) || out.values().any(|&k| k == i);
-            if !x.partial_owed || x.state == State::Gone || x.writing || stepping {
-                continue;
-            }
-            let at = x.partial_at();
-            if at > Instant::now() {
-                next = Some(next.map_or(at, |n| n.min(at)));
-            } else if let Err(f) = self.named(i, |s| s.surface_partial(i)) {
-                self.fail_instance(i, f);
-            }
-        }
-        next
-    }
-
     /// Steps again each instance whose wait for its next timer or frame is over, and answers when the next one is. One that is
     /// `out`, a resting one asked for its page past the window's edges, is told once it answered.
     fn pay_waits(&mut self, out: &BTreeMap<u64, usize>) -> Option<Instant> {
@@ -6714,12 +5464,6 @@ impl Session {
         Ok(())
     }
 
-    /// The solving root: the first solving instance seated, whose document is the session's `@RESULT`. Instances
-    /// are only ever appended, so it keeps its index, gone or not.
-    fn solving_root(&self) -> Option<usize> {
-        self.instances.iter().position(|x| !x.observed)
-    }
-
     fn index_of(&self, id: InstanceId) -> usize {
         self.instances
             .iter()
@@ -6744,10 +5488,6 @@ impl Session {
             Effect::Create(c) => self.provision(i, *c),
             Effect::Child(c) => self.child(i, *c),
             Effect::Open(o) => self.open(i, *o),
-            Effect::Seed(r) => {
-                self.route_seed(i, *r);
-                Ok(())
-            }
             Effect::Post {
                 record,
                 target,
@@ -6801,7 +5541,7 @@ impl Session {
             Effect::Cursor(record) => self.page_cursor(i, &record),
             Effect::QuitChecked { canceled } => self.quit_checked(i, canceled),
             Effect::UnloadDone => self.unload_done(i),
-            Effect::PersonAct(n) => self.relay_person_act(i, n),
+            Effect::PersonAct(n) => self.person_act(i, n),
             Effect::WorldGone(world) => {
                 self.instances[i].crossed.remove(&world);
                 // Broadcast: the sender does not track which peers a flow reached, and releasing a world with no
@@ -6831,20 +5571,12 @@ impl Session {
                     !h.by.contains(&world),
                     format!("the timeline {world} answered the operation {token} twice"),
                 )?;
-                // The person's instance runs one timeline of each document, so the person's operation has one
-                // completion, which the answer record keeps where it means the same in every instance.
-                if h.answerer == Answerer::Person {
-                    refuse_unless(
-                        h.by.is_empty(),
-                        format!(
-                            "a second timeline ({world}) answered the person's operation {token}, and the person's world does not fork"
-                        ),
-                    )?;
-                    if operations::completion_portable(&completion) {
-                        let op = operations::OperationAct::of(&h.record);
-                        self.zone.record.keep_completion(&op, &completion);
-                    }
-                }
+                refuse_unless(
+                    h.by.is_empty(),
+                    format!(
+                        "a second timeline ({world}) answered the operation {token}, and the person's world does not fork"
+                    ),
+                )?;
                 h.by.push(world.clone());
                 let (asker, req) = (h.asker, h.req);
                 self.crossed(i, &world);
@@ -6899,22 +5631,18 @@ impl Session {
                 }
                 Ok(())
             }
-            Effect::WorldParked(vector) => {
-                // Written at one site, inside the park the zone asked for (qjs_request_park).
-                refuse_unless(
-                    self.instances[i].parking,
-                    format!(
-                        "a world.parked notice ({vector}) arrived outside a park this zone asked for"
-                    ),
-                )?;
-                self.parked_worlds.push((self.instances[i].id, vector));
-                Ok(())
-            }
+            // Written at one site, inside the park the zone asked for (qjs_request_park).
+            Effect::WorldParked(vector) => refuse_unless(
+                self.instances[i].parking,
+                format!(
+                    "a world.parked notice ({vector}) arrived outside a park this zone asked for"
+                ),
+            ),
         }
     }
 
     /// HTML §6.4.2's activation notification for an ancestor instance `i` does not hold, judged against the zone's
-    /// frame-tree record (Registry::activation_ancestor) and, in the person's world, against the presses the zone
+    /// frame-tree record (Registry::activation_ancestor) and against the presses the zone
     /// handed `activated`, one routed activation per ancestor for each activation triggering input event: only
     /// the person's input in a descendant activates an ancestor, as Chromium's browser process propagates a
     /// frame's activation through the frame tree it holds. Err is the refusal token.
@@ -6928,9 +5656,6 @@ impl Session {
         let from = self.instances[i].id;
         self.reg
             .activation_ancestor(from, target, child, activated)?;
-        if self.reg.role(from) == Role::Solving {
-            return Ok(());
-        }
         let p = self
             .view
             .as_mut()
@@ -6992,10 +5717,6 @@ impl Session {
                 declined(&what, "the target's instance has finished its frontier");
                 return;
             }
-            State::Parked => {
-                declined(&what, "the target's instance was written down");
-                return;
-            }
             State::Gone => {
                 declined(&what, "the target's instance is gone");
                 return;
@@ -7009,7 +5730,7 @@ impl Session {
         );
         let marks = Marks::of_word(marks).expect("notice.rs judged the post's marks word");
         match self.zone.policy.decide_cross_document(
-            self.reg.role(from),
+            Role::Person,
             &target_origin,
             marks,
             sent.record.record,
@@ -7165,7 +5886,7 @@ impl Session {
         let Some(asked) = self.reg.asker(from, asker).map(|s| s.record.record) else {
             return refuse(self, "blocked-asker:asker-unprovisioned");
         };
-        notice::stated_marks(&self.reg, from, Stated::Act, marks, &[asked], op)?;
+        notice::stated_marks(Stated::Act, marks, &[asked], op)?;
         let named = self.named_by(from, o.target);
         if let Some(why) = self.unmade.get(&named).cloned() {
             return refuse(self, &why);
@@ -7182,51 +5903,23 @@ impl Session {
                 .origin(to)
                 .expect("the registry holds the target's instance"),
         );
-        let d = match self.zone.policy.decide_cross_document(
-            self.reg.role(from),
-            &target_origin,
-            marks,
-            asked,
-        ) {
-            Err(e) => {
-                return refuse(
-                    self,
-                    &format!("the zone's URL parser refuses {target_origin}: {e}"),
-                );
-            }
-            Ok(d) => d,
-        };
-        // The tool's operation identical to one the person's instance asked is answered from the person's
-        // completion, as fetch.rs answers the tool's act from the person's record, and is never performed; one
-        // identical to the person's operation still being answered waits for it, listed again at the next step.
-        if d.answerer == Answerer::Tool {
-            let identity = operations::OperationAct::of(op);
-            if let Some(completion) = self.zone.record.completion_for(&identity, Answerer::Tool) {
-                self.operations.serve(token.clone());
-                eprintln!(
-                    "[host] @SERVED {}",
-                    serde_json::json!({"from": from.0, "token": token, "verb": o.verb, "target": o.target})
-                );
-                self.deliver(
-                    from,
-                    Delivery::Answer {
-                        req,
-                        world: ZONE_ANSWER.to_owned(),
-                        marks: ZONE_ANSWER.to_owned(),
-                        sent: None,
-                        completion,
-                    },
-                );
-                return Ok(false);
-            }
-            if self.operations.person_answering(&identity) {
-                return Ok(false);
-            }
-        }
+        let d =
+            match self
+                .zone
+                .policy
+                .decide_cross_document(Role::Person, &target_origin, marks, asked)
+            {
+                Err(e) => {
+                    return refuse(
+                        self,
+                        &format!("the zone's URL parser refuses {target_origin}: {e}"),
+                    );
+                }
+                Ok(d) => d,
+            };
         let t = self.index_of(to);
         match self.instances[t].state {
             State::Done => return refuse(self, "the target's instance has finished its frontier"),
-            State::Parked => return refuse(self, "the target's instance was written down"),
             State::Gone => return refuse(self, "the target's instance is gone"),
             State::Running | State::Stalled => {}
         }
@@ -7246,7 +5939,6 @@ impl Session {
                 asker_doc: asker.to_owned(),
                 record: op.to_owned(),
                 performer: to,
-                answerer: d.answerer,
                 by: Vec::new(),
                 clock,
             },
@@ -7303,284 +5995,6 @@ impl Session {
                     declined(what, &format!("blocked-asker:{role}-readdressed"));
                 }
                 true
-            }
-        }
-    }
-
-    /// A route instance `i`'s page declared (solver/route_seed.h), put on the frontier as a new top-level
-    /// document in a solving instance, at the issuer's site. Its load is the tool's act, whichever world declared
-    /// it: the page changed its URL and loaded nothing, so the zone composes the request a person typing the
-    /// address would send (`seed_request`) under the solving role and the tool as actor, and the egress decision
-    /// records it and sends it only where the person widened the origin, or answers it from the person's
-    /// identical act. It is a row until Level 1 picks it (`load_route`): a page that declares routes for ever fills a
-    /// list. A page's repeat is not deduplicated: Level 1 ranks it by what its address newly produced. A finding's claim is
-    /// asked of its server once, whatever it answered: the answer re-runs the same searches, and one that claims again
-    /// asks what this request answered.
-    fn route_seed(&mut self, i: usize, r: RouteSeed) {
-        let address = r.address.to_string();
-        let claim = r.finding.map(|f| (origin_serialization(&r.address), f));
-        if let Some(c) = &claim
-            && self.claims.insert(c.clone(), false).is_some()
-        {
-            declined(
-                &format!("document.seed {address}"),
-                &format!("claim-asked:{}", c.1),
-            );
-            return;
-        }
-        // The tool reached the document, so its record is driven: none of its acts re-executes the person's world.
-        let record = join(
-            r.issuer.record,
-            DocRecord {
-                reach: r.provenance,
-                driven: true,
-                pinned: r.pinned == Pinned::Pinned,
-            },
-        );
-        if self.instances[i].observed && claim.is_none() {
-            self.person_pages.insert(address.clone());
-            self.person_on.insert(self.instances[i].id, address.clone());
-        }
-        self.routes_declared += 1;
-        self.waiting_routes.insert(
-            self.routes_declared,
-            WaitingRoute {
-                from: self.instances[i].id,
-                issuer: r.issuer.name,
-                site: level1::site(&origin_of_url(&r.address)),
-                address,
-                provenance: r.provenance,
-                driven: r.driven,
-                pinned: r.pinned,
-                record,
-                claim,
-                chain: None,
-            },
-        );
-    }
-
-    /// Loads the writer's page of each chain across pages the store proposes (apiclient_zone::state_chain), in an instance
-    /// that is told which pages use what it stores: a run of the writer's page, then of the reader's. Both loads are the
-    /// person's own, answered from their records, so nothing is sent.
-    fn join_chains(&mut self) {
-        for x in &mut self.instances {
-            if x.state.ended()
-                && let Some(p) = x.chain.take()
-            {
-                self.store.chains.ended(&p);
-            }
-        }
-        if self.stopping() {
-            return;
-        }
-        let zone = &self.zone;
-        let held = |page: &str| zone.navigation(page).is_some_and(|n| n.person.is_some());
-        for p in self.store.chains.proposals(held) {
-            let url = Url::parse(&p.writer, None).expect("a page the zone loaded has a URL");
-            let from = self
-                .instances
-                .iter()
-                .find(|x| !x.observed && x.url.split('#').next() == Some(&p.writer))
-                .map_or(InstanceId(0), |x| x.id);
-            self.routes_declared += 1;
-            self.waiting_routes.insert(
-                self.routes_declared,
-                WaitingRoute {
-                    from,
-                    issuer: "chain".to_owned(),
-                    site: level1::site(&origin_of_url(&url)),
-                    address: p.writer.clone(),
-                    provenance: Reach::Derived,
-                    driven: Driven::Driven,
-                    pinned: Pinned::Unpinned,
-                    record: DocRecord {
-                        reach: Reach::Derived,
-                        driven: true,
-                        pinned: false,
-                    },
-                    claim: None,
-                    chain: Some(p),
-                },
-            );
-        }
-    }
-
-    /// `p`'s readers as solver/state_chain.h's state_chain_set_readers takes them.
-    fn readers_text(&self, p: &Proposal) -> String {
-        let mut text = String::new();
-        for (name, page) in &p.reads {
-            // A name is the engine's word, and neither separator is in the one a read spells.
-            if name.contains(['\t', '\n']) {
-                continue;
-            }
-            text += &format!("R\t{name}\t{page}\n");
-            let seen = self.seen_as(page).unwrap_or_default();
-            for l in seen.lines() {
-                text += &format!("H\t{l}\n");
-            }
-        }
-        text
-    }
-
-    /// The waiting routes Level 1 may pick, as its candidates. One whose document is loading, or has an instance whose
-    /// frontier is not done, waits for it: that instance explores what a second load of the address would. One load of
-    /// a site is out at a time, since a document whose load is out is the site's unserved document being served.
-    /// None is loaded while the system is short of room (process.rs's room_is_short): one more instance would end another.
-    /// `left` asks for the pages the person left, which wait as the instances that solve such pages do (`stage`).
-    fn route_candidates(&self, left: bool) -> Vec<level1::Candidate> {
-        if self.stopping() || room_is_short(&self.limits.tier) {
-            return Vec::new();
-        }
-        let loading: Vec<&str> = self
-            .waiting
-            .values()
-            .filter_map(|t| match t {
-                Then::Route { site, .. } => Some(site.as_str()),
-                _ => None,
-            })
-            .collect();
-        self.waiting_routes
-            .iter()
-            .map(|(&n, r)| {
-                let document = self.route_landed.get(&r.address).unwrap_or(&r.address);
-                (n, r, document)
-            })
-            .filter(|(_, r, document)| {
-                // A chain's run goes on where no other instance of its page does.
-                self.solves_behind(&r.address, r.chain.as_ref()) == left
-                    && !loading.contains(&r.site.as_str())
-                    && (r.chain.is_some()
-                        || !self.instances.iter().any(|x| {
-                            !x.observed && !x.state.ended() && !x.ends && x.url == **document
-                        }))
-            })
-            .map(|(n, r, document)| level1::Candidate {
-                site: r.site.clone(),
-                address: document.clone(),
-                pick: Pick::Load(n),
-            })
-            .collect()
-    }
-
-    /// The load of waiting route `n`, which Level 1 picked: its request put to the egress decision.
-    fn load_route(&mut self, n: u64) {
-        let r = self
-            .waiting_routes
-            .remove(&n)
-            .expect("a picked route is one still waiting");
-        let name = self.route_name(&r.address);
-        // A claimed address is asked for as the attack opens it. The person's own load of a page is made again as it was, so
-        // its record answers it and nothing is sent; any other page is asked for as a person typing its address does.
-        let person = self
-            .zone
-            .navigation(&r.address)
-            .and_then(|n| n.person.clone());
-        let (ask, mut request) = match person {
-            _ if r.claim.is_some() => (
-                RouteAsk::Outside,
-                pay::outside_request(&r.address, "document"),
-            ),
-            Some(p) if p.client.is_some() => (RouteAsk::Navigated, p),
-            Some(p) => (RouteAsk::Typed, p),
-            None => (
-                RouteAsk::Typed,
-                pay::seed_request(&r.address, CacheMode::Default, Source::default()),
-            ),
-        };
-        request.provenance = r.provenance;
-        request.driven = r.driven;
-        request.pinned = r.pinned;
-        request.actor = Actor::Tool;
-        request.asker = Role::Solving.into();
-        request.asks_redirects = false;
-        request.not_before = Instant::now();
-        let id = self.zone.begin(&mut self.net, request, None);
-        eprintln!(
-            "[host] @ROUTESEED {}",
-            serde_json::json!({"from": r.from.0, "issuer": r.issuer, "address": r.address,
-                               "document": name, "fetch": id.number(), "ask": format!("{ask:?}")})
-        );
-        self.waiting.insert(
-            id,
-            Then::Route {
-                site: r.site,
-                name,
-                address: r.address,
-                record: r.record,
-                claim: r.claim,
-                ask,
-                chain: r.chain,
-            },
-        );
-    }
-
-    /// The name of the next route document at `address`: `r`, the first sixteen hex digits of the address's
-    /// SHA-256, `-` and how many came before it this session, so a park residue is kept under the address it
-    /// is about and never under a position in this session's stream. It holds no `.`, so it names a root.
-    fn route_name(&mut self, address: &str) -> String {
-        let digest = Sha256::digest(address.as_bytes());
-        let hex: String = digest[..8].iter().map(|b| format!("{b:02x}")).collect();
-        let k = self.routes.entry(address.to_owned()).or_insert(0);
-        *k += 1;
-        format!("r{hex}-{k}")
-    }
-
-    /// The digest of everything a route's instance runs `doc` from: its address, marks, referrer and reply, how it was
-    /// asked for, and the cookies its script sees.
-    fn route_start(&mut self, doc: &pay::SeedDocument) -> [u8; 32] {
-        let cookies = self.zone.document_view_pairs(&doc.url, true);
-        let marks = format!("{:?} {} {:?}", doc.record.record, doc.outside, doc.chain);
-        let mut h = Sha256::new();
-        for part in [
-            doc.url.as_bytes(),
-            marks.as_bytes(),
-            doc.referrer.as_deref().unwrap_or_default().as_bytes(),
-            &doc.header_block,
-            &doc.body,
-            cookies.as_bytes(),
-        ] {
-            h.update((part.len() as u64).to_le_bytes());
-            h.update(part);
-        }
-        h.finalize().into()
-    }
-
-    /// A route's load ended with `outcome`: its document seated as a new solving root, or the refusal recorded.
-    fn seat_route(
-        &mut self,
-        name: &str,
-        address: &str,
-        record: DocRecord,
-        claim: Option<(String, Identity)>,
-        (ask, chain): (RouteAsk, Option<Proposal>),
-        outcome: Outcome,
-    ) -> Result<(), EngineFailure> {
-        if let (Some(c), Outcome::Declined(_)) = (claim, &outcome) {
-            self.claims.insert(c, true);
-        }
-        let referrer = match &outcome {
-            Outcome::Response(r) => r.referrer.clone(),
-            _ => String::new(),
-        };
-        match pay::loaded_document(address, name, record, outcome) {
-            Ok(mut doc) => {
-                doc.referrer = (ask == RouteAsk::Navigated).then_some(referrer);
-                doc.outside = ask == RouteAsk::Outside;
-                doc.chain = chain;
-                let r = doc.record.clone();
-                if r.url != address {
-                    self.route_landed.insert(address.to_owned(), r.url.clone());
-                }
-                let start = self.route_start(&doc);
-                if !self.routes_seated.insert(start) {
-                    declined(&format!("document.seed {address}"), "seated-already");
-                    return Ok(());
-                }
-                self.seat_root(&doc, r, Role::Solving, false)
-            }
-            Err(why) => {
-                declined(&format!("document.seed {address}"), &why);
-                Ok(())
             }
         }
     }
@@ -7828,7 +6242,7 @@ impl Session {
             return Ok(());
         };
         let group = if c.group == "new" {
-            self.group_opened(at, &c.child)
+            self.reg.new_group()
         } else {
             self.reg
                 .group(at)
@@ -7914,14 +6328,7 @@ impl Session {
             driven: p.driven,
             pinned: p.pinned,
         };
-        notice::stated_marks(
-            &self.reg,
-            at,
-            Stated::Document,
-            m,
-            &[issuer.record.record],
-            &what,
-        )?;
+        notice::stated_marks(Stated::Document, m, &[issuer.record.record], &what)?;
         let Some(outgoing) = name_parent(doc) else {
             let r = refused("blocked-asker:document-not-minted");
             self.answer_provision(at, req, doc, r);
@@ -8001,7 +6408,7 @@ impl Session {
             },
         );
         let group = if p.swap {
-            self.group_opened(at, &p.document)
+            self.reg.new_group()
         } else {
             self.reg
                 .group(at)
@@ -8544,7 +6951,6 @@ impl Session {
             d.seated.record.origin.clone(),
         );
         let asked = self.named_by(d.by, &name);
-        let top_level = matches!(d.seated.navigable, Navigable::TopLevel(_));
         // Named residual. Not covered: a page that goes to an origin another instance of its group already hosts, which is
         // seated apart from it: the document it left there, or a popup's or a frame's. Next diff joins it to that
         // instance and has it present the joined document. Absence shows as: a page back at an origin whose popup is still
@@ -8569,39 +6975,22 @@ impl Session {
                     arrival,
                 },
             );
-            self.release_held_acts(d.group, &name);
             return Ok(());
         }
-        // A document joins the world its creator runs: the person's own instances run only it.
-        let observed = self.instances[self.index_of(d.by)].observed;
         // A new instance that fails before it is seated is gone (`spawn`, `unseated`), and the document is
         // refused as the zone refuses one it will not make: the failure is the new instance's, never its creator's.
         const GONE: &str = "the instance seating it is gone";
-        let key = residue_key(&name, &url);
-        let residue = self.residue(&key, !observed);
-        let opaque = matches!(origin, Origin::Opaque(_));
-        let random = self.random.next(d.group, &d.cluster, opaque, &name);
-        let Ok(mut process) = self.spawn_in(observed, residue.as_ref(), random) else {
+        let Ok(mut process) = self.spawn() else {
             self.refuse_create(asked, d.what, GONE.to_owned());
             return Ok(());
         };
         let digest = self.digest.clone();
-        let (mut reporter, known) = self.reporter(&origin);
-        if matches!(d.seated.navigable, Navigable::TopLevel(_)) {
-            reporter.page_is(&url);
-        }
-        // A solving instance of a group re-executing the person's world takes the acts on its documents.
-        let replays = !observed && self.replays_person(d.group);
-        let seen = (!observed && top_level)
-            .then(|| self.seen_as(&url))
-            .flatten();
-        let seated = learn(&mut process, &known).and_then(|()| {
-            if d.presented {
-                process.qjs_set_presented()?;
-            }
-            if replays {
-                process.qjs_set_replays_person()?;
-            }
+        let reporter = Reporter::new(&stamp_of(&origin));
+        let presented = match d.presented {
+            true => process.qjs_set_presented(),
+            false => Ok(()),
+        };
+        let seated = presented.and_then(|()| {
             seat_document(
                 &mut process,
                 &d.html,
@@ -8609,14 +6998,11 @@ impl Session {
                 d.referenced,
                 arrival.as_bytes(),
                 d.cookies.as_deref().map(str::as_bytes),
-                &Begin {
-                    seen: seen.as_deref(),
-                    ..Begin::of(digest.as_bytes(), residue.as_ref())
-                },
+                &Begin::fresh(digest.as_bytes()),
             )
         });
         if let Err(f) = seated {
-            self.unseated(process, observed, f);
+            self.unseated(process, f);
             self.refuse_create(asked, d.what, GONE.to_owned());
             return Ok(());
         }
@@ -8626,17 +7012,9 @@ impl Session {
         let cluster = (d.group, d.cluster.clone());
         self.reg
             .add_instance(id, d.group, d.cluster, origin.clone());
-        debug_assert_eq!(
-            self.reg.role(id) == Role::Person,
-            observed,
-            "a document joined a world other than its creator's: its group's role is not its instance's"
-        );
         self.reg.seat(id, d.seated);
         self.made.insert(asked);
-        let site = level1::site(&origin);
-        if !observed {
-            self.level1.seat(&site, &url, id);
-        }
+        let site = site_of_origin(&origin);
         let path_origin = self.instances[self.index_of(d.by)]
             .path_origin
             .checked_add(d.clock)
@@ -8652,9 +7030,7 @@ impl Session {
         self.instances.push(Instance {
             id,
             process,
-            observed,
             url: url.clone(),
-            residue: key,
             reporter,
             stamp: stamp_of(&origin),
             path_origin,
@@ -8662,29 +7038,19 @@ impl Session {
             parking: false,
             rest: None,
             writing: false,
-            page_run: serde_json::Value::Null,
-            last_partial: Instant::now(),
-            partial_took: Duration::ZERO,
             unloaded: false,
             busy: None,
             ends: false,
-            yielded: false,
-            partial_owed: false,
             inbox: Vec::new(),
             site,
             left: false,
             close: Close::NotHanded,
             close_until: None,
             quits_owed: 0,
-            resumed_reading: residue
-                .as_ref()
-                .map(|r| environment::last_reading(&r.environment)),
-            chain: None,
-            seated_at: residue.as_ref().and_then(|r| r.history.clone()),
             after_unload: d.presented.then_some(d.by),
             crossed: BTreeSet::new(),
             seated: Instant::now(),
-            pace: (observed && self.web_test.is_none()).then(|| Pace::new(Instant::now())),
+            pace: self.web_test.is_none().then(|| Pace::new(Instant::now())),
             painted: BTreeMap::new(),
             handed: VecDeque::new(),
             clipboard: Access::default(),
@@ -8701,32 +7067,13 @@ impl Session {
                 resizes: Vec::new(),
             });
         }
-        self.release_held_acts(d.group, &name);
         Ok(())
     }
 
-    /// The solving root's result document on stdout as `@RESULT <json>`, and its park document (the ';'-joined
-    /// records qjs_begin takes) as `@PARK <records>` where it has one; each solving peer's on stderr as `[host]
-    /// @PEERRESULT <head> <json>` and `[host] @PEERPARK <head> <records>` (two documents are two finding sets,
-    /// never merged), and each instance of the person's world's as `[host] @OBSERVEDRESULT <head> <json>`; each
-    /// solving instance's last identities folded into the record store, with its partition's size after as
-    /// `[host] @SURFACE <json>`, and its park kept in the park store under its key; every instance torn down. What
-    /// was filed after the profile was let go of, which no file holds, is counted as `[host] @SURFACEUNWRITTEN <json>`.
-    /// An instance gone during the session prints nothing, one failing here goes as it fails (bad_message.rs),
-    /// and a session any instance left ends in a failure naming them. Named residual. Not covered: the zone's
-    /// acceptance of a result document by the census row sets the engine declares, so a document is printed as the
-    /// engine wrote it. Next diff: the row sets generated into the host and asserted here. Its absence shows as
-    /// a census row the engine stopped writing read by testing/census as a zero.
+    /// What the session's instances observed, each stated as `[host] @OBSERVEDRESULT <head> <json>` and torn down. An instance gone
+    /// during the session prints nothing, one failing here goes as it fails (bad_message.rs), and a session any instance left
+    /// ends in a failure naming them.
     pub fn finish(mut self) -> Result<(), EngineFailure> {
-        // Named residual. Not covered: an index from a parked foreign world to the residue holding it, kept past
-        // the session. Next diff builds it beside the park document's store. Its absence shows as these lines
-        // being the only record of a residue's foreign worlds.
-        for (id, vector) in &self.parked_worlds {
-            eprintln!(
-                "[host] @WORLDPARKED {}",
-                serde_json::json!({"instance": id.0, "world": vector})
-            );
-        }
         fold_passive(
             &mut self.store,
             &mut self.zone,
@@ -8740,15 +7087,7 @@ impl Session {
                 self.end_instance(k);
             }
         }
-        let (store, gone) = (self.store, self.gone);
-        // Each solving step before the release was folded in there, and a park runs no page code, so a count here is
-        // something a step filed late.
-        if store.unwritten() > 0 {
-            eprintln!(
-                "[host] @SURFACEUNWRITTEN {}",
-                serde_json::json!({"changes": store.unwritten()})
-            );
-        }
+        let gone = self.gone;
         // A session an instance left has no whole result: what it would have found is missing from the surface.
         match gone.first() {
             None => Ok(()),
@@ -8760,163 +7099,36 @@ impl Session {
         }
     }
 
-    /// Instance `k`, whose frontier is done or written down, ends: its result is printed, what it solved is kept in the
-    /// profile's park store, and its process is torn down.
+    /// Instance `k`, which has nothing more to run, ends: what it observed is stated, the engine's gaps that it reached are kept,
+    /// and its process is torn down.
     fn end_instance(&mut self, k: usize) {
-        let root = self.solving_root() == Some(k);
         let x = &mut self.instances[k];
-        let world = world_of(x.observed);
-        let Taken { doc, park, blobs } = match take_result(&mut self.store, x) {
-            Ok(r) => r,
+        let taken = x.process.qjs_result_document().and_then(|doc| {
+            let members = result_members(&doc)?;
+            fold_gaps(&mut self.store, x, &members)?;
+            Ok(doc)
+        });
+        let doc = match taken {
+            Ok(doc) => doc,
             Err(f) => {
-                let f = received_bad_message(&mut x.process, world, Some(x.id.0), f);
+                let f = received_bad_message(&mut x.process, World::Person, Some(x.id.0), f);
                 self.gone.push(f);
                 return;
             }
         };
-        x.partial_owed = false;
         let head = serde_json::json!({"instance": x.id.0, "url": x.url, "origin": x.stamp,
                                       "ended": format!("{:?}", x.state),
                                       "rest": x.rest.map(|r| format!("{r:?}"))});
-        if x.observed {
-            // The person's own world: what it observed is passive discovery, shown beside the solver's surface and never
-            // merged into it; it parks no frontier.
-            eprintln!(
-                "[host] @OBSERVEDRESULT {head} {}",
-                String::from_utf8_lossy(&doc)
-            );
-        } else {
-            if root {
-                put_result(&doc, &park);
-            } else {
-                eprintln!(
-                    "[host] @PEERRESULT {head} {}",
-                    String::from_utf8_lossy(&doc)
-                );
-                if !park.is_empty() {
-                    eprintln!("[host] @PEERPARK {head} {}", String::from_utf8_lossy(&park));
-                }
-            }
-            // Every solving instance's park is kept, the root's and each peer's, under its own key.
-            let left = Residue {
-                writer: self.digest.clone(),
-                environment: environment::of_result(&doc) + &self.random.of(x.id).line(),
-                history: x.seated_at.clone(),
-                recipes: park,
-                blobs,
-            };
-            if let Some(parks) = &self.parks
-                && !parks.put(&x.residue, &left, self.limits.tier.budget())
-            {
-                eprintln!(
-                    "[host] @PARKREFUSED {}",
-                    serde_json::json!({"key": x.residue, "bytes": left.recipes.len(),
-                                       "blobBytes": left.blobs.iter().map(Vec::len).sum::<usize>(),
-                                       "budget": self.limits.tier.budget()})
-                );
-            }
-        }
+        // What it observed is passive discovery, shown beside the solver's surface and never merged into it.
+        eprintln!(
+            "[host] @OBSERVEDRESULT {head} {}",
+            String::from_utf8_lossy(&doc)
+        );
         if let Err(f) = x.process.qjs_teardown() {
-            bad_message::gone(world, Some(x.id.0), &f);
+            bad_message::gone(World::Person, Some(x.id.0), &f);
             self.gone.push(f);
         }
     }
-}
-
-/// What an instance leaves when the session ends: its result document, its park document and the bytes of each
-/// blob the park's `B` records name, in record order.
-struct Taken {
-    doc: Vec<u8>,
-    park: Vec<u8>,
-    blobs: Vec<Vec<u8>>,
-}
-
-/// Instance `x`'s result document, its park document and the bytes of each blob the park's `B` records name, its
-/// last identities folded into `store` first where it solves, with its partition's size after as `[host] @SURFACE
-/// <json>`. The zone hashes each blob itself: one whose bytes are not the digest and length its record names is
-/// the engine's bad message.
-fn take_result(store: &mut RecordStore, x: &mut Instance) -> Result<Taken, EngineFailure> {
-    if !x.observed {
-        absorb(store, x)?;
-        eprintln!(
-            "[host] @SURFACE {}",
-            serde_json::json!({"instance": x.id.0, "partition": x.reporter.partition(),
-                               "identities": store.partition_size(x.reporter.partition())})
-        );
-    }
-    let doc = x.process.qjs_result_document()?;
-    let members = result_members(&doc)?;
-    fold_gaps(store, x, &members)?;
-    if !x.observed {
-        fold_parked(store, x, &members);
-    }
-    let mut park = Vec::new();
-    loop {
-        let page = x.process.qjs_park_next()?;
-        if page.is_empty() {
-            break;
-        }
-        park.extend_from_slice(&page);
-    }
-    let names = blob_names(&park).map_err(|e| EngineFailure(format!("the park document: {e}")))?;
-    let mut blobs = Vec::with_capacity(names.len());
-    for (i, n) in names.iter().enumerate() {
-        let i = u32::try_from(i).map_err(|_| {
-            EngineFailure("the park document names more blobs than qjs_park_blob reaches".into())
-        })?;
-        let b = x.process.qjs_park_blob(i)?;
-        if b.len() as u64 != n.len || blob_digest(&b) != n.digest {
-            return Err(EngineFailure(format!(
-                "the park document's blob {i} is {} bytes that are not the {} its record names as {}",
-                b.len(),
-                n.len,
-                n.digest
-            )));
-        }
-        blobs.push(b);
-    }
-    Ok(Taken { doc, park, blobs })
-}
-
-/// The acts `held` for documents the re-execution never seated, each stated unperformed.
-fn never_performed(held: &BTreeMap<String, Vec<String>>) {
-    for (name, records) in held {
-        for record in records {
-            let kind = record.split('\t').next().unwrap_or(record);
-            declined(
-                &format!("person.act {kind} {name}"),
-                "unperformed: the re-execution never seated the act's document",
-            );
-        }
-    }
-}
-
-/// The world an instance runs: the person's own (`observed`), or a solving one.
-fn world_of(observed: bool) -> World {
-    if observed {
-        World::Person
-    } else {
-        World::Solving
-    }
-}
-
-/// `doc` on stdout as `@RESULT <json>`, then `park` as `@PARK <records>` where it is not empty.
-fn put_result(doc: &[u8], park: &[u8]) {
-    let mut out = std::io::stdout().lock();
-    let mut put = |b: &[u8]| {
-        out.write_all(b)
-            .unwrap_or_else(|e| panic!("the result could not be written: {e}"))
-    };
-    put(b"@RESULT ");
-    put(doc);
-    put(b"\n");
-    if !park.is_empty() {
-        put(b"@PARK ");
-        put(park);
-        put(b"\n");
-    }
-    out.flush()
-        .unwrap_or_else(|e| panic!("the result could not be flushed: {e}"));
 }
 
 /// `doc`, a result or surface document, as its members; one that is not a JSON object is the engine failing.
@@ -8930,33 +7142,6 @@ fn result_members(doc: &[u8]) -> Result<serde_json::Map<String, serde_json::Valu
             "the result document is not JSON: {e}"
         ))),
     }
-}
-
-/// Beside where the page's own run stands in the solving instance whose document is `doc`, where the person's world stands,
-/// which it re-executes: how far behind it is. Null where no world of the person's is open.
-fn state_person_run(
-    doc: &mut serde_json::Map<String, serde_json::Value>,
-    instances: &[Instance],
-) -> Result<(), EngineFailure> {
-    let person = instances
-        .iter()
-        .find(|x| x.observed)
-        .map_or(serde_json::Value::Null, |x| x.page_run.clone());
-    doc.get_mut("pageRun")
-        .and_then(serde_json::Value::as_object_mut)
-        .ok_or_else(|| EngineFailure("a surface document's pageRun is no object".to_owned()))?
-        .insert("person".to_owned(), person);
-    Ok(())
-}
-
-/// `delta` on stdout as `@RESULTDELTA <json>` (result_delta.rs states the format).
-fn put_delta(delta: &serde_json::Value) {
-    let mut out = std::io::stdout().lock();
-    out.write_all(b"@RESULTDELTA ")
-        .and_then(|()| serde_json::to_writer(&mut out, delta).map_err(std::io::Error::from))
-        .and_then(|()| out.write_all(b"\n"))
-        .and_then(|()| out.flush())
-        .unwrap_or_else(|e| panic!("a partial result could not be written: {e}"));
 }
 
 /// The DFAIL constructs instance `x`'s result document, whose members are `doc`, states it crossed, folded into
@@ -8974,24 +7159,6 @@ fn fold_gaps(
         );
     }
     Ok(())
-}
-
-/// The sink searches solving instance `x`'s result document, whose members are `doc`, states parked, folded into
-/// the record store's parked rows, each refused entry as `[host] @SURFACEREFUSED <json>`. The list is read whole,
-/// since a search it no longer states has left the instance. The document carries them, not the take, because a
-/// search's counts move with every step of its candidates, which a per-step take would restate step by step.
-fn fold_parked(
-    store: &mut RecordStore,
-    x: &mut Instance,
-    doc: &serde_json::Map<String, serde_json::Value>,
-) {
-    let sinks = doc.get("securitySinks").unwrap_or(&serde_json::Value::Null);
-    for r in store.parked(&mut x.reporter, sinks) {
-        eprintln!(
-            "[host] @SURFACEREFUSED {}",
-            serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
-        );
-    }
 }
 
 /// The requests the zone's egress decision refused that changed after revision `*seen`, recorded or restated in
@@ -9092,21 +7259,6 @@ fn numbered(speakers: &mut Vec<Speaker>, s: Speaker) -> usize {
     })
 }
 
-/// The documents of instance `x` as the registry holds them, stated to its account as the ones its next records can be
-/// seen in: the zone's records of them, which no row can name another of.
-fn speak(speakers: &mut Vec<Speaker>, reg: &Registry, x: &mut Instance) {
-    let now = reg.documents(x.id).map(|d| {
-        let s = Speaker {
-            record: d.record.clone(),
-            top_level_site: d.top_level_site.clone(),
-            place: place_of(reg, d),
-        };
-        (d.record.name.clone(), numbered(speakers, s))
-    });
-    let now = now.collect();
-    x.reporter.speak(now);
-}
-
 /// The document `sender` that made an exchange, as one a send can speak as: the zone's record of it when it asked, and
 /// where it stands. One that is gone is said to be, and one whose top-level site nothing holds any more is None.
 fn sender(reg: &Registry, sender: &SentBy) -> Option<Speaker> {
@@ -9122,36 +7274,6 @@ fn sender(reg: &Registry, sender: &SentBy) -> Option<Speaker> {
         },
         place: seated.map_or("a document that is gone".to_owned(), |d| place_of(reg, d)),
     })
-}
-
-/// What solving instance `x` filed since its last take folded into `store` through its account, and the surface
-/// rows that changed since its last take (qjs_record_take) folded into its rows, each refused line as
-/// `[host] @SURFACEREFUSED <json>`. The person's own world is passive discovery, never the solver's surface, so
-/// it is never absorbed.
-fn absorb(store: &mut RecordStore, x: &mut Instance) -> Result<(), EngineFailure> {
-    debug_assert!(
-        !x.observed,
-        "the person's own world was folded into the solver's surface"
-    );
-    for page in x.process.qjs_records_taken()? {
-        let text = engine_text(&page, "the engine's row take")?;
-        for r in store.records(&mut x.reporter, text) {
-            eprintln!(
-                "[host] @SURFACEREFUSED {}",
-                serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
-            );
-        }
-    }
-    for page in x.process.qjs_novelty_taken()? {
-        let text = engine_text(&page, "the engine's identity take")?;
-        for r in store.absorb(&mut x.reporter, text).refused {
-            eprintln!(
-                "[host] @SURFACEREFUSED {}",
-                serde_json::json!({"instance": x.id.0, "line": r.line, "reason": r.reason})
-            );
-        }
-    }
-    Ok(())
 }
 
 /// The modifiers held as the engine's ABI states them.
@@ -9186,53 +7308,6 @@ fn person_key(k: &Key) -> PersonKey {
 
 #[cfg(test)]
 mod tests {
-    use super::ReplayedDisplay;
-
-    fn display(first: u32) -> ReplayedDisplay {
-        ReplayedDisplay {
-            first,
-            held: first,
-            ahead: 0,
-            waiting: Vec::new(),
-        }
-    }
-
-    fn reading(call: u32) -> String {
-        format!("viewport-size {call} 960,825\nwindow-rect {call} 0,0,1400,900\n")
-    }
-
-    fn resize(call: u32) -> String {
-        format!("resize\t\twindow\t{{\"displayCall\":{call}}}\tparse#4\tcomplete")
-    }
-
-    #[test]
-    fn a_resumed_trunk_counts_on_from_its_own_readings() {
-        // The run that parked it had two resizes, and this window had one before the page was loaded.
-        let mut d = display(1);
-        assert!(d.seated(Some(2), 1).is_empty());
-        assert_eq!(d.next(2, &reading(2), true), Some(reading(3)));
-        assert_eq!(d.act(resize(2)), resize(3));
-        assert_eq!(d.next(3, &reading(3), true), Some(reading(4)));
-        let key = "key\t\tdocument\t{\"key\":\"a\"}\tnone\tcomplete".to_owned();
-        assert_eq!(d.act(key.clone()), key);
-    }
-
-    #[test]
-    fn a_waiting_trunk_is_handed_what_its_record_lacks() {
-        let mut resumed = display(0);
-        assert_eq!(resumed.next(1, &reading(1), false), None);
-        assert_eq!(resumed.next(2, &reading(2), false), None);
-        assert_eq!(resumed.seated(Some(5), 2), [reading(6), reading(7)]);
-        assert_eq!(resumed.next(3, &reading(3), true), Some(reading(8)));
-        // One of this session's holds every reading the window made before it was seated, handed on or not.
-        let mut fresh = display(0);
-        assert_eq!(fresh.next(1, &reading(1), false), None);
-        assert!(fresh.seated(None, 2).is_empty());
-        assert_eq!(fresh.next(2, &reading(2), true), None);
-        assert_eq!(fresh.next(3, &reading(3), true), Some(reading(3)));
-        assert_eq!(fresh.act(resize(3)), resize(3));
-    }
-
     #[test]
     fn a_page_kept_busy_makes_up_for_no_timer() {
         let t = std::time::Instant::now();
@@ -9288,7 +7363,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let mut r = Registry::new();
-        let g = r.new_group(Role::Solving);
+        let g = r.new_group();
         let k = r.agent_cluster_key(g, &u, true);
         let at = InstanceId(1);
         r.add_instance(at, g, k, a.clone());

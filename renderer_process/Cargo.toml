@@ -31,6 +31,11 @@ name = "renderer_process"
 path = "../testing/native/renderer_process.rs"
 harness = false
 
+# What solves nothing, for testing/solving_sends_native.mjs.
+[[example]]
+name = "idle_renderer"
+path = "../testing/native/idle_renderer.rs"
+
 [lints.rust]
 unsafe_code = "forbid"
 

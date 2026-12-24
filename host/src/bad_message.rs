@@ -5,12 +5,11 @@
 
 use apiclient_engine::process::{EngineFailure, EngineProcess};
 
-/// The world the gone instance ran: the chrome's, the person's, or a solving one.
+/// The world the gone instance ran: the chrome's or the person's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum World {
     Chrome,
     Person,
-    Solving,
 }
 
 impl World {
@@ -18,7 +17,6 @@ impl World {
         match self {
             World::Chrome => "chrome",
             World::Person => "person",
-            World::Solving => "solving",
         }
     }
 }

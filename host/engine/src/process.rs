@@ -939,17 +939,6 @@ impl EngineProcess {
         self.unit_call(Call::HostAnswersExhausted(req))
     }
 
-    /// qjs_novelty_learn: one set text of the product's known identities (record_store's owed), stated before
-    /// qjs_init or between steps.
-    pub fn qjs_novelty_learn(&mut self, text: &[u8]) -> Result<(), EngineFailure> {
-        self.unit_call(Call::NoveltyLearn(text.to_vec()))
-    }
-
-    /// qjs_novelty_take: every page of the identities the instance filed since the last take, each a set text.
-    pub fn qjs_novelty_taken(&mut self) -> Result<Vec<Vec<u8>>, EngineFailure> {
-        self.pages(|| Call::NoveltyTake)
-    }
-
     /// The answers to `call` until an empty one. Together they are held to what one answer is.
     fn pages(&mut self, call: impl Fn() -> Call) -> Result<Vec<Vec<u8>>, EngineFailure> {
         let mut pages = Vec::new();
@@ -968,23 +957,6 @@ impl EngineProcess {
         }
     }
 
-    /// qjs_level1_account: the instance's Level 1 account record (main.c's spelling).
-    pub fn qjs_level1_account(&mut self) -> Result<Vec<u8>, EngineFailure> {
-        self.bytes_call(Call::Level1Account)
-    }
-
-    /// qjs_record_take: every page of the surface rows that changed since the last take.
-    pub fn qjs_records_taken(&mut self) -> Result<Vec<Vec<u8>>, EngineFailure> {
-        self.pages(|| Call::RecordTake)
-    }
-
-    /// qjs_surface: the result document's surface rows, every page read.
-    pub fn qjs_surface_document(&mut self) -> Result<Vec<u8>, EngineFailure> {
-        let mut doc = self.bytes_call(Call::Surface)?;
-        self.pages_after(&mut doc)?;
-        Ok(doc)
-    }
-
     /// qjs_result: the result document, every page read.
     pub fn qjs_result_document(&mut self) -> Result<Vec<u8>, EngineFailure> {
         let mut doc = self.bytes_call(Call::Result)?;
@@ -998,10 +970,6 @@ impl EngineProcess {
             doc.extend_from_slice(&page);
         }
         Ok(())
-    }
-
-    pub fn qjs_request_paint_every_world(&mut self) -> Result<(), EngineFailure> {
-        self.unit_call(Call::RequestPaintEveryWorld)
     }
 
     /// This instance runs the person's own world; stated before `qjs_init`.
@@ -1134,18 +1102,6 @@ impl EngineProcess {
         self.unit_call(Call::WatchProof(marker.as_bytes().to_vec()))
     }
 
-    /// How the server was `seen` to tell the root document's load from an attack's open of it (solver/attack.h's
-    /// attack_set_seen). After `qjs_init` and before `qjs_begin`.
-    pub fn qjs_set_seen(&mut self, seen: &str) -> Result<(), EngineFailure> {
-        self.unit_call(Call::SetSeen(seen.as_bytes().to_vec()))
-    }
-
-    /// The pages that use what the root document stores (solver/state_chain.h's state_chain_set_readers). After `qjs_init`
-    /// and before `qjs_begin`.
-    pub fn qjs_set_readers(&mut self, lines: &str) -> Result<(), EngineFailure> {
-        self.unit_call(Call::SetReaders(lines.as_bytes().to_vec()))
-    }
-
     /// The `data-intent` the person's newest act hit, empty for none: the element of the zone's chrome document
     /// the person acted on. The instance states it, so the caller checks it against the intents it wrote.
     pub fn qjs_person_hit_intent(&mut self) -> Result<Vec<u8>, EngineFailure> {
@@ -1168,39 +1124,6 @@ impl EngineProcess {
         } else {
             Err(EngineFailure(format!(
                 "qjs_person_resize refused the zone's display reading: {}",
-                String::from_utf8_lossy(&why)
-            )))
-        }
-    }
-
-    /// This solving instance re-executes the person's presented world: the zone relays each act that world states
-    /// until it ends, and a timeline that performed every act relayed waits for the next; before `qjs_begin`.
-    pub fn qjs_set_replays_person(&mut self) -> Result<(), EngineFailure> {
-        self.unit_call(Call::SetReplaysPerson)
-    }
-
-    /// The person's act the person's world stated in its `person.act` notice (the fields after the operation name),
-    /// relayed to the instance re-executing that world; between steps, after `qjs_begin`. Answers why the record is
-    /// refused, empty when it was taken: the person's instance stated it, so a refusal is that instance's failure.
-    pub fn qjs_person_act(&mut self, record: &str) -> Result<Vec<u8>, EngineFailure> {
-        self.bytes_call(Call::PersonAct(record.as_bytes().to_vec()))
-    }
-
-    /// The person's world this instance re-executes ended: no act follows; between steps, after `qjs_begin`.
-    pub fn qjs_person_ended(&mut self) -> Result<(), EngineFailure> {
-        self.unit_call(Call::PersonEnded)
-    }
-
-    /// The display's next reading the person's window stated with a resize, as `qjs_person_resize`'s lines,
-    /// adopted by the instance re-executing the person's world before the resize act is relayed; between steps,
-    /// after `qjs_begin`. The zone composed the lines, so a refusal is the engine's failure.
-    pub fn qjs_person_display(&mut self, lines: &[u8]) -> Result<(), EngineFailure> {
-        let why = self.bytes_call(Call::PersonDisplay(lines.to_vec()))?;
-        if why.is_empty() {
-            Ok(())
-        } else {
-            Err(EngineFailure(format!(
-                "qjs_person_display refused the zone's display reading: {}",
                 String::from_utf8_lossy(&why)
             )))
         }
@@ -1259,25 +1182,6 @@ impl EngineProcess {
         self.unit_call(Call::RequestPark)
     }
 
-    /// qjs_park_room: how many bytes of this instance's park the store can keep.
-    pub fn qjs_park_room(&mut self, bytes: u64) -> Result<(), EngineFailure> {
-        self.unit_call(Call::ParkRoom(bytes))
-    }
-
-    pub fn qjs_park_next(&mut self) -> Result<Vec<u8>, EngineFailure> {
-        self.bytes_call(Call::ParkNext)
-    }
-
-    /// qjs_park_blob: the bytes of the park document's blob `i`, which the zone hashes itself.
-    pub fn qjs_park_blob(&mut self, i: u32) -> Result<Vec<u8>, EngineFailure> {
-        self.bytes_call(Call::ParkBlob(i))
-    }
-
-    /// qjs_park_blob_put: a blob of the residue qjs_begin takes; stated before it.
-    pub fn qjs_park_blob_put(&mut self, bytes: &[u8]) -> Result<(), EngineFailure> {
-        self.unit_call(Call::ParkBlobPut(bytes.to_vec()))
-    }
-
     /// qjs_teardown, then the process's own end, which must be a clean exit within the pump's grace.
     pub fn qjs_teardown(&mut self) -> Result<(), EngineFailure> {
         self.unit_call(Call::Teardown)?;
@@ -1318,13 +1222,6 @@ fn font_refusal(asked: Option<Result<Vec<u8>, apiclient_fonts::Refused>>) -> Str
 fn room_share(spill: &SpillStore, peer: &Peer) -> u64 {
     let parts = spill.tier().room_parts(spill.standing());
     (apiclient_sandbox::platform::commit_room() / parts).min(peer.commit_room())
-}
-
-/// Whether the system's room is so short that a working instance's part of it leaves its memory no growth
-/// (Host::wall): it then only pages, and ending one gives the rest more than its work does.
-pub fn room_is_short(tier: &DiskTier) -> bool {
-    apiclient_sandbox::platform::commit_room() / tier.room_parts(Standing::Working)
-        <= HOST_HEADROOM_BYTES
 }
 
 /// The engine's output, on this process's stream of the same number.

@@ -102,13 +102,7 @@ pub const TABS: [(Tab, &str, &str); 4] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Section {
     Proven,
-    Unproven,
-    /// A payload ran only with something forced that no attacker's page does. No finding, and counted nowhere.
-    Forced,
     Requests,
-    EntryPoints,
-    /// Listeners only a path no attacker reaches met: no way in, and counted nowhere.
-    Unreached,
     Pages,
     Undetermined,
     Assets,
@@ -135,23 +129,7 @@ pub struct Heading {
 pub fn section_words(s: Section) -> (&'static str, &'static str) {
     match s {
         Section::Proven => ("Proven", "the solver ran each of these in this browser"),
-        Section::Unproven => (
-            "Reached, not proven",
-            "input gets there and nothing is proven yet, which does not mean it is safe",
-        ),
-        Section::Forced => (
-            "Not attacker reachable",
-            "a payload ran only with something an attacker's page cannot bring about",
-        ),
         Section::Requests => ("Requests", "what the page's code asks its own site"),
-        Section::EntryPoints => (
-            "Ways in",
-            "events the page listens for that someone else can cause",
-        ),
-        Section::Unreached => (
-            "Not attacker reachable",
-            "events the page listens for only where it does what it did not do on this visit",
-        ),
         Section::Pages => ("Pages", "documents the page was or can be taken to"),
         Section::Undetermined => (
             "Address unknown",
@@ -239,8 +217,6 @@ pub struct PanelState {
     pub tab: Tab,
     /// Per tab in TABS' order.
     pub counts: [Count; 4],
-    /// How many searches stand under the findings unproven.
-    pub unproven: usize,
     /// The filter's text, and the text around the caret while the person types it.
     pub filter: String,
     pub typing: Option<(String, String)>,
@@ -260,15 +236,11 @@ pub struct PanelState {
     /// The selected row's detail, shown in place of the list; None while the list is shown.
     pub detail: Option<Detail>,
     pub solver: Solver,
-    /// How many of the page's requests the solver has made again and how many the page made, while it is behind.
-    pub behind: Option<(u64, u64)>,
 }
 
 /// Where the work on the page in view stands.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Solver {
-    /// It waits for the last session's host to write its own solving down.
-    Waiting,
     Running,
     /// The solver ran what it could reach, and the page itself is loading or at work on a task or a frame.
     Page,
@@ -283,7 +255,7 @@ pub enum Solver {
 impl Solver {
     /// Whether it may still find what it has not.
     pub fn works(self) -> bool {
-        matches!(self, Solver::Waiting | Solver::Running)
+        self == Solver::Running
     }
 }
 
@@ -294,7 +266,6 @@ impl PanelState {
         PanelState {
             tab,
             counts: [(0, 0); 4],
-            unproven: 0,
             filter: String::new(),
             typing: None,
             sort: None,
@@ -306,7 +277,6 @@ impl PanelState {
             rows,
             detail: None,
             solver: Solver::Done,
-            behind: None,
         }
     }
 }
@@ -512,17 +482,8 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         } else {
             format!("{passed}/{held}")
         };
-        let open = if *tab == Tab::Findings && state.unproven > 0 {
-            format!(", {} open", state.unproven)
-        } else {
-            String::new()
-        };
         r.push((format!("tab-{word}"), "class", class));
-        r.push((
-            format!("tab-{word}"),
-            "#text",
-            format!("{name} {count}{open}"),
-        ));
+        r.push((format!("tab-{word}"), "#text", format!("{name} {count}")));
     }
     let list = state.detail.is_none();
     let off = |shown: bool| if shown { "" } else { "off" }.to_owned();
@@ -668,12 +629,7 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         _ if !state.filter.is_empty() => {
             format!("Nothing here holds \u{201c}{}\u{201d}.", field(&state.filter))
         }
-        (Tab::Findings, true) => format!(
-            "Nothing proven yet. The solver is still looking.{}",
-            state.behind.map_or(String::new(), |(made, of)| format!(
-                " It loads the page again on its own and has made {made} of the {of} requests this page made."
-            ))
-        ),
+        (Tab::Findings, true) => "Nothing proven yet. The solver is still looking.".to_owned(),
         (Tab::Findings | Tab::Api, false) if state.solver == Solver::Stopped => {
             "The solver's engine ended before it was done, so this says nothing about the page. Reload to try again.".to_owned()
         }
@@ -738,12 +694,8 @@ pub fn records(state: &PanelState, slots: usize, room: Room) -> String {
         format!("{unit} {}\u{2013}{} of {total}", first + 1, first + shown)
     };
     r.push(("range".into(), "#text", range));
-    let behind = state
-        .behind
-        .map(|(made, of)| format!("solver running, at {made} of the page's {of} requests"));
     let run = match state.solver {
-        Solver::Waiting => "solver waits: the last visit is being saved",
-        Solver::Running => behind.as_deref().unwrap_or("solver running"),
+        Solver::Running => "solver running",
         Solver::Page => "solver done, the page still works",
         Solver::Done => "solver done",
         Solver::Stopped => "solver stopped: its engine ended",
@@ -910,7 +862,7 @@ mod tests {
     }
 
     /// An empty list says whether the solver is still looking, never that the page is safe, and one the filter empties
-    /// says that; what is not proven is counted beside what is on every tab.
+    /// says that.
     #[test]
     fn an_empty_list() {
         let mut s = PanelState::of(Tab::Findings, vec![]);
@@ -919,15 +871,10 @@ mod tests {
             records(&s, 1, room(1))
                 .contains("empty\t#text\tNothing proven yet. The solver is still looking.\n")
         );
-        s.behind = Some((40, 62));
-        let r = records(&s, 1, room(1));
-        assert!(r.contains("run\t#text\tsolver running, at 40 of the page's 62 requests\n"));
-        assert!(r.contains(" has made 40 of the 62 requests this page made.\n"));
         s.solver = Solver::Done;
-        s.unproven = 2;
         let r = records(&s, 1, room(1));
         assert!(r.contains("That does not make the page safe.\n"));
-        assert!(r.contains("tab-findings\t#text\tFindings 0, 2 open\n"));
+        assert!(r.contains("tab-findings\t#text\tFindings 0\n"));
         s.filter = "a\tb".to_owned();
         s.counts[1] = (3, 1);
         let r = records(&s, 1, room(1));

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Runs one platform's unpacked package (testing/ci/package.sh) on its own runner against the seed $2, from the
 # package directory $1, as a person would: headless, then in its window through the package's run script where
-# the runner has a display (Linux under Xvfb). Each run is stopped after $3 seconds; it passed when the host wrote
-# its solving root's surface naming the seed's host, which the network process fetched and the engine ran: the
-# whole result document (@RESULT), which the host prints once at the session's end, or a partial
-# (@RESULTDELTA), which is all a window run prints while the person keeps its window open. Last, a second start on the
+# the runner has a display (Linux under Xvfb). Each run is stopped after $3 seconds; it passed when the host shows
+# the seed's page, which the network process fetched and the engine ran (@SEED), and gave it to the solver (@SOLVING), whose
+# process is still there. Last, a second start on the
 # profile of a running one, and two sessions on one profile with a person's acts in a window with no screen
 # (testing/two_sessions_native.mjs). The result file is $4 (testing/ci/report.sh).
 set -u
@@ -23,9 +22,8 @@ judge() {
   timeout -s INT -k 30 "$seconds" "$@" > "$log" 2>&1
   echo "stopped with status $? after at most $seconds s"
   grep -E '^@E |panicked|DFAIL' "$log" | head -n 20
-  grep -c '^@RESULT ' "$log" | sed 's/^/@RESULT lines: /'
-  grep -c '^@RESULTDELTA ' "$log" | sed 's/^/@RESULTDELTA lines: /'
-  grep -E '^@RESULT(DELTA)? ' "$log" | grep -q -F "$host"
+  grep -E '^\[host\] @(SEED|SOLVING|SOLVED|SOLVERGONE|GAP|FOUND) ' "$log" | cut -c 1-300
+  grep '^\[host\] @SOLVING ' "$log" | grep -F '"solved":true' | grep -q -F "$host" && ! grep -q '^\[host\] @SOLVERGONE ' "$log"
 }
 # Two starts on one profile (host/src/process_singleton.rs), the host's arguments but its seed given: the second hands
 # its address to the first and ends with status 0, and the first loads it.

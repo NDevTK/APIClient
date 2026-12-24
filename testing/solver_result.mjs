@@ -1,0 +1,26 @@
+/* What the host states of the pages it solved, folded from its records on stderr (host/src/session.rs's `hear_solver` and `keep`):
+ *   found    each proven finding, its `attack` as the list of its steps
+ *   records  each request that a path composed, by its identity as it was stated last
+ *   gaps     what a page came to that is not built, once each
+ *   threw    what scripts threw and nothing caught
+ *   gone     why a renderer ended that was to go on
+ *   solving  how many pages were given to a renderer, and `solved` how many of them came to have nothing left */
+"use strict";
+
+export function solverResult() {
+  const found = [], records = new Map(), gaps = new Set(), threw = new Set(), gone = [];
+  let solving = 0, solved = 0;
+  return {
+    /* One record of the host, by its name. */
+    take(name, body) {
+      if (name === '@FOUND') found.push({ ...body, attack: JSON.parse(body.attack) });
+      else if (name === '@RECORD') records.set(body.identity, body);
+      else if (name === '@GAP') gaps.add(body.what);
+      else if (name === '@THREW') threw.add(body.what);
+      else if (name === '@SOLVERGONE') gone.push(body.why);
+      else if (name === '@SOLVING' && body.solved) solving++;
+      else if (name === '@SOLVED') solved++;
+    },
+    document: () => ({ found, records: [...records.values()], gaps: [...gaps], threw: [...threw], gone, solving, solved }),
+  };
+}

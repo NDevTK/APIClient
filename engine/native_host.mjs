@@ -8,7 +8,8 @@
  * sourceRevision as APICLIENT_REVISION, which host/build_revision.rs makes part of every member's fingerprint;
  * lockedBuild holds one lock across a build and its copies, and the installed binaries state their revision.
  *
- *   node engine/native_host.mjs --revision    prints this checkout's source revision */
+ *   node engine/native_host.mjs --revision [renderer]    prints this checkout's source revision, the host's or the renderer
+ *                                                        process's */
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,7 +19,6 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSy
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { documentRecord } from "./top_level_facts.mjs";
 
 const run = (cmd, args, opts) => spawnSync(cmd, args, { encoding: "utf8", maxBuffer: 1 << 28, ...opts });
 
@@ -33,21 +33,24 @@ export function cargoTarget(root, store) {
 /* The directories a workspace member's compile reads: the workspace, and the engine sources its include_str!
    sites name (the C headers whose constants the zone's tests check against). */
 const REVISION_SCOPE = ["host", "engine/host", "tools/followed_chromium.json"];
+/* And those a compile of the renderer process reads (renderer_process/), a workspace of its own. */
+const RENDERER_SCOPE = ["renderer_process", "renderer", "messages", "url", "unicode", "host/images", "host/sandbox",
+                        "host/check", "engine/host/browser/core/image", "testing/findings"];
 
-/* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at REVISION_SCOPE and
+/* The checkout at `root`'s source revision, lower-case hex: a digest of its commit's trees at `scope` and
    of every path there `git status` reports changed or untracked (not ignored), with its content as it is now.
    Two checkouts whose sources are the same answer the same revision, whichever commit or directory holds them.
    A member's include of a file outside the scope is refused, since the revision would not cover it. */
-export function sourceRevision(root) {
+export function sourceRevision(root, scope = REVISION_SCOPE) {
   const git = (args) => {
     const r = run("git", ["-C", root, ...args]);
     if (r.status !== 0) throw new Error("[native-host] git " + args.join(" ") + " failed in " + root + ": " + r.stderr);
     return r.stdout;
   };
   const h = createHash("sha256");
-  for (const d of REVISION_SCOPE) h.update("tree " + d + " " + git(["rev-parse", "HEAD:" + d]).trim() + "\n");
+  for (const d of scope) h.update("tree " + d + " " + git(["rev-parse", "HEAD:" + d]).trim() + "\n");
   /* --porcelain=v1 -z: `XY path`, and a rename's or copy's source path as the next field. */
-  const fields = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...REVISION_SCOPE]).split("\0");
+  const fields = git(["status", "--porcelain=v1", "-z", "--untracked-files=all", "--", ...scope]).split("\0");
   const paths = [];
   for (let i = 0; i < fields.length; i++) {
     if (fields[i] === "") continue;
@@ -66,14 +69,14 @@ export function sourceRevision(root) {
     }
     h.update(p + "\0" + what + "\n");
   }
-  const inScope = (abs) => REVISION_SCOPE.some((d) => abs === join(root, d) || abs.startsWith(join(root, d) + sep));
-  for (const rs of git(["ls-files", "-co", "--exclude-standard", "--", "host/*.rs"]).split("\n").filter(Boolean)) {
+  const inScope = (abs) => scope.some((d) => abs === join(root, d) || abs.startsWith(join(root, d) + sep));
+  for (const rs of git(["ls-files", "-co", "--exclude-standard", "--", ...scope.filter((d) => existsSync(join(root, d, "Cargo.toml"))).map((d) => d + "/*.rs")]).split("\n").filter(Boolean)) {
     const text = existsSync(join(root, rs)) ? readFileSync(join(root, rs), "utf8") : "";
     for (const m of text.matchAll(/\binclude(?:_str|_bytes)?!\(\s*"([^"]+)"/g)) {
       const at = resolve(dirname(join(root, rs)), m[1]);
       if (!inScope(at))
         throw new Error("[native-host] " + rs + " includes " + m[1] + ", outside the source revision's scope " +
-                        REVISION_SCOPE.join(", ") + "; widen REVISION_SCOPE to it");
+                        scope.join(", ") + "; widen that scope to it");
     }
   }
   return h.digest("hex");
@@ -137,15 +140,15 @@ function installLock(target) {
   }
 }
 
-/* `cargo build <args>` in the workspace at `root` into `target` under `env`, then each [from, to] of `copies`
-   (paths in the target, then out of it) copied, with the target's install lock held across both, so no build
+/* `cargo build <args>` in the workspace `workspace` of the checkout at `root` into `target` under `env`, then each [from, to] of
+   `copies` (paths in the target, then out of it) copied, with the target's install lock held across both, so no build
    of another checkout replaces an artifact between its build and its copy. Answers whether both succeeded. */
-function lockedBuild(root, target, env, args, copies) {
+function lockedBuild(root, target, env, args, copies, workspace = "host") {
   mkdirSync(target, { recursive: true });
   console.log("[native-host] cargo build " + args.join(" ") + " (target " + target + ", locked with its copies)");
   const release = installLock(target);
   try {
-    const c = run("cargo", ["build", ...args], { cwd: join(root, "host"), env, stdio: ["ignore", "inherit", "inherit"] });
+    const c = run("cargo", ["build", ...args], { cwd: join(root, workspace), env, stdio: ["ignore", "inherit", "inherit"] });
     if (c.error) throw new Error("[native-host] cargo could not run: " + c.error.message);
     if (c.status !== 0) return false;
     for (const [from, to] of copies) copyFileSync(from, to);
@@ -256,7 +259,14 @@ export function buildNativeHost(root, store, dev, out, wasm) {
     return { ok: false, why: "cargo build or its install" };
   assertRevision(out, "apiclient-host", revision);
   assertRevision(netProcessBeside(out), "apiclient-net-process", revision);
-  console.log("[native-host] OK -> " + out + " and " + netProcessBeside(out) + " (" + profile + ", revision " +
+  // The renderer in Rust, which the host starts from beside itself. Its lock keeps every version from outside, and a crate of
+  // renderer/ that takes another one changes it, so the build is not --locked.
+  const solver = join(dirname(out), exe("apiclient-renderer-process")), solves = sourceRevision(root, RENDERER_SCOPE);
+  if (!lockedBuild(root, target, { ...env, APICLIENT_REVISION: solves }, dev ? [] : ["--release"],
+                   [[join(target, dev ? "debug" : "release", exe("apiclient-renderer-process")), solver]], "renderer_process"))
+    return { ok: false, why: "cargo build of the renderer process or its install" };
+  assertRevision(solver, "apiclient-renderer-process", solves);
+  console.log("[native-host] OK -> " + [out, netProcessBeside(out), solver].join(", ") + " (" + profile + ", revision " +
               revision + ")");
   return { ok: true };
 }
@@ -270,63 +280,12 @@ const netProcessBeside = (bin) => join(dirname(bin), "apiclient-net-process");
 export const trustAnchorArgs = () =>
   process.env.APICLIENT_CA_BUNDLE ? ["--additional-trust-anchors", process.env.APICLIENT_CA_BUNDLE] : [];
 
-/* A result document's `environment` (solver/env_record.c's env_record_json: an array of { api, call, value }) as
-   the `api call value` lines the host's `--environment` states. */
-export function environmentLines(environment) {
-  if (!Array.isArray(environment) || environment.length === 0)
-    throw new Error("[native-host] a result's `environment` is not a non-empty array; env_record_json writes one " +
-                    "holding the wall clock the zone states at least");
-  return environment.map((e) => {
-    if (typeof e.api !== "string" || !/^[a-z-]+$/.test(e.api) || !Number.isInteger(e.call) || e.call < 0 ||
-        typeof e.value !== "string" || !/^\S+$/.test(e.value))
-      throw new Error("[native-host] a result's environment entry " + JSON.stringify(e) + " is not an { api, call, " +
-                      "value } a line can state");
-    return e.api + " " + e.call + " " + e.value + "\n";
-  }).join("");
-}
-
-/* One run of the host over the fixture document `html` at `url`. `engine` is `{ wasm }`, the engine module whose
-   compiled form the host keeps in the object store `store`, or `{ native }`, the native engine program the host
-   runs as its engine process (`--engine-native`, the development vehicle), in a fresh profile. `environment` is
-   null, for the zone's own draw, or a recorded run's environment lines (environmentLines), which this run
-   re-executes under. Answers the run's captured stdout, stderr and termination. */
-export function runNativeHost(bin, engine, url, html, environment) {
-  if (("wasm" in engine) === ("native" in engine))
-    throw new Error("[native-host] a host run names one engine, a wasm module or a native program");
-  if (environment !== null && typeof environment !== "string")
-    throw new Error("[native-host] a host run's environment is null or a recorded run's lines");
-  const rec = documentRecord(url, "native_host", "content-type: text/html; charset=utf-8\n", Buffer.from(html));
-  const eng = "compiled" in engine ? ["--engine", engine.compiled] : ["--engine-native", engine.native];
-  const dir = mkdtempSync(join(tmpdir(), "native-host-"));
-  const userData = join(dir, "profile");
-  const env = [];
-  if (environment !== null) {
-    writeFileSync(join(dir, "environment"), environment);
-    env.push("--environment", join(dir, "environment"));
-  }
-  const r = run(bin, [...eng, "--user-data-dir", userData, "--net-process", netProcessBeside(bin), ...env], { input: rec + "\n" });
-  rmSync(dir, { recursive: true, force: true });
-  return r;
-}
-
-/* The fixture document the mode runs: inline script only, so no request leaves it and the run needs no egress.
-   One branch over absent app state (`state.admin`, which forks) writes a different DOM text in each arm, and
-   a second over the first arm's write reads it back, so the run forks, isolates per-flow DOM writes and joins
-   both worlds into one result. */
-export const HOST_FIXTURE = {
-  url: "https://fixture.invalid/native-host",
-  html: "<!doctype html><html><head><title>native host</title></head><body><p id=\"who\">nobody</p>" +
-        "<script>var cfg = { admin: state.admin };" +
-        " document.getElementById('who').textContent = cfg.admin ? 'ADMIN' : 'PUBLIC';" +
-        " document.title = document.getElementById('who').textContent + ':' + document.title;</script>" +
-        "</body></html>",
-};
-
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const engineDir = dirname(fileURLToPath(import.meta.url));
-  if (process.argv.length !== 3 || process.argv[2] !== "--revision") {
-    console.error("usage: node engine/native_host.mjs --revision");
+  const [what, of] = process.argv.slice(2);
+  if (what !== "--revision" || (of !== undefined && of !== "renderer")) {
+    console.error("usage: node engine/native_host.mjs --revision [renderer]");
     process.exit(2);
   }
-  console.log(sourceRevision(resolve(engineDir, "..")));
+  console.log(sourceRevision(resolve(engineDir, ".."), of ? RENDERER_SCOPE : undefined));
 }

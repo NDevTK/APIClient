@@ -181,7 +181,6 @@ fn count(n: usize, thing: &str) -> String {
 /// Where the solving stands and how much it found, in the toggle's words.
 fn found(solver: Solver, n: usize) -> String {
     let (now, none) = match solver {
-        Solver::Waiting => ("Waiting", "nothing yet"),
         Solver::Running => ("Working", "nothing yet"),
         Solver::Page => ("Page working", "nothing found"),
         Solver::Done => ("Done", "nothing found"),

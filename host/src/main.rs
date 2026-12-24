@@ -4,15 +4,13 @@
 //! process when started with `--type=engine`, and the font process with `--type=fonts`.
 //!
 //!   apiclient-host --engine <qjs.cwasm | qjs.wasm --store <object store>> --user-data-dir <profile root>
-//!                  --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] (--seed <url> | < one `document` record)
+//!                  --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] --seed <url>
 //!
 //! `--engine-native <qjs-native>` in place of both runs the native engine build as the engine process, unsandboxed
 //! for a debugger: a development vehicle its `@DEVENGINE` record states. The shipped path is the WASM engine.
 //!
-//! With `--seed`, the zone navigates to the address a person named, as a browser loads a typed address, and seats
-//! the document its reply is (session.rs's navigate_seed). Otherwise the record is test_forced.c's `--abi` document record
-//! (engine/top_level_facts.mjs's documentRecord composes it), so the native engine build and this host are
-//! seated from one statement of the document and its facts. Fields are tab-separated; bytes cross base64'd.
+//! The zone navigates to the seed, the address a person named, as a browser loads a typed address, and seats the document its
+//! reply is (session.rs's navigate_seed).
 
 mod answer_record;
 mod bad_message;
@@ -20,7 +18,6 @@ mod bitmap_font;
 mod chrome;
 mod chrome_document;
 mod clipboard_access;
-mod conditions;
 mod confirmation;
 mod context_menu;
 mod egress_list;
@@ -29,7 +26,6 @@ mod error_page;
 mod fetch;
 mod gap_list;
 mod grant_store;
-mod level1;
 mod menu_surface;
 mod navigation_controller;
 mod notice;
@@ -37,7 +33,6 @@ mod operations;
 mod page_cursor;
 mod panel_document;
 mod panel_width;
-mod park_store;
 mod pay;
 mod permissions_policy;
 mod person_send;
@@ -55,25 +50,20 @@ mod record_row;
 mod registry;
 mod request_text;
 mod requests;
-mod result_delta;
 mod scrolled;
 mod send_form;
 mod session;
 mod shipped_engine;
+mod solving;
 mod text_edit;
 mod text_filter;
 mod ui;
 mod web_test;
 mod wire_body;
 
-use std::io::BufRead;
 use std::path::Path;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
-
-use apiclient_engine::abi::InitFacts;
 use apiclient_engine::engine_process;
 use apiclient_engine::process::{EngineFailure, EngineProcess, Limits};
 use apiclient_engine::spill_store::DiskTier;
@@ -85,217 +75,13 @@ use apiclient_sandbox::Refused;
 use apiclient_sandbox::pump::Pump;
 use apiclient_window::Cursor;
 
-use url::Url;
-
-use apiclient_zone::egress_policy::Role;
-use apiclient_zone::record_store::{RecordStore, Reporter};
-use fetch::DocumentRecord;
-use permissions_policy::{DeclaredPolicy, InheritedPolicy};
-use process_singleton::{Asked, ProcessSingleton, StoreLock};
-use random_key::PageSecret;
-use registry::{Navigable, Seated, requests_oac};
-use session::{Begin, EngineBinary, Session, learn, seat_document};
-
-/// A document the zone seated in the instance: its seat in the registry, and whether its response requests an
-/// origin-keyed agent cluster (registry::requests_oac).
-struct Seating {
-    seated: Seated,
-    requests_oac: bool,
-    reporter: Reporter,
-}
+use apiclient_zone::record_store::RecordStore;
+use process_singleton::{Asked, ProcessSingleton};
+use session::{EngineBinary, Session};
 
 /// HTML §8.1.3.5 Secure contexts for a document's environment whose top-level creation URL is `url`.
 pub fn secure_context(url: &str) -> bool {
     !url.starts_with("data:") && apiclient_zone::request_referrer::url_potentially_trustworthy(url)
-}
-
-fn site_of(url: &str) -> String {
-    fetch::site_of_url(
-        &Url::parse(url, None)
-            .unwrap_or_else(|| panic!("a seated document's URL {url:?} is not a URL")),
-    )
-}
-
-fn read_record() -> Vec<u8> {
-    let mut line = Vec::new();
-    let n = std::io::stdin()
-        .lock()
-        .read_until(b'\n', &mut line)
-        .unwrap_or_else(|e| panic!("the document record could not be read: {e}"));
-    assert!(
-        n > 0,
-        "this host was started with no document record on its standard input"
-    );
-    if line.last() == Some(&b'\n') {
-        line.pop();
-    }
-    line
-}
-
-/// The record's fields in order; a missing one is a writer and this reader disagreeing about the grammar.
-struct Fields<'a> {
-    rest: Option<&'a [u8]>,
-}
-
-impl<'a> Fields<'a> {
-    fn take(&mut self, what: &str) -> &'a [u8] {
-        let f = self.rest.unwrap_or_else(|| {
-            panic!("the document record carries no field where its {what} belongs")
-        });
-        match f.iter().position(|&b| b == b'\t') {
-            Some(i) => {
-                self.rest = Some(&f[i + 1..]);
-                &f[..i]
-            }
-            None => {
-                self.rest = None;
-                f
-            }
-        }
-    }
-
-    /// A field carrying bytes: RFC 4648 §4 base64 with padding, as Node's Buffer writes it.
-    fn take_bytes(&mut self, what: &str) -> Vec<u8> {
-        let b64 = self.take(what);
-        STANDARD
-            .decode(b64)
-            .unwrap_or_else(|e| panic!("the {what} field is not padded base64: {e}"))
-    }
-}
-
-/// A record's document, seated; answers the zone's record of it, which a record states as a person's own, and
-/// its instance's account with the session's record store.
-fn seat(
-    session: &mut Session,
-    inst: &mut EngineProcess,
-    rec: &[u8],
-    digest: &[u8],
-) -> Result<Seating, EngineFailure> {
-    let mut p = Fields { rest: Some(rec) };
-    assert!(
-        p.take("verb") == b"document",
-        "the record is not a `document` record"
-    );
-    let url = p.take("address");
-    let doc_id = p.take("document name");
-    let headers = p.take_bytes("response header block");
-    let html = p.take_bytes("document bytes");
-    let top_level_url = p.take("top-level creation URL");
-    let csp = p.take_bytes("inherited CSP list");
-    let csp_ro = p.take_bytes("inherited CSP report-only list");
-    let facts = InitFacts {
-        url,
-        doc_id,
-        headers: &headers,
-        top_level_url,
-        inherited_csp: &csp,
-        inherited_csp_report_only: &csp_ro,
-        inherited_csp_self_origin: p.take("inherited CSP self-origin"),
-        inherited_coep: p.take("inherited embedder policy"),
-        inherited_coep_endpoint: p.take("inherited embedder policy reporting endpoint"),
-        inherited_coep_report_only: p.take("inherited embedder policy report-only value"),
-        inherited_coep_report_only_endpoint: p
-            .take("inherited embedder policy report-only endpoint"),
-        inherited_referrer_policy: p.take("inherited referrer policy"),
-        parent_navigable: p.take("parent navigable"),
-        opener_navigable: p.take("opener navigable"),
-        container_policy: p.take("container permissions policy"),
-        ancestor_origins: p.take("ancestor origins"),
-        frame_owner: p.take("container frame element margins"),
-        creation_sandbox_flags: p.take("creation sandboxing flags"),
-        about_base_url: p.take("about base URL"),
-        referrer: p.take("referrer"),
-    };
-    let facts_sandbox = facts.creation_sandbox_flags;
-    // HTML §7.3.1.3: a navigable with no parent is a top-level traversable; a record states no opener the zone
-    // recorded, so it has none. A child's carries the inherited policy its container gave its document, and its
-    // parent navigable's identity names the container's node document.
-    let container_policy = std::str::from_utf8(facts.container_policy)
-        .ok()
-        .and_then(|t| InheritedPolicy::parse(t).ok())
-        .unwrap_or_else(|| {
-            panic!(
-                "the document record's container permissions policy `{}` is not a container record",
-                String::from_utf8_lossy(facts.container_policy)
-            )
-        });
-    let navigable = match (facts.parent_navigable == b"u", container_policy) {
-        (true, None) => Navigable::TopLevel(None),
-        (false, Some(inherited)) => {
-            let parent = std::str::from_utf8(facts.parent_navigable)
-                .ok()
-                .and_then(|t| notice::navigable_identity(t).ok().flatten());
-            let Some((container, _)) = parent else {
-                panic!(
-                    "the document record's parent navigable `{}` is not a navigable identity",
-                    String::from_utf8_lossy(facts.parent_navigable)
-                )
-            };
-            Navigable::Child {
-                container,
-                inherited,
-            }
-        }
-        _ => panic!("the document record states a parent and a container that disagree"),
-    };
-    let referenced = p.take("peer reference");
-    let arrival = p.take("arrival grade");
-    if let Some(extra) = p.rest {
-        panic!(
-            "the document record carries a field after its last: [{}]",
-            String::from_utf8_lossy(extra)
-        );
-    }
-    assert!(
-        referenced == b"0" || referenced == b"1",
-        "the peer reference `{}` is neither 0 nor 1",
-        String::from_utf8_lossy(referenced)
-    );
-    let record: DocumentRecord = pay::observed_record(
-        &String::from_utf8_lossy(doc_id),
-        &String::from_utf8_lossy(url),
-    )
-    .unwrap_or_else(|why| panic!("the document record's address is not a URL: {why}"));
-    let (reporter, known) = session.reporter(&record.origin);
-    learn(inst, &known)?;
-    seat_document(
-        inst,
-        &html,
-        &facts,
-        referenced == b"1",
-        arrival,
-        None,
-        &Begin::fresh(digest),
-    )?;
-    let header_list: Vec<(Vec<u8>, Vec<u8>)> = headers
-        .split(|&b| b == b'\n')
-        .filter(|l| !l.is_empty())
-        .map(|l| {
-            let at = l
-                .windows(2)
-                .position(|w| w == b": ")
-                .unwrap_or_else(|| panic!("the record's header block holds a line with no `: `"));
-            (l[..at].to_vec(), l[at + 2..].to_vec())
-        })
-        .collect();
-    let top_level = String::from_utf8_lossy(top_level_url).into_owned();
-    let declared = DeclaredPolicy::from_response(
-        header_list.iter().map(|(n, v)| (&n[..], &v[..])),
-        &record.origin,
-    );
-    Ok(Seating {
-        reporter,
-        requests_oac: requests_oac(&header_list, secure_context(&top_level)),
-        seated: Seated {
-            top_level_site: site_of(&top_level),
-            record,
-            sandbox: notice::sandbox_mask(&String::from_utf8_lossy(facts_sandbox)).unwrap_or_else(
-                || panic!("the record's creation sandboxing flag set is outside §7.1.5's"),
-            ),
-            navigable,
-            declared,
-        },
-    })
 }
 
 /// `--engine-native`: the development vehicle (EngineProcess::spawn_native_for_dev), a command-line option as
@@ -836,7 +622,7 @@ fn the_machines_fonts(kept: &Path) -> Option<Arc<FontTable>> {
     fonts
 }
 
-const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --scripted-window <script | -> | --run-web-tests] [--environment <recorded environment>] (--seed <url> | < document-record) | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
+const USAGE: &str = "usage: apiclient-host (--engine <qjs.cwasm | qjs.wasm --store <object store>> | --engine-native <qjs-native program>) --user-data-dir <dir> --net-process <apiclient-net-process> [--additional-trust-anchors <pem>] [--room-cap <bytes>] [--disk-tier-size <bytes>] [--host-resolver-rules <rules>] [--window | --scripted-window <script | -> | --run-web-tests] --seed <url> | --sandbox-selftest [--net-process <apiclient-net-process>] | --version";
 
 /// What the window says until the person closes it where the engine's file is no engine this host runs.
 const NO_ENGINE: &str = "The browser cannot start: its engine file (qjs.cwasm) is missing or damaged.\n\
@@ -949,16 +735,12 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
     };
     // The person's egress grants, which the zone states before any request is judged.
     let zone = fetch::ZoneFetch::new(grant_store::GrantStore::open(&profile.egress_grants()));
-    let seeded = args
-        .windows(2)
-        .find(|w| w[0] == "--seed")
-        .map(|w| w[1].clone());
+    let seed = arg("--seed");
     // The person's top-level traversable opens the registry's one browsing context group, and the instance
     // holds the agent cluster its first document is given: the seed's, once the zone's navigation to it ends.
     let waker = pump.waker();
     let chrome_waker = pump.waker();
     let panel_waker = pump.waker();
-    let park_waker = pump.waker();
     // The chrome and panel threads run the session's engine (chrome.rs).
     let chrome_engine = window.as_ref().map(|_| (engine.clone(), limits.clone()));
     let mut session = Session::new(pump, engine, limits, digest.clone(), net, zone, store);
@@ -966,15 +748,6 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
     let mut chrome_thread = None;
     let mut panel_thread = None;
     session.stand_on(singleton);
-    // A solving root resumes from, and keeps its park in, the profile's park store, which the host of the last
-    // session may still be writing. A window's session starts meanwhile; one with none has nothing else to do.
-    let mut lock = StoreLock::take(&profile.park_store_lock(), park_waker);
-    if window.is_none()
-        && let Err(owed) = lock
-    {
-        lock = Ok(owed.recv().expect("the waiting thread hands the lock on"));
-    }
-    session.keep_parks(park_store::ParkStore::open(&profile.park_store()), lock);
     if let (Some(w), Some((engine, limits))) = (window, chrome_engine) {
         // The window's thread wakes this loop with each act; a window that has closed takes no waker.
         let _ = w.waker.send(waker);
@@ -1050,34 +823,11 @@ fn host_main(window: Option<Window>, held: Option<ProcessSingleton>) -> Result<(
             },
         );
     }
-    // A test switch: the file holds a recorded run's environment (environment.rs's `recorded`), which a
-    // re-execution of that run on another engine build reads in place of the zone's draw.
-    if let Some(path) = opt("--environment") {
-        session.state_recorded_environment(environment::recorded(Path::new(&path)));
-    }
     if args.iter().any(|a| a == "--run-web-tests") {
-        assert!(seeded.is_some(), "{USAGE}");
         session.run_web_tests();
     }
     let ended = (|| {
-        match seeded {
-            Some(url) => session.navigate_seed(&url),
-            None => {
-                // A document record's run seats no person's world: nobody navigated to its document, so its one
-                // solving instance performs none of the page's acts, and each is answered from no record.
-                let page = PageSecret::draw();
-                let mut inst = session.spawn(false, page.root_key())?;
-                let seating = seat(&mut session, &mut inst, &read_record(), digest.as_bytes())?;
-                session.add_root(
-                    inst,
-                    seating.seated,
-                    seating.requests_oac,
-                    seating.reporter,
-                    Role::Solving,
-                    page,
-                )?;
-            }
-        }
+        session.navigate_seed(&seed);
         session.run()?;
         session.finish()
     })();

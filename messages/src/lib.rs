@@ -5,6 +5,7 @@
 mod field;
 mod frame;
 mod kinds;
+pub mod records;
 mod requests;
 
 pub use field::{Bytes, Field, List, Piece, Str, Wrong};

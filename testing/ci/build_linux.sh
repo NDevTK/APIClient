@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The Linux runner's build of what a package holds, with the project's own build: `node engine/build.mjs release
 # native-host` links the release WASM engine (engine/host/out/abi/qjs.wasm, the same file on every OS) and builds
-# the release host and its network process beside it, with the module compiled for this platform (qjs.cwasm). Each artifact is checked as belonging to this revision
+# the release host, its network process and its renderer process beside it, with the module compiled for this platform (qjs.cwasm). Each artifact is checked as belonging to this revision
 # and copied to the directory $2; the result file is $1 (testing/ci/report.sh).
 set -u
 out="$1" dest="$2"
@@ -35,12 +35,12 @@ step "engine stamp" node -e '
     throw new Error("the installed module is not this revision'\''s clean release build");' \
   "$PWD/$built/abi/qjs.mjs.build.json" "$(git rev-parse HEAD)"
 step "copy" cp "$built/abi/qjs.wasm" "$built/abi/qjs.cwasm" "$built/abi/qjs.mjs.build.json" "$built/apiclient-host" \
-  "$built/apiclient-net-process" "$dest/"
+  "$built/apiclient-net-process" "$built/apiclient-renderer-process" "$dest/"
 for b in apiclient-host apiclient-net-process; do
   step "$b --version" bash -c '[ "$("$1" --version)" = "$2 $3" ]' - "$dest/$b" "$b" "$APICLIENT_REVISION"
 done
 step "sandbox selftest" "$dest/apiclient-host" --sandbox-selftest --net-process "$dest/apiclient-net-process"
 # The newest glibc symbol version the binaries need: the oldest glibc a system can run the package on.
 step "glibc floor" bash -c 'objdump -T "$@" | grep -o "GLIBC_[0-9.]*" | sort -u -V | tail -1' - \
-  "$dest/apiclient-host" "$dest/apiclient-net-process"
+  "$dest/apiclient-host" "$dest/apiclient-net-process" "$dest/apiclient-renderer-process"
 report_close

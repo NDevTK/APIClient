@@ -353,8 +353,8 @@ from what a page, egress and the window need, divided as Chromium's Mojo interfa
 | Cookies and storage | `Changed` | `SetCookie`, `Write` | the cookie jar stays; the storage areas are new, since the zone keeps none today |
 | Input and the window | pointer, wheel, key, text, editing command, display, visibility | `Took` (which input, prevented or not), cursor, menu, dialog, an ask for the clipboard | `pointer.rs`, `context_menu`, `clipboard_access` and `confirmation` stay |
 | Frames | `Shown`, the view and how far beyond it tiles are wanted | `Frame`: number, layers, the last input it includes | the compositor and `scrolled.rs` stay |
-| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | the record store and the panel stay and are given typed values, not JSON; `result_delta` goes |
-| Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | `park_store` and `level1` stay, with new bytes |
+| Findings and the API's records | the names already known | `Record`, `Found`, `Gap`, `Threw`, `Reached` | `host/src/solving` makes the panel's rows of the typed values; the record store and the panel stay |
+| Parked paths | `Resume`, `Rest` | `Parked`: its value, what it waits for, its bytes | the store that keeps them and the division of work by what pages found are written anew |
 | Other renderers | `Posted`, `Asked`, `Completed`, each with the zone's stamp and due point | `Post`, `AskPeer`, `Complete`, with world and clock | `registry` and `operations.rs` stay; the text forms of `notice.rs` go |
 | Work, memory and life | `Solve` and `Commit`: for how much work; `Ceiling`, `End` | `Resting`: what waits; `Holds`, `Wants`, `Crashed` | how the zone divides memory stays |
 
@@ -383,7 +383,7 @@ side makes room for; a download is a request whose answer the zone keeps for the
 - The renderer has one thread for the channel. Its loop takes the person's input first, then a frame that is due, then the page's tasks.
   Solving runs in processes of its own.
 - The host has one loop over all that arrives, with one handler for each kind, which changes the host's record and sends what follows.
-  Of `session.rs` the loop, the registry, the person's view and history, quitting, grants, the choice of what runs and the parks stay.
+  Of `session.rs` the loop, the registry, the person's view and history, quitting, grants, and the choice of what runs stay.
   Stepping an instance goes, with the queue of what is written before its next step, the lines pulled after one, and the calls answered in
   place.
 - The host draws the last whole frame it has and scrolls it itself. A renderer has at most two frames that were not shown, and `Shown`
@@ -494,7 +494,6 @@ step that ends its reason, and is not carried over as it is:
 | `host/engine`: wasmtime, the module cache, the linear memory, the spill store, paint ahead | an instance of WebAssembly is stepped | a program in the sandbox; its own heap, ceiling and tiles |
 | `session.rs`, one file of 9,000 lines: step an instance, then pull its lines, requests and notices | the engine answers calls | one handler for each kind of message, in the file of its family |
 | `notice.rs`, `pay.rs`, `requests.rs`, `xhr_send.rs`, `environment.rs`, the zone's `pending.rs`, `operation.rs`: text forms read line by line | text was what a C ABI could carry | typed messages, checked where they are read |
-| the zone's `*_row.rs`, `shape.rs`, `result_delta.rs`: JSON of records and labels with unknowns in braces, parsed back | the result was a document printed to a stream | records as types: a text and its unknowns are runs, never a spelling |
 | `serde_json`, `sfv`, `base64`, `sha2` in the host | convenience | gone with the text forms, or our own where a header or a proof needs one |
 
 What was designed for the browser and not for that engine stays: the sandbox, the network stack, the egress decision, the registry,

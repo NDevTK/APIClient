@@ -88,8 +88,6 @@ pub struct RecordList {
     /// The feed revision folded.
     seen: u64,
     learned: u64,
-    /// Whether the solver works, which an open search's row says.
-    works: bool,
     records: HashMap<RowKey, Record>,
     /// The endpoints each record, and each address the page itself sent to, stands in: a batch is a request of several.
     grouped: HashMap<RowKey, BTreeSet<GroupKey>>,
@@ -173,7 +171,6 @@ impl RecordList {
             tab,
             seen: 0,
             learned: 0,
-            works: true,
             records: HashMap::new(),
             grouped: HashMap::new(),
             held: HashMap::new(),
@@ -181,19 +178,13 @@ impl RecordList {
             attacker: false,
             sort: Sort::Address,
             list: BTreeSet::new(),
-            // What names no endpoint, and what no attacker reaches, is a heading with its count until the person looks
+            // What names no endpoint is a heading with its count until the person looks
             // into it.
             page: None,
             folded: [
-                [
-                    Section::Forced,
-                    Section::Unreached,
-                    Section::Pages,
-                    Section::Undetermined,
-                    Section::Assets,
-                ]
-                .map(all_of)
-                .into(),
+                [Section::Pages, Section::Undetermined, Section::Assets]
+                    .map(all_of)
+                    .into(),
                 BTreeSet::new(),
             ],
             tallies: BTreeMap::new(),
@@ -292,10 +283,8 @@ impl RecordList {
     /// What the tab lists of `row` alone, None where another list does, or an endpoint's row says it.
     fn record(&self, row: &Row) -> Option<Record> {
         match (self.tab, row) {
-            (Tab::Api, Row::Entry(e)) => Some(record_row::entry(e)),
             (Tab::Api, Row::Observed(o)) if o.group.is_none() => Some(record_row::observed(o)),
             (Tab::Findings, Row::Finding(f)) => Some(record_row::finding(f)),
-            (Tab::Findings, Row::Parked(p)) => Some(record_row::parked(p, self.works)),
             _ => None,
         }
     }
@@ -371,26 +360,6 @@ impl RecordList {
         self.seen = feed.revision();
         // A shrinking list keeps its last page in view.
         self.first = self.first.min(self.total().saturating_sub(1));
-        any
-    }
-
-    /// Whether the solver works now, once `feed` is folded; whether that changes what a row says.
-    pub fn solver_works(&mut self, works: bool, feed: &Feed) -> bool {
-        debug_assert_eq!(
-            feed.revision(),
-            self.seen,
-            "a list reads its rows from a feed it folded"
-        );
-        if std::mem::replace(&mut self.works, works) == works {
-            return false;
-        }
-        let of = |k: &&RowKey| matches!(k, RowKey::Parked(..));
-        let parked: Vec<RowKey> = self.records.keys().filter(of).cloned().collect();
-        let mut any = false;
-        for key in parked {
-            let row = feed.get(&key).and_then(|row| self.record(row));
-            any |= self.put(key, row);
-        }
         any
     }
 
@@ -546,7 +515,7 @@ impl RecordList {
                 let mut l = self.members(key, feed, columns);
                 let own = row.map(|r| {
                     let run = self.proof_of(key);
-                    record_detail::lines(r, self.engine_record, run, self.works, columns)
+                    record_detail::lines(r, self.engine_record, run, columns)
                 });
                 l.extend(own.unwrap_or_default());
                 let of = self.selected.as_ref().and_then(|k| feed.get(k));
@@ -593,7 +562,7 @@ impl RecordList {
                     COPY_FORMS
                         .iter()
                         .map(|(f, _)| *f)
-                        .filter(|f| record_detail::copy(r, *f, speakers).is_some())
+                        .filter(|f| record_detail::copy(r, *f).is_some())
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -728,13 +697,11 @@ impl RecordList {
     }
 
     /// The copy the person asked for put on the clipboard, as the row stands in `feed`; whether there was one.
-    pub fn copied(&mut self, feed: &Feed, speakers: &[Speaker]) -> bool {
+    pub fn copied(&mut self, feed: &Feed) -> bool {
         let (Some(form), Some(key)) = (self.copy.take(), self.shown()) else {
             return false;
         };
-        let text = feed
-            .get(key)
-            .and_then(|row| record_detail::copy(row, form, speakers));
+        let text = feed.get(key).and_then(|row| record_detail::copy(row, form));
         self.said = match text.map(|t| clipboard::write_text(clipboard::Selection::Clipboard, &t)) {
             Some(Ok(())) => "copied".to_owned(),
             Some(Err(why)) => format!("not copied: {why}"),
@@ -891,10 +858,8 @@ mod tests {
     };
     use apiclient_view::identity::{Identity, Kind};
     use apiclient_view::surface::{
-        AddressRoot, ApiRow, Assumption, AttackerPart, AttackerRoots, AttackerRoute, Delivery,
-        Domain, Example, FindingDelivery, FindingRow, LeftRequest, Missing, Param, ParkedRow,
-        ParkedSearch, PartKind, Provenance, RecordClass, RequestPart, Root, Search, Segment,
-        UrlAuthority, Verification, Witness,
+        AddressRoot, ApiRow, AttackerPart, AttackerRoots, Domain, Example, FindingRow, LeftRequest,
+        Param, PartKind, Provenance, RecordClass, RequestPart, Root, Segment, UrlAuthority,
     };
 
     fn api(digest: u128, address: &str) -> Row {
@@ -918,43 +883,23 @@ mod tests {
                 root: Root::Literal,
             }],
             provenance: Provenance::Observed,
-            driven: false,
             door: "fetch".to_owned(),
             address_class: "concrete".to_owned(),
-            witness_class: "observed".to_owned(),
             address_root: AddressRoot::Concrete,
             attacker: None,
             credentials: vec![Some("include".to_owned())],
             destinations: vec![],
             url_authority: UrlAuthority::Unknown,
-            needs: None,
             part: apiclient_view::surface::AttackerPart {
                 part: apiclient_view::surface::PartKind::Opened,
                 victim_act: Some(false),
-                triggers: vec![],
             },
             safe_method: true,
-            assumes: None,
             input_class: None,
             params: vec![],
             headers: vec![],
             body: None,
             sightings: 1,
-            witnesses: [(
-                0,
-                Some(std::sync::Arc::new(Witness {
-                    relies: 0,
-                    verification: Verification::Candidate,
-                    world: "w".to_owned(),
-                    work: 1,
-                    acts: None,
-                    assumed: apiclient_view::assumptions::AssumptionLog::default()
-                        .set(0, apiclient_view::assumptions::FactList::Assumed)
-                        .expect("the empty set"),
-                    proof: None,
-                })),
-            )]
-            .into(),
         }))
     }
 
@@ -1071,10 +1016,6 @@ mod tests {
             poc: "x".to_owned(),
             fires_on: "f".to_owned(),
             request,
-            searched: 1,
-            delivery_probed: None,
-            delivery: FindingDelivery::default(),
-            pinned_sources: None,
             acts: None,
             input_class: vec![],
             not_asked: if not_asked {
@@ -1083,112 +1024,23 @@ mod tests {
                 vec![]
             },
             attack: "[]".to_owned(),
-            recipe_digest: "ab".to_owned(),
-            recipe: "00".to_owned(),
         }))
     }
 
-    fn parked_row(sink: &str) -> Row {
-        parked_with(sink, vec![])
-    }
-
-    fn parked_with(sink: &str, searches: Vec<ParkedSearch>) -> Row {
-        Row::Parked(Box::new(ParkedRow {
-            partition: "https://a.test".to_owned(),
-            search: Search {
-                sink: sink.to_owned(),
-                source: "location.hash".to_owned(),
-            },
-            class: RecordClass::SinkFinding,
-            searches,
-        }))
-    }
-
-    /// Proven findings stand first, the ones that rest on a claim about the server after the others, and the searches
-    /// that proved nothing under a heading that says it is no verdict.
+    /// Proven findings stand first, the ones that rest on a claim about the server after the others.
     #[test]
-    fn findings_stand_before_what_is_not_proven() {
+    fn a_finding_that_claims_an_answer_stands_last() {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
-        feed.upsert(parked_row("eval"));
         feed.upsert(finding_row(1, None, true));
         feed.upsert(finding_row(2, None, false));
         put(&mut feed, api(3, "/a"));
         l.fold(&feed);
         let v = l.view(room(10), &feed, &[]);
-        assert_eq!(v.rows.len(), 5, "{:?}", mains(&v));
+        assert_eq!(v.rows.len(), 3, "{:?}", mains(&v));
         assert!(v.rows[0].main.ends_with("Proven (2)"));
         assert!(!v.rows[1].sub.contains("the server was not asked"));
         assert!(v.rows[2].sub.starts_with("the server was not asked"));
-        assert!(v.rows[3].main.ends_with("Reached, not proven (1)"));
-        assert!(v.rows[3].sub.contains("not mean"));
         assert_eq!(l.count(Section::Proven), (2, 2));
-    }
-
-    /// A payload that ran only with something forced stands apart from what an attacker reaches, folded, and is no
-    /// unproven search; one another run still searches for stays with those.
-    #[test]
-    fn what_ran_only_forced_stands_apart() {
-        let search = |missing: &[&str]| ParkedSearch {
-            route: AttackerRoute::Tried,
-            tried: 1,
-            reached: 1,
-            over: !missing.is_empty(),
-            why: (!missing.is_empty()).then(|| "forced".to_owned()),
-            missing: missing
-                .iter()
-                .map(|name| Missing {
-                    of: Assumption {
-                        kind: "absent-arm".to_owned(),
-                        name: (*name).to_owned(),
-                    },
-                    by: vec![],
-                })
-                .collect(),
-            sender_demand: vec![],
-            policy_blocks: vec![],
-            delivery: FindingDelivery::default(),
-        };
-        let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
-        let two = search(&["location.search", "navigator.webdriver"]);
-        feed.upsert(parked_with("eval", vec![two, search(&["location.search"])]));
-        feed.upsert(parked_with(
-            "innerHTML",
-            vec![search(&["location.search"]), search(&[])],
-        ));
-        // One whose way without that is still to come claims nothing of the sink.
-        feed.upsert(parked_with(
-            "setTimeout",
-            vec![ParkedSearch {
-                route: AttackerRoute::Open,
-                over: false,
-                ..search(&["location.search"])
-            }],
-        ));
-        l.fold(&feed);
-        assert_eq!(l.count(Section::Unproven).0, 2);
-        assert_eq!(l.count(Section::Forced).0, 1);
-        // What is still to try says so while the solver works, and is not finished once it does not.
-        // Both open rows say it, so their heading does.
-        let sub = |l: &RecordList, feed: &Feed| l.view(room(10), feed, &[]).rows[0].sub.clone();
-        assert!(sub(&l, &feed).starts_with("each still being tried"));
-        assert!(l.solver_works(false, &feed) && !l.solver_works(false, &feed));
-        assert!(sub(&l, &feed).starts_with("each not finished"));
-        let v = l.view(room(10), &feed, &[]);
-        assert_eq!(v.rows.len(), 4, "{:?}", mains(&v));
-        assert!(v.rows[0].main.ends_with("Reached, not proven (2)"));
-        assert!(v.rows[1..3].iter().all(|r| r.tone == RowTone::Attacker));
-        assert!(v.rows[3].main.ends_with("Not attacker reachable (1)"));
-        l.act(PanelIntent::Row(3), &v).unwrap();
-        let v = l.view(room(10), &feed, &[]);
-        assert_eq!(v.rows[4].tone, RowTone::Plain);
-        assert!(
-            v.rows[4]
-                .sub
-                .starts_with("needs the query of the page's address to be other"),
-            "{}",
-            v.rows[4].sub
-        );
-        assert!(!v.rows[4].sub.contains("webdriver"));
     }
 
     /// The attacker's filter leaves the requests an attacker chooses a part of or makes the page send, under what the person typed, and gives the
@@ -1214,41 +1066,22 @@ mod tests {
         a.part = AttackerPart {
             part: PartKind::Triggered,
             victim_act: None,
-            triggers: vec![Delivery {
-                victim_act: true,
-                sources: r#"[{"source":"message.data","delivery":"cross-document-message"}]"#
-                    .to_owned(),
-            }],
         };
         a.safe_method = false;
-        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, None, true, 200)
+        let said: Vec<String> = record_detail::lines(&Row::Api(a.clone()), false, None, 200)
             .iter()
             .map(|l| format!("{} {}", l.label, l.value))
             .collect();
         for line in [
             " an attacker can make the page send this",
             "method GET may change something on the server",
-            "takes a message from the attacker's page",
-            "and an act of the person's on the page",
         ] {
             assert!(said.iter().any(|s| s == line), "{line} in {said:?}");
         }
-        // One no run fed that alone has sent is a learned request like any other.
-        let mut unproven = a.clone();
-        unproven.identity.digest = 4;
-        unproven.part.part = PartKind::Unproven;
-        let unproven = Row::Api(unproven);
-        let lines = record_detail::lines(&unproven, false, None, true, 200);
-        assert!(!lines.iter().any(|l| l.value.contains("attacker")));
-        assert_eq!(
-            record_detail::copy(&unproven, crate::record_detail::CopyForm::Page, &[]),
-            None
-        );
-        put(&mut feed, unproven);
         put(&mut feed, Row::Api(a));
         assert!(l.fold(&feed));
         let v = l.view(room(10), &feed, &[]);
-        assert_eq!((v.attacker, v.rows.len()), (Some(false), 5));
+        assert_eq!((v.attacker, v.rows.len()), (Some(false), 4));
         l.act(PanelIntent::Attacker, &v).unwrap();
         let v = l.view(room(10), &feed, &[]);
         assert_eq!((v.attacker, v.rows.len()), (Some(true), 3));
@@ -1259,7 +1092,7 @@ mod tests {
                 .starts_with("an attacker can make the page send this")
         );
         l.act(PanelIntent::Attacker, &v).unwrap();
-        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 5);
+        assert_eq!(l.view(room(10), &feed, &[]).rows.len(), 4);
     }
 
     /// Rows sort by address, or in the order learned; a replaced row keeps its place in that order, and a removed one
@@ -1381,7 +1214,7 @@ mod tests {
         has("q", "a");
         has("status", "200");
         has("cookies", "session");
-        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl, &[]);
+        let copied = record_detail::copy(&sent(RequestKind::Call, "orders"), CopyForm::Curl);
         assert_eq!(
             copied.as_deref(),
             Some("curl --globoff 'https://a.test/orders?q=b%20c' \\\n  -H 'x-key: k1'")
@@ -1557,7 +1390,7 @@ mod tests {
         assert_eq!(d.title, "GET /gql query 01234567\u{2026}");
         // What changes in the record reaches the row that is left.
         let mut again = a;
-        again.driven = true;
+        again.provenance = Provenance::Forced;
         feed.upsert(Row::Api(again));
         l.fold(&feed);
         l.act(PanelIntent::List, &shown).unwrap();
@@ -1566,7 +1399,7 @@ mod tests {
         assert!(
             shown.rows[1]
                 .sub
-                .starts_with("in code this visit did not run")
+                .starts_with("behind a check this visit did not pass")
         );
     }
 
@@ -1700,7 +1533,6 @@ mod tests {
         let (mut feed, mut l) = (Feed::default(), RecordList::new(Tab::Findings));
         for d in 0..20 {
             feed.upsert(finding_row(d, None, d >= 10));
-            feed.upsert(parked_row(&format!("sink{d}")));
         }
         l.fold(&feed);
         for folded in [false, true] {
