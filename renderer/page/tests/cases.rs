@@ -20,7 +20,8 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
     let store = renderer_page::store();
     let mut pages = Pages::new(&store);
     let mut world = World::new(&renderer_page::heap(1 << 32));
-    pages.open(&mut world, &[]);
+    let origin = "http://127.0.0.1:80";
+    pages.open(&mut world, &[("location.origin", origin)]);
     let parser = Pages::parser(&world);
     let markup = Value::name(store.intern(Text::from(markup.as_str())).0);
     Parser::feed(&mut world.mem, parser, markup);
@@ -32,6 +33,15 @@ fn run(name: &str, quantum: u32) -> Vec<String> {
             Rest::Full | Rest::Script(interpret::Rest::Full) => world.collect(),
             Rest::Script(interpret::Rest::Missing(code)) => {
                 renderer_js::make(&store, code, u32::MAX).expect("built")
+            }
+            // What the page asks of its address is answered as the address answers it.
+            Rest::Script(interpret::Rest::Fork { likely, .. }) => {
+                let path = Pages::path(&world);
+                let yes = likely.expect("a text answers every question about it");
+                world.mem.edit(path).answer(yes);
+            }
+            Rest::Script(interpret::Rest::Pattern(id)) => {
+                renderer_js::pattern::make(&store, id, u32::MAX >> 1)
             }
             Rest::Script(interpret::Rest::Read { text, entry }) => {
                 renderer_js::read(&store, &mut world, text, entry, u32::MAX).expect("built")
@@ -113,4 +123,9 @@ fn inserted_scripts_run_in_the_order_of_chrome() {
 #[test]
 fn a_written_script_from_outside_holds_the_parser_up() {
     check("write");
+}
+
+#[test]
+fn messages_and_timers_come_in_the_order_of_chrome() {
+    check("messages");
 }

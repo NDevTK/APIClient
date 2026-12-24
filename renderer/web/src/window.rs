@@ -30,8 +30,6 @@ record! {
         pub event: Value,
         /// HTML §8.1.7 "event loop", what of it is this window's.
         pub tasks: Ref<Loop>,
-        /// Its Performance object, or a hole before it is asked for.
-        pub performance: Value,
         /// The body element whose event handlers for the window it has.
         pub body: Ref<Node>,
         /// What the sources hold by their places in `SOURCES`, and by their places behind those what a read gave.
@@ -164,7 +162,7 @@ pub fn open(
     let location = platform::make(interpreter, mem, Home::Location, Value::HOLE);
     let tasks = tasks::new(mem);
     let (state, new) = mem.make::<Window>(0);
-    (new.tasks, new.performance) = (tasks, Value::HOLE);
+    new.tasks = tasks;
     (new.document, new.held, new.location) = (document, held, Value::object(location));
     new.event = Value::UNDEFINED;
     let global = interpreter.intrinsic(mem, Intrinsic::Global);
@@ -186,6 +184,14 @@ pub fn of_realm(mem: &Mem, realm: Ref<Realm>) -> Ref<Window> {
     let global = Realm::home(mem, realm, Intrinsic::Global as u16);
     let state = platform::state(mem, global).as_handle::<{ tag::STATE }, _>();
     state.expect("the global object is a Window")
+}
+
+/// The origin as the page's address says it, whoever holds that.
+pub fn origin(interpreter: &Interpreter<'_>, mem: &Mem) -> Value {
+    let held = mem.get(window(interpreter, mem)).held;
+    let place = SOURCES.iter().position(|of| of.0 == "location.origin");
+    let place = place.expect("a source of the table") as u32;
+    held.get(mem, place).expect("a text for each source")
 }
 
 /// The current global object's associated Document.

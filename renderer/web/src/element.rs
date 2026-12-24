@@ -8,6 +8,7 @@ use crate::member::{Built, attribute, does, steps};
 use crate::node::tag_name;
 use crate::reflect::{is_space, lower};
 use crate::script;
+use crate::tokens;
 use crate::tree::{self, Mode};
 use renderer_base::Text;
 use renderer_content::store::Name;
@@ -136,6 +137,8 @@ pub const MEMBERS: &[Built] = &[
         let found = by_parts(call.store(), call.mem, this, uri.as_ref(), local);
         Ok(Value::boolean(found.is_some()))
     }),
+    does("classList", |call| tokens::of_attribute(call, "class")),
+    does("part", |call| tokens::of_attribute(call, "part")),
     does("getElementsByTagName", by_tag_name),
     does("getElementsByTagNameNS", by_tag_name_ns),
     does("getElementsByClassName", by_class_name),

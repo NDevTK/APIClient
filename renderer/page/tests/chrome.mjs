@@ -14,7 +14,7 @@ const [chrome, ...names] = process.argv.slice(2);
 const cases = fileURLToPath(new URL("cases/", import.meta.url));
 const version = execFileSync(chrome, ["--version"], { encoding: "utf8" }).trim();
 const PRINT = `const lines = []; window.print = (...values) => { lines.push(values.map(String).join(" ")); };
-  window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 500));`;
+  window.addEventListener("load", () => setTimeout(() => fetch("/answer", { method: "POST", body: JSON.stringify(lines) }), 1500));`;
 const TYPES = { html: "text/html", js: "text/javascript", svg: "image/svg+xml" };
 
 async function load(name) {
@@ -45,7 +45,7 @@ async function load(name) {
   await exit;
   server.closeAllConnections();
   server.close();
-  rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  try { rmSync(profile, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }); } catch { /* Chrome still writes there. */ }
   return lines;
 }
 

@@ -155,11 +155,19 @@ pub struct Pages<'s> {
     pub prints_errors: bool,
 }
 
+/// What the clock of a page shows first, in milliseconds since 1970: the 24th of December 2026.
+///
+/// Residual: it is to be the time of the visit, which who runs the page knows and a path keeps. The message that begins a document
+/// brings it; until then `Pages::interpreter` can be given another, and every page is loaded on one day.
+const START: f64 = 1_798_070_400_000.0;
+
 impl<'s> Pages<'s> {
     pub fn new(store: &'s Store) -> Pages<'s> {
+        let mut interpreter = Interpreter::new(store);
+        interpreter.start = START;
         Pages {
             store,
-            interpreter: Interpreter::new(store),
+            interpreter,
             asks_writes: false,
             prints_errors: false,
         }

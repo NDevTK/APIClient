@@ -59,7 +59,7 @@ pub fn throw(call: &mut Call<'_, '_>, name: &str, message: &str) -> Stop {
     let store: &Store = call.interpreter.store;
     let context = web(store).context_of(store, call.mem, call.callee);
     let name = Value::name(store.name(name).0);
-    let message = text::of_str(call.mem, &web(store).message(context, message));
+    let message = text::of_str(call.mem, &web(store).refusal(context, message));
     match make(call, name, message) {
         Ok(v) => Stop::Throw(v),
         Err(stop) => stop,
@@ -102,7 +102,7 @@ pub fn next(s: &mut Step<'_, '_>, name: &str, message: &str) -> Next {
 /// `next` of a machine that a member has work for it.
 pub fn next_of(s: &mut Step<'_, '_>, context: i32, name: &str, message: &str) -> Next {
     let store = s.interpreter.store;
-    let message = web(store).message(context, message);
+    let message = web(store).refusal(context, message);
     Next::Throw(Value::object(object(s.interpreter, s.mem, name, &message)))
 }
 

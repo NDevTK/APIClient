@@ -8,6 +8,7 @@
 use crate::given::{Given, GivenText};
 use crate::member::{Built, does};
 use crate::platform;
+use crate::tokens;
 use renderer_content::store::Name;
 use renderer_dom::node::{self, Changes, Node};
 use renderer_dom::{Attributes, Kind, QName, Space, Tree};
@@ -382,6 +383,15 @@ pub fn own(
 ) -> Option<Property> {
     let store = interpreter.store;
     let home = platform::interface_of(store, mem, r)?;
+    if home == Home::DOMTokenList
+        && let Key::Index(index) = key
+    {
+        return tokens::at(store, mem, r, index).map(|value| Property {
+            value,
+            attributes: ENUMERABLE | CONFIGURABLE,
+            place: Place::Computed,
+        });
+    }
     if !is_collection(home) {
         return None;
     }
@@ -414,6 +424,7 @@ pub fn indices(interpreter: &mut Interpreter<'_>, mem: &mut Mem, r: Ref<Object>)
     let store = interpreter.store;
     match platform::interface_of(store, mem, r) {
         Some(home) if is_collection(home) => length(store, mem, r),
+        Some(Home::DOMTokenList) => tokens::count(store, mem, r),
         _ => 0,
     }
 }

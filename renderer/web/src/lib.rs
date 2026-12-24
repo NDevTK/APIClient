@@ -2,7 +2,10 @@
 #![forbid(unsafe_code)]
 
 pub mod abort;
+pub mod ambient;
+pub mod channel;
 pub mod character_data;
+pub mod clone;
 pub mod collection;
 pub mod convert;
 pub mod document;
@@ -22,6 +25,7 @@ pub mod select;
 pub mod state;
 pub mod target;
 pub mod tasks;
+pub mod tokens;
 pub mod tree;
 pub mod window;
 
@@ -43,6 +47,7 @@ pub const KINDS: &[Kind] = &[
     Kind::of::<tasks::Task>(),
     Kind::of::<tasks::Loop>(),
     Kind::of::<script::Request>(),
+    Kind::of::<channel::Port>(),
 ];
 
 /// The interfaces a page finds, each with its algorithms: its own and those of the mixins it includes. One whose attributes all
@@ -57,7 +62,12 @@ const BUILT: &[(Home, &[&[Built]])] = &[
     (Home::MessageEvent, &[event::NEW_ONE, event::MESSAGE]),
     (Home::AbortController, &[abort::CONTROLLER]),
     (Home::AbortSignal, &[abort::SIGNAL]),
-    (Home::Window, &[window::MEMBERS, tasks::TIMERS]),
+    (Home::Window, &[window::MEMBERS, tasks::TIMERS, ambient::WINDOW, channel::WINDOW]),
+    (Home::Navigator, &[ambient::NAVIGATOR, ambient::NAVIGATOR_TEXTS]),
+    (Home::MessageChannel, &[channel::CHANNEL]),
+    (Home::MessagePort, &[channel::PORT]),
+    (Home::IdleDeadline, &[tasks::IDLE]),
+    (Home::DOMTokenList, &[tokens::MEMBERS]),
     (Home::Performance, &[tasks::PERFORMANCE]),
     (Home::Node, &[node::MEMBERS]),
     (Home::Location, &[window::LOCATION]),

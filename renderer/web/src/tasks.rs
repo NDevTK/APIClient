@@ -6,7 +6,7 @@
 
 use crate::event;
 use crate::given::Given;
-use crate::member::{Built, attribute, does, web};
+use crate::member::{Built, does, web};
 use crate::platform;
 use crate::script::Request;
 use crate::window;
@@ -50,6 +50,8 @@ record! {
         timers: List<Value>,
         /// HTML §8.10 "map of animation frame callbacks": numbers and functions by turns.
         frames: List<Value>,
+        /// The tasks of requestIdleCallback() by their numbers, from 1 on.
+        idles: List<Value>,
         /// All `Request`s that were made, by their numbers from 1 on.
         pub requests: List<Value>,
         /// Those of `Use::Deferred` and of `Use::Ordered` whose script did not run yet.
@@ -159,10 +161,18 @@ fn time(interpreter: &Interpreter<'_>, mem: &Mem) -> f64 {
 }
 
 fn wait(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f64) {
+    wait_at(interpreter, mem, r, delay, 0.0);
+}
+
+/// What is added to the order of a task that comes behind all others of its time.
+const LAST: f64 = 1e15;
+
+fn wait_at(interpreter: &Interpreter<'_>, mem: &mut Mem, r: Ref<Task>, delay: f64, behind: f64) {
     let all = of(interpreter, mem);
     let due = time(interpreter, mem) + delay;
     let order = mem.get(all).order + 1.0;
     mem.edit(all).order = order;
+    let order = order + behind;
     let new = mem.edit(r);
     (new.due, new.order) = (due, order);
     push(mem, all, Value::handle::<{ tag::STATE }, _>(r));
@@ -175,8 +185,19 @@ pub fn queue<const N: usize>(
     machine: Machine,
     given: [Value; N],
 ) {
+    queue_later(interpreter, mem, machine, given, 0.0);
+}
+
+/// The same after so many milliseconds.
+pub fn queue_later<const N: usize>(
+    interpreter: &Interpreter<'_>,
+    mem: &mut Mem,
+    machine: Machine,
+    given: [Value; N],
+    delay: f64,
+) {
     let r = make(mem, machine, given);
-    wait(interpreter, mem, r, 0.0);
+    wait(interpreter, mem, r, delay);
 }
 
 fn make<const N: usize>(mem: &mut Mem, machine: Machine, given: [Value; N]) -> Ref<Task> {
@@ -249,6 +270,28 @@ pub const TIMERS: &[Built] = &[
         }
         Ok(Value::number(f64::from(id)))
     }),
+    does("requestIdleCallback", |call| {
+        let callback = call.given(0);
+        let machine = web(call.interpreter.store).idle;
+        let r = make(call.mem, machine, [callback]);
+        let all = of(call.interpreter, call.mem);
+        let idles = call.mem.get(all).idles;
+        let idles = idles.push(call.mem, Value::handle::<{ tag::STATE }, _>(r));
+        call.mem.edit(all).idles = idles;
+        // Behind all that is due by now, since the time stands still until that is done.
+        wait_at(call.interpreter, call.mem, r, 0.0, LAST);
+        Ok(Value::number(f64::from(idles.len())))
+    }),
+    does("cancelIdleCallback", |call| {
+        let id = call.given(0).as_number().expect("a number was made of it");
+        let idles = call.mem.get(of(call.interpreter, call.mem)).idles;
+        if id >= 1.0
+            && let Some(found) = idles.get(call.mem, id as u32 - 1)
+        {
+            call.mem.edit(task(found)).machine = Value::HOLE;
+        }
+        Ok(Value::UNDEFINED)
+    }),
     does("cancelAnimationFrame", |call| {
         let id = call.given(0);
         let frames = call.mem.get(of(call.interpreter, call.mem)).frames;
@@ -260,20 +303,6 @@ pub const TIMERS: &[Built] = &[
         }
         Ok(Value::UNDEFINED)
     }),
-    attribute(
-        "performance",
-        |call| {
-            let window = window::window(call.interpreter, call.mem);
-            let kept = call.mem.get(window).performance;
-            if kept != Value::HOLE {
-                return Ok(kept);
-            }
-            let made = platform::make(call.interpreter, call.mem, Home::Performance, Value::HOLE);
-            call.mem.edit(window).performance = Value::object(made);
-            Ok(Value::object(made))
-        },
-        |_| unreachable!("it is [Replaceable]"),
-    ),
 ];
 
 /// High Resolution Time §8 The Performance interface.
@@ -285,6 +314,47 @@ pub const PERFORMANCE: &[Built] = &[
     does("timeOrigin", |call| {
         Ok(Value::number(call.interpreter.start))
     }),
+];
+
+/// requestIdleCallback §4.2 "invoke idle callbacks algorithm", for the one callback in `A`.
+pub fn idle(s: &mut Step<'_, '_>) -> Next {
+    const GOT: usize = OWN;
+    const THREW: i32 = 2;
+    match s.stage() {
+        0 => {
+            let end = time(s.interpreter, s.mem) + 50.0;
+            let next = due(s.interpreter, s.mem);
+            let next = next.map(|next| time(s.interpreter, s.mem) + next);
+            let end = Value::number(next.map_or(end, |next| next.min(end)));
+            let deadline = platform::make(s.interpreter, s.mem, Home::IdleDeadline, end);
+            s.catch_at(THREW);
+            let callback = s.at(A);
+            s.call(
+                callback,
+                Value::UNDEFINED,
+                &[Value::object(deadline)],
+                GOT,
+                1,
+            )
+        }
+        THREW => {
+            let thrown = s.caught();
+            s.run(web(s.interpreter.store).report, [thrown], GOT, 1)
+        }
+        _ => Next::Return(Value::UNDEFINED),
+    }
+}
+
+/// requestIdleCallback §4.3 The IdleDeadline interface. A callback runs as soon as the page has nothing else to do, so no `timeout`
+/// is ever over before.
+pub const IDLE: &[Built] = &[
+    does("timeRemaining", |call| {
+        let this = call.this.as_object().expect("checked by who calls");
+        let end = platform::state(call.mem, this).as_number().expect("a time");
+        let left = end - call.interpreter.now(call.mem);
+        Ok(Value::number(left.max(0.0)))
+    }),
+    does("didTimeout", |_| Ok(Value::FALSE)),
 ];
 
 /// HTML §8.7 "timer initialization steps".

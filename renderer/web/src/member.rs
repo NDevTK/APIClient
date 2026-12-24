@@ -12,7 +12,7 @@ use renderer_idl::{
 };
 use renderer_js::builtins::{self, Call, Constant, Exotic, Made, Native, Role, Run, Stop, Tables};
 use renderer_js::interpret::Interpreter;
-use renderer_js::machine::{Machine, Next, Step, operands};
+use renderer_js::machine::{A, B, C, D, Machine, Next, OWN, Step, operands};
 use renderer_js::object::{Class, Object, ObjectValue, Row, function};
 use renderer_js::property::Key;
 use renderer_js::realm::Intrinsic;
@@ -114,6 +114,7 @@ pub struct Web {
     pub checkpoint: Machine,
     pub compile: Machine,
     pub abort: Machine,
+    pub time_out: Machine,
     /// Those of `tasks` and `script`.
     pub timer: Machine,
     pub frame: Machine,
@@ -122,6 +123,12 @@ pub struct Web {
     pub content_loaded: Machine,
     pub execute: Machine,
     pub loaded: Machine,
+    pub idle: Machine,
+    /// Those of `clone` and `channel`.
+    pub clone: Machine,
+    pub deliver: Machine,
+    /// `forward`.
+    forward: Machine,
     arguments: Machine,
     /// Web IDL §2.13.5.13 [LegacyUnforgeable]: beside an interface the object of a realm that has such members of it, and their
     /// names. Each new object of the interface gets them as its own.
@@ -177,23 +184,13 @@ impl Web {
         context(self.number_of(store, mem, callee), 0)
     }
 
-    /// What the function takes that is given so many arguments.
-    ///
-    /// Residual: of overloads the one that takes the most that was given, by their count alone. Web IDL §3.6 Overload resolution
-    /// algorithm tells them apart by their types too; the first interface with two overloads of one length needs it.
-    pub fn takes(&self, number: u16, given: u32) -> Arguments {
-        let all = &self.bound[usize::from(number)].takes;
-        let fits = |takes: &&Arguments| needs(takes) <= given;
-        all.iter()
-            .rev()
-            .find(fits)
-            .or(all.first())
-            .copied()
-            .unwrap_or(&[])
+    /// The arguments of each overload of the function.
+    fn overloads(&self, number: u16) -> &[Arguments] {
+        &self.bound[usize::from(number)].takes
     }
 
-    /// The message of a TypeError about an argument, or about the member where that is what it says.
-    pub fn message(&self, context: i32, why: &str) -> String {
+    /// The message of a refusal by the member that a context is of.
+    pub fn refusal(&self, context: i32, why: &str) -> String {
         let bound = &self.bound[(context >> 8) as usize];
         let (name, of) = (bound.name, bound.home.interface().name);
         let which = match bound.side {
@@ -202,15 +199,54 @@ impl Web {
             Side::Call => format!("Failed to execute '{name}' on '{of}'"),
             Side::New => format!("Failed to construct '{of}'"),
         };
-        if why.starts_with(|c: char| c.is_ascii_lowercase()) {
-            match bound.side {
-                Side::Set => format!("{which}: The provided value {why}"),
-                _ => format!("{which}: parameter {} {why}", (context & 0xFF) + 1),
-            }
-        } else {
-            format!("{which}: {why}")
-        }
+        format!("{which}: {why}")
     }
+
+    /// The message of a TypeError about an argument, or about the member where that is what it says.
+    pub fn message(&self, context: i32, why: &str) -> String {
+        if why.starts_with(|c: char| c.is_ascii_lowercase()) {
+            let why = match self.bound[(context >> 8) as usize].side {
+                Side::Set => format!("The provided value {why}"),
+                _ => format!("parameter {} {why}", (context & 0xFF) + 1),
+            };
+            return self.refusal(context, &why);
+        }
+        self.refusal(context, why)
+    }
+}
+
+/// Web IDL §3.6 Overload resolution algorithm: what the function takes that is given these values.
+pub fn takes(
+    interpreter: &mut Interpreter<'_>,
+    mem: &mut Mem,
+    number: u16,
+    given: &[Value],
+) -> Arguments {
+    let all = web(interpreter.store).overloads(number);
+    let ([] | [_]) = all else {
+        let longest = all.iter().map(|takes| takes.len()).max();
+        let count = given.len().min(longest.expect("two overloads"));
+        let fits = |takes: &&Arguments| {
+            let is_open = takes.last().is_some_and(|last| last.1 == Given::Rest);
+            needs(takes) as usize <= count && (count <= takes.len() || is_open)
+        };
+        let left: Vec<Arguments> = all.iter().filter(fits).copied().collect();
+        let [first, others @ ..] = &left[..] else {
+            // Too few were given for any: the one that wants the least says so.
+            let least = all.iter().min_by_key(|takes| needs(takes));
+            return least.expect("two overloads");
+        };
+        // "Distinguishing argument index": the first place where they take different types.
+        let kind = |takes: &Arguments, i| taken(takes, i, count as u32).map(|taken| taken.0);
+        let differs = |i: &u32| others.iter().any(|of| kind(of, *i) != kind(first, *i));
+        let Some(place) = (0..count as u32).find(differs) else {
+            return first;
+        };
+        let kinds: Vec<_> = left.iter().filter_map(|of| kind(of, place)).collect();
+        let picked = convert::pick_of(interpreter, mem, &kinds, given[place as usize]);
+        return left[picked.unwrap_or(0)];
+    };
+    all.first().copied().unwrap_or(&[])
 }
 
 /// How many arguments have to be given: Web IDL §3.7.7 Operations, the length of the function.
@@ -265,8 +301,13 @@ fn enter(call: &mut Call<'_, '_>) -> Result<Value, Stop> {
             return Err(call.type_error("Illegal invocation"));
         }
     }
+    if matches!(bound.does, Does::Sets(_)) {
+        // The value goes on as it is.
+        let given = [call.argument(0)];
+        return does_with(call, bound, &given);
+    }
     let count = call.arguments.len() as u32;
-    let takes = web.takes(number, count);
+    let takes = takes(call.interpreter, call.mem, number, call.arguments);
     if count < needs(takes) {
         let why = format!(
             "{} argument{} required, but only {count} present.",
@@ -339,13 +380,41 @@ fn does_with(call: &mut Call<'_, '_>, bound: &Bound, given: &[Value]) -> Result<
             interpreter.define_own(call.mem, this, Key::Name(name), value, PLAIN);
             Ok(Value::UNDEFINED)
         }
-        // Residual: [PutForwards] writes an attribute of the attribute's own value, which takes a machine. The first member that
-        // has it, Element.classList, builds that; until then its algorithm is absent, and this is not reached.
-        Does::Sets(_) => Err(Stop::Gap("Web IDL: [PutForwards]")),
+        Does::Sets(Set::Forwards(name)) => {
+            let store = call.interpreter.store;
+            let given = operands([
+                call.this,
+                Value::name(store.name(bound.name).0),
+                Value::name(store.name(name).0),
+                call.argument(0),
+            ]);
+            Err(Stop::Run(web(store).forward, given))
+        }
+        Does::Sets(_) => unreachable!("an attribute that is written has an algorithm"),
         Does::Refuses => unreachable!("refused before its arguments were looked at"),
     };
     let store = call.interpreter.store;
     gives.map(|v| convert::given_back(store, call.mem, v))
+}
+
+/// Web IDL §3.7.6 Attributes, the setter of one with [PutForwards]: the attribute of the object in `A` whose name is in `B` is an
+/// object, whose own of the name in `C` gets the value in `D`.
+fn forward(s: &mut Step<'_, '_>) -> Next {
+    let name = |s: &Step<'_, '_>, cell| Name(s.at(cell).as_name().expect("an attribute's name"));
+    match s.stage() {
+        0 => {
+            let (from, name) = (s.at(A), name(s, B));
+            s.get_name(from, name, OWN, 1)
+        }
+        1 => {
+            let Some(into) = s.at(OWN).as_object() else {
+                return s.type_error("The attribute's value is not an object.");
+            };
+            let (key, value) = (Key::Name(name(s, C)), s.at(D));
+            s.put(into, key, value, 2)
+        }
+        _ => Next::Return(Value::UNDEFINED),
+    }
 }
 
 /// `enter` behind the conversions, as the last step of the machine that made them.
@@ -402,6 +471,7 @@ pub fn tables() -> Tables {
     let checkpoint = machine(&mut tables, "checkpoint", 1, crate::target::checkpoint);
     let compile = machine(&mut tables, "compile", 1, handler::compile);
     let abort = machine(&mut tables, "abort", 3, crate::abort::abort);
+    let time_out = machine(&mut tables, "time_out", 0, crate::abort::time_out);
     let timer = machine(&mut tables, "timer", 1, tasks::timer);
     let frame = machine(&mut tables, "frame", 4, tasks::frame);
     let fire = machine(&mut tables, "fire", 0, tasks::fire);
@@ -409,6 +479,10 @@ pub fn tables() -> Tables {
     let content_loaded = machine(&mut tables, "content_loaded", 0, tasks::content_loaded);
     let execute = machine(&mut tables, "execute", 2, script::execute);
     let loaded = machine(&mut tables, "loaded", 1, script::loaded);
+    let idle = machine(&mut tables, "idle", 1, tasks::idle);
+    let clone = machine(&mut tables, "clone", 4, crate::clone::clone);
+    let deliver = machine(&mut tables, "deliver", 0, crate::channel::deliver);
+    let forward = machine(&mut tables, "forward", 1, forward);
     for interface in &INTERFACES {
         let above = interface.parent.map(prototype_home);
         let above = match interface.name {
@@ -433,6 +507,7 @@ pub fn tables() -> Tables {
         let own = members(&mut tables, &mut bound, home);
         unforgeable.extend(own.map(|(object, names)| (home, object, names)));
     }
+    crate::ambient::console(&mut tables);
     tables.global = (Class::Platform, prototype_home(Home::Window));
     tables.exotic = Exotic {
         own: collection::own,
@@ -457,6 +532,7 @@ pub fn tables() -> Tables {
         checkpoint,
         compile,
         abort,
+        time_out,
         timer,
         frame,
         fire,
@@ -464,6 +540,10 @@ pub fn tables() -> Tables {
         content_loaded,
         execute,
         loaded,
+        idle,
+        clone,
+        deliver,
+        forward,
         arguments,
         unforgeable,
     });
@@ -632,6 +712,21 @@ fn members(
                     .push(native(bound, object, of).role(Role::Fixed(attributes)));
             }
         }
+    }
+    if let Some(of_text) = interface.special.stringifier
+        && let Some(built) = of.iter().find(|built| built.name == of_text)
+    {
+        // Web IDL §3.7.8 Stringifiers, of an attribute.
+        let of = Bound {
+            home,
+            name: "toString",
+            side: Side::Call,
+            flags: 0,
+            does: Does::Built(built.does),
+            takes: vec![&[]],
+        };
+        let native = native(bound, object, of).role(Role::Fixed(PLAIN));
+        tables.natives.push(native);
     }
     if interface.special.indexed_getter && is_built {
         // Web IDL §3.7.9 Iterable declarations: what is indexed iterates as an array does.

@@ -6,6 +6,7 @@ use crate::given::Given;
 use crate::member::{Built, NEW, does, steps, web};
 use crate::platform;
 use crate::target::{self, Listener, Listeners};
+use crate::tasks;
 use renderer_heap::{List, Mem, Ref, Value, record};
 use renderer_idl::Home;
 use renderer_js::builtins::{Call, Stop};
@@ -104,6 +105,13 @@ pub const SIGNAL: &[Built] = &[
         let reason = reason(call.interpreter, call.mem, call.given(0));
         Ok(Value::object(make(call.interpreter, call.mem, reason)))
     }),
+    does("timeout", |call| {
+        let time = call.given(0).as_number().expect("a number was made of it");
+        let signal = Value::object(make(call.interpreter, call.mem, Value::HOLE));
+        let abort = web(call.interpreter.store).time_out;
+        tasks::queue_later(call.interpreter, call.mem, abort, [signal], time);
+        Ok(signal)
+    }),
     does("any", any),
     does("aborted", |call| {
         Ok(Value::boolean(
@@ -122,6 +130,13 @@ pub const SIGNAL: &[Built] = &[
         }
     }),
 ];
+
+/// The task of a signal that a time ends.
+pub fn time_out(s: &mut Step<'_, '_>) -> Next {
+    let why = exception::object(s.interpreter, s.mem, "TimeoutError", "signal timed out");
+    let given = [s.at(A), Value::object(why)];
+    s.run_last(web(s.interpreter.store).abort, given)
+}
 
 fn cells(mem: &Mem, list: List<Value>) -> Vec<Value> {
     (0..list.len()).filter_map(|i| list.get(mem, i)).collect()

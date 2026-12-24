@@ -1,6 +1,7 @@
 //! HTML §2.6.1 Reflecting content attributes in IDL attributes, by what the tables of `renderer_idl` say of each.
 
 use crate::element::change;
+use crate::tokens;
 use renderer_dom::{QName, attributes};
 use renderer_heap::Value;
 use renderer_idl::{How, Known, Positive, Reflect};
@@ -12,10 +13,9 @@ use renderer_js::text;
 
 /// Whether attributes that reflect this way are built.
 ///
-/// Residual: the token lists wait for DOMTokenList, and the elements that an attribute names for the diff that keeps them. Until
-/// then a page finds no such member.
+/// Residual: the elements that an attribute names wait for the diff that keeps them. Until then a page finds no such member.
 pub fn is_built(of: &Reflect) -> bool {
-    !matches!(of.how, How::Tokens | How::Element | How::Elements)
+    !matches!(of.how, How::Element | How::Elements)
 }
 
 /// Whether URL §4.4 "URL parser" and §4.5 "URL serializing" give this text back as it is, whatever the base.
@@ -110,7 +110,8 @@ pub fn get(call: &mut Call<'_, '_>, of: &Reflect) -> Result<Value, Stop> {
                 value
             }
         },
-        How::Tokens | How::Element | How::Elements => {
+        How::Tokens => return tokens::of_attribute(call, of.content),
+        How::Element | How::Elements => {
             unreachable!("{} reflects in a way that is not built", of.content)
         }
     })
