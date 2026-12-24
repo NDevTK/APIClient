@@ -630,7 +630,7 @@ static bool fl_needs_context(lxb_dom_element_t *container, bool vertical, bool *
         else if (!percentage_height_ask(item, vertical, &below)) ready = false;
         if (below) {
             *needs = true;
-            return true;
+            return ready;
         }
     }
     return ready;
